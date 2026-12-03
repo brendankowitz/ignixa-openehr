@@ -35,6 +35,9 @@ public sealed class OpenEhrTenantIdRouteConstraintTests
     [InlineData("2147483648")]
     [InlineData("99999999999999999999")]
     [InlineData("١")] // Arabic-Indic digit one: a Unicode digit, not an ASCII digit.
+    [InlineData("１")] // Full-width digit one: a Unicode digit, not an ASCII digit.
+    [InlineData("１２")]
+    [InlineData("1２")]
     public void GivenNonCanonicalOrOutOfRangeValue_WhenMatched_ThenRejected(string value)
     {
         Match(value).ShouldBeFalse();

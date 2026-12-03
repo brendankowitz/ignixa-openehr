@@ -30,9 +30,9 @@ public sealed class OpenEhrTenantIdRouteConstraint : IRouteConstraint
 
         string? text = Convert.ToString(value, CultureInfo.InvariantCulture);
 
+        // NumberStyles.None parses ASCII digits only, so no separate digit check is needed.
         return text is { Length: > 0 }
             && text[0] is >= '1' and <= '9'
-            && text.All(char.IsAsciiDigit)
             && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out _);
     }
 }
