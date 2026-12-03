@@ -189,6 +189,23 @@ public class SelectFromTests
         predicate.ArchetypeNodeId.ShouldBeOfType<AqlNodeId>().Position.ShouldBe(new AqlPosition(1, valueColumn));
     }
 
+    [Theory]
+    [InlineData("o/items[archetype_node_id=true]/value = 1", "o/items[archetype_node_id=true]/value = 1")]
+    [InlineData("o/items[archetype_node_id=5]/value = 1", "o/items[archetype_node_id=5]/value = 1")]
+    [InlineData("o/items[archetype_node_id=-1.5]/value = 1", "o/items[archetype_node_id=-1.5]/value = 1")]
+    [InlineData("o/items[v/m>1 and archetype_node_id=7]/value = 1", "o/items[v/m>1 and archetype_node_id=7]/value = 1")]
+    [InlineData("o/items[at0001 and archetype_node_id>5]/value = 1", "o/items[at0001 and archetype_node_id>5]/value = 1")]
+    [InlineData("o/items[archetype_node_id=7 and archetype_node_id!=8]/value = 1", "o/items[archetype_node_id=7 and archetype_node_id!=8]/value = 1")]
+    [InlineData("o/items[at0001 and archetype_node_id!='x']/value = 1", "o/items[at0001 and archetype_node_id!='x']/value = 1")]
+    [InlineData("o/items[at0001 and other/archetype_node_id='x']/value = 1", "o/items[at0001 and other/archetype_node_id='x']/value = 1")]
+    public void GivenStandaloneNumericNodeIdEqualityOrOtherOperator_WhenParsedAndRendered_ThenItIsAnOrdinaryComparisonThatRendersUnchanged(string where, string expected)
+    {
+        AqlCondition condition = Aql.Where(where);
+
+        condition.ToString().ShouldBe(expected);
+        Aql.Where(expected).ToString().ShouldBe(expected);
+    }
+
     [Fact]
     public void GivenArchetypeParameter_WhenParsed_ThenClassArchetypeIsParameter()
     {

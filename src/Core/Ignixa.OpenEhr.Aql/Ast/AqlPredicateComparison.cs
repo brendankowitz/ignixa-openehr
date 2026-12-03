@@ -29,5 +29,15 @@ public sealed class AqlPredicateComparison : AqlNode
 
     public AqlOperand Value { get; }
 
+    /// <summary>
+    /// True for <c>archetype_node_id = value</c> on the plain path, whatever the value: an equality that constrains
+    /// the node id as the shorthand does. Another operator or a longer path is an ordinary comparison. A number or
+    /// boolean value can never match a node id, but it is still the one equality the predicate allows, and it renders
+    /// unchanged when it stands alone.
+    /// </summary>
+    internal bool ConstrainsArchetypeNodeId =>
+        Operator == AqlComparisonOperator.Equal
+        && Path.IsPlainPath("archetype_node_id");
+
     public override string ToString() => $"{Path}{AqlSyntax.Symbol(Operator)}{Value}";
 }

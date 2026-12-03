@@ -16,5 +16,5 @@ public sealed class AqlNot : AqlCondition
 
     public AqlCondition Operand { get; }
 
-    public override string ToString() => "NOT " + Operand;
+    internal override string Render() => "NOT " + RenderOperand(Operand, AtomBinding);
 }

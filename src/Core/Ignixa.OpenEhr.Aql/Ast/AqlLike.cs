@@ -28,5 +28,5 @@ public sealed class AqlLike : AqlCondition
 
     public AqlOperand Pattern { get; }
 
-    public override string ToString() => $"{Left} LIKE {Pattern}";
+    internal override string Render() => $"{Left} LIKE {Pattern}";
 }

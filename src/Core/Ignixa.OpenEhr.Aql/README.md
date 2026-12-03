@@ -28,11 +28,11 @@ else
 
 ### AST
 
-Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`. Constructors enforce invariants and throw `ArgumentException`, so every instance is valid. Clause and expression nodes render canonical AQL from `ToString()` (`AqlQuery` itself does not). A rendered FROM parses back to the same containment tree with only the parentheses that tree needs, so legal input stays within the nesting limit when reparsed. A class with its own `CONTAINS` is grouped only when more `AND`/`OR` operands follow it; a nested chain is grouped only when it is the same operator as its parent, or an `OR` beneath `AND`.
+Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`. Constructors enforce invariants and throw `ArgumentException`, so every instance is valid. Clause and expression nodes render canonical AQL from `ToString()` (`AqlQuery` itself does not). A rendered FROM parses back to the same containment tree with only the parentheses that tree needs, so legal input stays within the nesting limit when reparsed. A class with its own `CONTAINS` is grouped only when more `AND`/`OR` operands follow it; a nested chain is grouped only when it is the same operator as its parent, or an `OR` beneath `AND`. A rendered WHERE follows the same rule: it parses back to the same condition tree, with a group only around a nested `AND` or `OR` of the same operator as its parent, an `OR` beneath `AND`, and an `AND` or `OR` beneath `NOT`.
 
 | Clause | Nodes |
 | --- | --- |
-| SELECT | `AqlSelect` (`Distinct`, `Columns`), `AqlColumn` (`Expression`, `Alias`), `AqlIdentifiedPath`, `AqlAggregate` (`COUNT`/`MIN`/`MAX`, `Distinct`) |
+| SELECT | `AqlSelect` (`Distinct`, `Columns`), `AqlColumn` (`Expression`, `Alias`, `AliasPosition`), `AqlIdentifiedPath`, `AqlAggregate` (`COUNT`/`MIN`/`MAX`, `Distinct`) |
 | FROM | `AqlClassExpression` (`RmType`, `Variable`, `ArchetypeId`, `EhrId`, `Contains`), `AqlContainmentAnd`, `AqlContainmentOr`, `AqlEhrIdPredicate` |
 | WHERE | `AqlAnd`, `AqlOr` (n-ary), `AqlNot`, `AqlExists`, `AqlComparison`, `AqlLike`, `AqlMatches` |
 | Paths | `AqlIdentifiedPath` (`Variable`, `Predicate`, `Path`), `AqlPath`, `AqlPathSegment`, `AqlPredicate` (`ArchetypeNodeId`, `NameValue`, `Comparisons`), `AqlPredicateComparison` |
@@ -80,7 +80,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - `MATCHES {literal | $p, ...}`
 - **Path predicates**
   - `[at0001]`, `[id3.1]`, an archetype id or `[$p]`
-  - The standard form `archetype_node_id = at0001`, with an unquoted node id or archetype id, is normalised to the shorthand and positioned at its value, whichever `and` conjunct it appears in; the node id then renders first. A second node id constraint (shorthand, parameter or standard) is rejected as unsupported rather than dropped. Other values, bare names included, are ordinary comparisons.
+  - The standard form `archetype_node_id = at0001`, with an unquoted node id or archetype id, is normalised to the shorthand and positioned at its value, whichever `and` conjunct it appears in; the node id then renders first. A predicate constrains the archetype node id at most once, in either order: the shorthand and every plain-path `archetype_node_id = value` equality each count as one, whether the value is an unquoted node id, a quoted string, a `$parameter`, a number or a boolean, so a second one is rejected as unsupported rather than dropped or kept, positioned at its value (`[archetype_node_id='x' and archetype_node_id=at0001]`, `[archetype_node_id=5 and archetype_node_id=6]`, `[at0001 and archetype_node_id=true]`, `[at0001 and archetype_node_id=$p]`). A lone numeric or boolean equality (`[archetype_node_id=5]`) is accepted and renders unchanged, as an ordinary comparison. Another operator (`archetype_node_id!='x'`, `archetype_node_id>5`) and a longer path (`name/archetype_node_id='x'`) are not node id constraints, so they are accepted beside a node id and repeatable. A bare name is reported as an unquoted value. `AqlPredicate` enforces the same single constraint when built.
   - Optionally followed by `, 'name'` or `, $name` (shorthand only)
   - Then `and path op value`, repeated as needed
   - Or comparisons only: `[path op value (and path op value)*]`. Any segment of a comparison path, the first included, may carry its own predicate, e.g. `[items[at0042]/value = 1]`.
@@ -101,6 +101,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - `NOT` binds more tightly than `AND`, and `AND` more tightly than `OR`, in both WHERE and CONTAINS.
 - Chains of the same operator are flattened into one n-ary node. Parenthesised groups stay nested.
 - ORDER BY takes paths over FROM variables. SELECT aliases are not accepted there.
+- Explicit SELECT aliases must be unique. This is our reading of the specification prose only, not of its grammar. Comparison is case-sensitive, so `AS a` and `AS A` coexist, unlike FROM variables; each repeat is a `Semantic` issue at the repeated alias name. Columns without `AS` are not aliases and are never compared.
 - Attribute names in paths may be reserved words.
 
 ### Unsupported (reported as `Unsupported` with `Construct`)
@@ -121,6 +122,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - The `NULL` literal (use `NOT EXISTS`)
 - URIs in `MATCHES`
 - Real literals a `decimal` cannot hold without rounding: more than 28 significant fractional digits, or a significand of 2^96 or more. These are rejected rather than silently rounded; trailing fractional zeros do not count.
+- Exponent notation (`1e5`, `2.5E-3`, `-1e+5`) in any number, including `LIMIT` and `OFFSET`; the issue is positioned at the start of the literal, its minus sign included. An `e` with no digits after its optional sign is not an exponent and stays an ordinary syntax error. The literal is judged before the parser reads the token after it, so this issue (and the over-precise real literal issue) is reported even when an illegal token such as `+` or `~` follows.
 
 ## Limits
 

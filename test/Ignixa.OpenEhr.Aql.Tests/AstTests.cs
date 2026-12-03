@@ -53,9 +53,48 @@ public class AstTests
     }
 
     [Fact]
+    public void GivenNodeIdBesideOtherOperatorOrLongerPathComparison_WhenPredicateCreated_ThenItIsAccepted()
+    {
+        AqlPredicate predicate = new AqlPredicate(
+            new AqlNodeId("at0001", At),
+            null,
+            [
+                NodeIdComparison(new AqlStringLiteral("x", At), AqlComparisonOperator.NotEqual),
+                NodeIdComparison(new AqlIntegerLiteral(5, At), AqlComparisonOperator.GreaterThan),
+                new AqlPredicateComparison(PlainPath("name", "archetype_node_id"), AqlComparisonOperator.Equal, new AqlStringLiteral("y", At), At),
+            ],
+            At);
+
+        predicate.ToString().ShouldBe("[at0001 and archetype_node_id!='x' and archetype_node_id>5 and name/archetype_node_id='y']");
+    }
+
+    [Fact]
+    public void GivenSingleNumericNodeIdEquality_WhenPredicateCreated_ThenItIsAcceptedAndRenderedUnchanged()
+    {
+        AqlPredicate predicate = new AqlPredicate(null, null, [NodeIdComparison(new AqlIntegerLiteral(5, At))], At);
+
+        predicate.ToString().ShouldBe("[archetype_node_id=5]");
+    }
+
+    [Fact]
     public void GivenImplicitEhrIdWithNonStringValue_WhenCreated_ThenArgumentExceptionIsThrown()
     {
         Should.Throw<ArgumentException>(() => AqlEhrIdPredicate.Implicit(new AqlIntegerLiteral(5, At)));
+    }
+
+    [Fact]
+    public void GivenPublishedThreeArgumentAqlColumnConstructor_WhenLookedUpAndInvoked_ThenItStillExistsAndLeavesAliasPositionNone()
+    {
+        // Callers compiled against the original constructor bind to its exact signature, so an optional parameter on a
+        // longer one is not a substitute: source compiles, but the old binary fails with MissingMethodException.
+        System.Reflection.ConstructorInfo? published = typeof(AqlColumn).GetConstructor([typeof(IAqlColumnExpression), typeof(string), typeof(AqlPosition)]);
+
+        published.ShouldNotBeNull();
+        published.IsPublic.ShouldBeTrue();
+        AqlColumn column = (AqlColumn)published.Invoke([Path(), "alias", At]);
+        column.Alias.ShouldBe("alias");
+        column.Position.ShouldBe(At);
+        column.AliasPosition.ShouldBe(AqlPosition.None);
     }
 
     [Fact]
@@ -64,6 +103,34 @@ public class AstTests
         AqlPath path = new AqlPath([new AqlPathSegment("system_id", null, At), new AqlPathSegment("value", null, At)], At);
 
         Should.Throw<ArgumentException>(() => new AqlEhrIdPredicate(path, new AqlParameter("id", At), At));
+    }
+
+    public static TheoryData<string, Func<AqlPath>> NonEhrIdPaths => new TheoryData<string, Func<AqlPath>>
+    {
+        { "first segment only", () => PlainPath("ehr_id") },
+        { "second segment only", () => PlainPath("value") },
+        { "extra trailing segment", () => PlainPath("ehr_id", "value", "x") },
+        { "reversed", () => PlainPath("value", "ehr_id") },
+        { "upper case first segment", () => PlainPath("EHR_ID", "value") },
+        { "upper case second segment", () => PlainPath("ehr_id", "VALUE") },
+        { "predicate on first segment", () => new AqlPath([new AqlPathSegment("ehr_id", NodePredicate(), At), new AqlPathSegment("value", null, At)], At) },
+        { "predicate on second segment", () => new AqlPath([new AqlPathSegment("ehr_id", null, At), new AqlPathSegment("value", NodePredicate(), At)], At) },
+    };
+
+    [Theory]
+    [MemberData(nameof(NonEhrIdPaths))]
+    public void GivenEhrIdPredicateWithPathThatIsNotExactlyEhrIdValue_WhenCreated_ThenArgumentExceptionIsThrown(string scenario, Func<AqlPath> path)
+    {
+        Should.Throw<ArgumentException>(() => new AqlEhrIdPredicate(path(), new AqlParameter("id", At), At), scenario);
+    }
+
+    [Fact]
+    public void GivenEhrIdValuePathWithoutPredicates_WhenCreated_ThenPredicateIsAccepted()
+    {
+        AqlEhrIdPredicate predicate = new AqlEhrIdPredicate(PlainPath("ehr_id", "value"), new AqlParameter("id", At), At);
+
+        predicate.IsImplicit.ShouldBeFalse();
+        predicate.ToString().ShouldBe("[ehr_id/value=$id]");
     }
 
     public static TheoryData<string, Func<object>> InvalidConstructions => new TheoryData<string, Func<object>>
@@ -78,12 +145,23 @@ public class AstTests
         { "single containment AND operand", () => new AqlContainmentAnd([new AqlClassExpression("OBSERVATION", "o", null, null, null, At)], At) },
         { "name without node id", () => new AqlPredicate(null, new AqlStringLiteral("x", At), [], At) },
         { "empty predicate", () => new AqlPredicate(null, null, [], At) },
+        { "node id and quoted node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlStringLiteral("at0002", At))], At) },
+        { "node id and parameter node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(Parameter())], At) },
+        { "two node id comparisons", () => new AqlPredicate(null, null, [NodeIdComparison(Parameter()), NodeIdComparison(new AqlStringLiteral("at0002", At))], At) },
+        { "null predicate comparison", () => new AqlPredicate(null, null, [null!], At) },
+        { "null predicate comparison beside valid", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlStringLiteral("x", At), AqlComparisonOperator.NotEqual), null!], At) },
+        { "node id and integer node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlIntegerLiteral(5, At))], At) },
+        { "node id and boolean node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlBooleanLiteral(true, At))], At) },
+        { "two numeric node id comparisons", () => new AqlPredicate(null, null, [NodeIdComparison(new AqlIntegerLiteral(5, At)), NodeIdComparison(new AqlIntegerLiteral(6, At))], At) },
+        { "string and boolean node id comparisons", () => new AqlPredicate(null, null, [NodeIdComparison(new AqlStringLiteral("at0002", At)), NodeIdComparison(new AqlBooleanLiteral(false, At))], At) },
         { "MIN without argument", () => new AqlAggregate(AqlAggregateFunction.Min, null, false, At) },
         { "MAX DISTINCT", () => new AqlAggregate(AqlAggregateFunction.Max, Path(), true, At) },
         { "COUNT DISTINCT *", () => new AqlAggregate(AqlAggregateFunction.Count, null, true, At) },
         { "reserved alias", () => new AqlColumn(Path(), "order", At) },
+        { "alias position without alias", () => new AqlColumn(Path(), null, At, new AqlPosition(1, 20)) },
         { "empty select", () => new AqlSelect(false, [], At) },
         { "empty path", () => new AqlPath([], At) },
+        { "null path segment", () => new AqlPath([new AqlPathSegment("value", null, At), null!], At) },
         { "invalid node id", () => new AqlNodeId("name", At) },
         { "invalid parameter name", () => new AqlParameter("ehr-id", At) },
         { "non-string LIKE pattern", () => new AqlLike(Path(), new AqlIntegerLiteral(1, At), At) },
@@ -98,6 +176,14 @@ public class AstTests
     public void GivenInvalidNode_WhenConstructed_ThenArgumentExceptionIsThrown(string scenario, Func<object> construct)
     {
         Should.Throw<ArgumentException>(construct, scenario);
+    }
+
+    [Fact]
+    public void GivenNullPredicateComparison_WhenConstructed_ThenArgumentExceptionNamesComparisons()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(() => new AqlPredicate(null, null, [null!], At));
+
+        exception.ParamName.ShouldBe("comparisons");
     }
 
     [Fact]
@@ -202,6 +288,14 @@ public class AstTests
     };
 
     private static AqlParameter Parameter() => new AqlParameter("p", At);
+
+    private static AqlPath PlainPath(params string[] attributes) =>
+        new AqlPath([.. attributes.Select(attribute => new AqlPathSegment(attribute, null, At))], At);
+
+    private static AqlPredicate NodePredicate() => new AqlPredicate(new AqlNodeId("at0001", At), null, [], At);
+
+    private static AqlPredicateComparison NodeIdComparison(AqlOperand value, AqlComparisonOperator comparisonOperator = AqlComparisonOperator.Equal) =>
+        new AqlPredicateComparison(PlainPath("archetype_node_id"), comparisonOperator, value, At);
 
     private static AqlIdentifiedPath Path() =>
         new AqlIdentifiedPath("o", null, new AqlPath([new AqlPathSegment("value", null, At)], At), At);

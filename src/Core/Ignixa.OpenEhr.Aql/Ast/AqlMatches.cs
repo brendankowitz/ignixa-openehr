@@ -32,5 +32,5 @@ public sealed class AqlMatches : AqlCondition
 
     public ImmutableArray<AqlOperand> Values { get; }
 
-    public override string ToString() => $"{Left} MATCHES {{{string.Join(", ", Values)}}}";
+    internal override string Render() => $"{Left} MATCHES {{{string.Join(", ", Values)}}}";
 }

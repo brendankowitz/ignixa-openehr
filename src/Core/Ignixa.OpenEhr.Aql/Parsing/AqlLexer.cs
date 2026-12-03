@@ -161,6 +161,22 @@ internal sealed class AqlLexer
             ReadWhile(char.IsAsciiDigit);
         }
 
+        // An exponent stays in the Number token so the parser can report the whole literal as unsupported; 'e' or
+        // 'E' with no digits after its optional sign is not an exponent and lexes as the following identifier.
+        if (Current is 'e' or 'E')
+        {
+            int digit = _offset + (Next is '+' or '-' ? 2 : 1);
+            if (digit < _text.Length && char.IsAsciiDigit(_text[digit]))
+            {
+                while (_offset < digit)
+                {
+                    Advance();
+                }
+
+                ReadWhile(char.IsAsciiDigit);
+            }
+        }
+
         return new Token(TokenKind.Number, _text[begin.._offset], start);
     }
 

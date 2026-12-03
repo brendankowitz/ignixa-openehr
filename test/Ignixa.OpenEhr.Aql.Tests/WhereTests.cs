@@ -125,8 +125,93 @@ public class WhereTests
     {
         AqlCondition condition = Aql.Where("o/a = 1 AND o/b = 2 OR NOT o/c = 3 AND o/d = 4");
 
-        condition.ToString().ShouldBe("((o/a = 1 AND o/b = 2) OR (NOT o/c = 3 AND o/d = 4))");
+        condition.ToString().ShouldBe("o/a = 1 AND o/b = 2 OR NOT o/c = 3 AND o/d = 4");
+        Shape(condition).ShouldBe("or(and(o/a = 1,o/b = 2),and(not(o/c = 3),o/d = 4))");
     }
+
+    [Theory]
+    [InlineData("o/a = 1 AND o/b = 2 OR o/c = 3", "o/a = 1 AND o/b = 2 OR o/c = 3", "or(and(o/a = 1,o/b = 2),o/c = 3)")]
+    [InlineData("o/a = 1 OR o/b = 2 AND o/c = 3", "o/a = 1 OR o/b = 2 AND o/c = 3", "or(o/a = 1,and(o/b = 2,o/c = 3))")]
+    [InlineData("(o/a = 1 OR o/b = 2) AND o/c = 3", "(o/a = 1 OR o/b = 2) AND o/c = 3", "and(or(o/a = 1,o/b = 2),o/c = 3)")]
+    [InlineData("o/a = 1 AND (o/b = 2 OR o/c = 3)", "o/a = 1 AND (o/b = 2 OR o/c = 3)", "and(o/a = 1,or(o/b = 2,o/c = 3))")]
+    [InlineData("(o/a = 1 AND o/b = 2) AND o/c = 3", "(o/a = 1 AND o/b = 2) AND o/c = 3", "and(and(o/a = 1,o/b = 2),o/c = 3)")]
+    [InlineData("o/a = 1 AND (o/b = 2 AND o/c = 3)", "o/a = 1 AND (o/b = 2 AND o/c = 3)", "and(o/a = 1,and(o/b = 2,o/c = 3))")]
+    [InlineData("o/a = 1 OR (o/b = 2 OR o/c = 3)", "o/a = 1 OR (o/b = 2 OR o/c = 3)", "or(o/a = 1,or(o/b = 2,o/c = 3))")]
+    [InlineData("(o/a = 1 OR o/b = 2) OR o/c = 3", "(o/a = 1 OR o/b = 2) OR o/c = 3", "or(or(o/a = 1,o/b = 2),o/c = 3)")]
+    [InlineData("NOT (o/a = 1 AND o/b = 2)", "NOT (o/a = 1 AND o/b = 2)", "not(and(o/a = 1,o/b = 2))")]
+    [InlineData("NOT (o/a = 1 OR o/b = 2) AND o/c = 3", "NOT (o/a = 1 OR o/b = 2) AND o/c = 3", "and(not(or(o/a = 1,o/b = 2)),o/c = 3)")]
+    [InlineData("NOT (NOT (o/a = 1))", "NOT NOT o/a = 1", "not(not(o/a = 1))")]
+    [InlineData("(NOT o/a = 1) AND o/b = 2", "NOT o/a = 1 AND o/b = 2", "and(not(o/a = 1),o/b = 2)")]
+    [InlineData("((o/a = 1))", "o/a = 1", "o/a = 1")]
+    [InlineData("NOT EXISTS o/x AND o/y LIKE 'z' OR (o/w MATCHES {1})", "NOT EXISTS o/x AND o/y LIKE 'z' OR o/w MATCHES {1}", "or(and(not(EXISTS o/x),o/y LIKE 'z'),o/w MATCHES {1})")]
+    [InlineData("o/a = 1 AND NOT (o/b = 2 OR o/c = 3) OR o/d = 4", "o/a = 1 AND NOT (o/b = 2 OR o/c = 3) OR o/d = 4", "or(and(o/a = 1,not(or(o/b = 2,o/c = 3))),o/d = 4)")]
+    public void GivenWhere_WhenRenderedAndReparsed_ThenOnlyParenthesesThatChangeTheTreeAreEmittedAndShapeIsPreserved(
+        string where,
+        string expected,
+        string shape)
+    {
+        AqlCondition parsed = Aql.Where(where);
+        Shape(parsed).ShouldBe(shape);
+
+        string rendered = parsed.ToString();
+
+        rendered.ShouldBe(expected);
+        AqlCondition reparsed = Aql.Where(rendered);
+        Shape(reparsed).ShouldBe(shape, rendered);
+        reparsed.ToString().ShouldBe(rendered);
+    }
+
+    [Fact]
+    public void GivenMaximumDepthOfNegations_WhenRenderedAndReparsed_ThenTheTextIsUnchangedAndReparses()
+    {
+        string where = string.Concat(Enumerable.Repeat("NOT ", AqlParser.MaxNestingDepth)) + "o/a = 1";
+        AqlCondition parsed = Aql.Where(where);
+
+        string rendered = parsed.ToString();
+
+        rendered.ShouldBe(where);
+        Shape(Aql.Where(rendered)).ShouldBe(Shape(parsed));
+    }
+
+    [Fact]
+    public void GivenNegationsBelowMaximumDepthOverAGroup_WhenRenderedAndReparsed_ThenTheGroupIsTheOnlyParenthesis()
+    {
+        string where = string.Concat(Enumerable.Repeat("NOT ", AqlParser.MaxNestingDepth - 1)) + "(o/a = 1 OR o/b = 2)";
+        AqlCondition parsed = Aql.Where(where);
+
+        string rendered = parsed.ToString();
+
+        rendered.ShouldBe(where);
+        Shape(Aql.Where(rendered)).ShouldBe(Shape(parsed));
+    }
+
+    [Fact]
+    public void GivenLegalGroupsNestedToMaximumDepth_WhenRenderedAndReparsed_ThenTheRenderingStaysWithinTheLimit()
+    {
+        // Each level is OR(AND(previous, x), y): the previous OR needs one group, the AND and the outer OR need none.
+        string where = "c/a = 1 AND c/b = 1 OR c/c = 1";
+        for (int level = 2; level <= AqlParser.MaxNestingDepth + 1; level++)
+        {
+            where = $"({where}) AND c/b = {level} OR c/c = {level}";
+        }
+
+        AqlCondition parsed = Aql.Where(where);
+
+        string rendered = parsed.ToString();
+
+        rendered.ShouldBe(where);
+        AqlParseResult reparsed = AqlParser.Parse("SELECT c FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o WHERE " + rendered);
+        reparsed.Issues.ShouldBeEmpty(rendered);
+        Shape(reparsed.Query.ShouldNotBeNull().Where.ShouldNotBeNull()).ShouldBe(Shape(parsed));
+    }
+
+    private static string Shape(AqlCondition condition) => condition switch
+    {
+        AqlAnd and => "and(" + string.Join(",", and.Operands.Select(Shape)) + ")",
+        AqlOr or => "or(" + string.Join(",", or.Operands.Select(Shape)) + ")",
+        AqlNot not => "not(" + Shape(not.Operand) + ")",
+        _ => condition.ToString()!,
+    };
 
     [Fact]
     public void GivenParenthesesAroundOr_WhenParsed_ThenGroupStaysNestedUnderAnd()
@@ -153,7 +238,7 @@ public class WhereTests
 
         and.Operands[0].ShouldBeOfType<AqlExists>().Path.ToString().ShouldBe("o/data[at0001]/events[at0006]");
         and.Operands[1].ShouldBeOfType<AqlNot>().Operand.ShouldBeOfType<AqlExists>().Path.Variable.ShouldBe("c");
-        and.ToString().ShouldBe("(EXISTS o/data[at0001]/events[at0006] AND NOT EXISTS c/context/other_context)");
+        and.ToString().ShouldBe("EXISTS o/data[at0001]/events[at0006] AND NOT EXISTS c/context/other_context");
     }
 
     [Fact]

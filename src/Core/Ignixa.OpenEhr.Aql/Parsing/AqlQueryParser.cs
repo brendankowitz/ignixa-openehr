@@ -65,7 +65,7 @@ internal sealed class AqlQueryParser
     private static AqlEhrIdPredicate ToEhrId(AqlPredicate predicate)
     {
         if (predicate is { ArchetypeNodeId: null, Comparisons: [{ Operator: AqlComparisonOperator.Equal } comparison] }
-            && comparison.Path.ToString() == "ehr_id/value"
+            && comparison.Path.IsPlainPath("ehr_id", "value")
             && comparison.Value is AqlStringLiteral or AqlParameter)
         {
             return new AqlEhrIdPredicate(comparison.Path, comparison.Value, predicate.Position);
@@ -91,7 +91,7 @@ internal sealed class AqlQueryParser
         }
 
         if (predicate is { ArchetypeNodeId: null, Comparisons: [{ Operator: AqlComparisonOperator.Equal } comparison] }
-            && comparison.Path.ToString() == "archetype_node_id")
+            && comparison.Path.IsPlainPath("archetype_node_id"))
         {
             switch (comparison.Value)
             {
@@ -110,6 +110,11 @@ internal sealed class AqlQueryParser
 
     private static AqlLiteral ParseNumber(string text, AqlPosition position)
     {
+        if (HasExponent(text))
+        {
+            throw UnsupportedExponent(text, position);
+        }
+
         if (text.Contains('.', StringComparison.Ordinal))
         {
             if (!decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal real))
@@ -129,6 +134,12 @@ internal sealed class AqlQueryParser
             ? new AqlIntegerLiteral(integer, position)
             : throw Syntax($"Integer literal {text} is out of range.", position);
     }
+
+    /// <summary>True when the lexer's number text carries an exponent: only a number token can contain 'e' or 'E'.</summary>
+    private static bool HasExponent(string text) => text.AsSpan().IndexOfAny('e', 'E') >= 0;
+
+    private static ParseAbortedException UnsupportedExponent(string text, AqlPosition position) =>
+        Unsupported("exponent notation", $"Number {text} uses exponent notation, which is not supported; write the value out in full.", position);
 
     /// <summary>
     /// True when <paramref name="text"/> (lexer form <c>-?digits.digits</c>) has a decimal representation with no
@@ -190,6 +201,7 @@ internal sealed class AqlQueryParser
         }
 
         string? alias = null;
+        AqlPosition aliasPosition = AqlPosition.None;
         if (AcceptKeyword("AS"))
         {
             if (_current.Kind != TokenKind.Identifier || !AqlSyntax.IsVariableName(_current.Text))
@@ -198,10 +210,11 @@ internal sealed class AqlQueryParser
             }
 
             alias = _current.Text;
+            aliasPosition = _current.Position;
             Advance();
         }
 
-        return new AqlColumn(expression, alias, start.Position);
+        return new AqlColumn(expression, alias, start.Position, aliasPosition);
     }
 
     private AqlAggregate ParseAggregate()
@@ -534,6 +547,17 @@ internal sealed class AqlQueryParser
     private int ParseCount(string clause, int minimum)
     {
         Token token = _current;
+        if (token.Kind == TokenKind.Number && HasExponent(token.Text))
+        {
+            throw UnsupportedExponent(token.Text, token.Position);
+        }
+
+        if (token.Kind == TokenKind.Minus && Peek() is { Kind: TokenKind.Number } digits && HasExponent(digits.Text))
+        {
+            // The sign is its own token, so the literal starts at the minus, as it does in a value.
+            throw UnsupportedExponent("-" + digits.Text, token.Position);
+        }
+
         if (token.Kind != TokenKind.Number
             || !int.TryParse(token.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int value)
             || value < minimum)
@@ -619,6 +643,9 @@ internal sealed class AqlQueryParser
             }
         }
 
+        // At most one archetype node id constraint, in any form and either order: the shorthand, the standard
+        // archetype_node_id equality with an unquoted node id, or the same with a quoted string or a parameter.
+        bool nodeIdConstrained = nodeId is not null || comparisons.Any(comparison => comparison.ConstrainsArchetypeNodeId);
         while (AcceptKeyword("AND"))
         {
             if (!IsStandardNodeIdHead())
@@ -627,15 +654,24 @@ internal sealed class AqlQueryParser
                 continue;
             }
 
+            int comparisonCount = comparisons.Count;
             AqlOperand? standardNodeId = ParseStandardNodeIdHead(comparisons);
-            if (standardNodeId is not null && nodeId is not null)
+            AqlOperand? constrainingValue = standardNodeId
+                ?? (comparisons.Count > comparisonCount && comparisons[^1].ConstrainsArchetypeNodeId ? comparisons[^1].Value : null);
+            if (constrainingValue is null)
+            {
+                continue;
+            }
+
+            if (nodeIdConstrained)
             {
                 throw Unsupported(
                     "multiple archetype node ids in predicate",
                     "A predicate may constrain the archetype node id only once.",
-                    standardNodeId.Position);
+                    constrainingValue.Position);
             }
 
+            nodeIdConstrained = true;
             nodeId ??= standardNodeId;
         }
 
@@ -746,18 +782,21 @@ internal sealed class AqlQueryParser
                 Advance();
                 return new AqlStringLiteral(token.Text, token.Position);
             case TokenKind.Number:
+                // Validate before Advance: lexing the next token can throw and would mask this issue.
+                AqlLiteral number = ParseNumber(token.Text, token.Position);
                 Advance();
-                return ParseNumber(token.Text, token.Position);
+                return number;
             case TokenKind.Minus:
-                Advance();
-                Token digits = _current;
+                Token digits = Peek();
                 if (digits.Kind != TokenKind.Number)
                 {
                     throw Syntax($"Expected a number after '-', found {digits.Describe()}.", digits.Position);
                 }
 
+                AqlLiteral negative = ParseNumber("-" + digits.Text, token.Position);
                 Advance();
-                return ParseNumber("-" + digits.Text, token.Position);
+                Advance();
+                return negative;
             case TokenKind.Parameter:
                 Advance();
                 return new AqlParameter(token.Text, token.Position);

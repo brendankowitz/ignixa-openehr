@@ -19,5 +19,7 @@ public sealed class AqlOr : AqlCondition
 
     public ImmutableArray<AqlCondition> Operands { get; }
 
-    public override string ToString() => "(" + string.Join(" OR ", Operands) + ")";
+    internal override int Binding => OrBinding;
+
+    internal override string Render() => string.Join(" OR ", Operands.Select(operand => RenderOperand(operand, AndBinding)));
 }
