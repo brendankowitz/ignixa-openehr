@@ -50,6 +50,9 @@ internal static class ExactDecimal
         var writtenScale = fractionLength - exponent;
         if (digits.Length == 0)
         {
+            // Zero is exact at any scale: keep the written one (0.00 stays 0.00), up to the decimal maximum. A sign
+            // on zero carries no value, so -0.0 becomes 0.0.
+            value = new decimal(0, 0, 0, false, (byte)Math.Clamp(writtenScale, 0, MaxScale));
             return true;
         }
 

@@ -232,11 +232,13 @@ public class TypedValidationTests
                         value: 1.5
                       - path: true
                         value: false
+                      - path: magnitude
+                        value: 0.00
             """);
 
         result.Issues.ShouldBeEmpty();
         result.Document.ShouldBeOfType<ModelDocument>().Mappings[0].Manual[0].OpenEhr
-            .ShouldBe([new ManualEntry("253", "1.5"), new ManualEntry("true", "false")]);
+            .ShouldBe([new ManualEntry("253", "1.5"), new ManualEntry("true", "false"), new ManualEntry("magnitude", "0.00")]);
     }
 
     [Fact]
