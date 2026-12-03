@@ -106,7 +106,9 @@ rejects:
   or more than one colon)
 - constraint objects or assertion expressions nested more than 64 levels deep (counted separately), and
   template `default_value` data more than 64 elements deep. The CNF corpus reaches 12 and 2.
-- malformed numbers, booleans, interval bounds and ISO 8601 values
+- malformed numbers, booleans, interval bounds and ISO 8601 values. Both `lower_included` and
+  `upper_included`, when present, must be XML booleans even on an unbounded side (where they are then
+  ignored, since an unbounded side is never included).
 - duplicate term codes, term items or ontology languages
 
 DTDs are prohibited, and no external resource is resolved. Semantic rules are left to template

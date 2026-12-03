@@ -219,6 +219,32 @@ public class ParserTests
         Fixtures.ParseXmlFails(xml).Reason.ShouldContain(fragment);
     }
 
+    [Theory]
+    [InlineData("lower", true, false)]
+    [InlineData("upper", true, false)]
+    [InlineData("lower", false, false)]
+    [InlineData("upper", false, false)]
+    [InlineData("lower", true, true)]
+    [InlineData("upper", true, true)]
+    public void GivenIntervalIncludedFlagThatIsNotAnXmlBoolean_WhenParsing_ThenItIsRejectedAtTheFlagEvenWhenThatSideIsUnbounded(
+        string side, bool unbounded, bool isoRange)
+    {
+        var (bound, other) = isoRange ? ("2020-01-01", "2030-01-01") : ("0", "1");
+        var otherSide = side == "lower" ? "upper" : "lower";
+        var interval =
+            $"\n<{side}_included>yes</{side}_included><{otherSide}_included>true</{otherSide}_included>" +
+            $"<{side}_unbounded>{(unbounded ? "true" : "false")}</{side}_unbounded><{otherSide}_unbounded>false</{otherSide}_unbounded>" +
+            (unbounded ? string.Empty : $"<{side}>{bound}</{side}>") + $"<{otherSide}>{other}</{otherSide}>";
+        var xml = Template(definitionContent: isoRange
+            ? Attribute("date", Primitive("DATE", "C_DATE", $"<range>{interval}</range>"))
+            : $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>x</rm_attribute_name><existence>{interval}</existence></attributes>");
+
+        var error = Fixtures.ParseXmlFails(xml);
+
+        error.Reason.ShouldContain($"invalid boolean value 'yes' in '{side}_included'");
+        (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, xml.IndexOf($"<{side}_included>yes", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void GivenComponentOntology_WhenReadingATermInAnotherLanguage_ThenTheOntologyForThatArchetypeIsUsed()
     {

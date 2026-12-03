@@ -53,25 +53,32 @@ internal static partial class PrimitiveReader
         where T : struct
     {
         var interval = new OptElement(element, IntervalShape);
-        var (lower, lowerIncluded) = Side<T?>(interval, "lower", e => bound(e));
-        var (upper, upperIncluded) = Side<T?>(interval, "upper", e => bound(e));
+        var (lowerFlag, upperFlag) = (Included(interval, "lower"), Included(interval, "upper"));
+        var (lower, lowerIncluded) = Side<T?>(interval, "lower", lowerFlag, e => bound(e));
+        var (upper, upperIncluded) = Side<T?>(interval, "upper", upperFlag, e => bound(e));
         return new Interval<T>(lower, lowerIncluded, upper, upperIncluded);
     }
 
     private static Iso8601Interval ReadIsoInterval(XElement element, IsoKind kind)
     {
         var interval = new OptElement(element, IntervalShape);
-        var (lower, lowerIncluded) = Side(interval, "lower", e => (string?)Iso(e, kind));
-        var (upper, upperIncluded) = Side(interval, "upper", e => (string?)Iso(e, kind));
+        var (lowerFlag, upperFlag) = (Included(interval, "lower"), Included(interval, "upper"));
+        var (lower, lowerIncluded) = Side(interval, "lower", lowerFlag, e => (string?)Iso(e, kind));
+        var (upper, upperIncluded) = Side(interval, "upper", upperFlag, e => (string?)Iso(e, kind));
         return new Iso8601Interval(lower, lowerIncluded, upper, upperIncluded);
     }
 
+    // Lexed before either side is normalized, so a malformed flag is an error even on an unbounded side.
+    // An absent flag means included.
+    private static bool Included(OptElement interval, string side) =>
+        interval.Optional($"{side}_included") is not { } flag || OptElement.ToBoolean(flag);
+
     /// <summary>
-    /// Reads one side of an interval: the bound is present exactly when the side is bounded; an
-    /// absent <c>*_included</c> flag means included, and an unbounded side is never included.
+    /// Reads one side of an interval: the bound is present exactly when the side is bounded, and an
+    /// unbounded side is never included, whatever its lexed <paramref name="included"/> flag says.
     /// <typeparamref name="T"/> is nullable so that an unbounded side reads as <see langword="null"/>.
     /// </summary>
-    private static (T? Bound, bool Included) Side<T>(OptElement interval, string side, Func<XElement, T> bound)
+    private static (T? Bound, bool Included) Side<T>(OptElement interval, string side, bool included, Func<XElement, T> bound)
     {
         var unbounded = OptElement.ToBoolean(interval.Required($"{side}_unbounded"));
         var value = interval.Optional(side);
@@ -82,7 +89,6 @@ internal static partial class PrimitiveReader
                 : throw OptElement.Error(value, $"'{side}' must be absent when '{side}_unbounded' is true");
         }
 
-        var included = interval.Optional($"{side}_included") is not { } flag || OptElement.ToBoolean(flag);
         return (bound(value ?? interval.Required(side)), included);
     }
 
