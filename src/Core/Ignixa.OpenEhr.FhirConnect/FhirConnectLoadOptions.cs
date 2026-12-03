@@ -1,0 +1,47 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.FhirConnect;
+
+/// <summary>
+/// Resource limits applied to every FHIR Connect file before and while its YAML is read, so a
+/// hostile or accidental file cannot exhaust memory or time. A file that exceeds a limit is rejected
+/// with a <see cref="FhirConnectIssueCodes.YamlLimit"/> issue.
+/// </summary>
+public sealed record FhirConnectLoadOptions
+{
+    /// <summary>Maximum UTF-8 size of a file, checked before parsing. Default 1 MiB.</summary>
+    public int MaxFileBytes
+    {
+        get;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 1_048_576;
+
+    /// <summary>Maximum nesting of YAML mappings and sequences (the root mapping is depth 1). Default 64.</summary>
+    public int MaxDepth
+    {
+        get;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 64;
+
+    /// <summary>Maximum number of YAML nodes (keys, scalars, mappings and sequences). Default 100,000.</summary>
+    public int MaxNodes
+    {
+        get;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 100_000;
+}

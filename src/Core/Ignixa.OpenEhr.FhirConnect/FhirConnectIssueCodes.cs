@@ -1,0 +1,34 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.FhirConnect;
+
+/// <summary>Values of <see cref="FhirConnectIssue.Code"/>.</summary>
+public static class FhirConnectIssueCodes
+{
+    /// <summary>The file is not well-formed YAML.</summary>
+    public const string YamlSyntax = "yaml-syntax";
+
+    /// <summary>The file exceeds a <see cref="FhirConnectLoadOptions"/> limit (bytes, depth or nodes).</summary>
+    public const string YamlLimit = "yaml-limit";
+
+    /// <summary>The file uses a YAML construct that is never accepted (anchors, aliases, custom tags, several documents, duplicate or non-string keys) or is empty.</summary>
+    public const string YamlUnsupported = "yaml-unsupported";
+
+    /// <summary>The document violates the pinned FHIR Connect JSON Schema.</summary>
+    public const string Schema = "schema";
+
+    /// <summary>A value is present but not acceptable (unknown enum term, wrong type, non-finite number, conflicting values).</summary>
+    public const string InvalidValue = "invalid-value";
+
+    /// <summary>A key is not allowed at its position.</summary>
+    public const string UnknownKey = "unknown-key";
+
+    /// <summary>A required key is absent.</summary>
+    public const string MissingKey = "missing-key";
+
+    /// <summary>A FHIR Connect construct that this version does not execute; see <see cref="FhirConnectFeatures"/>.</summary>
+    public const string UnsupportedFeature = "unsupported-feature";
+}
