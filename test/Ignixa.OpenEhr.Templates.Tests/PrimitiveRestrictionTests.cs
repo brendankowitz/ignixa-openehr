@@ -13,7 +13,7 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 /// </summary>
 public class PrimitiveRestrictionTests
 {
-    private static readonly OperationalTemplate Restrictions = Fixtures.ParseXml(Template(definitionContent: string.Concat(
+    internal static readonly OperationalTemplate Restrictions = Fixtures.ParseXml(Template(definitionContent: string.Concat(
         Attribute("string", Primitive("STRING", "C_STRING", "<list>a</list><list>b</list><list_open>true</list_open><assumed_value>b</assumed_value>")),
         Attribute("integer", Primitive("INTEGER", "C_INTEGER", "<list>1</list><list>3</list><assumed_value>3</assumed_value>")),
         Attribute("real", Primitive("REAL", "C_REAL", $"<list>0.5</list><list>1.25</list>{Range("range", "0", "1.5", upperIncluded: false)}<assumed_value>0.5</assumed_value>")),

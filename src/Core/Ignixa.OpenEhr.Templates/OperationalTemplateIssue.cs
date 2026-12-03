@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.Templates;
 /// <param name="LinePosition">The 1-based position on <paramref name="LineNumber"/>.</param>
 /// <param name="NodeId">
 /// The at-code of the constraint object the issue concerns (for <c>unaddressable-children</c>, the dropped
-/// object; the message names the object that contained it), or <see langword="null"/> when it has none.
+/// object, and the message names the object that contained it; for <c>unapplied-template-constraint</c>, the
+/// template override's <c>node_id</c>), or <see langword="null"/> when it has none.
 /// </param>
 public sealed record OperationalTemplateIssue(
     OperationalTemplateIssueSeverity Severity,

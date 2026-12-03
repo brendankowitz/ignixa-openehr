@@ -88,17 +88,17 @@ internal static partial class PrimitiveReader
 
     private static CString ReadString(OptElement item) => new(
         item.OptionalText("pattern"),
-        item.Many("list").Select(OptElement.Text).ToArray(),
+        item.Many("list").Select(OptElement.Text).ToReadOnlyList(),
         item.Optional("list_open") is { } open ? OptElement.ToBoolean(open) : null,
         item.OptionalText("assumed_value"));
 
     private static CInteger ReadInteger(OptElement item) => new(
-        item.Many("list").Select(OptElement.ToInt32).ToArray(),
+        item.Many("list").Select(OptElement.ToInt32).ToReadOnlyList(),
         item.Optional("range") is { } range ? ReadInterval(range, OptElement.ToInt32) : null,
         item.Optional("assumed_value") is { } assumed ? OptElement.ToInt32(assumed) : null);
 
     private static CReal ReadReal(OptElement item) => new(
-        item.Many("list").Select(OptElement.ToDouble).ToArray(),
+        item.Many("list").Select(OptElement.ToDouble).ToReadOnlyList(),
         item.Optional("range") is { } range ? ReadInterval(range, OptElement.ToDouble) : null,
         item.Optional("assumed_value") is { } assumed ? OptElement.ToDouble(assumed) : null);
 

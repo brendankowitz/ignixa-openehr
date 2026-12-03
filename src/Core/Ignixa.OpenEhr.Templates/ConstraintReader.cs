@@ -18,13 +18,26 @@ internal static class ConstraintReader
     public const string UnaddressableChildrenCode = "unaddressable-children";
 
     /// <summary>
-    /// The deepest constraint object and the deepest assertion expression accepted, counted separately:
-    /// the definition and an assertion's top expression are at depth 1. The valid CNF corpus nests objects
-    /// at most 12 deep and expressions at most 2; the bound keeps recursion far from stack exhaustion.
+    /// The <see cref="OperationalTemplateIssue.Code"/> of a <c>C_ATTRIBUTE</c> in a template constraint override,
+    /// which is read (so syntax errors throw) but not applied to the definition.
+    /// </summary>
+    public const string UnappliedTemplateConstraintCode = "unapplied-template-constraint";
+
+    /// <summary>
+    /// The deepest constraint object, assertion expression and template default value element accepted,
+    /// each counted separately: the definition, an assertion's top expression, a template constraint override
+    /// and a <c>default_value</c> are at depth 1. The valid CNF corpus nests objects at most 12 deep and
+    /// expressions at most 2; the bound keeps recursion and XML copying far from stack exhaustion.
     /// </summary>
     public const int MaxNestingDepth = 64;
 
     private static readonly OptShape ObjectShape = new(["rm_type_name", "occurrences", "node_id"]);
+
+    // ITS-XML T_COMPLEX_OBJECT under the template's constraints: a C_COMPLEX_OBJECT plus an optional default_value.
+    // The CNF corpus writes the legacy form, a default_value with none of the object fields, which requires it.
+    private static readonly OptShape TemplateObjectShape = ObjectShape.With(["default_value"], repeated: ["attributes"]);
+
+    private static readonly string[] TemplateObjectFields = ["rm_type_name", "occurrences", "node_id", "attributes"];
 
     // children directly inside a C_COMPLEX_OBJECT, with no C_ATTRIBUTE naming the RM attribute they
     // constrain, are not addressable by path: they are dropped and reported as a warning issue. The CNF
@@ -135,11 +148,11 @@ internal static class ConstraintReader
             }
         }
 
-        return new ArchetypeTerm(code, items);
+        return new ArchetypeTerm(code, items.ToReadOnlyDictionary());
     }
 
     /// <summary>Reads the <c>ARCHETYPE_TERM</c>s of one element into a dictionary keyed by at-code.</summary>
-    public static Dictionary<string, ArchetypeTerm> ReadTerms(IEnumerable<XElement> elements)
+    public static IReadOnlyDictionary<string, ArchetypeTerm> ReadTerms(IEnumerable<XElement> elements)
     {
         var terms = new Dictionary<string, ArchetypeTerm>(StringComparer.Ordinal);
         foreach (var element in elements)
@@ -151,7 +164,39 @@ internal static class ConstraintReader
             }
         }
 
-        return terms;
+        return terms.ToReadOnlyDictionary();
+    }
+
+    /// <summary>
+    /// Reads a template constraint override (<c>T_COMPLEX_OBJECT</c>) under the template's <c>constraints</c>
+    /// and returns its <c>default_value</c>, or <see langword="null"/> when it has none. Its object fields and
+    /// attributes are read like any constraint, so syntax errors throw, but nothing is applied to the
+    /// definition: each attribute is reported as an <see cref="UnappliedTemplateConstraintCode"/> warning.
+    /// </summary>
+    public static XElement? ReadTemplateObject(XElement element, string rmAttributeName, string differentialPath, List<OperationalTemplateIssue> issues)
+    {
+        var templateObject = new OptElement(element, TemplateObjectShape);
+        if (!Array.Exists(TemplateObjectFields, name => templateObject.Optional(name) is not null))
+        {
+            return CheckValueDepth(templateObject.Required("default_value"));
+        }
+
+        var (rmTypeName, nodeId, _) = ReadObjectHeader(templateObject);
+        foreach (var attributeElement in templateObject.Many("attributes"))
+        {
+            var attribute = ReadAttribute(attributeElement, issues, depth: 1);
+            var info = (IXmlLineInfo)attributeElement;
+            issues.Add(new OperationalTemplateIssue(
+                OperationalTemplateIssueSeverity.Warning,
+                UnappliedTemplateConstraintCode,
+                $"template constraint on '{attribute.RmAttributeName}' of {rmTypeName} {nodeId ?? "without node id"} " +
+                    $"(T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}') is not applied to the definition",
+                info.LineNumber,
+                info.LinePosition,
+                nodeId));
+        }
+
+        return templateObject.Optional("default_value") is { } value ? CheckValueDepth(value) : null;
     }
 
     private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues, int depth)
@@ -191,8 +236,26 @@ internal static class ConstraintReader
         }
     }
 
-    private static CAttribute[] ReadAttributes(OptElement element, List<OperationalTemplateIssue> issues, int depth) =>
-        element.Many("attributes").Select(attribute => ReadAttribute(attribute, issues, depth)).ToArray();
+    // Iterative, so arbitrarily deep data is rejected before the parser copies and serializes it. Children are
+    // pushed in reverse so the first element past the bound in document order is the one reported.
+    private static XElement CheckValueDepth(XElement value)
+    {
+        var pending = new Stack<(XElement Element, int Depth)>();
+        pending.Push((value, 1));
+        while (pending.TryPop(out var next))
+        {
+            CheckDepth(next.Element, next.Depth);
+            foreach (var child in next.Element.Elements().Reverse())
+            {
+                pending.Push((child, next.Depth + 1));
+            }
+        }
+
+        return value;
+    }
+
+    private static IReadOnlyList<CAttribute> ReadAttributes(OptElement element, List<OperationalTemplateIssue> issues, int depth) =>
+        element.Many("attributes").Select(attribute => ReadAttribute(attribute, issues, depth)).ToReadOnlyList();
 
     // The dropped object is read in full so malformed content is still a syntax error rather than hidden by
     // the drop; only the result is discarded. No RM attribute is inferred for it.
@@ -232,7 +295,7 @@ internal static class ConstraintReader
             ReadObjectId(element.Required("archetype_id")),
             element.Optional("template_id") is { } templateId ? ReadObjectId(templateId) : null,
             ReadTerms(element.Many("term_definitions")),
-            element.Many("term_bindings").SelectMany(ReadTermBindings).ToArray());
+            element.Many("term_bindings").SelectMany(ReadTermBindings).ToReadOnlyList());
     }
 
     private static IEnumerable<TermBinding> ReadTermBindings(XElement element)
@@ -252,8 +315,8 @@ internal static class ConstraintReader
             rmTypeName,
             nodeId,
             occurrences,
-            element.Many("includes").Select(ReadAssertion).ToArray(),
-            element.Many("excludes").Select(ReadAssertion).ToArray());
+            element.Many("includes").Select(ReadAssertion).ToReadOnlyList(),
+            element.Many("excludes").Select(ReadAssertion).ToReadOnlyList());
     }
 
     private static ArchetypeInternalRef ReadInternalRef(OptElement element)
@@ -283,7 +346,7 @@ internal static class ConstraintReader
             nodeId,
             occurrences,
             element.Optional("terminology_id") is { } terminology ? ReadObjectId(terminology) : null,
-            element.Many("code_list").Select(code => OptElement.Text(code).Trim()).ToArray(),
+            element.Many("code_list").Select(code => OptElement.Text(code).Trim()).ToReadOnlyList(),
             element.Optional("assumed_value") is { } assumed ? ReadCodePhrase(assumed) : null,
             referenceSet ? element.RequiredText("referenceSetUri").Trim() : null);
     }
@@ -296,7 +359,7 @@ internal static class ConstraintReader
             nodeId,
             occurrences,
             element.Optional("property") is { } property ? ReadCodePhrase(property) : null,
-            element.Many("list").Select(ReadQuantityItem).ToArray(),
+            element.Many("list").Select(ReadQuantityItem).ToReadOnlyList(),
             element.Optional("assumed_value") is { } assumed ? ReadQuantityValue(assumed) : null);
     }
 
@@ -327,7 +390,7 @@ internal static class ConstraintReader
             rmTypeName,
             nodeId,
             occurrences,
-            element.Many("list").Select(ReadOrdinal).ToArray(),
+            element.Many("list").Select(ReadOrdinal).ToReadOnlyList(),
             element.Optional("assumed_value") is { } assumed ? ReadOrdinal(assumed) : null);
     }
 
@@ -357,7 +420,7 @@ internal static class ConstraintReader
             PrimitiveReader.ReadInterval(attribute.Required("existence"), OptElement.ToInt32),
             multiple ? ReadCardinality(attribute.Required("cardinality")) : null,
             attribute.Optional("match_negated") is { } negated ? OptElement.ToBoolean(negated) : null,
-            attribute.Many("children").Select(child => ReadObject(child, issues, depth + 1)).ToArray());
+            attribute.Many("children").Select(child => ReadObject(child, issues, depth + 1)).ToReadOnlyList());
     }
 
     private static Cardinality ReadCardinality(XElement element)
@@ -379,7 +442,7 @@ internal static class ConstraintReader
             assertion.Many("variables")
                 .Select(variable => new OptElement(variable, VariableShape))
                 .Select(variable => new AssertionVariable(variable.RequiredText("name"), variable.RequiredText("definition")))
-                .ToArray());
+                .ToReadOnlyList());
     }
 
     private static ExprItem ReadExpression(XElement element, int depth)

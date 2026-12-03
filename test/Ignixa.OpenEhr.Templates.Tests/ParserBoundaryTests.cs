@@ -169,7 +169,6 @@ public class ParserBoundaryTests
     [InlineData("<attributes><differential_path>/a</differential_path></attributes>", "missing required element 'rm_attribute_name'")]
     [InlineData("<attributes><rm_attribute_name>value</rm_attribute_name><children /><differential_path>/a</differential_path></attributes>", "missing required element 'default_value'")]
     [InlineData("<attributes><rm_attribute_name>value</rm_attribute_name><children><default_value /></children><differential_path>/a</differential_path></attributes>", "missing xsi:type")]
-    [InlineData("<attributes><rm_attribute_name>value</rm_attribute_name><children><rm_type_name>DV_TEXT</rm_type_name></children><differential_path>/a</differential_path></attributes>", "unexpected element 'rm_type_name'")]
     [InlineData("<attributes><rm_attribute_name>a</rm_attribute_name><rm_attribute_name>b</rm_attribute_name><differential_path>/a</differential_path></attributes>", "duplicate element 'rm_attribute_name'")]
     [InlineData("<surprise />", "unexpected element 'surprise'")]
     public void GivenMalformedConstraintsSection_WhenParsing_ThenItIsASyntaxError(string content, string fragment)

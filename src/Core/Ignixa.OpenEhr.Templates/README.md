@@ -14,7 +14,9 @@ string? text = template.TermText(bloodPressureRoot, "at0004", "en"); // "Systoli
 
 ## Model
 
-The model mirrors AOM 1.4. Every type is immutable and safe to share across threads.
+The model mirrors AOM 1.4. Every type is immutable and safe to share across threads. Every collection the
+parser returns, nested ones included, is a `ReadOnlyCollection<T>` or a `FrozenDictionary`, so casting it
+back to a mutable interface and writing to it throws `NotSupportedException`.
 
 | Type | AOM 1.4 |
 |---|---|
@@ -72,10 +74,19 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
 - `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on),
   so the library takes no Reference Model dependency.
 
-`Template.xsd` derives `T_COMPLEX_OBJECT` from `C_COMPLEX_OBJECT`, but the CNF corpus
-(`ehrn_vital_signs.v2.opt`) writes only `default_value` there. Only `default_value` is accepted, and it
-is required: an OPT that also writes the `C_COMPLEX_OBJECT` fields there is rejected rather than read in
-part.
+Each `children` element there is a `T_COMPLEX_OBJECT` override. Two forms are accepted:
+
+- **Schema form.** `Template.xsd` derives `T_COMPLEX_OBJECT` from `C_COMPLEX_OBJECT`: the header
+  (`rm_type_name`, `occurrences`, `node_id`), repeatable `attributes`, and an optional `default_value`.
+  The header and attributes are read with the same syntax checks as the definition, so malformed ones
+  throw. Only the default is kept. A header-only override yields no default. Each top-level
+  `attributes` element is reported as an `unapplied-template-constraint` warning (see below), because
+  overrides are not merged into `Definition`; header occurrences are checked but not reported.
+- **Legacy form.** The CNF corpus (`ehrn_vital_signs.v2.opt`) writes only `default_value`. With no
+  header field or attribute, `default_value` is required.
+
+A `default_value` nested more than 64 elements deep (counting `default_value` as 1) is rejected before it
+is copied.
 
 ## Parsing and errors
 
@@ -89,8 +100,8 @@ rejects:
 - missing required elements, and empty identifiers
 - unknown or non-openEHR `xsi:type`s, and malformed `xsi:type` QNames (an empty prefix or local name,
   or more than one colon)
-- constraint objects or assertion expressions nested more than 64 levels deep (counted separately).
-  The CNF corpus reaches 12 and 2.
+- constraint objects or assertion expressions nested more than 64 levels deep (counted separately), and
+  template `default_value` data more than 64 elements deep. The CNF corpus reaches 12 and 2.
 - malformed numbers, booleans, interval bounds and ISO 8601 values
 - duplicate term codes, term items or ontology languages
 
@@ -106,10 +117,12 @@ is empty for most templates. Each `OperationalTemplateIssue` has:
 - a `Message`
 - the 1-based `LineNumber` and `LinePosition` of the affected element
 - the `NodeId` of the affected constraint object. For `unaddressable-children` this is the dropped
-  object; the object that contains it is named in the `Message`.
+  object; the object that contains it is named in the `Message`. For `unapplied-template-constraint`
+  this is the override's `node_id`, and the `Message` names the attribute, the override's RM type and
+  its `DifferentialPath`.
 
-A warning means the parsed tree is incomplete. Errors are never reported here; they are thrown. The
-only code today is `unaddressable-children`.
+A warning means the parsed result is incomplete. Errors are never reported here; they are thrown. The
+codes are `unaddressable-children` and `unapplied-template-constraint`.
 
 Known tolerances and gaps:
 

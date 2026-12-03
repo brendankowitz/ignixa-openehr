@@ -12,14 +12,18 @@ namespace Ignixa.OpenEhr.Templates;
 /// <remarks>
 /// The parser checks syntax only: well-formedness, the openEHR root element, the child elements each
 /// type allows, single-valued elements occurring at most once, required elements, well-formed
-/// <c>xsi:type</c> QNames, constraint and expression nesting of at most 64 levels, and the lexical
-/// form of numbers, booleans, intervals and ISO 8601 values. Semantic rules (for example a non-empty
+/// <c>xsi:type</c> QNames, constraint and expression nesting of at most 64 levels (and template
+/// <c>default_value</c> data at most 64 elements deep), and the lexical form of numbers, booleans,
+/// intervals and ISO 8601 values. Semantic rules (for example a non-empty
 /// concept, or occurrences within cardinality) are left to template validation. Template metadata
-/// (<c>description</c>, <c>annotations</c>, <c>view</c> and similar) is skipped; template-level default
-/// values (<c>constraints</c>) are kept, unapplied, in <see cref="OperationalTemplate.DefaultValues"/>.
+/// (<c>description</c>, <c>annotations</c>, <c>view</c> and similar) is skipped. Template-level overrides
+/// (<c>constraints</c>, schema-shaped or legacy default-only) are syntax-checked; only their default values
+/// are kept, unapplied, in <see cref="OperationalTemplate.DefaultValues"/>, and each override attribute is
+/// reported as an unapplied warning.
 /// DTDs are prohibited and no external resources are resolved. Errors are thrown; content the parser
-/// accepts but cannot represent (constraint objects outside any <c>C_ATTRIBUTE</c>) is type-checked,
-/// dropped and reported as a warning in <see cref="OperationalTemplate.Issues"/>.
+/// accepts but cannot represent (constraint objects outside any <c>C_ATTRIBUTE</c>, override attributes) is
+/// type-checked, not applied, and reported as a warning in <see cref="OperationalTemplate.Issues"/>. Every
+/// returned collection is read-only all the way down, so a parsed template can be shared across threads.
 /// </remarks>
 public static class OperationalTemplateParser
 {
@@ -34,13 +38,10 @@ public static class OperationalTemplateParser
         repeated: ["component_ontologies"],
         skipped: ["is_controlled", "description", "revision_history", "uid", "annotations", "view"]);
 
-    // ITS-XML T_CONSTRAINT / T_ATTRIBUTE / T_COMPLEX_OBJECT. Template.xsd derives T_COMPLEX_OBJECT from
-    // C_COMPLEX_OBJECT, but the CNF corpus writes only default_value there, so only that is accepted.
+    // ITS-XML T_CONSTRAINT / T_ATTRIBUTE. Their T_COMPLEX_OBJECT children are read by ConstraintReader.ReadTemplateObject.
     private static readonly OptShape ConstraintsShape = new([], repeated: ["attributes"]);
 
     private static readonly OptShape ConstraintAttributeShape = new(["rm_attribute_name", "differential_path"], repeated: ["children"]);
-
-    private static readonly OptShape DefaultObjectShape = new(["default_value"]);
 
     private static readonly OptShape OntologyShape = new(
         [],
@@ -73,13 +74,13 @@ public static class OperationalTemplateParser
         var issues = new List<OperationalTemplateIssue>();
         var definition = ConstraintReader.ReadDefinition(template.Required("definition"), issues);
         var ontology = template.Optional("ontology") is { } own ? ReadOntology(own) : null;
-        var components = template.Many("component_ontologies").Select(ReadOntology).ToArray();
-        var defaultValues = template.Optional("constraints") is { } constraints ? ReadDefaultValues(constraints) : [];
-        var ordered = issues.OrderBy(i => i.LineNumber).ThenBy(i => i.LinePosition).ToArray();
+        var components = template.Many("component_ontologies").Select(ReadOntology).ToReadOnlyList();
+        var defaultValues = template.Optional("constraints") is { } constraints ? ReadDefaultValues(constraints, issues) : [];
+        var ordered = issues.OrderBy(i => i.LineNumber).ThenBy(i => i.LinePosition).ToReadOnlyList();
         return new OperationalTemplate(templateId, concept, language, definition, ontology, components, ordered, defaultValues);
     }
 
-    private static TemplateDefaultValue[] ReadDefaultValues(XElement element)
+    private static IReadOnlyList<TemplateDefaultValue> ReadDefaultValues(XElement element, List<OperationalTemplateIssue> issues)
     {
         var values = new List<TemplateDefaultValue>();
         foreach (var attribute in new OptElement(element, ConstraintsShape).Many("attributes").Select(a => new OptElement(a, ConstraintAttributeShape)))
@@ -88,12 +89,14 @@ public static class OperationalTemplateParser
             var differentialPath = attribute.RequiredText("differential_path").Trim();
             foreach (var child in attribute.Many("children"))
             {
-                var value = new OptElement(child, DefaultObjectShape).Required("default_value");
-                values.Add(new TemplateDefaultValue(differentialPath, rmAttributeName, XsiType.Resolve(value), SelfContainedXml(value)));
+                if (ConstraintReader.ReadTemplateObject(child, rmAttributeName, differentialPath, issues) is { } value)
+                {
+                    values.Add(new TemplateDefaultValue(differentialPath, rmAttributeName, XsiType.Resolve(value), SelfContainedXml(value)));
+                }
             }
         }
 
-        return [.. values];
+        return values.ToReadOnlyList();
     }
 
     // Namespace declarations in scope from ancestors are copied onto the element so QName values such as a
@@ -140,6 +143,6 @@ public static class OperationalTemplateParser
             }
         }
 
-        return new ArchetypeOntology(ontology.RequiredAttribute("archetype_id"), languages);
+        return new ArchetypeOntology(ontology.RequiredAttribute("archetype_id"), languages.ToReadOnlyDictionary());
     }
 }
