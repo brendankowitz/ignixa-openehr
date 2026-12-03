@@ -67,6 +67,39 @@ public sealed class AuthenticationTests
     }
 
     [Fact]
+    public async Task GivenJwtBearerMode_WhenTokenIssuedForAnotherAudience_ThenUnauthorized()
+    {
+        await using OpenEhrFactory factory = JwtFactory();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await Send(client, MintToken(SigningSecret, DateTime.UtcNow.AddHours(1), audience: "another-application"));
+
+        await response.ShouldBeOpenEhrErrorAsync(401);
+    }
+
+    [Fact]
+    public async Task GivenJwtBearerMode_WhenTokenFromAnotherIssuer_ThenUnauthorized()
+    {
+        await using OpenEhrFactory factory = JwtFactory();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await Send(client, MintToken(SigningSecret, DateTime.UtcNow.AddHours(1), issuer: "https://another-issuer.test"));
+
+        await response.ShouldBeOpenEhrErrorAsync(401);
+    }
+
+    [Fact]
+    public async Task GivenJwtBearerMode_WhenTokenIsRejected_ThenTheChallengeCarriesNoValidationDetail()
+    {
+        await using OpenEhrFactory factory = JwtFactory();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await Send(client, MintToken(SigningSecret, DateTime.UtcNow.AddHours(-1), DateTime.UtcNow.AddHours(-2)));
+
+        response.Headers.WwwAuthenticate.ToString().ShouldBe("Bearer");
+    }
+
+    [Fact]
     public async Task GivenJwtBearerMode_WhenMethodIsNotMappedAndNoToken_ThenUnauthorizedBeforeMethodNotAllowed()
     {
         await using OpenEhrFactory factory = JwtFactory();
@@ -129,11 +162,16 @@ public sealed class AuthenticationTests
         return client.SendAsync(request);
     }
 
-    private static string MintToken(string secret, DateTime expires, DateTime? notBefore = null) =>
+    private static string MintToken(
+        string secret,
+        DateTime expires,
+        DateTime? notBefore = null,
+        string issuer = Issuer,
+        string audience = Audience) =>
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
-            Issuer = Issuer,
-            Audience = Audience,
+            Issuer = issuer,
+            Audience = audience,
             NotBefore = notBefore,
             Expires = expires,
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret)), SecurityAlgorithms.HmacSha256),

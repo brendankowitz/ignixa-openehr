@@ -31,6 +31,7 @@ public sealed class ConfigureOpenEhrJwtBearerOptions(IOptions<OpenEhrAuthenticat
         options.Audience = audience;
         options.RequireHttpsMetadata = auth.RequireHttpsMetadata;
         options.MapInboundClaims = false;
+        options.IncludeErrorDetails = false;
         options.TokenValidationParameters.ValidateIssuer = true;
         options.TokenValidationParameters.ValidateLifetime = true;
         options.TokenValidationParameters.ValidateIssuerSigningKey = true;
