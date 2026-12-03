@@ -40,7 +40,14 @@ internal static class FhirConnectDocumentReader
             return Rejected(issues);
         }
 
-        var document = new DocumentMapper(issues).Map(root, kind.Value);
+        var violations = SchemaValidator.Validate(root, kind == FhirConnectDocumentKind.Context ? FhirConnectSchema.Context : FhirConnectSchema.Model);
+        foreach (var violation in violations)
+        {
+            issues.Fatal(violation.Code, violation.Pointer, violation.Message);
+        }
+
+        // The typed model relies on the schema-checked shape, so it is only built from a schema-valid tree.
+        var document = violations.Count == 0 ? new DocumentMapper(issues).Map(root, kind.Value) : null;
         return new DocumentReadResult(issues.HasFatal ? null : document, issues.ToList());
     }
 
