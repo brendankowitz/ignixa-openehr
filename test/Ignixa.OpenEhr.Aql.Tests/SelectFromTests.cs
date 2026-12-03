@@ -175,6 +175,9 @@ public class SelectFromTests
     [InlineData("o/items[archetype_node_id = at0042 and name/value='Rate']/value", "o/items[at0042 and name/value='Rate']/value", 36)]
     [InlineData("o/items[archetype_node_id=id3.1]", "o/items[id3.1]", 34)]
     [InlineData("o/items[archetype_node_id=openEHR-EHR-CLUSTER.device.v1]", "o/items[openEHR-EHR-CLUSTER.device.v1]", 34)]
+    [InlineData("o/items[name/value='Rate' and archetype_node_id=at0042]", "o/items[at0042 and name/value='Rate']", 56)]
+    [InlineData("o/items[name/value='Rate' and archetype_node_id = at0042 and value/magnitude>1]", "o/items[at0042 and name/value='Rate' and value/magnitude>1]", 58)]
+    [InlineData("o/items[name/value='Rate' and archetype_node_id=id3.1]", "o/items[id3.1 and name/value='Rate']", 56)]
     public void GivenStandardArchetypeNodeIdPredicateInPath_WhenParsed_ThenItEqualsTheShorthandPositionedAtTheValue(string standard, string shorthand, int valueColumn)
     {
         AqlIdentifiedPath expected = Aql.Column(shorthand);

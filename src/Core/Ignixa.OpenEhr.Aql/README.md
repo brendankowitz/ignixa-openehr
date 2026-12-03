@@ -80,7 +80,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - `MATCHES {literal | $p, ...}`
 - **Path predicates**
   - `[at0001]`, `[id3.1]`, an archetype id or `[$p]`
-  - The standard form `[archetype_node_id = at0001]`, with an unquoted node id or archetype id, is normalised to the shorthand and positioned at its value. Other values, bare names included, are ordinary comparisons.
+  - The standard form `archetype_node_id = at0001`, with an unquoted node id or archetype id, is normalised to the shorthand and positioned at its value, whichever `and` conjunct it appears in; the node id then renders first. A second node id constraint (shorthand, parameter or standard) is rejected as unsupported rather than dropped. Other values, bare names included, are ordinary comparisons.
   - Optionally followed by `, 'name'` or `, $name` (shorthand only)
   - Then `and path op value`, repeated as needed
   - Or comparisons only: `[path op value (and path op value)*]`. Any segment of a comparison path, the first included, may carry its own predicate, e.g. `[items[at0042]/value = 1]`.
@@ -115,6 +115,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - EHR predicates other than `ehr_id/value`
 - Class predicates other than an archetype id, shorthand or standard: other operators, extra `and` comparisons, or non-archetype-id values
 - `OR` in predicates
+- More than one archetype node id constraint in a predicate
 - Coded-term name predicates
 - Paths or unquoted values inside predicates
 - The `NULL` literal (use `NOT EXISTS`)

@@ -601,7 +601,7 @@ internal sealed class AqlQueryParser
         AqlOperand? nodeId = null;
         AqlOperand? name = null;
         ImmutableArray<AqlPredicateComparison>.Builder comparisons = ImmutableArray.CreateBuilder<AqlPredicateComparison>();
-        if (_current.Kind == TokenKind.Identifier && _current.Text == "archetype_node_id" && Peek().Kind == TokenKind.Equal)
+        if (IsStandardNodeIdHead())
         {
             nodeId = ParseStandardNodeIdHead(comparisons);
         }
@@ -621,7 +621,22 @@ internal sealed class AqlQueryParser
 
         while (AcceptKeyword("AND"))
         {
-            comparisons.Add(ParsePredicateComparison());
+            if (!IsStandardNodeIdHead())
+            {
+                comparisons.Add(ParsePredicateComparison());
+                continue;
+            }
+
+            AqlOperand? standardNodeId = ParseStandardNodeIdHead(comparisons);
+            if (standardNodeId is not null && nodeId is not null)
+            {
+                throw Unsupported(
+                    "multiple archetype node ids in predicate",
+                    "A predicate may constrain the archetype node id only once.",
+                    standardNodeId.Position);
+            }
+
+            nodeId ??= standardNodeId;
         }
 
         if (_current.IsKeyword("OR"))
@@ -635,10 +650,11 @@ internal sealed class AqlQueryParser
     }
 
     /// <summary>
-    /// Parses the predicate head <c>archetype_node_id = value</c>; the current token is the attribute and the next is
-    /// '='. This is the standard form of the shorthand <c>[at0042]</c>, so an unquoted node id or archetype id, read
-    /// in predicate-head mode to lex whole, becomes the predicate's node id. Any other value stays an ordinary
-    /// comparison, so a bare name is still reported as an unquoted value and quoted values keep their literal type.
+    /// Parses the conjunct <c>archetype_node_id = value</c>, at the head or after any <c>and</c>; the current token is
+    /// the attribute and the next is '='. This is the standard form of the shorthand <c>[at0042]</c>, so an unquoted
+    /// node id or archetype id, read in predicate-head mode to lex whole, becomes the predicate's node id; conjunct
+    /// order does not matter, and the node id renders first. Any other value stays an ordinary comparison, so a bare
+    /// name is still reported as an unquoted value and quoted values keep their literal type.
     /// </summary>
     /// <returns>The node id, or <see langword="null"/> after adding the head to <paramref name="comparisons"/>.</returns>
     private AqlOperand? ParseStandardNodeIdHead(ImmutableArray<AqlPredicateComparison>.Builder comparisons)
@@ -658,6 +674,9 @@ internal sealed class AqlQueryParser
         comparisons.Add(new AqlPredicateComparison(path, AqlComparisonOperator.Equal, ParsePredicateValue(), attribute.Position));
         return null;
     }
+
+    private bool IsStandardNodeIdHead() =>
+        _current.Kind == TokenKind.Identifier && _current.Text == "archetype_node_id" && Peek().Kind == TokenKind.Equal;
 
     private AqlOperand ParseNodeId()
     {
