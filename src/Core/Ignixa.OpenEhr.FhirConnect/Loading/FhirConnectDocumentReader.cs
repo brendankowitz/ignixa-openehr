@@ -42,6 +42,11 @@ internal static class FhirConnectDocumentReader
             return Rejected(issues);
         }
 
+        if (kind != FhirConnectDocumentKind.Context)
+        {
+            NormalizeNullMappings(root, issues);
+        }
+
         var violations = SchemaValidator.Validate(root, kind == FhirConnectDocumentKind.Context ? FhirConnectSchema.Context : FhirConnectSchema.Model);
         var reportedFeatureKeys = FeatureScanner.Scan(root, issues);
         var reportedViolations = 0;
@@ -79,6 +84,19 @@ internal static class FhirConnectDocumentReader
             default:
                 issues.Fatal(FhirConnectIssueCodes.Schema, "/type", "'type' must be model, extension or context");
                 return null;
+        }
+    }
+
+    /// <summary>
+    /// mapping-lib models with nothing mapped yet write <c>mappings:</c> with no items, which YAML reads as null and the
+    /// pinned schema rejects. That is tolerated: the key is read as an empty list, with a warning at the key.
+    /// </summary>
+    private static void NormalizeNullMappings(JsonObject root, IssueCollector issues)
+    {
+        if (root.TryGetPropertyValue("mappings", out var mappings) && mappings is null)
+        {
+            root["mappings"] = new JsonArray();
+            issues.Warning(FhirConnectIssueCodes.Normalized, "/mappings", "'mappings' has no items; read as an empty list");
         }
     }
 

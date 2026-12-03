@@ -31,4 +31,7 @@ public static class FhirConnectIssueCodes
 
     /// <summary>A FHIR Connect construct that this version does not execute; see <see cref="FhirConnectFeatures"/>.</summary>
     public const string UnsupportedFeature = "unsupported-feature";
+
+    /// <summary>A tolerated irregularity was rewritten before validation (a <c>mappings:</c> key with no items is read as an empty list).</summary>
+    public const string Normalized = "normalized";
 }
