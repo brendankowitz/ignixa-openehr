@@ -37,6 +37,9 @@ public static class RmCodeGenerator
             }
         }
 
+        var registry = RegistryEmitter.Emit(model);
+        files.Add(registry.Key, registry.Value);
+
         return new ReadOnlyDictionary<string, string>(files);
     }
 }
