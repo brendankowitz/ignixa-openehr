@@ -8,6 +8,7 @@ using Ignixa.OpenEhr.Api.Routing;
 using Ignixa.OpenEhr.Api.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Ignixa.OpenEhr.Api.Tests.Authorization;
@@ -24,8 +25,7 @@ public sealed class TenantRouteGroupGuardTests
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant");
 
-        RouteEndpoint[] tenantEndpoints = OpenEhrEndpoints(factory, OpenEhrRoutes.TenantBase);
-        RouteEndpoint[] unqualifiedEndpoints = OpenEhrEndpoints(factory, OpenEhrRoutes.SingleTenantBase);
+        (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
 
         AssertGuarded(tenantEndpoints, routeQualified: true);
         AssertGuarded(unqualifiedEndpoints, routeQualified: false);
@@ -38,28 +38,49 @@ public sealed class TenantRouteGroupGuardTests
             .WithSetting("OpenEhr:Tenancy:Mode", "MultiTenant")
             .WithSetting("OpenEhr:Tenancy:Tenants:1:TenantId", "2");
 
-        RouteEndpoint[] tenantEndpoints = OpenEhrEndpoints(factory, OpenEhrRoutes.TenantBase);
-        RouteEndpoint[] unqualifiedEndpoints = OpenEhrEndpoints(factory, OpenEhrRoutes.SingleTenantBase);
+        (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
 
         AssertGuarded(tenantEndpoints, routeQualified: true);
-        unqualifiedEndpoints.ShouldBeEmpty();
+        unqualifiedEndpoints.Select(endpoint => endpoint.DisplayName).ShouldBeEmpty();
     }
 
-    private static RouteEndpoint[] OpenEhrEndpoints(OpenEhrFactory factory, string baseRoute) => factory.Services
-        .GetRequiredService<EndpointDataSource>()
-        .Endpoints
-        .OfType<RouteEndpoint>()
-        .Where(endpoint => IsUnder(endpoint, baseRoute))
-        .ToArray();
-
-    // Compares whole route segments so the unqualified base is not confused with the tenant base that contains it.
-    private static bool IsUnder(RouteEndpoint endpoint, string baseRoute)
+    // Selection is structural and case-insensitive rather than by exact template text, so an endpoint mapped outside the
+    // groups (a different or missing constraint, other casing) is still held to the guard instead of escaping it.
+    private static (RouteEndpoint[] Tenant, RouteEndpoint[] Unqualified) OpenEhrEndpoints(OpenEhrFactory factory)
     {
-        string? route = endpoint.RoutePattern.RawText;
+        RouteEndpoint[] selected = factory.Services
+            .GetRequiredService<EndpointDataSource>()
+            .Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(endpoint => IsTenantQualified(endpoint) || IsUnqualified(endpoint) || endpoint.Metadata.GetMetadata<OpenEhrTenantScopeMetadata>() is not null)
+            .ToArray();
 
-        return route is not null
-            && (route.Equals(baseRoute, StringComparison.Ordinal) || route.StartsWith(baseRoute + "/", StringComparison.Ordinal));
+        // Anything selected that is not tenant-qualified is held to the unqualified rules.
+        return (selected.Where(IsTenantQualified).ToArray(), selected.Where(endpoint => !IsTenantQualified(endpoint)).ToArray());
     }
+
+    private static bool IsTenantQualified(RouteEndpoint endpoint)
+    {
+        RoutePattern pattern = endpoint.RoutePattern;
+
+        return pattern.GetParameter(OpenEhrRoutes.TenantIdRouteKey) is not null || HasTenantLiteralShape(pattern);
+    }
+
+    // Literal segments tenant / {any parameter} / openehr / v1, regardless of the parameter name or constraint.
+    private static bool HasTenantLiteralShape(RoutePattern pattern) => pattern.PathSegments is
+        [
+            { Parts: [RoutePatternLiteralPart tenant] },
+            { Parts: [RoutePatternParameterPart] },
+            { Parts: [RoutePatternLiteralPart openEhr] },
+            { Parts: [RoutePatternLiteralPart version] },
+            ..
+        ]
+        && tenant.Content.Equals("tenant", StringComparison.OrdinalIgnoreCase)
+        && openEhr.Content.Equals("openehr", StringComparison.OrdinalIgnoreCase)
+        && version.Content.Equals("v1", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsUnqualified(RouteEndpoint endpoint) =>
+        endpoint.RoutePattern.RawText?.StartsWith(OpenEhrRoutes.SingleTenantBase, StringComparison.OrdinalIgnoreCase) == true;
 
     private static void AssertGuarded(RouteEndpoint[] endpoints, bool routeQualified)
     {
@@ -72,6 +93,26 @@ public sealed class TenantRouteGroupGuardTests
                     $"{endpoint.DisplayName} must require the tenant access policy.");
             endpoint.Metadata.GetMetadata<OpenEhrTenantScopeMetadata>()
                 .ShouldBe(new OpenEhrTenantScopeMetadata(routeQualified), $"{endpoint.DisplayName} must carry the matching tenant scope.");
+
+            // AllowAnonymous bypasses the tenant policy, and tenant resolution would then reveal tenant existence
+            // (404 versus 200) to anonymous callers unless the endpoint is explicitly tenant-agnostic.
+            if (endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null)
+            {
+                endpoint.Metadata.GetMetadata<OpenEhrTenantAgnosticMetadata>()
+                    .ShouldNotBeNull($"{endpoint.DisplayName} allows anonymous callers, so it must be marked tenant-agnostic.");
+            }
+
+            if (routeQualified)
+            {
+                endpoint.RoutePattern.GetParameter(OpenEhrRoutes.TenantIdRouteKey)
+                    .ShouldNotBeNull($"{endpoint.DisplayName} must bind the '{OpenEhrRoutes.TenantIdRouteKey}' route parameter.");
+                endpoint.RoutePattern.ParameterPolicies
+                    .GetValueOrDefault(OpenEhrRoutes.TenantIdRouteKey)
+                    .ShouldNotBeNull($"{endpoint.DisplayName} must constrain the tenant id with '{OpenEhrTenantIdRouteConstraint.Name}'.")
+                    .ShouldContain(
+                        policy => policy.Content == OpenEhrTenantIdRouteConstraint.Name,
+                        $"{endpoint.DisplayName} must constrain the tenant id with '{OpenEhrTenantIdRouteConstraint.Name}'.");
+            }
         }
     }
 }
