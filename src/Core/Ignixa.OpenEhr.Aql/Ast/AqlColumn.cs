@@ -11,7 +11,12 @@ namespace Ignixa.OpenEhr.Aql.Ast;
 /// </summary>
 public sealed class AqlColumn : AqlNode
 {
-    public AqlColumn(IAqlColumnExpression expression, string? alias, AqlPosition position, AqlPosition aliasPosition = default)
+    public AqlColumn(IAqlColumnExpression expression, string? alias, AqlPosition position)
+        : this(expression, alias, position, AqlPosition.None)
+    {
+    }
+
+    public AqlColumn(IAqlColumnExpression expression, string? alias, AqlPosition position, AqlPosition aliasPosition)
         : base(position)
     {
         if (expression is not (AqlIdentifiedPath or AqlAggregate))

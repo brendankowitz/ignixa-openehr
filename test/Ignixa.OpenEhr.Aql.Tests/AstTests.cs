@@ -59,6 +59,21 @@ public class AstTests
     }
 
     [Fact]
+    public void GivenPublishedThreeArgumentAqlColumnConstructor_WhenLookedUpAndInvoked_ThenItStillExistsAndLeavesAliasPositionNone()
+    {
+        // Callers compiled against the original constructor bind to its exact signature, so an optional parameter on a
+        // longer one is not a substitute: source compiles, but the old binary fails with MissingMethodException.
+        System.Reflection.ConstructorInfo? published = typeof(AqlColumn).GetConstructor([typeof(IAqlColumnExpression), typeof(string), typeof(AqlPosition)]);
+
+        published.ShouldNotBeNull();
+        published.IsPublic.ShouldBeTrue();
+        AqlColumn column = (AqlColumn)published.Invoke([Path(), "alias", At]);
+        column.Alias.ShouldBe("alias");
+        column.Position.ShouldBe(At);
+        column.AliasPosition.ShouldBe(AqlPosition.None);
+    }
+
+    [Fact]
     public void GivenEhrIdPredicateWithOtherPath_WhenCreated_ThenArgumentExceptionIsThrown()
     {
         AqlPath path = new AqlPath([new AqlPathSegment("system_id", null, At), new AqlPathSegment("value", null, At)], At);
