@@ -645,13 +645,16 @@ internal sealed class AqlQueryParser
                 continue;
             }
 
+            int comparisonCount = comparisons.Count;
             AqlOperand? standardNodeId = ParseStandardNodeIdHead(comparisons);
-            if (standardNodeId is not null && nodeId is not null)
+            if (nodeId is not null && (standardNodeId is not null || comparisons.Count > comparisonCount))
             {
+                // The earlier shorthand already constrains the node id, so a second one is rejected whatever its
+                // value: unquoted, quoted or a parameter. A quoted or parameter value was read as a comparison.
                 throw Unsupported(
                     "multiple archetype node ids in predicate",
                     "A predicate may constrain the archetype node id only once.",
-                    standardNodeId.Position);
+                    (standardNodeId ?? comparisons[^1].Value).Position);
             }
 
             nodeId ??= standardNodeId;
