@@ -11,7 +11,7 @@ public static class FhirConnectIssueCodes
     /// <summary>The file is not well-formed YAML.</summary>
     public const string YamlSyntax = "yaml-syntax";
 
-    /// <summary>The file exceeds a <see cref="FhirConnectLoadOptions"/> limit (bytes, depth or nodes).</summary>
+    /// <summary>A file or directory exceeds a <see cref="FhirConnectLoadOptions"/> limit (bytes, depth, nodes or file count).</summary>
     public const string YamlLimit = "yaml-limit";
 
     /// <summary>The file uses a YAML construct that is never accepted (anchors, aliases, custom tags, several documents, duplicate or non-string keys) or is empty.</summary>
@@ -37,4 +37,19 @@ public static class FhirConnectIssueCodes
 
     /// <summary>An extension cannot be applied: a malformed extension mapping, or an <c>appendTo</c>/<c>overwrite</c> target that is missing or ambiguous.</summary>
     public const string ExtensionMerge = "extension-merge";
+
+    /// <summary>Two accepted files declare the same <c>metadata.name</c> (models and extensions share one namespace, contexts another); neither is usable.</summary>
+    public const string DuplicateName = "duplicate-name";
+
+    /// <summary>A context names a model, extension or context that no file declares.</summary>
+    public const string UnresolvedReference = "unresolved-reference";
+
+    /// <summary>A context breaks a context or sub-context rule (start, extends, slots, scope, cycles).</summary>
+    public const string ContextRule = "context-rule";
+
+    /// <summary>A context depends on a file that was rejected or whose name is duplicated, or on a sub-context that is not usable.</summary>
+    public const string DependencyRejected = "dependency-rejected";
+
+    /// <summary>A template id is mapped by more than one root context, so none is chosen.</summary>
+    public const string AmbiguousTemplate = "ambiguous-template";
 }

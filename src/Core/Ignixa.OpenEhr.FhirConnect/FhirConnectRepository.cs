@@ -1,0 +1,104 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
+using Ignixa.OpenEhr.FhirConnect.Loading;
+using Ignixa.OpenEhr.FhirConnect.Model;
+using Ignixa.OpenEhr.FhirConnect.Resolution;
+
+namespace Ignixa.OpenEhr.FhirConnect;
+
+/// <summary>
+/// The FHIR Connect mappings that loaded: accepted model and extension files, and the contexts that resolved
+/// completely. Immutable once loaded, so it may be read from several threads.
+/// </summary>
+public sealed class FhirConnectRepository
+{
+    private readonly ImmutableDictionary<string, ImmutableArray<ResolvedContext>> _rootContextsByTemplateId;
+
+    internal FhirConnectRepository(
+        ImmutableSortedDictionary<string, ModelDocument> models,
+        ImmutableSortedDictionary<string, ModelDocument> extensions,
+        ImmutableSortedDictionary<string, ResolvedContext> contexts)
+    {
+        Models = models;
+        Extensions = extensions;
+        Contexts = contexts;
+        _rootContextsByTemplateId = contexts.Values
+            .Where(context => context.Document.Scope == ContextScope.Root && context.Document.Template.Id is not null)
+            .GroupBy(context => context.Document.Template.Id!, StringComparer.Ordinal)
+            .ToImmutableDictionary(group => group.Key, group => group.ToImmutableArray(), StringComparer.Ordinal);
+    }
+
+    /// <summary>Gets the accepted <c>type: model</c> files by <c>metadata.name</c>.</summary>
+    public IReadOnlyDictionary<string, ModelDocument> Models { get; }
+
+    /// <summary>Gets the accepted <c>type: extension</c> files by <c>metadata.name</c>.</summary>
+    public IReadOnlyDictionary<string, ModelDocument> Extensions { get; }
+
+    /// <summary>Gets every fully resolved context, root and sub, by <c>metadata.name</c>.</summary>
+    public IReadOnlyDictionary<string, ResolvedContext> Contexts { get; }
+
+    /// <summary>Loads FHIR Connect files from memory. Every file is read on its own, then contexts are resolved.</summary>
+    /// <param name="sources">The files, in the order their issues are reported.</param>
+    /// <param name="options">Resource limits; the defaults when null.</param>
+    public static FhirConnectLoadResult Load(IEnumerable<FhirConnectSource> sources, FhirConnectLoadOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        var limits = options ?? new FhirConnectLoadOptions();
+        return Resolve(sources.Select(source =>
+        {
+            ArgumentNullException.ThrowIfNull(source, nameof(sources));
+            return (source.Path, FhirConnectDocumentReader.Read(source, limits));
+        }));
+    }
+
+    /// <summary>Gets a resolved context by <c>metadata.name</c>.</summary>
+    public bool TryGetContext(string name, [NotNullWhen(true)] out ResolvedContext? context)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return Contexts.TryGetValue(name, out context);
+    }
+
+    /// <summary>Gets every resolved root context (never a <c>scope: sub</c> one) mapping <paramref name="templateId"/>, ordered by name.</summary>
+    public IReadOnlyList<ResolvedContext> FindRootContextsByTemplateId(string templateId)
+    {
+        ArgumentNullException.ThrowIfNull(templateId);
+        return _rootContextsByTemplateId.TryGetValue(templateId, out var contexts) ? contexts : [];
+    }
+
+    /// <summary>
+    /// Gets the one resolved root context mapping <paramref name="templateId"/>. When several do, none is chosen and
+    /// <paramref name="ambiguity"/> names them all.
+    /// </summary>
+    /// <returns>True when exactly one root context maps the template.</returns>
+    public bool TryGetRootContextByTemplateId(string templateId, [NotNullWhen(true)] out ResolvedContext? context, out FhirConnectIssue? ambiguity)
+    {
+        var contexts = FindRootContextsByTemplateId(templateId);
+        context = contexts.Count == 1 ? contexts[0] : null;
+        ambiguity = contexts.Count > 1
+            ? contexts[0].File.Fatal(
+                FhirConnectIssueCodes.AmbiguousTemplate,
+                "/context/template/id",
+                $"template id '{MessageText.Excerpt(templateId)}' is mapped by {contexts.Count} root contexts, so none is chosen: "
+                    + string.Join(", ", contexts.Select(c => $"'{c.Name}' ({c.File.Path})")))
+            : null;
+        return context is not null;
+    }
+
+    private static FhirConnectLoadResult Resolve(IEnumerable<(string Path, DocumentReadResult Read)> reads)
+    {
+        var issues = new List<FhirConnectIssue>();
+        var registry = DocumentRegistry.Build(reads, issues);
+        var contexts = new ContextResolver(registry).ResolveAll(issues);
+        var documents = registry.Models.Values.Select(registered => registered.Document).ToList();
+        var repository = new FhirConnectRepository(
+            documents.Where(d => d.Kind == FhirConnectDocumentKind.Model).ToImmutableSortedDictionary(d => d.Metadata.Name, d => d, StringComparer.Ordinal),
+            documents.Where(d => d.Kind == FhirConnectDocumentKind.Extension).ToImmutableSortedDictionary(d => d.Metadata.Name, d => d, StringComparer.Ordinal),
+            contexts);
+        return new FhirConnectLoadResult(repository, [.. issues]);
+    }
+}

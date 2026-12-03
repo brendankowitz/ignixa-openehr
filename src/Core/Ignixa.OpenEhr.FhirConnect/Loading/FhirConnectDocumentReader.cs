@@ -59,8 +59,17 @@ internal static class FhirConnectDocumentReader
         // The typed model relies on the schema-checked shape, so it is only built from a schema-valid tree
         // of the supported grammar. Feature issues do not change the shape, so typed checks still run then.
         var document = grammarSupported && reportedViolations == 0 ? new DocumentMapper(issues).Map(root, kind.Value) : null;
-        return new DocumentReadResult(issues.HasFatal ? null : document, issues.ToList());
+        return new DocumentReadResult(issues.HasFatal ? null : document, issues.ToList())
+        {
+            Positions = yaml.Document.Positions,
+            Declared = DeclaredName(root) is { } name ? (kind.Value, name) : null,
+        };
     }
+
+    private static string? DeclaredName(JsonObject root) =>
+        root["metadata"] is JsonObject metadata && metadata["name"] is JsonValue name && name.GetValueKind() == JsonValueKind.String
+            ? name.GetValue<string>()
+            : null;
 
     /// <summary>
     /// The pinned schema forbids the rejected feature keys (link, mappingCode, conceptmap) on a mapping, so the
