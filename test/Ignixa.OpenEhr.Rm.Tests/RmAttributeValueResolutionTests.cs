@@ -6,39 +6,57 @@
 namespace Ignixa.OpenEhr.Rm.Tests;
 
 /// <summary>
-/// Owner-aware resolution of a value's RM type name (a canonical-JSON <c>_type</c>) to a registered
-/// type whose instances the attribute's CLR property can store.
+/// Owner-aware resolution of a value's RM type name (a canonical-JSON <c>_type</c>) into the logical
+/// RM type the value has and the storage closure the attribute's CLR property can hold.
 /// </summary>
 public class RmAttributeValueResolutionTests
 {
     [Theory]
     [InlineData("DV_INTERVAL<DV_QUANTITY>")]
     [InlineData("DV_INTERVAL")]
-    public void GivenDvQuantityNormalRange_WhenValueTypeResolved_ThenStorableClosureRoundTrips(string valueRmType)
+    [InlineData("DV_INTERVAL < DV_QUANTITY >")]
+    public void GivenDvQuantityNormalRange_WhenIntervalResolved_ThenLogicalIsTheQuantityIntervalAndStorageTheOrderedOne(string valueRmType)
     {
-        var owner = RmTypeRegistry.Get("DV_QUANTITY");
-        var attribute = owner.FindAttribute("normal_range")!;
+        var attribute = RmTypeRegistry.Get("DV_QUANTITY").FindAttribute("normal_range")!;
 
-        attribute.TryResolveValueType(valueRmType, out var valueType).ShouldBeTrue();
+        attribute.TryResolveValueType(valueRmType, out var resolution).ShouldBeTrue();
 
-        valueType!.RmName.ShouldBe("DV_INTERVAL<DV_ORDERED>");
-        var instance = owner.Create();
-        var value = valueType.Create();
-        attribute.Set(instance, value);
-        attribute.Get(instance).ShouldBeSameAs(value);
+        resolution!.Logical.RmName.ShouldBe("DV_INTERVAL<DV_QUANTITY>");
+        resolution.Storage.RmName.ShouldBe("DV_INTERVAL<DV_ORDERED>");
     }
 
     [Fact]
-    public void GivenObservationData_WhenHistoryOfItemTreeResolved_ThenHistoryOfItemStructureRoundTrips()
+    public void GivenResolvedNormalRange_WhenBuiltThroughStorageAndSetOnTheOwner_ThenLogicalCarriesTheNestedConstraintAndTheValueReadsBack()
+    {
+        var owner = RmTypeRegistry.Get("DV_QUANTITY");
+        var attribute = owner.FindAttribute("normal_range")!;
+        attribute.TryResolveValueType("DV_INTERVAL<DV_QUANTITY>", out var resolution).ShouldBeTrue();
+
+        resolution!.Logical.FindAttribute("lower")!.RmTypeName.ShouldBe("DV_QUANTITY");
+        resolution.Storage.FindAttribute("lower")!.RmTypeName.ShouldBe("DV_ORDERED");
+        var range = resolution.Storage.Create();
+        resolution.Storage.FindAttribute("lower")!.Set(range, new DvQuantity { Magnitude = 3.5, Units = "mmol/l" });
+        var quantity = owner.Create();
+        attribute.Set(quantity, range);
+
+        var stored = attribute.Get(quantity).ShouldBeOfType<DvInterval<DvOrdered>>();
+        stored.Lower.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(3.5);
+    }
+
+    [Theory]
+    [InlineData("HISTORY<ITEM_TREE>", "HISTORY<ITEM_TREE>")]
+    [InlineData("HISTORY", "HISTORY<ITEM_STRUCTURE>")]
+    public void GivenObservationData_WhenHistoryResolved_ThenStorageIsHistoryOfItemStructureAndRoundTrips(string valueRmType, string logical)
     {
         var owner = RmTypeRegistry.Get("OBSERVATION");
         var attribute = owner.FindAttribute("data")!;
 
-        attribute.TryResolveValueType("HISTORY<ITEM_TREE>", out var valueType).ShouldBeTrue();
+        attribute.TryResolveValueType(valueRmType, out var resolution).ShouldBeTrue();
 
-        valueType!.RmName.ShouldBe("HISTORY<ITEM_STRUCTURE>");
+        resolution!.Logical.RmName.ShouldBe(logical);
+        resolution.Storage.RmName.ShouldBe("HISTORY<ITEM_STRUCTURE>");
         var instance = owner.Create();
-        var value = valueType.Create();
+        var value = resolution.Storage.Create();
         attribute.Set(instance, value);
         attribute.Get(instance).ShouldBeSameAs(value);
     }
@@ -49,11 +67,12 @@ public class RmAttributeValueResolutionTests
         var owner = RmTypeRegistry.Get("HISTORY<ITEM_TREE>");
         var attribute = owner.FindAttribute("events")!;
 
-        attribute.TryResolveValueType("POINT_EVENT", out var valueType).ShouldBeTrue();
+        attribute.TryResolveValueType("POINT_EVENT", out var resolution).ShouldBeTrue();
 
-        valueType!.RmName.ShouldBe("POINT_EVENT<ITEM_TREE>");
+        resolution!.Logical.RmName.ShouldBe("POINT_EVENT<ITEM_TREE>");
+        resolution.Storage.ShouldBeSameAs(resolution.Logical);
         var instance = owner.Create();
-        var events = new List<Event<ItemTree>> { (Event<ItemTree>)valueType.Create() };
+        var events = new List<Event<ItemTree>> { (Event<ItemTree>)resolution.Storage.Create() };
         attribute.Set(instance, events);
         attribute.Get(instance).ShouldBeSameAs(events);
         events[0].ShouldBeOfType<PointEvent<ItemTree>>();
@@ -61,7 +80,7 @@ public class RmAttributeValueResolutionTests
 
     [Theory]
     [InlineData("ORIGINAL_VERSION", "ORIGINAL_VERSION<X_CONTRIBUTION>", typeof(OriginalVersion<XContribution>))]
-    [InlineData("IMPORTED_VERSION<COMPOSITION>", "IMPORTED_VERSION<X_CONTRIBUTION>", typeof(ImportedVersion<XContribution>))]
+    [InlineData("IMPORTED_VERSION<X_CONTRIBUTION>", "IMPORTED_VERSION<X_CONTRIBUTION>", typeof(ImportedVersion<XContribution>))]
     public void GivenXContributionVersions_WhenConcreteVersionResolved_ThenItsClosureOverXContributionIsStoredInTheList(
         string valueRmType,
         string resolvedRmName,
@@ -70,36 +89,41 @@ public class RmAttributeValueResolutionTests
         var owner = RmTypeRegistry.Get("X_CONTRIBUTION");
         var attribute = owner.FindAttribute("versions")!;
 
-        attribute.TryResolveValueType(valueRmType, out var valueType).ShouldBeTrue();
+        attribute.TryResolveValueType(valueRmType, out var resolution).ShouldBeTrue();
 
-        valueType!.RmName.ShouldBe(resolvedRmName);
-        valueType.ClrType.ShouldBe(resolvedClrType);
+        resolution!.Logical.RmName.ShouldBe(resolvedRmName);
+        resolution.Storage.ClrType.ShouldBe(resolvedClrType);
         var instance = owner.Create();
-        var versions = new List<Version<XContribution>> { (Version<XContribution>)valueType.Create() };
+        var versions = new List<Version<XContribution>> { (Version<XContribution>)resolution.Storage.Create() };
         attribute.Set(instance, versions);
         attribute.Get(instance).ShouldBeSameAs(versions);
     }
 
     [Theory]
+    [InlineData("DV_QUANTITY", "normal_range", "DV_INTERVAL<DV_TEXT>")]
+    [InlineData("DV_QUANTITY", "normal_range", "DV_INTERVAL<DV_COUNT>")]
     [InlineData("DV_QUANTITY", "normal_range", "DV_TEXT")]
     [InlineData("DV_QUANTITY", "normal_range", "NOT_AN_RM_TYPE")]
     [InlineData("DV_QUANTITY", "accuracy", "DV_TEXT")]
     [InlineData("OBSERVATION", "data", "ITEM_TREE")]
     [InlineData("HISTORY<ITEM_TREE>", "events", "HISTORY")]
+    [InlineData("HISTORY<ITEM_TREE>", "events", "POINT_EVENT<ITEM_LIST>")]
+    [InlineData("X_CONTRIBUTION", "versions", "IMPORTED_VERSION<COMPOSITION>")]
     [InlineData("GENERIC_CONTENT_ITEM", "item", "DV_TEXT")]
     public void GivenValueTypeTheAttributeCannotHold_WhenResolved_ThenFalse(string owner, string attributeName, string valueRmType)
     {
         var attribute = RmTypeRegistry.Get(owner).FindAttribute(attributeName)!;
 
-        attribute.TryResolveValueType(valueRmType, out var valueType).ShouldBeFalse();
-        valueType.ShouldBeNull();
+        attribute.TryResolveValueType(valueRmType, out var resolution).ShouldBeFalse();
+        resolution.ShouldBeNull();
     }
 
     [Theory]
     [InlineData("GENERIC_CONTENT_ITEM", "item", "COMPOSITION", "COMPOSITION")]
     [InlineData("ELEMENT", "value", "DV_QUANTITY", "DV_QUANTITY")]
     [InlineData("EXTRACT_CONTENT_ITEM", "item", "DV_TEXT", "DV_TEXT")]
-    public void GivenNonGenericValueTypeConformingToTheAttribute_WhenResolved_ThenExactType(
+    [InlineData("EXTRACT_CONTENT_ITEM", "item", "ORIGINAL_VERSION", "ORIGINAL_VERSION<Any>")]
+    public void GivenValueTypeConformingToTheAttribute_WhenResolved_ThenLogicalAndStorageAreThatType(
         string owner,
         string attributeName,
         string valueRmType,
@@ -107,9 +131,10 @@ public class RmAttributeValueResolutionTests
     {
         var attribute = RmTypeRegistry.Get(owner).FindAttribute(attributeName)!;
 
-        attribute.TryResolveValueType(valueRmType, out var valueType).ShouldBeTrue();
+        attribute.TryResolveValueType(valueRmType, out var resolution).ShouldBeTrue();
 
-        valueType!.RmName.ShouldBe(resolvedRmName);
+        resolution!.Logical.RmName.ShouldBe(resolvedRmName);
+        resolution.Storage.ShouldBeSameAs(resolution.Logical);
     }
 
     [Theory]

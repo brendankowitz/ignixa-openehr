@@ -13,8 +13,6 @@ namespace Ignixa.OpenEhr.Rm;
 /// </summary>
 public sealed class RmAttributeInfo
 {
-    private const string AnyRmType = "Any";
-
     private readonly Func<object, object?> _getter;
     private readonly Action<object, object?> _setter;
 
@@ -115,43 +113,80 @@ public sealed class RmAttributeInfo
 
     /// <summary>
     /// Resolves the RM type of one value of this attribute (for example a canonical-JSON <c>_type</c>)
-    /// to a registered type whose instances this attribute can store.
+    /// into the RM type the value has and the registered closure that the attribute's CLR property
+    /// can store.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The CLR property of an attribute is declared once, so a value's registered closure may not be
-    /// storable as-is: <c>DV_QUANTITY.normal_range</c> is RM-typed <c>DV_INTERVAL&lt;DV_QUANTITY&gt;</c>
-    /// but stores a <c>DvInterval&lt;DvOrdered&gt;</c>. Resolution therefore uses the exact closure
-    /// named by <paramref name="rmTypeName"/> when its <see cref="RmTypeInfo.ClrType"/> is assignable
-    /// to <see cref="ElementClrType"/>, and otherwise the single closure with the same generic name
-    /// that is (so <c>DV_INTERVAL&lt;DV_QUANTITY&gt;</c> or <c>DV_INTERVAL</c> resolves to
-    /// <c>DV_INTERVAL&lt;DV_ORDERED&gt;</c>, and <c>POINT_EVENT</c> under
-    /// <c>HISTORY&lt;ITEM_TREE&gt;.events</c> to <c>POINT_EVENT&lt;ITEM_TREE&gt;</c>).
+    /// <b>Logical type.</b> A name with generic arguments must be registered as written. A non-generic
+    /// name must be registered. A bare generic name is inferred from this attribute's
+    /// <see cref="RmTypeName"/>: the declared closure when the generic names match (<c>DV_INTERVAL</c>
+    /// under <c>DV_QUANTITY.normal_range</c> is <c>DV_INTERVAL&lt;DV_QUANTITY&gt;</c>); otherwise the
+    /// requested class closed over the declared type's arguments when that is registered and conforms
+    /// (<c>POINT_EVENT</c> under <c>HISTORY&lt;ITEM_TREE&gt;.events</c> is <c>POINT_EVENT&lt;ITEM_TREE&gt;</c>);
+    /// otherwise the default closure. In every case the logical type must conform to
+    /// <see cref="RmTypeName"/>, generic arguments included.
     /// </para>
     /// <para>
-    /// The result must also conform to <see cref="RmTypeName"/> (by name or generic name; <c>Any</c>
-    /// accepts every type), which matters where the CLR property is <see cref="object"/>. Unknown names,
-    /// non-conforming types and ambiguous candidates resolve to false. No reflection beyond
-    /// <see cref="Type.IsAssignableFrom(Type)"/> is used.
+    /// <b>Storage type.</b> The CLR property is declared once with the widest type, so the logical
+    /// closure may not be storable (<c>DV_QUANTITY.normal_range</c> stores a
+    /// <c>DvInterval&lt;DvOrdered&gt;</c>). Storage is the logical closure when its CLR type is
+    /// assignable to <see cref="ElementClrType"/>, otherwise the single closure with the same generic
+    /// name that is. Unknown or non-conforming names and ambiguous storage resolve to false. No
+    /// reflection beyond <see cref="Type.IsAssignableFrom(Type)"/> is used.
     /// </para>
     /// </remarks>
-    public bool TryResolveValueType(string rmTypeName, [NotNullWhen(true)] out RmTypeInfo? info)
+    public bool TryResolveValueType(string rmTypeName, [NotNullWhen(true)] out RmValueTypeResolution? resolution)
     {
         ArgumentNullException.ThrowIfNull(rmTypeName);
-        if (RmTypeRegistry.TryGet(rmTypeName, out var exact) && CanHold(exact))
+        resolution = null;
+        var logical = ResolveLogical(RmTypeNames.Normalize(rmTypeName));
+        if (logical is null || !RmConformance.ConformsTo(logical, RmTypeName))
         {
-            info = exact;
-            return true;
+            return false;
         }
 
-        var candidates = RmTypeRegistry.ClosuresOf(RmTypeNames.GenericName(RmTypeNames.Normalize(rmTypeName))).Where(CanHold).Take(2).ToList();
-        info = candidates.Count == 1 ? candidates[0] : null;
-        return info is not null;
+        var storage = ElementClrType.IsAssignableFrom(logical.ClrType) ? logical : UniqueStorableClosure(logical.RmGenericName);
+        if (storage is null)
+        {
+            return false;
+        }
+
+        resolution = new RmValueTypeResolution(logical, storage);
+        return true;
     }
 
-    private bool CanHold(RmTypeInfo candidate) =>
-        ElementClrType.IsAssignableFrom(candidate.ClrType)
-        && (RmTypeName == AnyRmType || candidate.Conforms(RmTypeName) || candidate.Conforms(RmTypeNames.GenericName(RmTypeName)));
-
     public override string ToString() => $"{Name}: {RmTypeName}";
+
+    private RmTypeInfo? ResolveLogical(string rmTypeName)
+    {
+        var isBareGenericName = RmTypeNames.Arguments(rmTypeName).Count == 0
+            && RmTypeRegistry.TryGet(rmTypeName, out var defaultClosure)
+            && defaultClosure.RmName != rmTypeName;
+        if (!isBareGenericName)
+        {
+            return RmTypeRegistry.TryGet(rmTypeName, out var named) ? named : null;
+        }
+
+        if (RmTypeNames.GenericName(RmTypeName) == rmTypeName)
+        {
+            return RmTypeRegistry.TryGet(RmTypeName, out var declared) ? declared : null;
+        }
+
+        var declaredArguments = RmTypeNames.Arguments(RmTypeName);
+        if (declaredArguments.Count > 0
+            && RmTypeRegistry.TryGet($"{rmTypeName}<{string.Join(",", declaredArguments)}>", out var closedLikeDeclared)
+            && RmConformance.ConformsTo(closedLikeDeclared, RmTypeName))
+        {
+            return closedLikeDeclared;
+        }
+
+        return RmTypeRegistry.Get(rmTypeName);
+    }
+
+    private RmTypeInfo? UniqueStorableClosure(string rmGenericName)
+    {
+        var candidates = RmTypeRegistry.ClosuresOf(rmGenericName).Where(c => ElementClrType.IsAssignableFrom(c.ClrType)).Take(2).ToList();
+        return candidates.Count == 1 ? candidates[0] : null;
+    }
 }
