@@ -75,6 +75,43 @@ public class ObjectVersionIdTests
     }
 
     [Theory]
+    [InlineData("sys:")]
+    [InlineData(":sys")]
+    [InlineData(":")]
+    [InlineData("a::b")]
+    [InlineData("")]
+    public void GivenSystemIdWithEdgeColonOrSeparator_WhenCreated_ThenFormatExceptionNamesCreatingSystemId(string system)
+    {
+        FormatException exception = Should.Throw<FormatException>(() => ObjectVersionId.Create(Uuid, system, 1));
+
+        exception.Message.ShouldContain("creating_system_id");
+    }
+
+    [Theory]
+    [InlineData("a::b")]
+    [InlineData("a::b::c")]
+    [InlineData("")]
+    [InlineData("bad id")]
+    public void GivenBadObjectId_WhenCreated_ThenFormatExceptionNamesObjectIdWithoutReinterpretingComponents(string objectId)
+    {
+        FormatException exception = Should.Throw<FormatException>(() => ObjectVersionId.Create(objectId, "sys", 1));
+
+        exception.Message.ShouldContain("object_id");
+    }
+
+    [Fact]
+    public void GivenSystemIdWithInnerColon_WhenCreatedAndReparsed_ThenComponentsSurvive()
+    {
+        ObjectVersionId created = ObjectVersionId.Create(Uuid, "a:b", 2);
+
+        ObjectVersionId reparsed = ObjectVersionId.Parse(created.Value!);
+
+        reparsed.CreatingSystemId.ShouldBe("a:b");
+        reparsed.TrunkVersion.ShouldBe(2);
+        reparsed.ObjectIdPart.ShouldBe(Uuid);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
@@ -96,6 +133,9 @@ public class ObjectVersionIdTests
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys::99999999999")]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys::1::2")]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys:::1")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys:::::1")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515:::sys::1")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys:::2")]
     [InlineData("not a uid::sys::1")]
     [InlineData("bad!uid::sys::1")]
     [InlineData("a..b::sys::1")]

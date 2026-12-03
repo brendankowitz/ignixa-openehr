@@ -12,7 +12,10 @@ namespace Ignixa.OpenEhr.Rm;
 /// date followed by <c>T</c> and a possibly partial time with an optional zone. Instances come only from
 /// <see cref="Parse(string)"/> or <see cref="TryParse"/>.
 /// </summary>
-/// <remarks>A time part requires a full date, and date and time must both use the extended or both the basic form.</remarks>
+/// <remarks>
+/// ISO 8601 requires a complete date when a time is present, so partial dates with a time (<c>2020-01T10</c>) are rejected.
+/// Date and time must both use the extended or both the basic form.
+/// </remarks>
 public readonly record struct Iso8601DateTime
 {
     internal Iso8601DateTime(Iso8601Date date, Iso8601Time? time)

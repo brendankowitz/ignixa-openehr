@@ -47,8 +47,6 @@ public class HierObjectIdTests
     [InlineData("::")]
     [InlineData("::ext")]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::")]
-    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::a::b")]
-    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::::")]
     [InlineData("not a uid")]
     [InlineData("bad!uid::ext")]
     [InlineData("a..b")]
@@ -59,6 +57,49 @@ public class HierObjectIdTests
         HierObjectId.TryParse(text, out HierObjectId? id).ShouldBeFalse();
 
         id.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::a::b", "a::b")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::::", "::")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515:::x", ":x")]
+    public void GivenExtensionContainingSeparator_WhenParsed_ThenExtensionIsEverythingAfterTheFirstSeparator(
+        string text, string extension)
+    {
+        HierObjectId id = HierObjectId.Parse(text);
+
+        id.Root.ShouldBe("8849182c-82ad-4088-a07f-48ead4180515");
+        id.Extension.ShouldBe(extension);
+        id.Value.ShouldBe(text);
+    }
+
+    [Fact]
+    public void GivenExtensionContainingSeparator_WhenCreated_ThenComponentsSurviveReparse()
+    {
+        HierObjectId created = HierObjectId.Create(Uuid, "x::y");
+
+        HierObjectId reparsed = HierObjectId.Parse(created.Value!);
+
+        reparsed.Root.ShouldBe(Uuid);
+        reparsed.Extension.ShouldBe("x::y");
+    }
+
+    [Theory]
+    [InlineData("a::b")]
+    [InlineData("a::")]
+    [InlineData("")]
+    [InlineData("bad id")]
+    public void GivenInvalidRoot_WhenCreated_ThenFormatExceptionNamesRoot(string root)
+    {
+        FormatException exception = Should.Throw<FormatException>(() => HierObjectId.Create(root, "ext"));
+
+        exception.Message.ShouldContain("root");
+    }
+
+    [Fact]
+    public void GivenRootContainingSeparatorAndNoExtension_WhenCreated_ThenFormatException()
+    {
+        Should.Throw<FormatException>(() => HierObjectId.Create("a::b"));
     }
 
     [Fact]

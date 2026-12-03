@@ -205,6 +205,8 @@ internal static partial class Iso8601Patterns
         return true;
     }
 
+    // decimal.TryParse silently rounds past 28 significant decimals (a tiny nonzero fraction would become zero), so a
+    // value is accepted only if formatting the parsed decimal reproduces the digits that were written.
     private static bool TryReadOptionalDecimal(Group group, out decimal? value)
     {
         value = null;
@@ -214,12 +216,19 @@ internal static partial class Iso8601Patterns
         }
 
         string text = group.Value.Replace(',', '.');
-        if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal number))
+        if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal number)
+            || number.ToString(CultureInfo.InvariantCulture) != WithoutLeadingZeros(text))
         {
             return false;
         }
 
         value = number;
         return true;
+    }
+
+    private static string WithoutLeadingZeros(string text)
+    {
+        string trimmed = text.TrimStart('0');
+        return trimmed.Length == 0 || trimmed[0] == '.' ? "0" + trimmed : trimmed;
     }
 }

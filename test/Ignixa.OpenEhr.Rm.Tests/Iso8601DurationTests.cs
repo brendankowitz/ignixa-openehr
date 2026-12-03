@@ -84,6 +84,25 @@ public class Iso8601DurationTests
     }
 
     [Theory]
+    [InlineData("PT0.00000000000000000000000000001S")]
+    [InlineData("PT0.0000000000000000000000000000000001S")]
+    [InlineData("PT1.00000000000000000000000000001S")]
+    [InlineData("PT79228162514264337593543950336S")]
+    public void GivenSecondsThatCannotBeRepresentedExactly_WhenTryParsed_ThenRejectedInsteadOfRounded(string text)
+    {
+        Iso8601Duration.TryParse(text, out _).ShouldBeFalse();
+        Should.Throw<FormatException>(() => Iso8601Duration.Parse(text)).Message.ShouldContain(text);
+    }
+
+    [Theory]
+    [InlineData("PT007.50S", "7.50")]
+    [InlineData("PT0.1234567890123456789012345678S", "0.1234567890123456789012345678")]
+    public void GivenExactlyRepresentableSeconds_WhenParsed_ThenValueIsExact(string text, string expected)
+    {
+        Iso8601Duration.Parse(text).Seconds!.Value.ToString(CultureInfo.InvariantCulture).ShouldBe(expected);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("  ")]

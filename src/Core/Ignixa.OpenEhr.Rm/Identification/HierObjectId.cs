@@ -17,7 +17,10 @@ public partial class HierObjectId
     /// <exception cref="InvalidOperationException"><see cref="ObjectId.Value"/> is null or malformed.</exception>
     public string? Extension => ReadComponents().Extension;
 
-    /// <summary>Parses <c>root[::extension]</c>; the root must be a UID and a present extension non-empty.</summary>
+    /// <summary>
+    /// Parses <c>root[::extension]</c>; the root must be a UID. The extension is everything after the first <c>::</c>
+    /// (so it may itself contain <c>::</c>) and must be non-empty when present.
+    /// </summary>
     /// <exception cref="FormatException"><paramref name="s"/> is malformed; the message names the input and failing part.</exception>
     public static HierObjectId Parse(string s)
     {
@@ -39,12 +42,20 @@ public partial class HierObjectId
     public static HierObjectId Create(string root, string? extension = null)
     {
         ArgumentNullException.ThrowIfNull(root);
-        return Parse(extension is null ? root : root + UidSyntax.Separator + extension);
+
+        // The root is checked on its own: joining first and reparsing would let a root containing '::' be split into
+        // a different root and extension instead of failing.
+        string? error = CheckRoot(root) ?? (extension is null ? null : CheckExtension(extension));
+        return error is null
+            ? new HierObjectId { Value = extension is null ? root : root + UidSyntax.Separator + extension }
+            : throw new FormatException($"Cannot create a HIER_OBJECT_ID: {error}.");
     }
 
     /// <inheritdoc />
     public override string ToString() => Value ?? string.Empty;
 
+    // The root is everything before the first '::' and the extension everything after it, so an extension may itself
+    // contain '::'.
     private static bool TryRead(
         [NotNullWhen(true)] string? value,
         out Components components,
@@ -57,28 +68,24 @@ public partial class HierObjectId
             return false;
         }
 
-        string[] parts = value.Split(UidSyntax.Separator);
-        if (parts.Length > 2)
+        int separator = value.IndexOf(UidSyntax.Separator, StringComparison.Ordinal);
+        string root = separator < 0 ? value : value[..separator];
+        string? extension = separator < 0 ? null : value[(separator + UidSyntax.Separator.Length)..];
+        error = CheckRoot(root) ?? (extension is null ? null : CheckExtension(extension));
+        if (error is not null)
         {
-            error = "expected at most one '::' separator (root::extension)";
-        }
-        else if (!UidSyntax.IsValid(parts[0]))
-        {
-            error = $"root '{parts[0]}' is not a UID";
-        }
-        else if (parts.Length == 2 && parts[1].Length == 0)
-        {
-            error = "extension must not be empty when '::' is present";
-        }
-        else
-        {
-            components = new Components(parts[0], parts.Length == 2 ? parts[1] : null);
-            error = null;
-            return true;
+            return false;
         }
 
-        return false;
+        components = new Components(root, extension);
+        return true;
     }
+
+    private static string? CheckRoot(string root) =>
+        UidSyntax.IsValid(root) ? null : $"root '{root}' is not a UID";
+
+    private static string? CheckExtension(string extension) =>
+        extension.Length == 0 ? "extension must not be empty when '::' is present" : null;
 
     private Components ReadComponents() =>
         TryRead(Value, out Components components, out string? error)

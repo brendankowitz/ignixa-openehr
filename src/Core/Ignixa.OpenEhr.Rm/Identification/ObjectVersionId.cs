@@ -32,8 +32,8 @@ public partial class ObjectVersionId
 
     /// <summary>
     /// Parses <c>object_id::creating_system_id::version_tree_id</c>. The object id must be a UID, the system id non-empty
-    /// without whitespace, and the version tree id <c>trunk</c> or <c>trunk.branch.version</c> of positive integers
-    /// without leading zeros.
+    /// without whitespace that neither contains <c>::</c> nor starts or ends with <c>:</c>, and the version tree id
+    /// <c>trunk</c> or <c>trunk.branch.version</c> of positive integers without leading zeros.
     /// </summary>
     /// <exception cref="FormatException"><paramref name="s"/> is malformed; the message names the input and failing part.</exception>
     public static ObjectVersionId Parse(string s)
@@ -59,8 +59,17 @@ public partial class ObjectVersionId
         ArgumentNullException.ThrowIfNull(objectId);
         ArgumentNullException.ThrowIfNull(creatingSystemId);
         ArgumentOutOfRangeException.ThrowIfLessThan(trunkVersion, 1);
-        return Parse(string.Join(
-            UidSyntax.Separator, objectId, creatingSystemId, trunkVersion.ToString(CultureInfo.InvariantCulture)));
+
+        // Each part is checked on its own: joining first and reparsing would let a part containing '::' change the
+        // components instead of failing.
+        string? error = CheckObjectId(objectId) ?? CheckCreatingSystemId(creatingSystemId);
+        return error is null
+            ? new ObjectVersionId
+            {
+                Value = string.Join(
+                    UidSyntax.Separator, objectId, creatingSystemId, trunkVersion.ToString(CultureInfo.InvariantCulture)),
+            }
+            : throw new FormatException($"Cannot create an OBJECT_VERSION_ID: {error}.");
     }
 
     /// <inheritdoc />
@@ -86,27 +95,35 @@ public partial class ObjectVersionId
         }
 
         (string objectId, string system, string tree) = (parts[0], parts[1], parts[2]);
-        if (!UidSyntax.IsValid(objectId))
+        error = CheckObjectId(objectId) ?? CheckCreatingSystemId(system);
+        if (error is not null)
         {
-            error = $"object_id '{objectId}' is not a UID";
-        }
-        else if (system.Length == 0 || system.Any(char.IsWhiteSpace))
-        {
-            error = $"creating_system_id '{system}' must be non-empty and contain no whitespace";
-        }
-        else if (!TryReadVersionTree(tree, out int trunk, out bool isBranch))
-        {
-            error = $"version_tree_id '{tree}' must be trunk or trunk.branch.version of positive integers without leading zeros";
-        }
-        else
-        {
-            components = new Components(objectId, system, tree, trunk, isBranch);
-            error = null;
-            return true;
+            return false;
         }
 
-        return false;
+        if (!TryReadVersionTree(tree, out int trunk, out bool isBranch))
+        {
+            error = $"version_tree_id '{tree}' must be trunk or trunk.branch.version of positive integers without leading zeros";
+            return false;
+        }
+
+        components = new Components(objectId, system, tree, trunk, isBranch);
+        error = null;
+        return true;
     }
+
+    private static string? CheckObjectId(string objectId) =>
+        UidSyntax.IsValid(objectId) ? null : $"object_id '{objectId}' is not a UID";
+
+    // A leading or trailing ':' would merge with the '::' separator and move the boundary on reparse, so it cannot round-trip.
+    private static string? CheckCreatingSystemId(string system) =>
+        system.Length == 0
+            || system.Any(char.IsWhiteSpace)
+            || system.Contains(UidSyntax.Separator, StringComparison.Ordinal)
+            || system[0] == ':'
+            || system[^1] == ':'
+            ? $"creating_system_id '{system}' must be non-empty, without whitespace or '::', and must not start or end with ':'"
+            : null;
 
     private static bool TryReadVersionTree(string tree, out int trunk, out bool isBranch)
     {

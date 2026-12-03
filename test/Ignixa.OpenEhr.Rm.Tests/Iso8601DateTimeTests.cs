@@ -87,6 +87,15 @@ public class Iso8601DateTimeTests
         Iso8601DateTime.TryParse(text, out _).ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData("2020T10")]
+    [InlineData("2020-01T10")]
+    [InlineData("2020-01T10:30:00Z")]
+    public void GivenPartialDateWithTime_WhenTryParsed_ThenRejectedBecauseTimeNeedsACompleteDate(string text)
+    {
+        Iso8601DateTime.TryParse(text, out _).ShouldBeFalse();
+    }
+
     [Fact]
     public void GivenMalformedDateTime_WhenParsed_ThenFormatExceptionNamesTheInput()
     {
