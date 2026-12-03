@@ -50,7 +50,18 @@ public sealed class WebHostTests
     }
 
     [Fact]
-    public async Task GivenDefaultConfiguration_WhenUnauthenticatedRequestToApi_ThenUnauthorized()
+    public async Task GivenDefaultConfiguration_WhenUnauthenticatedRequestToAProtectedRoute_ThenUnauthorized()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/tenant/1/openehr/v1/nope");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task GivenDefaultConfiguration_WhenUnauthenticatedOptionsRequest_ThenOkBecauseItIsAnonymous()
     {
         await using var factory = new WebApplicationFactory<Program>();
         using HttpClient client = factory.CreateClient();
@@ -58,6 +69,6 @@ public sealed class WebHostTests
 
         using HttpResponseMessage response = await client.SendAsync(request);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 }
