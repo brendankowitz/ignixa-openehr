@@ -9,8 +9,8 @@ using Ignixa.OpenEhr.Rm.Generator;
 namespace Ignixa.OpenEhr.Rm.Tests;
 
 /// <summary>
-/// Regeneration guard: the committed <c>Generated/</c> folder must be exactly what the generator
-/// produces from the vendored BMM, so nobody hand-edits generated code or forgets to regenerate.
+/// Regeneration guard: the committed <c>*.cs</c> files under <c>Generated/</c> must be exactly what
+/// the generator produces from the vendored BMM, so nobody hand-edits generated code or forgets to regenerate.
 /// </summary>
 public class GeneratedCodeTests
 {
@@ -40,6 +40,11 @@ public class GeneratedCodeTests
         expected.Count.ShouldBeGreaterThan(0);
     }
 
+    /// <summary>
+    /// The committed <c>*.cs</c> files (extension matched case-insensitively, so a stray <c>Foo.CS</c>
+    /// counts), keyed by exact-case relative path. Other files, such as <c>.gitattributes</c>, are not
+    /// generator output and are ignored, as the generator itself ignores them.
+    /// </summary>
     private static Dictionary<string, byte[]> ReadGeneratedFolder()
     {
         var root = RepoPaths.GeneratedDirectory;
@@ -50,7 +55,7 @@ public class GeneratedCodeTests
 
         return Directory
             .EnumerateFiles(root, "*", SearchOption.AllDirectories)
-            .Where(path => !string.Equals(Path.GetFileName(path), ".gitattributes", StringComparison.Ordinal))
+            .Where(path => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(
                 path => Path.GetRelativePath(root, path).Replace('\\', '/'),
                 File.ReadAllBytes,
