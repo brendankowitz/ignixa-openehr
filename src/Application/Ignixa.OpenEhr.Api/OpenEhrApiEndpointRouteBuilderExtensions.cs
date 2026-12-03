@@ -19,7 +19,8 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
 {
     /// <summary>
     /// Maps the tenant-qualified API, and the unqualified API when the host is in
-    /// <see cref="TenancyMode.SingleTenant"/> mode. Every endpoint requires authentication.
+    /// <see cref="TenancyMode.SingleTenant"/> mode. Every endpoint requires authentication except the anonymous
+    /// tenant-agnostic <c>OPTIONS /</c>.
     /// </summary>
     public static IEndpointRouteBuilder MapOpenEhrApi(this IEndpointRouteBuilder endpoints)
     {

@@ -43,6 +43,17 @@ public sealed class TenantRoutingTests
     }
 
     [Fact]
+    public async Task GivenMultiTenantMode_WhenOptionsOnUnknownTenant_ThenTheSameDocumentIsServed()
+    {
+        await using OpenEhrFactory factory = MultiTenantFactory();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/3/openehr/v1");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task GivenMultiTenantMode_WhenProbingKnownSecondTenant_ThenTheBoundTenantContextIsTenantTwo()
     {
         await using OpenEhrProbeHost host = MultiTenant();
@@ -98,7 +109,8 @@ public sealed class TenantRoutingTests
     [Theory]
     [InlineData("/openehr/v1", HttpStatusCode.OK)]
     [InlineData("/tenant/1/openehr/v1", HttpStatusCode.OK)]
-    public async Task GivenSingleTenantMode_WhenOptions_ThenTheSingleTenantRoutesServeTheDocument(string path, HttpStatusCode expected)
+    [InlineData("/tenant/2/openehr/v1", HttpStatusCode.OK)]
+    public async Task GivenSingleTenantMode_WhenOptions_ThenTheTenantAgnosticDocumentIsServedForAnyRouteValidTenant(string path, HttpStatusCode expected)
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant");
         using HttpClient client = factory.CreateClient();

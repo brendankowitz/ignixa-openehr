@@ -22,7 +22,9 @@ public sealed class OpenEhrTenantResolutionMiddleware(RequestDelegate next)
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(registry);
 
-        if (context.GetEndpoint()?.Metadata.GetMetadata<OpenEhrTenantScopeMetadata>() is not { } scope)
+        if (context.GetEndpoint()?.Metadata is not { } metadata
+            || metadata.GetMetadata<OpenEhrTenantAgnosticMetadata>() is not null
+            || metadata.GetMetadata<OpenEhrTenantScopeMetadata>() is not { } scope)
         {
             return next(context);
         }

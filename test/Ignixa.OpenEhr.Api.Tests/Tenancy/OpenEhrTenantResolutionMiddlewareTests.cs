@@ -88,6 +88,25 @@ public sealed class OpenEhrTenantResolutionMiddlewareTests
     }
 
     [Fact]
+    public async Task GivenTenantAgnosticEndpointInATenantScopedGroup_WhenInvokedWithAnUnknownRouteTenant_ThenPassesThroughWithoutConsultingTheRegistry()
+    {
+        DefaultHttpContext context = CreateContext(routeQualified: true, routeTenant: "9", tenantAgnostic: true);
+        bool continued = false;
+        var middleware = new OpenEhrTenantResolutionMiddleware(_ =>
+        {
+            continued = true;
+            return Task.CompletedTask;
+        });
+        ITenantRegistry registry = Registry(knownTenant: 2);
+
+        await middleware.InvokeAsync(context, registry);
+
+        continued.ShouldBeTrue();
+        context.Features.Get<TenantContext>().ShouldBeNull();
+        registry.DidNotReceiveWithAnyArgs().IsKnown(default);
+    }
+
+    [Fact]
     public async Task GivenEndpointWithoutTenantScope_WhenInvoked_ThenPassesThroughWithoutTenant()
     {
         DefaultHttpContext context = CreateContext(routeQualified: null, routeTenant: null);
@@ -113,11 +132,21 @@ public sealed class OpenEhrTenantResolutionMiddlewareTests
         await Should.ThrowAsync<InvalidOperationException>(() => middleware.InvokeAsync(context, Registry(knownTenant: 1)));
     }
 
-    private static DefaultHttpContext CreateContext(bool? routeQualified, string? routeTenant)
+    private static DefaultHttpContext CreateContext(bool? routeQualified, string? routeTenant, bool tenantAgnostic = false)
     {
         var context = new DefaultHttpContext();
         context.Response.Body = new MemoryStream();
-        object[] metadata = routeQualified is { } qualified ? [new OpenEhrTenantScopeMetadata(qualified)] : [];
+        List<object> metadata = [];
+        if (routeQualified is { } qualified)
+        {
+            metadata.Add(new OpenEhrTenantScopeMetadata(qualified));
+        }
+
+        if (tenantAgnostic)
+        {
+            metadata.Add(new OpenEhrTenantAgnosticMetadata());
+        }
+
         context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(metadata), "test"));
         if (routeTenant is not null)
         {
