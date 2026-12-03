@@ -162,6 +162,19 @@ public class ContextRuleTests
     }
 
     [Fact]
+    public void GivenSlotArchetypeAddedByAnExtensionAndNotInTheContext_WhenLoading_ThenFatalContextRuleInTheExtensionFile()
+    {
+        var result = Load(
+            ModelFile(Obs, string.Empty),
+            ModelFile(Cluster, string.Empty),
+            ExtensionFile("E", Obs, $"- name: added\n  extension: add\n  slotArchetype: {Cluster}\n"),
+            ContextFile("C", Obs, [Obs], ["E"]));
+
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.File, issue.Pointer, issue.Line).ShouldBe((FhirConnectIssueCodes.ContextRule, PathOf("E"), "/mappings/0/slotArchetype", 13));
+    }
+
+    [Fact]
     public void GivenSlotContextNotDeclaredInContexts_WhenLoading_ThenFatalContextRuleAndTheOtherContextStillResolves()
     {
         var result = Load(

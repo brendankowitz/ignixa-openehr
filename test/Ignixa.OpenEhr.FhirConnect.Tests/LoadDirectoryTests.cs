@@ -17,15 +17,17 @@ public sealed class LoadDirectoryTests : IDisposable
     [Fact]
     public void GivenNestedYamlFiles_WhenLoadingTheDirectory_ThenEveryYmlAndYamlFileIsLoadedInOrdinalOrderWithRelativeSlashPaths()
     {
-        Write("b/z.yaml", "type: model\n");
+        Write("b/a.yaml", "type: model\n");
         Write("a.yml", "type: model\n");
-        Write("b/A.YML", "type: model\n");
+        Write("b/C.YML", "type: model\n");
+        Write("b/B.yml", "type: model\n");
         Write("notes.md", "type: model\n");
         Write("b/c/data.json", "{}");
 
         var result = FhirConnectRepository.LoadDirectory(_root);
 
-        result.Issues.Select(i => i.File).Distinct().ShouldBe(["a.yml", "b/A.YML", "b/z.yaml"]);
+        // Ordinal, not file-system or culture order: upper case sorts before lower case.
+        result.Issues.Select(i => i.File).Distinct().ShouldBe(["a.yml", "b/B.yml", "b/C.YML", "b/a.yaml"]);
     }
 
     [Fact]
