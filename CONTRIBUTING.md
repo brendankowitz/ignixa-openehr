@@ -22,11 +22,12 @@ dotnet build All.slnx -warnaserror
 dotnet test All.slnx --filter "Category!=Integration&Category!=E2E"
 ```
 
-CI runs the same commands. The repo guards in `test/Ignixa.OpenEhr.RepoGuards.Tests` check three mechanical rules (conventions such as naming and package versions are reviewed, not checked):
+CI runs the same commands. The repo guards in `test/Ignixa.OpenEhr.RepoGuards.Tests` check four mechanical rules (conventions such as naming and package versions are reviewed, not checked):
 
 - every vendored source has a `LICENSE` and `SOURCE.md`;
 - every `src` library has a matching `.Tests` project;
-- every project is listed in `All.slnx`.
+- every project is listed in `All.slnx`;
+- `.gitignore` keeps openEHR operational templates (`*.opt`) committable under `vendor/`, `test/` and `deploy/`, while `*.opt` under `bin/` and `packages/` (other than `packages/build/`) and at the repo root stay ignored. Keep the `*.opt` exceptions ahead of the `bin/` and `packages/` rules.
 
 New projects and new package versions go through the scaffold owner (contract C-REPO@2).
 
