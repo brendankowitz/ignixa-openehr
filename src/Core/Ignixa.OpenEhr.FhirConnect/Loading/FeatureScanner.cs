@@ -134,8 +134,8 @@ internal static class FeatureScanner
     /// <summary>Finds every string value that uses the <c>$context</c> variable, anywhere in the document (iteratively, so depth cannot exhaust the stack).</summary>
     private static void ScanContextVariables(JsonObject root, IssueCollector issues)
     {
-        var pending = new Stack<(JsonNode Node, string Pointer)>();
-        pending.Push((root, string.Empty));
+        var pending = new Stack<(JsonNode Node, PointerPath Path)>();
+        pending.Push((root, PointerPath.Root));
         while (pending.TryPop(out var current))
         {
             switch (current.Node)
@@ -145,7 +145,7 @@ internal static class FeatureScanner
                     {
                         if (child is not null)
                         {
-                            pending.Push((child, JsonPointerText.Append(current.Pointer, key)));
+                            pending.Push((child, current.Path.Property(key)));
                         }
                     }
 
@@ -155,13 +155,13 @@ internal static class FeatureScanner
                     {
                         if (array[i] is { } item)
                         {
-                            pending.Push((item, JsonPointerText.Append(current.Pointer, i)));
+                            pending.Push((item, current.Path.Item(i)));
                         }
                     }
 
                     break;
                 case JsonValue value when value.GetValueKind() == JsonValueKind.String && UsesContextVariable(value.GetValue<string>()):
-                    Report(issues, FhirConnectFeatures.Operational, current.Pointer, "the $context variable (operational mappings) is not supported");
+                    Report(issues, FhirConnectFeatures.Operational, current.Path.ToString(), "the $context variable (operational mappings) is not supported");
                     break;
             }
         }

@@ -13,15 +13,17 @@ namespace Ignixa.OpenEhr.FhirConnect.Loading;
 /// <summary>
 /// Builds a JSON tree from YamlDotNet parser events. It never uses the YamlDotNet deserializer or
 /// representation model, so no type is instantiated from the YAML, and it enforces the depth and node
-/// limits while consuming events, before anything unbounded is materialized. One instance reads one file.
+/// limits while consuming events, before anything unbounded is materialized. Per node it stores only
+/// O(1) state (paths are shared parent chains; pointer text is rendered only for a failure). One
+/// instance reads one file.
 /// </summary>
 internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions options)
 {
     private static readonly HashSet<string> CoreTags = new(StringComparer.Ordinal) { "str", "int", "float", "bool", "null", "map", "seq" };
 
     private readonly Stack<YamlContainerFrame> _frames = new();
-    private readonly Dictionary<string, NodePosition> _positions = new(StringComparer.Ordinal);
     private JsonNode? _root;
+    private PositionNode? _rootPosition;
     private int _documents;
     private int _nodes;
 
@@ -40,12 +42,12 @@ internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions option
         }
         catch (YamlException ex)
         {
-            return YamlReadResult.Failed(Fail(FhirConnectIssueCodes.YamlSyntax, $"YAML syntax error: {ex.Message}", ex.Start, NextPointer()));
+            return YamlReadResult.Failed(Fail(FhirConnectIssueCodes.YamlSyntax, $"YAML syntax error: {ex.Message}", ex.Start, NextPath()));
         }
 
-        return _root is null
-            ? YamlReadResult.Failed(Fail(FhirConnectIssueCodes.YamlUnsupported, "the file has no YAML content", Mark.Empty, string.Empty))
-            : YamlReadResult.Success(new YamlDocument(_root, new SourcePositions(_positions)));
+        return _root is null || _rootPosition is null
+            ? YamlReadResult.Failed(Fail(FhirConnectIssueCodes.YamlUnsupported, "the file has no YAML content", Mark.Empty, PointerPath.Root))
+            : YamlReadResult.Success(new YamlDocument(_root, new SourcePositions(_rootPosition)));
     }
 
     private static string? CoreTagName(TagName tag)
@@ -66,9 +68,9 @@ internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions option
         switch (parsingEvent)
         {
             case DocumentStart start when ++_documents > 1:
-                return Fail(FhirConnectIssueCodes.YamlUnsupported, "a file must contain exactly one YAML document", start.Start, string.Empty);
+                return Fail(FhirConnectIssueCodes.YamlUnsupported, "a file must contain exactly one YAML document", start.Start, PointerPath.Root);
             case AnchorAlias alias:
-                return Fail(FhirConnectIssueCodes.YamlUnsupported, "YAML aliases are not supported", alias.Start, NextPointer());
+                return Fail(FhirConnectIssueCodes.YamlUnsupported, "YAML aliases are not supported", alias.Start, NextPath());
             case NodeEvent node:
                 return AcceptNode(node);
             case MappingEnd or SequenceEnd:
@@ -81,15 +83,14 @@ internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions option
 
     private FhirConnectIssue? AcceptNode(NodeEvent node)
     {
-        var pointer = NextPointer();
         if (!node.Anchor.IsEmpty)
         {
-            return Fail(FhirConnectIssueCodes.YamlUnsupported, "YAML anchors are not supported", node.Start, pointer);
+            return Fail(FhirConnectIssueCodes.YamlUnsupported, "YAML anchors are not supported", node.Start, NextPath());
         }
 
         if (++_nodes > options.MaxNodes)
         {
-            return Fail(FhirConnectIssueCodes.YamlLimit, $"the file has more than {options.MaxNodes} YAML nodes", node.Start, pointer);
+            return Fail(FhirConnectIssueCodes.YamlLimit, $"the file has more than {options.MaxNodes} YAML nodes", node.Start, NextPath());
         }
 
         _frames.TryPeek(out var frame);
@@ -101,9 +102,9 @@ internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions option
         var position = new NodePosition(frame?.PendingKey?.Position, ToPosition(node.Start));
         return node switch
         {
-            Scalar scalar => AcceptScalar(frame, scalar, pointer, position),
-            MappingStart mapping => OpenContainer(frame, mapping, "map", pointer, position),
-            SequenceStart sequence => OpenContainer(frame, sequence, "seq", pointer, position),
+            Scalar scalar => AcceptScalar(frame, scalar, position),
+            MappingStart mapping => OpenContainer(frame, mapping, "map", position),
+            SequenceStart sequence => OpenContainer(frame, sequence, "seq", position),
             _ => null,
         };
     }
@@ -112,67 +113,69 @@ internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions option
     {
         if (node is not Scalar scalar)
         {
-            return Fail(FhirConnectIssueCodes.YamlUnsupported, "mapping keys must be strings, not mappings or sequences", node.Start, frame.Pointer);
+            return Fail(FhirConnectIssueCodes.YamlUnsupported, "mapping keys must be strings, not mappings or sequences", node.Start, frame.Path);
         }
 
-        if (TryConvert(scalar, frame.Pointer, out var key) is { } failure)
+        if (TryConvert(scalar, frame.Path, out var key) is { } failure)
         {
             return failure;
         }
 
         if (key is not JsonValue value || value.GetValueKind() != JsonValueKind.String)
         {
-            return Fail(FhirConnectIssueCodes.YamlUnsupported, "mapping keys must be strings", scalar.Start, frame.Pointer);
+            return Fail(FhirConnectIssueCodes.YamlUnsupported, "mapping keys must be strings", scalar.Start, frame.Path);
         }
 
         var name = value.GetValue<string>();
         return frame.TryBeginEntry(name, ToPosition(scalar.Start))
             ? null
-            : Fail(FhirConnectIssueCodes.YamlUnsupported, $"duplicate key '{MessageText.Excerpt(name)}'", scalar.Start, JsonPointerText.Append(frame.Pointer, name));
+            : Fail(FhirConnectIssueCodes.YamlUnsupported, $"duplicate key '{MessageText.Excerpt(name)}'", scalar.Start, frame.Path.Property(name));
     }
 
-    private FhirConnectIssue? AcceptScalar(YamlContainerFrame? frame, Scalar scalar, string pointer, NodePosition position)
+    private FhirConnectIssue? AcceptScalar(YamlContainerFrame? frame, Scalar scalar, NodePosition position)
     {
-        if (TryConvert(scalar, pointer, out var value) is { } failure)
+        if (TryConvert(scalar, NextPath(), out var value) is { } failure)
         {
             return failure;
         }
 
-        Attach(frame, value, pointer, position);
+        Attach(frame, value, new PositionNode(position));
         return null;
     }
 
-    private FhirConnectIssue? OpenContainer(YamlContainerFrame? frame, NodeEvent node, string coreTag, string pointer, NodePosition position)
+    private FhirConnectIssue? OpenContainer(YamlContainerFrame? frame, NodeEvent node, string coreTag, NodePosition position)
     {
-        if (CheckContainerTag(node, coreTag, pointer) is { } failure)
+        var path = NextPath();
+        if (CheckContainerTag(node, coreTag, path) is { } failure)
         {
             return failure;
         }
 
         if (_frames.Count + 1 > options.MaxDepth)
         {
-            return Fail(FhirConnectIssueCodes.YamlLimit, $"the file nests YAML deeper than {options.MaxDepth} levels", node.Start, pointer);
+            return Fail(FhirConnectIssueCodes.YamlLimit, $"the file nests YAML deeper than {options.MaxDepth} levels", node.Start, path);
         }
 
+        var positions = new PositionNode(position);
         YamlContainerFrame opened;
         if (coreTag == "map")
         {
             var obj = new JsonObject();
-            Attach(frame, obj, pointer, position);
-            opened = YamlContainerFrame.ForMapping(obj, pointer);
+            Attach(frame, obj, positions);
+            opened = YamlContainerFrame.ForMapping(obj, path, positions);
         }
         else
         {
             var array = new JsonArray();
-            Attach(frame, array, pointer, position);
-            opened = YamlContainerFrame.ForSequence(array, pointer);
+            Attach(frame, array, positions);
+            opened = YamlContainerFrame.ForSequence(array, path, positions);
         }
 
         _frames.Push(opened);
         return null;
     }
 
-    private FhirConnectIssue? CheckContainerTag(NodeEvent node, string coreTag, string pointer)
+    private FhirConnectIssue? CheckContainerTag(NodeEvent node, string coreTag, PointerPath path)
     {
         if (node.Tag.IsEmpty)
         {
@@ -182,16 +185,16 @@ internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions option
         var name = CoreTagName(node.Tag);
         if (name is null)
         {
-            return UnsupportedTag(node, pointer);
+            return UnsupportedTag(node, path);
         }
 
         return name == coreTag
             ? null
-            : Fail(FhirConnectIssueCodes.InvalidValue, $"the !!{name} tag does not match a {(coreTag == "map" ? "mapping" : "sequence")}", node.Start, pointer);
+            : Fail(FhirConnectIssueCodes.InvalidValue, $"the !!{name} tag does not match a {(coreTag == "map" ? "mapping" : "sequence")}", node.Start, path);
     }
 
     /// <summary>Types a scalar: quoted and block scalars are strings, plain ones follow the YAML 1.2 core schema, tagged ones their core tag.</summary>
-    private FhirConnectIssue? TryConvert(Scalar scalar, string pointer, out JsonNode? value)
+    private FhirConnectIssue? TryConvert(Scalar scalar, PointerPath path, out JsonNode? value)
     {
         value = null;
         bool resolved;
@@ -211,49 +214,49 @@ internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions option
             var name = CoreTagName(scalar.Tag);
             if (name is null)
             {
-                return UnsupportedTag(scalar, pointer);
+                return UnsupportedTag(scalar, path);
             }
 
             resolved = YamlCoreSchema.TryResolveTagged(name, scalar.Value, out value, out error);
         }
 
-        return resolved ? null : Fail(FhirConnectIssueCodes.InvalidValue, $"invalid scalar: {error}", scalar.Start, pointer);
+        return resolved ? null : Fail(FhirConnectIssueCodes.InvalidValue, $"invalid scalar: {error}", scalar.Start, path);
     }
 
-    private FhirConnectIssue UnsupportedTag(NodeEvent node, string pointer) =>
+    private FhirConnectIssue UnsupportedTag(NodeEvent node, PointerPath path) =>
         Fail(
             FhirConnectIssueCodes.YamlUnsupported,
             $"YAML tag '{MessageText.Excerpt(node.Tag.Value)}' is not supported; only the core tags !!str, !!int, !!float, !!bool, !!null, !!map and !!seq are",
             node.Start,
-            pointer);
+            path);
 
-    private void Attach(YamlContainerFrame? frame, JsonNode? value, string pointer, NodePosition position)
+    private void Attach(YamlContainerFrame? frame, JsonNode? value, PositionNode position)
     {
         if (frame is null)
         {
             _root = value;
+            _rootPosition = position;
         }
         else
         {
-            frame.Add(value);
+            frame.Add(value, position);
         }
-
-        _positions[pointer] = position;
     }
 
-    private string NextPointer()
+    /// <summary>The path of the node that comes next: the containing mapping while a key is read.</summary>
+    private PointerPath NextPath()
     {
         if (!_frames.TryPeek(out var frame))
         {
-            return string.Empty;
+            return PointerPath.Root;
         }
 
-        return frame.AwaitingKey ? frame.Pointer : frame.NextValuePointer;
+        return frame.AwaitingKey ? frame.Path : frame.NextValuePath;
     }
 
-    private FhirConnectIssue Fail(string code, string message, Mark mark, string pointer)
+    private FhirConnectIssue Fail(string code, string message, Mark mark, PointerPath path)
     {
         var position = mark.Line > 0 ? ToPosition(mark) : TextPosition.Start;
-        return new FhirConnectIssue(FhirConnectIssueSeverity.Fatal, code, message, file, position.Line, position.Column, pointer);
+        return new FhirConnectIssue(FhirConnectIssueSeverity.Fatal, code, message, file, position.Line, position.Column, path.ToString());
     }
 }

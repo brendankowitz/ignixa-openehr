@@ -12,16 +12,18 @@ internal sealed class YamlContainerFrame
 {
     private readonly JsonObject? _object;
     private readonly JsonArray? _array;
+    private readonly PositionNode _positions;
     private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
 
-    private YamlContainerFrame(JsonObject? obj, JsonArray? array, string pointer)
+    private YamlContainerFrame(JsonObject? obj, JsonArray? array, PointerPath path, PositionNode positions)
     {
         _object = obj;
         _array = array;
-        Pointer = pointer;
+        _positions = positions;
+        Path = path;
     }
 
-    public string Pointer { get; }
+    public PointerPath Path { get; }
 
     /// <summary>Gets the key read for the value that comes next, and its position.</summary>
     public (string Name, TextPosition Position)? PendingKey { get; private set; }
@@ -29,13 +31,12 @@ internal sealed class YamlContainerFrame
     /// <summary>Gets a value indicating whether the next node of this frame is a mapping key.</summary>
     public bool AwaitingKey => _object is not null && PendingKey is null;
 
-    /// <summary>Gets the pointer of the value that comes next.</summary>
-    public string NextValuePointer =>
-        _object is not null ? JsonPointerText.Append(Pointer, PendingKey!.Value.Name) : JsonPointerText.Append(Pointer, _array!.Count);
+    /// <summary>Gets the path of the value that comes next (allocated on demand, O(1)).</summary>
+    public PointerPath NextValuePath => _object is not null ? Path.Property(PendingKey!.Value.Name) : Path.Item(_array!.Count);
 
-    public static YamlContainerFrame ForMapping(JsonObject obj, string pointer) => new(obj, null, pointer);
+    public static YamlContainerFrame ForMapping(JsonObject obj, PointerPath path, PositionNode positions) => new(obj, null, path, positions);
 
-    public static YamlContainerFrame ForSequence(JsonArray array, string pointer) => new(null, array, pointer);
+    public static YamlContainerFrame ForSequence(JsonArray array, PointerPath path, PositionNode positions) => new(null, array, path, positions);
 
     /// <summary>Records the key for the next value; false when the mapping already has it.</summary>
     public bool TryBeginEntry(string key, TextPosition position)
@@ -49,16 +50,19 @@ internal sealed class YamlContainerFrame
         return true;
     }
 
-    public void Add(JsonNode? value)
+    public void Add(JsonNode? value, PositionNode position)
     {
         if (_object is not null)
         {
-            _object[PendingKey!.Value.Name] = value;
+            var key = PendingKey!.Value.Name;
+            _object[key] = value;
+            _positions.AddProperty(key, position);
             PendingKey = null;
         }
         else
         {
             _array!.Add(value);
+            _positions.AddItem(position);
         }
     }
 }

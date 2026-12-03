@@ -15,12 +15,6 @@ internal static class JsonPointerText
 
     public static string Append(string pointer, int index) => $"{pointer}/{index}";
 
-    public static string Parent(string pointer)
-    {
-        var slash = pointer.LastIndexOf('/');
-        return slash <= 0 ? string.Empty : pointer[..slash];
-    }
-
     public static IReadOnlyList<string> Segments(string pointer) =>
         pointer.Length == 0
             ? []

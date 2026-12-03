@@ -197,6 +197,23 @@ public class SchemaValidationTests
     }
 
     [Fact]
+    public void GivenVeryLongUnknownKeyOverManyChildren_WhenReading_ThenOneShortIssueAndAllocationStaysBounded()
+    {
+        var key = new string('k', 200_000);
+        var items = string.Join(",", Enumerable.Repeat("1", 2_000));
+        DocumentReading.ReadModel("  - name: warm");
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = DocumentReading.ReadModel($"  - name: m\n    ? {key}\n    : [{items}]\n");
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        allocated.ShouldBeLessThan(64L * 1024 * 1024);
+        var issue = result.SingleIssue();
+        (issue.Code, issue.Pointer, issue.Line, issue.Column).ShouldBe((FhirConnectIssueCodes.UnknownKey, "/mappings/0/" + key, 11, 7));
+        issue.Message.Length.ShouldBeLessThan(100);
+    }
+
+    [Fact]
     public void GivenContextWithUnknownScope_WhenReading_ThenSchemaIssueAtScope()
     {
         var issue = DocumentReading.Read("""

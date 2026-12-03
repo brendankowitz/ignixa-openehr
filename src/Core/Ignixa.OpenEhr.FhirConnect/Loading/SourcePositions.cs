@@ -5,31 +5,41 @@
 
 namespace Ignixa.OpenEhr.FhirConnect.Loading;
 
-/// <summary>Maps the JSON Pointer of every node read from YAML (null values included) to its YAML position.</summary>
-internal sealed class SourcePositions(IReadOnlyDictionary<string, NodePosition> positions)
+/// <summary>Finds the YAML position of any node read from YAML (null values included) by its JSON Pointer.</summary>
+internal sealed class SourcePositions(PositionNode root)
 {
-    public NodePosition? Find(string pointer) => positions.TryGetValue(pointer, out var position) ? position : null;
+    public NodePosition? Find(string pointer)
+    {
+        PositionNode? current = root;
+        foreach (var segment in JsonPointerText.Segments(pointer))
+        {
+            current = current.Child(segment);
+            if (current is null)
+            {
+                return null;
+            }
+        }
+
+        return current.Position;
+    }
 
     /// <summary>
-    /// Returns the anchor of <paramref name="pointer"/>, or of its nearest recorded ancestor when the
+    /// Returns the anchor of <paramref name="pointer"/>, or of its nearest existing ancestor when the
     /// node does not exist (a missing key is reported at the object that should contain it).
     /// </summary>
     public TextPosition Locate(string pointer)
     {
-        var current = pointer;
-        while (true)
+        var current = root;
+        foreach (var segment in JsonPointerText.Segments(pointer))
         {
-            if (positions.TryGetValue(current, out var position))
+            if (current.Child(segment) is not { } child)
             {
-                return position.Anchor;
+                break;
             }
 
-            if (current.Length == 0)
-            {
-                return TextPosition.Start;
-            }
-
-            current = JsonPointerText.Parent(current);
+            current = child;
         }
+
+        return current.Position.Anchor;
     }
 }

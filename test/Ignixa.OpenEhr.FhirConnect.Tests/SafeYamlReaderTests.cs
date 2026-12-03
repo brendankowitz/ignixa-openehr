@@ -269,6 +269,38 @@ public class SafeYamlReaderTests
         document.Positions.Find("/a~1b~0c").ShouldNotBeNull();
     }
 
+    [Fact]
+    public void GivenVeryLongKeyOverManyChildren_WhenReading_ThenAllocationStaysBoundedAndPositionsAreCorrect()
+    {
+        // An explicit key (YAML limits implicit keys to 1024 characters) of 200 KB over 2,000 items:
+        // materializing one pointer string per node would allocate about 800 MB.
+        var key = new string('k', 200_000);
+        var yaml = $"? {key}\n: [{string.Join(",", Enumerable.Repeat("1", 2_000))}]\n";
+        SafeYamlReader.Read(File, "warm: up", new FhirConnectLoadOptions());
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = SafeYamlReader.Read(File, yaml, new FhirConnectLoadOptions());
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        allocated.ShouldBeLessThan(32L * 1024 * 1024);
+        var positions = result.Document.ShouldNotBeNull().Positions;
+        positions.Find("/" + key).ShouldBe(new NodePosition(new TextPosition(1, 3), new TextPosition(2, 3)));
+        positions.Find("/" + key + "/1999").ShouldBe(new NodePosition(null, new TextPosition(2, 4 + (2 * 1_999))));
+    }
+
+    [Fact]
+    public void GivenVeryLongKeyFailingInsideItsSubtree_WhenReading_ThenThePointerIsRenderedOnlyForTheIssue()
+    {
+        var key = new string('k', 200_000);
+        var items = string.Join(",", Enumerable.Repeat("1", 2_000));
+
+        var failure = ReadFailure($"? {key}\n: [{items}, &a 2]\n");
+
+        failure.Code.ShouldBe(FhirConnectIssueCodes.YamlUnsupported);
+        failure.Pointer.ShouldBe("/" + key + "/2000");
+        (failure.Line, failure.Column).ShouldBe((2, 4 + (2 * 2_000) + 1));
+    }
+
     private static FhirConnectIssue ReadFailure(string yaml, FhirConnectLoadOptions? options = null)
     {
         var result = SafeYamlReader.Read(File, yaml, options ?? new FhirConnectLoadOptions());
