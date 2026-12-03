@@ -1,0 +1,63 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Net;
+using Autofac.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace Ignixa.OpenEhr.Web.Tests;
+
+public sealed class WebHostTests
+{
+    [Theory]
+    [InlineData("/health/live")]
+    [InlineData("/health/ready")]
+    public async Task GivenDefaultConfiguration_WhenHealthProbed_ThenHostStartsAndReportsHealthy(string path)
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync(path);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");
+    }
+
+    [Fact]
+    public async Task GivenDefaultConfiguration_WhenHostBuilt_ThenAutofacIsTheServiceProvider()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        using HttpClient client = factory.CreateClient();
+
+        factory.Services.ShouldBeOfType<AutofacServiceProvider>();
+    }
+
+    [Fact]
+    public async Task GivenDefaultConfiguration_WhenHostBuilt_ThenKestrelLimitsComeFromAppsettings()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        using HttpClient client = factory.CreateClient();
+
+        KestrelServerOptions kestrel = factory.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value;
+
+        kestrel.Limits.MaxRequestBodySize.ShouldBe(30_000_000);
+        kestrel.AddServerHeader.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenDefaultConfiguration_WhenUnauthenticatedRequestToApi_ThenUnauthorized()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        using HttpClient client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/tenant/1/openehr/v1");
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+}

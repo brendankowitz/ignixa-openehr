@@ -5,6 +5,11 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!--
+      Tests only: CA2000 (HttpRequestMessage/StringContent lifetimes are owned by the in-memory TestServer client and
+      the test host, which dispose them) and CA2234 (string URIs are the readable form for relative request paths).
+    -->
+    <NoWarn>$(NoWarn);CA2000;CA2234</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
