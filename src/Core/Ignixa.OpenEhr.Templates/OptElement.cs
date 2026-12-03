@@ -73,8 +73,16 @@ internal sealed class OptElement
     public static int ToInt32(XElement element) =>
         Convert(element, "integer", static s => XmlConvert.ToInt32(s));
 
-    public static double ToDouble(XElement element) =>
-        Convert(element, "real", static s => XmlConvert.ToDouble(s));
+    // Every real the parser models is a constraint value (a C_REAL item or a quantity magnitude): an infinite
+    // bound duplicates '*_unbounded' and NaN is unordered, so non-finite values, including the infinity that
+    // an out-of-range literal such as 1e400 rounds to, are rejected.
+    public static double ToDouble(XElement element)
+    {
+        var value = Convert(element, "real", static s => XmlConvert.ToDouble(s));
+        return double.IsFinite(value)
+            ? value
+            : throw Error(element, $"non-finite real value '{element.Value}' in '{Name(element)}'");
+    }
 
     public static bool ToBoolean(XElement element) =>
         Convert(element, "boolean", static s => XmlConvert.ToBoolean(s));

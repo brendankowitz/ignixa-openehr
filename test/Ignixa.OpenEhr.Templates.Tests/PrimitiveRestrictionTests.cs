@@ -136,11 +136,74 @@ public class PrimitiveRestrictionTests
         ordinal.AssumedValue.ShouldBe(new Ordinal(1, new CodePhrase("local", "at0010")));
     }
 
+    [Theory]
+    [InlineData("INF")]
+    [InlineData("-INF")]
+    [InlineData("NaN")]
+    [InlineData("1e400")]
+    [InlineData("-1e400")]
+    public void GivenNonFiniteRealInAList_WhenParsing_ThenItIsRejectedAtTheValue(string value)
+    {
+        ShouldRejectNonFinite(RealTemplate($"<list>0.5</list><list>{value}</list>"), "list", value);
+    }
+
+    [Theory]
+    [InlineData("lower", "-INF")]
+    [InlineData("upper", "INF")]
+    public void GivenInfiniteRealRangeBound_WhenParsing_ThenItIsRejectedAtTheBound(string side, string value)
+    {
+        var range = side == "lower" ? Range("range", value, "1") : Range("range", "0", value);
+
+        ShouldRejectNonFinite(RealTemplate(range), side, value);
+    }
+
+    [Fact]
+    public void GivenNaNRealAssumedValue_WhenParsing_ThenItIsRejectedAtTheValue()
+    {
+        ShouldRejectNonFinite(RealTemplate("<assumed_value>NaN</assumed_value>"), "assumed_value", "NaN");
+    }
+
+    [Theory]
+    [InlineData("upper", "1e400")]
+    [InlineData("magnitude", "NaN")]
+    public void GivenNonFiniteQuantityMagnitude_WhenParsing_ThenItIsRejectedAtTheValue(string element, string value)
+    {
+        var (upper, assumed) = element == "upper" ? (value, "5.5") : ("1000", value);
+        var xml = Template(definitionContent: Attribute(
+            "quantity",
+            "<children xsi:type=\"C_DV_QUANTITY\"><rm_type_name>DV_QUANTITY</rm_type_name>" + Occurrences("1", "1") + "<node_id />" +
+            $"<list>{Range("magnitude", "0", upper)}<units>mmol/l</units></list>" +
+            $"<assumed_value><magnitude>{assumed}</magnitude><units>mmol/l</units></assumed_value></children>"));
+
+        ShouldRejectNonFinite(xml, element, value);
+    }
+
+    [Fact]
+    public void GivenFiniteExtremeReals_WhenParsing_ThenTheyAreRead()
+    {
+        var xml = RealTemplate("<list>1.7976931348623157E308</list><list>-1.7976931348623157E308</list><list>4.9E-324</list>");
+
+        var item = TemplateWalker.Single<CPrimitiveObject>(Fixtures.ParseXml(xml), "/real").Item.ShouldBeOfType<CReal>();
+
+        item.List.ShouldBe([double.MaxValue, double.MinValue, double.Epsilon]);
+    }
+
     private static TNode Node<TNode>(string attribute)
         where TNode : CObject => TemplateWalker.Single<TNode>(Restrictions, "/" + attribute);
 
     private static TItem Item<TItem>(string attribute)
         where TItem : CPrimitive => Node<CPrimitiveObject>(attribute).Item.ShouldBeOfType<TItem>();
+
+    private static string RealTemplate(string content) =>
+        Template(definitionContent: Attribute("real", Primitive("REAL", "C_REAL", content)));
+
+    private static void ShouldRejectNonFinite(string xml, string element, string value)
+    {
+        var error = Fixtures.ParseXmlFails(xml);
+
+        error.Reason.ShouldBe($"non-finite real value '{value}' in '{element}'");
+        (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, xml.IndexOf($"<{element}>{value}<", StringComparison.Ordinal)));
+    }
 
     private static string Code(string terminology, string code) =>
         $"<terminology_id><value>{terminology}</value></terminology_id><code_string>{code}</code_string>";

@@ -110,6 +110,9 @@ rejects:
 - malformed numbers, booleans, interval bounds and ISO 8601 values. Both `lower_included` and
   `upper_included`, when present, must be XML booleans even on an unbounded side (where they are then
   ignored, since an unbounded side is never included).
+- non-finite reals: `INF`, `-INF`, `NaN`, and literals too large for a double such as `1e400`, in
+  `C_REAL` lists, ranges and assumed values and in `C_DV_QUANTITY` magnitudes. An unbounded side is
+  written with `*_unbounded`, not an infinite bound.
 - duplicate term codes, term items or ontology languages
 
 DTDs are prohibited, and no external resource is resolved. Input is capped at
