@@ -22,6 +22,11 @@ internal static class SchemaValidator
 {
     private static readonly EvaluationOptions ListOutput = new() { OutputFormat = OutputFormat.List };
 
+    // The parsed schemas, their raw JSON and the evaluation options are process-wide. JsonNode trees materialize
+    // lazily and are not safe for concurrent reads, and JsonSchema.Net 7.4.0 is not verified to be safe for concurrent
+    // evaluation, so evaluations are serialized. One load reads its files sequentially; this only orders concurrent loads.
+    private static readonly Lock Gate = new();
+
     // Keywords whose next path segment is a property or definition name, not a keyword.
     private static readonly HashSet<string> NameContainers = new(StringComparer.Ordinal)
     {
@@ -29,6 +34,14 @@ internal static class SchemaValidator
     };
 
     public static IReadOnlyList<SchemaViolation> Validate(JsonObject root, FhirConnectSchema schema)
+    {
+        lock (Gate)
+        {
+            return ValidateExclusive(root, schema);
+        }
+    }
+
+    private static IReadOnlyList<SchemaViolation> ValidateExclusive(JsonObject root, FhirConnectSchema schema)
     {
         EvaluationResults results;
         try

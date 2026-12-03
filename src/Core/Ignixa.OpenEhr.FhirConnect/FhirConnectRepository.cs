@@ -43,6 +43,7 @@ public sealed class FhirConnectRepository
     public IReadOnlyDictionary<string, ResolvedContext> Contexts { get; }
 
     /// <summary>Loads FHIR Connect files from memory. Every file is read on its own, then contexts are resolved.</summary>
+    /// <remarks>One load reads its files sequentially. Loads may run on several threads; schema evaluation is serialized between them.</remarks>
     /// <param name="sources">The files, in the order their issues are reported.</param>
     /// <param name="options">Resource limits; the defaults when null.</param>
     public static FhirConnectLoadResult Load(IEnumerable<FhirConnectSource> sources, FhirConnectLoadOptions? options = null)

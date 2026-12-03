@@ -10,7 +10,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Loading;
 
 /// <summary>
 /// One of the pinned FHIR Connect JSON Schemas (draft-07), embedded from <c>vendor/fhirconnect-spec/schemas</c>.
-/// Each is parsed once per process; evaluation does not mutate it.
+/// Each is parsed once per process and shared; <see cref="SchemaValidator"/> serializes every use of it.
 /// </summary>
 internal sealed class FhirConnectSchema
 {
