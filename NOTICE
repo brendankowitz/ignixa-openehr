@@ -1,0 +1,26 @@
+Ignixa openEHR
+Copyright (c) 2026 Brendan Kowitz and Ignixa Contributors
+
+This repository's original code and documentation are licensed under the MIT License (see LICENSE).
+
+This product bundles or will bundle third-party material under `vendor/<source>/`. Each source
+directory contains the upstream license text (LICENSE) and an inventory of every vendored file with
+its upstream repository, commit, path, license and any modification (SOURCE.md). Those files keep
+their own licenses, summarized below by source type (ADR 2612, "Licensing"). The authoritative
+terms for any file are the LICENSE and SOURCE.md in its vendor directory.
+
+  - openEHR BMM, JSON schemas, XSDs, CNF tests and data ... Apache License 2.0
+  - FHIR Connect spec schemas and mapping-lib model/ files ... Apache License 2.0
+  - openFHIR test fixtures ... Apache License 2.0 (Better Ltd)
+  - HL7 reference-implementation fixtures ... CC0 1.0 Universal
+  - CKM-derived operational templates (OPTs) ... CC BY-SA; the notice travels with the file and
+    derivatives stay under CC BY-SA
+
+C# generated from the openEHR BMM (under Generated/ directories) consists of facts and is licensed
+under the MIT License.
+
+Not vendored: mapping-lib projects/**/resources, sources with no license, and the CC BY-SA AQL
+grammar.
+
+No third-party material is vendored yet; this notice will be updated as each vendor/<source>/
+directory is added.

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-unit-tests:
+    name: Build and Unit Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # Full history, so history-based versioning can be adopted without a workflow change
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore All.slnx
+
+      - name: Build (warnings are errors)
+        run: dotnet build All.slnx --configuration Release --no-restore -warnaserror
+
+      # Integration and E2E suites need external infrastructure (SQL Server, containers) and run in
+      # their own jobs once those suites exist.
+      - name: Unit tests (exclude Integration and E2E)
+        run: >
+          dotnet test All.slnx --configuration Release --no-build
+          --filter "Category!=Integration&Category!=E2E"
+          --logger "trx;LogFileName=test-results.trx"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: '**/test-results.trx'
+          if-no-files-found: ignore
+          retention-days: 30

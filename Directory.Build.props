@@ -1,0 +1,85 @@
+<Project>
+
+  <!-- NuGet package metadata. -->
+  <PropertyGroup>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Product>Ignixa openEHR</Product>
+    <RepositoryUrl>https://github.com/brendankowitz/ignixa-openehr</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/brendankowitz/ignixa-openehr</PackageProjectUrl>
+    <PackageTags>openehr;fhir;fhir-connect;healthcare</PackageTags>
+    <Authors>Ignixa Contributors</Authors>
+    <Company>Ignixa Contributors</Company>
+    <Copyright>Copyright © Ignixa Contributors. All rights reserved.</Copyright>
+  </PropertyGroup>
+
+  <!--
+    Compiler and analyzer policy. Warnings are errors, and analyzers run at latest-All in every
+    configuration. NoWarn is intentionally empty: add a suppression to a project, with the reason,
+    rather than here. Vulnerability audit warnings (NU1901-NU1904) are never suppressed.
+  -->
+  <PropertyGroup>
+    <TargetFramework Condition="'$(TargetFrameworks)' == ''">net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsAsErrors/>
+    <AnalysisLevel>latest-All</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <RunAnalyzersDuringBuild>true</RunAnalyzersDuringBuild>
+    <RunAnalyzersDuringLiveAnalysis>true</RunAnalyzersDuringLiveAnalysis>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+
+  <!-- Reproducible builds and Source Link. -->
+  <PropertyGroup>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <!--
+      The SDK's Source Link rejects SHA-256 git object ids ("not a valid commit hash"), so local builds
+      in a SHA-256 repository fail. Source Link only matters for published artifacts, which CI builds
+      from a SHA-1 GitHub repository, so it is enabled for CI builds only.
+    -->
+    <EnableSourceLink Condition="'$(ContinuousIntegrationBuild)' != 'true'">false</EnableSourceLink>
+    <Deterministic>true</Deterministic>
+    <DebugType>embedded</DebugType>
+    <IncludeSymbols>false</IncludeSymbols>
+    <HighEntropyVA>true</HighEntropyVA>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <!-- Target the latest patch release of the runtime shipped with the current SDK. -->
+    <TargetLatestRuntimePatch>true</TargetLatestRuntimePatch>
+  </PropertyGroup>
+
+  <!-- Static version: GitVersion.MsBuild cannot open this SHA-256 repository (see AGENTS.md, "Versioning"). -->
+  <PropertyGroup>
+    <VersionPrefix>0.1.0</VersionPrefix>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DotNet.ReproducibleBuilds" PrivateAssets="All" />
+  </ItemGroup>
+
+  <!-- Test projects are never packed. CA1707 is off because tests are named GivenContext_WhenAction_ThenResult. -->
+  <Choose>
+    <When Condition="$(MSBuildProjectName.Contains('Test'))">
+      <PropertyGroup>
+        <IsPackable>false</IsPackable>
+        <NoWarn>$(NoWarn);CA1707</NoWarn>
+      </PropertyGroup>
+    </When>
+  </Choose>
+
+  <!--
+    PackageReadmeFile and the README ItemGroup share one condition anchored to
+    $(MSBuildProjectDirectory). A bare Exists('README.md') in a PropertyGroup or ItemGroup resolves
+    against the current working directory, which is the repository root for CI and most local
+    invocations, so it would always be true and produce NU5039 for projects without a README.
+  -->
+  <PropertyGroup Condition="Exists('$(MSBuildProjectDirectory)\README.md')">
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)\README.md')">
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
