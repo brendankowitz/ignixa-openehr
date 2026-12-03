@@ -21,5 +21,13 @@ public sealed class AqlRealLiteral : AqlLiteral
 
     public decimal Value { get; }
 
-    public override string ToString() => Value.ToString(CultureInfo.InvariantCulture);
+    /// <summary>
+    /// Renders the value with a decimal point, appending <c>.0</c> to an integral value of scale zero, so the text
+    /// reparses as a real rather than an integer (which may also be out of integer range).
+    /// </summary>
+    public override string ToString()
+    {
+        string text = Value.ToString(CultureInfo.InvariantCulture);
+        return text.Contains('.', StringComparison.Ordinal) ? text : text + ".0";
+    }
 }

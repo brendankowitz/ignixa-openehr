@@ -52,6 +52,39 @@ public class WhereTests
         comparison.Right.ShouldBeOfType<AqlRealLiteral>().Value.ShouldBe(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    [Theory]
+    [InlineData("79228162514264337593543950335.0")]
+    [InlineData("1.0")]
+    [InlineData("-2.50")]
+    [InlineData("0.0000000000000000000000000001")]
+    [InlineData("1.00000000000000000000000000000000")]
+    [InlineData("-0.0")]
+    public void GivenParsedRealLiteral_WhenRenderedAndReparsed_ThenItIsStillARealWithTheSameValue(string literal)
+    {
+        AqlRealLiteral parsed = Real(literal);
+
+        AqlRealLiteral reparsed = Real(parsed.ToString());
+
+        reparsed.Value.ShouldBe(parsed.Value);
+        parsed.ToString().ShouldContain('.');
+    }
+
+    [Theory]
+    [InlineData("5", "5.0")]
+    [InlineData("-12", "-12.0")]
+    [InlineData("79228162514264337593543950335", "79228162514264337593543950335.0")]
+    [InlineData("2.5", "2.5")]
+    public void GivenConstructedRealWithoutFraction_WhenRendered_ThenItKeepsADecimalPointAndReparsesAsReal(string value, string expected)
+    {
+        AqlRealLiteral real = new AqlRealLiteral(decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture), new AqlPosition(1, 1));
+
+        real.ToString().ShouldBe(expected);
+        Real(real.ToString()).Value.ShouldBe(real.Value);
+    }
+
+    private static AqlRealLiteral Real(string literal) =>
+        Aql.Where("o/value/magnitude = " + literal).ShouldBeOfType<AqlComparison>().Right.ShouldBeOfType<AqlRealLiteral>();
+
     [Fact]
     public void GivenSingleAndDoubleQuotedStringsWithEscapes_WhenParsed_ThenValuesAreUnescaped()
     {
