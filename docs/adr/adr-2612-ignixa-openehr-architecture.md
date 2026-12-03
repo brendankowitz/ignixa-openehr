@@ -31,7 +31,7 @@ The design relies on these facts, as of December 2026.
 - **REST API.** The openEHR REST API (ITS-REST) 1.1.0 was released in July 2026. Its EHR, Query and Definition parts are `STABLE`.
 - **Reference model and query language.** RM 1.1.0 and AQL 1.1.0 are the latest releases.
 - **Computable definitions.** The RM and BASE classes are published as BMM JSON in `openEHR/specifications-ITS-BMM` (Apache-2.0).
-- **Conformance.** The official conformance (CNF) suite defines CORE and STANDARD profiles. A runnable Robot Framework suite and its data are in `openEHR/specifications-CNF/tests` (Apache-2.0). At commit `239dfb4e`, the fixture directories `tests/platform/robot/_resources/test_data_sets/valid_templates` and `invalid_templates` hold 32 and 18 OPTs respectively, plus canonical JSON compositions.
+- **Conformance.** The official conformance (CNF) suite defines CORE and STANDARD profiles. A runnable Robot Framework suite and its data are in `openEHR/specifications-CNF/tests` (Apache-2.0). At `openEHR/specifications-CNF` commit `239dfb4e`, there are 54 OPTs across `tests/`, including 32 in `valid_templates` and 18 in `invalid_templates` (both under `tests/platform/robot/_resources/test_data_sets/`), plus canonical JSON compositions.
 - **REST behaviour rules:**
   - Every direct `POST`/`PUT`/`DELETE` on a versioned resource runs internally as a CONTRIBUTION.
   - ETags are weak and carry the version uid.

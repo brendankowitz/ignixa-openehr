@@ -17,6 +17,15 @@
 # Mono auto generated files
 mono_crash.*
 
+# Visual Studio 6 workspace options file. openEHR operational templates (*.opt) are committed
+# fixtures, so re-include them under the fixture roots. This block must stay ahead of the build
+# results, bin/ and packages/ rules below: those rules come later and so still win for OPTs under
+# bin/ and packages/ (packages/build/ keeps its own exception).
+*.opt
+!vendor/**/*.opt
+!test/**/*.opt
+!deploy/**/*.opt
+
 # Build results
 [Dd]ebug/
 [Dd]ebugPublic/
@@ -314,12 +323,6 @@ node_modules/
 
 # Visual Studio 6 build log
 *.plg
-
-# Visual Studio 6 workspace options file
-*.opt
-!vendor/**/*.opt
-!test/**/*.opt
-!deploy/**/*.opt
 
 # Visual Studio 6 auto-generated workspace file (contains which files were open etc.)
 *.vbw

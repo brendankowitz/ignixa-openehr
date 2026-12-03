@@ -29,6 +29,27 @@ public class GitIgnoreOptTests
         result.ShouldBe(IgnoreResult.NotIgnored, $"{path} must be committable but matched: {rule}");
     }
 
+    [Theory]
+    [InlineData("test/X.Tests/bin/template.opt")]
+    [InlineData("test/packages/template.opt")]
+    public void GivenOptUnderBinOrPackagesInAFixtureRoot_WhenCheckingIgnore_ThenItIsStillIgnored(string path)
+    {
+        // The *.opt exceptions must come before the bin/ and packages/ rules, otherwise they would
+        // re-include build output and restored packages that those later rules mean to ignore.
+        var (result, rule) = CheckIgnore(path);
+
+        result.ShouldBe(IgnoreResult.Ignored, $"{path} is build output or a restored package and must stay ignored but matched: {rule}");
+    }
+
+    [Fact]
+    public void GivenOptUnderPackagesBuild_WhenCheckingIgnore_ThenItIsNotIgnored()
+    {
+        // packages/build is the deliberate MSBuild-target exception to the packages/ rule.
+        var (result, rule) = CheckIgnore("test/packages/build/template.opt");
+
+        result.ShouldBe(IgnoreResult.NotIgnored, $"packages/build is intentionally committable but matched: {rule}");
+    }
+
     [Fact]
     public void GivenOptAtTheRepoRoot_WhenCheckingIgnore_ThenItIsStillIgnored()
     {
