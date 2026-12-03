@@ -15,15 +15,22 @@ namespace Ignixa.OpenEhr.FhirConnect.Resolution;
 internal static class MappingTree
 {
     /// <summary>
-    /// Finds the targets of an <c>appendTo</c> or <c>overwrite</c> name. The name is first matched exactly against
-    /// every mapping in the tree (names may contain dots); when nothing matches and the name has a dot, it is read as
-    /// a path of names from a top-level mapping down through children, each step matching a whole mapping name.
+    /// Finds the targets of an <c>appendTo</c> or <c>overwrite</c> name. The name is first matched exactly against mapping
+    /// names (names may contain dots): a single top-level match wins; otherwise every match anywhere in the tree counts.
+    /// When nothing matches and the name has a dot, it is read as a path of names from a top-level mapping down through
+    /// children, each step matching a whole mapping name.
     /// </summary>
-    /// <returns>Every match; the caller requires exactly one.</returns>
+    /// <returns>Every candidate; the caller requires exactly one.</returns>
     public static IReadOnlyList<ImmutableArray<TreeStep>> FindTargets(IReadOnlyList<Mapping> mappings, string name)
     {
         var exact = new List<ImmutableArray<TreeStep>>();
         CollectByName(mappings, name, [], inReference: false, exact);
+        var topLevel = exact.Where(path => path.Length == 1).ToList();
+        if (topLevel.Count == 1)
+        {
+            return topLevel;
+        }
+
         if (exact.Count > 0 || !name.Contains('.', StringComparison.Ordinal))
         {
             return exact;

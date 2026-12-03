@@ -185,6 +185,57 @@ public class ExtensionMergeTests
     }
 
     [Fact]
+    public void GivenBareNameAtTopLevelAndNested_WhenOverwriting_ThenTheTopLevelMappingIsChosen()
+    {
+        // EEHRxF overwrites eventTime, which laboratory_test_result.v1 has at the top level and under eventParent.
+        var model = ModelFile(ModelName, """
+            - name: eventParent
+              followedBy:
+                mappings:
+                  - name: eventTime
+                    with:
+                      fhir: nested
+            - name: eventTime
+              with:
+                fhir: top
+            """);
+        var extension = ExtensionFile("E", ModelName, "- name: eventTime\n  extension: overwrite\n  with:\n    fhir: replaced\n");
+
+        var result = Load(model, extension, ContextFile(ContextName, ModelName, [ModelName], ["E"]));
+
+        result.Issues.ShouldBeEmpty();
+        var mappings = Effective(result).Mappings;
+        mappings[1].With.Fhir.ShouldBe("replaced");
+        mappings[0].FollowedBy[0].With.Fhir.ShouldBe("nested");
+    }
+
+    [Fact]
+    public void GivenBareNameAtTopLevelAndNested_WhenAppending_ThenTheTopLevelMappingIsChosen()
+    {
+        var result = LoadWith(ExtensionFile("E", ModelName, """
+            - name: appendTop
+              extension: append
+              appendTo: child
+              followedBy:
+                mappings:
+                  - name: more
+            """), extraTopLevel: "- name: child\n");
+
+        var mappings = Effective(result).Mappings;
+        Names(mappings[^1].FollowedBy).ShouldBe(["more"]);
+        Names(mappings[1].FollowedBy[0].FollowedBy).ShouldBe(["leaf"]);
+    }
+
+    [Fact]
+    public void GivenBareNameOnTwoTopLevelMappings_WhenOverwriting_ThenFatalAmbiguous()
+    {
+        var result = LoadWith(ExtensionFile("E", ModelName, "- name: top\n  extension: overwrite\n"), extraTopLevel: "- name: top\n");
+
+        result.Fatals().ShouldBe([(FhirConnectIssueCodes.ExtensionMerge, PathOf("E"), "/mappings/0/name")]);
+        result.Issues[0].Message.ShouldContain("top, top");
+    }
+
+    [Fact]
     public void GivenBareNameMatchingSeveralMappings_WhenLoading_ThenFatalExtensionMergeListingCandidatesAndContextNotExposed()
     {
         var result = LoadWith(ExtensionFile("E", ModelName, """
@@ -305,8 +356,8 @@ public class ExtensionMergeTests
         c2.Mappings[0].With.Fhir.ShouldBe("fromE2");
     }
 
-    private static FhirConnectLoadResult LoadWith(FhirConnectSource extension) =>
-        Load(ModelFile(ModelName, BaseMappings), extension, ContextFile(ContextName, ModelName, [ModelName], ["E"]));
+    private static FhirConnectLoadResult LoadWith(FhirConnectSource extension, string extraTopLevel = "") =>
+        Load(ModelFile(ModelName, BaseMappings + "\n" + extraTopLevel), extension, ContextFile(ContextName, ModelName, [ModelName], ["E"]));
 
     private static EffectiveModel Effective(FhirConnectLoadResult result)
     {

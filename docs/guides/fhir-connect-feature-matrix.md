@@ -95,10 +95,14 @@ A context applies its extensions, in the order it lists them, to the model each 
 
 An `appendTo` or `overwrite` name selects its target in two steps:
 
-1. **Exact name.** The name is matched against every mapping in the tree, at any depth. Names may contain dots, so `eventParent.code` first matches a mapping named exactly that.
+1. **Exact name.** The name is matched against mapping names. Names may contain dots, so `eventParent.code` first matches a mapping named exactly that. If exactly one top-level mapping has the name, it is the target. Otherwise the name must match exactly one mapping anywhere in the tree.
 2. **Dotted path.** If nothing matched and the name has a dot, it is read as a path of names. The path starts at a top-level mapping and descends through `followedBy` and `reference.mappings`. Each step matches a whole mapping name, so `a.b.c` also works when a name contains a dot.
 
-The name must select exactly one mapping. A missing or ambiguous target is fatal (`extension-merge`), and the message lists the dotted paths of all candidates. A bare name works for a nested target when it is unique (KDS overwrites `status`, which exists only under `eventParent`). A top-level mapping whose name also occurs nested cannot be targeted: its bare name is ambiguous. The EEHRxF lab extension's `eventTime` overwrite is such a case.
+The name must select exactly one mapping. A missing or ambiguous target is fatal (`extension-merge`), and the message lists the dotted paths of all candidates. Examples:
+
+- KDS overwrites `status`, which exists only under `eventParent`: the unique nested match is the target.
+- The EEHRxF lab extension overwrites `eventTime`, which exists at the top level and under `eventParent`: the top-level mapping is the target. Write `eventParent.eventTime` for the nested one.
+- A name used by two top-level mappings is ambiguous.
 
 ### Sub-contexts
 
