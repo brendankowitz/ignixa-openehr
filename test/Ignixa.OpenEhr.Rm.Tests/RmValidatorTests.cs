@@ -180,6 +180,36 @@ public class RmValidatorTests
     }
 
     [Fact]
+    public void GivenStringListHoldingOnlyNull_WhenCheckMandatory_ThenNullElementIsReportedAndDoesNotSatisfyTheLowerBound()
+    {
+        var message = new AddressedMessage { Addressees = [null!] };
+
+        var issues = RmValidator.CheckMandatory(message).Where(i => i.AttributeName == "addressees");
+
+        issues.Select(i => $"{i.Path}|{i.Message}").ShouldBe(
+        [
+            "/addressees|Attribute 'addressees' of ADDRESSED_MESSAGE has 0 elements; at least 1 required.",
+            "/addressees[0]|Element of 'addressees' of ADDRESSED_MESSAGE is null.",
+        ]);
+    }
+
+    [Fact]
+    public void GivenStringDictionaryWithNullValue_WhenCheckMandatory_ThenItIsReportedAtTheKeyedPath()
+    {
+        var description = new ResourceDescription
+        {
+            OriginalAuthor = new Dictionary<string, string> { ["name"] = "A. Author", ["email"] = null! },
+            LifecycleState = "published",
+            Details = [],
+        };
+
+        var issues = RmValidator.CheckMandatory(description).Where(i => i.AttributeName == "original_author");
+
+        issues.Select(i => $"{i.Path}|{i.Message}").ShouldBe(
+            ["/original_author[email]|Element of 'original_author' of RESOURCE_DESCRIPTION is null."]);
+    }
+
+    [Fact]
     public void GivenCycleInGraph_WhenCheckMandatory_ThenTerminatesAndReportsEachMissingOnce()
     {
         var parent = new Cluster { Name = Text("c"), ArchetypeNodeId = "at0001" };

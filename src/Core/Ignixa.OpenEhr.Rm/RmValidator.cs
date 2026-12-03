@@ -26,8 +26,9 @@ public static class RmValidator
     /// Mandatory value-type attributes (non-nullable <c>bool</c>, <c>int</c>, ...) always carry a value and
     /// are never reported. A container that is non-null but holds fewer elements than its BMM cardinality
     /// lower bound is reported at the container's path. A non-mandatory container that is null is valid.
-    /// A null element of a container of RM objects (or a null dictionary value) is reported at the element's
-    /// path (<c>/items[0]</c>, <c>/details[en]</c>) and does not count towards the lower bound.
+    /// A null element of a container of reference-type elements (RM objects, strings), or a null
+    /// dictionary value, is reported at the element's path (<c>/items[0]</c>, <c>/details[en]</c>) and does
+    /// not count towards the lower bound.
     /// </para>
     /// <para>
     /// Only objects whose exact CLR type is registered are walked. Nested values of other types, such as
@@ -122,23 +123,29 @@ public static class RmValidator
                 return;
             }
 
-            // Containers of primitives (Octet, String, ...) hold no RM objects; enumerating a binary
-            // payload would box every byte, so only their size is checked.
-            var elements = RmTypeRegistry.TryGet(attribute.RmTypeName, out _) ? Elements(value, attributePath) : null;
-
-            // A null RM element is reported on its own and does not count towards the lower bound.
+            // Containers of value-type elements (Octet as byte[], ...) cannot hold null, so only their size is
+            // checked: enumerating a binary payload would box every byte. Every other container is enumerated
+            // so that null elements are reported and do not count towards the lower bound; only containers of
+            // RM objects are walked further.
+            var elements = attribute.ElementClrType.IsValueType ? null : Elements(value, attributePath);
             var count = elements?.Count(e => e.Value is not null) ?? (value as ICollection)?.Count;
             if (attribute.CardinalityLower is { } lower && count < lower)
             {
                 Report(attributePath, owner, attribute, $"Attribute '{attribute.Name}' of {owner.RmName} has {count} elements; at least {lower} required.");
             }
 
+            var holdsRmObjects = RmTypeRegistry.TryGet(attribute.RmTypeName, out _);
             for (var i = (elements?.Count ?? 0) - 1; i >= 0; i--)
             {
                 var (element, elementPath) = elements![i];
-                _pending.Push(element is null
-                    ? new Step(StepKind.NullElement, null, elementPath, owner, attribute)
-                    : Step.Object(element, elementPath));
+                if (element is null)
+                {
+                    _pending.Push(new Step(StepKind.NullElement, null, elementPath, owner, attribute));
+                }
+                else if (holdsRmObjects)
+                {
+                    _pending.Push(Step.Object(element, elementPath));
+                }
             }
         }
 
