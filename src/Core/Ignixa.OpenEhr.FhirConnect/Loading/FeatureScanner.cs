@@ -11,11 +11,17 @@ namespace Ignixa.OpenEhr.FhirConnect.Loading;
 /// <summary>
 /// Reports every occurrence of a construct v0.1 rejects (<see cref="FhirConnectFeatures"/>), positioned at
 /// its key. It walks the JSON tree, not the typed model, so it also reports constructs in files that
-/// fail other checks.
+/// fail other checks. It visits only the known mapping structure, so its pointers are built from short,
+/// fixed keys and indexes.
 /// </summary>
 internal static class FeatureScanner
 {
     private const string ContextVariable = "$context";
+    private const string ContextMessage = "the $context variable (operational mappings) is not supported";
+
+    private static readonly string[] WithExpressionKeys = ["fhir", "openehr", "value"];
+    private static readonly string[] ConditionExpressionKeys = ["targetRoot", "targetAttribute", "targetAttributes", "criteria", "criterias"];
+    private static readonly string[] ConditionKeys = ["fhirCondition", "openehrCondition"];
 
     /// <summary>Reports an unsupported grammar once, at <c>/grammar</c>. A missing or non-string grammar is left to the schema.</summary>
     /// <returns>False when the grammar is a string other than <see cref="FhirConnectFeatures.SupportedGrammar"/>.</returns>
@@ -58,9 +64,39 @@ internal static class FeatureScanner
             ReportKey(issues, reportedKeys, FhirConnectFeatures.Operational, "/context", FhirConnectFeatures.Operational, "operational mappings ('operational') are not supported");
         }
 
+        ScanPreprocessor(root["preprocessor"] as JsonObject, issues);
         ScanMappings(root["mappings"], "/mappings", issues, reportedKeys);
-        ScanContextVariables(root, issues);
         return reportedKeys;
+    }
+
+    private static void ScanPreprocessor(JsonObject? preprocessor, IssueCollector issues)
+    {
+        if (preprocessor is null)
+        {
+            return;
+        }
+
+        ScanConditions(preprocessor, "/preprocessor", issues);
+        if (preprocessor["hierarchy"] is not JsonObject hierarchy)
+        {
+            return;
+        }
+
+        if (hierarchy["with"] is JsonObject with)
+        {
+            ScanExpressions(with, "/preprocessor/hierarchy/with", WithExpressionKeys, issues);
+        }
+
+        if (hierarchy["split"] is JsonObject split)
+        {
+            foreach (var side in (string[])["fhir", "openehr"])
+            {
+                if (split[side] is JsonObject sideObject)
+                {
+                    ScanExpressions(sideObject, $"/preprocessor/hierarchy/split/{side}", ["path", "unique"], issues);
+                }
+            }
+        }
     }
 
     private static void ScanMappings(JsonNode? mappings, string pointer, IssueCollector issues, HashSet<(string Pointer, string Key)> reportedKeys)
@@ -99,19 +135,15 @@ internal static class FeatureScanner
         ScanDosage(mapping, pointer, issues);
         if (mapping["with"] is JsonObject with)
         {
-            ScanDosage(with, JsonPointerText.Append(pointer, "with"), issues);
+            var withPointer = JsonPointerText.Append(pointer, "with");
+            ScanDosage(with, withPointer, issues);
+            ScanExpressions(with, withPointer, WithExpressionKeys, issues);
         }
 
+        ScanConditions(mapping, pointer, issues);
         if (mapping["manual"] is JsonArray manual)
         {
-            for (var i = 0; i < manual.Count; i++)
-            {
-                if (manual[i] is JsonObject item && item.ContainsKey(FhirConnectFeatures.Link))
-                {
-                    var itemPointer = JsonPointerText.Append(JsonPointerText.Append(pointer, "manual"), i);
-                    ReportKey(issues, reportedKeys, FhirConnectFeatures.Link, itemPointer, FhirConnectFeatures.Link, "linked mappings ('link') are not supported");
-                }
-            }
+            ScanManual(manual, JsonPointerText.Append(pointer, "manual"), issues, reportedKeys);
         }
 
         foreach (var nested in (string[])["followedBy", "reference"])
@@ -119,6 +151,57 @@ internal static class FeatureScanner
             if (mapping[nested] is JsonObject container)
             {
                 ScanMappings(container["mappings"], $"{JsonPointerText.Append(pointer, nested)}/mappings", issues, reportedKeys);
+            }
+        }
+    }
+
+    private static void ScanManual(JsonArray manual, string pointer, IssueCollector issues, HashSet<(string Pointer, string Key)> reportedKeys)
+    {
+        for (var i = 0; i < manual.Count; i++)
+        {
+            if (manual[i] is not JsonObject item)
+            {
+                continue;
+            }
+
+            var itemPointer = JsonPointerText.Append(pointer, i);
+            if (item.ContainsKey(FhirConnectFeatures.Link))
+            {
+                ReportKey(issues, reportedKeys, FhirConnectFeatures.Link, itemPointer, FhirConnectFeatures.Link, "linked mappings ('link') are not supported");
+            }
+
+            ScanExpressions(item, itemPointer, ["value"], issues);
+            ScanConditions(item, itemPointer, issues);
+            foreach (var side in (string[])["fhir", "openehr"])
+            {
+                var sidePointer = JsonPointerText.Append(itemPointer, side);
+                switch (item[side])
+                {
+                    case JsonObject entry:
+                        ScanExpressions(entry, sidePointer, ["path", "value"], issues);
+                        break;
+                    case JsonArray entries:
+                        for (var e = 0; e < entries.Count; e++)
+                        {
+                            if (entries[e] is JsonObject listed)
+                            {
+                                ScanExpressions(listed, JsonPointerText.Append(sidePointer, e), ["path", "value"], issues);
+                            }
+                        }
+
+                        break;
+                }
+            }
+        }
+    }
+
+    private static void ScanConditions(JsonObject owner, string pointer, IssueCollector issues)
+    {
+        foreach (var key in ConditionKeys)
+        {
+            if (owner[key] is JsonObject condition)
+            {
+                ScanExpressions(condition, JsonPointerText.Append(pointer, key), ConditionExpressionKeys, issues);
             }
         }
     }
@@ -132,45 +215,43 @@ internal static class FeatureScanner
         }
     }
 
-    /// <summary>Finds every string value that uses the <c>$context</c> variable, anywhere in the document (iteratively, so depth cannot exhaust the stack).</summary>
-    private static void ScanContextVariables(JsonObject root, IssueCollector issues)
+    /// <summary>Reports the <c>$context</c> variable in the given path or expression fields (a string, or each string of a list).</summary>
+    private static void ScanExpressions(JsonObject obj, string pointer, string[] keys, IssueCollector issues)
     {
-        var pending = new Stack<(JsonNode Node, PointerPath Path)>();
-        pending.Push((root, PointerPath.Root));
-        while (pending.TryPop(out var current))
+        foreach (var key in keys)
         {
-            switch (current.Node)
+            var keyPointer = JsonPointerText.Append(pointer, key);
+            switch (obj[key])
             {
-                case JsonObject obj:
-                    foreach (var (key, child) in obj)
+                case JsonValue value when UsesContextVariable(value):
+                    Report(issues, FhirConnectFeatures.Operational, keyPointer, ContextMessage);
+                    break;
+                case JsonArray items:
+                    for (var i = 0; i < items.Count; i++)
                     {
-                        if (child is not null)
+                        if (items[i] is JsonValue item && UsesContextVariable(item))
                         {
-                            pending.Push((child, current.Path.Property(key)));
+                            Report(issues, FhirConnectFeatures.Operational, JsonPointerText.Append(keyPointer, i), ContextMessage);
                         }
                     }
 
-                    break;
-                case JsonArray array:
-                    for (var i = 0; i < array.Count; i++)
-                    {
-                        if (array[i] is { } item)
-                        {
-                            pending.Push((item, current.Path.Item(i)));
-                        }
-                    }
-
-                    break;
-                case JsonValue value when value.GetValueKind() == JsonValueKind.String && UsesContextVariable(value.GetValue<string>()):
-                    Report(issues, FhirConnectFeatures.Operational, current.Path.ToString(), "the $context variable (operational mappings) is not supported");
                     break;
             }
         }
     }
 
-    private static bool UsesContextVariable(string text) =>
-        text.StartsWith(ContextVariable, StringComparison.Ordinal)
-        && (text.Length == ContextVariable.Length || !(char.IsLetterOrDigit(text[ContextVariable.Length]) || text[ContextVariable.Length] == '_'));
+    /// <summary>True for <c>$context</c> used as a variable: the whole value, or followed by <c>.</c>, <c>/</c> or <c>[</c>.</summary>
+    private static bool UsesContextVariable(JsonValue value)
+    {
+        if (value.GetValueKind() != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var text = value.GetValue<string>();
+        return text.StartsWith(ContextVariable, StringComparison.Ordinal)
+            && (text.Length == ContextVariable.Length || text[ContextVariable.Length] is '.' or '/' or '[');
+    }
 
     private static void ReportKey(
         IssueCollector issues,

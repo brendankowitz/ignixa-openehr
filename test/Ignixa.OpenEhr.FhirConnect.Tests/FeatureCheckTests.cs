@@ -103,6 +103,7 @@ public class FeatureCheckTests
     [InlineData("$context")]
     [InlineData("$context.who")]
     [InlineData("$context/who")]
+    [InlineData("$context[0]")]
     public void GivenContextVariable_WhenReading_ThenOperationalFeatureIssueAtItsKey(string value)
     {
         var issue = DocumentReading.ReadModel($"""
@@ -121,6 +122,8 @@ public class FeatureCheckTests
 
     [Theory]
     [InlineData("$contexts")]
+    [InlineData("$context_x")]
+    [InlineData("$context-who")]
     [InlineData("$resource.context")]
     [InlineData("see $context")]
     public void GivenStringThatOnlyResemblesTheContextVariable_WhenReading_ThenAccepted(string value)
@@ -228,17 +231,77 @@ public class FeatureCheckTests
     }
 
     [Fact]
-    public void GivenContextVariableUnderAnUnknownKey_WhenReading_ThenBothTheFeatureAndTheUnknownKeyAreReported()
+    public void GivenContextVariableUnderAnUnknownKey_WhenReading_ThenOnlyTheUnknownKeyIsReported()
     {
-        // Same pointer, but 'extra' is not a feature key, so the schema error is not subsumed.
-        var result = DocumentReading.ReadModel("""
+        // $context is only checked in path and expression fields; 'extra' is neither, but it is unknown.
+        var issue = DocumentReading.ReadModel("""
               - name: m
                 extra: $context.who
-            """);
+            """).SingleIssue();
 
-        result.Issues.Select(i => (i.Code, i.Pointer)).ShouldBe(
-            [(FhirConnectIssueCodes.UnsupportedFeature, "/mappings/0/extra"), (FhirConnectIssueCodes.UnknownKey, "/mappings/0/extra")],
-            ignoreOrder: true);
+        (issue.Code, issue.Pointer).ShouldBe((FhirConnectIssueCodes.UnknownKey, "/mappings/0/extra"));
+    }
+
+    [Theory]
+    [InlineData("with", "\n    with:\n      fhir: $context.x", "/mappings/0/with/fhir")]
+    [InlineData("with", "\n    with:\n      openehr: $context.x", "/mappings/0/with/openehr")]
+    [InlineData("with", "\n    with:\n      value: $context.x", "/mappings/0/with/value")]
+    [InlineData("condition", "\n      targetRoot: $context.x\n      operator: empty", "/mappings/0/fhirCondition/targetRoot")]
+    [InlineData("condition", "\n      targetRoot: $resource\n      targetAttribute: $context.x\n      operator: empty", "/mappings/0/fhirCondition/targetAttribute")]
+    [InlineData("condition", "\n      targetRoot: $resource\n      targetAttributes: [a, $context.x]\n      operator: empty", "/mappings/0/fhirCondition/targetAttributes/1")]
+    [InlineData("condition", "\n      targetRoot: $resource\n      operator: one of\n      criteria: $context.x", "/mappings/0/fhirCondition/criteria")]
+    [InlineData("condition", "\n      targetRoot: $resource\n      operator: one of\n      criterias: [$context.x]", "/mappings/0/fhirCondition/criterias/0")]
+    [InlineData("manual", "\n      - name: i\n        openehr:\n          - path: $context.x\n            value: v", "/mappings/0/manual/0/openehr/0/path")]
+    [InlineData("manual", "\n      - name: i\n        value: $context.x", "/mappings/0/manual/0/value")]
+    [InlineData("manual", "\n      - name: i\n        fhirCondition:\n          targetRoot: $context.x\n          operator: empty", "/mappings/0/manual/0/fhirCondition/targetRoot")]
+    public void GivenContextVariableInAPathOrExpressionField_WhenReading_ThenOperationalFeatureIssue(string section, string body, string expectedPointer)
+    {
+        var mapping = section switch
+        {
+            "with" => "  - name: m" + body,
+            "condition" => "  - name: m\n    fhirCondition:" + body,
+            _ => "  - name: m\n    manual:" + body,
+        };
+
+        var issue = DocumentReading.ReadModel(mapping).SingleIssue();
+
+        (issue.FeatureId, issue.Pointer).ShouldBe((FhirConnectFeatures.Operational, expectedPointer));
+    }
+
+    [Theory]
+    [InlineData("$context.x", "$archetype/data", "route", "/preprocessor/hierarchy/with/fhir")]
+    [InlineData("$resource", "$context.x", "route", "/preprocessor/hierarchy/split/openehr/path")]
+    [InlineData("$resource", "$archetype/data", "$context.x", "/preprocessor/hierarchy/split/openehr/unique/0")]
+    public void GivenContextVariableInAHierarchyPath_WhenReading_ThenOperationalFeatureIssue(string withFhir, string path, string unique, string expectedPointer)
+    {
+        var yaml = DocumentReading.ModelHeader + $"""
+
+            preprocessor:
+              hierarchy:
+                with:
+                  fhir: {withFhir}
+                  openehr: $archetype
+                split:
+                  openehr:
+                    create: event
+                    path: {path}
+                    unique: [{unique}]
+            """;
+
+        var issue = DocumentReading.Read(yaml).SingleIssue();
+
+        (issue.FeatureId, issue.Pointer).ShouldBe((FhirConnectFeatures.Operational, expectedPointer));
+    }
+
+    [Fact]
+    public void GivenMetadataNameStartingWithContextVariable_WhenReading_ThenAccepted()
+    {
+        var yaml = DocumentReading.ModelHeader.Replace("name: OBSERVATION.test.v1", "name: $context.names", StringComparison.Ordinal);
+
+        var result = DocumentReading.Read(yaml);
+
+        result.Issues.ShouldBeEmpty();
+        result.Document.ShouldNotBeNull();
     }
 
     [Fact]
