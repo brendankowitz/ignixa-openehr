@@ -6,7 +6,7 @@
 using System.Net;
 using System.Security.Claims;
 
-namespace Ignixa.OpenEhr.Api.Tests.Authentication;
+namespace Ignixa.OpenEhr.Api.Tests.Authorization;
 
 /// <summary>Tenant authorization: a caller reaches a tenant only when the tenant claim names that tenant.</summary>
 public sealed class TenantAuthorizationTests

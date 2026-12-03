@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
-namespace Ignixa.OpenEhr.Api.Tests.Authentication;
+namespace Ignixa.OpenEhr.Api.Tests.Authorization;
 
 public sealed class OpenEhrTenantAccessHandlerTests
 {
