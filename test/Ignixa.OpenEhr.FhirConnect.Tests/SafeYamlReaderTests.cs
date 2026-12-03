@@ -218,6 +218,13 @@ public class SafeYamlReaderTests
     [InlineData("v: 007", "7")]
     [InlineData("v: 0o17", "15")]
     [InlineData("v: 0x1F", "31")]
+    [InlineData("v: 0x1FFFFFFFFFFFFFFFFF", "590295810358705651711")]
+    [InlineData("v: 0o777777777777777777777777", "4722366482869645213695")]
+    [InlineData("v: 0xFFFFFFFFFFFFFFFFFFFFFFFF", "79228162514264337593543950335")]
+    [InlineData("v: 5e-1", "0.5")]
+    [InlineData("v: +0.50", "0.50")]
+    [InlineData("v: 1.5e1", "15")]
+    [InlineData("v: 1.25e-26", "0.0000000000000000000000000125")]
     [InlineData("v: 1.10", "1.10")]
     [InlineData("v: .5", "0.5")]
     [InlineData("v: 1.", "1")]
@@ -243,7 +250,12 @@ public class SafeYamlReaderTests
     [InlineData("v: .inf")]
     [InlineData("v: -.Inf")]
     [InlineData("v: .NaN")]
-    [InlineData("v: 0x1FFFFFFFFFFFFFFFFF")]
+    [InlineData("v: 0x1000000000000000000000000")]
+    [InlineData("v: 1e-30")]
+    [InlineData("v: 1.25e-27")]
+    [InlineData("v: 0.12345678901234567890123456789012")]
+    [InlineData("v: 1.000000000000000000000000000000001")]
+    [InlineData("v: 99999999999999999999999999999e0")]
     public void GivenNumberWithoutJsonRepresentation_WhenReading_ThenRejectedAsInvalidValue(string yaml)
     {
         var failure = ReadFailure(yaml);

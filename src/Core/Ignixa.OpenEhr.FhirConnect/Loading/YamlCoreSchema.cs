@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -90,43 +89,18 @@ internal static partial class YamlCoreSchema
             return false;
         }
 
-        if (IntOctal().IsMatch(text) || IntHex().IsMatch(text))
+        // Numbers are converted exactly to System.Decimal or rejected: JsonSchema.Net reads every JSON number as a
+        // decimal and throws when it cannot, and a rounded value would silently change the mapping.
+        var exact = IntOctal().IsMatch(text) || IntHex().IsMatch(text)
+            ? ExactDecimal.TryParseRadix(text.AsSpan(2), text[1] == 'x' ? 16 : 8, out var number)
+            : ExactDecimal.TryParse(text, out number);
+        if (!exact)
         {
-            return TryRadixInteger(text, out value, out error);
-        }
-
-        // The schema evaluator (JsonSchema.Net) reads every JSON number as System.Decimal and throws when it
-        // cannot, so numbers outside the decimal range are rejected here, at the scalar's own position.
-        var style = IntDecimal().IsMatch(text) ? NumberStyles.AllowLeadingSign : NumberStyles.Float;
-        if (!decimal.TryParse(text, style, CultureInfo.InvariantCulture, out var number))
-        {
-            error = "the number is outside the supported range (System.Decimal)";
+            error = "the number cannot be represented exactly as System.Decimal (at most 28 decimal places and 96 bits)";
             return false;
         }
 
         value = JsonValue.Create(number);
-        return true;
-    }
-
-    private static bool TryRadixInteger(string text, out JsonNode? value, out string? error)
-    {
-        var radix = text[1] == 'x' ? 16 : 8;
-        ulong result = 0;
-        foreach (var digit in text.AsSpan(2))
-        {
-            var digitValue = (ulong)(char.IsAsciiDigit(digit) ? digit - '0' : char.ToLowerInvariant(digit) - 'a' + 10);
-            if (result > (ulong.MaxValue - digitValue) / (ulong)radix)
-            {
-                value = null;
-                error = "the integer is out of range";
-                return false;
-            }
-
-            result = (result * (ulong)radix) + digitValue;
-        }
-
-        value = JsonValue.Create(result);
-        error = null;
         return true;
     }
 
