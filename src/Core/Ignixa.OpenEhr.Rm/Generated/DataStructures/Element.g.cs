@@ -8,24 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// The leaf variant of `ITEM`, to which a `DATA_VALUE` instance is attached.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ELEMENT</c> (openehr_rm_1.1.0).</remarks>
 public partial class Element : Item
 {
-    /// <summary>
-    /// Flavour of null value, e.g. `253|unknown|`, `271|no information|`, `272|masked|`, and `273|not applicable|`.
-    /// </summary>
+    /// <summary>RM attribute <c>null_flavour</c>: <c>DV_CODED_TEXT</c>, optional.</summary>
     public DvCodedText? NullFlavour { get; set; }
 
-    /// <summary>
-    /// Property representing leaf value object of `ELEMENT`. In real data, any concrete subtype of `DATA_VALUE` can be used.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>DATA_VALUE</c>, optional.</summary>
     public DataValue? Value { get; set; }
 
-    /// <summary>
-    /// Optional specific reason for null value; if set, `_null_flavour_` must be set. Null reason may apply only to a minority of clinical data, commonly needed in reporting contexts.
-    /// </summary>
+    /// <summary>RM attribute <c>null_reason</c>: <c>DV_TEXT</c>, optional.</summary>
     public DvText? NullReason { get; set; }
 }

@@ -8,29 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Details of specification of Extract, used in a request to specify an Extract, or in a response, to describe what is actually in the Extract.
-/// </summary>
 /// <remarks>Generated from BMM class <c>SYNC_EXTRACT_SPEC</c> (openehr_rm_1.1.0).</remarks>
 public partial class SyncExtractSpec
 {
-    /// <summary>
-    /// True if the Versions from the Contribution are included; False if just the Contribution and its Audit are included.
-    /// </summary>
+    /// <summary>RM attribute <c>includes_versions</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IncludesVersions { get; set; }
 
-    /// <summary>
-    /// List of Contributions to include / that are included in the Extract.
-    /// </summary>
+    /// <summary>RM attribute <c>contribution_list</c>: <c>List&lt;HIER_OBJECT_ID&gt;</c>, optional, 0..*.</summary>
     public List<HierObjectId>? ContributionList { get; set; }
 
-    /// <summary>
-    /// Specify Contributions included in Extract by threshold date.
-    /// </summary>
+    /// <summary>RM attribute <c>contributions_since</c>: <c>DV_DATE_TIME</c>, optional.</summary>
     public DvDateTime? ContributionsSince { get; set; }
 
-    /// <summary>
-    /// True if all Contributions in the record are included.
-    /// </summary>
+    /// <summary>RM attribute <c>all_contributions</c>: <c>Boolean</c>, optional.</summary>
     public bool? AllContributions { get; set; }
 }

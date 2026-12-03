@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Type of chapter that contains information relating to a single demographic entity.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_ENTITY_CHAPTER</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractEntityChapter : ExtractChapter
 {
-    /// <summary>
-    /// Reference to entity, usually a demographic entity such as a patient that the content of this chapter relates to.
-    /// </summary>
+    /// <summary>RM attribute <c>extract_id_key</c>: <c>String</c>, mandatory.</summary>
     public string? ExtractIdKey { get; set; }
 }

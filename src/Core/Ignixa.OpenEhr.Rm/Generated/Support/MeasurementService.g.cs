@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Defines an object providing proxy access to a measurement information service.
-/// </summary>
 /// <remarks>Generated from BMM class <c>MEASUREMENT_SERVICE</c> (openehr_rm_1.1.0).</remarks>
 public partial class MeasurementService
 {

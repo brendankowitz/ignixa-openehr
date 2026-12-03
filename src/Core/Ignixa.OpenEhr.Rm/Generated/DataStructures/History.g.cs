@@ -8,37 +8,22 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Root object of a linear history, i.e. time series structure. This is a generic class whose type parameter must be a descendant of `ITEM_STRUCTURE`, ensuring that each Event in the `_events_` of a given instance is of the same structural type, i.e. `ITEM_TREE`, `ITEM_LIST` etc.
-///
-/// For a periodic series of events, period will be set, and the time of each Event in the History must correspond; i.e. the `EVENT._offset_` must be a multiple of period for each Event. Missing events in a period History are however allowed.
-/// </summary>
 /// <remarks>Generated from BMM class <c>HISTORY</c> (openehr_rm_1.1.0).</remarks>
 public partial class History<T> : DataStructure
     where T : ItemStructure
 {
-    /// <summary>
-    /// Time origin of this event history. The first event is not necessarily at the origin point.
-    /// </summary>
+    /// <summary>RM attribute <c>origin</c>: <c>DV_DATE_TIME</c>, mandatory.</summary>
     public DvDateTime? Origin { get; set; }
 
-    /// <summary>
-    /// Period between samples in this segment if periodic.
-    /// </summary>
+    /// <summary>RM attribute <c>period</c>: <c>DV_DURATION</c>, optional.</summary>
     public DvDuration? Period { get; set; }
 
-    /// <summary>
-    /// Duration of the entire History; either corresponds to the duration of all the events, and/or the duration represented by the summary, if it exists.
-    /// </summary>
+    /// <summary>RM attribute <c>duration</c>: <c>DV_DURATION</c>, optional.</summary>
     public DvDuration? Duration { get; set; }
 
-    /// <summary>
-    /// Optional summary data that aggregates, organizes, reduces and transforms the event series. This may be a text or image that presents a graphical presentation, or some data that assists with the interpretation of the data.
-    /// </summary>
+    /// <summary>RM attribute <c>summary</c>: <c>ITEM_STRUCTURE</c>, optional.</summary>
     public ItemStructure? Summary { get; set; }
 
-    /// <summary>
-    /// The events in the series. This attribute is of a generic type whose parameter must be a descendant of `ITEM_SUTRUCTURE`.
-    /// </summary>
+    /// <summary>RM attribute <c>events</c>: <c>List&lt;EVENT&lt;T&gt;&gt;</c>, optional, 0..*.</summary>
     public List<Event<T>>? Events { get; set; }
 }

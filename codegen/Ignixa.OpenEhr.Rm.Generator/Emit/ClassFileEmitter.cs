@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using Ignixa.OpenEhr.Rm.Generator.Model;
 
 namespace Ignixa.OpenEhr.Rm.Generator.Emit;
@@ -24,7 +25,6 @@ internal static class ClassFileEmitter
         var renderer = new ClrTypeRenderer(model, parameters, members);
 
         var writer = CodeWriter.ForGeneratedFile();
-        writer.DocElement("summary", rmClass.Bmm.Documentation);
         writer.Line($"/// <remarks>Generated from BMM class <c>{rmClass.Name}</c> ({rmClass.Bmm.SchemaId}).</remarks>");
         writer.Line(Declaration(rmClass, renderer));
         foreach (var parameter in rmClass.GenericParameters.Where(p => p.Constraint is not null))
@@ -42,12 +42,25 @@ internal static class ClassFileEmitter
             }
 
             first = false;
-            writer.DocElement("summary", attribute.Documentation);
+            writer.Line($"/// <summary>{AttributeFacts(attribute)}</summary>");
             writer.Line($"public {renderer.PropertyType(attribute.ClrType, attribute.DeclaredMandatory)} {attribute.ClrName} {{ get; set; }}");
         }
 
         writer.Close();
         return new($"{Folder(model, rmClass)}/{rmClass.ClrName}.g.cs", writer.ToString());
+    }
+
+    /// <summary>
+    /// Facts only, never BMM documentation prose: the RM name, declared RM type, optionality and, for
+    /// containers, the cardinality, e.g. <c>RM attribute links: List&lt;LINK&gt;, optional, 0..*.</c>
+    /// </summary>
+    private static string AttributeFacts(RmAttribute attribute)
+    {
+        var optionality = attribute.IsMandatory ? "mandatory" : "optional";
+        var cardinality = attribute.Cardinality is { } bounds
+            ? $", {bounds.Lower.ToString(CultureInfo.InvariantCulture)}..{bounds.Upper?.ToString(CultureInfo.InvariantCulture) ?? "*"}"
+            : string.Empty;
+        return $"RM attribute <c>{attribute.Name}</c>: <c>{CodeWriter.EscapeXml(BmmTypes.RmName(attribute.RmType))}</c>, {optionality}{cardinality}.";
     }
 
     private static string Declaration(RmClass rmClass, ClrTypeRenderer renderer)

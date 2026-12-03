@@ -8,16 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Version tree identifier for one version. Lexical form:
-///
-/// `trunk_version [  '.' branch_number  '.' branch_version ]`
-/// </summary>
 /// <remarks>Generated from BMM class <c>VERSION_TREE_ID</c> (openehr_base_1.2.0).</remarks>
 public partial class VersionTreeId
 {
-    /// <summary>
-    /// String form of this identifier.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>String</c>, mandatory.</summary>
     public string? Value { get; set; }
 }

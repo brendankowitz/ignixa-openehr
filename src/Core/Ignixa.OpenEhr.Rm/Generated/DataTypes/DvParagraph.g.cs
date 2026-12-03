@@ -8,20 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// DEPRECATED: use markdown formatted `DV_TEXT` instead.
-///
-/// Original definition:
-///
-/// A logical composite text value consisting of a series of `DV_TEXTs`, i.e. plain text (optionally coded) potentially with simple formatting, to form a larger tract of prose, which may be interpreted for display purposes as a paragraph.
-///
-/// `DV_PARAGRAPH` is the standard way for constructing longer text items in summaries, reports and so on.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_PARAGRAPH</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvParagraph : DataValue
 {
-    /// <summary>
-    /// Items making up the paragraph, each of which is a text item (which may have its own formatting, and/or have hyperlinks).
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;DV_TEXT&gt;</c>, mandatory, 1..*.</summary>
     public List<DvText>? Items { get; set; }
 }

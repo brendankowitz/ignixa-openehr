@@ -8,27 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// The concept of a named folder.
-///
-/// NOTE: It is strongly recommended that the inherited attribute `_uid_` be populated in _top-level_ (i.e. tree-root) `FOLDER` objects, using the UID copied from the `_object_id()_` of the `_uid_` field of the enclosing `VERSION` object. +
-/// For example, the `ORIGINAL_VERSION.uid` `87284370-2D4B-4e3d-A3F3-F303D2F4F34B::uk.nhs.ehr1::2`  would be copied to the `_uid_` field of the top `FOLDER` object.
-/// </summary>
 /// <remarks>Generated from BMM class <c>FOLDER</c> (openehr_rm_1.1.0).</remarks>
 public partial class Folder : Locatable
 {
-    /// <summary>
-    /// The list of references to other (usually) versioned objects logically in this folder.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;OBJECT_REF&gt;</c>, optional, 0..*.</summary>
     public List<ObjectRef>? Items { get; set; }
 
-    /// <summary>
-    /// Sub-folders of this `FOLDER`.
-    /// </summary>
+    /// <summary>RM attribute <c>folders</c>: <c>List&lt;FOLDER&gt;</c>, optional, 0..*.</summary>
     public List<Folder>? Folders { get; set; }
 
-    /// <summary>
-    /// Archetypable meta-data for `FOLDER`.
-    /// </summary>
+    /// <summary>RM attribute <c>details</c>: <c>ITEM_STRUCTURE</c>, optional.</summary>
     public ItemStructure? Details { get; set; }
 }

@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Versions whose content is an `ORIGINAL_VERSION` copied from another location; this class inherits `_commit_audit_` and `_contribution_` from `VERSION&lt;T&gt;`, providing imported versions with their own audit trail and Contribution, distinct from those of the imported `ORIGINAL_VERSION`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>IMPORTED_VERSION</c> (openehr_rm_1.1.0).</remarks>
 public partial class ImportedVersion<T> : Version<T>
 {
-    /// <summary>
-    /// The `ORIGINAL_VERSION` object that was imported.
-    /// </summary>
+    /// <summary>RM attribute <c>item</c>: <c>ORIGINAL_VERSION&lt;T&gt;</c>, mandatory.</summary>
     public OriginalVersion<T>? Item { get; set; }
 }

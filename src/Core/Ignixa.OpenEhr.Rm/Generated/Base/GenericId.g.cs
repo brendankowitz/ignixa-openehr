@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Generic identifier type for identifiers whose format is otherwise unknown to openEHR. Includes an attribute for naming the identification scheme (which may well be local).
-/// </summary>
 /// <remarks>Generated from BMM class <c>GENERIC_ID</c> (openehr_base_1.2.0).</remarks>
 public partial class GenericId : ObjectId
 {
-    /// <summary>
-    /// Name of the scheme to which this identifier conforms. Ideally this name will be recognisable globally but realistically it may be a local ad hoc scheme whose name is not controlled or standardised in any way.
-    /// </summary>
+    /// <summary>RM attribute <c>scheme</c>: <c>String</c>, mandatory.</summary>
     public string? Scheme { get; set; }
 }

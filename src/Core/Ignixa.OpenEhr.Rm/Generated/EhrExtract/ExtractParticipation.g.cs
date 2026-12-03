@@ -8,31 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Model of a participation of a Party (any Actor or Role) in an activity.  Used to represent any participation of a Party in some activity, which is not  explicitly in the model, e.g. assisting nurse. Can be used to record past or  future participations.
-///
-/// Should not be used in place of more permanent relationships between demographic entities.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_PARTICIPATION</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractParticipation
 {
-    /// <summary>
-    /// The time interval during which the participation took place, if it is used in an observational context (i.e. recording facts about the past); or the intended time interval of the participation when used in future contexts, such as EHR Instructions.
-    /// </summary>
+    /// <summary>RM attribute <c>time</c>: <c>DV_INTERVAL&lt;DV_DATE_TIME&gt;</c>, optional.</summary>
     public DvInterval<DvDateTime>? Time { get; set; }
 
-    /// <summary>
-    /// The function of the Party in this participation (note that a given party might participate in more than one way in a particular activity). This attribute should be coded, but cannot be limited to the HL7v3:ParticipationFunction vocabulary, since it is too limited and hospital-oriented.
-    /// </summary>
+    /// <summary>RM attribute <c>function</c>: <c>DV_TEXT</c>, mandatory.</summary>
     public DvText? Function { get; set; }
 
-    /// <summary>
-    /// The mode of the performer / activity interaction, e.g. present, by telephone, by email etc.
-    /// </summary>
+    /// <summary>RM attribute <c>mode</c>: <c>DV_CODED_TEXT</c>, optional.</summary>
     public DvCodedText? Mode { get; set; }
 
-    /// <summary>
-    /// Uid of demographic entity within Extract who performed this participation.
-    /// </summary>
+    /// <summary>RM attribute <c>performer</c>: <c>String</c>, mandatory.</summary>
     public string? Performer { get; set; }
 }

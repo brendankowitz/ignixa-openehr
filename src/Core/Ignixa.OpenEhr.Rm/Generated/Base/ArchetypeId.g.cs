@@ -8,11 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Identifier for archetypes. Ideally these would identify globally unique archetypes.
-///
-/// Lexical form: `rm_originator  '-' rm_name  '-' rm_entity  '.' concept_name {  '-' specialisation }*  '.v' number`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ARCHETYPE_ID</c> (openehr_base_1.2.0).</remarks>
 public partial class ArchetypeId : ObjectId
 {

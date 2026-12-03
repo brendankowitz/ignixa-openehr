@@ -8,31 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Defines a single activity within an Instruction, such as a medication administration.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ACTIVITY</c> (openehr_rm_1.1.0).</remarks>
 public partial class Activity : Locatable
 {
-    /// <summary>
-    /// Timing of the activity, in the form of a parsable string. If used, the preferred syntax is ISO8601 'R' format, but other formats may be used including HL7 GTS.
-    ///
-    /// May be omitted if:
-    ///
-    /// * timing is represented structurally in the `_description_` attribute (e.g. via archetyped elements), or
-    /// * unavailable, e.g. imported legacy data; in such cases, the `INSTRUCTION._narrative_` should carry text that indicates the timing of its `_activities_`.
-    /// </summary>
+    /// <summary>RM attribute <c>timing</c>: <c>DV_PARSABLE</c>, optional.</summary>
     public DvParsable? Timing { get; set; }
 
-    /// <summary>
-    /// Perl-compliant regular expression pattern, enclosed in  '//' delimiters, indicating the valid identifiers of archetypes for Actions corresponding to this Activity specification.
-    ///
-    /// Defaults to  `/.*/`, meaning any archetype.
-    /// </summary>
+    /// <summary>RM attribute <c>action_archetype_id</c>: <c>String</c>, mandatory.</summary>
     public string? ActionArchetypeId { get; set; }
 
-    /// <summary>
-    /// Description of the activity, in the form of an archetyped structure.
-    /// </summary>
+    /// <summary>RM attribute <c>description</c>: <c>ITEM_STRUCTURE</c>, mandatory.</summary>
     public ItemStructure? Description { get; set; }
 }

@@ -11,5 +11,6 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>Generated from BMM class <c>RESOURCE_USE</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class ResourceUse
 {
+    /// <summary>RM attribute <c>cost_data</c>: <c>ITEM_STRUCTURE</c>, optional.</summary>
     public ItemStructure? CostData { get; set; }
 }

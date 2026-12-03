@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Inheritance class to provide access to constants defined in other packages.
-/// </summary>
 /// <remarks>Generated from BMM class <c>OPENEHR_DEFINITIONS</c> (openehr_base_1.2.0).</remarks>
 public partial class OpenehrDefinitions : BasicDefinitions
 {

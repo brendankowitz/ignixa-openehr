@@ -8,24 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Version control abstraction, defining semantics for versioning one complex object.
-/// </summary>
 /// <remarks>Generated from BMM class <c>VERSIONED_OBJECT</c> (openehr_rm_1.1.0).</remarks>
 public partial class VersionedObject<T>
 {
-    /// <summary>
-    /// Unique identifier of this version container in the form of a UID with no extension. This id will be the same in all instances of the same container in a distributed environment, meaning that it can be understood as the uid of the  virtual version tree.
-    /// </summary>
+    /// <summary>RM attribute <c>uid</c>: <c>HIER_OBJECT_ID</c>, mandatory.</summary>
     public HierObjectId? Uid { get; set; }
 
-    /// <summary>
-    /// Reference to object to which this version container belongs, e.g. the id of the containing EHR or other relevant owning entity.
-    /// </summary>
+    /// <summary>RM attribute <c>owner_id</c>: <c>OBJECT_REF</c>, mandatory.</summary>
     public ObjectRef? OwnerId { get; set; }
 
-    /// <summary>
-    /// Time of initial creation of this versioned object.
-    /// </summary>
+    /// <summary>RM attribute <c>time_created</c>: <c>DV_DATE_TIME</c>, mandatory.</summary>
     public DvDateTime? TimeCreated { get; set; }
 }

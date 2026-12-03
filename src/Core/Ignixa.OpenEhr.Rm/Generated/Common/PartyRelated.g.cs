@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Proxy type for identifying a party and its relationship to the subject of the record. Use where the relationship between the party and the subject of the record must be known.
-/// </summary>
 /// <remarks>Generated from BMM class <c>PARTY_RELATED</c> (openehr_rm_1.1.0).</remarks>
 public partial class PartyRelated : PartyIdentified
 {
-    /// <summary>
-    /// Relationship of subject of this ENTRY to the subject of the record. May be coded. If it is the patient, coded as  self.
-    /// </summary>
+    /// <summary>RM attribute <c>relationship</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? Relationship { get; set; }
 }

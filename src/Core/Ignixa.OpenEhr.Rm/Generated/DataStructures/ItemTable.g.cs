@@ -8,20 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Logical relational database style table data structure, in which columns are named and ordered with respect to each other. Implemented using Cluster-per-row encoding. Each row Cluster must have an identical number of Elements, each of which in turn must have identical names and value types in the corresponding positions in each row.
-///
-/// Some columns may be designated  key' columns, containing key data for each row, in the manner of relational tables. This allows row-naming, where each row represents a body site, a blood antigen etc. All values in a column have the same data type.
-///
-/// Used for representing any data which is logically a table of values, such as blood pressure, most protocols, many blood tests etc.
-///
-/// Misuse: Not to be used for time-based data, which should be represented with the temporal class `HISTORY`. The table may be empty.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ITEM_TABLE</c> (openehr_rm_1.1.0).</remarks>
 public partial class ItemTable : ItemStructure
 {
-    /// <summary>
-    /// Physical representation of the table as a list of `CLUSTERs`, each containing the data of one row of the table.
-    /// </summary>
+    /// <summary>RM attribute <c>rows</c>: <c>List&lt;CLUSTER&gt;</c>, optional, 0..*.</summary>
     public List<Cluster>? Rows { get; set; }
 }

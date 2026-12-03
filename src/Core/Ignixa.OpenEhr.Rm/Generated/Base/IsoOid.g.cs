@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Model of ISO's Object Identifier (oid) as defined by the standard ISO/IEC 8824. Oids are formed from integers separated by dots. Each non-leaf node in an Oid starting from the left corresponds to an assigning authority, and identifies that authority's namespace, inside which the remaining part of the identifier is locally unique.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ISO_OID</c> (openehr_base_1.2.0).</remarks>
 public partial class IsoOid : Uid
 {

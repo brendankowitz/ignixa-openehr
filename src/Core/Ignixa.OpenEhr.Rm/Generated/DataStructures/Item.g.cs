@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// The abstract parent of `CLUSTER` and `ELEMENT` representation classes.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ITEM</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class Item : Locatable
 {

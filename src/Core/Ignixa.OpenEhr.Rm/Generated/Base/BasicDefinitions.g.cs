@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Defines globally used constant values.
-/// </summary>
 /// <remarks>Generated from BMM class <c>BASIC_DEFINITIONS</c> (openehr_base_1.2.0).</remarks>
 public partial class BasicDefinitions
 {

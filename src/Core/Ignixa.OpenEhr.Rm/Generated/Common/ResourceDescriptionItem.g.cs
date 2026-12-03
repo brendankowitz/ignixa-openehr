@@ -8,49 +8,30 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Language-specific detail of resource description. When a resource is translated for use in another language environment, each `RESOURCE_DESCRIPTION_ITEM` needs to be copied and translated into the new language.
-/// </summary>
 /// <remarks>Generated from BMM class <c>RESOURCE_DESCRIPTION_ITEM</c> (openehr_rm_1.1.0).</remarks>
 public partial class ResourceDescriptionItem
 {
-    /// <summary>
-    /// The localised language in which the items in this description item are written. Coded from openEHR code set `languages`.
-    /// </summary>
+    /// <summary>RM attribute <c>language</c>: <c>CODE_PHRASE</c>, mandatory.</summary>
     public CodePhrase? Language { get; set; }
 
-    /// <summary>
-    /// Purpose of the resource.
-    /// </summary>
+    /// <summary>RM attribute <c>purpose</c>: <c>String</c>, mandatory.</summary>
     public string? Purpose { get; set; }
 
-    /// <summary>
-    /// Keywords which characterise this resource, used e.g. for indexing and searching.
-    /// </summary>
+    /// <summary>RM attribute <c>keywords</c>: <c>List&lt;String&gt;</c>, optional, 0..*.</summary>
     public List<string>? Keywords { get; set; }
 
-    /// <summary>
-    /// Description of the uses of the resource, i.e. contexts in which it could be used.
-    /// </summary>
+    /// <summary>RM attribute <c>use</c>: <c>String</c>, optional.</summary>
     public string? Use { get; set; }
 
-    /// <summary>
-    /// Description of any misuses of the resource, i.e. contexts in which it should not be used.
-    /// </summary>
+    /// <summary>RM attribute <c>misuse</c>: <c>String</c>, optional.</summary>
     public string? Misuse { get; set; }
 
-    /// <summary>
-    /// Optional copyright statement for the resource as a knowledge resource.
-    /// </summary>
+    /// <summary>RM attribute <c>copyright</c>: <c>String</c>, optional.</summary>
     public string? Copyright { get; set; }
 
-    /// <summary>
-    /// URIs of original clinical document(s) or description of which resource is a formalisation, in the language of this description item; keyed by meaning.
-    /// </summary>
+    /// <summary>RM attribute <c>original_resource_uri</c>: <c>Hash&lt;String,String&gt;</c>, optional.</summary>
     public Dictionary<string, string>? OriginalResourceUri { get; set; }
 
-    /// <summary>
-    /// Additional language-sensitive resource metadata, as a list of name/value pairs.
-    /// </summary>
+    /// <summary>RM attribute <c>other_details</c>: <c>Hash&lt;String,String&gt;</c>, optional.</summary>
     public Dictionary<string, string>? OtherDetails { get; set; }
 }

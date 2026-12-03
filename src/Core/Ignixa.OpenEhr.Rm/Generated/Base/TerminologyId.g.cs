@@ -8,13 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Identifier for terminologies such as accessed via a terminology query service. In this class, the value attribute identifies the Terminology in the terminology service, e.g.  SNOMED-CT . A terminology is assumed to be in a particular language, which must be explicitly specified.
-///
-/// The value if the id attribute is the precise terminology id identifier, including actual release (i.e. actual  version), local modifications etc; e.g. ICPC2.
-///
-/// Lexical form: `name [  '(' version  ')' ]`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>TERMINOLOGY_ID</c> (openehr_base_1.2.0).</remarks>
 public partial class TerminologyId : ObjectId
 {

@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract concept of a proxy description of a party, including an optional link to data for this party in a demographic or other identity management system. Sub- typed into `PARTY_IDENTIFIED` and `PARTY_SELF`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>PARTY_PROXY</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class PartyProxy
 {
-    /// <summary>
-    /// Optional reference to more detailed demographic or identification information for this party, in an external system.
-    /// </summary>
+    /// <summary>RM attribute <c>external_ref</c>: <c>PARTY_REF</c>, optional.</summary>
     public PartyRef? ExternalRef { get; set; }
 }

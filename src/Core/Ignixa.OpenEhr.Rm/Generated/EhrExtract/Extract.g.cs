@@ -8,44 +8,27 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Generic model of an Extract of some information from a repository.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT</c> (openehr_rm_1.1.0).</remarks>
 public partial class Extract : Locatable
 {
-    /// <summary>
-    /// The content extracted and serialised from the source repository for this Extract.
-    /// </summary>
+    /// <summary>RM attribute <c>chapters</c>: <c>List&lt;EXTRACT_CHAPTER&gt;</c>, optional, 0..*.</summary>
     public List<ExtractChapter>? Chapters { get; set; }
 
-    /// <summary>
-    /// The specification that this Extract actually conforms to; might not be identical with the specification of the corresponding request.
-    /// </summary>
+    /// <summary>RM attribute <c>specification</c>: <c>EXTRACT_SPEC</c>, optional.</summary>
     public ExtractSpec? Specification { get; set; }
 
-    /// <summary>
-    /// Reference to causing Request, if any.
-    /// </summary>
+    /// <summary>RM attribute <c>request_id</c>: <c>HIER_OBJECT_ID</c>, optional.</summary>
     public HierObjectId? RequestId { get; set; }
 
-    /// <summary>
-    /// Creation time of this Extract
-    /// </summary>
+    /// <summary>RM attribute <c>time_created</c>: <c>DV_DATE_TIME</c>, mandatory.</summary>
     public DvDateTime? TimeCreated { get; set; }
 
-    /// <summary>
-    /// Identifier of creating system.
-    /// </summary>
+    /// <summary>RM attribute <c>system_id</c>: <c>HIER_OBJECT_ID</c>, mandatory.</summary>
     public HierObjectId? SystemId { get; set; }
 
-    /// <summary>
-    /// Number of this Extract response in sequence of responses to Extract request identified by `_request_id_`. If this is the sole response, or there was no request, value is 1.
-    /// </summary>
+    /// <summary>RM attribute <c>sequence_nr</c>: <c>Integer</c>, mandatory.</summary>
     public int SequenceNr { get; set; }
 
-    /// <summary>
-    /// Participations relevant to the creation of this Extract.
-    /// </summary>
+    /// <summary>RM attribute <c>participations</c>: <c>List&lt;EXTRACT_PARTICIPATION&gt;</c>, optional, 0..*.</summary>
     public List<ExtractParticipation>? Participations { get; set; }
 }

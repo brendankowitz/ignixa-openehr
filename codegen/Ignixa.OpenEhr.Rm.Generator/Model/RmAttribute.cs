@@ -24,7 +24,6 @@ namespace Ignixa.OpenEhr.Rm.Generator.Model;
 /// <c>is_mandatory</c> where the CLR property is declared; decides whether a value-type property is
 /// nullable.
 /// </param>
-/// <param name="Documentation">BMM documentation of the first declaration.</param>
 /// <param name="DeclaringClass">RM class whose CLR type declares the property.</param>
 internal sealed record RmAttribute(
     string Name,
@@ -34,7 +33,6 @@ internal sealed record RmAttribute(
     BmmCardinality? Cardinality,
     BmmType ClrType,
     bool DeclaredMandatory,
-    string? Documentation,
     string DeclaringClass)
 {
     public RmAttribute Substitute(IReadOnlyDictionary<string, BmmType> arguments) =>

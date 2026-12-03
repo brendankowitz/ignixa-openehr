@@ -8,31 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Used to specify actions in the future. Enables simple and complex specifications to be expressed, including in a fully-computable workflow form. Used for any actionable statement such as medication and therapeutic orders, monitoring, recall and review. Enough details must be provided for the specification to be directly executed by an actor, either human or machine.
-///
-/// Not to be used for plan items which are only specified in general terms.
-/// </summary>
 /// <remarks>Generated from BMM class <c>INSTRUCTION</c> (openehr_rm_1.1.0).</remarks>
 public partial class Instruction : CareEntry
 {
-    /// <summary>
-    /// Mandatory human-readable version of what the Instruction is about.
-    /// </summary>
+    /// <summary>RM attribute <c>narrative</c>: <c>DV_TEXT</c>, mandatory.</summary>
     public DvText? Narrative { get; set; }
 
-    /// <summary>
-    /// Optional expiry date/time to assist determination of when an Instruction can be assumed to have expired. This helps prevent false listing of Instructions as Active when they clearly must have been terminated in some way or other.
-    /// </summary>
+    /// <summary>RM attribute <c>expiry_time</c>: <c>DV_DATE_TIME</c>, optional.</summary>
     public DvDateTime? ExpiryTime { get; set; }
 
-    /// <summary>
-    /// Optional workflow engine executable expression of the Instruction.
-    /// </summary>
+    /// <summary>RM attribute <c>wf_definition</c>: <c>DV_PARSABLE</c>, optional.</summary>
     public DvParsable? WfDefinition { get; set; }
 
-    /// <summary>
-    /// List of all activities in Instruction.
-    /// </summary>
+    /// <summary>RM attribute <c>activities</c>: <c>List&lt;ACTIVITY&gt;</c>, optional, 0..*.</summary>
     public List<Activity>? Activities { get; set; }
 }

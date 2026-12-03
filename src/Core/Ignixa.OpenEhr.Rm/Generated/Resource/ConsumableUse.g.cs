@@ -11,5 +11,6 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>Generated from BMM class <c>CONSUMABLE_USE</c> (openehr_rm_1.1.0).</remarks>
 public partial class ConsumableUse : ResourceUse
 {
+    /// <summary>RM attribute <c>amount</c>: <c>DATA_VALUE</c>, optional.</summary>
     public DataValue? Amount { get; set; }
 }

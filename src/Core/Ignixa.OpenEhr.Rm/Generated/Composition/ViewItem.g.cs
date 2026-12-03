@@ -11,5 +11,6 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>Generated from BMM class <c>VIEW_ITEM</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class ViewItem : ContentItem
 {
+    /// <summary>RM attribute <c>meta_data</c>: <c>CLUSTER</c>, optional.</summary>
     public Cluster? MetaData { get; set; }
 }

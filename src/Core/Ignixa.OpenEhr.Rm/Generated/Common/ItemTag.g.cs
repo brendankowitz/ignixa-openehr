@@ -8,34 +8,21 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// A tag with optional value that is associated with a target information entity identified by a UID.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ITEM_TAG</c> (openehr_rm_1.1.0).</remarks>
 public partial class ItemTag
 {
-    /// <summary>
-    /// Identifier of target, which may be a `VERSIONED_OBJECT&lt;T&gt;` or a `VERSION&lt;T&gt;`.
-    /// </summary>
+    /// <summary>RM attribute <c>target</c>: <c>UID_BASED_ID</c>, mandatory.</summary>
     public UidBasedId? Target { get; set; }
 
-    /// <summary>
-    /// Optional archetype (i.e. AQL) or RM path within `_target_`, in order to tag a fine-grained element.
-    /// </summary>
+    /// <summary>RM attribute <c>target_path</c>: <c>String</c>, optional.</summary>
     public string? TargetPath { get; set; }
 
-    /// <summary>
-    /// The tag key. May not be empty or contain leading or trailing whitespace.
-    /// </summary>
+    /// <summary>RM attribute <c>key</c>: <c>String</c>, mandatory.</summary>
     public string? Key { get; set; }
 
-    /// <summary>
-    /// The value. If set, may not be empty.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>String</c>, optional.</summary>
     public string? Value { get; set; }
 
-    /// <summary>
-    /// Identifier of owner object, such as EHR.
-    /// </summary>
+    /// <summary>RM attribute <c>owner_id</c>: <c>OBJECT_REF</c>, mandatory.</summary>
     public ObjectRef? OwnerId { get; set; }
 }

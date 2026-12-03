@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract ancestor of all concrete content types.
-/// </summary>
 /// <remarks>Generated from BMM class <c>CONTENT_ITEM</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class ContentItem : Locatable
 {

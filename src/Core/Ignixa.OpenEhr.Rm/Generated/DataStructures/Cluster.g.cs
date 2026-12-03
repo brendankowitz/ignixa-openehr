@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// The grouping variant of `ITEM`, which may contain further instances of `ITEM`, in an ordered list.
-/// </summary>
 /// <remarks>Generated from BMM class <c>CLUSTER</c> (openehr_rm_1.1.0).</remarks>
 public partial class Cluster : Item
 {
-    /// <summary>
-    /// Ordered list of items - `CLUSTER` or `ELEMENT` objects - under this `CLUSTER`.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;ITEM&gt;</c>, mandatory, 1..*.</summary>
     public List<Item>? Items { get; set; }
 }

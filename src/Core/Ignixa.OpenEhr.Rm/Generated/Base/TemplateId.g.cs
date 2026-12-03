@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Identifier for templates. Lexical form to be determined.
-/// </summary>
 /// <remarks>Generated from BMM class <c>TEMPLATE_ID</c> (openehr_base_1.2.0).</remarks>
 public partial class TemplateId : ObjectId
 {

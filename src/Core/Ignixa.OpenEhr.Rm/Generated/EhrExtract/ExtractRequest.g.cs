@@ -8,19 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Generic model of a Request for an Extract, containing an Extract specification.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_REQUEST</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractRequest : Locatable
 {
-    /// <summary>
-    /// Specification details of the request.
-    /// </summary>
+    /// <summary>RM attribute <c>extract_spec</c>: <c>EXTRACT_SPEC</c>, mandatory.</summary>
     public global::Ignixa.OpenEhr.Rm.ExtractSpec? ExtractSpec { get; set; }
 
-    /// <summary>
-    /// Update details of the request.
-    /// </summary>
+    /// <summary>RM attribute <c>update_spec</c>: <c>EXTRACT_UPDATE_SPEC</c>, optional.</summary>
     public ExtractUpdateSpec? UpdateSpec { get; set; }
 }

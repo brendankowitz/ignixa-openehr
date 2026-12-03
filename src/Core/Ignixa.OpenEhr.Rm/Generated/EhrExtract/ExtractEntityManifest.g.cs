@@ -8,36 +8,21 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// The manifest for one entity (e.g. EHR subject), identifying the entity and optionally specifying top-level items to be included in the Extract. The list actually included may be modified by the `_version_spec_` part of the specification, and also by the link_depth attribute. In repeat (standing order) requests, the final inclusion may be modified by the send_changes_only value for `EXTRACT_UPDATE_SPEC._update_method_`.
-///
-/// Various identifiers may be provided for the entity; these are to be used by the receiver system to locate the entity. The `_extract_id_key_` attribute is used to record the identifier that will be used throughout the Extract for this entity, including in instances of `EXTRACT_ENTITY_IDENTIFIER`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_ENTITY_MANIFEST</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractEntityManifest
 {
-    /// <summary>
-    /// Identifier by which this entity is known in the Extract. May be one of the other identifiers, e.g. ehr_id or subject_id, or it may be something else, including a simple integer.
-    /// </summary>
+    /// <summary>RM attribute <c>extract_id_key</c>: <c>String</c>, mandatory.</summary>
     public string? ExtractIdKey { get; set; }
 
-    /// <summary>
-    /// EHR / EMR identifier for the entity at the target system.
-    /// </summary>
+    /// <summary>RM attribute <c>ehr_id</c>: <c>String</c>, optional.</summary>
     public string? EhrId { get; set; }
 
-    /// <summary>
-    /// Subject (i.e. patient or similar) identifier for the entity at the target system.
-    /// </summary>
+    /// <summary>RM attribute <c>subject_id</c>: <c>String</c>, optional.</summary>
     public string? SubjectId { get; set; }
 
-    /// <summary>
-    /// Other identifiers that may be used to find the entity at the target system, keyed by type. May include medicare numbers, drivers license number, tax number etc.
-    /// </summary>
+    /// <summary>RM attribute <c>other_ids</c>: <c>List&lt;String&gt;</c>, optional, 0..*.</summary>
     public List<string>? OtherIds { get; set; }
 
-    /// <summary>
-    /// List of Uids of items to be included in the Extract, in cases where individual items are being requested by id. More typically, this attribute is not used, and the `EXTRACT_SPEC._criteria query_` defines the Extract contents. If set, for openEHR data, these are Uids identifying the version containers.
-    /// </summary>
+    /// <summary>RM attribute <c>item_list</c>: <c>List&lt;OBJECT_REF&gt;</c>, optional, 0..*.</summary>
     public List<ObjectRef>? ItemList { get; set; }
 }

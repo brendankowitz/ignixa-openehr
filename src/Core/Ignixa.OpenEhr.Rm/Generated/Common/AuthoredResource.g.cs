@@ -8,34 +8,21 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract idea of an online resource created by a human author.
-/// </summary>
 /// <remarks>Generated from BMM class <c>AUTHORED_RESOURCE</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class AuthoredResource
 {
-    /// <summary>
-    /// Language in which this resource was initially authored. Although there is no language primacy of resources overall, the language of original authoring is required to ensure natural language translations can preserve quality. Language is relevant in both the description and ontology sections.
-    /// </summary>
+    /// <summary>RM attribute <c>original_language</c>: <c>CODE_PHRASE</c>, mandatory.</summary>
     public CodePhrase? OriginalLanguage { get; set; }
 
-    /// <summary>
-    /// True if this resource is under any kind of change control (even file copying), in which case revision history is created.
-    /// </summary>
+    /// <summary>RM attribute <c>is_controlled</c>: <c>Boolean</c>, optional.</summary>
     public bool? IsControlled { get; set; }
 
-    /// <summary>
-    /// List of details for each natural-language translation made of this resource, keyed by language. For each translation listed here, there must be corresponding sections in all language-dependent parts of the resource. The `_original_language_` does not appear in this list.
-    /// </summary>
+    /// <summary>RM attribute <c>translations</c>: <c>Hash&lt;String,TRANSLATION_DETAILS&gt;</c>, optional.</summary>
     public Dictionary<string, TranslationDetails>? Translations { get; set; }
 
-    /// <summary>
-    /// Description and lifecycle information of the resource.
-    /// </summary>
+    /// <summary>RM attribute <c>description</c>: <c>RESOURCE_DESCRIPTION</c>, optional.</summary>
     public ResourceDescription? Description { get; set; }
 
-    /// <summary>
-    /// The revision history of the resource. Only required if `_is_controlled_ = True` (avoids large revision histories for informal or private editing situations).
-    /// </summary>
+    /// <summary>RM attribute <c>revision_history</c>: <c>REVISION_HISTORY</c>, optional.</summary>
     public global::Ignixa.OpenEhr.Rm.RevisionHistory? RevisionHistory { get; set; }
 }

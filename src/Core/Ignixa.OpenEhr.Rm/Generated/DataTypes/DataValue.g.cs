@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract parent of all `DV_` data value types.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DATA_VALUE</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class DataValue : OpenehrDefinitions
 {

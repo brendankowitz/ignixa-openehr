@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Logical tree data structure. The tree may be empty. Used for representing data which are logically a tree such as audiology results, microbiology results, biochemistry results.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ITEM_TREE</c> (openehr_rm_1.1.0).</remarks>
 public partial class ItemTree : ItemStructure
 {
-    /// <summary>
-    /// The items comprising the `ITEM_TREE`. Can include 0 or more `CLUSTERs` and/or 0 or more individual `ELEMENTs`.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;ITEM&gt;</c>, optional, 0..*.</summary>
     public List<Item>? Items { get; set; }
 }

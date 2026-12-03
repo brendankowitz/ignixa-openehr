@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract parent of Extract Folder and Content types.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_ITEM</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class ExtractItem : Locatable
 {

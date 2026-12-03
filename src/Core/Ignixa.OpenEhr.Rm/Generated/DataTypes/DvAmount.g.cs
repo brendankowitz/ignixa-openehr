@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract class defining the concept of relative quantified  'amounts'. For relative quantities, the  `+` and  `-` operators are defined (unlike descendants of `DV_ABSOLUTE_QUANTITY`, such as the date/time types).
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_AMOUNT</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class DvAmount : DvQuantified
 {
-    /// <summary>
-    /// If `True`, indicates that when this object was created, `_accuracy_` was recorded as a percent value; if `False`, as an absolute quantity value.
-    /// </summary>
+    /// <summary>RM attribute <c>accuracy_is_percent</c>: <c>Boolean</c>, optional.</summary>
     public bool? AccuracyIsPercent { get; set; }
 }

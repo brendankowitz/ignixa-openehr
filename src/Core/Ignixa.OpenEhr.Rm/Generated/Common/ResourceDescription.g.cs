@@ -8,44 +8,27 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Defines the descriptive meta-data of a resource.
-/// </summary>
 /// <remarks>Generated from BMM class <c>RESOURCE_DESCRIPTION</c> (openehr_rm_1.1.0).</remarks>
 public partial class ResourceDescription
 {
-    /// <summary>
-    /// Original author of this resource, with all relevant details, including organisation.
-    /// </summary>
+    /// <summary>RM attribute <c>original_author</c>: <c>Hash&lt;String,String&gt;</c>, mandatory.</summary>
     public Dictionary<string, string>? OriginalAuthor { get; set; }
 
-    /// <summary>
-    /// Other contributors to the resource, probably listed in  `'name &lt;email&gt;'`  form.
-    /// </summary>
+    /// <summary>RM attribute <c>other_contributors</c>: <c>List&lt;String&gt;</c>, optional, 0..*.</summary>
     public List<string>? OtherContributors { get; set; }
 
-    /// <summary>
-    /// Lifecycle state of the resource, typically including states such as: `initial | submitted | experimental | awaiting_approval | approved | superseded | obsolete`.
-    /// </summary>
+    /// <summary>RM attribute <c>lifecycle_state</c>: <c>String</c>, mandatory.</summary>
     public string? LifecycleState { get; set; }
 
-    /// <summary>
-    /// URI of package to which this resource belongs.
-    /// </summary>
+    /// <summary>RM attribute <c>resource_package_uri</c>: <c>String</c>, optional.</summary>
     public string? ResourcePackageUri { get; set; }
 
-    /// <summary>
-    /// Additional non language-sensitive resource meta-data, as a list of name/value pairs.
-    /// </summary>
+    /// <summary>RM attribute <c>other_details</c>: <c>Hash&lt;String,String&gt;</c>, optional.</summary>
     public Dictionary<string, string>? OtherDetails { get; set; }
 
-    /// <summary>
-    /// Reference to owning resource.
-    /// </summary>
+    /// <summary>RM attribute <c>parent_resource</c>: <c>AUTHORED_RESOURCE</c>, mandatory.</summary>
     public AuthoredResource? ParentResource { get; set; }
 
-    /// <summary>
-    /// Details of all parts of resource description that are natural language-dependent, keyed by language code.
-    /// </summary>
+    /// <summary>RM attribute <c>details</c>: <c>Hash&lt;String,RESOURCE_DESCRIPTION_ITEM&gt;</c>, mandatory.</summary>
     public Dictionary<string, ResourceDescriptionItem>? Details { get; set; }
 }

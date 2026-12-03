@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract parent of classes representing unique identifiers which identify information entities in a durable way. UIDs only ever identify one IE in time or space and are never re-used.
-/// </summary>
 /// <remarks>Generated from BMM class <c>UID</c> (openehr_base_1.2.0).</remarks>
 public abstract partial class Uid
 {
-    /// <summary>
-    /// The value of the id.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>String</c>, mandatory.</summary>
     public string? Value { get; set; }
 }

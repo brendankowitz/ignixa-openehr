@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Folder in local Folder structure in an Extract. Empty Folders are allowed.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_FOLDER</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractFolder : ExtractItem
 {
-    /// <summary>
-    /// List of Folders and content items in this Folder.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;EXTRACT_ITEM&gt;</c>, optional, 0..*.</summary>
     public List<ExtractItem>? Items { get; set; }
 }

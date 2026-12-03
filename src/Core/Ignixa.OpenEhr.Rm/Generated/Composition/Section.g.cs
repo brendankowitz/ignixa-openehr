@@ -8,17 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Represents a heading in a heading structure, or  section tree.  Created according to archetyped structures for typical headings such as SOAP,  physical examination, but also pathology result heading structures.  Should not be used instead of `ENTRY` hierarchical structures.
-/// </summary>
 /// <remarks>Generated from BMM class <c>SECTION</c> (openehr_rm_1.1.0).</remarks>
 public partial class Section : ContentItem
 {
-    /// <summary>
-    /// Ordered list of content items under this section, which may include:
-    ///
-    /// * more `SECTIONs`;
-    /// * `ENTRYs`.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;CONTENT_ITEM&gt;</c>, optional, 0..*.</summary>
     public List<ContentItem>? Items { get; set; }
 }

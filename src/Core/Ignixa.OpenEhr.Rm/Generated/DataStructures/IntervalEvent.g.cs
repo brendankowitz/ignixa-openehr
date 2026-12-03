@@ -8,25 +8,16 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Defines a single interval event in a series.
-/// </summary>
 /// <remarks>Generated from BMM class <c>INTERVAL_EVENT</c> (openehr_rm_1.1.0).</remarks>
 public partial class IntervalEvent<T> : Event<T>
     where T : ItemStructure
 {
-    /// <summary>
-    /// Duration of the time interval during which the values recorded under `data` are true and, if set, the values recorded under `state` are true. Void if an instantaneous event.
-    /// </summary>
+    /// <summary>RM attribute <c>width</c>: <c>DV_DURATION</c>, mandatory.</summary>
     public DvDuration? Width { get; set; }
 
-    /// <summary>
-    /// Optional count of original samples to which this event corresponds.
-    /// </summary>
+    /// <summary>RM attribute <c>sample_count</c>: <c>Integer</c>, optional.</summary>
     public int? SampleCount { get; set; }
 
-    /// <summary>
-    /// Mathematical function of the data of this event, e.g.  maximum, mean etc. Coded using https://github.com/openEHR/terminology/blob/master/openEHR_RM/en/openehr_terminology.xml[openEHR vocabulary `event math function`]. Default value `640|actual|`, meaning 'actual value'.
-    /// </summary>
+    /// <summary>RM attribute <c>math_function</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? MathFunction { get; set; }
 }

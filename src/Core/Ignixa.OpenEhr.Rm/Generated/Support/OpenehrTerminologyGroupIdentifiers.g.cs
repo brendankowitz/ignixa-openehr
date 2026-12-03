@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// List of identifiers for groups in the openEHR terminology.
-/// </summary>
 /// <remarks>Generated from BMM class <c>OPENEHR_TERMINOLOGY_GROUP_IDENTIFIERS</c> (openehr_rm_1.1.0).</remarks>
 public partial class OpenehrTerminologyGroupIdentifiers
 {

@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract model of UID-based identifiers consisting of a root part and an optional extension; lexical form: `root '::' extension`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>UID_BASED_ID</c> (openehr_base_1.2.0).</remarks>
 public abstract partial class UidBasedId : ObjectId
 {

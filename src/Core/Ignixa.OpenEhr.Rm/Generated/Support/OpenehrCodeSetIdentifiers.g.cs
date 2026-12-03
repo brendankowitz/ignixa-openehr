@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// List of identifiers for code sets in the openEHR terminology.
-/// </summary>
 /// <remarks>Generated from BMM class <c>OPENEHR_CODE_SET_IDENTIFIERS</c> (openehr_rm_1.1.0).</remarks>
 public partial class OpenehrCodeSetIdentifiers
 {

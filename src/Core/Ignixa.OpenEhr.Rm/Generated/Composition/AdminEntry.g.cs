@@ -8,18 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Entry subtype for administrative information, i.e. information about setting up the clinical process, but not itself clinically relevant. Archetypes will define contained information.
-///
-/// Used for administrative details of admission, episode, ward location, discharge, appointment (if not stored in a practice management or appointments system).
-///
-/// Not to be used for any clinically significant information.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ADMIN_ENTRY</c> (openehr_rm_1.1.0).</remarks>
 public partial class AdminEntry : Entry
 {
-    /// <summary>
-    /// Content of the Admin Entry.
-    /// </summary>
+    /// <summary>RM attribute <c>data</c>: <c>ITEM_STRUCTURE</c>, mandatory.</summary>
     public ItemStructure? Data { get; set; }
 }

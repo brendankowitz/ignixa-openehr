@@ -8,19 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract class defining the common meta-data of all types of encapsulated data.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_ENCAPSULATED</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class DvEncapsulated : DataValue
 {
-    /// <summary>
-    /// Name of character encoding scheme in which this value is encoded. Coded from openEHR Code Set  character sets . Unicode is the default assumption in openEHR, with UTF-8 being the assumed encoding. This attribute allows for variations from these assumptions.
-    /// </summary>
+    /// <summary>RM attribute <c>charset</c>: <c>CODE_PHRASE</c>, optional.</summary>
     public CodePhrase? Charset { get; set; }
 
-    /// <summary>
-    /// Optional indicator of the localised language in which the data is written, if relevant. Coded from openEHR Code Set `languages`.
-    /// </summary>
+    /// <summary>RM attribute <c>language</c>: <c>CODE_PHRASE</c>, optional.</summary>
     public CodePhrase? Language { get; set; }
 }

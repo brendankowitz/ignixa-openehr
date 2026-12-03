@@ -8,20 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Represents a period of time with respect to a notional point in time, which is not specified. A sign may be used to indicate the duration is  backwards  in time rather than forwards.
-///
-/// NOTE: two deviations from ISO 8601 are supported, the first, to allow a negative sign, and the second allowing the 'W' designator to be mixed with other designators. See time types section in the Foundation Types model.
-///
-/// Used for recording the duration of something in the real world, particularly when there is a need a) to represent the duration in customary format, i.e. days, hours, minutes etc, and b) if it will be used in computational operations with date/time quantities, i.e. additions, subtractions etc.
-///
-/// Misuse: Durations cannot be used to represent points in time, or intervals of time.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_DURATION</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvDuration : DvAmount
 {
-    /// <summary>
-    /// ISO8601 duration string, including described deviations to support negative values and weeks.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>String</c>, mandatory.</summary>
     public string? Value { get; set; }
 }

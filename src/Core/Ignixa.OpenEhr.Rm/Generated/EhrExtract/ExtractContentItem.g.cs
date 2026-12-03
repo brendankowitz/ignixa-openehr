@@ -8,29 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract model of a wrapper for one content item in an Extract, containing various meta-data. Indicates whether it was part of the primary set and what its original path was. Intended to be subtyped for wrappers of specific types of content.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_CONTENT_ITEM</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class ExtractContentItem : ExtractItem
 {
-    /// <summary>
-    /// True if the content item carried in this container was part of the primary set for the Extract, i.e. not added due to link-following.
-    /// </summary>
+    /// <summary>RM attribute <c>is_primary</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IsPrimary { get; set; }
 
-    /// <summary>
-    /// True if the content item carried in this container is any kind of change since last send, in repeat sending situations.
-    /// </summary>
+    /// <summary>RM attribute <c>is_changed</c>: <c>Boolean</c>, optional.</summary>
     public bool? IsChanged { get; set; }
 
-    /// <summary>
-    /// True if the content of this item has not been included due to insufficient access rights of requestor.
-    /// </summary>
+    /// <summary>RM attribute <c>is_masked</c>: <c>Boolean</c>, optional.</summary>
     public bool? IsMasked { get; set; }
 
-    /// <summary>
-    /// Content object.
-    /// </summary>
+    /// <summary>RM attribute <c>item</c>: <c>Any</c>, optional.</summary>
     public object? Item { get; set; }
 }

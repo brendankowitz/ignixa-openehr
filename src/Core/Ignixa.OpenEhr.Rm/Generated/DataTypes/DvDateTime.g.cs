@@ -8,16 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Represents an absolute point in time, specified to the second. Semantics defined by ISO 8601.
-///
-/// Used for recording a precise point in real world time, and for approximate time stamps, e.g. the origin of a `HISTORY` in an `OBSERVATION` which is only partially known.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_DATE_TIME</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvDateTime : DvTemporal
 {
-    /// <summary>
-    /// ISO8601 date/time string.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>String</c>, mandatory.</summary>
     public string? Value { get; set; }
 }

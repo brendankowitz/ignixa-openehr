@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Form of `X_VERSIONED_OBJECT` for `EHR_ACCESS` EHR object.
-/// </summary>
 /// <remarks>Generated from BMM class <c>X_VERSIONED_EHR_ACCESS</c> (openehr_rm_1.1.0).</remarks>
 public partial class XVersionedEhrAccess : XVersionedObject<EhrAccess>
 {

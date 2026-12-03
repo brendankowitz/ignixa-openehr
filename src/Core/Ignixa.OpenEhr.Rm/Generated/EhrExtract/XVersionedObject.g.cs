@@ -8,44 +8,27 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Variety of Extract content that consists is a sharable data-oriented version of `VERSIONED_OBJECT&lt;T&gt;`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>X_VERSIONED_OBJECT</c> (openehr_rm_1.1.0).</remarks>
 public partial class XVersionedObject<T>
 {
-    /// <summary>
-    /// Uid of original `VERSIONED_OBJECT`.
-    /// </summary>
+    /// <summary>RM attribute <c>uid</c>: <c>HIER_OBJECT_ID</c>, mandatory.</summary>
     public HierObjectId? Uid { get; set; }
 
-    /// <summary>
-    /// Owner_id from original `VERSIONED_OBJECT`, which identifies source EHR.
-    /// </summary>
+    /// <summary>RM attribute <c>owner_id</c>: <c>OBJECT_REF</c>, mandatory.</summary>
     public ObjectRef? OwnerId { get; set; }
 
-    /// <summary>
-    /// Creation time of original `VERSIONED_OBJECT`.
-    /// </summary>
+    /// <summary>RM attribute <c>time_created</c>: <c>DV_DATE_TIME</c>, mandatory.</summary>
     public DvDateTime? TimeCreated { get; set; }
 
-    /// <summary>
-    /// Total number of versions in original `VERSIONED_OBJECT` at time of creation of this `X_VERSIONED_OBJECT`.
-    /// </summary>
+    /// <summary>RM attribute <c>total_version_count</c>: <c>Integer</c>, mandatory.</summary>
     public int TotalVersionCount { get; set; }
 
-    /// <summary>
-    /// The number of Versions in this extract for this Versioned object, i.e. the count of items in the versions attribute. May be 0 if only revision history is requested.
-    /// </summary>
+    /// <summary>RM attribute <c>extract_version_count</c>: <c>Integer</c>, mandatory.</summary>
     public int ExtractVersionCount { get; set; }
 
-    /// <summary>
-    /// Optional revision history of the original `VERSIONED_OBJECT`. If included, it is the complete revision history.
-    /// </summary>
+    /// <summary>RM attribute <c>revision_history</c>: <c>REVISION_HISTORY</c>, optional.</summary>
     public global::Ignixa.OpenEhr.Rm.RevisionHistory? RevisionHistory { get; set; }
 
-    /// <summary>
-    /// 0 or more Versions from the original `VERSIONED_OBJECT`, according to the Extract specification.
-    /// </summary>
+    /// <summary>RM attribute <c>versions</c>: <c>List&lt;ORIGINAL_VERSION&lt;T&gt;&gt;</c>, optional, 0..*.</summary>
     public List<OriginalVersion<T>>? Versions { get; set; }
 }

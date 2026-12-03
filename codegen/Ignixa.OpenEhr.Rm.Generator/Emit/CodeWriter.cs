@@ -61,53 +61,10 @@ internal sealed class CodeWriter
         Line("}" + suffix);
     }
 
-    /// <summary>Writes an XML doc element from BMM documentation; nothing when the documentation is empty.</summary>
-    public void DocElement(string element, string? documentation)
-    {
-        var lines = DocLines(documentation);
-        if (lines.Count == 0)
-        {
-            return;
-        }
-
-        Line($"/// <{element}>");
-        foreach (var line in lines)
-        {
-            Line(line.Length == 0 ? "///" : "/// " + line);
-        }
-
-        Line($"/// </{element}>");
-    }
-
     public override string ToString() => _builder.ToString();
 
-    /// <summary>XML-escaped, trimmed lines without leading, trailing or repeated blank lines.</summary>
-    private static List<string> DocLines(string? documentation)
-    {
-        var lines = new List<string>();
-        if (documentation is null)
-        {
-            return lines;
-        }
-
-        foreach (var raw in documentation.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n', '\r'))
-        {
-            var line = EscapeXml(raw.Trim());
-            if (line.Length > 0 || (lines.Count > 0 && lines[^1].Length > 0))
-            {
-                lines.Add(line);
-            }
-        }
-
-        while (lines.Count > 0 && lines[^1].Length == 0)
-        {
-            lines.RemoveAt(lines.Count - 1);
-        }
-
-        return lines;
-    }
-
-    private static string EscapeXml(string text) =>
+    /// <summary>Escapes text (such as an RM type name with generic arguments) for use in an XML doc comment.</summary>
+    public static string EscapeXml(string text) =>
         text.Replace("&", "&amp;", StringComparison.Ordinal)
             .Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal);

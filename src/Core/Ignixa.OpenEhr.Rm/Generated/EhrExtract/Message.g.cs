@@ -8,29 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// A “message” is an authored, possibly signed, piece of content intended for one or more recipients. Since the recipient may or may not be known directly, recipients are specified in the `ADDRESSED_MESSAGE` class.
-/// </summary>
 /// <remarks>Generated from BMM class <c>MESSAGE</c> (openehr_rm_1.1.0).</remarks>
 public partial class Message
 {
-    /// <summary>
-    /// Details of who actually created the message and when. This is the person who entered the data or otherwise caused the message to be created, or might be a piece of software.
-    /// </summary>
+    /// <summary>RM attribute <c>audit</c>: <c>AUDIT_DETAILS</c>, mandatory.</summary>
     public AuditDetails? Audit { get; set; }
 
-    /// <summary>
-    /// Party responsible for the message content, who may or may not be technically responsible for its creation (e.g. by data entry etc).
-    /// </summary>
+    /// <summary>RM attribute <c>author</c>: <c>PARTY_PROXY</c>, mandatory.</summary>
     public PartyProxy? Author { get; set; }
 
-    /// <summary>
-    /// Content of the message.
-    /// </summary>
+    /// <summary>RM attribute <c>content</c>: <c>MESSAGE_CONTENT</c>, mandatory.</summary>
     public MessageContent? Content { get; set; }
 
-    /// <summary>
-    /// Optional signature by the author of message content in openPGP format. The signature is created as a Hash and optional signing of the serialisation of this message object with this signature field Void.
-    /// </summary>
+    /// <summary>RM attribute <c>signature</c>: <c>String</c>, optional.</summary>
     public string? Signature { get; set; }
 }

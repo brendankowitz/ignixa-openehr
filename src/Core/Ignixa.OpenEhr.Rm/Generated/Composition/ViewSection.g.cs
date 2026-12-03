@@ -11,5 +11,6 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>Generated from BMM class <c>VIEW_SECTION</c> (openehr_rm_1.1.0).</remarks>
 public partial class ViewSection : ViewItem
 {
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;VIEW_ITEM&gt;</c>, optional, 0..*.</summary>
     public List<ViewItem>? Items { get; set; }
 }

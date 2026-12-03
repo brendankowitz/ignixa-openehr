@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Version container for EHR_ACCESS instance.
-/// </summary>
 /// <remarks>Generated from BMM class <c>VERSIONED_EHR_ACCESS</c> (openehr_rm_1.1.0).</remarks>
 public partial class VersionedEhrAccess : VersionedObject<EhrAccess>
 {

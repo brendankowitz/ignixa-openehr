@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Defines a single point event in a series.
-/// </summary>
 /// <remarks>Generated from BMM class <c>POINT_EVENT</c> (openehr_rm_1.1.0).</remarks>
 public partial class PointEvent<T> : Event<T>
     where T : ItemStructure

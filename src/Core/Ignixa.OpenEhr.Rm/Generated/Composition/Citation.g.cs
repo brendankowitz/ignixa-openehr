@@ -12,20 +12,15 @@ namespace Ignixa.OpenEhr.Rm;
 public partial class Citation<L> : ViewEntry
     where L : Locatable
 {
+    /// <summary>RM attribute <c>source_type</c>: <c>String</c>, optional.</summary>
     public string? SourceType { get; set; }
 
-    /// <summary>
-    /// Reference to original object.
-    /// </summary>
+    /// <summary>RM attribute <c>source_ref</c>: <c>LOCATABLE_REF</c>, mandatory.</summary>
     public LocatableRef? SourceRef { get; set; }
 
-    /// <summary>
-    /// Reference to target's owning object.
-    /// </summary>
+    /// <summary>RM attribute <c>source_parent_ref</c>: <c>LOCATABLE_REF</c>, mandatory.</summary>
     public LocatableRef? SourceParentRef { get; set; }
 
-    /// <summary>
-    /// Resolved form.
-    /// </summary>
+    /// <summary>RM attribute <c>resolved</c>: <c>L</c>, mandatory.</summary>
     public L? Resolved { get; set; }
 }

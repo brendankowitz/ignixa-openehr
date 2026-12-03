@@ -11,7 +11,9 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>Generated from BMM class <c>EXTRACT_ERROR</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractError
 {
+    /// <summary>RM attribute <c>request_id</c>: <c>OBJECT_REF</c>, optional.</summary>
     public ObjectRef? RequestId { get; set; }
 
+    /// <summary>RM attribute <c>reason</c>: <c>DV_TEXT</c>, mandatory.</summary>
     public DvText? Reason { get; set; }
 }

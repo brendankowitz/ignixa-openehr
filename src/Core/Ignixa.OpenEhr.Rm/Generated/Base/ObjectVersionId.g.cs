@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Globally unique identifier for one version of a versioned object; lexical form: `object_id  '::' creating_system_id  '::' version_tree_id`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>OBJECT_VERSION_ID</c> (openehr_base_1.2.0).</remarks>
 public partial class ObjectVersionId : UidBasedId
 {

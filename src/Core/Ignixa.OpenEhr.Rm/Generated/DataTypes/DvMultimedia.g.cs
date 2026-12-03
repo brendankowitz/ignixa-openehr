@@ -8,54 +8,33 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// A specialisation of `DV_ENCAPSULATED` for audiovisual and bio-signal types. Includes further metadata relating to multimedia types which are not applicable to other subtypes of `DV_ENCAPSULATED`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_MULTIMEDIA</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvMultimedia : DvEncapsulated
 {
-    /// <summary>
-    /// Text to display in lieu of multimedia display/replay.
-    /// </summary>
+    /// <summary>RM attribute <c>alternate_text</c>: <c>String</c>, optional.</summary>
     public string? AlternateText { get; set; }
 
-    /// <summary>
-    /// URI reference to electronic information stored outside the record as a file, database entry etc, if supplied as a reference.
-    /// </summary>
+    /// <summary>RM attribute <c>uri</c>: <c>DV_URI</c>, optional.</summary>
     public DvUri? Uri { get; set; }
 
-    /// <summary>
-    /// The actual data found at `_uri_`, if supplied inline.
-    /// </summary>
+    /// <summary>RM attribute <c>data</c>: <c>Array&lt;Octet&gt;</c>, optional, 0..*.</summary>
     public byte[]? Data { get; set; }
 
-    /// <summary>
-    /// Data media type coded from openEHR code set  media types  (interface for the IANA MIME types code set).
-    /// </summary>
+    /// <summary>RM attribute <c>media_type</c>: <c>CODE_PHRASE</c>, mandatory.</summary>
     public CodePhrase? MediaType { get; set; }
 
-    /// <summary>
-    /// Compression type, a coded value from the openEHR Integrity check code set. Void means no compression.
-    /// </summary>
+    /// <summary>RM attribute <c>compression_algorithm</c>: <c>CODE_PHRASE</c>, optional.</summary>
     public CodePhrase? CompressionAlgorithm { get; set; }
 
-    /// <summary>
-    /// Binary cryptographic integrity checksum.
-    /// </summary>
+    /// <summary>RM attribute <c>integrity_check</c>: <c>Array&lt;Octet&gt;</c>, optional, 0..*.</summary>
     public byte[]? IntegrityCheck { get; set; }
 
-    /// <summary>
-    /// Type of integrity check, a coded value from the openEHR `Integrity check` code set.
-    /// </summary>
+    /// <summary>RM attribute <c>integrity_check_algorithm</c>: <c>CODE_PHRASE</c>, optional.</summary>
     public CodePhrase? IntegrityCheckAlgorithm { get; set; }
 
-    /// <summary>
-    /// The thumbnail for this item, if one exists; mainly for graphics formats.
-    /// </summary>
+    /// <summary>RM attribute <c>thumbnail</c>: <c>DV_MULTIMEDIA</c>, optional.</summary>
     public DvMultimedia? Thumbnail { get; set; }
 
-    /// <summary>
-    /// Original size in bytes of unencoded encapsulated data. I.e. encodings such as base64, hexadecimal etc do not change the value of this attribute.
-    /// </summary>
+    /// <summary>RM attribute <c>size</c>: <c>Integer</c>, mandatory.</summary>
     public int Size { get; set; }
 }

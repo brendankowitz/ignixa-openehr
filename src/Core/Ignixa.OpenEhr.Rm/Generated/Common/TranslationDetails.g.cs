@@ -8,29 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Class providing details of a natural language translation.
-/// </summary>
 /// <remarks>Generated from BMM class <c>TRANSLATION_DETAILS</c> (openehr_rm_1.1.0).</remarks>
 public partial class TranslationDetails
 {
-    /// <summary>
-    /// Language of the translation.
-    /// </summary>
+    /// <summary>RM attribute <c>language</c>: <c>CODE_PHRASE</c>, mandatory.</summary>
     public CodePhrase? Language { get; set; }
 
-    /// <summary>
-    /// Translator name and other demographic details.
-    /// </summary>
+    /// <summary>RM attribute <c>author</c>: <c>Hash&lt;String,String&gt;</c>, mandatory.</summary>
     public Dictionary<string, string>? Author { get; set; }
 
-    /// <summary>
-    /// Accreditation of translator, usually a national translator's registration or association membership id.
-    /// </summary>
+    /// <summary>RM attribute <c>accreditaton</c>: <c>String</c>, optional.</summary>
     public string? Accreditaton { get; set; }
 
-    /// <summary>
-    /// Any other meta-data.
-    /// </summary>
+    /// <summary>RM attribute <c>other_details</c>: <c>Hash&lt;String,String&gt;</c>, optional.</summary>
     public Dictionary<string, string>? OtherDetails { get; set; }
 }

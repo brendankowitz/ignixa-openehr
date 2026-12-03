@@ -509,7 +509,6 @@ internal sealed class RmModelBuilder
             property.Cardinality,
             type,
             property.IsMandatory,
-            property.Documentation,
             declaringClass);
 
     /// <summary>

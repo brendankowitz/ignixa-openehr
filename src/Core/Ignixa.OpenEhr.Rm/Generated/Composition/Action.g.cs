@@ -8,29 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Used to record a clinical action that has been performed, which may have been ad hoc, or due to the execution of an Activity in an Instruction workflow. Every Action corresponds to a careflow step of some kind or another.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ACTION</c> (openehr_rm_1.1.0).</remarks>
 public partial class Action : CareEntry
 {
-    /// <summary>
-    /// Point in time at which this action completed.
-    /// </summary>
+    /// <summary>RM attribute <c>time</c>: <c>DV_DATE_TIME</c>, mandatory.</summary>
     public DvDateTime? Time { get; set; }
 
-    /// <summary>
-    /// Details of transition in the Instruction state machine caused by this Action.
-    /// </summary>
+    /// <summary>RM attribute <c>ism_transition</c>: <c>ISM_TRANSITION</c>, mandatory.</summary>
     public global::Ignixa.OpenEhr.Rm.IsmTransition? IsmTransition { get; set; }
 
-    /// <summary>
-    /// Details of the Instruction that caused this Action to be performed, if there was one.
-    /// </summary>
+    /// <summary>RM attribute <c>instruction_details</c>: <c>INSTRUCTION_DETAILS</c>, optional.</summary>
     public global::Ignixa.OpenEhr.Rm.InstructionDetails? InstructionDetails { get; set; }
 
-    /// <summary>
-    /// Description of the action that has been performed, in the form of an archetyped structure.
-    /// </summary>
+    /// <summary>RM attribute <c>description</c>: <c>ITEM_STRUCTURE</c>, mandatory.</summary>
     public ItemStructure? Description { get; set; }
 }

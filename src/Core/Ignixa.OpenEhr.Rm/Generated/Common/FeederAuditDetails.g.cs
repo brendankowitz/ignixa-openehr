@@ -8,44 +8,27 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Audit details for any system in a feeder system chain. Audit details here means the general notion of who/where/when the information item to which the audit is attached was created. None of the attributes is defined as mandatory, however, in different scenarios, various combinations of attributes will usually be mandatory. This can be controlled by specifying feeder audit details in legacy archetypes.
-/// </summary>
 /// <remarks>Generated from BMM class <c>FEEDER_AUDIT_DETAILS</c> (openehr_rm_1.1.0).</remarks>
 public partial class FeederAuditDetails
 {
-    /// <summary>
-    /// Identifier of the system which handled the information item. This is the IT system owned by the organisation legally responsible for handling the data, and at which the data were previously created or passed by an earlier system.
-    /// </summary>
+    /// <summary>RM attribute <c>system_id</c>: <c>String</c>, mandatory.</summary>
     public string? SystemId { get; set; }
 
-    /// <summary>
-    /// Identifier of the particular site/facility within an organisation which handled the item. For computability, this identifier needs to be e.g. a PKI identifier which can be included in the identifier list of the `PARTY_IDENTIFIED` object.
-    /// </summary>
+    /// <summary>RM attribute <c>location</c>: <c>PARTY_IDENTIFIED</c>, optional.</summary>
     public PartyIdentified? Location { get; set; }
 
-    /// <summary>
-    /// Identifiers for subject of the received information item.
-    /// </summary>
+    /// <summary>RM attribute <c>subject</c>: <c>PARTY_PROXY</c>, optional.</summary>
     public PartyProxy? Subject { get; set; }
 
-    /// <summary>
-    /// Optional provider(s) who created, committed, forwarded or otherwise handled the item.
-    /// </summary>
+    /// <summary>RM attribute <c>provider</c>: <c>PARTY_IDENTIFIED</c>, optional.</summary>
     public PartyIdentified? Provider { get; set; }
 
-    /// <summary>
-    /// Time of handling the item. For an originating system, this will be time of creation, for an intermediate feeder system, this will be a time of accession or other time of handling, where available.
-    /// </summary>
+    /// <summary>RM attribute <c>time</c>: <c>DV_DATE_TIME</c>, optional.</summary>
     public DvDateTime? Time { get; set; }
 
-    /// <summary>
-    /// Any identifier used in the system such as  "interim" ,  "final" , or numeric versions if available.
-    /// </summary>
+    /// <summary>RM attribute <c>version_id</c>: <c>String</c>, optional.</summary>
     public string? VersionId { get; set; }
 
-    /// <summary>
-    /// Optional attribute to carry any custom meta-data. May be archetyped.
-    /// </summary>
+    /// <summary>RM attribute <c>other_details</c>: <c>ITEM_STRUCTURE</c>, optional.</summary>
     public ItemStructure? OtherDetails { get; set; }
 }

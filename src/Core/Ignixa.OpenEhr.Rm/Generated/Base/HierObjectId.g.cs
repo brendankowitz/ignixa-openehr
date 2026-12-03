@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Concrete type corresponding to hierarchical identifiers of the form defined by `UID_BASED_ID`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>HIER_OBJECT_ID</c> (openehr_base_1.2.0).</remarks>
 public partial class HierObjectId : UidBasedId
 {

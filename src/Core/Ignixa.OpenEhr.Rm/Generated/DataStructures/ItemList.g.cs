@@ -8,18 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Logical list data structure, where each item has a value and can be referred to by a name and a positional index in the list. The list may be empty.
-///
-/// `ITEM_LIST` is used to represent any data which is logically a list of values, such as blood pressure, most protocols, many blood tests etc.
-///
-/// Not to be used for time-based lists, which should be represented with the proper temporal class, i.e. `HISTORY`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ITEM_LIST</c> (openehr_rm_1.1.0).</remarks>
 public partial class ItemList : ItemStructure
 {
-    /// <summary>
-    /// Physical representation of the list.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;ELEMENT&gt;</c>, optional, 0..*.</summary>
     public List<Element>? Items { get; set; }
 }

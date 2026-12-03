@@ -8,44 +8,25 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Generic class defining an interval (i.e. range) of a comparable type. An interval is a contiguous subrange of a comparable base type. Used to define intervals of dates, times, quantities (whose units match) and so on. The type parameter, `T`, must be a descendant of the type `DV_ORDERED`, which is necessary (but not sufficient) for instances to be compared (`_strictly_comparable_` is also needed).
-///
-/// Without the `DV_INTERVAL` class, quite a few more `DV_` classes would be needed to express logical intervals, namely interval versions of all the date/time classes, and of quantity classes. Further, it allows the semantics of intervals to be stated in one place unequivocally, including the conditions for strict comparison.
-///
-/// The basic semantics are derived from the class `Interval&lt;T&gt;`, described in the support RM.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_INTERVAL</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvInterval<T> : DataValue
     where T : DvOrdered
 {
-    /// <summary>
-    /// Lower bound.
-    /// </summary>
+    /// <summary>RM attribute <c>lower</c>: <c>T</c>, optional.</summary>
     public T? Lower { get; set; }
 
-    /// <summary>
-    /// Upper bound.
-    /// </summary>
+    /// <summary>RM attribute <c>upper</c>: <c>T</c>, optional.</summary>
     public T? Upper { get; set; }
 
-    /// <summary>
-    /// `lower` boundary open (i.e. = -infinity).
-    /// </summary>
+    /// <summary>RM attribute <c>lower_unbounded</c>: <c>Boolean</c>, mandatory.</summary>
     public bool LowerUnbounded { get; set; }
 
-    /// <summary>
-    /// `upper` boundary open (i.e. = +infinity).
-    /// </summary>
+    /// <summary>RM attribute <c>upper_unbounded</c>: <c>Boolean</c>, mandatory.</summary>
     public bool UpperUnbounded { get; set; }
 
-    /// <summary>
-    /// `lower` boundary value included in range if not `lower_unbounded`.
-    /// </summary>
+    /// <summary>RM attribute <c>lower_included</c>: <c>Boolean</c>, mandatory.</summary>
     public bool LowerIncluded { get; set; }
 
-    /// <summary>
-    /// `upper` boundary value included in range if not `upper_unbounded`.
-    /// </summary>
+    /// <summary>RM attribute <c>upper_included</c>: <c>Boolean</c>, mandatory.</summary>
     public bool UpperIncluded { get; set; }
 }

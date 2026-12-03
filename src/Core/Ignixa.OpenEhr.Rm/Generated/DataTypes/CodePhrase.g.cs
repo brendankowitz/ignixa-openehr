@@ -8,24 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// A fully coordinated (i.e. all coordination has been performed) term from a terminology service (as distinct from a particular terminology).
-/// </summary>
 /// <remarks>Generated from BMM class <c>CODE_PHRASE</c> (openehr_rm_1.1.0).</remarks>
 public partial class CodePhrase
 {
-    /// <summary>
-    /// Identifier of the distinct terminology from which the code_string (or its elements) was extracted.
-    /// </summary>
+    /// <summary>RM attribute <c>terminology_id</c>: <c>TERMINOLOGY_ID</c>, mandatory.</summary>
     public global::Ignixa.OpenEhr.Rm.TerminologyId? TerminologyId { get; set; }
 
-    /// <summary>
-    /// The key used by the terminology service to identify a concept or coordination of concepts. This string is most likely parsable inside the terminology service, but nothing can be assumed about its syntax outside that context.
-    /// </summary>
+    /// <summary>RM attribute <c>code_string</c>: <c>String</c>, mandatory.</summary>
     public string? CodeString { get; set; }
 
-    /// <summary>
-    /// Optional attribute to carry preferred term corresponding to the code or expression in `_code_string_`. Typical use in integration situations which create mappings, and representing data for which both a (non-preferred) actual term and a preferred term are both required.
-    /// </summary>
+    /// <summary>RM attribute <c>preferred_term</c>: <c>String</c>, optional.</summary>
     public string? PreferredTerm { get; set; }
 }

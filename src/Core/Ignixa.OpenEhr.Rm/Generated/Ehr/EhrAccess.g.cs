@@ -8,17 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// EHR-wide access control object. All access decisions to data in the EHR must be made in accordance with the policies and rules in this object.
-///
-/// NOTE: It is strongly recommended that the inherited attribute `_uid_` be populated in `EHR_ACCESS` objects, using the UID copied from the `_object_id()_` of the `_uid_` field of the enclosing `VERSION` object. +
-/// For example, the `ORIGINAL_VERSION.uid` `87284370-2D4B-4e3d-A3F3-F303D2F4F34B::uk.nhs.ehr1::2` would be copied to the `_uid_` field of the `EHR_ACCESS` object.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EHR_ACCESS</c> (openehr_rm_1.1.0).</remarks>
 public partial class EhrAccess : Locatable
 {
-    /// <summary>
-    /// Access control settings for the EHR. Instance is a subtype of the type `ACCESS_CONTROL_SETTINGS`, allowing for the use of different access control schemes.
-    /// </summary>
+    /// <summary>RM attribute <c>settings</c>: <c>ACCESS_CONTROL_SETTINGS</c>, optional.</summary>
     public AccessControlSettings? Settings { get; set; }
 }

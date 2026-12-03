@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract parent class of all data structure types. Includes the `_as_hierarchy_` function which can generate the equivalent CEN EN13606 single hierarchy for each subtype's physical representation. For example, the physical representation of an `ITEM_LIST` is `List&lt;ELEMENT&gt;`; its implementation of `_as_hierarchy_` will generate a `CLUSTER` containing the set of `ELEMENT` nodes from the list.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DATA_STRUCTURE</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class DataStructure : Locatable
 {

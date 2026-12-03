@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Version-controlled composition abstraction, defined by inheriting `VERSIONED_OBJECT&lt;COMPOSITION&gt;`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>VERSIONED_COMPOSITION</c> (openehr_rm_1.1.0).</remarks>
 public partial class VersionedComposition : VersionedObject<Composition>
 {

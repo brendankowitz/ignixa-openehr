@@ -8,11 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Logical single value data structure. Used to represent any data which is logically a single value, such as a person's height or weight.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ITEM_SINGLE</c> (openehr_rm_1.1.0).</remarks>
 public partial class ItemSingle : ItemStructure
 {
+    /// <summary>RM attribute <c>item</c>: <c>ELEMENT</c>, mandatory.</summary>
     public Element? Item { get; set; }
 }

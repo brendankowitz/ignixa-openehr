@@ -8,28 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract class defining the concept of true quantified values, i.e. values which are not only ordered, but which have a precise magnitude.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_QUANTIFIED</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class DvQuantified : DvOrdered
 {
-    /// <summary>
-    /// Optional status of magnitude with values:
-    ///
-    /// * `"="`   :   magnitude is a point value
-    /// * `"&lt;"`   :   value is &lt; magnitude
-    /// * `"&gt;"`   :   value is &gt; magnitude
-    /// * `"&lt;="` : value is &lt;= magnitude
-    /// * `"&gt;="` : value is &gt;= magnitude
-    /// * `"~"`   :   value is approximately magnitude
-    ///
-    /// If not present, assumed meaning is  `"="` .
-    /// </summary>
+    /// <summary>RM attribute <c>magnitude_status</c>: <c>String</c>, optional.</summary>
     public string? MagnitudeStatus { get; set; }
 
-    /// <summary>
-    /// Accuracy of measurement. Exact form of expression determined in descendants.
-    /// </summary>
+    /// <summary>RM attribute <c>accuracy</c>: <c>Any</c>, optional.</summary>
     public object? Accuracy { get; set; }
 }

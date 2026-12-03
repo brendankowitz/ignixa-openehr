@@ -11,9 +11,12 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>Generated from BMM class <c>SERVICE_USE</c> (openehr_rm_1.1.0).</remarks>
 public partial class ServiceUse : ResourceUse
 {
+    /// <summary>RM attribute <c>identifier</c>: <c>GENERIC_ID</c>, optional.</summary>
     public GenericId? Identifier { get; set; }
 
+    /// <summary>RM attribute <c>start_time</c>: <c>Iso8601_date_time</c>, optional.</summary>
     public string? StartTime { get; set; }
 
+    /// <summary>RM attribute <c>duration</c>: <c>Iso8601_duration</c>, optional.</summary>
     public string? Duration { get; set; }
 }

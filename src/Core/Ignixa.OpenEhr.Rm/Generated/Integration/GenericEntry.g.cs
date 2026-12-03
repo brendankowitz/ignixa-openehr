@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// This class is used to create intermediate representations of data from sources not otherwise conforming to openEHR classes, such as HL7 messages, relational databases and so on.
-/// </summary>
 /// <remarks>Generated from BMM class <c>GENERIC_ENTRY</c> (openehr_rm_1.1.0).</remarks>
 public partial class GenericEntry : ContentItem
 {
-    /// <summary>
-    /// The ‘data’ from the source message or record.
-    /// </summary>
+    /// <summary>RM attribute <c>data</c>: <c>ITEM_TREE</c>, mandatory.</summary>
     public ItemTree? Data { get; set; }
 }

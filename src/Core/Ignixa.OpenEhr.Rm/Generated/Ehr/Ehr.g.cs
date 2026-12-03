@@ -8,56 +8,33 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// The EHR object is the root object and access point of an EHR for a subject of care.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EHR</c> (openehr_rm_1.1.0).</remarks>
 public partial class Ehr
 {
-    /// <summary>
-    /// The identifier of the logical EHR management system in which this EHR was created.
-    /// </summary>
+    /// <summary>RM attribute <c>system_id</c>: <c>HIER_OBJECT_ID</c>, mandatory.</summary>
     public HierObjectId? SystemId { get; set; }
 
-    /// <summary>
-    /// The unique identifier of this EHR.
-    ///
-    /// NOTE: is is strongly recommended that a UUID always be used for this field.
-    /// </summary>
+    /// <summary>RM attribute <c>ehr_id</c>: <c>HIER_OBJECT_ID</c>, mandatory.</summary>
     public HierObjectId? EhrId { get; set; }
 
-    /// <summary>
-    /// List of contributions causing changes to this EHR. Each contribution contains a list of versions, which may include references to any number of `VERSION` instances, i.e. items of type `VERSIONED_COMPOSITION` and `VERSIONED_FOLDER`.
-    /// </summary>
+    /// <summary>RM attribute <c>contributions</c>: <c>List&lt;OBJECT_REF&gt;</c>, optional, 0..*.</summary>
     public List<ObjectRef>? Contributions { get; set; }
 
-    /// <summary>
-    /// Reference to `EHR_STATUS` object for this EHR.
-    /// </summary>
+    /// <summary>RM attribute <c>ehr_status</c>: <c>OBJECT_REF</c>, mandatory.</summary>
     public ObjectRef? EhrStatus { get; set; }
 
-    /// <summary>
-    /// Reference to `EHR_ACCESS` object for this EHR.
-    /// </summary>
+    /// <summary>RM attribute <c>ehr_access</c>: <c>OBJECT_REF</c>, mandatory.</summary>
     public ObjectRef? EhrAccess { get; set; }
 
-    /// <summary>
-    /// Master list of all Versioned Composition references in this EHR.
-    /// </summary>
+    /// <summary>RM attribute <c>compositions</c>: <c>List&lt;OBJECT_REF&gt;</c>, optional, 0..*.</summary>
     public List<ObjectRef>? Compositions { get; set; }
 
-    /// <summary>
-    /// Optional directory structure for this EHR. If present, this is a reference to the first member of `_folders_`.
-    /// </summary>
+    /// <summary>RM attribute <c>directory</c>: <c>OBJECT_REF</c>, optional.</summary>
     public ObjectRef? Directory { get; set; }
 
-    /// <summary>
-    /// Time of creation of the EHR.
-    /// </summary>
+    /// <summary>RM attribute <c>time_created</c>: <c>DV_DATE_TIME</c>, mandatory.</summary>
     public DvDateTime? TimeCreated { get; set; }
 
-    /// <summary>
-    /// Optional additional Folder structures for this EHR. If set, the `_directory_` attribute refers to the first member.
-    /// </summary>
+    /// <summary>RM attribute <c>folders</c>: <c>List&lt;OBJECT_REF&gt;</c>, optional, 0..*.</summary>
     public List<ObjectRef>? Folders { get; set; }
 }

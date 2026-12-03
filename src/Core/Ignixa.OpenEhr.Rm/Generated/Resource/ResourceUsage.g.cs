@@ -11,13 +11,18 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>Generated from BMM class <c>RESOURCE_USAGE</c> (openehr_rm_1.1.0).</remarks>
 public partial class ResourceUsage
 {
+    /// <summary>RM attribute <c>prospective</c>: <c>RESOURCE_USE</c>, mandatory.</summary>
     public ResourceUse? Prospective { get; set; }
 
+    /// <summary>RM attribute <c>actual</c>: <c>RESOURCE_USE</c>, mandatory.</summary>
     public ResourceUse? Actual { get; set; }
 
+    /// <summary>RM attribute <c>type</c>: <c>DV_TEXT</c>, mandatory.</summary>
     public DvText? Type { get; set; }
 
+    /// <summary>RM attribute <c>description</c>: <c>String</c>, optional.</summary>
     public string? Description { get; set; }
 
+    /// <summary>RM attribute <c>reference</c>: <c>Any</c>, optional.</summary>
     public object? Reference { get; set; }
 }

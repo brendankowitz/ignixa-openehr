@@ -8,64 +8,39 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Single item in generic extract, designed for 13606 and CDA data.
-/// </summary>
 /// <remarks>Generated from BMM class <c>GENERIC_CONTENT_ITEM</c> (openehr_rm_1.1.0).</remarks>
 public partial class GenericContentItem : ExtractContentItem
 {
-    /// <summary>
-    /// Identifier of model or schema used to create the content.
-    /// </summary>
+    /// <summary>RM attribute <c>item_type</c>: <c>DV_CODED_TEXT</c>, optional.</summary>
     public DvCodedText? ItemType { get; set; }
 
-    /// <summary>
-    /// Version of model or schema used to create the content item.
-    /// </summary>
+    /// <summary>RM attribute <c>item_type_version</c>: <c>String</c>, optional.</summary>
     public string? ItemTypeVersion { get; set; }
 
-    /// <summary>
-    /// Reference to a demographic entity elsewhere in this Extract representing the author of the item version. The reference should be a UID corresponding to the UID of a `GENERIC_CONTENT_ITEM` containing the demographic information.
-    /// </summary>
+    /// <summary>RM attribute <c>author</c>: <c>String</c>, optional.</summary>
     public string? Author { get; set; }
 
-    /// <summary>
-    /// Time of creation of this item version on the original system. This may be an earlier commit time, or it may be the time at which the item was created during the Extract generation process.
-    /// </summary>
+    /// <summary>RM attribute <c>creation_time</c>: <c>Iso8601_date_time</c>, optional.</summary>
     public string? CreationTime { get; set; }
 
-    /// <summary>
-    /// Reference to a demographic entity elsewhere in this Extract representing an authoriser of the item version, if relevant. The reference should be a UID corresponding to the UID of a `GENERIC_CONTENT_ITEM` containing the demographic information.
-    /// </summary>
+    /// <summary>RM attribute <c>authoriser</c>: <c>String</c>, optional.</summary>
     public string? Authoriser { get; set; }
 
-    /// <summary>
-    /// Time of authorisation of this item version on the original system where relevant.
-    /// </summary>
+    /// <summary>RM attribute <c>authorisation_time</c>: <c>Iso8601_date_time</c>, optional.</summary>
     public string? AuthorisationTime { get; set; }
 
-    /// <summary>
-    /// Coded lifecycle status of the item.
-    /// </summary>
+    /// <summary>RM attribute <c>item_status</c>: <c>DV_CODED_TEXT</c>, optional.</summary>
     public DvCodedText? ItemStatus { get; set; }
 
-    /// <summary>
-    /// Version id of this item in original system.
-    /// </summary>
+    /// <summary>RM attribute <c>version_id</c>: <c>String</c>, optional.</summary>
     public string? VersionId { get; set; }
 
-    /// <summary>
-    /// Version set id of this item in original system, where applicable.
-    /// </summary>
+    /// <summary>RM attribute <c>version_set_id</c>: <c>String</c>, optional.</summary>
     public string? VersionSetId { get; set; }
 
-    /// <summary>
-    /// Identifier of EMR or other system from which the item was created / extracted. Typically in the form of a domain name.
-    /// </summary>
+    /// <summary>RM attribute <c>system_id</c>: <c>String</c>, optional.</summary>
     public string? SystemId { get; set; }
 
-    /// <summary>
-    /// Other details about the content item.
-    /// </summary>
+    /// <summary>RM attribute <c>other_details</c>: <c>Hash&lt;String,String&gt;</c>, optional.</summary>
     public Dictionary<string, string>? OtherDetails { get; set; }
 }

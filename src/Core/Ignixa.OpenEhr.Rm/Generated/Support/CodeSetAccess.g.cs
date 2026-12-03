@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Defines an object providing proxy access to a code_set.
-/// </summary>
 /// <remarks>Generated from BMM class <c>CODE_SET_ACCESS</c> (openehr_rm_1.1.0).</remarks>
 public partial class CodeSetAccess
 {

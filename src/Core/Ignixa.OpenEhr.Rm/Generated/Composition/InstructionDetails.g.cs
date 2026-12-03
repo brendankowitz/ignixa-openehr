@@ -8,30 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Used to record details of the Instruction causing an Action.
-/// </summary>
 /// <remarks>Generated from BMM class <c>INSTRUCTION_DETAILS</c> (openehr_rm_1.1.0).</remarks>
 public partial class InstructionDetails : Pathable
 {
-    /// <summary>
-    /// Reference to causing Instruction.
-    /// </summary>
+    /// <summary>RM attribute <c>instruction_id</c>: <c>LOCATABLE_REF</c>, mandatory.</summary>
     public LocatableRef? InstructionId { get; set; }
 
-    /// <summary>
-    /// Identifier of Activity within Instruction, in the form of its archetype path.
-    /// </summary>
+    /// <summary>RM attribute <c>activity_id</c>: <c>String</c>, mandatory.</summary>
     public string? ActivityId { get; set; }
 
-    /// <summary>
-    /// Various workflow engine state details, potentially including such things as:
-    ///
-    /// * condition that fired to cause this Action to be done (with actual variables substituted);
-    /// * list of notifications which actually occurred (with all variables substituted);
-    /// * other workflow engine state.
-    ///
-    /// This specification does not currently define the actual structure or semantics of this field.
-    /// </summary>
+    /// <summary>RM attribute <c>wf_details</c>: <c>ITEM_STRUCTURE</c>, optional.</summary>
     public ItemStructure? WfDetails { get; set; }
 }

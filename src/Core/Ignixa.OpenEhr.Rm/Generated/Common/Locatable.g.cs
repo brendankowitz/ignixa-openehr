@@ -8,41 +8,24 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Root class of all information model classes that can be archetyped. Most classes in the openEHR reference model inherit from the `LOCATABLE` class, which defines the idea of  locatability in an archetyped structure. `LOCATABLE` defines a runtime name and an `_archetype_node_id_`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>LOCATABLE</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class Locatable : Pathable
 {
-    /// <summary>
-    /// Runtime name of this fragment, used to build runtime paths. This is the term provided via a clinical application or batch process to name this EHR construct: its retention in the EHR faithfully preserves the original label by which this entry was known to end users.
-    /// </summary>
+    /// <summary>RM attribute <c>name</c>: <c>DV_TEXT</c>, mandatory.</summary>
     public DvText? Name { get; set; }
 
-    /// <summary>
-    /// Design-time archetype identifier of this node taken from its generating archetype; used to build archetype paths. Always in the form of an at-code, e.g.  `at0005`. This value enables a 'standardised' name for this node to be generated, by referring to the generating archetype local terminology.
-    ///
-    /// At an archetype root point, the value of this attribute is always the stringified form of the `_archetype_id_` found in the `_archetype_details_` object.
-    /// </summary>
+    /// <summary>RM attribute <c>archetype_node_id</c>: <c>String</c>, mandatory.</summary>
     public string? ArchetypeNodeId { get; set; }
 
-    /// <summary>
-    /// Optional globally unique object identifier for root points of archetyped structures.
-    /// </summary>
+    /// <summary>RM attribute <c>uid</c>: <c>UID_BASED_ID</c>, optional.</summary>
     public UidBasedId? Uid { get; set; }
 
-    /// <summary>
-    /// Links to other archetyped structures (data whose root object inherits from `ARCHETYPED`, such as `ENTRY`, `SECTION` and so on). Links may be to structures in other compositions.
-    /// </summary>
+    /// <summary>RM attribute <c>links</c>: <c>List&lt;LINK&gt;</c>, optional, 0..*.</summary>
     public List<Link>? Links { get; set; }
 
-    /// <summary>
-    /// Details of archetyping used on this node.
-    /// </summary>
+    /// <summary>RM attribute <c>archetype_details</c>: <c>ARCHETYPED</c>, optional.</summary>
     public Archetyped? ArchetypeDetails { get; set; }
 
-    /// <summary>
-    /// Audit trail from non-openEHR system of original commit of information forming the content of this node, or from a conversion gateway which has synthesised this node.
-    /// </summary>
+    /// <summary>RM attribute <c>feeder_audit</c>: <c>FEEDER_AUDIT</c>, optional.</summary>
     public global::Ignixa.OpenEhr.Rm.FeederAudit? FeederAudit { get; set; }
 }

@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Specifies points in time in a general syntax. Based on the HL7v3 GTS data type.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_GENERAL_TIME_SPECIFICATION</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvGeneralTimeSpecification : DvTimeSpecification
 {

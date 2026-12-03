@@ -8,39 +8,24 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// A Version containing locally created content and optional attestations.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ORIGINAL_VERSION</c> (openehr_rm_1.1.0).</remarks>
 public partial class OriginalVersion<T> : Version<T>
 {
-    /// <summary>
-    /// Stored version of inheritance precursor.
-    /// </summary>
+    /// <summary>RM attribute <c>uid</c>: <c>OBJECT_VERSION_ID</c>, mandatory.</summary>
     public ObjectVersionId? Uid { get; set; }
 
-    /// <summary>
-    /// Stored version of inheritance precursor.
-    /// </summary>
+    /// <summary>RM attribute <c>preceding_version_uid</c>: <c>OBJECT_VERSION_ID</c>, optional.</summary>
     public ObjectVersionId? PrecedingVersionUid { get; set; }
 
-    /// <summary>
-    /// Identifiers of other versions whose content was merged into this version, if any.
-    /// </summary>
+    /// <summary>RM attribute <c>other_input_version_uids</c>: <c>List&lt;OBJECT_VERSION_ID&gt;</c>, optional, 0..*.</summary>
     public List<ObjectVersionId>? OtherInputVersionUids { get; set; }
 
-    /// <summary>
-    /// Lifecycle state of the content item in this version; coded by openEHR vocabulary `version lifecycle state`.
-    /// </summary>
+    /// <summary>RM attribute <c>lifecycle_state</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? LifecycleState { get; set; }
 
-    /// <summary>
-    /// Set of attestations relating to this version.
-    /// </summary>
+    /// <summary>RM attribute <c>attestations</c>: <c>List&lt;ATTESTATION&gt;</c>, optional, 0..*.</summary>
     public List<Attestation>? Attestations { get; set; }
 
-    /// <summary>
-    /// Data content of this Version.
-    /// </summary>
+    /// <summary>RM attribute <c>data</c>: <c>T</c>, optional.</summary>
     public T? Data { get; set; }
 }

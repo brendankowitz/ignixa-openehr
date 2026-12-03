@@ -8,11 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// A `DV_EHR_URI` is a `DV_URI` which has the scheme name 'ehr', and which can only reference items in EHRs.
-///
-/// Used to reference items in an EHR, which may be the same as the current EHR (containing this link), or another.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_EHR_URI</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvEhrUri : DvUri
 {

@@ -8,25 +8,16 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Defines the abstract notion of a single event in a series. This class is generic, allowing types to be generated which are locked to particular spatial types, such as `EVENT&lt;ITEM_LIST&gt;`. Subtypes express point or intveral data.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EVENT</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class Event<T> : Locatable
     where T : ItemStructure
 {
-    /// <summary>
-    /// Time of this event. If the width is non-zero, it is the time point of the trailing edge of the event.
-    /// </summary>
+    /// <summary>RM attribute <c>time</c>: <c>DV_DATE_TIME</c>, mandatory.</summary>
     public DvDateTime? Time { get; set; }
 
-    /// <summary>
-    /// Optional state data for this event.
-    /// </summary>
+    /// <summary>RM attribute <c>state</c>: <c>ITEM_STRUCTURE</c>, optional.</summary>
     public ItemStructure? State { get; set; }
 
-    /// <summary>
-    /// The data of this event.
-    /// </summary>
+    /// <summary>RM attribute <c>data</c>: <c>T</c>, mandatory.</summary>
     public T? Data { get; set; }
 }

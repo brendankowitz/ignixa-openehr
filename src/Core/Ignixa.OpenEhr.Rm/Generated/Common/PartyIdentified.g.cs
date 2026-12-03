@@ -8,23 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Proxy data for an identified party other than the subject of the record, minimally consisting of human-readable identifier(s), such as name, formal (and possibly computable) identifiers such as NHS number, and an optional link to external data. There must be at least one of name, identifier or external_ref present.
-///
-/// Used to describe parties where only identifiers may be known, and there is no entry at all in the demographic system (or even no demographic system). Typically for health care providers, e.g. name and provider number of an institution.
-///
-/// Should not be used to include patient identifying information.
-/// </summary>
 /// <remarks>Generated from BMM class <c>PARTY_IDENTIFIED</c> (openehr_rm_1.1.0).</remarks>
 public partial class PartyIdentified : PartyProxy
 {
-    /// <summary>
-    /// Optional human-readable name (in String form).
-    /// </summary>
+    /// <summary>RM attribute <c>name</c>: <c>String</c>, optional.</summary>
     public string? Name { get; set; }
 
-    /// <summary>
-    /// One or more formal identifiers (possibly computable).
-    /// </summary>
+    /// <summary>RM attribute <c>identifiers</c>: <c>List&lt;DV_IDENTIFIER&gt;</c>, optional, 0..*.</summary>
     public List<DvIdentifier>? Identifiers { get; set; }
 }

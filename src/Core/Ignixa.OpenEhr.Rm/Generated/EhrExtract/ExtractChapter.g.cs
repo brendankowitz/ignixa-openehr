@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// One content chapter of an Extract; contains information relating to only one entity.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_CHAPTER</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractChapter : Locatable
 {
-    /// <summary>
-    /// The information content of this chapter.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;EXTRACT_ITEM&gt;</c>, optional, 0..*.</summary>
     public List<ExtractItem>? Items { get; set; }
 }

@@ -8,26 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract class defining the concept of ordered values, which includes ordinals as well as true quantities. It defines the functions  `&lt;` and `_is_strictly_comparable_to()_`, the latter of which must evaluate to `True` for instances being compared with the  `&lt;` function, or used as limits in the `DV_INTERVAL&lt;T&gt;` class.
-///
-/// Data value types which are to be used as limits in the `DV_INTERVAL&lt;T&gt;` class must inherit from this class, and implement the function `_is_strictly_comparable_to()_` to ensure that instances compare meaningfully. For example, instances of `DV_QUANTITY` can only be compared if they measure the same kind of physical quantity.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_ORDERED</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class DvOrdered : DataValue
 {
-    /// <summary>
-    /// Optional normal status indicator of value with respect to normal range for this value. Often included by lab, even if the normal range itself is not included. Coded by ordinals in series HHH, HH, H, (nothing), L, LL, LLL; see openEHR terminology group  `normal_status`.
-    /// </summary>
+    /// <summary>RM attribute <c>normal_status</c>: <c>CODE_PHRASE</c>, optional.</summary>
     public CodePhrase? NormalStatus { get; set; }
 
-    /// <summary>
-    /// Optional normal range.
-    /// </summary>
+    /// <summary>RM attribute <c>normal_range</c>: <c>DV_INTERVAL&lt;DV_ORDERED&gt;</c>, optional.</summary>
     public DvInterval<DvOrdered>? NormalRange { get; set; }
 
-    /// <summary>
-    /// Optional tagged other reference ranges for this value in its particular measurement context.
-    /// </summary>
+    /// <summary>RM attribute <c>other_reference_ranges</c>: <c>List&lt;REFERENCE_RANGE&lt;DV_ORDERED&gt;&gt;</c>, optional, 0..*.</summary>
     public List<ReferenceRange<DvOrdered>>? OtherReferenceRanges { get; set; }
 }

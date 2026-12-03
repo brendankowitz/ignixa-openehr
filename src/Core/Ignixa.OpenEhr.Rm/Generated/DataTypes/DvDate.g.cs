@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Represents an absolute point in time, as measured on the Gregorian calendar, and specified only to the day. Semantics defined by ISO 8601. Used for recording dates in real world time. The partial form is used for approximate birth dates, dates of death, etc.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_DATE</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvDate : DvTemporal
 {
-    /// <summary>
-    /// ISO8601 date string.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>String</c>, mandatory.</summary>
     public string? Value { get; set; }
 }

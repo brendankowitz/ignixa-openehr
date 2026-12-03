@@ -14,7 +14,6 @@ internal sealed record BmmClass(
     string Name,
     string SchemaId,
     string? Package,
-    string? Documentation,
     bool IsAbstract,
     bool IsPrimitive,
     IReadOnlyList<string> Ancestors,

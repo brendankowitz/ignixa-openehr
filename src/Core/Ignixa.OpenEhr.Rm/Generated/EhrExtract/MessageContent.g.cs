@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract parent of message payload types.
-/// </summary>
 /// <remarks>Generated from BMM class <c>MESSAGE_CONTENT</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class MessageContent
 {

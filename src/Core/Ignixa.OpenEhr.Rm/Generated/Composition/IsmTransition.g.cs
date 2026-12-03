@@ -8,29 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Model of a transition in the Instruction State Machine, caused by a careflow step. The attributes document the careflow step as well as the ISM transition.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ISM_TRANSITION</c> (openehr_rm_1.1.0).</remarks>
 public partial class IsmTransition : Pathable
 {
-    /// <summary>
-    /// The ISM current state. Coded by openEHR terminology group Instruction states.
-    /// </summary>
+    /// <summary>RM attribute <c>current_state</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? CurrentState { get; set; }
 
-    /// <summary>
-    /// The ISM transition which occurred to arrive in the current_state. Coded by openEHR terminology group  Instruction transitions.
-    /// </summary>
+    /// <summary>RM attribute <c>transition</c>: <c>DV_CODED_TEXT</c>, optional.</summary>
     public DvCodedText? Transition { get; set; }
 
-    /// <summary>
-    /// The step in the careflow process which occurred as part of generating this action, e.g.  dispense ,  start_administration. This attribute represents the clinical  label for the activity, as  opposed to current_state which represents  the state machine (ISM)  computable form. Defined in archetype.
-    /// </summary>
+    /// <summary>RM attribute <c>careflow_step</c>: <c>DV_CODED_TEXT</c>, optional.</summary>
     public DvCodedText? CareflowStep { get; set; }
 
-    /// <summary>
-    /// Optional possibility of adding one or more reasons for this careflow step having been taken. Multiple reasons may occur in medication management for example.
-    /// </summary>
+    /// <summary>RM attribute <c>reason</c>: <c>List&lt;DV_TEXT&gt;</c>, optional, 0..*.</summary>
     public List<DvText>? Reason { get; set; }
 }

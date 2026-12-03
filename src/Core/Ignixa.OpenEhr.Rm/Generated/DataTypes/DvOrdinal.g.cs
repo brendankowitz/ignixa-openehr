@@ -8,33 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// A data type that represents integral score values, e.g. pain, Apgar values, etc, where there is:
-///
-/// a) implied ordering,
-/// b) no implication that the distance between each value is constant, and
-/// c) the total number of values is finite;
-/// d) integer values only.
-///
-/// Note that although the term 'ordinal' in mathematics means natural numbers only, here any integer is allowed, since negative and zero values are often used by medical professionals for values around a neutral point. Examples of sets of ordinal values:
-///
-/// *   -3, -2, -1, 0, 1, 2, 3  -- reflex response values
-/// *    0, 1, 2                  -- Apgar values
-///
-/// This class is used for recording any clinical datum which is customarily recorded using symbolic values. Example: the results on a urinalysis strip, e.g. `{neg, trace, +, ++, +++}` are used for leucocytes, protein, nitrites etc; for non-haemolysed blood `{neg, trace, moderate}`; for haemolysed blood `{small, moderate, large}`.
-///
-/// For scores or scales that include Real numbers (or might in the future, i.e. not fixed for all time, such as Apgar), use `DV_SCALE`. `DV_SCALE` may also be used in future for representing purely Integer-based scales, however, the `DV_ORDINAL` type should continue to be supported in software implementations in order to accommodate existing data that are instances of this type.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_ORDINAL</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvOrdinal : DvOrdered
 {
-    /// <summary>
-    /// Coded textual representation of this value in the enumeration, which may be strings made from  +  symbols, or other enumerations of terms such as  `mild`, `moderate`, `severe`, or even the same number series as the values, e.g. 1, 2, 3.
-    /// </summary>
+    /// <summary>RM attribute <c>symbol</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? Symbol { get; set; }
 
-    /// <summary>
-    /// Value in ordered enumeration of values. Any integer value can be used.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>Integer</c>, mandatory.</summary>
     public int Value { get; set; }
 }

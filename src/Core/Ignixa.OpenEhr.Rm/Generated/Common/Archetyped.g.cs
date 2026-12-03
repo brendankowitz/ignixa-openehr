@@ -8,26 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Archetypes act as the configuration basis for the particular structures of instances defined by the reference model. To enable archetypes to be used to create valid data, key classes in the reference model act as  root  points for archetyping; accordingly, these classes have the `_archetype_details_` attribute set.
-///
-/// An instance of the class `ARCHETYPED` contains the relevant archetype identification information, allowing generating archetypes to be matched up with data instances.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ARCHETYPED</c> (openehr_rm_1.1.0).</remarks>
 public partial class Archetyped
 {
-    /// <summary>
-    /// Globally unique archetype identifier.
-    /// </summary>
+    /// <summary>RM attribute <c>archetype_id</c>: <c>ARCHETYPE_ID</c>, mandatory.</summary>
     public global::Ignixa.OpenEhr.Rm.ArchetypeId? ArchetypeId { get; set; }
 
-    /// <summary>
-    /// Globally unique template identifier, if a template was active at this point in the structure. Normally, a template would only be used at the top of a top-level structure, but the possibility exists for templates at lower levels.
-    /// </summary>
+    /// <summary>RM attribute <c>template_id</c>: <c>TEMPLATE_ID</c>, optional.</summary>
     public global::Ignixa.OpenEhr.Rm.TemplateId? TemplateId { get; set; }
 
-    /// <summary>
-    /// Version of the openEHR reference model used to create this object. Expressed in terms of the release version string, e.g.  1.0 ,  1.2.4 .
-    /// </summary>
+    /// <summary>RM attribute <c>rm_version</c>: <c>String</c>, mandatory.</summary>
     public string? RmVersion { get; set; }
 }

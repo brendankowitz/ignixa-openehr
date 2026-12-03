@@ -8,19 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Generic model of a Request for an Extract, containing an Extract specification.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_ACTION_REQUEST</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractActionRequest : Locatable
 {
-    /// <summary>
-    /// Identifier of previous `EXTRACT_REQUEST`.
-    /// </summary>
+    /// <summary>RM attribute <c>request_id</c>: <c>OBJECT_REF</c>, mandatory.</summary>
     public ObjectRef? RequestId { get; set; }
 
-    /// <summary>
-    /// Requested action: `cancel | resend | send new`. Coded by openEHR Terminology group `'extract action type'`.
-    /// </summary>
+    /// <summary>RM attribute <c>action</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? Action { get; set; }
 }

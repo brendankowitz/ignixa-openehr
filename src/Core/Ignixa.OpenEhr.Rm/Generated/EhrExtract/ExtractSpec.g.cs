@@ -8,68 +8,30 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Specification of an Extract's contents. Subtypes can be used to add details specific to the type of Extract. The specification consists of attributes specifying the directory, and two further groups of attributes in their own classes, namely a version specfication (which versions of information items are to be included) and a manifest (which entities are to be included in the extract).
-///
-/// Use: Used in a request to specify an Extract, as well as to describe what is contained in an Extract.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_SPEC</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractSpec
 {
-    /// <summary>
-    /// Specification of which versions of information items to include in the Extract. If Void, the default is latest versions only (which is reasonable for non-versioning systems as well).
-    /// </summary>
+    /// <summary>RM attribute <c>version_spec</c>: <c>EXTRACT_VERSION_SPEC</c>, optional.</summary>
     public ExtractVersionSpec? VersionSpec { get; set; }
 
-    /// <summary>
-    /// Specification of entities (e.g. records) to include in the Extract.
-    /// </summary>
+    /// <summary>RM attribute <c>manifest</c>: <c>EXTRACT_MANIFEST</c>, mandatory.</summary>
     public ExtractManifest? Manifest { get; set; }
 
-    /// <summary>
-    /// Coded term indicating the type of content required, e.g.
-    ///
-    /// * `|openehr-ehr|`
-    /// * `|openehr-demographic|`
-    /// * `|generic-emr|`
-    /// * `|other|`
-    ///
-    /// Coded by openEHR Terminology group `'extract content type'`.
-    /// </summary>
+    /// <summary>RM attribute <c>extract_type</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? ExtractType { get; set; }
 
-    /// <summary>
-    /// Indicates whether in-line instances of `DV_MULTIMEDIA` in the source data are included or not.
-    /// </summary>
+    /// <summary>RM attribute <c>include_multimedia</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IncludeMultimedia { get; set; }
 
-    /// <summary>
-    /// Requested priority of this request to be handled by server. Priority schemes are likely to be local, and use values agreed by both ends.
-    ///
-    /// TBD: alternative is standard coded terms
-    /// </summary>
+    /// <summary>RM attribute <c>priority</c>: <c>Integer</c>, mandatory.</summary>
     public int Priority { get; set; }
 
-    /// <summary>
-    /// Degree of links to follow emanating from content items specified for inclusion. The kind of links to follow is dependent on the type of Extract.
-    ///
-    /// All items at the target end of followed links at the given depth are also included in the extract; `EXTRACT_CONTENT_ITEM._is_primary_` is used to differentiate.
-    ///
-    /// * 0 = don't follow;
-    /// * 1 = follow first degree links;
-    /// * 2 = follow 2nd degree links;
-    /// * ....
-    /// * n = follow nth degree links
-    /// </summary>
+    /// <summary>RM attribute <c>link_depth</c>: <c>Integer</c>, mandatory.</summary>
     public int LinkDepth { get; set; }
 
-    /// <summary>
-    /// Queries specifying the contents of this Extract.
-    /// </summary>
+    /// <summary>RM attribute <c>criteria</c>: <c>List&lt;DV_PARSABLE&gt;</c>, optional, 0..*.</summary>
     public List<DvParsable>? Criteria { get; set; }
 
-    /// <summary>
-    /// Other specification items. Archetypable.
-    /// </summary>
+    /// <summary>RM attribute <c>other_details</c>: <c>ITEM_STRUCTURE</c>, optional.</summary>
     public ItemStructure? OtherDetails { get; set; }
 }

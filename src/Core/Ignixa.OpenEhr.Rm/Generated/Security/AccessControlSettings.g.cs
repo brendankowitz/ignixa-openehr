@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Access Control Settings for the EHR and components. Intended to support multiple access control schemes. Currently implementation dependent.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ACCESS_CONTROL_SETTINGS</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class AccessControlSettings
 {

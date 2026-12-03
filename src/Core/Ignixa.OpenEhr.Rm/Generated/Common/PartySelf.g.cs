@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Party proxy representing the subject of the record. Used to indicate that the party is the owner of the record. May or may not have `_external_ref_` set.
-/// </summary>
 /// <remarks>Generated from BMM class <c>PARTY_SELF</c> (openehr_rm_1.1.0).</remarks>
 public partial class PartySelf : PartyProxy
 {

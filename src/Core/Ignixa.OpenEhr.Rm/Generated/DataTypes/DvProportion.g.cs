@@ -8,33 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Models a ratio of values, i.e. where the numerator and denominator are both pure numbers. The `_valid_proportion_kind_` property of the `PROPORTION_KIND` class is used to control the type attribute to be one of a defined set.
-///
-/// Used for recording titers (e.g. 1:128), concentration ratios, e.g. Na:K (unitary denominator), albumin:creatinine ratio, and percentages, e.g. red cell distirbution width (RDW).
-///
-/// Misuse: Should not be used to represent things like blood pressure which are often written using a  '/' character, giving the misleading impression that the item is a ratio, when in fact it is a structured value. Similarly, visual acuity, often written as (e.g.) "6/24" in clinical notes is not a ratio but an ordinal (which includes non-numeric symbols like CF = count fingers etc). Should not be used for formulations.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_PROPORTION</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvProportion : DvAmount
 {
-    /// <summary>
-    /// Numerator of ratio
-    /// </summary>
+    /// <summary>RM attribute <c>numerator</c>: <c>Real</c>, mandatory.</summary>
     public double Numerator { get; set; }
 
-    /// <summary>
-    /// Denominator of ratio.
-    /// </summary>
+    /// <summary>RM attribute <c>denominator</c>: <c>Real</c>, mandatory.</summary>
     public double Denominator { get; set; }
 
-    /// <summary>
-    /// Indicates semantic type of proportion, including percent, unitary etc.
-    /// </summary>
+    /// <summary>RM attribute <c>type</c>: <c>Integer</c>, mandatory.</summary>
     public int Type { get; set; }
 
-    /// <summary>
-    /// Precision  to  which  the  `_numerator_` and `_denominator_` values of  the  proportion are expressed, in terms of number  of decimal places. The value 0 implies an integral quantity. The value -1 implies no limit, i.e. any number of decimal places.
-    /// </summary>
+    /// <summary>RM attribute <c>precision</c>: <c>Integer</c>, optional.</summary>
     public int? Precision { get; set; }
 }

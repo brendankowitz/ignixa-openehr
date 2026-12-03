@@ -8,34 +8,21 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// The `FEEDER_AUDIT` class defines the semantics of an audit trail which is constructed to describe the origin of data that have been transformed into openEHR form and committed to the system.
-/// </summary>
 /// <remarks>Generated from BMM class <c>FEEDER_AUDIT</c> (openehr_rm_1.1.0).</remarks>
 public partial class FeederAudit
 {
-    /// <summary>
-    /// Identifiers used for the item in the originating system, e.g. filler and placer ids.
-    /// </summary>
+    /// <summary>RM attribute <c>originating_system_item_ids</c>: <c>List&lt;DV_IDENTIFIER&gt;</c>, optional, 0..*.</summary>
     public List<DvIdentifier>? OriginatingSystemItemIds { get; set; }
 
-    /// <summary>
-    /// Identifiers used for the item in the feeder system, where the feeder system is distinct from the originating system.
-    /// </summary>
+    /// <summary>RM attribute <c>feeder_system_item_ids</c>: <c>List&lt;DV_IDENTIFIER&gt;</c>, optional, 0..*.</summary>
     public List<DvIdentifier>? FeederSystemItemIds { get; set; }
 
-    /// <summary>
-    /// Optional inline inclusion of or reference to original content corresponding to the openEHR content at this node. Typically a URI reference to a document or message in a persistent store associated with the EHR.
-    /// </summary>
+    /// <summary>RM attribute <c>original_content</c>: <c>DV_ENCAPSULATED</c>, optional.</summary>
     public DvEncapsulated? OriginalContent { get; set; }
 
-    /// <summary>
-    /// Any audit information for the information item from the originating system.
-    /// </summary>
+    /// <summary>RM attribute <c>originating_system_audit</c>: <c>FEEDER_AUDIT_DETAILS</c>, mandatory.</summary>
     public FeederAuditDetails? OriginatingSystemAudit { get; set; }
 
-    /// <summary>
-    /// Any audit information for the information item from the feeder system, if different from the originating system.
-    /// </summary>
+    /// <summary>RM attribute <c>feeder_system_audit</c>: <c>FEEDER_AUDIT_DETAILS</c>, optional.</summary>
     public FeederAuditDetails? FeederSystemAudit { get; set; }
 }

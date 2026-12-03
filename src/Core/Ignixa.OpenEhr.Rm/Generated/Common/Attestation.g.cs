@@ -8,38 +8,21 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Record an attestation of a party (the committer) to item(s) of record content. An attestation is an explicit signing by one healthcare agent of particular content for various particular purposes, including:
-///
-/// * for authorisation of a controlled substance or procedure (e.g. sectioning of patient under mental health act);
-/// * witnessing of content by senior clinical professional;
-/// * indicating acknowledgement of content by intended recipient, e.g. GP who ordered a test result.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ATTESTATION</c> (openehr_rm_1.1.0).</remarks>
 public partial class Attestation : AuditDetails
 {
-    /// <summary>
-    /// Optional visual representation of content attested e.g. screen image.
-    /// </summary>
+    /// <summary>RM attribute <c>attested_view</c>: <c>DV_MULTIMEDIA</c>, optional.</summary>
     public DvMultimedia? AttestedView { get; set; }
 
-    /// <summary>
-    /// Proof of attestation.
-    /// </summary>
+    /// <summary>RM attribute <c>proof</c>: <c>String</c>, optional.</summary>
     public string? Proof { get; set; }
 
-    /// <summary>
-    /// Items attested, expressed as fully qualified runtime paths to the items in question. Although not recommended, these may include fine-grained items which have been attested in some other system. Otherwise it is assumed to be for the entire VERSION with which it is associated.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;DV_EHR_URI&gt;</c>, optional, 0..*.</summary>
     public List<DvEhrUri>? Items { get; set; }
 
-    /// <summary>
-    /// Reason of this attestation. Optionally coded by the openEHR Terminology group  attestation reason ; includes values like  authorisation ,  witness  etc.
-    /// </summary>
+    /// <summary>RM attribute <c>reason</c>: <c>DV_TEXT</c>, mandatory.</summary>
     public DvText? Reason { get; set; }
 
-    /// <summary>
-    /// True if this attestation is outstanding; False means it has been completed.
-    /// </summary>
+    /// <summary>RM attribute <c>is_pending</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IsPending { get; set; }
 }

@@ -8,24 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract model of one Version within a Version container, containing data, commit audit trail, and the identifier of its Contribution.
-/// </summary>
 /// <remarks>Generated from BMM class <c>VERSION</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class Version<T>
 {
-    /// <summary>
-    /// Contribution in which this version was added.
-    /// </summary>
+    /// <summary>RM attribute <c>contribution</c>: <c>OBJECT_REF</c>, mandatory.</summary>
     public ObjectRef? Contribution { get; set; }
 
-    /// <summary>
-    /// OpenPGP digital signature or digest of content committed in this Version.
-    /// </summary>
+    /// <summary>RM attribute <c>signature</c>: <c>String</c>, optional.</summary>
     public string? Signature { get; set; }
 
-    /// <summary>
-    /// Audit trail corresponding to the committal of this version to the `VERSIONED_OBJECT`.
-    /// </summary>
+    /// <summary>RM attribute <c>commit_audit</c>: <c>AUDIT_DETAILS</c>, mandatory.</summary>
     public AuditDetails? CommitAudit { get; set; }
 }

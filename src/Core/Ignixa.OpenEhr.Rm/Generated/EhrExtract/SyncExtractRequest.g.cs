@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Type of request designed for synchronisation of Contributions between openEHR servers.
-/// </summary>
 /// <remarks>Generated from BMM class <c>SYNC_EXTRACT_REQUEST</c> (openehr_rm_1.1.0).</remarks>
 public partial class SyncExtractRequest : MessageContent
 {
-    /// <summary>
-    /// Details of specification of synchronisation request.
-    /// </summary>
+    /// <summary>RM attribute <c>specification</c>: <c>SYNC_EXTRACT_SPEC</c>, mandatory.</summary>
     public SyncExtractSpec? Specification { get; set; }
 }

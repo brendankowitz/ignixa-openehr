@@ -8,16 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Entry type for evaluation statements. Used for all kinds of statements which evaluate other information, such as interpretations of observations, diagnoses, differential diagnoses, hypotheses, risk assessments, goals and plans.
-///
-/// Should not be used for actionable statements such as medication orders - these are represented using the `INSTRUCTION` type.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EVALUATION</c> (openehr_rm_1.1.0).</remarks>
 public partial class Evaluation : CareEntry
 {
-    /// <summary>
-    /// The data of this evaluation, in the form of a spatial data structure.
-    /// </summary>
+    /// <summary>RM attribute <c>data</c>: <c>ITEM_STRUCTURE</c>, mandatory.</summary>
     public ItemStructure? Data { get; set; }
 }

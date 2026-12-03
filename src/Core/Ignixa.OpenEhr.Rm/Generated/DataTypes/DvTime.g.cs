@@ -8,16 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Represents an absolute point in time from an origin usually interpreted as meaning the start of the current day, specified to a fraction of a second. Semantics defined by ISO 8601.
-///
-/// Used for recording real world times, rather than scientifically measured fine amounts of time. The partial form is used for approximate times of events and substance administrations.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_TIME</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvTime : DvTemporal
 {
-    /// <summary>
-    /// ISO8601 time string
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>String</c>, mandatory.</summary>
     public string? Value { get; set; }
 }

@@ -8,29 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Specification of what versions should be included in an Extract. By default, only latest versions are included in the Extract, in which case this part of the Extract specification is not needed at all. The attributes `_include_all_versions_` and `_commit_time_interval_` are used to modify this; the former forces all versions to be included; the latter limits the versions to be those latest versions committed in the time interval, or if `_include_all_versions_` is `True`, all versions committed in the time interval.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_VERSION_SPEC</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractVersionSpec
 {
-    /// <summary>
-    /// True if all versions of each item in the Extract are included.
-    /// </summary>
+    /// <summary>RM attribute <c>include_all_versions</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IncludeAllVersions { get; set; }
 
-    /// <summary>
-    /// Specifies commit time interval of items to source repository to include in Extract. By default, only latest versions whose commit times fall in the range are included. If include_all_versions is True, then the range includes all versions committed within the interval.
-    /// </summary>
+    /// <summary>RM attribute <c>commit_time_interval</c>: <c>DV_INTERVAL&lt;DV_DATE_TIME&gt;</c>, optional.</summary>
     public DvInterval<DvDateTime>? CommitTimeInterval { get; set; }
 
-    /// <summary>
-    /// True if revision histories of the items in the Extract are included. If included, it is always the full revision history.
-    /// </summary>
+    /// <summary>RM attribute <c>include_revision_history</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IncludeRevisionHistory { get; set; }
 
-    /// <summary>
-    /// `True` if the data of items matched by the content spec should be included. This is the default. If `False`, only revision history is included in serialised versions. Turning this option on in openEHR systems causes `X_VERSIONED_OBJECTs` to have `_revision_history_` set, but versions Void. Useful for interrogating a server without having to look at any content data. In other systems it may or may not have a sensible meaning.
-    /// </summary>
+    /// <summary>RM attribute <c>include_data</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IncludeData { get; set; }
 }

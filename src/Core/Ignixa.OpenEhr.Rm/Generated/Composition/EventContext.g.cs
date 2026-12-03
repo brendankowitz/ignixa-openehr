@@ -8,44 +8,27 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Documents the context information of a healthcare event involving the subject of care and the health system. The context information recorded here are independent of the attributes recorded in the version audit, which document the  system interaction  context, i.e. the context of a user interacting with the health record system. Healthcare events include patient contacts, and any other business activity, such as pathology investigations which take place on behalf of the patient.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EVENT_CONTEXT</c> (openehr_rm_1.1.0).</remarks>
 public partial class EventContext : Pathable
 {
-    /// <summary>
-    /// Start time of the clinical session or other kind of event during which a provider performs a service of any kind for the patient.
-    /// </summary>
+    /// <summary>RM attribute <c>start_time</c>: <c>DV_DATE_TIME</c>, mandatory.</summary>
     public DvDateTime? StartTime { get; set; }
 
-    /// <summary>
-    /// Optional end time of the clinical session.
-    /// </summary>
+    /// <summary>RM attribute <c>end_time</c>: <c>DV_DATE_TIME</c>, optional.</summary>
     public DvDateTime? EndTime { get; set; }
 
-    /// <summary>
-    /// The actual location where the session occurred, e.g. 'microbiology lab 2', 'home', 'ward A3'  and so on.
-    /// </summary>
+    /// <summary>RM attribute <c>location</c>: <c>String</c>, optional.</summary>
     public string? Location { get; set; }
 
-    /// <summary>
-    /// The setting in which the clinical session took place. Coded using the openEHR Terminology,  setting  group.
-    /// </summary>
+    /// <summary>RM attribute <c>setting</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? Setting { get; set; }
 
-    /// <summary>
-    /// Other optional context which will be archetyped.
-    /// </summary>
+    /// <summary>RM attribute <c>other_context</c>: <c>ITEM_STRUCTURE</c>, optional.</summary>
     public ItemStructure? OtherContext { get; set; }
 
-    /// <summary>
-    /// The health care facility under whose care the event took place. This is the most specific workgroup or delivery unit within a care delivery enterprise that has an official identifier in the health system, and can be used to ensure medico-legal accountability.
-    /// </summary>
+    /// <summary>RM attribute <c>health_care_facility</c>: <c>PARTY_IDENTIFIED</c>, optional.</summary>
     public PartyIdentified? HealthCareFacility { get; set; }
 
-    /// <summary>
-    /// Parties involved in the healthcare event. These would normally include the physician(s) and often the patient (but not the latter if the clinical session is a pathology test for example).
-    /// </summary>
+    /// <summary>RM attribute <c>participations</c>: <c>List&lt;PARTICIPATION&gt;</c>, optional, 0..*.</summary>
     public List<Participation>? Participations { get; set; }
 }

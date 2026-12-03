@@ -8,11 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Specifies periodic points in time, linked to the calendar (phase-linked), or a real world repeating event, such as  breakfast  (event-linked). Based on the HL7v3 data types `PIVL&lt;T&gt;` and `EIVL&lt;T&gt;`.
-///
-/// Used in therapeutic prescriptions, expressed as `INSTRUCTIONs` in the openEHR model.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_PERIODIC_TIME_SPECIFICATION</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvPeriodicTimeSpecification : DvTimeSpecification
 {

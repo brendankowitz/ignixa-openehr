@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// This is an abstract class of which all timing specifications are specialisations. Specifies points in time, possibly linked to the calendar, or a real world repeating event, such as  breakfast.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_TIME_SPECIFICATION</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class DvTimeSpecification : DataValue
 {
-    /// <summary>
-    /// The specification, in the HL7v3 syntax for `PIVL` or `EIVL` types.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>DV_PARSABLE</c>, mandatory.</summary>
     public DvParsable? Value { get; set; }
 }

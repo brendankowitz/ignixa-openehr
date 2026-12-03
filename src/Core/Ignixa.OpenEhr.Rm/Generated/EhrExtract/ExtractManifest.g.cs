@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Specification of the candidate entities and optionally top-level items (e.g. Compositions) to be included in the Extract.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTRACT_MANIFEST</c> (openehr_rm_1.1.0).</remarks>
 public partial class ExtractManifest
 {
-    /// <summary>
-    /// List of entity manifests uids of items included in the Extract; for openEHR data, these are uids identifying the version containers.
-    /// </summary>
+    /// <summary>RM attribute <c>entities</c>: <c>List&lt;EXTRACT_ENTITY_MANIFEST&gt;</c>, mandatory, 1..*.</summary>
     public List<ExtractEntityManifest>? Entities { get; set; }
 }

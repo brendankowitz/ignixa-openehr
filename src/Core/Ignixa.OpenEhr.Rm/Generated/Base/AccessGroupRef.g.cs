@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Reference to access group in an access control service.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ACCESS_GROUP_REF</c> (openehr_base_1.2.0).</remarks>
 public partial class AccessGroupRef : ObjectRef
 {

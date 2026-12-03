@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Form of `EHR EXTRACT_ITEM` containing openEHR serialised `VERSIONED_OBJECTs`.
-/// </summary>
 /// <remarks>Generated from BMM class <c>OPENEHR_CONTENT_ITEM</c> (openehr_rm_1.1.0).</remarks>
 public partial class OpenehrContentItem : ExtractContentItem
 {

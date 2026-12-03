@@ -8,48 +8,24 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Content of one version in a `VERSIONED_COMPOSITION`. A Composition is considered the unit of modification of the record, the unit of transmission in record Extracts, and the unit of attestation by authorising clinicians. In this latter sense, it may be considered equivalent to a signed document.
-///
-/// NOTE: It is strongly recommended that the inherited attribute `_uid_` be populated in Compositions, using the UID copied from the `_object_id()_` of the `_uid_` field of the enclosing `VERSION` object. +
-/// For example, the `ORIGINAL_VERSION.uid` `87284370-2D4B-4e3d-A3F3-F303D2F4F34B::uk.nhs.ehr1::2` would be copied to the `_uid_` field of the Composition.
-/// </summary>
 /// <remarks>Generated from BMM class <c>COMPOSITION</c> (openehr_rm_1.1.0).</remarks>
 public partial class Composition : Locatable
 {
-    /// <summary>
-    /// Mandatory indicator of the localised language in which this Composition is written. Coded from openEHR Code Set  `languages`. The language of an Entry if different from the Composition is indicated in `ENTRY._language_`.
-    /// </summary>
+    /// <summary>RM attribute <c>language</c>: <c>CODE_PHRASE</c>, mandatory.</summary>
     public CodePhrase? Language { get; set; }
 
-    /// <summary>
-    /// Name of territory in which this Composition was written. Coded from openEHR  countries  code set, which is an expression of the ISO 3166 standard.
-    /// </summary>
+    /// <summary>RM attribute <c>territory</c>: <c>CODE_PHRASE</c>, mandatory.</summary>
     public CodePhrase? Territory { get; set; }
 
-    /// <summary>
-    /// Temporal category of this Composition, i.e.
-    ///
-    /// * `431|persistent|` - of potential life-time validity;
-    /// * `451|episodic|` - valid over the life of a care episode;
-    /// * `433|event|` - valid at the time of recording (long-term validity requires subsequent clinical assessment).
-    ///
-    /// or any other code defined in the openEHR terminology group 'category'.
-    /// </summary>
+    /// <summary>RM attribute <c>category</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? Category { get; set; }
 
-    /// <summary>
-    /// The clinical session context of this Composition, i.e. the contextual attributes of the clinical session.
-    /// </summary>
+    /// <summary>RM attribute <c>context</c>: <c>EVENT_CONTEXT</c>, optional.</summary>
     public EventContext? Context { get; set; }
 
-    /// <summary>
-    /// The person primarily responsible for the content of the Composition (but not necessarily its committal into the EHR system). This is the identifier which should appear on the screen. It may or may not be the person who entered the data. When it is the patient, the special self  instance of `PARTY_PROXY` will be used.
-    /// </summary>
+    /// <summary>RM attribute <c>composer</c>: <c>PARTY_PROXY</c>, mandatory.</summary>
     public PartyProxy? Composer { get; set; }
 
-    /// <summary>
-    /// The content of this Composition.
-    /// </summary>
+    /// <summary>RM attribute <c>content</c>: <c>List&lt;CONTENT_ITEM&gt;</c>, optional, 0..*.</summary>
     public List<ContentItem>? Content { get; set; }
 }

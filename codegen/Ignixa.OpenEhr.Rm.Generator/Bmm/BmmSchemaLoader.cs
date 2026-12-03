@@ -14,6 +14,8 @@ namespace Ignixa.OpenEhr.Rm.Generator.Bmm;
 /// </summary>
 /// <remarks>
 /// Unknown property or type kinds fail the load: silently skipping one would drop RM attributes.
+/// BMM <c>documentation</c> prose is deliberately not read: it is upstream Apache-2.0 text, and the
+/// generated files carry only the repository's MIT header, so they record facts only.
 /// </remarks>
 internal static class BmmSchemaLoader
 {
@@ -122,7 +124,6 @@ internal static class BmmSchemaLoader
             name,
             schemaId,
             package,
-            OptionalString(json, "documentation"),
             json.TryGetProperty("is_abstract", out var isAbstract) && isAbstract.GetBoolean(),
             isPrimitive,
             ancestors,
@@ -152,7 +153,6 @@ internal static class BmmSchemaLoader
 
         return new BmmProperty(
             name,
-            OptionalString(json, "documentation"),
             type,
             json.TryGetProperty("is_mandatory", out var mandatory) && mandatory.GetBoolean(),
             json.TryGetProperty("cardinality", out var cardinality) ? ParseCardinality(cardinality) : null);

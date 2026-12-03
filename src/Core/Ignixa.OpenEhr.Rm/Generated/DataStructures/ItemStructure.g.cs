@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract parent class of all spatial data types.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ITEM_STRUCTURE</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class ItemStructure : DataStructure
 {

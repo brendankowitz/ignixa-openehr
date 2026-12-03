@@ -8,24 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Serialised form of Contribution for an Extract.
-/// </summary>
 /// <remarks>Generated from BMM class <c>X_CONTRIBUTION</c> (openehr_rm_1.1.0).</remarks>
 public partial class XContribution
 {
-    /// <summary>
-    /// Uid of Contribution in source system.
-    /// </summary>
+    /// <summary>RM attribute <c>uid</c>: <c>HIER_OBJECT_ID</c>, mandatory.</summary>
     public HierObjectId? Uid { get; set; }
 
-    /// <summary>
-    /// Audit of Contribution in source system.
-    /// </summary>
+    /// <summary>RM attribute <c>audit</c>: <c>AUDIT_DETAILS</c>, mandatory.</summary>
     public AuditDetails? Audit { get; set; }
 
-    /// <summary>
-    /// Serialised Versions from Contribution in source system.
-    /// </summary>
+    /// <summary>RM attribute <c>versions</c>: <c>List&lt;VERSION&lt;X_CONTRIBUTION&gt;&gt;</c>, optional, 0..*.</summary>
     public List<Version<XContribution>>? Versions { get; set; }
 }

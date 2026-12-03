@@ -8,32 +8,18 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Single object per EHR containing various EHR-wide status flags and settings, including whether this EHR can be queried, modified etc. This object is always modifiable, in order to change the status of the EHR as a whole.
-///
-/// NOTE: It is strongly recommended that the inherited attribute `_uid_` be populated in `EHR_STATUS` objects, using the UID copied from the `_object_id()_` of the `_uid_` field of the enclosing `VERSION` object. +
-/// For example, the `ORIGINAL_VERSION.uid` `87284370-2D4B-4e3d-A3F3-F303D2F4F34B::uk.nhs.ehr1::2`  would be copied to the `_uid_` field of the `EHR_STATUS` object.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EHR_STATUS</c> (openehr_rm_1.1.0).</remarks>
 public partial class EhrStatus : Locatable
 {
-    /// <summary>
-    /// The subject of this EHR. The `_external_ref_` attribute can be used to contain a direct reference to the subject in a demographic or identity service. Alternatively, the association between patients and their records may be done elsewhere for security reasons.
-    /// </summary>
+    /// <summary>RM attribute <c>subject</c>: <c>PARTY_SELF</c>, mandatory.</summary>
     public PartySelf? Subject { get; set; }
 
-    /// <summary>
-    /// True if this EHR should be included in population queries, i.e. if this EHR is considered active in the population.
-    /// </summary>
+    /// <summary>RM attribute <c>is_queryable</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IsQueryable { get; set; }
 
-    /// <summary>
-    /// True if the EHR, other than the `EHR_STATUS` object, is allowed to be written to. The `EHR_STATUS` object itself can always be written to.
-    /// </summary>
+    /// <summary>RM attribute <c>is_modifiable</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IsModifiable { get; set; }
 
-    /// <summary>
-    /// Any other details of the EHR summary object, in the form of an archetyped `ITEM_STRUCTURE`.
-    /// </summary>
+    /// <summary>RM attribute <c>other_details</c>: <c>ITEM_STRUCTURE</c>, optional.</summary>
     public ItemStructure? OtherDetails { get; set; }
 }

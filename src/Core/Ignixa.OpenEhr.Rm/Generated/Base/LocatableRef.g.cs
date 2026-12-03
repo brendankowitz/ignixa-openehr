@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Purpose Reference to a `LOCATABLE` instance inside the top-level content structure inside a `VERSION&lt;T&gt;`; the path attribute is applied to the object that `VERSION._data_` points to.
-/// </summary>
 /// <remarks>Generated from BMM class <c>LOCATABLE_REF</c> (openehr_base_1.2.0).</remarks>
 public partial class LocatableRef : ObjectRef
 {
-    /// <summary>
-    /// The path to an instance in question, as an absolute path with respect to the object found at `VERSION._data_`. An empty path means that the object referred to by id being specified.
-    /// </summary>
+    /// <summary>RM attribute <c>path</c>: <c>String</c>, optional.</summary>
     public string? Path { get; set; }
 }

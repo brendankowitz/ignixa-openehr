@@ -8,21 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Entry subtype for all clinical data in the past or present, i.e. which (by the time it is recorded) has already occurred. `OBSERVATION` data is expressed using the class `HISTORY&lt;T&gt;`, which guarantees that it is situated in time. `OBSERVATION` is used for all notionally objective (i.e. measured in some way) observations of phenomena, and patient-reported phenomena, e.g. pain.
-///
-/// Not to be used for recording opinion or future statements of any kind, including instructions, intentions, plans etc.
-/// </summary>
 /// <remarks>Generated from BMM class <c>OBSERVATION</c> (openehr_rm_1.1.0).</remarks>
 public partial class Observation : CareEntry
 {
-    /// <summary>
-    /// The data of this observation, in the form of a history of values which may be of any complexity.
-    /// </summary>
+    /// <summary>RM attribute <c>data</c>: <c>HISTORY&lt;ITEM_STRUCTURE&gt;</c>, mandatory.</summary>
     public History<ItemStructure>? Data { get; set; }
 
-    /// <summary>
-    /// Optional recording of the state of subject of this observation during the observation process, in the form of a separate history of values which may be of any complexity. State may also be recorded within the History of the data attribute.
-    /// </summary>
+    /// <summary>RM attribute <c>state</c>: <c>HISTORY&lt;ITEM_STRUCTURE&gt;</c>, optional.</summary>
     public History<ItemStructure>? State { get; set; }
 }

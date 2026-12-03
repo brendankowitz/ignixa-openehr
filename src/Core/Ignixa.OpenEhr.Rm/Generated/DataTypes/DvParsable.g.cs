@@ -8,19 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Encapsulated data expressed as a parsable String. The internal model of the data item is not described in the openEHR model in common with other encapsulated types, but in this case, the form of the data is assumed to be plaintext, rather than compressed or other types of large binary data.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_PARSABLE</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvParsable : DvEncapsulated
 {
-    /// <summary>
-    /// The string, which may validly be empty in some syntaxes.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>String</c>, mandatory.</summary>
     public string? Value { get; set; }
 
-    /// <summary>
-    /// Name of the formalism, e.g.  GLIF 1.0 ,  Proforma  etc.
-    /// </summary>
+    /// <summary>RM attribute <c>formalism</c>: <c>String</c>, mandatory.</summary>
     public string? Formalism { get; set; }
 }

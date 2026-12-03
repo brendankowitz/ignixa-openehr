@@ -8,33 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Represents a coded term mapped to a `DV_TEXT`, and the relative match of the target term with respect to the mapped item. Plain or coded text items may appear in the EHR for which one or mappings in alternative terminologies are required. Mappings are only used to enable computer processing, so they can only be instances of `DV_CODED_TEXT`.
-///
-/// Used for adding classification terms (e.g. adding ICD classifiers to SNOMED descriptive terms), or mapping into equivalents in other terminologies (e.g. across nursing vocabularies).
-/// </summary>
 /// <remarks>Generated from BMM class <c>TERM_MAPPING</c> (openehr_rm_1.1.0).</remarks>
 public partial class TermMapping
 {
-    /// <summary>
-    /// The relative match of the target term with respect to the mapped text item. Result meanings:
-    ///
-    /// * `'&gt;'`: the mapping is to a broader term e.g. orginal text =  arbovirus infection , target =  viral infection
-    /// * `'='`: the mapping is to a (supposedly) equivalent to the original item
-    /// * `'&lt;'`: the mapping is to a narrower term. e.g. original text =  diabetes , mapping =  diabetes mellitus .
-    /// * `'?'`: the kind of mapping is unknown.
-    ///
-    /// The first three values are taken from the ISO standards 2788 ( Guide to Establishment and development of monolingual thesauri) and 5964 (Guide to Establishment and development of multilingual thesauri).
-    /// </summary>
+    /// <summary>RM attribute <c>match</c>: <c>Character</c>, mandatory.</summary>
     public char Match { get; set; }
 
-    /// <summary>
-    /// Purpose of the mapping e.g. 'automated data mining', 'billing', 'interoperability'.
-    /// </summary>
+    /// <summary>RM attribute <c>purpose</c>: <c>DV_CODED_TEXT</c>, optional.</summary>
     public DvCodedText? Purpose { get; set; }
 
-    /// <summary>
-    /// The target term of the mapping.
-    /// </summary>
+    /// <summary>RM attribute <c>target</c>: <c>CODE_PHRASE</c>, mandatory.</summary>
     public CodePhrase? Target { get; set; }
 }

@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// A mixin class providing access to services in the external environment.
-/// </summary>
 /// <remarks>Generated from BMM class <c>EXTERNAL_ENVIRONMENT_ACCESS</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class ExternalEnvironmentAccess : TerminologyService
 {

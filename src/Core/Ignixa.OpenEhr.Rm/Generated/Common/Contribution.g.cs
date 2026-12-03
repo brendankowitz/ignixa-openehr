@@ -8,24 +8,15 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Documents a Contribution (change set) of one or more versions added to a change-controlled repository.
-/// </summary>
 /// <remarks>Generated from BMM class <c>CONTRIBUTION</c> (openehr_rm_1.1.0).</remarks>
 public partial class Contribution
 {
-    /// <summary>
-    /// Unique identifier for this Contribution.
-    /// </summary>
+    /// <summary>RM attribute <c>uid</c>: <c>HIER_OBJECT_ID</c>, mandatory.</summary>
     public HierObjectId? Uid { get; set; }
 
-    /// <summary>
-    /// Set of references to Versions causing changes to this EHR. Each contribution contains a list of versions, which may include paths pointing to any number of versionable items, i.e. items of types such as `COMPOSITION` and `FOLDER`.
-    /// </summary>
+    /// <summary>RM attribute <c>versions</c>: <c>List&lt;OBJECT_REF&gt;</c>, mandatory, 1..*.</summary>
     public List<ObjectRef>? Versions { get; set; }
 
-    /// <summary>
-    /// Audit trail corresponding to the committal of this Contribution.
-    /// </summary>
+    /// <summary>RM attribute <c>audit</c>: <c>AUDIT_DETAILS</c>, mandatory.</summary>
     public AuditDetails? Audit { get; set; }
 }

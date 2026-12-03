@@ -8,14 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Purpose Defines the notion of a revision history of audit items, each associated with the version for which that audit was committed. The list is in most-recent-first order.
-/// </summary>
 /// <remarks>Generated from BMM class <c>REVISION_HISTORY</c> (openehr_rm_1.1.0).</remarks>
 public partial class RevisionHistory
 {
-    /// <summary>
-    /// The items in this history in most-recent-last order.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;REVISION_HISTORY_ITEM&gt;</c>, mandatory, 1..*.</summary>
     public List<RevisionHistoryItem>? Items { get; set; }
 }

@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Form of `X_VERSIONED_OBJECT` for `FOLDER` EHR object.
-/// </summary>
 /// <remarks>Generated from BMM class <c>X_VERSIONED_FOLDER</c> (openehr_rm_1.1.0).</remarks>
 public partial class XVersionedFolder : XVersionedObject<Folder>
 {

@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Defines an object providing proxy access to a terminology.
-/// </summary>
 /// <remarks>Generated from BMM class <c>TERMINOLOGY_ACCESS</c> (openehr_rm_1.1.0).</remarks>
 public partial class TerminologyAccess
 {

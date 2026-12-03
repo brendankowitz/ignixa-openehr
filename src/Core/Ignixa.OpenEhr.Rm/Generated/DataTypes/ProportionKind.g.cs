@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Class of enumeration constants defining types of proportion for the `DV_PROPORTION` class.
-/// </summary>
 /// <remarks>Generated from BMM class <c>PROPORTION_KIND</c> (openehr_rm_1.1.0).</remarks>
 public partial class ProportionKind
 {

@@ -8,9 +8,6 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Abstract class defining the concept of quantified entities whose values are absolute with respect to an origin. Dates and Times are the main example.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_ABSOLUTE_QUANTITY</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class DvAbsoluteQuantity : DvQuantified
 {

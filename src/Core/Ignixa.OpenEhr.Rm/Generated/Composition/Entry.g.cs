@@ -8,53 +8,24 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// The abstract parent of all `ENTRY` subtypes. An `ENTRY` is the root of a logical item of  hard  clinical information created in the  clinical statement  context, within a clinical session. There can be numerous such contexts in a clinical session. Observations and other Entry types only ever document information captured/created in the event documented by the enclosing Composition.
-///
-/// An `ENTRY` is also the minimal unit of information any query should return, since a whole `ENTRY` (including subparts) records spatial structure, timing information, and contextual information, as well as the subject and generator of the information.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ENTRY</c> (openehr_rm_1.1.0).</remarks>
 public abstract partial class Entry : ContentItem
 {
-    /// <summary>
-    /// Mandatory indicator of the localised language in which this Entry is written. Coded from openEHR Code Set  languages .
-    /// </summary>
+    /// <summary>RM attribute <c>language</c>: <c>CODE_PHRASE</c>, mandatory.</summary>
     public CodePhrase? Language { get; set; }
 
-    /// <summary>
-    /// Name of character set in which text values in this Entry are encoded. Coded from openEHR Code Set  character sets.
-    /// </summary>
+    /// <summary>RM attribute <c>encoding</c>: <c>CODE_PHRASE</c>, mandatory.</summary>
     public CodePhrase? Encoding { get; set; }
 
-    /// <summary>
-    /// Other participations at `ENTRY` level.
-    /// </summary>
+    /// <summary>RM attribute <c>other_participations</c>: <c>List&lt;PARTICIPATION&gt;</c>, optional, 0..*.</summary>
     public List<Participation>? OtherParticipations { get; set; }
 
-    /// <summary>
-    /// Identifier of externally held workflow engine data for this workflow execution, for this subject of care.
-    /// </summary>
+    /// <summary>RM attribute <c>workflow_id</c>: <c>OBJECT_REF</c>, optional.</summary>
     public ObjectRef? WorkflowId { get; set; }
 
-    /// <summary>
-    /// Id of human subject of this `ENTRY`, e.g.:
-    ///
-    /// * organ donor
-    /// * foetus
-    /// * a family member
-    /// * another clinically relevant person.
-    /// </summary>
+    /// <summary>RM attribute <c>subject</c>: <c>PARTY_PROXY</c>, mandatory.</summary>
     public PartyProxy? Subject { get; set; }
 
-    /// <summary>
-    /// Optional identification of provider of the information in this `ENTRY`, which might be:
-    ///
-    /// * the patient
-    /// * a patient agent, e.g. parent, guardian
-    /// * the clinician
-    /// * a device or software
-    ///
-    /// Generally only used when the recorder needs to make it explicit. Otherwise, Composition composer and other participants are assumed.
-    /// </summary>
+    /// <summary>RM attribute <c>provider</c>: <c>PARTY_PROXY</c>, optional.</summary>
     public PartyProxy? Provider { get; set; }
 }

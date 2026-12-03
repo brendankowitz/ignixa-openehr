@@ -8,19 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// An entry in a revision history, corresponding to a version from a versioned container. Consists of `AUDIT_DETAILS` instances with revision identifier of the revision to which the `AUDIT_DETAILS` instance belongs.
-/// </summary>
 /// <remarks>Generated from BMM class <c>REVISION_HISTORY_ITEM</c> (openehr_rm_1.1.0).</remarks>
 public partial class RevisionHistoryItem
 {
-    /// <summary>
-    /// Version identifier for this revision.
-    /// </summary>
+    /// <summary>RM attribute <c>version_id</c>: <c>OBJECT_VERSION_ID</c>, mandatory.</summary>
     public ObjectVersionId? VersionId { get; set; }
 
-    /// <summary>
-    /// The audits for this revision; there will always be at least one commit audit (which may itself be an `ATTESTATION`), there may also be further attestations.
-    /// </summary>
+    /// <summary>RM attribute <c>audits</c>: <c>List&lt;AUDIT_DETAILS&gt;</c>, mandatory, 1..*.</summary>
     public List<AuditDetails>? Audits { get; set; }
 }

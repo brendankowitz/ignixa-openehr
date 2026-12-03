@@ -11,13 +11,9 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>Generated from BMM class <c>SYNC_EXTRACT</c> (openehr_rm_1.1.0).</remarks>
 public partial class SyncExtract : MessageContent
 {
-    /// <summary>
-    /// Details of specification of this Extract.
-    /// </summary>
+    /// <summary>RM attribute <c>specification</c>: <c>SYNC_EXTRACT_SPEC</c>, mandatory.</summary>
     public SyncExtractSpec? Specification { get; set; }
 
-    /// <summary>
-    /// Content, in the form of a serialised Contributions.
-    /// </summary>
+    /// <summary>RM attribute <c>items</c>: <c>List&lt;X_CONTRIBUTION&gt;</c>, optional, 0..*.</summary>
     public List<XContribution>? Items { get; set; }
 }

@@ -8,38 +8,21 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// The concept of a message addressed to nominated recipients.
-/// </summary>
 /// <remarks>Generated from BMM class <c>ADDRESSED_MESSAGE</c> (openehr_rm_1.1.0).</remarks>
 public partial class AddressedMessage
 {
-    /// <summary>
-    /// Party sending the message.
-    /// </summary>
+    /// <summary>RM attribute <c>sender</c>: <c>String</c>, mandatory.</summary>
     public string? Sender { get; set; }
 
-    /// <summary>
-    /// Identification of message used by sender. This will be the same no matter how many times this message is sent to these recipients.
-    /// </summary>
+    /// <summary>RM attribute <c>sender_reference</c>: <c>String</c>, mandatory.</summary>
     public string? SenderReference { get; set; }
 
-    /// <summary>
-    /// Intended recipients, in the form of internet addresses.
-    /// </summary>
+    /// <summary>RM attribute <c>addressees</c>: <c>List&lt;String&gt;</c>, mandatory, 1..*.</summary>
     public List<string>? Addressees { get; set; }
 
-    /// <summary>
-    /// Urgency with which destination should deal with message:
-    ///
-    /// * -1 - low
-    /// * 0 - normal
-    /// * 1 - high
-    /// </summary>
+    /// <summary>RM attribute <c>urgency</c>: <c>Integer</c>, optional.</summary>
     public int? Urgency { get; set; }
 
-    /// <summary>
-    /// The content of the message.
-    /// </summary>
+    /// <summary>RM attribute <c>message</c>: <c>MESSAGE</c>, mandatory.</summary>
     public global::Ignixa.OpenEhr.Rm.Message? Message { get; set; }
 }

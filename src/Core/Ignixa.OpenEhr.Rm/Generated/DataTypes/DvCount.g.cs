@@ -8,13 +8,9 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// Countable quantities. Used for countable types such as pregnancies and steps (taken by a physiotherapy patient), number of cigarettes smoked in a day.
-///
-/// Misuse: Not to be used for amounts of physical entities (which all have units).
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_COUNT</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvCount : DvAmount
 {
+    /// <summary>RM attribute <c>magnitude</c>: <c>Integer64</c>, mandatory.</summary>
     public long Magnitude { get; set; }
 }

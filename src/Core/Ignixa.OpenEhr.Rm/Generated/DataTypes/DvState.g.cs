@@ -8,21 +8,12 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// For representing state values which obey a defined state machine, such as a variable  representing the states of an instruction or care process.
-///
-/// DV_STATE is expressed as a String but its values are driven by archetype-defined  state machines. This provides a powerful way of capturing stateful complex processes  in simple data.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_STATE</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvState : DataValue
 {
-    /// <summary>
-    /// The state name. State names are determined by a state/event table defined in archetypes, and coded using openEHR Terminology or local archetype terms, as specified by the archetype.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>DV_CODED_TEXT</c>, mandatory.</summary>
     public DvCodedText? Value { get; set; }
 
-    /// <summary>
-    /// Indicates whether this state is a terminal state, such as  "aborted",  "completed" etc. from which no further transitions are possible.
-    /// </summary>
+    /// <summary>RM attribute <c>is_terminal</c>: <c>Boolean</c>, mandatory.</summary>
     public bool IsTerminal { get; set; }
 }

@@ -8,55 +8,24 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>
-/// A text item, which may contain any amount of legal characters arranged as e.g. words, sentences etc (i.e. one `DV_TEXT` may be more than one word). Visual formatting and hyperlinks may be included via markdown.
-///
-/// If the `_formatting_` field is set, the `_value_` field is affected as follows:
-///
-/// * `_formatting_ = "plain"`: plain text, may contain newlines;
-/// * `_formatting_ = "plain_no_newlines"`: plain text with no newlines;
-/// * `_formatting_ = "markdown"`: text in markdown format; use of CommonMark strongly recommended.
-///
-/// A `DV_TEXT` can be coded by adding mappings to it.
-/// </summary>
 /// <remarks>Generated from BMM class <c>DV_TEXT</c> (openehr_rm_1.1.0).</remarks>
 public partial class DvText : DataValue
 {
-    /// <summary>
-    /// Displayable rendition of the item, regardless of its underlying structure. For `DV_CODED_TEXT`, this is the rubric of the complete term as provided by the terminology service.
-    /// </summary>
+    /// <summary>RM attribute <c>value</c>: <c>String</c>, mandatory.</summary>
     public string? Value { get; set; }
 
-    /// <summary>
-    /// DEPRECATED: this field is deprecated; use markdown link/text in the `_value_` attribute, and `"markdown"` as the value of the `_formatting_` field.
-    ///
-    /// Original usage, prior to RM Release 1.0.4: Optional link sitting behind a section of plain text or coded term item.
-    /// </summary>
+    /// <summary>RM attribute <c>hyperlink</c>: <c>DV_URI</c>, optional.</summary>
     public DvUri? Hyperlink { get; set; }
 
-    /// <summary>
-    /// If set, contains one of the following values:
-    ///
-    /// * `"plain"`: use for plain text, possibly containing newlines, but otherwise unformatted (same as Void);
-    /// * `"plain_no_newlines"`: use for text containing no newlines or other formatting;
-    /// * `"markdown"`: use for markdown formatted text, strongly recommended in the format of the CommonMark specification.
-    ///
-    /// DEPRECATED usage: contains a string of the form `"name:value; name:value..."` , e.g. `"font-weight : bold; font-family : Arial; font-size : 12pt;"`. Values taken from W3C CSS2 properties lists for background and font .
-    /// </summary>
+    /// <summary>RM attribute <c>formatting</c>: <c>String</c>, optional.</summary>
     public string? Formatting { get; set; }
 
-    /// <summary>
-    /// Terms from other terminologies most closely matching this term, typically used where the originator (e.g. pathology lab) of information uses a local terminology but also supplies one or more equivalents from well known terminologies (e.g. LOINC).
-    /// </summary>
+    /// <summary>RM attribute <c>mappings</c>: <c>List&lt;TERM_MAPPING&gt;</c>, optional, 0..*.</summary>
     public List<TermMapping>? Mappings { get; set; }
 
-    /// <summary>
-    /// Optional indicator of the localised language in which the value is written. Coded from openEHR Code Set  languages . Only used when either the text object is in a different language from the enclosing `ENTRY`, or else the text object is being used outside of an `ENTRY` or other enclosing structure which indicates the language.
-    /// </summary>
+    /// <summary>RM attribute <c>language</c>: <c>CODE_PHRASE</c>, optional.</summary>
     public CodePhrase? Language { get; set; }
 
-    /// <summary>
-    /// Name of character encoding scheme in which this value is encoded. Coded from openEHR Code Set  character sets . Unicode is the default assumption in openEHR, with UTF-8 being the assumed encoding. This attribute allows for variations from these assumptions.
-    /// </summary>
+    /// <summary>RM attribute <c>encoding</c>: <c>CODE_PHRASE</c>, optional.</summary>
     public CodePhrase? Encoding { get; set; }
 }

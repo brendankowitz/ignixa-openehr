@@ -7,7 +7,6 @@ namespace Ignixa.OpenEhr.Rm.Generator.Bmm;
 
 internal sealed record BmmProperty(
     string Name,
-    string? Documentation,
     BmmType Type,
     bool IsMandatory,
     BmmCardinality? Cardinality);
