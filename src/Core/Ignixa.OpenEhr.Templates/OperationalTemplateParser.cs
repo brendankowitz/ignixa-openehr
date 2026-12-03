@@ -11,13 +11,15 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>Parses OPT 1.4 XML (ITS-XML <c>Template.xsd</c>) into an <see cref="OperationalTemplate"/>.</summary>
 /// <remarks>
 /// The parser checks syntax only: well-formedness, the openEHR root element, the child elements each
-/// type allows, single-valued elements occurring at most once, required elements, and the lexical
+/// type allows, single-valued elements occurring at most once, required elements, well-formed
+/// <c>xsi:type</c> QNames, constraint and expression nesting of at most 64 levels, and the lexical
 /// form of numbers, booleans, intervals and ISO 8601 values. Semantic rules (for example a non-empty
 /// concept, or occurrences within cardinality) are left to template validation. Template metadata
-/// (<c>description</c>, <c>annotations</c>, <c>constraints</c>, <c>view</c> and similar) is skipped.
+/// (<c>description</c>, <c>annotations</c>, <c>view</c> and similar) is skipped; template-level default
+/// values (<c>constraints</c>) are kept, unapplied, in <see cref="OperationalTemplate.DefaultValues"/>.
 /// DTDs are prohibited and no external resources are resolved. Errors are thrown; content the parser
-/// accepts but cannot represent (constraint objects outside any <c>C_ATTRIBUTE</c>) is dropped and
-/// reported as a warning in <see cref="OperationalTemplate.Issues"/>.
+/// accepts but cannot represent (constraint objects outside any <c>C_ATTRIBUTE</c>) is type-checked,
+/// dropped and reported as a warning in <see cref="OperationalTemplate.Issues"/>.
 /// </remarks>
 public static class OperationalTemplateParser
 {
@@ -28,9 +30,17 @@ public static class OperationalTemplateParser
     };
 
     private static readonly OptShape TemplateShape = new(
-        ["language", "template_id", "concept", "definition", "ontology"],
+        ["language", "template_id", "concept", "definition", "ontology", "constraints"],
         repeated: ["component_ontologies"],
-        skipped: ["is_controlled", "description", "revision_history", "uid", "annotations", "constraints", "view"]);
+        skipped: ["is_controlled", "description", "revision_history", "uid", "annotations", "view"]);
+
+    // ITS-XML T_CONSTRAINT / T_ATTRIBUTE / T_COMPLEX_OBJECT. Template.xsd derives T_COMPLEX_OBJECT from
+    // C_COMPLEX_OBJECT, but the CNF corpus writes only default_value there, so only that is accepted.
+    private static readonly OptShape ConstraintsShape = new([], repeated: ["attributes"]);
+
+    private static readonly OptShape ConstraintAttributeShape = new(["rm_attribute_name", "differential_path"], repeated: ["children"]);
+
+    private static readonly OptShape DefaultObjectShape = new(["default_value"]);
 
     private static readonly OptShape OntologyShape = new(
         [],
@@ -64,8 +74,42 @@ public static class OperationalTemplateParser
         var definition = ConstraintReader.ReadDefinition(template.Required("definition"), issues);
         var ontology = template.Optional("ontology") is { } own ? ReadOntology(own) : null;
         var components = template.Many("component_ontologies").Select(ReadOntology).ToArray();
+        var defaultValues = template.Optional("constraints") is { } constraints ? ReadDefaultValues(constraints) : [];
         var ordered = issues.OrderBy(i => i.LineNumber).ThenBy(i => i.LinePosition).ToArray();
-        return new OperationalTemplate(templateId, concept, language, definition, ontology, components, ordered);
+        return new OperationalTemplate(templateId, concept, language, definition, ontology, components, ordered, defaultValues);
+    }
+
+    private static TemplateDefaultValue[] ReadDefaultValues(XElement element)
+    {
+        var values = new List<TemplateDefaultValue>();
+        foreach (var attribute in new OptElement(element, ConstraintsShape).Many("attributes").Select(a => new OptElement(a, ConstraintAttributeShape)))
+        {
+            var rmAttributeName = attribute.RequiredText("rm_attribute_name").Trim();
+            var differentialPath = attribute.RequiredText("differential_path").Trim();
+            foreach (var child in attribute.Many("children"))
+            {
+                var value = new OptElement(child, DefaultObjectShape).Required("default_value");
+                values.Add(new TemplateDefaultValue(differentialPath, rmAttributeName, XsiType.Resolve(value), SelfContainedXml(value)));
+            }
+        }
+
+        return [.. values];
+    }
+
+    // Namespace declarations in scope from ancestors are copied onto the element so QName values such as a
+    // prefixed xsi:type still resolve when the XML is read on its own. The nearest declaration of a prefix wins.
+    private static string SelfContainedXml(XElement element)
+    {
+        var copy = new XElement(element);
+        foreach (var declaration in element.Ancestors().SelectMany(a => a.Attributes()).Where(a => a.IsNamespaceDeclaration))
+        {
+            if (copy.Attribute(declaration.Name) is null)
+            {
+                copy.Add(new XAttribute(declaration.Name, declaration.Value));
+            }
+        }
+
+        return copy.ToString(SaveOptions.DisableFormatting);
     }
 
     private static XDocument Load(Stream stream)

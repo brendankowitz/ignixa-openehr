@@ -11,18 +11,18 @@ namespace Ignixa.OpenEhr.Templates;
 /// </summary>
 internal sealed class OptShape
 {
-    private readonly Dictionary<string, bool> repeatable = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _repeatable = new(StringComparer.Ordinal);
 
     public OptShape(IEnumerable<string> single, IEnumerable<string>? repeated = null, IEnumerable<string>? skipped = null)
     {
         foreach (var name in single)
         {
-            repeatable.Add(name, false);
+            _repeatable.Add(name, false);
         }
 
         foreach (var name in (repeated ?? []).Concat(skipped ?? []))
         {
-            repeatable.Add(name, true);
+            _repeatable.Add(name, true);
         }
     }
 
@@ -30,13 +30,13 @@ internal sealed class OptShape
     public OptShape With(IEnumerable<string> single, IEnumerable<string>? repeated = null, IEnumerable<string>? skipped = null)
     {
         var shape = new OptShape(single, repeated, skipped);
-        foreach (var (name, many) in repeatable)
+        foreach (var (name, many) in _repeatable)
         {
-            shape.repeatable.Add(name, many);
+            shape._repeatable.Add(name, many);
         }
 
         return shape;
     }
 
-    public bool TryGet(string name, out bool repeated) => repeatable.TryGetValue(name, out repeated);
+    public bool TryGet(string name, out bool repeated) => _repeatable.TryGetValue(name, out repeated);
 }

@@ -27,6 +27,8 @@
   <!-- The vendored openEHR CNF templates are the fixture corpus; copied under cnf/ in the test output. -->
   <ItemGroup>
     <None Include="../../vendor/openehr-cnf-templates/**/*.opt" LinkBase="cnf" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Original test content authored in this repository (MIT), copied under TestData/. -->
+    <None Update="TestData/**/*.opt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

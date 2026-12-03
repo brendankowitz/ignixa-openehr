@@ -147,9 +147,9 @@ public class CorpusTests
         issue.Code.ShouldBe("unaddressable-children");
         issue.LineNumber.ShouldBe(382);
         issue.LinePosition.ShouldBe(5); // three tabs, then '<'; the position is the element name's.
-        issue.NodeId.ShouldBe("at0001");
-        issue.Message.ShouldContain("children");
+        issue.NodeId.ShouldBe("at0005");
         issue.Message.ShouldContain("ELEMENT at0005");
+        issue.Message.ShouldContain("at0001");
     }
 
     [Theory]

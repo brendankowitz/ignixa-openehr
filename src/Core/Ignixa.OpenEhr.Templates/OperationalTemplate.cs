@@ -18,7 +18,8 @@ public sealed class OperationalTemplate
         CArchetypeRoot definition,
         ArchetypeOntology? ontology,
         IReadOnlyList<ArchetypeOntology> componentOntologies,
-        IReadOnlyList<OperationalTemplateIssue> issues)
+        IReadOnlyList<OperationalTemplateIssue> issues,
+        IReadOnlyList<TemplateDefaultValue> defaultValues)
     {
         TemplateId = templateId;
         Concept = concept;
@@ -27,6 +28,7 @@ public sealed class OperationalTemplate
         Ontology = ontology;
         ComponentOntologies = componentOntologies;
         Issues = issues;
+        DefaultValues = defaultValues;
     }
 
     /// <summary>Gets the template id (<c>template_id/value</c>).</summary>
@@ -53,6 +55,12 @@ public sealed class OperationalTemplate
     /// incomplete; callers that need a complete tree must check this.
     /// </summary>
     public IReadOnlyList<OperationalTemplateIssue> Issues { get; }
+
+    /// <summary>
+    /// Gets the default values of the OPT-level <c>constraints</c> section, in document order; empty when
+    /// the template has none. They are not applied to <see cref="Definition"/>.
+    /// </summary>
+    public IReadOnlyList<TemplateDefaultValue> DefaultValues { get; }
 
     /// <summary>
     /// Finds the constraint nodes an archetype path selects, starting at <see cref="Definition"/>.

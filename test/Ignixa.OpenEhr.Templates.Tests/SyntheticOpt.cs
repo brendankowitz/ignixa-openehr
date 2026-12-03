@@ -30,6 +30,24 @@ internal static class SyntheticOpt
         $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name>" +
         $"{Existence("0", "1")}{children}</attributes>";
 
+    /// <summary>A <c>C_COMPLEX_OBJECT</c> child holding <paramref name="content"/> (its attributes).</summary>
+    public static string ComplexObject(string rmType, string nodeId, string content = "") =>
+        $"<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{rmType}</rm_type_name>{Occurrences("0", "1")}" +
+        $"<node_id>{nodeId}</node_id>{content}</children>";
+
+    /// <summary>A well-formed ELEMENT object, for placing where no C_ATTRIBUTE names its RM attribute.</summary>
+    public static string StrayElement(string nodeId) => ComplexObject("ELEMENT", nodeId);
+
+    /// <summary>
+    /// Returns the 1-based line and position the XML reader reports for the element whose <c>&lt;</c> is
+    /// at <paramref name="index"/>: the position of its name.
+    /// </summary>
+    public static (int Line, int Position) ElementPosition(string xml, int index)
+    {
+        var lineStart = xml.LastIndexOf('\n', index) + 1;
+        return (xml[..index].Count(c => c == '\n') + 1, index - lineStart + 2);
+    }
+
     /// <summary>A primitive object child whose item is <paramref name="item"/> with the given xsi:type.</summary>
     public static string Primitive(string rmType, string itemType, string item) =>
         $"<children xsi:type=\"C_PRIMITIVE_OBJECT\"><rm_type_name>{rmType}</rm_type_name>{Occurrences("1", "1")}" +

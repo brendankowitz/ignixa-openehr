@@ -16,7 +16,7 @@ namespace Ignixa.OpenEhr.Templates;
 /// </summary>
 internal sealed class OptElement
 {
-    private readonly Dictionary<string, List<XElement>> children = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<XElement>> _children = new(StringComparer.Ordinal);
 
     public OptElement(XElement element, OptShape shape)
     {
@@ -34,9 +34,9 @@ internal sealed class OptElement
                         throw Error(child, $"unexpected element '{child.Name.LocalName}' in '{Name(element)}'");
                     }
 
-                    if (!children.TryGetValue(name, out var list))
+                    if (!_children.TryGetValue(name, out var list))
                     {
-                        children[name] = list = [];
+                        _children[name] = list = [];
                     }
                     else if (!many)
                     {
@@ -83,10 +83,10 @@ internal sealed class OptElement
         Optional(name) ?? throw Error(Element, $"missing required element '{name}' in '{Name(Element)}'");
 
     public XElement? Optional(string name) =>
-        children.TryGetValue(name, out var list) ? list[0] : null;
+        _children.TryGetValue(name, out var list) ? list[0] : null;
 
     public IReadOnlyList<XElement> Many(string name) =>
-        children.TryGetValue(name, out var list) ? list : [];
+        _children.TryGetValue(name, out var list) ? list : [];
 
     public string RequiredText(string name) => Text(Required(name));
 

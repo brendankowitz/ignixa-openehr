@@ -18,7 +18,7 @@ The model mirrors AOM 1.4. Every type is immutable and safe to share across thre
 
 | Type | AOM 1.4 |
 |---|---|
-| `OperationalTemplate` | `OPERATIONAL_TEMPLATE`: `TemplateId`, `Concept`, `Language`, `Definition`, `Ontology`, `ComponentOntologies` |
+| `OperationalTemplate` | `OPERATIONAL_TEMPLATE`: `TemplateId`, `Concept`, `Language`, `Definition`, `Ontology`, `ComponentOntologies`; plus parser `Issues` and template-level `DefaultValues` |
 | `CObject` | `C_OBJECT`: `RmTypeName`, `NodeId` (`null` when empty), `Occurrences`, `Children` (its `CAttribute`s) |
 | `CComplexObject`, `CArchetypeRoot` | `C_COMPLEX_OBJECT`, `C_ARCHETYPE_ROOT` (adds `ArchetypeId`, `TemplateId`, `TermDefinitions`, `TermBindings`) |
 | `ArchetypeSlot`, `ArchetypeInternalRef`, `ConstraintRef` | `ARCHETYPE_SLOT` (with `Assertion`s), `ARCHETYPE_INTERNAL_REF`, `CONSTRAINT_REF` |
@@ -58,6 +58,25 @@ means different things in different archetypes, so callers must pass the root th
    `ArchetypeId` equals the root's, for that language.
 3. Otherwise the result is `null`. Text is never invented and never borrowed from another language.
 
+## Template default values
+
+The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
+`OperationalTemplate.DefaultValues`, in document order, and is **not** applied to `Definition`. Each
+`TemplateDefaultValue` has:
+
+- `DifferentialPath`: verbatim from the OPT. It is prefixed by the root archetype-id predicate (for
+  example `[openEHR-EHR-COMPOSITION.encounter.v1]/content[...]/items[at0006]`), so it is not a
+  `FindByPath` path.
+- `RmAttributeName`: the RM attribute the default is for, such as `value`.
+- `RmTypeName`: the default value's `xsi:type`, such as `DV_PROPORTION`.
+- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on),
+  so the library takes no Reference Model dependency.
+
+`Template.xsd` derives `T_COMPLEX_OBJECT` from `C_COMPLEX_OBJECT`, but the CNF corpus
+(`ehrn_vital_signs.v2.opt`) writes only `default_value` there. Only `default_value` is accepted, and it
+is required: an OPT that also writes the `C_COMPLEX_OBJECT` fields there is rejected rather than read in
+part.
+
 ## Parsing and errors
 
 Syntax errors throw `OperationalTemplateParseException` with a `Reason` and a 1-based `LineNumber` and
@@ -68,7 +87,10 @@ rejects:
 - unknown elements, and stray text
 - a repeated single-valued element. It never picks the first.
 - missing required elements, and empty identifiers
-- unknown or non-openEHR `xsi:type`s
+- unknown or non-openEHR `xsi:type`s, and malformed `xsi:type` QNames (an empty prefix or local name,
+  or more than one colon)
+- constraint objects or assertion expressions nested more than 64 levels deep (counted separately).
+  The CNF corpus reaches 12 and 2.
 - malformed numbers, booleans, interval bounds and ISO 8601 values
 - duplicate term codes, term items or ontology languages
 
@@ -83,7 +105,8 @@ is empty for most templates. Each `OperationalTemplateIssue` has:
 - a stable `Code`
 - a `Message`
 - the 1-based `LineNumber` and `LinePosition` of the affected element
-- the `NodeId` of the enclosing constraint object
+- the `NodeId` of the affected constraint object. For `unaddressable-children` this is the dropped
+  object; the object that contains it is named in the `Message`.
 
 A warning means the parsed tree is incomplete. Errors are never reported here; they are thrown. The
 only code today is `unaddressable-children`.
@@ -92,13 +115,18 @@ Known tolerances and gaps:
 
 - **Malformed namespace.** `xsi:type` in the namespace `http //www.w3.org/2001/XMLSchema-instance`
   (missing colon) is accepted, because CNF valid templates declare it.
+- **Malformed leaf type.** The same export defect writes `xsi:type="xs string"` (a space for the
+  colon) on assertion-expression leaf items in `valid_templates/cache/case*.opt`. A single space is
+  accepted as the prefix separator on `EXPR_LEAF` items only, and the value is kept as written in
+  `ItemTypeName`. Elsewhere such a type is a syntax error.
 - **Optional language.** `language` is optional, so `Language` may be `null`.
 - **Stray children.** A `children` element placed directly inside a `C_COMPLEX_OBJECT` or
   `C_ARCHETYPE_ROOT`, without a `C_ATTRIBUTE`, names no RM attribute and so cannot be addressed by path.
-  It is dropped from `Definition` and reported in `Issues` as a warning (see below). One CNF valid
-  template has this: `clinical_content_validation.opt`, line 382.
+  It is still parsed, so its syntax errors are thrown, but it is dropped from `Definition` and reported
+  in `Issues` as a warning. One CNF valid template has this: `clinical_content_validation.opt`,
+  line 382.
 - **Skipped content.**
-  - Template metadata (`description`, `annotations`, `constraints`, `view` and similar) is skipped.
+  - Template metadata (`description`, `annotations`, `view` and similar) is skipped.
   - Ontology `constraint_definitions`, `term_bindings` and `constraint_bindings` are skipped. Bindings
     on each `CArchetypeRoot` are kept.
 - **Unsupported types.** `C_DV_SCALE` and `C_DV_STATE` are rejected as unsupported constraint types.

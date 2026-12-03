@@ -82,6 +82,19 @@ public class ParserTests
     }
 
     [Fact]
+    public void GivenV2Namespace_WhenParsingTypedChildren_ThenTheirXsiTypesResolveInIt()
+    {
+        var xml = Template(
+            ns: V2,
+            definitionContent: Attribute("content", ComplexObject("SECTION", "at0001", Attribute("name", Primitive("STRING", "C_STRING", "<pattern>x.*</pattern>")))));
+
+        var template = Fixtures.ParseXml(xml);
+
+        TemplateWalker.Single<CComplexObject>(template, "/content[at0001]").RmTypeName.ShouldBe("SECTION");
+        TemplateWalker.Single<CPrimitiveObject>(template, "/content[at0001]/name").Item.ShouldBeOfType<CString>().Pattern.ShouldBe("x.*");
+    }
+
+    [Fact]
     public void GivenPrefixedElementsAndPrefixedXsiType_WhenParsing_ThenTypesResolveThroughTheirNamespace()
     {
         var xml = Template(
@@ -259,14 +272,23 @@ public class ParserTests
     [Fact]
     public void GivenArchetypeRootWithChildrenOutsideAnAttribute_WhenParsing_ThenEachDroppedChildIsAWarning()
     {
-        const string Stray = "<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>ELEMENT</rm_type_name><node_id>at0009</node_id></children>";
-
-        var template = Fixtures.ParseXml(Template(definitionContent: Stray + Stray));
+        var template = Fixtures.ParseXml(Template(definitionContent: StrayElement("at0009") + StrayElement("at0010")));
 
         template.Definition.Children.ShouldBeEmpty();
-        template.Issues.Count.ShouldBe(2);
-        template.Issues.ShouldAllBe(i => i.Severity == OperationalTemplateIssueSeverity.Warning && i.NodeId == "at0000");
+        template.Issues.Select(i => i.NodeId).ShouldBe(["at0009", "at0010"]);
+        template.Issues.ShouldAllBe(i => i.Severity == OperationalTemplateIssueSeverity.Warning && i.Message.Contains("at0000"));
         template.Issues[0].LinePosition.ShouldBeLessThan(template.Issues[1].LinePosition);
+    }
+
+    [Theory]
+    [InlineData("<rm_type_name>ELEMENT</rm_type_name><node_id>at0009</node_id>", "missing required element 'occurrences'")]
+    [InlineData("<rm_type_name>ELEMENT</rm_type_name><occurrences><lower>x</lower></occurrences><node_id>at0009</node_id>", "missing required element 'lower_unbounded'")]
+    [InlineData("<rm_type_name>ELEMENT</rm_type_name><node_id>at0009</node_id><surprise />", "unexpected element 'surprise'")]
+    public void GivenMalformedChildrenOutsideAnAttribute_WhenParsing_ThenTheSyntaxErrorIsNotHiddenByDroppingIt(string content, string fragment)
+    {
+        var xml = Template(definitionContent: $"<children xsi:type=\"C_COMPLEX_OBJECT\">{content}</children>");
+
+        Fixtures.ParseXmlFails(xml).Reason.ShouldContain(fragment);
     }
 
     [Fact]

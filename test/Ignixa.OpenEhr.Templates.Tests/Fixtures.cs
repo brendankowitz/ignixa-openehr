@@ -27,11 +27,16 @@ internal static class Fixtures
 
     public static string FullPath(string name) => Path.Combine([Root, .. name.Split('/')]);
 
-    public static OperationalTemplate Parse(string name)
+    /// <summary>Returns the output path of a repository-authored file under <c>TestData/</c>.</summary>
+    public static string TestDataPath(string name) => Path.Combine([AppContext.BaseDirectory, "TestData", .. name.Split('/')]);
+
+    public static OperationalTemplate ParseFile(string path)
     {
-        using var stream = File.OpenRead(FullPath(name));
+        using var stream = File.OpenRead(path);
         return OperationalTemplateParser.Parse(stream);
     }
+
+    public static OperationalTemplate Parse(string name) => ParseFile(FullPath(name));
 
     public static OperationalTemplate ParseXml(string xml)
     {

@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Ignixa.OpenEhr.Templates;
@@ -29,27 +30,52 @@ internal static class XsiType
     public static string? Find(XElement element) =>
         (element.Attribute(Xsi + "type") ?? element.Attribute(MalformedXsi + "type"))?.Value;
 
-    /// <summary>Returns the openEHR type name, failing when it is absent or not an openEHR type.</summary>
+    /// <summary>Returns the openEHR type name, failing when it is absent, malformed or not an openEHR type.</summary>
     public static string Resolve(XElement element) =>
         Find(element) is not { } raw
             ? throw OptElement.Error(element, $"missing xsi:type on '{OptElement.Name(element)}'")
-            : TryResolve(element)
+            : Resolve(element, raw, spaceSeparatesPrefix: false)
                 ?? throw OptElement.Error(element, $"xsi:type '{raw}' on '{OptElement.Name(element)}' is not an openEHR type");
 
     /// <summary>
-    /// Returns the openEHR type name, or <see langword="null"/> when <c>xsi:type</c> is absent, uses an
-    /// undeclared prefix, or names a type outside the openEHR namespaces (such as <c>xs:string</c>).
+    /// Returns the openEHR type name of an <c>EXPR_LEAF</c> item, or <see langword="null"/> when
+    /// <c>xsi:type</c> is absent, uses an undeclared prefix, or names a type outside the openEHR namespaces
+    /// (such as <c>xs:string</c>). A single space in place of the colon (<c>xs string</c>) is read as the
+    /// colon: CNF valid templates write it, with the same corruption as the malformed xsi namespace URI.
     /// </summary>
-    public static string? TryResolve(XElement element)
+    /// <exception cref="OperationalTemplateParseException">The value is not a QName, such as <c>:T</c> or <c>a:b:c</c>.</exception>
+    public static string? TryResolveLeafItem(XElement element) =>
+        Find(element) is { } raw ? Resolve(element, raw, spaceSeparatesPrefix: true) : null;
+
+    private static string? Resolve(XElement element, string raw, bool spaceSeparatesPrefix)
     {
-        if (Find(element) is not { } raw)
+        var value = raw.Trim();
+        var separator = value.IndexOf(':', StringComparison.Ordinal);
+        if (separator < 0 && spaceSeparatesPrefix)
         {
-            return null;
+            separator = value.IndexOf(' ', StringComparison.Ordinal);
         }
 
-        var value = raw.Trim();
-        var colon = value.IndexOf(':', StringComparison.Ordinal);
-        var ns = colon < 0 ? element.GetDefaultNamespace() : element.GetNamespaceOfPrefix(value[..colon]);
-        return ns is not null && OpenEhrNamespaces.Contains(ns.NamespaceName) ? value[(colon + 1)..] : null;
+        var prefix = separator < 0 ? null : value[..separator];
+        var localName = value[(separator + 1)..];
+        if (!IsNcName(localName) || (prefix is not null && !IsNcName(prefix)))
+        {
+            throw OptElement.Error(element, $"malformed xsi:type '{raw}' on '{OptElement.Name(element)}'");
+        }
+
+        var ns = prefix is null ? element.GetDefaultNamespace() : element.GetNamespaceOfPrefix(prefix);
+        return ns is not null && OpenEhrNamespaces.Contains(ns.NamespaceName) ? localName : null;
+    }
+
+    private static bool IsNcName(string name)
+    {
+        try
+        {
+            return name.Length > 0 && XmlConvert.VerifyNCName(name) == name;
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
     }
 }

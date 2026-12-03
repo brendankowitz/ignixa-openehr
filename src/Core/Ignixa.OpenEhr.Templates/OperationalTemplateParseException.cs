@@ -8,7 +8,8 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>
 /// Thrown when an OPT is not well-formed XML, contains a DTD, has a malformed lexical value, or has a
 /// structure the parser does not model. <see cref="LineNumber"/> and <see cref="LinePosition"/> are
-/// 1-based; both are 0 when the input has no position to report (an empty stream).
+/// 1-based and come from the XML reader; both are 0 when it reports no position, as for input with no
+/// root element (empty, whitespace only, or only an XML declaration).
 /// </summary>
 public sealed class OperationalTemplateParseException : Exception
 {

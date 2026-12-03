@@ -17,6 +17,13 @@ internal static class ConstraintReader
     /// <summary>The <see cref="OperationalTemplateIssue.Code"/> of a dropped, unaddressable <c>children</c> element.</summary>
     public const string UnaddressableChildrenCode = "unaddressable-children";
 
+    /// <summary>
+    /// The deepest constraint object and the deepest assertion expression accepted, counted separately:
+    /// the definition and an assertion's top expression are at depth 1. The valid CNF corpus nests objects
+    /// at most 12 deep and expressions at most 2; the bound keeps recursion far from stack exhaustion.
+    /// </summary>
+    public const int MaxNestingDepth = 64;
+
     private static readonly OptShape ObjectShape = new(["rm_type_name", "occurrences", "node_id"]);
 
     // children directly inside a C_COMPLEX_OBJECT, with no C_ATTRIBUTE naming the RM attribute they
@@ -92,7 +99,7 @@ internal static class ConstraintReader
             throw OptElement.Error(definition, "'definition' must be a C_ARCHETYPE_ROOT");
         }
 
-        return ReadArchetypeRoot(new OptElement(definition, RootShape), issues);
+        return ReadArchetypeRoot(new OptElement(definition, RootShape), issues, depth: 1);
     }
 
     /// <summary>Reads a <c>CODE_PHRASE</c>.</summary>
@@ -147,13 +154,14 @@ internal static class ConstraintReader
         return terms;
     }
 
-    private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues)
+    private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues, int depth)
     {
+        CheckDepth(element, depth);
         var type = XsiType.Resolve(element);
         return type switch
         {
-            "C_COMPLEX_OBJECT" => ReadComplexObject(new OptElement(element, ComplexShape), issues),
-            "C_ARCHETYPE_ROOT" => ReadArchetypeRoot(new OptElement(element, RootShape), issues),
+            "C_COMPLEX_OBJECT" => ReadComplexObject(new OptElement(element, ComplexShape), issues, depth),
+            "C_ARCHETYPE_ROOT" => ReadArchetypeRoot(new OptElement(element, RootShape), issues, depth),
             "ARCHETYPE_SLOT" => ReadSlot(new OptElement(element, SlotShape)),
             "ARCHETYPE_INTERNAL_REF" => ReadInternalRef(new OptElement(element, InternalRefShape)),
             "CONSTRAINT_REF" => ReadConstraintRef(new OptElement(element, ConstraintRefShape)),
@@ -175,47 +183,52 @@ internal static class ConstraintReader
             PrimitiveReader.ReadInterval(element.Required("occurrences"), OptElement.ToInt32));
     }
 
-    private static CAttribute[] ReadAttributes(OptElement element, List<OperationalTemplateIssue> issues) =>
-        element.Many("attributes").Select(attribute => ReadAttribute(attribute, issues)).ToArray();
+    private static void CheckDepth(XElement element, int depth)
+    {
+        if (depth > MaxNestingDepth)
+        {
+            throw OptElement.Error(element, $"'{OptElement.Name(element)}' exceeds the maximum nesting depth of {MaxNestingDepth}");
+        }
+    }
 
-    private static void ReportUnaddressableChildren(OptElement element, string? nodeId, List<OperationalTemplateIssue> issues)
+    private static CAttribute[] ReadAttributes(OptElement element, List<OperationalTemplateIssue> issues, int depth) =>
+        element.Many("attributes").Select(attribute => ReadAttribute(attribute, issues, depth)).ToArray();
+
+    // The dropped object is read in full so malformed content is still a syntax error rather than hidden by
+    // the drop; only the result is discarded. No RM attribute is inferred for it.
+    private static void ReportUnaddressableChildren(OptElement element, string? ownerNodeId, List<OperationalTemplateIssue> issues, int depth)
     {
         foreach (var child in element.Many("children"))
         {
-            var ns = child.Name.Namespace;
-            var dropped = string.Join(
-                ' ',
-                new[] { child.Element(ns + "rm_type_name")?.Value, child.Element(ns + "node_id")?.Value }
-                    .Select(s => s?.Trim())
-                    .Where(s => !string.IsNullOrEmpty(s)));
+            var dropped = ReadObject(child, issues, depth + 1);
             var info = (IXmlLineInfo)child;
             issues.Add(new OperationalTemplateIssue(
                 OperationalTemplateIssueSeverity.Warning,
                 UnaddressableChildrenCode,
-                $"'children' outside any C_ATTRIBUTE in '{OptElement.Name(element.Element)}' is not addressable by path and was dropped" +
-                    (dropped.Length == 0 ? string.Empty : $": {dropped}"),
+                $"'children' ({dropped.RmTypeName} {dropped.NodeId ?? "without node id"}) outside any C_ATTRIBUTE in object " +
+                    $"{ownerNodeId ?? "without node id"} is not addressable by path and was dropped",
                 info.LineNumber,
                 info.LinePosition,
-                nodeId));
+                dropped.NodeId));
         }
     }
 
-    private static CComplexObject ReadComplexObject(OptElement element, List<OperationalTemplateIssue> issues)
+    private static CComplexObject ReadComplexObject(OptElement element, List<OperationalTemplateIssue> issues, int depth)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        ReportUnaddressableChildren(element, nodeId, issues);
-        return new CComplexObject(rmTypeName, nodeId, occurrences, ReadAttributes(element, issues));
+        ReportUnaddressableChildren(element, nodeId, issues, depth);
+        return new CComplexObject(rmTypeName, nodeId, occurrences, ReadAttributes(element, issues, depth));
     }
 
-    private static CArchetypeRoot ReadArchetypeRoot(OptElement element, List<OperationalTemplateIssue> issues)
+    private static CArchetypeRoot ReadArchetypeRoot(OptElement element, List<OperationalTemplateIssue> issues, int depth)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        ReportUnaddressableChildren(element, nodeId, issues);
+        ReportUnaddressableChildren(element, nodeId, issues, depth);
         return new CArchetypeRoot(
             rmTypeName,
             nodeId,
             occurrences,
-            ReadAttributes(element, issues),
+            ReadAttributes(element, issues, depth),
             ReadObjectId(element.Required("archetype_id")),
             element.Optional("template_id") is { } templateId ? ReadObjectId(templateId) : null,
             ReadTerms(element.Many("term_definitions")),
@@ -328,7 +341,7 @@ internal static class ConstraintReader
         return new Ordinal(OptElement.ToInt32(ordinal.Required("value")), code);
     }
 
-    private static CAttribute ReadAttribute(XElement element, List<OperationalTemplateIssue> issues)
+    private static CAttribute ReadAttribute(XElement element, List<OperationalTemplateIssue> issues, int depth)
     {
         var type = XsiType.Resolve(element);
         var multiple = type switch
@@ -344,7 +357,7 @@ internal static class ConstraintReader
             PrimitiveReader.ReadInterval(attribute.Required("existence"), OptElement.ToInt32),
             multiple ? ReadCardinality(attribute.Required("cardinality")) : null,
             attribute.Optional("match_negated") is { } negated ? OptElement.ToBoolean(negated) : null,
-            attribute.Many("children").Select(child => ReadObject(child, issues)).ToArray());
+            attribute.Many("children").Select(child => ReadObject(child, issues, depth + 1)).ToArray());
     }
 
     private static Cardinality ReadCardinality(XElement element)
@@ -362,15 +375,16 @@ internal static class ConstraintReader
         return new Assertion(
             assertion.OptionalText("tag"),
             assertion.OptionalText("string_expression"),
-            ReadExpression(assertion.Required("expression")),
+            ReadExpression(assertion.Required("expression"), depth: 1),
             assertion.Many("variables")
                 .Select(variable => new OptElement(variable, VariableShape))
                 .Select(variable => new AssertionVariable(variable.RequiredText("name"), variable.RequiredText("definition")))
                 .ToArray());
     }
 
-    private static ExprItem ReadExpression(XElement element)
+    private static ExprItem ReadExpression(XElement element, int depth)
     {
+        CheckDepth(element, depth);
         var type = XsiType.Resolve(element);
         switch (type)
         {
@@ -378,7 +392,7 @@ internal static class ConstraintReader
                 var leaf = new OptElement(element, LeafShape);
                 var item = leaf.Required("item");
                 var itemType = XsiType.Find(item);
-                var primitive = XsiType.TryResolve(item) is { } resolved && PrimitiveReader.TypeNames.Contains(resolved)
+                var primitive = XsiType.TryResolveLeafItem(item) is { } resolved && PrimitiveReader.TypeNames.Contains(resolved)
                     ? PrimitiveReader.Read(item, resolved)
                     : null;
                 return new ExprLeaf(
@@ -393,15 +407,15 @@ internal static class ConstraintReader
                     binary.RequiredText("type").Trim(),
                     OptElement.ToInt32(binary.Required("operator")),
                     OptElement.ToBoolean(binary.Required("precedence_overridden")),
-                    ReadExpression(binary.Required("left_operand")),
-                    ReadExpression(binary.Required("right_operand")));
+                    ReadExpression(binary.Required("left_operand"), depth + 1),
+                    ReadExpression(binary.Required("right_operand"), depth + 1));
             case "EXPR_UNARY_OPERATOR":
                 var unary = new OptElement(element, UnaryShape);
                 return new ExprUnaryOperator(
                     unary.RequiredText("type").Trim(),
                     OptElement.ToInt32(unary.Required("operator")),
                     OptElement.ToBoolean(unary.Required("precedence_overridden")),
-                    ReadExpression(unary.Required("operand")));
+                    ReadExpression(unary.Required("operand"), depth + 1));
             default:
                 throw OptElement.Error(element, $"unsupported expression type '{type}'");
         }
