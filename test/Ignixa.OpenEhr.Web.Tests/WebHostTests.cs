@@ -38,14 +38,17 @@ public sealed class WebHostTests
     }
 
     [Fact]
-    public async Task GivenDefaultConfiguration_WhenHostBuilt_ThenKestrelLimitsComeFromAppsettings()
+    public async Task GivenKestrelLimitsConfiguration_WhenHostBuilt_ThenMaxRequestBodySizeIsBoundFromConfiguration()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        // 12345 differs from Kestrel's built-in 30,000,000 default, so this fails if the configuration is not bound.
+        await using var baseFactory = new WebApplicationFactory<Program>();
+        await using WebApplicationFactory<Program> factory = baseFactory
+            .WithWebHostBuilder(builder => builder.UseSetting("Kestrel:Limits:MaxRequestBodySize", "12345"));
         using HttpClient client = factory.CreateClient();
 
         KestrelServerOptions kestrel = factory.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value;
 
-        kestrel.Limits.MaxRequestBodySize.ShouldBe(30_000_000);
+        kestrel.Limits.MaxRequestBodySize.ShouldBe(12_345);
         kestrel.AddServerHeader.ShouldBeFalse();
     }
 

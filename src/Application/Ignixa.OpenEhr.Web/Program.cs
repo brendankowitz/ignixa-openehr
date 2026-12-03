@@ -18,8 +18,13 @@ using OpenTelemetry.Trace;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-// Kestrel limits (MaxRequestBodySize) are bound from the Kestrel section of appsettings.json by the default host.
-builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+// Bound here from the lazily-read host configuration (not from the Kestrel section the default host binds before test or
+// environment overrides are applied) so that Kestrel:Limits:MaxRequestBodySize overrides always reach the server.
+builder.WebHost.ConfigureKestrel((context, options) =>
+{
+    options.AddServerHeader = false;
+    options.Limits.MaxRequestBodySize = context.Configuration.GetValue<long?>("Kestrel:Limits:MaxRequestBodySize") ?? options.Limits.MaxRequestBodySize;
+});
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
 builder.Host.ConfigureContainer<ContainerBuilder>(container => container.RegisterModule<OpenEhrApiModule>());
