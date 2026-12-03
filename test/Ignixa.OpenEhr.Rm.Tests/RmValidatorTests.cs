@@ -1,0 +1,218 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.Rm.Tests;
+
+public class RmValidatorTests
+{
+    [Fact]
+    public void GivenMinimalValidComposition_WhenCheckMandatory_ThenNoIssues()
+    {
+        var composition = ValidComposition();
+
+        RmValidator.CheckMandatory(composition).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenCompositionMissingLanguageAndComposer_WhenCheckMandatory_ThenReportsExactlyThosePaths()
+    {
+        var composition = ValidComposition();
+        composition.Language = null;
+        composition.Composer = null;
+
+        var issues = RmValidator.CheckMandatory(composition);
+
+        issues.Select(i => i.Path).ShouldBe(["/language", "/composer"]);
+    }
+
+    [Fact]
+    public void GivenMissingLanguage_WhenCheckMandatory_ThenIssueNamesOwningTypeAndAttribute()
+    {
+        var composition = ValidComposition();
+        composition.Language = null;
+
+        var issue = RmValidator.CheckMandatory(composition).ShouldHaveSingleItem();
+
+        issue.ShouldBe(new RmValidationIssue("/language", "COMPOSITION", "language", "Mandatory attribute 'language' of COMPOSITION is missing."));
+    }
+
+    [Fact]
+    public void GivenObservationWithHistoryMissingOrigin_WhenCheckMandatory_ThenReportsNestedPath()
+    {
+        var composition = ValidComposition();
+        var observation = ValidObservation();
+        observation.Data!.Origin = null;
+        composition.Content = [observation];
+
+        var issues = RmValidator.CheckMandatory(composition);
+
+        issues.Select(i => i.Path).ShouldBe(["/content[0]/data/origin"]);
+    }
+
+    [Fact]
+    public void GivenSecondEventMissingTime_WhenCheckMandatory_ThenReportsPathWithEventIndexOne()
+    {
+        var composition = ValidComposition();
+        var observation = ValidObservation();
+        observation.Data!.Events!.Add(ValidPointEvent());
+        observation.Data.Events[1].Time = null;
+        composition.Content = [observation];
+
+        var issues = RmValidator.CheckMandatory(composition);
+
+        issues.Select(i => i.Path).ShouldBe(["/content[0]/data/events[1]/time"]);
+    }
+
+    [Fact]
+    public void GivenItemTreeElementMissingName_WhenCheckMandatory_ThenReportsPathWithItemIndexOne()
+    {
+        var tree = new ItemTree
+        {
+            Name = Text("tree"),
+            ArchetypeNodeId = "at0001",
+            Items = [ValidElement(), new Element { ArchetypeNodeId = "at0003" }],
+        };
+
+        var issues = RmValidator.CheckMandatory(tree);
+
+        issues.Select(i => i.Path).ShouldBe(["/items[1]/name"]);
+    }
+
+    [Fact]
+    public void GivenMissingAttributeOnRoot_WhenCheckMandatory_ThenRootPathHasNoDoubleSlash()
+    {
+        var element = ValidElement();
+        element.ArchetypeNodeId = null;
+
+        RmValidator.CheckMandatory(element).Select(i => i.Path).ShouldBe(["/archetype_node_id"]);
+    }
+
+    [Fact]
+    public void GivenEmptyClusterItems_WhenCheckMandatory_ThenReportsCardinalityLowerBoundViolation()
+    {
+        var cluster = new Cluster { Name = Text("cluster"), ArchetypeNodeId = "at0001", Items = [] };
+
+        var issue = RmValidator.CheckMandatory(cluster).ShouldHaveSingleItem();
+
+        issue.ShouldBe(new RmValidationIssue("/items", "CLUSTER", "items", "Attribute 'items' of CLUSTER has 0 elements; at least 1 required."));
+    }
+
+    [Fact]
+    public void GivenClusterWithOneItem_WhenCheckMandatory_ThenNoIssues()
+    {
+        var cluster = new Cluster { Name = Text("cluster"), ArchetypeNodeId = "at0001", Items = [ValidElement()] };
+
+        RmValidator.CheckMandatory(cluster).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenNullClusterItems_WhenCheckMandatory_ThenReportsMissingNotCardinality()
+    {
+        var cluster = new Cluster { Name = Text("cluster"), ArchetypeNodeId = "at0001", Items = null };
+
+        var issue = RmValidator.CheckMandatory(cluster).ShouldHaveSingleItem();
+
+        issue.Message.ShouldBe("Mandatory attribute 'items' of CLUSTER is missing.");
+    }
+
+    [Fact]
+    public void GivenDictionaryContainer_WhenCheckMandatory_ThenRecursesIntoValuesWithKeyedPath()
+    {
+        var description = new ResourceDescription
+        {
+            OriginalAuthor = [],
+            LifecycleState = "published",
+            Details = new Dictionary<string, ResourceDescriptionItem> { ["en"] = new() },
+        };
+
+        var issues = RmValidator.CheckMandatory(description);
+
+        issues.Select(i => i.Path).ShouldBe(["/parent_resource", "/details[en]/language", "/details[en]/purpose"]);
+    }
+
+    [Fact]
+    public void GivenCycleInGraph_WhenCheckMandatory_ThenTerminatesAndReportsEachMissingOnce()
+    {
+        var parent = new Cluster { Name = Text("c"), ArchetypeNodeId = "at0001" };
+        var child = new Cluster { ArchetypeNodeId = "at0002", Items = [parent] };
+        parent.Items = [child];
+
+        var issues = RmValidator.CheckMandatory(parent);
+
+        issues.Select(i => i.Path).ShouldBe(["/items[0]/name"]);
+    }
+
+    [Fact]
+    public void GivenSameInstanceSharedTwice_WhenCheckMandatory_ThenReportsUnderBothPaths()
+    {
+        var shared = new Element { ArchetypeNodeId = "at0009" };
+        var tree = new ItemTree { Name = Text("t"), ArchetypeNodeId = "at0001", Items = [shared, shared] };
+
+        RmValidator.CheckMandatory(tree).Select(i => i.Path).ShouldBe(["/items[0]/name", "/items[1]/name"]);
+    }
+
+    [Fact]
+    public void GivenMandatoryValueTypeAttribute_WhenCheckMandatory_ThenNeverReported()
+    {
+        var count = new DvCount();
+
+        RmValidator.CheckMandatory(count).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenNull_WhenCheckMandatory_ThenThrowsArgumentNullException()
+    {
+        Should.Throw<ArgumentNullException>(() => RmValidator.CheckMandatory(null!));
+    }
+
+    [Fact]
+    public void GivenUnregisteredRootType_WhenCheckMandatory_ThenThrowsArgumentException()
+    {
+        Should.Throw<ArgumentException>(() => RmValidator.CheckMandatory("not an RM object"));
+    }
+
+    private static DvText Text(string value) => new() { Value = value };
+
+    private static CodePhrase Code(string terminology, string code) =>
+        new() { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code };
+
+    private static DvDateTime Time(string value) => new() { Value = value };
+
+    private static Composition ValidComposition() => new()
+    {
+        Name = Text("Encounter"),
+        ArchetypeNodeId = "openEHR-EHR-COMPOSITION.encounter.v1",
+        Language = Code("ISO_639-1", "en"),
+        Territory = Code("ISO_3166-1", "US"),
+        Category = new DvCodedText { Value = "event", DefiningCode = Code("openehr", "433") },
+        Composer = new PartySelf(),
+    };
+
+    private static Element ValidElement() => new() { Name = Text("element"), ArchetypeNodeId = "at0002" };
+
+    private static PointEvent<ItemStructure> ValidPointEvent() => new()
+    {
+        Name = Text("event"),
+        ArchetypeNodeId = "at0003",
+        Time = Time("2026-12-03T10:00:00Z"),
+        Data = new ItemTree { Name = Text("tree"), ArchetypeNodeId = "at0004" },
+    };
+
+    private static Observation ValidObservation() => new()
+    {
+        Name = Text("observation"),
+        ArchetypeNodeId = "openEHR-EHR-OBSERVATION.test.v1",
+        Language = Code("ISO_639-1", "en"),
+        Encoding = Code("IANA_character-sets", "UTF-8"),
+        Subject = new PartySelf(),
+        Data = new History<ItemStructure>
+        {
+            Name = Text("history"),
+            ArchetypeNodeId = "at0005",
+            Origin = Time("2026-12-03T10:00:00Z"),
+            Events = [ValidPointEvent()],
+        },
+    };
+}
