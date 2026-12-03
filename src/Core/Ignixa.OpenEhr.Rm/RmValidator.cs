@@ -28,10 +28,10 @@ public static class RmValidator
     /// lower bound is reported at the container's path. A non-mandatory container that is null is valid.
     /// </para>
     /// <para>
-    /// A cycle cannot recurse forever, and an object reachable by several paths (a shared subgraph) is
+    /// A cycle cannot loop forever, and an object reachable by several paths (a shared subgraph) is
     /// validated once, under the first path that reaches it, so cost is linear in the number of objects.
-    /// Traversal is recursive: the input is assumed to come from a depth-bounded deserializer, and
-    /// guarding against very deep programmatic graphs is the caller's responsibility.
+    /// Traversal is iterative (an explicit stack, depth-first in the order above), so graph depth is
+    /// bounded only by memory, and a path string is built only when an issue is reported.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="root"/> is null.</exception>
@@ -45,7 +45,7 @@ public static class RmValidator
         }
 
         var walk = new Walk();
-        walk.Visit(root, "/");
+        walk.Run(root);
         return walk.Issues;
     }
 
@@ -53,25 +53,45 @@ public static class RmValidator
     {
         private readonly HashSet<object> _visited = new(ReferenceEqualityComparer.Instance);
 
+        // Depth-first work list. Children are pushed in reverse so they pop in RM / index order, which
+        // reproduces the order of a recursive walk: an attribute's whole subtree before the next attribute.
+        private readonly Stack<Step> _pending = new();
+
         public List<RmValidationIssue> Issues { get; } = [];
 
+        public void Run(object root)
+        {
+            _pending.Push(new Step(root, InstancePath.Root, Owner: null, Attribute: null));
+            while (_pending.TryPop(out var step))
+            {
+                if (step.Attribute is null)
+                {
+                    VisitObject(step.Value, step.Path);
+                }
+                else
+                {
+                    VisitAttribute(step.Owner!, step.Attribute, step.Value, step.Path);
+                }
+            }
+        }
+
         // Values whose CLR type is not registered (strings, boxed primitives) carry no RM structure.
-        public void Visit(object value, string path)
+        private void VisitObject(object value, InstancePath path)
         {
             if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info) || !_visited.Add(value))
             {
                 return;
             }
 
-            foreach (var attribute in info.Attributes)
+            for (var i = info.Attributes.Count - 1; i >= 0; i--)
             {
-                VisitAttribute(info, attribute, value, path);
+                _pending.Push(new Step(value, path, info, info.Attributes[i]));
             }
         }
 
-        private void VisitAttribute(RmTypeInfo owner, RmAttributeInfo attribute, object instance, string ownerPath)
+        private void VisitAttribute(RmTypeInfo owner, RmAttributeInfo attribute, object instance, InstancePath ownerPath)
         {
-            var attributePath = ownerPath == "/" ? "/" + attribute.Name : ownerPath + "/" + attribute.Name;
+            var attributePath = ownerPath.Attribute(attribute.Name);
             var value = attribute.Get(instance);
 
             if (value is null)
@@ -86,7 +106,7 @@ public static class RmValidator
 
             if (!attribute.IsContainer)
             {
-                Visit(value, attributePath);
+                _pending.Push(new Step(value, attributePath, Owner: null, Attribute: null));
                 return;
             }
 
@@ -99,39 +119,90 @@ public static class RmValidator
             // payload would box every byte.
             if (RmTypeRegistry.TryGet(attribute.RmTypeName, out _))
             {
-                VisitContainer(value, attributePath);
+                PushElements(value, attributePath);
             }
         }
 
-        private void VisitContainer(object container, string path)
+        private void PushElements(object container, InstancePath path)
         {
+            var elements = new List<Step>();
             if (container is IDictionary dictionary)
             {
                 foreach (DictionaryEntry entry in dictionary)
                 {
-                    VisitElement(entry.Value, path + "[" + Convert.ToString(entry.Key, CultureInfo.InvariantCulture) + "]");
+                    AddElement(entry.Value, path.Element(Convert.ToString(entry.Key, CultureInfo.InvariantCulture)));
                 }
-
-                return;
+            }
+            else
+            {
+                var index = 0;
+                foreach (var element in (IEnumerable)container)
+                {
+                    AddElement(element, path.Element(index.ToString(CultureInfo.InvariantCulture)));
+                    index++;
+                }
             }
 
-            var index = 0;
-            foreach (var element in (IEnumerable)container)
+            for (var i = elements.Count - 1; i >= 0; i--)
             {
-                VisitElement(element, path + "[" + index.ToString(CultureInfo.InvariantCulture) + "]");
-                index++;
+                _pending.Push(elements[i]);
+            }
+
+            void AddElement(object? element, InstancePath elementPath)
+            {
+                if (element is not null)
+                {
+                    elements.Add(new Step(element, elementPath, Owner: null, Attribute: null));
+                }
             }
         }
 
-        private void VisitElement(object? element, string path)
+        private void Report(InstancePath path, RmTypeInfo owner, RmAttributeInfo attribute, string message) =>
+            Issues.Add(new RmValidationIssue(path.ToString(), owner.RmName, attribute.Name, message));
+    }
+
+    /// <summary>
+    /// One unit of work: visit an object (<see cref="Attribute"/> null), or visit attribute
+    /// <see cref="Attribute"/> of <see cref="Owner"/> on the instance <see cref="Value"/> at <see cref="Path"/>.
+    /// </summary>
+    private readonly record struct Step(object Value, InstancePath Path, RmTypeInfo? Owner, RmAttributeInfo? Attribute);
+
+    /// <summary>
+    /// An instance path as a parent-linked list of segments, so building child paths is O(1) and the
+    /// string (O(depth)) is only built for reported issues.
+    /// </summary>
+    private sealed class InstancePath
+    {
+        private readonly InstancePath? _parent;
+        private readonly string _segment;
+
+        private InstancePath(InstancePath? parent, string segment)
         {
-            if (element is not null)
-            {
-                Visit(element, path);
-            }
+            _parent = parent;
+            _segment = segment;
         }
 
-        private void Report(string path, RmTypeInfo owner, RmAttributeInfo attribute, string message) =>
-            Issues.Add(new RmValidationIssue(path, owner.RmName, attribute.Name, message));
+        public static InstancePath Root { get; } = new(null, string.Empty);
+
+        public InstancePath Attribute(string name) => new(this, "/" + name);
+
+        public InstancePath Element(string? keyOrIndex) => new(this, "[" + keyOrIndex + "]");
+
+        public override string ToString()
+        {
+            if (_parent is null)
+            {
+                return "/";
+            }
+
+            var segments = new List<string>();
+            for (var node = this; node is not null; node = node._parent)
+            {
+                segments.Add(node._segment);
+            }
+
+            segments.Reverse();
+            return string.Concat(segments);
+        }
     }
 }

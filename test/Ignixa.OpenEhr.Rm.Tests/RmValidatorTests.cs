@@ -169,6 +169,22 @@ public class RmValidatorTests
     }
 
     [Fact]
+    public void GivenTwentyThousandLevelAcyclicChain_WhenCheckMandatory_ThenCompletesAndReportsTheDeepIssue()
+    {
+        const int depth = 20_000;
+        object node = new Element { ArchetypeNodeId = "at0001" };
+        for (var level = 0; level < depth; level++)
+        {
+            node = new Cluster { Name = Text("n"), ArchetypeNodeId = "at0002", Items = [(Item)node] };
+        }
+
+        var issue = RmValidator.CheckMandatory(node).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe(string.Concat(Enumerable.Repeat("/items[0]", depth)) + "/name");
+        issue.RmTypeName.ShouldBe("ELEMENT");
+    }
+
+    [Fact]
     public void GivenMultimediaWithLargeBinaryData_WhenCheckMandatory_ThenDoesNotEnumerateBinaryAndStillReportsSiblings()
     {
         var multimedia = new DvMultimedia { Data = new byte[5_000_000] };
