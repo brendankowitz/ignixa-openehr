@@ -72,7 +72,8 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
 - `RmAttributeName`: the RM attribute the default is for, such as `value`.
 - `RmTypeName`: the default value's `xsi:type`, such as `DV_PROPORTION`.
 - `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on),
-  so the library takes no Reference Model dependency.
+  so the library takes no Reference Model dependency. Line breaks are written as character references
+  where needed, so text containing a carriage return (written in the OPT as `&#xD;`) reads back exactly.
 
 Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name
 `T_COMPLEX_OBJECT` (in an openEHR namespace); any other type, including the base `C_COMPLEX_OBJECT`, is

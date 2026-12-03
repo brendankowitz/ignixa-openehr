@@ -164,6 +164,19 @@ public class ParserBoundaryTests
         first.Value.ShouldBe("first");
     }
 
+    [Fact]
+    public void GivenDefaultValueTextWithCarriageReturnReferences_WhenParsing_ThenTheXmlRoundTripsThemExactly()
+    {
+        var xml = Template(afterDefinition:
+            "<constraints>" + ConstraintAttribute("value", "/a", DefaultValue("DV_TEXT", "<value>line 1&#xD;line 2&#xD;&#xA;line 3</value>")) + "</constraints>");
+
+        var value = Fixtures.ParseXml(xml).DefaultValues.ShouldHaveSingleItem();
+
+        value.Xml.ShouldStartWith("<default_value ");
+        value.Xml.ShouldContain("line 1&#xD;line 2&#xD;");
+        XElement.Parse(value.Xml).Value.ShouldBe("line 1\rline 2\r\nline 3");
+    }
+
     [Theory]
     [InlineData("<attributes><rm_attribute_name>value</rm_attribute_name></attributes>", "missing required element 'differential_path'")]
     [InlineData("<attributes><differential_path>/a</differential_path></attributes>", "missing required element 'rm_attribute_name'")]

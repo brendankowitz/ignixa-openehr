@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -101,6 +102,8 @@ public static class OperationalTemplateParser
 
     // Namespace declarations in scope from ancestors are copied onto the element so QName values such as a
     // prefixed xsi:type still resolve when the XML is read on its own. The nearest declaration of a prefix wins.
+    // Line breaks are entitized so that a carriage return the source wrote as a character reference survives
+    // a reparse instead of being normalized to a line feed.
     private static string SelfContainedXml(XElement element)
     {
         var copy = new XElement(element);
@@ -112,7 +115,14 @@ public static class OperationalTemplateParser
             }
         }
 
-        return copy.ToString(SaveOptions.DisableFormatting);
+        var settings = new XmlWriterSettings { OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.Entitize };
+        using var text = new StringWriter(CultureInfo.InvariantCulture);
+        using (var writer = XmlWriter.Create(text, settings))
+        {
+            copy.WriteTo(writer);
+        }
+
+        return text.ToString();
     }
 
     private static XDocument Load(Stream stream)
