@@ -30,5 +30,15 @@
     <Project Path="test/Ignixa.OpenEhr.RepoGuards.Tests/Ignixa.OpenEhr.RepoGuards.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Api.Tests/Ignixa.OpenEhr.Api.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Web.Tests/Ignixa.OpenEhr.Web.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Aql.Tests/Ignixa.OpenEhr.Aql.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Rm.Tests/Ignixa.OpenEhr.Rm.Tests.csproj" />
+  </Folder>
+  <Folder Name="/codegen/">
+    <Project Path="codegen/Ignixa.OpenEhr.Rm.Generator/Ignixa.OpenEhr.Rm.Generator.csproj" />
+  </Folder>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Core/">
+    <Project Path="src/Core/Ignixa.OpenEhr.Aql/Ignixa.OpenEhr.Aql.csproj" />
+    <Project Path="src/Core/Ignixa.OpenEhr.Rm/Ignixa.OpenEhr.Rm.csproj" />
   </Folder>
 </Solution>
