@@ -22,15 +22,21 @@ public sealed class OpenEhrTenantResolutionMiddleware(RequestDelegate next)
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(registry);
 
-        if (context.GetEndpoint()?.Metadata.GetMetadata<OpenEhrTenantScopeMetadata>() is null)
+        if (context.GetEndpoint()?.Metadata.GetMetadata<OpenEhrTenantScopeMetadata>() is not { } scope)
         {
             return next(context);
         }
 
-        if (!context.Request.RouteValues.TryGetValue(OpenEhrRoutes.TenantIdRouteKey, out object? routeValue))
+        // The unqualified route never reads route values, so a stray tenantId cannot select another tenant.
+        if (!scope.RouteQualified)
         {
             return Resolve(context, registry.SingleTenantId
                 ?? throw new InvalidOperationException("An unqualified tenant route is mapped but the host is not in SingleTenant mode."));
+        }
+
+        if (!context.Request.RouteValues.TryGetValue(OpenEhrRoutes.TenantIdRouteKey, out object? routeValue))
+        {
+            throw new InvalidOperationException("A tenant-qualified route has no tenantId route value; the route template is missing {tenantId}.");
         }
 
         string? text = Convert.ToString(routeValue, CultureInfo.InvariantCulture);

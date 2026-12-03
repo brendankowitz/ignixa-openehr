@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Ignixa.OpenEhr.Api;
 
@@ -27,22 +26,22 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
-        MapGroup(endpoints, OpenEhrRoutes.TenantBase);
+        MapGroup(endpoints, OpenEhrRoutes.TenantBase, routeQualified: true);
 
-        TenancyMode mode = endpoints.ServiceProvider.GetRequiredService<IOptions<OpenEhrTenancyOptions>>().Value.Mode;
-        if (mode == TenancyMode.SingleTenant)
+        // The registry is the single source of truth for the mode; the unqualified route exists only for one tenant.
+        if (endpoints.ServiceProvider.GetRequiredService<ITenantRegistry>().Mode == TenancyMode.SingleTenant)
         {
-            MapGroup(endpoints, OpenEhrRoutes.SingleTenantBase);
+            MapGroup(endpoints, OpenEhrRoutes.SingleTenantBase, routeQualified: false);
         }
 
         return endpoints;
     }
 
-    private static void MapGroup(IEndpointRouteBuilder endpoints, string prefix)
+    private static void MapGroup(IEndpointRouteBuilder endpoints, string prefix, bool routeQualified)
     {
         RouteGroupBuilder group = endpoints.MapGroup(prefix)
             .RequireAuthorization()
-            .WithMetadata(new OpenEhrTenantScopeMetadata())
+            .WithMetadata(new OpenEhrTenantScopeMetadata(routeQualified))
             .AddEndpointFilter<OpenEhrContentNegotiationFilter>();
 
         MapOpenEhrEndpoints(group);
