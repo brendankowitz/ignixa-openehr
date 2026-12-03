@@ -44,6 +44,13 @@ Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`.
 `EHR e[ehr_id/value = $ehrId]` is parsed into an `AqlEhrIdPredicate`, a node separate from the archetype predicates. It holds the `ehr_id/value` path and a string literal or parameter value. A caller that scopes a query to one EHR can bind an implicit predicate:
 
 ```csharp
+if (query.From.EhrId is { } explicitEhrId)
+{
+    // WithEhrId would replace the author's filter; refuse rather than silently widen or redirect the query.
+    throw new InvalidOperationException(
+        $"Query already filters by EHR id at {explicitEhrId.Position}; refusing to bind an implicit EHR id.");
+}
+
 AqlEhrIdPredicate ehrId = AqlEhrIdPredicate.Implicit(new AqlParameter("ehrId", AqlPosition.None));
 AqlQuery scoped = query.From.RmType == "EHR"
     ? query.WithFrom(query.From.WithEhrId(ehrId))
@@ -52,7 +59,7 @@ AqlQuery scoped = query.From.RmType == "EHR"
 
 Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 
-**`WithEhrId` replaces any existing predicate.** If the query already has an explicit `EHR e[ehr_id/value = ...]`, the snippet above discards it, and with it the author's filter. Before binding, check `query.From.EhrId`. If it is not null, the caller must either refuse implicit binding or keep both and enforce both: the explicit value must equal the bound EHR id, otherwise the result is empty. This package does not combine the two for you.
+**`WithEhrId` replaces any existing predicate.** Without the guard above, binding over an explicit `EHR e[ehr_id/value = ...]` would discard the author's filter. A caller that must accept such queries instead keeps both and enforces both: the explicit value must equal the bound EHR id, otherwise the result is empty. This package does not combine the two for you.
 
 ## Supported subset
 
