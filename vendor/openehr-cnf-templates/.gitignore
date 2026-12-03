@@ -1,0 +1,2 @@
+# The repository ignores *.opt (root .gitignore); these are vendored OPT fixtures and must be tracked.
+!*.opt

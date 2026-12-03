@@ -1,0 +1,3 @@
+# Vendored fixtures are committed byte-for-byte (mixed LF/CRLF, Latin-1 ADL). Disable text
+# normalization so core.autocrlf cannot rewrite them, and let `git diff --check` accept them.
+* -text whitespace=cr-at-eol,-trailing-space,-blank-at-eof,-space-before-tab
