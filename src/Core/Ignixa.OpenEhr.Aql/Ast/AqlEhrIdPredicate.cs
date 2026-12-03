@@ -21,7 +21,7 @@ public sealed class AqlEhrIdPredicate : AqlNode
         : base(position)
     {
         ArgumentNullException.ThrowIfNull(path);
-        if (path.ToString() != "ehr_id/value")
+        if (!path.IsPlainPath("ehr_id", "value"))
         {
             throw new ArgumentException("The EHR id predicate path is ehr_id/value.", nameof(path));
         }

@@ -66,6 +66,34 @@ public class AstTests
         Should.Throw<ArgumentException>(() => new AqlEhrIdPredicate(path, new AqlParameter("id", At), At));
     }
 
+    public static TheoryData<string, Func<AqlPath>> NonEhrIdPaths => new TheoryData<string, Func<AqlPath>>
+    {
+        { "first segment only", () => PlainPath("ehr_id") },
+        { "second segment only", () => PlainPath("value") },
+        { "extra trailing segment", () => PlainPath("ehr_id", "value", "x") },
+        { "reversed", () => PlainPath("value", "ehr_id") },
+        { "upper case first segment", () => PlainPath("EHR_ID", "value") },
+        { "upper case second segment", () => PlainPath("ehr_id", "VALUE") },
+        { "predicate on first segment", () => new AqlPath([new AqlPathSegment("ehr_id", NodePredicate(), At), new AqlPathSegment("value", null, At)], At) },
+        { "predicate on second segment", () => new AqlPath([new AqlPathSegment("ehr_id", null, At), new AqlPathSegment("value", NodePredicate(), At)], At) },
+    };
+
+    [Theory]
+    [MemberData(nameof(NonEhrIdPaths))]
+    public void GivenEhrIdPredicateWithPathThatIsNotExactlyEhrIdValue_WhenCreated_ThenArgumentExceptionIsThrown(string scenario, Func<AqlPath> path)
+    {
+        Should.Throw<ArgumentException>(() => new AqlEhrIdPredicate(path(), new AqlParameter("id", At), At), scenario);
+    }
+
+    [Fact]
+    public void GivenEhrIdValuePathWithoutPredicates_WhenCreated_ThenPredicateIsAccepted()
+    {
+        AqlEhrIdPredicate predicate = new AqlEhrIdPredicate(PlainPath("ehr_id", "value"), new AqlParameter("id", At), At);
+
+        predicate.IsImplicit.ShouldBeFalse();
+        predicate.ToString().ShouldBe("[ehr_id/value=$id]");
+    }
+
     public static TheoryData<string, Func<object>> InvalidConstructions => new TheoryData<string, Func<object>>
     {
         { "EHR id on non-EHR class", () => new AqlClassExpression("COMPOSITION", "c", null, AqlEhrIdPredicate.Implicit(Parameter()), null, At) },
@@ -203,6 +231,11 @@ public class AstTests
     };
 
     private static AqlParameter Parameter() => new AqlParameter("p", At);
+
+    private static AqlPath PlainPath(params string[] attributes) =>
+        new AqlPath([.. attributes.Select(attribute => new AqlPathSegment(attribute, null, At))], At);
+
+    private static AqlPredicate NodePredicate() => new AqlPredicate(new AqlNodeId("at0001", At), null, [], At);
 
     private static AqlIdentifiedPath Path() =>
         new AqlIdentifiedPath("o", null, new AqlPath([new AqlPathSegment("value", null, At)], At), At);

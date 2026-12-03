@@ -65,7 +65,7 @@ internal sealed class AqlQueryParser
     private static AqlEhrIdPredicate ToEhrId(AqlPredicate predicate)
     {
         if (predicate is { ArchetypeNodeId: null, Comparisons: [{ Operator: AqlComparisonOperator.Equal } comparison] }
-            && comparison.Path.ToString() == "ehr_id/value"
+            && comparison.Path.IsPlainPath("ehr_id", "value")
             && comparison.Value is AqlStringLiteral or AqlParameter)
         {
             return new AqlEhrIdPredicate(comparison.Path, comparison.Value, predicate.Position);
@@ -91,7 +91,7 @@ internal sealed class AqlQueryParser
         }
 
         if (predicate is { ArchetypeNodeId: null, Comparisons: [{ Operator: AqlComparisonOperator.Equal } comparison] }
-            && comparison.Path.ToString() == "archetype_node_id")
+            && comparison.Path.IsPlainPath("archetype_node_id"))
         {
             switch (comparison.Value)
             {
