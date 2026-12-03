@@ -22,7 +22,12 @@
   <Folder Name="/Solution Items/docs/">
     <File Path="docs/adr/adr-2612-ignixa-openehr-architecture.md" />
   </Folder>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Core/">
+    <Project Path="src/Core/Ignixa.OpenEhr.Templates/Ignixa.OpenEhr.Templates.csproj" />
+  </Folder>
   <Folder Name="/test/">
     <Project Path="test/Ignixa.OpenEhr.RepoGuards.Tests/Ignixa.OpenEhr.RepoGuards.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Templates.Tests/Ignixa.OpenEhr.Templates.Tests.csproj" />
   </Folder>
 </Solution>

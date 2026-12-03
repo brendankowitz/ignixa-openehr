@@ -1,0 +1,97 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Xml;
+using System.Xml.Linq;
+
+namespace Ignixa.OpenEhr.Templates;
+
+/// <summary>Parses OPT 1.4 XML (ITS-XML <c>Template.xsd</c>) into an <see cref="OperationalTemplate"/>.</summary>
+/// <remarks>
+/// The parser checks syntax only: well-formedness, the openEHR root element, the child elements each
+/// type allows, single-valued elements occurring at most once, required elements, and the lexical
+/// form of numbers, booleans, intervals and ISO 8601 values. Semantic rules (for example a non-empty
+/// concept, or occurrences within cardinality) are left to template validation. Template metadata
+/// (<c>description</c>, <c>annotations</c>, <c>constraints</c>, <c>view</c> and similar) is skipped.
+/// DTDs are prohibited and no external resources are resolved.
+/// </remarks>
+public static class OperationalTemplateParser
+{
+    private static readonly HashSet<string> OpenEhrNamespaces = new(StringComparer.Ordinal)
+    {
+        "http://schemas.openehr.org/v1",
+        "http://schemas.openehr.org/v2",
+    };
+
+    private static readonly OptShape TemplateShape = new(
+        ["language", "template_id", "concept", "definition", "ontology"],
+        repeated: ["component_ontologies"],
+        skipped: ["is_controlled", "description", "revision_history", "uid", "annotations", "constraints", "view"]);
+
+    private static readonly OptShape OntologyShape = new(
+        [],
+        repeated: ["term_definitions"],
+        skipped: ["constraint_definitions", "term_bindings", "constraint_bindings"]);
+
+    private static readonly OptShape TermDefinitionsShape = new([], repeated: ["items"]);
+
+    /// <summary>Parses an OPT from <paramref name="stream"/>, which is read but not closed.</summary>
+    /// <param name="stream">The OPT XML.</param>
+    /// <returns>The parsed template.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="stream"/> is <see langword="null"/>.</exception>
+    /// <exception cref="OperationalTemplateParseException">
+    /// The XML is malformed or is not a syntactically valid OPT; the exception carries the reason and
+    /// the 1-based line and position of the offending node (the XML parser's position for malformed XML).
+    /// </exception>
+    public static OperationalTemplate Parse(Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        var root = Load(stream).Root!;
+        if (!OpenEhrNamespaces.Contains(root.Name.NamespaceName) || root.Name.LocalName != "template")
+        {
+            throw OptElement.Error(root, $"root element must be 'template' in an openEHR namespace, not '{{{root.Name.NamespaceName}}}{root.Name.LocalName}'");
+        }
+
+        var template = new OptElement(root, TemplateShape);
+        var language = template.Optional("language") is { } lang ? ConstraintReader.ReadCodePhrase(lang) : null;
+        var templateId = ConstraintReader.ReadObjectId(template.Required("template_id"));
+        var concept = template.RequiredText("concept");
+        var definition = ConstraintReader.ReadDefinition(template.Required("definition"));
+        var ontology = template.Optional("ontology") is { } own ? ReadOntology(own) : null;
+        var components = template.Many("component_ontologies").Select(ReadOntology).ToArray();
+        return new OperationalTemplate(templateId, concept, language, definition, ontology, components);
+    }
+
+    private static XDocument Load(Stream stream)
+    {
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, CloseInput = false };
+        try
+        {
+            using var reader = XmlReader.Create(stream, settings);
+            return XDocument.Load(reader, LoadOptions.SetLineInfo);
+        }
+        catch (XmlException e)
+        {
+            throw new OperationalTemplateParseException(e.Message, e.LineNumber, e.LinePosition, e);
+        }
+    }
+
+    private static ArchetypeOntology ReadOntology(XElement element)
+    {
+        var ontology = new OptElement(element, OntologyShape);
+        var languages = new Dictionary<string, IReadOnlyDictionary<string, ArchetypeTerm>>(StringComparer.Ordinal);
+        foreach (var definitions in ontology.Many("term_definitions"))
+        {
+            var terms = new OptElement(definitions, TermDefinitionsShape);
+            var language = terms.RequiredAttribute("language");
+            if (!languages.TryAdd(language, ConstraintReader.ReadTerms(terms.Many("items"))))
+            {
+                throw OptElement.Error(definitions, $"duplicate term definitions for language '{language}'");
+            }
+        }
+
+        return new ArchetypeOntology(ontology.RequiredAttribute("archetype_id"), languages);
+    }
+}
