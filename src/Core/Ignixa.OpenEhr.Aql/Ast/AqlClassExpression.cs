@@ -73,7 +73,7 @@ public sealed class AqlClassExpression : AqlContainment
     public AqlClassExpression WithEhrId(AqlEhrIdPredicate? ehrId) =>
         new AqlClassExpression(RmType, Variable, ArchetypeId, ehrId, Contains, Position);
 
-    public override string ToString()
+    internal override string Render(bool followed)
     {
         string head = RmType + (Variable is null ? string.Empty : " " + Variable);
         if (ArchetypeId is not null)
@@ -85,6 +85,12 @@ public sealed class AqlClassExpression : AqlContainment
             head += EhrId;
         }
 
-        return Contains is null ? head : head + " CONTAINS " + Contains;
+        if (Contains is null)
+        {
+            return head;
+        }
+
+        string text = head + " CONTAINS " + Contains.Render(followed: false);
+        return followed ? "(" + text + ")" : text;
     }
 }

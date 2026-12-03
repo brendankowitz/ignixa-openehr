@@ -4,6 +4,8 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
 using Ignixa.OpenEhr.Aql.Ast;
 
 namespace Ignixa.OpenEhr.Aql.Tests;
@@ -118,6 +120,12 @@ public class AstTests
     [InlineData("EHR e CONTAINS EVALUATION v AND COMPOSITION c CONTAINS OBSERVATION o", "e{and(v,c{o})}")]
     [InlineData("EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o AND EVALUATION v", "e{c{and(o,v)}}")]
     [InlineData("EHR e CONTAINS COMPOSITION c CONTAINS SECTION s CONTAINS OBSERVATION o", "e{c{s{o}}}")]
+    [InlineData("EHR e CONTAINS OBSERVATION o AND (OBSERVATION p AND EVALUATION v)", "e{and(o,and(p,v))}")]
+    [InlineData("EHR e CONTAINS (OBSERVATION o OR OBSERVATION p) OR EVALUATION v", "e{or(or(o,p),v)}")]
+    [InlineData("EHR e CONTAINS (OBSERVATION o OR OBSERVATION p) AND EVALUATION v", "e{and(or(o,p),v)}")]
+    [InlineData("EHR e CONTAINS EVALUATION v OR OBSERVATION o AND COMPOSITION c CONTAINS OBSERVATION p", "e{or(v,and(o,c{p}))}")]
+    [InlineData("EHR e CONTAINS (OBSERVATION o AND (COMPOSITION c CONTAINS OBSERVATION p)) OR EVALUATION v", "e{or(and(o,c{p}),v)}")]
+    [InlineData("EHR e CONTAINS (COMPOSITION c CONTAINS OBSERVATION o AND EVALUATION v) OR INSTRUCTION i", "e{or(c{and(o,v)},i)}")]
     public void GivenContainment_WhenRenderedAndReparsed_ThenChildAndSiblingStructureIsPreserved(string from, string shape)
     {
         AqlQuery parsed = Aql.Parse("SELECT e FROM " + from);
@@ -128,6 +136,61 @@ public class AstTests
 
         Shape(reparsed.From).ShouldBe(shape, rendered);
         reparsed.From.ToString().ShouldBe(rendered);
+    }
+
+    [Theory]
+    [InlineData("EHR e CONTAINS COMPOSITION d AND COMPOSITION c CONTAINS OBSERVATION o", "EHR e CONTAINS COMPOSITION d AND COMPOSITION c CONTAINS OBSERVATION o")]
+    [InlineData("EHR e CONTAINS (COMPOSITION d OR COMPOSITION c CONTAINS OBSERVATION o)", "EHR e CONTAINS COMPOSITION d OR COMPOSITION c CONTAINS OBSERVATION o")]
+    [InlineData("EHR e CONTAINS ((COMPOSITION c CONTAINS OBSERVATION o))", "EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o")]
+    [InlineData("EHR e CONTAINS COMPOSITION c CONTAINS (OBSERVATION o OR OBSERVATION p)", "EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o OR OBSERVATION p")]
+    [InlineData("EHR e CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) AND EVALUATION v", "EHR e CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) AND EVALUATION v")]
+    [InlineData("EHR e CONTAINS OBSERVATION o OR (OBSERVATION p AND EVALUATION v)", "EHR e CONTAINS OBSERVATION o OR OBSERVATION p AND EVALUATION v")]
+    [InlineData("EHR e CONTAINS (OBSERVATION o OR OBSERVATION p) AND EVALUATION v", "EHR e CONTAINS (OBSERVATION o OR OBSERVATION p) AND EVALUATION v")]
+    [InlineData("EHR e CONTAINS OBSERVATION o AND (OBSERVATION p AND EVALUATION v)", "EHR e CONTAINS OBSERVATION o AND (OBSERVATION p AND EVALUATION v)")]
+    [InlineData("EHR e CONTAINS (OBSERVATION o AND (COMPOSITION c CONTAINS OBSERVATION p)) OR EVALUATION v", "EHR e CONTAINS OBSERVATION o AND (COMPOSITION c CONTAINS OBSERVATION p) OR EVALUATION v")]
+    public void GivenContainment_WhenRendered_ThenOnlyGroupingThatChangesTheTreeIsEmitted(string from, string expected)
+    {
+        Aql.Parse("SELECT e FROM " + from).From.ToString().ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(30)]
+    [InlineData(31)]
+    public void GivenLegalContainmentNearTheDepthLimit_WhenRenderedAndReparsed_ThenTheRenderingStaysWithinTheLimit(int links)
+    {
+        // CONTAINS and parentheses share one depth counter: EHR's CONTAINS plus the chain below c reach 1 + links.
+        StringBuilder from = new StringBuilder("EHR e CONTAINS COMPOSITION d AND COMPOSITION c");
+        for (int i = 1; i <= links; i++)
+        {
+            from.Append(CultureInfo.InvariantCulture, $" CONTAINS SECTION s{i}");
+        }
+
+        AqlQuery parsed = Aql.Parse("SELECT e FROM " + from);
+        string rendered = parsed.From.ToString();
+
+        AqlParseResult reparsed = AqlParser.Parse("SELECT e FROM " + rendered);
+
+        reparsed.Issues.ShouldBeEmpty(rendered);
+        reparsed.Query.ShouldNotBeNull().From.ToString().ShouldBe(rendered);
+        Shape(reparsed.Query.From).ShouldBe(Shape(parsed.From));
+    }
+
+    [Fact]
+    public void GivenMaximumContainsChainEndingInAnd_WhenRendered_ThenTheTextIsUnchangedAndReparses()
+    {
+        StringBuilder from = new StringBuilder("EHR e");
+        for (int i = 1; i < AqlParser.MaxNestingDepth; i++)
+        {
+            from.Append(CultureInfo.InvariantCulture, $" CONTAINS SECTION s{i}");
+        }
+
+        from.Append(" CONTAINS OBSERVATION o AND EVALUATION v");
+        AqlQuery parsed = Aql.Parse("SELECT e FROM " + from);
+
+        string rendered = parsed.From.ToString();
+
+        rendered.ShouldBe(from.ToString());
+        Aql.Parse("SELECT e FROM " + rendered).From.ToString().ShouldBe(rendered);
     }
 
     private static string Shape(AqlContainment node) => node switch

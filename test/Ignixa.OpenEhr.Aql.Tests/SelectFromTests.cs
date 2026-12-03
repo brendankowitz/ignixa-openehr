@@ -128,7 +128,11 @@ public class SelectFromTests
         AqlQuery query = Aql.Parse(
             "SELECT c FROM COMPOSITION c CONTAINS OBSERVATION o1 OR OBSERVATION o2 AND EVALUATION v");
 
-        query.From.Contains!.ToString().ShouldBe("(OBSERVATION o1 OR (OBSERVATION o2 AND EVALUATION v))");
+        AqlContainmentOr either = query.From.Contains.ShouldBeOfType<AqlContainmentOr>();
+        either.Operands.Length.ShouldBe(2);
+        either.Operands[0].ShouldBeOfType<AqlClassExpression>().Variable.ShouldBe("o1");
+        either.Operands[1].ShouldBeOfType<AqlContainmentAnd>().Operands
+            .Select(o => o.ShouldBeOfType<AqlClassExpression>().Variable).ShouldBe(["o2", "v"]);
     }
 
     [Fact]

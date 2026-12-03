@@ -19,5 +19,5 @@ public sealed class AqlContainmentOr : AqlContainment
 
     public ImmutableArray<AqlContainment> Operands { get; }
 
-    public override string ToString() => "(" + string.Join(" OR ", Operands.Select(RenderOperand)) + ")";
+    internal override string Render(bool followed) => RenderOperands(Operands, isAnd: false, followed);
 }

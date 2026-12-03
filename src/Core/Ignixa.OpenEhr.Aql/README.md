@@ -28,7 +28,7 @@ else
 
 ### AST
 
-Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`. Constructors enforce invariants and throw `ArgumentException`, so every instance is valid. Clause and expression nodes render canonical AQL from `ToString()` (`AqlQuery` itself does not). A rendered FROM parses back to the same containment tree: a class with its own `CONTAINS` is parenthesised when it is an `AND`/`OR` operand.
+Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`. Constructors enforce invariants and throw `ArgumentException`, so every instance is valid. Clause and expression nodes render canonical AQL from `ToString()` (`AqlQuery` itself does not). A rendered FROM parses back to the same containment tree with only the parentheses that tree needs, so legal input stays within the nesting limit when reparsed. A class with its own `CONTAINS` is grouped only when more `AND`/`OR` operands follow it; a nested chain is grouped only when it is the same operator as its parent, or an `OR` beneath `AND`.
 
 | Clause | Nodes |
 | --- | --- |
