@@ -17,9 +17,11 @@ namespace Ignixa.OpenEhr.Rm.Generator;
 /// A preflight runs before anything is deleted or written and refuses (throws) when:
 /// two generated paths differ only by letter case; the output folder, or any existing folder or file
 /// on the way to a destination, is a symbolic link or junction (or a destination would resolve
-/// outside the output folder); or an existing folder differs from a generated folder only by letter
-/// case and holds something cleanup does not delete, so on a case-insensitive file system it would
-/// survive with the wrong spelling. Enumeration never descends into links.
+/// outside the output folder); a file stands where a generated folder is required, or a non-empty
+/// folder where a generated file is required, and cleanup would not remove it; or an existing folder
+/// differs from a generated folder only by letter case and holds something cleanup does not delete,
+/// so on a case-insensitive file system it would survive with the wrong spelling. Enumeration never
+/// descends into links.
 /// </remarks>
 public static class GeneratedFileWriter
 {
@@ -137,19 +139,34 @@ public static class GeneratedFileWriter
         }
 
         var current = root;
-        foreach (var segment in segments)
+        for (var i = 0; i < segments.Length; i++)
         {
-            current = Path.Combine(current, segment);
+            current = Path.Combine(current, segments[i]);
             if (IsLink(current))
             {
                 throw new IOException(
                     $"{current} is a symbolic link or junction; generated file {relativePath} would be written through it. Remove the link and rerun.");
             }
 
-            if (!Directory.Exists(current))
+            var isDestination = i == segments.Length - 1;
+            if (Directory.Exists(current))
             {
-                return;
+                // Cleanup removes a folder only once it is empty of everything but *.cs files.
+                if (isDestination && SurvivesCleanup(current))
+                {
+                    throw new IOException($"{current} is a folder where generated file {relativePath} must be written. Remove or rename it and rerun.");
+                }
+
+                continue;
             }
+
+            // Cleanup deletes *.cs files only, so any other file where a folder is required stays in the way.
+            if (!isDestination && File.Exists(current) && !current.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException($"{current} is a file where generated folder for {relativePath} must be created. Remove or rename it and rerun.");
+            }
+
+            return;
         }
     }
 

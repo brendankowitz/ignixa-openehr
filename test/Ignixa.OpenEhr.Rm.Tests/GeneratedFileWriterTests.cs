@@ -104,6 +104,39 @@ public sealed class GeneratedFileWriterTests : IDisposable
         OnDisk().Order(StringComparer.Ordinal).ShouldBe(["Stale.cs", "datatypes/Old.cs", "datatypes/keep.txt"]);
     }
 
+    [Fact]
+    public void GivenFileWhereAGeneratedFolderMustGo_WhenWritten_ThenItFailsBeforeTouchingExistingOutput()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "Common"));
+        File.WriteAllText(Path.Combine(_root, "Common", "Link.g.cs"), "old");
+        File.WriteAllText(Path.Combine(_root, "DataTypes"), "blocker");
+        var files = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Common/Link.g.cs"] = "new\n",
+            ["DataTypes/DvQuantity.g.cs"] = "new\n",
+        };
+
+        var exception = Should.Throw<IOException>(() => GeneratedFileWriter.Write(_root, files));
+
+        exception.Message.ShouldContain(Path.Combine(_root, "DataTypes"));
+        File.ReadAllText(Path.Combine(_root, "Common", "Link.g.cs")).ShouldBe("old");
+        File.ReadAllText(Path.Combine(_root, "DataTypes")).ShouldBe("blocker");
+    }
+
+    [Fact]
+    public void GivenNonEmptyFolderWhereAGeneratedFileMustGo_WhenWritten_ThenItFailsBeforeTouchingExistingOutput()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "Common", "Link.g.cs"));
+        File.WriteAllText(Path.Combine(_root, "Common", "Link.g.cs", "keep.txt"), "keep");
+        File.WriteAllText(Path.Combine(_root, "Stale.cs"), "stale");
+        var files = new Dictionary<string, string>(StringComparer.Ordinal) { ["Common/Link.g.cs"] = "new\n" };
+
+        var exception = Should.Throw<IOException>(() => GeneratedFileWriter.Write(_root, files));
+
+        exception.Message.ShouldContain(Path.Combine(_root, "Common", "Link.g.cs"));
+        OnDisk().Order(StringComparer.Ordinal).ShouldBe(["Common/Link.g.cs/keep.txt", "Stale.cs"]);
+    }
+
     public void Dispose()
     {
         DeleteTree(_root);
