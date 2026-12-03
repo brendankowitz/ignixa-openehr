@@ -1,6 +1,6 @@
 # Contributing to Ignixa openEHR
 
-Thank you for your interest in contributing. [`AGENTS.md`](AGENTS.md) is the development guide for architecture, coding standards and validation, and [ADR 2612](docs/adr/adr-2612-openehr-fhir-bridge-architecture.md) is the design.
+Thank you for your interest in contributing. [`AGENTS.md`](AGENTS.md) is the development guide for architecture, coding standards and validation, and [ADR 2612](docs/adr/adr-2612-ignixa-openehr-architecture.md) is the design.
 
 ## Getting Started
 

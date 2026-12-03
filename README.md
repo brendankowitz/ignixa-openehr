@@ -12,7 +12,7 @@ A FHIR-openEHR bridge built on [Ignixa](https://github.com/brendankowitz/ignixa-
 - Syncs an Ignixa FHIR server with an openEHR CDR ([EHRbase](https://ehrbase.org/)) through a standalone bridge service.
 - Ships reusable libraries (`Ignixa.OpenEhr.*`): openEHR RM 1.1.0 classes, canonical JSON, OPT 1.4 templates, archetype paths, data-type converters, a FHIR Connect engine, and a typed openEHR REST client.
 
-The design and its rationale are in [ADR 2612](docs/adr/adr-2612-openehr-fhir-bridge-architecture.md).
+The design and its rationale are in [ADR 2612](docs/adr/adr-2612-ignixa-openehr-architecture.md).
 
 ## Build and test
 

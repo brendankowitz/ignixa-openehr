@@ -6,7 +6,7 @@ This is the single source of repository guidance for coding agents and contribut
 
 Ignixa openEHR is a FHIR-openEHR bridge built on [Ignixa](https://github.com/brendankowitz/ignixa-fhir). It converts in both directions between FHIR resources and openEHR compositions using the FHIR Connect mapping format, and syncs an Ignixa FHIR server with an openEHR CDR (EHRbase).
 
-The design is [ADR 2612](docs/adr/adr-2612-openehr-fhir-bridge-architecture.md). Read it before changing structure. In short:
+The design is [ADR 2612](docs/adr/adr-2612-ignixa-openehr-architecture.md). Read it before changing structure. In short:
 
 - **EHRbase is the openEHR system of record; Ignixa stays the FHIR system of record.** The bridge is a standalone .NET service that calls Ignixa over FHIR REST and EHRbase over openEHR REST 1.1. Nothing changes in ignixa-fhir.
 - **The bridge reaches the CDR through the `ICdrGateway` port.** Today the REST client implements it; a future local CDR would implement the same port.

@@ -19,7 +19,7 @@
     <File Path=".github/workflows/pr-build.yml" />
   </Folder>
   <Folder Name="/Solution Items/docs/">
-    <File Path="docs/adr/adr-2612-openehr-fhir-bridge-architecture.md" />
+    <File Path="docs/adr/adr-2612-ignixa-openehr-architecture.md" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Ignixa.OpenEhr.RepoGuards.Tests/Ignixa.OpenEhr.RepoGuards.Tests.csproj" />

@@ -1,0 +1,3 @@
+# ADR 2612 is committed byte-for-byte as accepted (CRLF line endings). Disable text normalization
+# (so core.autocrlf cannot rewrite it) and let `git diff --check` accept the CR at end of line.
+docs/adr/adr-2612-ignixa-openehr-architecture.md -text whitespace=cr-at-eol
