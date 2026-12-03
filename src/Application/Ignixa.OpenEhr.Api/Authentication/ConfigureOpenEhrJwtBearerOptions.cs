@@ -51,6 +51,10 @@ public sealed class ConfigureOpenEhrJwtBearerOptions(IOptions<OpenEhrAuthenticat
             ValidateIssuerSigningKey = true,
             ValidateAudience = audience is not null,
             ValidAudience = audience,
+
+            // IdentityModel ignores a trailing slash when comparing audiences by default; require an exact match so
+            // "api://x/" is not accepted for the configured audience "api://x".
+            IgnoreTrailingSlashWhenValidatingAudience = false,
         };
     }
 

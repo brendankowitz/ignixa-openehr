@@ -35,6 +35,7 @@ public sealed class ConfigureOpenEhrJwtBearerOptionsTests
         options.TokenValidationParameters.ValidateLifetime.ShouldBeTrue();
         options.TokenValidationParameters.ValidateIssuerSigningKey.ShouldBeTrue();
         options.TokenValidationParameters.ValidateAudience.ShouldBeTrue();
+        options.TokenValidationParameters.IgnoreTrailingSlashWhenValidatingAudience.ShouldBeFalse();
     }
 
     [Fact]

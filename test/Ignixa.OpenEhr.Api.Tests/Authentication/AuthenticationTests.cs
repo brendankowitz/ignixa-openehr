@@ -74,6 +74,18 @@ public sealed class AuthenticationTests
     }
 
     [Fact]
+    public async Task GivenJwtBearerMode_WhenTokenAudienceDiffersOnlyByATrailingSlash_ThenUnauthorized()
+    {
+        await using OpenEhrProbeHost host = new();
+        using HttpClient client = await host.CreateClientAsync();
+        string token = TestTokens.Mint(TestTokens.SigningSecret, DateTime.UtcNow.AddHours(1), audience: TestTokens.Audience + "/");
+
+        using HttpResponseMessage response = await client.SendGetAsync(ProbePath, token);
+
+        await response.ShouldBeOpenEhrErrorAsync(401);
+    }
+
+    [Fact]
     public async Task GivenJwtBearerMode_WhenTokenFromAnotherIssuer_ThenUnauthorized()
     {
         await using OpenEhrProbeHost host = new();
