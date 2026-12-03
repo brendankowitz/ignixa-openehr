@@ -1,0 +1,127 @@
+# Ignixa.OpenEhr.Aql
+
+A hand-written parser for a subset of [AQL 1.1](https://specifications.openehr.org/releases/QUERY/latest/AQL.html) (the openEHR Archetype Query Language). It produces an immutable, positioned AST. This package only parses and checks queries; it does not translate or execute them.
+
+## API
+
+```csharp
+AqlParseResult result = AqlParser.Parse(text);   // throws only for null text
+if (result.IsSuccess)
+{
+    AqlQuery query = result.Query;               // Select, From, Where, OrderBy, Limit, Offset
+}
+else
+{
+    foreach (AqlIssue issue in result.Issues)    // Kind, Message, Position (line:column), Construct
+    { }
+}
+```
+
+- A result always holds either a query or one or more issues, never both.
+- Issue kinds:
+  - `Syntax`
+  - `Unsupported`: `Construct` names the feature.
+  - `Semantic`
+  - `LimitExceeded`
+- Parsing stops at the first syntax, unsupported or limit error. A query that parses is then checked semantically, and every semantic issue is reported.
+- `AqlParser.Parse` is static and thread-safe.
+
+### AST
+
+Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`. Constructors enforce invariants and throw `ArgumentException`, so every instance is valid. `ToString()` renders canonical AQL.
+
+| Clause | Nodes |
+| --- | --- |
+| SELECT | `AqlSelect` (`Distinct`, `Columns`), `AqlColumn` (`Expression`, `Alias`), `AqlIdentifiedPath`, `AqlAggregate` (`COUNT`/`MIN`/`MAX`, `Distinct`) |
+| FROM | `AqlClassExpression` (`RmType`, `Variable`, `ArchetypeId`, `EhrId`, `Contains`), `AqlContainmentAnd`, `AqlContainmentOr`, `AqlEhrIdPredicate` |
+| WHERE | `AqlAnd`, `AqlOr` (n-ary), `AqlNot`, `AqlExists`, `AqlComparison`, `AqlLike`, `AqlMatches` |
+| Paths | `AqlIdentifiedPath` (`Variable`, `Predicate`, `Path`), `AqlPath`, `AqlPathSegment`, `AqlPredicate` (`ArchetypeNodeId`, `NameValue`, `Comparisons`), `AqlPredicateComparison` |
+| Operands | `AqlParameter`, `AqlNodeId`, `AqlStringLiteral` (with `Temporal`), `AqlIntegerLiteral`, `AqlRealLiteral` (`decimal`), `AqlBooleanLiteral` |
+| Query | `AqlQuery` (`From` is always a single `AqlClassExpression`), `ORDER BY` as `AqlOrderBy` |
+
+### EHR id binding
+
+`EHR e[ehr_id/value = $ehrId]` is parsed into an `AqlEhrIdPredicate`, a node separate from the archetype predicates. It holds the `ehr_id/value` path and a string literal or parameter value. A caller that scopes a query to one EHR can bind an implicit predicate:
+
+```csharp
+AqlEhrIdPredicate ehrId = AqlEhrIdPredicate.Implicit(new AqlParameter("ehrId", AqlPosition.None));
+AqlQuery scoped = query.From.RmType == "EHR"
+    ? query.WithFrom(query.From.WithEhrId(ehrId))
+    : query.WithFrom(new AqlClassExpression("EHR", null, null, ehrId, query.From, AqlPosition.None));
+```
+
+Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
+
+## Supported subset
+
+- **SELECT**
+  - `[DISTINCT]`
+  - Identified paths with optional `AS alias`
+  - `COUNT(*)`, `COUNT([DISTINCT] path)`, `MIN(path)`, `MAX(path)`
+- **FROM**
+  - A single root class with an optional variable.
+  - The root's predicate depends on its type:
+    - EHR: only `[ehr_id/value = 'id' | $p]`
+    - Other classes: an archetype id or `$p`
+  - Below the root: `CONTAINS` with `AND`, `OR` and parentheses.
+- **WHERE**
+  - `AND`, `OR`, `NOT`, parentheses, `EXISTS path`
+  - Comparisons `= != < <= > >=`, with a literal, parameter or path on the right
+  - `LIKE 'pattern' | $p`
+  - `MATCHES {literal | $p, ...}`
+- **Path predicates**
+  - `[at0001]`, `[id3.1]`, an archetype id or `[$p]`
+  - Optionally followed by `, 'name'` or `, $name`
+  - Then `and path op value`, repeated as needed
+- **Literals**
+  - Strings in `'…'` or `"…"`, with `\'`, `\"` and `\\` escapes
+  - Integers (`long`), decimals (`decimal`) and booleans
+  - Dates and times are strings; `AqlStringLiteral.Temporal` classifies ISO 8601 date, time and date-time shapes.
+- **ORDER BY** `path [ASC|ASCENDING|DESC|DESCENDING]`
+- **LIMIT** `n [OFFSET m]`
+- **Other syntax**
+  - Keywords and RM types are case-insensitive. RM types are normalised to upper case.
+  - Variables keep their case and resolve case-insensitively.
+  - `--` starts a line comment.
+
+### Interpretation
+
+- `CONTAINS` takes the entire `AND`/`OR` expression to its right. Use parentheses to limit its scope. In `A CONTAINS B AND C`, `A` contains both `B` and `C`.
+- `NOT` binds more tightly than `AND`, and `AND` more tightly than `OR`, in both WHERE and CONTAINS.
+- Chains of the same operator are flattened into one n-ary node. Parenthesised groups stay nested.
+- ORDER BY takes paths over FROM variables. SELECT aliases are not accepted there.
+- Attribute names in paths may be reserved words.
+
+### Unsupported (reported as `Unsupported` with `Construct`)
+
+- `TOP`
+- Functions other than `COUNT`/`MIN`/`MAX`, including `TERMINOLOGY()`
+- Non-path columns
+- `VERSION` containment
+- `NOT CONTAINS`
+- Multiple FROM roots
+- EHR below the FROM root
+- EHR predicates other than `ehr_id/value`
+- Class predicates other than an archetype id
+- `OR` in predicates
+- Coded-term name predicates
+- Paths or unquoted values inside predicates
+- The `NULL` literal (use `NOT EXISTS`)
+- URIs in `MATCHES`
+
+## Limits
+
+The parser is LL(1) recursive descent with no backtracking, so parse time is linear in the input.
+
+| Limit | Value | Applies to |
+| --- | --- | --- |
+| `AqlParser.MaxQueryLength` | 65,536 UTF-16 code units | The whole query text |
+| `AqlParser.MaxNestingDepth` | 32 levels | Parentheses, `NOT` and `CONTAINS` combined |
+| `AqlParser.MaxNestingDepth` | 32 levels | Predicates nested inside predicate paths (counted separately) |
+
+- Exceeding any limit returns a `LimitExceeded` issue rather than overflowing the stack.
+- `AND`/`OR` chains, paths, column lists and `MATCHES` lists are flat arrays, so no AST built by the parser is deeper than these limits. Downstream recursive visitors need no extra guard.
+
+## Provenance and licence
+
+The parser is MIT licensed with the rest of this repository. It was written by hand from the prose of the openEHR AQL 1.1 specification. The openEHR ANTLR grammar (CC BY-SA) was neither consulted nor copied, and none of it is included. All test queries are original.

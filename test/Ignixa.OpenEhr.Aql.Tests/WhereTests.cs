@@ -1,0 +1,147 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Aql.Ast;
+
+namespace Ignixa.OpenEhr.Aql.Tests;
+
+public class WhereTests
+{
+    [Theory]
+    [InlineData("=", AqlComparisonOperator.Equal)]
+    [InlineData("!=", AqlComparisonOperator.NotEqual)]
+    [InlineData("<", AqlComparisonOperator.LessThan)]
+    [InlineData("<=", AqlComparisonOperator.LessThanOrEqual)]
+    [InlineData(">", AqlComparisonOperator.GreaterThan)]
+    [InlineData(">=", AqlComparisonOperator.GreaterThanOrEqual)]
+    public void GivenComparisonOperator_WhenParsed_ThenOperatorIsRecognised(string symbol, AqlComparisonOperator expected)
+    {
+        AqlComparison comparison = Aql.Where($"o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude {symbol} 140")
+            .ShouldBeOfType<AqlComparison>();
+
+        comparison.Operator.ShouldBe(expected);
+        comparison.Right.ShouldBeOfType<AqlIntegerLiteral>().Value.ShouldBe(140);
+        comparison.ToString().ShouldEndWith($"/value/magnitude {symbol} 140");
+    }
+
+    [Fact]
+    public void GivenNegativeAndRealNumbers_WhenParsed_ThenLiteralsKeepSignAndDigits()
+    {
+        AqlAnd and = Aql.Where("o/value/magnitude > -12 AND o/value/magnitude < 37.50 AND o/value/precision = -0.25")
+            .ShouldBeOfType<AqlAnd>();
+
+        ((AqlComparison)and.Operands[0]).Right.ShouldBeOfType<AqlIntegerLiteral>().Value.ShouldBe(-12);
+        AqlRealLiteral real = ((AqlComparison)and.Operands[1]).Right.ShouldBeOfType<AqlRealLiteral>();
+        real.Value.ShouldBe(37.50m);
+        real.ToString().ShouldBe("37.50");
+        ((AqlComparison)and.Operands[2]).Right.ShouldBeOfType<AqlRealLiteral>().Value.ShouldBe(-0.25m);
+    }
+
+    [Fact]
+    public void GivenSingleAndDoubleQuotedStringsWithEscapes_WhenParsed_ThenValuesAreUnescaped()
+    {
+        AqlOr or = Aql.Where("c/name/value = 'O\\'Brien review' OR c/name/value = \"say \\\"hi\\\"\"").ShouldBeOfType<AqlOr>();
+
+        AqlStringLiteral first = ((AqlComparison)or.Operands[0]).Right.ShouldBeOfType<AqlStringLiteral>();
+        first.Value.ShouldBe("O'Brien review");
+        first.ToString().ShouldBe("'O\\'Brien review'");
+        ((AqlComparison)or.Operands[1]).Right.ShouldBeOfType<AqlStringLiteral>().Value.ShouldBe("say \"hi\"");
+    }
+
+    [Theory]
+    [InlineData("2024-02-29", AqlTemporalKind.Date)]
+    [InlineData("07:45", AqlTemporalKind.Time)]
+    [InlineData("07:45:10.250+01:00", AqlTemporalKind.Time)]
+    [InlineData("2024-02-29T07:45:10Z", AqlTemporalKind.DateTime)]
+    [InlineData("2024-13-01", AqlTemporalKind.None)]
+    [InlineData("week 7", AqlTemporalKind.None)]
+    public void GivenStringLiteral_WhenParsed_ThenTemporalShapeIsClassified(string value, AqlTemporalKind expected)
+    {
+        Aql.Where($"c/context/start_time/value >= '{value}'").ShouldBeOfType<AqlComparison>()
+            .Right.ShouldBeOfType<AqlStringLiteral>().Temporal.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void GivenBooleanParameterAndPathOperands_WhenParsed_ThenRightOperandKindsAreKept()
+    {
+        AqlAnd and = Aql.Where("o/is_final = TRUE AND c/language/code_string = $language AND o/time/value > c/context/start_time/value")
+            .ShouldBeOfType<AqlAnd>();
+
+        ((AqlComparison)and.Operands[0]).Right.ShouldBeOfType<AqlBooleanLiteral>().Value.ShouldBeTrue();
+        ((AqlComparison)and.Operands[1]).Right.ShouldBeOfType<AqlParameter>().Name.ShouldBe("language");
+        ((AqlComparison)and.Operands[2]).Right.ShouldBeOfType<AqlIdentifiedPath>().ToString().ShouldBe("c/context/start_time/value");
+    }
+
+    [Fact]
+    public void GivenMixedLogicalOperators_WhenParsed_ThenNotBindsTighterThanAndWhichBindsTighterThanOr()
+    {
+        AqlCondition condition = Aql.Where("o/a = 1 AND o/b = 2 OR NOT o/c = 3 AND o/d = 4");
+
+        condition.ToString().ShouldBe("((o/a = 1 AND o/b = 2) OR (NOT o/c = 3 AND o/d = 4))");
+    }
+
+    [Fact]
+    public void GivenParenthesesAroundOr_WhenParsed_ThenGroupStaysNestedUnderAnd()
+    {
+        AqlAnd and = Aql.Where("o/a = 1 AND (o/b = 2 OR o/c = 3) AND o/d = 4").ShouldBeOfType<AqlAnd>();
+
+        and.Operands.Length.ShouldBe(3);
+        and.Operands[1].ShouldBeOfType<AqlOr>().Operands.Length.ShouldBe(2);
+    }
+
+    [Fact]
+    public void GivenParenthesisedAndInsideAnd_WhenParsed_ThenGroupIsNotFlattened()
+    {
+        AqlAnd and = Aql.Where("(o/a = 1 AND o/b = 2) AND o/c = 3").ShouldBeOfType<AqlAnd>();
+
+        and.Operands.Length.ShouldBe(2);
+        and.Operands[0].ShouldBeOfType<AqlAnd>();
+    }
+
+    [Fact]
+    public void GivenExistsAndNotExists_WhenParsed_ThenExistsWrapsIdentifiedPath()
+    {
+        AqlAnd and = Aql.Where("EXISTS o/data[at0001]/events[at0006] AND NOT EXISTS c/context/other_context").ShouldBeOfType<AqlAnd>();
+
+        and.Operands[0].ShouldBeOfType<AqlExists>().Path.ToString().ShouldBe("o/data[at0001]/events[at0006]");
+        and.Operands[1].ShouldBeOfType<AqlNot>().Operand.ShouldBeOfType<AqlExists>().Path.Variable.ShouldBe("c");
+        and.ToString().ShouldBe("(EXISTS o/data[at0001]/events[at0006] AND NOT EXISTS c/context/other_context)");
+    }
+
+    [Fact]
+    public void GivenLikeWithWildcards_WhenParsed_ThenPatternIsKeptVerbatim()
+    {
+        AqlLike like = Aql.Where("c/name/value LIKE 'Vital?signs*\\*'").ShouldBeOfType<AqlLike>();
+
+        like.Pattern.ShouldBeOfType<AqlStringLiteral>().Value.ShouldBe("Vital?signs*\\*");
+        like.Left.ToString().ShouldBe("c/name/value");
+    }
+
+    [Fact]
+    public void GivenLikeWithParameter_WhenParsed_ThenPatternIsParameter()
+    {
+        Aql.Where("c/name/value like $namePattern").ShouldBeOfType<AqlLike>().Pattern.ShouldBeOfType<AqlParameter>();
+    }
+
+    [Fact]
+    public void GivenMatchesWithMixedValues_WhenParsed_ThenValuesKeepOrderAndKind()
+    {
+        AqlMatches matches = Aql.Where("o/data/events/data/items/value/defining_code/code_string MATCHES {'at0037', $code, 12}")
+            .ShouldBeOfType<AqlMatches>();
+
+        matches.Values.Select(v => v.GetType()).ShouldBe([typeof(AqlStringLiteral), typeof(AqlParameter), typeof(AqlIntegerLiteral)]);
+        matches.ToString().ShouldEndWith("code_string MATCHES {'at0037', $code, 12}");
+    }
+
+    [Fact]
+    public void GivenConditionsAcrossLines_WhenParsed_ThenEachConditionHasItsPosition()
+    {
+        AqlQuery query = Aql.Parse("SELECT c FROM COMPOSITION c\nWHERE c/a = 1\n  AND c/b = 2");
+
+        AqlAnd and = query.Where.ShouldBeOfType<AqlAnd>();
+        and.Operands[0].Position.ShouldBe(new AqlPosition(2, 7));
+        and.Operands[1].Position.ShouldBe(new AqlPosition(3, 7));
+    }
+}

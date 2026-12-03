@@ -1,0 +1,236 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Aql.Ast;
+
+namespace Ignixa.OpenEhr.Aql.Tests;
+
+public class SelectFromTests
+{
+    private const string BloodPressureQuery = """
+        SELECT e/ehr_id/value AS patient, c/context/start_time/value AS started,
+               o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude AS systolic
+        FROM EHR e[ehr_id/value=$ehrId]
+          CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.encounter.v1]
+            CONTAINS OBSERVATION o[openEHR-EHR-OBSERVATION.blood_pressure.v1]
+        """;
+
+    [Fact]
+    public void GivenMinimalQuery_WhenParsed_ThenSelectsBareVariableFromSingleClass()
+    {
+        AqlQuery query = Aql.Parse("SELECT c FROM COMPOSITION c");
+
+        AqlColumn column = query.Select.Columns.ShouldHaveSingleItem();
+        AqlIdentifiedPath path = column.Expression.ShouldBeOfType<AqlIdentifiedPath>();
+        path.Variable.ShouldBe("c");
+        path.Predicate.ShouldBeNull();
+        path.Path.ShouldBeNull();
+        column.Alias.ShouldBeNull();
+        query.Select.Distinct.ShouldBeFalse();
+        query.From.RmType.ShouldBe("COMPOSITION");
+        query.From.Variable.ShouldBe("c");
+        query.From.Contains.ShouldBeNull();
+        query.Where.ShouldBeNull();
+        query.OrderBy.ShouldBeEmpty();
+        query.Limit.ShouldBeNull();
+        query.Offset.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenLowerCaseKeywordsAndClass_WhenParsed_ThenKeywordsMatchAndRmTypeIsUpperCase()
+    {
+        AqlQuery query = Aql.Parse("select distinct Comp from composition Comp");
+
+        query.Select.Distinct.ShouldBeTrue();
+        query.From.RmType.ShouldBe("COMPOSITION");
+        query.From.Variable.ShouldBe("Comp");
+    }
+
+    [Fact]
+    public void GivenBloodPressureQuery_WhenParsed_ThenColumnsRenderCanonicalPathsWithAliases()
+    {
+        AqlQuery query = Aql.Parse(BloodPressureQuery);
+
+        query.Select.Columns.Select(c => c.ToString()).ShouldBe(
+        [
+            "e/ehr_id/value AS patient",
+            "c/context/start_time/value AS started",
+            "o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude AS systolic",
+        ]);
+    }
+
+    [Fact]
+    public void GivenBloodPressureQuery_WhenParsed_ThenFromIsEhrContainingCompositionContainingObservation()
+    {
+        AqlQuery query = Aql.Parse(BloodPressureQuery);
+
+        query.From.ToString().ShouldBe(
+            "EHR e[ehr_id/value=$ehrId] CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.encounter.v1] " +
+            "CONTAINS OBSERVATION o[openEHR-EHR-OBSERVATION.blood_pressure.v1]");
+        AqlClassExpression composition = query.From.Contains.ShouldBeOfType<AqlClassExpression>();
+        composition.ArchetypeId.ShouldBeOfType<AqlNodeId>().IsArchetypeId.ShouldBeTrue();
+        composition.EhrId.ShouldBeNull();
+        AqlClassExpression observation = composition.Contains.ShouldBeOfType<AqlClassExpression>();
+        observation.ArchetypeId.ShouldBeOfType<AqlNodeId>().Value.ShouldBe("openEHR-EHR-OBSERVATION.blood_pressure.v1");
+        observation.Contains.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenEhrIdParameter_WhenParsed_ThenEhrIdIsExplicitPredicateWithPathAndParameter()
+    {
+        AqlQuery query = Aql.Parse(BloodPressureQuery);
+
+        AqlEhrIdPredicate ehrId = query.From.EhrId.ShouldNotBeNull();
+        ehrId.Path.ToString().ShouldBe("ehr_id/value");
+        ehrId.Value.ShouldBeOfType<AqlParameter>().Name.ShouldBe("ehrId");
+        ehrId.IsImplicit.ShouldBeFalse();
+        ehrId.Position.ShouldBe(new AqlPosition(3, 11));
+        query.From.ArchetypeId.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenEhrIdStringLiteral_WhenParsed_ThenEhrIdValueIsString()
+    {
+        AqlQuery query = Aql.Parse("SELECT e FROM EHR e[ehr_id/value = '5c1d2b0e-31a4-4c27-9f33-6c1f6c7e8a10']");
+
+        query.From.EhrId.ShouldNotBeNull().Value.ShouldBeOfType<AqlStringLiteral>()
+            .Value.ShouldBe("5c1d2b0e-31a4-4c27-9f33-6c1f6c7e8a10");
+    }
+
+    [Fact]
+    public void GivenContainsFollowedByAnd_WhenParsed_ThenContainsTakesTheWholeAndExpression()
+    {
+        AqlQuery query = Aql.Parse(
+            "SELECT c, r FROM EHR e CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.encounter.v1] " +
+            "AND COMPOSITION r[openEHR-EHR-COMPOSITION.report.v1]");
+
+        AqlContainmentAnd both = query.From.Contains.ShouldBeOfType<AqlContainmentAnd>();
+        both.Operands.Select(o => ((AqlClassExpression)o).Variable).ShouldBe(["c", "r"]);
+    }
+
+    [Fact]
+    public void GivenParenthesisedContainment_WhenParsed_ThenParenthesesScopeTheContainsOperand()
+    {
+        AqlQuery query = Aql.Parse(
+            "SELECT o, a FROM EHR e CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) AND COMPOSITION d CONTAINS ADMIN_ENTRY a");
+
+        AqlContainmentAnd both = query.From.Contains.ShouldBeOfType<AqlContainmentAnd>();
+        both.Operands.Length.ShouldBe(2);
+        both.Operands[0].ShouldBeOfType<AqlClassExpression>().Contains.ShouldBeOfType<AqlClassExpression>().Variable.ShouldBe("o");
+        both.Operands[1].ShouldBeOfType<AqlClassExpression>().Contains.ShouldBeOfType<AqlClassExpression>().RmType.ShouldBe("ADMIN_ENTRY");
+    }
+
+    [Fact]
+    public void GivenContainmentOrAndAnd_WhenParsed_ThenAndBindsTighterThanOr()
+    {
+        AqlQuery query = Aql.Parse(
+            "SELECT c FROM COMPOSITION c CONTAINS OBSERVATION o1 OR OBSERVATION o2 AND EVALUATION v");
+
+        query.From.Contains!.ToString().ShouldBe("(OBSERVATION o1 OR (OBSERVATION o2 AND EVALUATION v))");
+    }
+
+    [Fact]
+    public void GivenAndChainInContainment_WhenParsed_ThenOperandsAreFlattened()
+    {
+        AqlQuery query = Aql.Parse(
+            "SELECT c FROM COMPOSITION c CONTAINS OBSERVATION o1 AND OBSERVATION o2 AND OBSERVATION o3");
+
+        query.From.Contains.ShouldBeOfType<AqlContainmentAnd>().Operands.Length.ShouldBe(3);
+    }
+
+    [Fact]
+    public void GivenClassWithoutVariable_WhenParsed_ThenClassHasNoVariable()
+    {
+        AqlQuery query = Aql.Parse("SELECT c FROM EHR CONTAINS COMPOSITION c");
+
+        query.From.Variable.ShouldBeNull();
+        query.From.RmType.ShouldBe("EHR");
+    }
+
+    [Fact]
+    public void GivenArchetypeParameter_WhenParsed_ThenClassArchetypeIsParameter()
+    {
+        AqlQuery query = Aql.Parse("SELECT c FROM COMPOSITION c[$archetypeId]");
+
+        query.From.ArchetypeId.ShouldBeOfType<AqlParameter>().Name.ShouldBe("archetypeId");
+    }
+
+    [Fact]
+    public void GivenNodePredicateWithName_WhenParsed_ThenPredicateHoldsNodeIdAndName()
+    {
+        AqlIdentifiedPath column = Aql.Column("o/data[at0001]/events[at0006, 'any event']/time");
+
+        AqlPredicate predicate = column.Path!.Segments[1].Predicate.ShouldNotBeNull();
+        predicate.ArchetypeNodeId.ShouldBeOfType<AqlNodeId>().Value.ShouldBe("at0006");
+        predicate.NameValue.ShouldBeOfType<AqlStringLiteral>().Value.ShouldBe("any event");
+        predicate.Comparisons.ShouldBeEmpty();
+        column.ToString().ShouldBe("o/data[at0001]/events[at0006, 'any event']/time");
+    }
+
+    [Fact]
+    public void GivenNodePredicateWithParameterName_WhenParsed_ThenNameIsParameter()
+    {
+        AqlIdentifiedPath column = Aql.Column("o/data[at0001]/events[at0006, $eventName]");
+
+        column.Path!.Segments[1].Predicate!.NameValue.ShouldBeOfType<AqlParameter>().Name.ShouldBe("eventName");
+    }
+
+    [Fact]
+    public void GivenNodePredicateAndStandardComparison_WhenParsed_ThenComparisonIsKept()
+    {
+        AqlIdentifiedPath column = Aql.Column("o/data[at0001]/items[at0004 and name/value='Systolic']/value");
+
+        AqlPredicate predicate = column.Path!.Segments[1].Predicate.ShouldNotBeNull();
+        predicate.ArchetypeNodeId!.ToString().ShouldBe("at0004");
+        AqlPredicateComparison comparison = predicate.Comparisons.ShouldHaveSingleItem();
+        comparison.Path.ToString().ShouldBe("name/value");
+        comparison.Operator.ShouldBe(AqlComparisonOperator.Equal);
+        comparison.Value.ShouldBeOfType<AqlStringLiteral>().Value.ShouldBe("Systolic");
+        column.ToString().ShouldBe("o/data[at0001]/items[at0004 and name/value='Systolic']/value");
+    }
+
+    [Fact]
+    public void GivenStandardPredicateOnly_WhenParsed_ThenPredicateHasNoNodeId()
+    {
+        AqlIdentifiedPath column = Aql.Column("o[name/value=$name]/data");
+
+        AqlPredicate predicate = column.Predicate.ShouldNotBeNull();
+        predicate.ArchetypeNodeId.ShouldBeNull();
+        predicate.Comparisons.ShouldHaveSingleItem().Value.ShouldBeOfType<AqlParameter>();
+        column.ToString().ShouldBe("o[name/value=$name]/data");
+    }
+
+    [Fact]
+    public void GivenArchetypeIdInPathPredicate_WhenParsed_ThenNodeIdIsArchetypeId()
+    {
+        AqlIdentifiedPath column = Aql.Column("c/content[openEHR-EHR-SECTION.vital_signs.v1]/items");
+
+        column.Path!.Segments[0].Predicate!.ArchetypeNodeId.ShouldBeOfType<AqlNodeId>().IsArchetypeId.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenIdCodeWithSpecialisation_WhenParsed_ThenNodeIdIsKept()
+    {
+        Aql.Column("o/data[id2]/events[id3.1]").ToString().ShouldBe("o/data[id2]/events[id3.1]");
+    }
+
+    [Fact]
+    public void GivenMultilineQuery_WhenParsed_ThenNodesCarryLineAndColumn()
+    {
+        AqlQuery query = Aql.Parse("SELECT\r\n  c/name/value\nFROM\n    COMPOSITION c");
+
+        query.Position.ShouldBe(new AqlPosition(1, 1));
+        query.Select.Columns[0].Position.ShouldBe(new AqlPosition(2, 3));
+        query.From.Position.ShouldBe(new AqlPosition(4, 5));
+    }
+
+    [Fact]
+    public void GivenLineComments_WhenParsed_ThenCommentsAreIgnored()
+    {
+        AqlQuery query = Aql.Parse("-- latest compositions\nSELECT c -- the composition\nFROM COMPOSITION c --end");
+
+        query.From.Variable.ShouldBe("c");
+    }
+}

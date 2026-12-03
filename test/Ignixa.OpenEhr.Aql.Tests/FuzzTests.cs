@@ -1,0 +1,112 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
+
+namespace Ignixa.OpenEhr.Aql.Tests;
+
+/// <summary>
+/// Seeded random inputs check the parser's contract on text no hand-written test anticipates: it returns, never
+/// throws, and every result holds a query or issues but not both, with issue positions inside the text.
+/// </summary>
+[SuppressMessage("Security", "CA5394:Do not use insecure randomness", Justification = "Seeded Random makes fuzz inputs reproducible; nothing is security-sensitive.")]
+public class FuzzTests
+{
+    private static readonly string[] Fragments =
+    [
+        "SELECT", "FROM", "WHERE", "CONTAINS", "AND", "OR", "NOT", "EXISTS", "LIKE", "MATCHES", "ORDER", "BY",
+        "DESC", "ASC", "LIMIT", "OFFSET", "DISTINCT", "AS", "TOP", "COUNT", "MIN", "MAX", "SUM", "NULL", "TRUE",
+        "EHR", "COMPOSITION", "OBSERVATION", "VERSION", "e", "c", "o", "x", "ehr_id", "value", "name", "items",
+        "at0001", "id3.1", "openEHR-EHR-OBSERVATION.blood_pressure.v1", "$p", "$", "'s'", "\"d\"", "'2024-01-01'",
+        "'open", "1", "-2", "3.5", "99999999999999999999", "/", "[", "]", "(", ")", "{", "}", ",", "*", "=", "!=",
+        "<", "<=", ">", ">=", "-", "--c\n", "\n", "\r", "#", "\\", ":", ".",
+    ];
+
+    private static readonly string[] ValidQueries =
+    [
+        "SELECT e/ehr_id/value AS patient, COUNT(DISTINCT c) AS n FROM EHR e[ehr_id/value=$ehrId] CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.encounter.v1]",
+        "SELECT o/data[at0001]/events[at0006, 'any event']/data[at0003]/items[at0004 and name/value='Systolic']/value FROM OBSERVATION o WHERE o/a >= 1.5 OR NOT EXISTS o/b ORDER BY o/c DESC LIMIT 5 OFFSET 1",
+        "SELECT c FROM EHR CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) AND COMPOSITION d WHERE c/name/value LIKE 'a*' AND o/x MATCHES {'a', $b, -3}",
+    ];
+
+    [Fact]
+    public void GivenRandomTokenSequences_WhenParsed_ThenParserNeverThrowsAndResultIsConsistent()
+    {
+        Random random = new Random(20240611);
+        for (int i = 0; i < 20_000; i++)
+        {
+            StringBuilder text = new StringBuilder();
+            if (random.Next(2) == 0)
+            {
+                text.Append("SELECT ");
+            }
+
+            int length = random.Next(1, 40);
+            for (int j = 0; j < length; j++)
+            {
+                text.Append(Fragments[random.Next(Fragments.Length)]).Append(random.Next(4) == 0 ? string.Empty : " ");
+            }
+
+            AssertContract(text.ToString());
+        }
+    }
+
+    [Fact]
+    public void GivenValidQueriesWithRandomCharacterEdits_WhenParsed_ThenParserNeverThrowsAndResultIsConsistent()
+    {
+        Random random = new Random(7);
+        foreach (string valid in ValidQueries)
+        {
+            AqlParser.Parse(valid).IsSuccess.ShouldBeTrue();
+            for (int i = 0; i < 5_000; i++)
+            {
+                StringBuilder text = new StringBuilder(valid);
+                int edits = random.Next(1, 4);
+                for (int j = 0; j < edits && text.Length > 0; j++)
+                {
+                    int at = random.Next(text.Length);
+                    char noise = (char)random.Next(0, 0x3000);
+                    switch (random.Next(3))
+                    {
+                        case 0:
+                            text.Remove(at, 1);
+                            break;
+                        case 1:
+                            text.Insert(at, noise);
+                            break;
+                        default:
+                            text[at] = noise;
+                            break;
+                    }
+                }
+
+                AssertContract(text.ToString());
+            }
+        }
+    }
+
+    private static void AssertContract(string text)
+    {
+        AqlParseResult result;
+        try
+        {
+            result = AqlParser.Parse(text);
+        }
+        catch (Exception exception)
+        {
+            throw new ShouldAssertException($"Parse threw {exception.GetType().Name} for: {text}", exception);
+        }
+
+        result.IsSuccess.ShouldBe(result.Issues.IsEmpty, text);
+        int lines = text.Split(["\r\n", "\n", "\r"], StringSplitOptions.None).Length;
+        foreach (AqlIssue issue in result.Issues)
+        {
+            issue.Position.Line.ShouldBeInRange(1, lines, text);
+            issue.Position.Column.ShouldBeGreaterThanOrEqualTo(1, text);
+            issue.Message.ShouldNotBeNullOrWhiteSpace(text);
+        }
+    }
+}

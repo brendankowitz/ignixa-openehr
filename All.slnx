@@ -24,5 +24,9 @@
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Ignixa.OpenEhr.RepoGuards.Tests/Ignixa.OpenEhr.RepoGuards.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Aql.Tests/Ignixa.OpenEhr.Aql.Tests.csproj" />
+  </Folder>
+  <Folder Name="/src/Core/">
+    <Project Path="src/Core/Ignixa.OpenEhr.Aql/Ignixa.OpenEhr.Aql.csproj" />
   </Folder>
 </Solution>

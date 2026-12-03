@@ -1,0 +1,122 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.Aql.Tests;
+
+public class IssueTests
+{
+    [Theory]
+    [InlineData("SELECT TOP 10 c FROM COMPOSITION c", "TOP", 8)]
+    [InlineData("SELECT SUM(o/x) FROM OBSERVATION o", "SUM() function", 8)]
+    [InlineData("SELECT 'x' FROM COMPOSITION c", "non-path column", 8)]
+    [InlineData("SELECT c FROM VERSION v CONTAINS COMPOSITION c", "VERSION containment", 15)]
+    [InlineData("SELECT e FROM EHR e[system_id/value='node1']", "EHR predicate other than ehr_id/value", 20)]
+    [InlineData("SELECT c FROM COMPOSITION c[at0001]", "class predicate other than archetype id", 28)]
+    [InlineData("SELECT c FROM COMPOSITION c NOT CONTAINS OBSERVATION o", "NOT CONTAINS", 29)]
+    [InlineData("SELECT c FROM COMPOSITION c AND COMPOSITION d", "multiple FROM roots", 15)]
+    [InlineData("SELECT c FROM COMPOSITION c CONTAINS EHR e", "EHR below FROM root", 38)]
+    [InlineData("SELECT o/items[at0001 or name/value='x'] FROM OBSERVATION o", "OR in predicate", 23)]
+    [InlineData("SELECT o/items[at0001, snomed_ct::12345] FROM OBSERVATION o", "coded-term name predicate", 24)]
+    [InlineData("SELECT o/items[name/value=Systolic] FROM OBSERVATION o", "path or unquoted value in predicate", 27)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = NULL", "NULL literal", 41)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {http://snomed.info/id/12345}", "URI in MATCHES", 48)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {TERMINOLOGY('expand', 'hl7.org/fhir/4.0', 'url=x')}", "TERMINOLOGY() function", 48)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE LENGTH(c/name/value) > 3", "LENGTH() function", 35)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a > current_date()", "CURRENT_DATE() function", 41)]
+    public void GivenUnsupportedConstruct_WhenParsed_ThenSingleUnsupportedIssueNamesConstructAndPosition(string text, string construct, int column)
+    {
+        AqlIssue issue = Aql.SingleIssue(text);
+
+        issue.Kind.ShouldBe(AqlIssueKind.Unsupported);
+        issue.Construct.ShouldBe(construct);
+        issue.Position.ShouldBe(new AqlPosition(1, column));
+        issue.Message.ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Theory]
+    [InlineData("", 1, "Expected SELECT, found end of query.")]
+    [InlineData("SELECT c", 9, "Expected FROM, found end of query.")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/name/value = 'open", 50, "Unterminated string")]
+    [InlineData("SELECT c # FROM COMPOSITION c", 10, "Unexpected character")]
+    [InlineData("SELECT c FROM COMPOSITION c OFFSET 5", 29, "OFFSET requires a preceding LIMIT.")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 0", 35, "LIMIT takes an integer of at least 1")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -1", 45, "OFFSET takes an integer of at least 0")]
+    [InlineData("SELECT MIN(DISTINCT o/x) FROM OBSERVATION o", 8, "DISTINCT is only valid in COUNT.")]
+    [InlineData("SELECT COUNT(DISTINCT *) FROM OBSERVATION o", 23, "'*' is only valid as COUNT(*).")]
+    [InlineData("SELECT c FROM COMPOSITION c c", 29, "expected end of query")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE (c/a = 1", 43, "Expected ')'")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 99999999999999999999", 41, "out of range")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE 1 = c/a", 35, "Expected an identified path")]
+    [InlineData("SELECT c AS from FROM COMPOSITION c", 13, "Expected an alias")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = $", 41, "Expected a parameter name")]
+    [InlineData("SELECT c FROM COMPOSITION c[", 29, "Expected an archetype node id")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a", 38, "Expected a comparison operator")]
+    public void GivenMalformedQuery_WhenParsed_ThenSingleSyntaxIssueHasPositionAndMessage(string text, int column, string message)
+    {
+        AqlIssue issue = Aql.SingleIssue(text);
+
+        issue.Kind.ShouldBe(AqlIssueKind.Syntax);
+        issue.Position.ShouldBe(new AqlPosition(1, column));
+        issue.Message.ShouldContain(message);
+        issue.Construct.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenErrorOnLaterLine_WhenParsed_ThenPositionIsOnThatLine()
+    {
+        AqlIssue issue = Aql.SingleIssue("SELECT c\r\nFROM COMPOSITION c\r\nWHERE c/a ~ 1");
+
+        issue.Position.ShouldBe(new AqlPosition(3, 11));
+    }
+
+    [Fact]
+    public void GivenVariableDefinedTwiceIgnoringCase_WhenParsed_ThenSemanticIssueAtSecondDefinition()
+    {
+        AqlIssue issue = Aql.SingleIssue("SELECT c FROM COMPOSITION c CONTAINS OBSERVATION C");
+
+        issue.Kind.ShouldBe(AqlIssueKind.Semantic);
+        issue.Position.ShouldBe(new AqlPosition(1, 38));
+        issue.Message.ShouldContain("'C' is defined more than once");
+    }
+
+    [Fact]
+    public void GivenUndefinedVariablesInSeveralClauses_WhenParsed_ThenEveryUseIsReported()
+    {
+        AqlParseResult result = AqlParser.Parse(
+            "SELECT x/a, COUNT(w/a) FROM COMPOSITION c WHERE c/b = y/b AND EXISTS v/c ORDER BY z/c");
+
+        result.Query.ShouldBeNull();
+        result.IsSuccess.ShouldBeFalse();
+        result.Issues.Select(i => (i.Kind, i.Message)).ShouldBe(
+        [
+            (AqlIssueKind.Semantic, "Variable 'x' is not defined in FROM."),
+            (AqlIssueKind.Semantic, "Variable 'w' is not defined in FROM."),
+            (AqlIssueKind.Semantic, "Variable 'y' is not defined in FROM."),
+            (AqlIssueKind.Semantic, "Variable 'v' is not defined in FROM."),
+            (AqlIssueKind.Semantic, "Variable 'z' is not defined in FROM."),
+        ]);
+    }
+
+    [Fact]
+    public void GivenVariableUsedWithDifferentCase_WhenParsed_ThenItResolves()
+    {
+        Aql.Parse("SELECT C/name/value FROM COMPOSITION c");
+    }
+
+    [Fact]
+    public void GivenOrderByOnSelectAlias_WhenParsed_ThenAliasIsNotAVariable()
+    {
+        AqlIssue issue = Aql.SingleIssue("SELECT c/name/value AS title FROM COMPOSITION c ORDER BY title");
+
+        issue.Kind.ShouldBe(AqlIssueKind.Semantic);
+        issue.Message.ShouldBe("Variable 'title' is not defined in FROM.");
+    }
+
+    [Fact]
+    public void GivenNullText_WhenParsed_ThenArgumentNullExceptionIsThrown()
+    {
+        Should.Throw<ArgumentNullException>(() => AqlParser.Parse(null!));
+    }
+}
