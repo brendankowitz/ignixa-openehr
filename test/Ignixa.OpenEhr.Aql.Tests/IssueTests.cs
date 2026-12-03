@@ -52,7 +52,7 @@ public class IssueTests
     [InlineData("SELECT c FROM COMPOSITION c OFFSET 5", 29, "OFFSET requires a preceding LIMIT.")]
     [InlineData("SELECT c FROM COMPOSITION c LIMIT 0", 35, "LIMIT takes an integer of at least 1")]
     [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -1", 45, "OFFSET takes an integer of at least 0")]
-    [InlineData("SELECT MIN(DISTINCT o/x) FROM OBSERVATION o", 8, "DISTINCT is only valid in COUNT.")]
+    [InlineData("SELECT MIN(DISTINCT o/x) FROM OBSERVATION o", 12, "DISTINCT is only valid in COUNT.")]
     [InlineData("SELECT COUNT(DISTINCT *) FROM OBSERVATION o", 23, "'*' is only valid as COUNT(*).")]
     [InlineData("SELECT c FROM COMPOSITION c c", 29, "expected end of query")]
     [InlineData("SELECT c FROM COMPOSITION c WHERE (c/a = 1", 43, "Expected ')'")]
@@ -94,6 +94,16 @@ public class IssueTests
         AqlIssue issue = Aql.SingleIssue("SELECT c\r\nFROM COMPOSITION c\r\nWHERE c/a ~ 1");
 
         issue.Position.ShouldBe(new AqlPosition(3, 11));
+    }
+
+    [Fact]
+    public void GivenDistinctInNonCountAggregateOnNextLine_WhenParsed_ThenIssueIsAtDistinct()
+    {
+        AqlIssue issue = Aql.SingleIssue("SELECT MIN(\n    DISTINCT o/x) FROM OBSERVATION o");
+
+        issue.Kind.ShouldBe(AqlIssueKind.Syntax);
+        issue.Message.ShouldContain("DISTINCT is only valid in COUNT.");
+        issue.Position.ShouldBe(new AqlPosition(2, 5));
     }
 
     [Fact]

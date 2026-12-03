@@ -216,10 +216,11 @@ internal sealed class AqlQueryParser
         };
         Advance();
         Advance();
+        Token distinctToken = _current;
         bool distinct = AcceptKeyword("DISTINCT");
         if (distinct && function != AqlAggregateFunction.Count)
         {
-            throw Syntax("DISTINCT is only valid in COUNT.", name.Position);
+            throw Syntax("DISTINCT is only valid in COUNT.", distinctToken.Position);
         }
 
         AqlIdentifiedPath? argument = null;
