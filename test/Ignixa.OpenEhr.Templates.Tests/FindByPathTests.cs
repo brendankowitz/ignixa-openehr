@@ -32,7 +32,26 @@ public class FindByPathTests
     {
         VitalSigns.FindByPath("/nonexistent").ShouldBeEmpty();
         VitalSigns.FindByPath("/content[openEHR-EHR-SECTION.unknown.v1]").ShouldBeEmpty();
+        VitalSigns.FindByPath("/content[openEHR-EHR-SECTION.vital_signs.v1.0.2]").ShouldBeEmpty();
         VitalSigns.FindByPath("/content[at0000]").ShouldBeEmpty();
+        VitalSigns.FindByPath("/content[at0000.1]").ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("/content[at0001,'Vital signs']")]
+    [InlineData("/content[at0001, 'Vital signs']")]
+    [InlineData("/content[name/value='Vital signs']")]
+    [InlineData("/content[at0001 and name/value='Vital signs']")]
+    [InlineData("/content[openEHR-EHR-SECTION.vital_signs.v1,'Vital signs']")]
+    [InlineData("/content[1]")]
+    [InlineData("/content[vital_signs]")]
+    [InlineData("/nonexistent/items[at0001,'Vital signs']")]
+    public void GivenUnsupportedPredicate_WhenFinding_ThenArgumentExceptionIsThrown(string path)
+    {
+        var error = Should.Throw<ArgumentException>(() => VitalSigns.FindByPath(path));
+
+        error.ParamName.ShouldBe("path");
+        error.Message.ShouldContain("unsupported predicate");
     }
 
     [Theory]
@@ -59,7 +78,9 @@ public class FindByPathTests
     [Fact]
     public void GivenPredicateContainingSlash_WhenFinding_ThenTheSlashInsideBracketsDoesNotSplitTheSegment()
     {
-        // Bracket-aware splitting: a '/' inside a predicate belongs to the predicate.
-        VitalSigns.FindByPath("/content[a/b]").ShouldBeEmpty();
+        // Bracket-aware splitting: a '/' inside a predicate belongs to the predicate, so the segment is
+        // well-formed (no FormatException) and is rejected only as an unsupported name predicate.
+        Should.Throw<ArgumentException>(() => VitalSigns.FindByPath("/content[name/value='Vital signs']"))
+            .ShouldNotBeOfType<ArgumentNullException>();
     }
 }

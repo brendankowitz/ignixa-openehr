@@ -40,15 +40,25 @@ legacy binding such as `[SNOMED-CT(2003)::364090009]` is returned exactly as wri
 
 - `name` selects the RM attributes with that name.
 - Without a predicate, every child object of that attribute matches.
-- A predicate matches the `ArchetypeId` of a `CArchetypeRoot`, or the at-code (`NodeId`) of any other
-  node.
+- A predicate is a single at-code (`at0001`, or a specialised `at0001.1`) or archetype id
+  (`openEHR-EHR-OBSERVATION.blood_pressure.v1`, optionally with a dotted version such as `.v1.0.2`),
+  written exactly, without spaces. It matches the `ArchetypeId` of a `CArchetypeRoot`, or the at-code
+  (`NodeId`) of any other node.
 - Comparisons are ordinal. Results are in document order, and alternatives sharing a path are all
   returned.
 - `ArchetypeInternalRef` targets are not followed.
 
 A path that does not start with `/` throws `FormatException`. So does a path with an empty segment
-(including a trailing `/`), an empty name or predicate, or text after `]`. A well-formed path that
-matches nothing returns an empty list.
+(including a trailing `/`), an empty name or predicate, or text after `]`. A well-formed path whose
+predicate has any other form throws `ArgumentException` rather than returning an empty list. These are
+not supported:
+
+- name predicates: `[at0001,'Systolic']`, `[at0001, 'Systolic']`, `[name/value='Systolic']`,
+  `[at0001 and name/value='Systolic']`, and an archetype id with a name
+- positional or other expressions, such as `[1]`, and bare words that are neither form
+
+The whole path is checked before matching, so an unsupported predicate throws even after a segment
+that matches nothing. A supported path that matches nothing returns an empty list.
 
 ## Terms
 

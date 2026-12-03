@@ -3,13 +3,15 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.RegularExpressions;
+
 namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>
 /// A parsed openEHR operational template (OPT 1.4): the flattened constraint tree with its term
 /// definitions. Instances are immutable and safe to share across threads.
 /// </summary>
-public sealed class OperationalTemplate
+public sealed partial class OperationalTemplate
 {
     internal OperationalTemplate(
         string templateId,
@@ -68,8 +70,10 @@ public sealed class OperationalTemplate
     /// <remarks>
     /// A path is <c>/</c> (the definition itself) or a sequence of <c>/name</c> or <c>/name[predicate]</c>
     /// segments. <c>name</c> selects the RM attribute; without a predicate every child object of that
-    /// attribute matches, in document order. A predicate matches an archetype root's archetype id or any
-    /// other node's at-code, ordinally. <see cref="ArchetypeInternalRef"/> targets are not followed.
+    /// attribute matches, in document order. A predicate is a single at-code (<c>at0001</c>, <c>at0001.1</c>)
+    /// or archetype id, and matches an archetype root's archetype id or any other node's at-code, ordinally.
+    /// Name predicates and other forms are not supported. <see cref="ArchetypeInternalRef"/> targets are not
+    /// followed. The whole path is checked before any node is matched.
     /// </remarks>
     /// <param name="path">The archetype path, such as <c>/content[openEHR-EHR-OBSERVATION.blood_pressure.v1]/data[at0001]</c>.</param>
     /// <returns>The matching nodes in document order; empty when nothing matches.</returns>
@@ -77,6 +81,10 @@ public sealed class OperationalTemplate
     /// <exception cref="FormatException">
     /// <paramref name="path"/> does not start with <c>/</c>, has an empty segment (including a trailing
     /// <c>/</c>), an empty name or predicate, or text after a predicate's closing <c>]</c>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="path"/> is well-formed but has a predicate that is not a single at-code or archetype
+    /// id, such as a name predicate (<c>[at0001,'Systolic']</c>, <c>[name/value='Systolic']</c>).
     /// </exception>
     public IReadOnlyList<CObject> FindByPath(string path)
     {
@@ -162,8 +170,23 @@ public sealed class OperationalTemplate
         var name = open < 0 ? segment : segment[..open];
         var valid = name.Length > 0 && !name.Contains(']', StringComparison.Ordinal) && (open < 0
             || (segment.EndsWith(']') && segment.Length - open > 2 && segment.IndexOf(']', StringComparison.Ordinal) == segment.Length - 1));
-        return valid
-            ? (name, open < 0 ? null : segment[(open + 1)..^1])
-            : throw new FormatException($"Archetype path '{path}' has a malformed segment '{segment}'.");
+        if (!valid)
+        {
+            throw new FormatException($"Archetype path '{path}' has a malformed segment '{segment}'.");
+        }
+
+        var predicate = open < 0 ? null : segment[(open + 1)..^1];
+        return predicate is null || SupportedPredicate().IsMatch(predicate)
+            ? (name, predicate)
+            : throw new ArgumentException(
+                $"Archetype path '{path}' has an unsupported predicate '[{predicate}]'; only a single at-code or archetype id is supported.",
+                nameof(path));
     }
+
+    // An at-code such as at0001 or at0001.1, or an archetype id such as openEHR-EHR-OBSERVATION.blood_pressure.v1
+    // (or .v1.0.2). Every node id and archetype id in the CNF corpus has one of these forms.
+    [GeneratedRegex(
+        @"^(at[0-9]+(\.[0-9]+)*|[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_]+-[A-Za-z0-9_]+\.[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.v[0-9]+(\.[0-9]+)*)\z",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex SupportedPredicate();
 }
