@@ -49,6 +49,59 @@ public sealed class OpenEhrAuthenticationOptionsValidatorTests
         result.FailureMessage.ShouldContain("LocalDemo is allowed only in the Development environment");
     }
 
+    [Theory]
+    [InlineData("Development", null)]
+    [InlineData("Production", "")]
+    [InlineData("Production", "   ")]
+    public void GivenJwtBearerWithAuthorityAndNoAudience_WhenValidated_ThenFailsRequiringAnAudience(string environment, string? audience)
+    {
+        OpenEhrAuthenticationOptionsValidator validator = CreateValidator(environment);
+
+        ValidateOptionsResult result = validator.Validate(
+            null,
+            new OpenEhrAuthenticationOptions { Authority = "https://issuer.test", Audience = audience });
+
+        result.Failed.ShouldBeTrue();
+        result.FailureMessage.ShouldContain("Authentication:Audience is required");
+        result.FailureMessage.ShouldContain("tokens issued for other applications");
+    }
+
+    [Fact]
+    public void GivenJwtBearerWithAuthorityAndAudience_WhenValidated_ThenSucceeds()
+    {
+        OpenEhrAuthenticationOptionsValidator validator = CreateValidator("Production");
+
+        ValidateOptionsResult result = validator.Validate(
+            null,
+            new OpenEhrAuthenticationOptions { Authority = "https://issuer.test", Audience = "ignixa-openehr" });
+
+        result.Succeeded.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    public void GivenHttpsMetadataNotRequiredOutsideDevelopment_WhenValidated_ThenFails(string environment)
+    {
+        OpenEhrAuthenticationOptionsValidator validator = CreateValidator(environment);
+
+        ValidateOptionsResult result = validator.Validate(null, new OpenEhrAuthenticationOptions { RequireHttpsMetadata = false });
+
+        result.Failed.ShouldBeTrue();
+        result.FailureMessage.ShouldContain("RequireHttpsMetadata");
+        result.FailureMessage.ShouldContain("Development");
+    }
+
+    [Fact]
+    public void GivenHttpsMetadataNotRequiredInDevelopment_WhenValidated_ThenSucceeds()
+    {
+        OpenEhrAuthenticationOptionsValidator validator = CreateValidator("Development");
+
+        ValidateOptionsResult result = validator.Validate(null, new OpenEhrAuthenticationOptions { RequireHttpsMetadata = false });
+
+        result.Succeeded.ShouldBeTrue();
+    }
+
     [Fact]
     public void GivenUndefinedMode_WhenValidated_ThenFails()
     {

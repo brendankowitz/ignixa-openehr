@@ -31,6 +31,23 @@ public sealed class OpenEhrAuthenticationOptionsValidator(IHostEnvironment envir
                 $"(current environment: '{environment.EnvironmentName}'). It disables authentication.");
         }
 
+        // Without an audience any token the authority issued for another application would be accepted.
+        if (options.Mode == OpenEhrAuthenticationMode.JwtBearer
+            && !string.IsNullOrWhiteSpace(options.Authority)
+            && string.IsNullOrWhiteSpace(options.Audience))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{OpenEhrAuthenticationOptions.SectionName}:Audience is required when an Authority is configured, " +
+                "so that tokens issued for other applications are rejected.");
+        }
+
+        if (!options.RequireHttpsMetadata && !environment.IsDevelopment())
+        {
+            return ValidateOptionsResult.Fail(
+                $"{OpenEhrAuthenticationOptions.SectionName}:RequireHttpsMetadata may be false only in the Development environment " +
+                $"(current environment: '{environment.EnvironmentName}'); signing keys must be discovered over HTTPS.");
+        }
+
         return ValidateOptionsResult.Success;
     }
 }
