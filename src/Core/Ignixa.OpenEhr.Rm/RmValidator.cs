@@ -26,6 +26,13 @@ public static class RmValidator
     /// Mandatory value-type attributes (non-nullable <c>bool</c>, <c>int</c>, ...) always carry a value and
     /// are never reported. A container that is non-null but holds fewer elements than its BMM cardinality
     /// lower bound is reported at the container's path. A non-mandatory container that is null is valid.
+    /// A null element of a container of RM objects (or a null dictionary value) is reported at the element's
+    /// path (<c>/items[0]</c>, <c>/details[en]</c>) and does not count towards the lower bound.
+    /// </para>
+    /// <para>
+    /// Only objects whose exact CLR type is registered are walked. Nested values of other types, such as
+    /// strings, boxed primitives or subclasses of RM types defined outside this library, are skipped, and
+    /// so are their own attributes.
     /// </para>
     /// <para>
     /// A cycle cannot loop forever, and an object reachable by several paths (a shared subgraph) is
@@ -61,21 +68,26 @@ public static class RmValidator
 
         public void Run(object root)
         {
-            _pending.Push(new Step(root, InstancePath.Root, Owner: null, Attribute: null));
+            _pending.Push(Step.Object(root, InstancePath.Root));
             while (_pending.TryPop(out var step))
             {
-                if (step.Attribute is null)
+                switch (step.Kind)
                 {
-                    VisitObject(step.Value, step.Path);
-                }
-                else
-                {
-                    VisitAttribute(step.Owner!, step.Attribute, step.Value, step.Path);
+                    case StepKind.Object:
+                        VisitObject(step.Value!, step.Path);
+                        break;
+                    case StepKind.Attribute:
+                        VisitAttribute(step.Owner!, step.Attribute!, step.Value!, step.Path);
+                        break;
+                    case StepKind.NullElement:
+                        Report(step.Path, step.Owner!, step.Attribute!, $"Element of '{step.Attribute!.Name}' of {step.Owner!.RmName} is null.");
+                        break;
                 }
             }
         }
 
-        // Values whose CLR type is not registered (strings, boxed primitives) carry no RM structure.
+        // Values whose CLR type is not registered (strings, boxed primitives, subclasses defined outside
+        // this library) carry no RM structure the registry knows, so they are not walked.
         private void VisitObject(object value, InstancePath path)
         {
             if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info) || !_visited.Add(value))
@@ -85,7 +97,7 @@ public static class RmValidator
 
             for (var i = info.Attributes.Count - 1; i >= 0; i--)
             {
-                _pending.Push(new Step(value, path, info, info.Attributes[i]));
+                _pending.Push(new Step(StepKind.Attribute, value, path, info, info.Attributes[i]));
             }
         }
 
@@ -106,66 +118,75 @@ public static class RmValidator
 
             if (!attribute.IsContainer)
             {
-                _pending.Push(new Step(value, attributePath, Owner: null, Attribute: null));
+                _pending.Push(Step.Object(value, attributePath));
                 return;
             }
 
-            if (attribute.CardinalityLower is { } lower && value is ICollection { Count: var count } && count < lower)
+            // Containers of primitives (Octet, String, ...) hold no RM objects; enumerating a binary
+            // payload would box every byte, so only their size is checked.
+            var elements = RmTypeRegistry.TryGet(attribute.RmTypeName, out _) ? Elements(value, attributePath) : null;
+
+            // A null RM element is reported on its own and does not count towards the lower bound.
+            var count = elements?.Count(e => e.Value is not null) ?? (value as ICollection)?.Count;
+            if (attribute.CardinalityLower is { } lower && count < lower)
             {
                 Report(attributePath, owner, attribute, $"Attribute '{attribute.Name}' of {owner.RmName} has {count} elements; at least {lower} required.");
             }
 
-            // Containers of primitives (Octet, String, ...) hold no RM objects; enumerating a binary
-            // payload would box every byte.
-            if (RmTypeRegistry.TryGet(attribute.RmTypeName, out _))
+            for (var i = (elements?.Count ?? 0) - 1; i >= 0; i--)
             {
-                PushElements(value, attributePath);
+                var (element, elementPath) = elements![i];
+                _pending.Push(element is null
+                    ? new Step(StepKind.NullElement, null, elementPath, owner, attribute)
+                    : Step.Object(element, elementPath));
             }
         }
 
-        private void PushElements(object container, InstancePath path)
+        /// <summary>List elements with their index paths, or dictionary values with their key paths, in order.</summary>
+        private static List<(object? Value, InstancePath Path)> Elements(object container, InstancePath path)
         {
-            var elements = new List<Step>();
+            var elements = new List<(object? Value, InstancePath Path)>();
             if (container is IDictionary dictionary)
             {
                 foreach (DictionaryEntry entry in dictionary)
                 {
-                    AddElement(entry.Value, path.Element(Convert.ToString(entry.Key, CultureInfo.InvariantCulture)));
+                    elements.Add((entry.Value, path.Element(Convert.ToString(entry.Key, CultureInfo.InvariantCulture))));
                 }
-            }
-            else
-            {
-                var index = 0;
-                foreach (var element in (IEnumerable)container)
-                {
-                    AddElement(element, path.Element(index.ToString(CultureInfo.InvariantCulture)));
-                    index++;
-                }
+
+                return elements;
             }
 
-            for (var i = elements.Count - 1; i >= 0; i--)
+            var index = 0;
+            foreach (var element in (IEnumerable)container)
             {
-                _pending.Push(elements[i]);
+                elements.Add((element, path.Element(index.ToString(CultureInfo.InvariantCulture))));
+                index++;
             }
 
-            void AddElement(object? element, InstancePath elementPath)
-            {
-                if (element is not null)
-                {
-                    elements.Add(new Step(element, elementPath, Owner: null, Attribute: null));
-                }
-            }
+            return elements;
         }
 
         private void Report(InstancePath path, RmTypeInfo owner, RmAttributeInfo attribute, string message) =>
             Issues.Add(new RmValidationIssue(path.ToString(), owner.RmName, attribute.Name, message));
     }
 
-    /// <summary>
-    /// One unit of work: visit an object (<see cref="Attribute"/> null), or visit attribute
-    /// <see cref="Attribute"/> of <see cref="Owner"/> on the instance <see cref="Value"/> at <see cref="Path"/>.
-    /// </summary>
-    private readonly record struct Step(object Value, InstancePath Path, RmTypeInfo? Owner, RmAttributeInfo? Attribute);
+    private enum StepKind
+    {
+        /// <summary>Walk the object <see cref="Step.Value"/> found at <see cref="Step.Path"/>.</summary>
+        Object,
+
+        /// <summary>Check <see cref="Step.Attribute"/> of <see cref="Step.Owner"/> on the instance <see cref="Step.Value"/>.</summary>
+        Attribute,
+
+        /// <summary>Report the null element at <see cref="Step.Path"/> of container <see cref="Step.Attribute"/>.</summary>
+        NullElement,
+    }
+
+    /// <summary>One unit of work; see <see cref="StepKind"/> for which members each kind uses.</summary>
+    private readonly record struct Step(StepKind Kind, object? Value, InstancePath Path, RmTypeInfo? Owner, RmAttributeInfo? Attribute)
+    {
+        public static Step Object(object value, InstancePath path) => new(StepKind.Object, value, path, null, null);
+    }
 
     /// <summary>
     /// An instance path as a parent-linked list of segments, so building child paths is O(1) and the

@@ -133,6 +133,53 @@ public class RmValidatorTests
     }
 
     [Fact]
+    public void GivenClusterItemsHoldingOnlyNull_WhenCheckMandatory_ThenNullElementIsReportedAndDoesNotSatisfyTheLowerBound()
+    {
+        var cluster = new Cluster { Name = Text("cluster"), ArchetypeNodeId = "at0001", Items = [null!] };
+
+        var issues = RmValidator.CheckMandatory(cluster);
+
+        issues.Select(i => $"{i.Path}|{i.RmTypeName}|{i.AttributeName}|{i.Message}").ShouldBe(
+        [
+            "/items|CLUSTER|items|Attribute 'items' of CLUSTER has 0 elements; at least 1 required.",
+            "/items[0]|CLUSTER|items|Element of 'items' of CLUSTER is null.",
+        ]);
+    }
+
+    [Fact]
+    public void GivenNullBetweenListElements_WhenCheckMandatory_ThenItIsReportedInIndexOrderAmongSiblingIssues()
+    {
+        var tree = new ItemTree
+        {
+            Name = Text("t"),
+            ArchetypeNodeId = "at0001",
+            Items = [new Element { ArchetypeNodeId = "at0002" }, null!, new Element { ArchetypeNodeId = "at0003" }],
+        };
+
+        RmValidator.CheckMandatory(tree).Select(i => i.Path).ShouldBe(["/items[0]/name", "/items[1]", "/items[2]/name"]);
+    }
+
+    [Fact]
+    public void GivenDictionaryWithNullRmValue_WhenCheckMandatory_ThenItIsReportedAtTheKeyedPath()
+    {
+        var description = new ResourceDescription
+        {
+            OriginalAuthor = [],
+            LifecycleState = "published",
+            ParentResource = null,
+            Details = new Dictionary<string, ResourceDescriptionItem> { ["en"] = null! },
+        };
+
+        var issues = RmValidator.CheckMandatory(description);
+
+        issues.Select(i => $"{i.Path}|{i.Message}").ShouldBe(
+        [
+            "/parent_resource|Mandatory attribute 'parent_resource' of RESOURCE_DESCRIPTION is missing.",
+            "/details[en]|Element of 'details' of RESOURCE_DESCRIPTION is null.",
+        ]);
+    }
+
+    [Fact]
     public void GivenCycleInGraph_WhenCheckMandatory_ThenTerminatesAndReportsEachMissingOnce()
     {
         var parent = new Cluster { Name = Text("c"), ArchetypeNodeId = "at0001" };
