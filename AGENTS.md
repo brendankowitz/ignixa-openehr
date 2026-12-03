@@ -50,13 +50,14 @@ Use the smallest command that covers a change, then escalate. Do not add build o
 
 ### Repo guards
 
-`test/Ignixa.OpenEhr.RepoGuards.Tests` checks three mechanical parts of C-REPO@2 on every test run (it runs only when that project is built and tested). The other conventions, such as naming, package versions and test naming, are not checked by it and rely on review:
+`test/Ignixa.OpenEhr.RepoGuards.Tests` checks four mechanical parts of C-REPO@2 on every test run (it runs only when that project is built and tested). The other conventions, such as naming, package versions and test naming, are not checked by it and rely on review:
 
 1. Every `vendor/<source>/` has a non-empty `LICENSE` and a `SOURCE.md`.
 2. Every `src/**/Ignixa.OpenEhr.<Name>.csproj` has its matching `.Tests` project.
 3. Every csproj under `src/`, `test/` and `codegen/` is listed in `All.slnx`.
+4. Actual Git checks that `.opt` fixture paths under `vendor/`, `test/` and `deploy/` are not ignored; root Visual Studio `*.opt` files remain ignored.
 
-The guards look only at `*.csproj` files, so non-.NET content such as `test/conformance` or `deploy/` is never reported. A new project fails guard 3 until it is in `All.slnx`; that is intended.
+The project checks look only at `*.csproj` files, so non-.NET content such as `test/conformance` is outside those checks; guard 4 separately checks ignore behavior with actual Git. A new project fails guard 3 until it is in `All.slnx`; that is intended.
 
 ## Vendored sources
 
