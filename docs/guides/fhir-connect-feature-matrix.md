@@ -1,0 +1,154 @@
+# FHIR Connect feature matrix
+
+This guide lists what the FHIR Connect loader (`Ignixa.OpenEhr.FhirConnect`, contract C-FC@1) accepts in v0.1. It covers loading only. The engine (`$toopenehr`, `$tofhir`) is described separately.
+
+## Scope and pinned versions
+
+| Item | Value |
+| --- | --- |
+| Grammar | `FHIRConnect/v1.0.0` only |
+| Schemas | FHIRconnect-spec `5046a6dd9ee34f5a1de152301778f302c55e3b7b` (`vendor/fhirconnect-spec/schemas`, draft-07) |
+| Mapping library | FHIRconnect-mapping-lib `2ba7cf5dc9c37d135e06571ae0a8e58b702b3471` (`vendor/fhirconnect-mapping-lib`) |
+| FHIR version | R4 |
+
+## How loading works
+
+`FhirConnectRepository.Load(sources)` and `FhirConnectRepository.LoadDirectory(path)` return the repository and every issue. Loading is sequential.
+
+1. **Limits.** Each file is checked before it is parsed: at most `MaxFileBytes` (1 MiB), `MaxDepth` (64, capped at 1000) and `MaxNodes` (100,000). `LoadDirectory` checks the size on disk before opening a file, and loads at most `MaxFiles` (10,000) `*.yml`/`*.yaml` files. Over a limit, the file (or the whole directory) is rejected with `yaml-limit`.
+2. **YAML.** One document per file. Anchors, aliases, custom tags, duplicate keys and non-string keys are rejected. Plain scalars are typed with the YAML 1.2 core schema; quoted scalars stay strings; `.inf` and `.nan` are rejected.
+3. **Schema.** The document is validated against the pinned model or context schema.
+4. **Feature scan.** Every use of a construct rejected in v0.1 is reported with its feature id.
+5. **Typed model.** The loader also checks what the schema leaves open: manual items, `with.type`, conditions, directions, extension shape and key allowlists.
+6. **Resolution.** Accepted documents are registered by `metadata.name`. Each context is resolved: references, extension merge and slot rules.
+
+Rejection is per file. A file with any fatal issue is not registered, and every problem in it is reported with file, line and column. A context that depends on a rejected, missing or duplicated file is rejected too. Unrelated contexts still load. Nothing is skipped silently.
+
+Every issue is `Fatal` (the file or context is rejected) or `Warning` (accepted; something was tolerated).
+
+| Code | Meaning |
+| --- | --- |
+| `yaml-syntax`, `yaml-limit`, `yaml-unsupported` | The YAML cannot be read safely. |
+| `schema`, `unknown-key`, `missing-key`, `invalid-value` | The document is malformed. |
+| `unsupported-feature` | A construct rejected in v0.1; `FeatureId` names it. |
+| `normalized` | Warning: a tolerated irregularity was rewritten (see below). |
+| `extension-merge` | A malformed extension, or an append/overwrite target that is missing or ambiguous. |
+| `duplicate-name` | Two accepted files share a name. Models and extensions share one namespace, contexts another. Neither file is used. |
+| `unresolved-reference` | A context names a model, extension or context that no file declares. |
+| `context-rule` | A context breaks a context or sub-context rule. |
+| `dependency-rejected` | A context depends on a rejected or duplicated file, or on a failed sub-context. |
+| `ambiguous-template` | Returned by `TryGetRootContextByTemplateId` when several root contexts map one template. |
+
+Tolerance: a `mappings:` key with no items reads as YAML null, which the schema rejects. mapping-lib writes it in models with nothing mapped yet (`lebensphase.v0`, `study_details.v1`). The loader reads it as an empty list and reports a `normalized` warning at the key.
+
+## Constructs
+
+| Construct | Feature id | v0.1 status | Notes |
+| --- | --- | --- | --- |
+| `type: model` | | Supported | |
+| `type: extension` | | Supported | Needs `spec.extends`. Cannot carry a `preprocessor`. Every top-level mapping declares `extension`. |
+| `type: context` | | Supported | |
+| `grammar: FHIRConnect/v1.0.0` | | Supported | |
+| Any other grammar (for example `v0.0.1`) | `grammar` | Rejected at load | |
+| `metadata.name`, `metadata.version` | | Supported | The name is how other files refer to this one. |
+| `spec.system: FHIR`, `spec.version: R4` | | Supported | |
+| `spec.extends` | | Supported | Extensions only: the model it extends. |
+| `spec.unidirectional` | | Supported | `fhir->openehr` or `openehr->fhir`, any case. |
+| `spec.openEhrConfig.archetype`, `.revision` | | Supported | The revision is recorded, not checked. |
+| `spec.fhirConfig.structureDefinition` | | Supported | |
+| `spec.conceptmap` | `conceptmap` | Rejected at load | |
+| `context.profile` (`url`, `version`), `context.template` (`id`, `sem_ver`) | | Supported | Root contexts are found by `template.id`. |
+| `context.archetypes`, `context.extensions`, `context.start` | | Supported | `start` must be in `archetypes`. Each extension must extend a listed model. No entry may repeat. |
+| `context.contexts`, `context.scope` (`root`, `sub`) | | Supported | See sub-context rules below. |
+| `context.operational` | `operational` | Rejected at load | |
+| Mapping `name` | | Supported | Names may contain dots. |
+| Mapping `type` and `with.type` | | Supported | `NONE`, `QUANTITY`, `DATETIME`, `CODEABLECONCEPT`, `CODING`, `STRING`, `ID`, `IDENTIFIER`, `PROPORTION`. When both are given they must agree. |
+| Type `DOSAGE` | `type-dosage` | Rejected at load | No data-type IG equivalent. |
+| `with.fhir`, `with.openehr`, `with.value` | | Supported | |
+| `unidirectional` on a mapping or manual item | | Supported | |
+| `manual` items | | Supported | `name`, `fhir`/`openehr` path-value entries, `fhirCondition`, `openehrCondition`, `value`, `unidirectional`. |
+| `fhirCondition`, `openehrCondition` | | Supported | `targetRoot`, `targetAttribute` or `targetAttributes`, `criteria` or `criterias`, `identifying`. |
+| Operator `one of` | | Supported | Needs criteria. |
+| Operator `not of` | | Supported | Needs criteria. |
+| Operator `empty` | | Supported | Takes no criteria. |
+| Operator `not empty` | | Supported | Takes no criteria. |
+| Operator `type` | | Supported | Criteria are type names. |
+| `followedBy` | | Supported | |
+| `reference` (`resourceType`, `mappings`) | | Supported | Both forms are typed: an inline Bundle entry resource and a FHIR `Reference`. Slots inside `reference.mappings` are resolved. The engine resolves references inside the input Bundle only; it never fetches over the network. |
+| `slotArchetype` | | Supported | Must name a model listed in the context's `archetypes`. |
+| `slotContext` | | Supported | Must name a context listed in the context's `contexts`. Exclusive with `slotArchetype`. |
+| `extension: add` | | Supported | Appended to the end of the top-level mappings. A nested `add` marker is ignored with a warning. |
+| `extension: append` with `appendTo` | | Supported | The extension mapping's `followedBy.mappings` (non-empty) are appended to the target's `followedBy`. Only `name`, `extension`, `appendTo` and `followedBy` are allowed. |
+| `extension: overwrite` | | Supported | The target, named by the mapping's `name`, is replaced in place. The replacement keeps the target's name. |
+| Nested `append` or `overwrite` | | Rejected at load (`invalid-value`) | Methods act on top-level extension mappings only. |
+| `preprocessor.fhirCondition`, `preprocessor.openehrCondition` | | Supported | |
+| `preprocessor.hierarchy` (`with`, `split.fhir`/`split.openehr` with `create`, `path`, `unique`) | | Supported | |
+| `link` (mapping or manual item) | `link` | Rejected at load | |
+| `mappingCode` | `mappingCode` | Rejected at load | |
+| `conceptmap` (mapping) | `conceptmap` | Rejected at load | |
+| `$context` variable in any path or expression | `operational` | Rejected at load | Any value starting with `$context`. |
+| Any other key | | Rejected at load (`unknown-key`) | Unknown keys are errors, not features. |
+
+### Extension merge
+
+A context applies its extensions, in the order it lists them, to the model each one extends. Within an extension, mappings apply in file order. Each change sees the result of the earlier ones. The merge is local to the context: two contexts can extend one model differently. The model file is never changed, and a model with no extension in the context is shared as-is. Each merged mapping keeps the location of the file that contributed it.
+
+An `appendTo` or `overwrite` name selects its target in two steps:
+
+1. **Exact name.** The name is matched against every mapping in the tree, at any depth. Names may contain dots, so `eventParent.code` first matches a mapping named exactly that.
+2. **Dotted path.** If nothing matched and the name has a dot, it is read as a path of names. The path starts at a top-level mapping and descends through `followedBy` and `reference.mappings`. Each step matches a whole mapping name, so `a.b.c` also works when a name contains a dot.
+
+The name must select exactly one mapping. A missing or ambiguous target is fatal (`extension-merge`), and the message lists the dotted paths of all candidates. A bare name works for a nested target when it is unique (KDS overwrites `status`, which exists only under `eventParent`). A top-level mapping whose name also occurs nested cannot be targeted: its bare name is ambiguous. The EEHRxF lab extension's `eventTime` overwrite is such a case.
+
+### Sub-contexts
+
+| Rule | Issue |
+| --- | --- |
+| `slotContext` not listed under `contexts` | `context-rule` |
+| `slotContext` whose `with.openehr` starts with `$reference` | `context-rule` |
+| A cycle of `contexts` references | `context-rule` on every context on the cycle |
+| A `scope: sub` context listed under no context's `contexts` | `context-rule` |
+| The start model of a `scope: sub` context slots a COMPOSITION model | `context-rule` |
+| A listed sub-context that fails | `dependency-rejected` |
+
+A `scope: sub` context is never found by template id. A root context may also be listed under `contexts`.
+
+## Checks left to the engine
+
+Some rules need the operational template (OPT) or the input data, so loading does not check them:
+
+- the sub-context `template.id` is the template embedded at the slot node of the parent template;
+- the sub-context `start` archetype matches the archetype in the slot's `openehr` path;
+- openEHR paths exist in the template, and FHIR paths exist in the resource;
+- a `reference` target is missing, ambiguous or of the wrong type in the input Bundle.
+
+## v0.1 vertical slices
+
+| Slice | Load set | Notes |
+| --- | --- | --- |
+| Blood pressure | `vendor/openfhir-fixtures/ported/blood_pressure` | openFHIR fixture ported to `FHIRConnect/v1.0.0`. The `feederAudit` mappings (`mappingCode`) are removed from both models. Template `Blood Pressure`; start `openEHR-EHR-COMPOSITION.blood_pressure.v0`, which reaches `OBSERVATION.blood_pressure.v2` through a `reference` slot. |
+| Lab result | `vendor/fhirconnect-mapping-lib/ported/kds-laborbericht` | KDS Laborbericht, template `KDS_Laborbericht`. The port removes only the mappings that use `link`. |
+
+Why KDS Laborbericht and not "laboratory_test_result.v1 to Observation":
+
+- mapping-lib maps `OBSERVATION.laboratory_test_result.v1` to `DiagnosticReport`. The analyte cluster `CLUSTER.laboratory_test_analyte.v1` maps to `Observation`, reached from `DiagnosticReport.result` through `reference` and `slotArchetype`. One cluster per result gives repetition and slots.
+- The only lab OPT and fixtures under an allowed licence are openFHIR's `kds/laborbericht`.
+- The unmodified KDS project does not load: its lab models use `link`, so the context is rejected with `dependency-rejected`.
+
+## Expected rejections in the vendored mapping-lib model/ corpus
+
+Every other file under `vendor/fhirconnect-mapping-lib/model/` loads with no fatal issue. Each file below is rejected only for the listed features. A test checks this table against the loader.
+
+| File | Feature ids |
+| --- | --- |
+| `model/action/org.openehr/medication.v1.yml` | `link` |
+| `model/admin_entry/org.highmed/person_data.v0.yml` | `link` |
+| `model/cluster/org.openehr/dosage.v2.BackboneElement.yml` | `mappingCode` |
+| `model/cluster/org.openehr/dosage.v2.yml` | `mappingCode` |
+| `model/cluster/org.openehr/laboratory_test_analyte.v1.yml` | `link` |
+| `model/cluster/org.openehr/specimen.v1.yml` | `link` |
+| `model/cluster/org.openehr/timing_daily.v1.yml` | `mappingCode` |
+| `model/cluster/org.openehr/timing_non_daily.yml` | `mappingCode` |
+| `model/evaluation/org.openehr/vital_status.v1.yml` | `link` |
+| `model/observation/org.openehr/laboratory_test_result.v1.yml` | `link` |
+| `model/observation/org.openehr/medication_statement.v0.yml` | `link` |
