@@ -59,6 +59,11 @@ internal sealed class DocumentMapper
 
     private ModelDocument? MapModel(JsonObject root, FhirConnectDocumentKind kind, string? grammar, MappingMetadata? metadata, MappingSpec? spec)
     {
+        if (kind == FhirConnectDocumentKind.Extension)
+        {
+            ExtensionRules.Check(root, _issues);
+        }
+
         var preprocessor = MapPreprocessor(root);
         var mappings = _mappings.MapList(_fields.Array(root, Root, "mappings"), "/mappings", nested: false);
         return grammar is null || metadata is null || spec is null
