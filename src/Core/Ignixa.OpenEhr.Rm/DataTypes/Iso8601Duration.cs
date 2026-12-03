@@ -55,7 +55,11 @@ public readonly record struct Iso8601Duration
     /// <summary>Gets the minutes component, or null when absent.</summary>
     public int? Minutes { get; }
 
-    /// <summary>Gets the seconds component (scale as written, for example 0.250), or null when absent.</summary>
+    /// <summary>
+    /// Gets the seconds component, or null when absent. The value is numerically exact, and its scale
+    /// follows the written digits only up to <see cref="decimal"/>'s 28 decimal places (excess trailing
+    /// zeros are dropped). The text exactly as written is retained only in <see cref="DvDuration.Value"/>.
+    /// </summary>
     public decimal? Seconds { get; }
 
     /// <summary>Parses <paramref name="s"/>, returning false when it is not a valid duration.</summary>
