@@ -1,0 +1,89 @@
+<Project>
+
+  <!-- NuGet package metadata. -->
+  <PropertyGroup>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Product>Ignixa openEHR</Product>
+    <RepositoryUrl>https://github.com/brendankowitz/ignixa-openehr</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/brendankowitz/ignixa-openehr</PackageProjectUrl>
+    <PackageTags>openehr;fhir;fhir-connect;healthcare</PackageTags>
+    <Authors>Ignixa Contributors</Authors>
+    <Company>Ignixa Contributors</Company>
+    <Copyright>Copyright © Ignixa Contributors. All rights reserved.</Copyright>
+  </PropertyGroup>
+
+  <!--
+    Compiler and analyzer policy. Warnings are errors, and analyzers run at latest-All in every
+    configuration. NoWarn is the deliberate baseline shared with the sibling Ignixa repositories
+    (ignixa-fhir); it is not a place for ad hoc suppressions. NU1900 is the audit connectivity
+    warning (the vulnerability feed being unreachable). Vulnerability audit warnings
+    (NU1901-NU1904) are never suppressed. CA1707 covers test names such as
+    GivenContext_WhenAction_ThenResult.
+  -->
+  <PropertyGroup>
+    <TargetFramework Condition="'$(TargetFrameworks)' == ''">net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsAsErrors/>
+    <NoWarn>$(NoWarn);NU1603;NU1900;SA1623;SA1200;SA1600;SA1101;CA1034;CA1054;CA1812;CA1822;CA1062;CA1305;CA2201;CA1508;CA1056;CA1031;IDE0073;IDE0052;CA1852;SYSLIB0045;CA1872;CA2263;CA1863;CA1865;CA1860;CA1859;CA1851;CA1514;CA1854;CA1311;CA1515;CA1707;CA1873;CA1875;CA2024</NoWarn>
+    <AnalysisLevel>latest-All</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <RunAnalyzersDuringBuild>true</RunAnalyzersDuringBuild>
+    <RunAnalyzersDuringLiveAnalysis>true</RunAnalyzersDuringLiveAnalysis>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+
+  <!-- Reproducible builds (Source Link is disabled below). -->
+  <PropertyGroup>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <!--
+      Source Link is disabled unconditionally. This repository uses the SHA-256 git object format (the
+      GitHub remote advertises it too), and the SDK's Source Link rejects 64-character commit ids with
+      "not a valid commit hash", which fails every build, CI included. Re-enable it (remove this
+      property) once the SDK accepts SHA-256 revision ids.
+    -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <Deterministic>true</Deterministic>
+    <DebugType>embedded</DebugType>
+    <IncludeSymbols>false</IncludeSymbols>
+    <HighEntropyVA>true</HighEntropyVA>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <!-- Target the latest patch release of the runtime shipped with the current SDK. -->
+    <TargetLatestRuntimePatch>true</TargetLatestRuntimePatch>
+  </PropertyGroup>
+
+  <!-- Static version: GitVersion.MsBuild cannot open this SHA-256 repository (see AGENTS.md, "Versioning"). -->
+  <PropertyGroup>
+    <VersionPrefix>0.1.0</VersionPrefix>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DotNet.ReproducibleBuilds" PrivateAssets="All" />
+  </ItemGroup>
+
+  <!-- Test projects are never packed. -->
+  <Choose>
+    <When Condition="$(MSBuildProjectName.Contains('Test'))">
+      <PropertyGroup>
+        <IsPackable>false</IsPackable>
+      </PropertyGroup>
+    </When>
+  </Choose>
+
+  <!--
+    PackageReadmeFile and the README ItemGroup share one condition anchored to
+    $(MSBuildProjectDirectory). A bare Exists('README.md') in a PropertyGroup or ItemGroup resolves
+    against the current working directory, which is the repository root for CI and most local
+    invocations, so it would always be true and produce NU5039 for projects without a README.
+  -->
+  <PropertyGroup Condition="Exists('$(MSBuildProjectDirectory)\README.md')">
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)\README.md')">
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
