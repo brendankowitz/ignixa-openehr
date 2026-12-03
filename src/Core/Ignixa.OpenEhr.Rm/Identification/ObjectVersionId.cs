@@ -34,7 +34,7 @@ public partial class ObjectVersionId
     /// Parses <c>object_id::creating_system_id::version_tree_id</c>. The object id must be a UID, the system id non-empty
     /// without whitespace, control characters, <c>/</c>, <c>?</c> or <c>#</c>, that neither contains <c>::</c> nor starts
     /// or ends with <c>:</c>, and the version tree id <c>trunk</c> or <c>trunk.branch.version</c> of positive integers
-    /// without leading zeros.
+    /// without leading zeros. A valid id is not necessarily safe to place raw in a URI or header; encode it for that context.
     /// </summary>
     /// <exception cref="FormatException"><paramref name="s"/> is malformed; the message names the input and failing part.</exception>
     public static ObjectVersionId Parse(string s)
@@ -117,8 +117,9 @@ public partial class ObjectVersionId
         UidSyntax.IsValid(objectId) ? null : $"object_id '{objectId}' is not a UID";
 
     // A leading or trailing ':' would merge with the '::' separator and move the boundary on reparse, so it cannot round-trip.
-    // Control characters and the URI delimiters '/', '?' and '#' are rejected so that a version id can later be placed in a
-    // route segment or header without escaping ambiguities or injection.
+    // Control characters and '/', '?' and '#' are rejected to rule out the most obvious path, query and header splitting.
+    // That does not make a valid id safe to interpolate raw: other characters (for example '%', '"', non-ASCII) may still
+    // need URI encoding or be invalid in a quoted ETag, so callers must format and encode the id for their HTTP context.
     private static string? CheckCreatingSystemId(string system) =>
         system.Length == 0
             || system.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '/' or '?' or '#')
