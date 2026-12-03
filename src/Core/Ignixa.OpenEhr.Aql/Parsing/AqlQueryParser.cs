@@ -782,18 +782,21 @@ internal sealed class AqlQueryParser
                 Advance();
                 return new AqlStringLiteral(token.Text, token.Position);
             case TokenKind.Number:
+                // Validate before Advance: lexing the next token can throw and would mask this issue.
+                AqlLiteral number = ParseNumber(token.Text, token.Position);
                 Advance();
-                return ParseNumber(token.Text, token.Position);
+                return number;
             case TokenKind.Minus:
-                Advance();
-                Token digits = _current;
+                Token digits = Peek();
                 if (digits.Kind != TokenKind.Number)
                 {
                     throw Syntax($"Expected a number after '-', found {digits.Describe()}.", digits.Position);
                 }
 
+                AqlLiteral negative = ParseNumber("-" + digits.Text, token.Position);
                 Advance();
-                return ParseNumber("-" + digits.Text, token.Position);
+                Advance();
+                return negative;
             case TokenKind.Parameter:
                 Advance();
                 return new AqlParameter(token.Text, token.Position);

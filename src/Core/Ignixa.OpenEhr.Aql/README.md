@@ -122,7 +122,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - The `NULL` literal (use `NOT EXISTS`)
 - URIs in `MATCHES`
 - Real literals a `decimal` cannot hold without rounding: more than 28 significant fractional digits, or a significand of 2^96 or more. These are rejected rather than silently rounded; trailing fractional zeros do not count.
-- Exponent notation (`1e5`, `2.5E-3`, `-1e+5`) in any number, including `LIMIT` and `OFFSET`; the issue is positioned at the start of the literal, its minus sign included. An `e` with no digits after its optional sign is not an exponent and stays an ordinary syntax error.
+- Exponent notation (`1e5`, `2.5E-3`, `-1e+5`) in any number, including `LIMIT` and `OFFSET`; the issue is positioned at the start of the literal, its minus sign included. An `e` with no digits after its optional sign is not an exponent and stays an ordinary syntax error. The literal is judged before the parser reads the token after it, so this issue (and the over-precise real literal issue) is reported even when an illegal token such as `+` or `~` follows.
 
 ## Limits
 

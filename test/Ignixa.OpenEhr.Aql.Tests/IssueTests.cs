@@ -163,6 +163,31 @@ public class IssueTests
         issue.Message.ShouldContain(literal);
     }
 
+    [Theory]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 1e5 +", 41, "exponent notation")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 1e5+", 41, "exponent notation")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = -1e5 +", 41, "exponent notation")]
+    [InlineData("SELECT o/items[x/a=1e5 +] FROM OBSERVATION o", 20, "exponent notation")]
+    [InlineData("SELECT o/items[x/a=-1e5 +] FROM OBSERVATION o", 20, "exponent notation")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {1, 2e3 +}", 51, "exponent notation")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {1, -2e3 ~}", 51, "exponent notation")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 1e2 +", 35, "exponent notation")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT -1e2 +", 35, "exponent notation")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET 1e1 +", 45, "exponent notation")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -1e1 ~", 45, "exponent notation")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 0.12345678901234567890123456789 ~", 41, "real literal beyond decimal precision")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = -0.12345678901234567890123456789 ~", 41, "real literal beyond decimal precision")]
+    [InlineData("SELECT o/items[x/a=0.12345678901234567890123456789 ~] FROM OBSERVATION o", 20, "real literal beyond decimal precision")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {1, 0.12345678901234567890123456789 ~}", 51, "real literal beyond decimal precision")]
+    public void GivenUnsupportedNumericLiteralFollowedByIllegalToken_WhenParsed_ThenTheLiteralIssueIsReportedNotTheLaterToken(string text, int column, string construct)
+    {
+        AqlIssue issue = Aql.SingleIssue(text);
+
+        issue.Kind.ShouldBe(AqlIssueKind.Unsupported);
+        issue.Construct.ShouldBe(construct);
+        issue.Position.ShouldBe(new AqlPosition(1, column));
+    }
+
     [Fact]
     public void GivenExponentLiteralOnLaterLine_WhenParsed_ThenIssueIsAtItsLiteral()
     {
