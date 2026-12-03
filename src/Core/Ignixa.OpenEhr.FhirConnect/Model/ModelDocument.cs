@@ -25,4 +25,7 @@ public sealed record ModelDocument(
     public override FhirConnectDocumentKind Kind { get; } = Kind is FhirConnectDocumentKind.Model or FhirConnectDocumentKind.Extension
         ? Kind
         : throw new ArgumentOutOfRangeException(nameof(Kind), Kind, "A model document is a model or an extension.");
+
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<Mapping> Mappings { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(Mappings);
 }

@@ -31,4 +31,13 @@ public sealed record ContextDocument(
 {
     /// <inheritdoc/>
     public override FhirConnectDocumentKind Kind => FhirConnectDocumentKind.Context;
+
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<string> Archetypes { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(Archetypes);
+
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<string> Extensions { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(Extensions);
+
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<string> Contexts { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(Contexts);
 }

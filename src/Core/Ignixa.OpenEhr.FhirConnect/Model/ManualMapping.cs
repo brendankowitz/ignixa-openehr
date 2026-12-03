@@ -21,4 +21,11 @@ public sealed record ManualMapping(
     MappingCondition? OpenEhrCondition,
     string? Value,
     MappingDirection? Unidirectional,
-    SourceLocation Location);
+    SourceLocation Location)
+{
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<ManualEntry> Fhir { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(Fhir);
+
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<ManualEntry> OpenEhr { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(OpenEhr);
+}

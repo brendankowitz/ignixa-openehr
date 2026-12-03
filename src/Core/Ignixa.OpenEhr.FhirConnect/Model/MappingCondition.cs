@@ -17,4 +17,11 @@ public sealed record MappingCondition(
     ConditionOperator Operator,
     IReadOnlyList<string> Criteria,
     bool Identifying,
-    SourceLocation Location);
+    SourceLocation Location)
+{
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<string> TargetAttributes { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(TargetAttributes);
+
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<string> Criteria { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(Criteria);
+}

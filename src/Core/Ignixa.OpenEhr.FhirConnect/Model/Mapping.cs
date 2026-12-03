@@ -33,4 +33,11 @@ public sealed record Mapping(
     ReferenceMapping? Reference,
     string? SlotArchetype,
     string? SlotContext,
-    SourceLocation Location);
+    SourceLocation Location)
+{
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<ManualMapping> Manual { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(Manual);
+
+    /// <summary>Gets an immutable snapshot of the list given at construction or by <c>with</c>.</summary>
+    public IReadOnlyList<Mapping> FollowedBy { get; init => field = ModelList.Snapshot(value); } = ModelList.Snapshot(FollowedBy);
+}
