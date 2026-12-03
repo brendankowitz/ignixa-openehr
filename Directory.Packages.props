@@ -1,6 +1,6 @@
 <Project>
   <!--
-    C-REPO@1: every planned package version is declared here. Add or change a version only through the
+    C-REPO@2: every planned package version is declared here. Add or change a version only through the
     scaffold owner. Versions come from ignixa-fhir where it declares the package, otherwise the latest
     stable release resolvable from the configured NuGet feed when the scaffold was created, and every
     entry was restore-probed.
@@ -28,11 +28,16 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.10" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.10" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="6.1.5" />
+    <!-- Schema deployer (versioned DACPAC/script deployment). 170.4.83 is the ignixa-fhir pin, not the newest
+         (170.6.60); its transitive ScriptDom (180.18.1) and SqlClient (6.1.5) floors are already satisfied here. -->
+    <PackageVersion Include="Microsoft.SqlServer.DacFx" Version="170.4.83" />
     <!-- ASP.NET Core and HTTP -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.10" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.10" />
-    <!-- Latest 10.x release, matching the net10.0 target framework (an 11.x release also exists). -->
-    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.11.1" />
+    <!-- Latest stable release. It ships a net10.0 asset, restored with no warnings, and passed a net10 compile plus
+         runtime smoke test (AddStandardResilienceHandler on runtime 10.0.15), so it does not conflict with the SDK.
+         Versions were read from the configured feed (a nuget.org mirror); nuget.org itself was unreachable. -->
+    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.0.1" />
     <!-- Observability -->
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />

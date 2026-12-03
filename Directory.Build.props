@@ -30,15 +30,16 @@
     <NuGetAuditMode>all</NuGetAuditMode>
   </PropertyGroup>
 
-  <!-- Reproducible builds and Source Link. -->
+  <!-- Reproducible builds (Source Link is disabled below). -->
   <PropertyGroup>
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
     <!--
-      The SDK's Source Link rejects SHA-256 git object ids ("not a valid commit hash"), so local builds
-      in a SHA-256 repository fail. Source Link only matters for published artifacts, which CI builds
-      from a SHA-1 GitHub repository, so it is enabled for CI builds only.
+      Source Link is disabled unconditionally. This repository uses the SHA-256 git object format (the
+      GitHub remote advertises it too), and the SDK's Source Link rejects 64-character commit ids with
+      "not a valid commit hash", which fails every build, CI included. Re-enable it (remove this
+      property) once the SDK accepts SHA-256 revision ids.
     -->
-    <EnableSourceLink Condition="'$(ContinuousIntegrationBuild)' != 'true'">false</EnableSourceLink>
+    <EnableSourceLink>false</EnableSourceLink>
     <Deterministic>true</Deterministic>
     <DebugType>embedded</DebugType>
     <IncludeSymbols>false</IncludeSymbols>

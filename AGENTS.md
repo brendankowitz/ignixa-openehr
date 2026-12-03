@@ -4,30 +4,31 @@ This is the single source of repository guidance for coding agents and contribut
 
 ## Project Overview
 
-Ignixa openEHR is a FHIR-openEHR bridge built on [Ignixa](https://github.com/brendankowitz/ignixa-fhir). It converts in both directions between FHIR resources and openEHR compositions using the FHIR Connect mapping format, and syncs an Ignixa FHIR server with an openEHR CDR (EHRbase).
+Ignixa openEHR is an openEHR server built on [Ignixa](https://github.com/brendankowitz/ignixa-fhir), with built-in FHIR integration, for .NET. It stores openEHR data natively in SQL Server, serves the openEHR REST API, and converts between FHIR resources and openEHR compositions using the FHIR Connect mapping format.
 
-The design is [ADR 2612](docs/adr/adr-2612-ignixa-openehr-architecture.md). Read it before changing structure. In short:
+The design is [ADR 2612](docs/adr/adr-2612-ignixa-openehr-architecture.md) (revision 2, which supersedes the earlier bridge design). Read it before changing structure. In short:
 
-- **EHRbase is the openEHR system of record; Ignixa stays the FHIR system of record.** The bridge is a standalone .NET service that calls Ignixa over FHIR REST and EHRbase over openEHR REST 1.1. Nothing changes in ignixa-fhir.
-- **The bridge reaches the CDR through the `ICdrGateway` port.** Today the REST client implements it; a future local CDR would implement the same port.
+- **The server is the openEHR system of record; Ignixa FHIR stays the FHIR system of record.** There is no EHRbase and no openFHIR deployment. The server owns openEHR storage, and the FHIR Connect engine and the FHIR integration are built in.
+- **Sync is one-way, FHIR to openEHR**, with `$tofhir` available on demand. Nothing changes in ignixa-fhir.
+- **Tenancy.** openEHR routes live under `/tenant/{tenantId}/openehr/v1` (`/openehr/v1` is also accepted in single-tenant mode). Tenant 0 is reserved and never exposed.
 - **Mappings are lossy.** Every conversion reports fidelity and issues.
 
 ### Repository layout
 
 ```text
-src/Core/            reusable NuGet-packable libraries (Ignixa.OpenEhr.*): Rm, Serialization,
-                     Templates, Paths, Fhir.DataTypes, FhirConnect, Client
-src/Application/     bridge service: Bridge.Domain, Bridge.Application (Medino CQRS), Bridge.Api, Bridge.Web
-src/DataLayer/       Bridge.DataLayer.InMemory, Bridge.DataLayer.SqlServer (EF Core)
+src/Core/            reusable NuGet-packable libraries (Ignixa.OpenEhr.*): Rm, Serialization, Templates,
+                     Paths, Aql, Fhir.DataTypes, FhirConnect, Client
+src/Application/     the server: Ignixa.OpenEhr.Domain, Application (Medino CQRS), Api, Web
+src/DataLayer/       Ignixa.OpenEhr.DataLayer.InMemory, Ignixa.OpenEhr.DataLayer.SqlServer
 codegen/             Ignixa.OpenEhr.Rm.Generator (BMM -> C# into Generated/, committed)
-test/                Ignixa.OpenEhr.<Project>.Tests, E2E tests, and the repo guards
+test/                Ignixa.OpenEhr.<Project>.Tests, Ignixa.OpenEhr.E2ETests, the repo guards, and
+                     test/conformance (the non-.NET openEHR CNF Robot runner; it has no csproj)
 vendor/<source>/     third-party specs, schemas and fixtures (see "Vendored sources")
-deploy/              docker compose reference deployments
+deploy/              docker compose reference deployment: Ignixa FHIR, SQL Server, Ignixa openEHR server
 docs/adr, docs/guides
 ```
 
-Bridge layering mirrors ignixa-fhir: `API -> Application -> Domain <- DataLayer`. Only the scaffold (build configuration, repo guards, docs, CI) exists so far; the projects above are added by their owners.
-
+The server layering mirrors ignixa-fhir: `Api -> Application -> Domain <- DataLayer`. Only the scaffold (build configuration, repo guards, docs, CI) exists so far; the projects above are added by their owners.
 ## Build, Test, and Run
 
 - Restore with `dotnet restore All.slnx`.
@@ -38,7 +39,7 @@ Bridge layering mirrors ignixa-fhir: `API -> Application -> Domain <- DataLayer`
 
 Use the smallest command that covers a change, then escalate. Do not add build or test tooling the task does not need.
 
-## Contract C-REPO@1 (repository conventions)
+## Contract C-REPO@2 (repository conventions)
 
 - Namespaces are `Ignixa.OpenEhr.*`; the target framework is `net10.0` (default in `Directory.Build.props`).
 - `Directory.Packages.props` pre-declares every planned package version (central package management, transitive pinning on). Add or bump a version only through the scaffold owner. Reference packages in a csproj without a `Version`.
@@ -49,13 +50,13 @@ Use the smallest command that covers a change, then escalate. Do not add build o
 
 ### Repo guards
 
-`test/Ignixa.OpenEhr.RepoGuards.Tests` enforces the mechanical parts of C-REPO@1 on every test run:
+`test/Ignixa.OpenEhr.RepoGuards.Tests` checks three mechanical parts of C-REPO@2 on every test run (it runs only when that project is built and tested). The other conventions, such as naming, package versions and test naming, are not checked by it and rely on review:
 
 1. Every `vendor/<source>/` has a non-empty `LICENSE` and a `SOURCE.md`.
 2. Every `src/**/Ignixa.OpenEhr.<Name>.csproj` has its matching `.Tests` project.
 3. Every csproj under `src/`, `test/` and `codegen/` is listed in `All.slnx`.
 
-A new project fails guard 3 until it is in `All.slnx`; that is intended.
+The guards look only at `*.csproj` files, so non-.NET content such as `test/conformance` or `deploy/` is never reported. A new project fails guard 3 until it is in `All.slnx`; that is intended.
 
 ## Vendored sources
 
@@ -80,19 +81,18 @@ Rules:
 - GitVersion.MsBuild 6.5.1: `LibGit2Sharp.LibGit2SharpException: unknown object format 'sha256'`, then `MSB3073` from `GitVersion.MsBuild.targets`.
 - GitVersion.MsBuild 7.0.1: `Repositories using the 'sha256' object format are not supported yet.`, then `MSB3073`.
 
-Neither the package, its `PackageVersion`, nor `GitVersion.yml` is present. If the repository is ever built from a SHA-1 clone, GitVersion can be reintroduced by the scaffold owner.
+Neither the package, its `PackageVersion`, nor `GitVersion.yml` is present. GitVersion can be reintroduced by the scaffold owner if the repository stops using SHA-256.
 
-Related: the SDK's Source Link rejects SHA-256 commit ids ("not a valid commit hash"), so `Directory.Build.props` enables Source Link only for CI builds (`ContinuousIntegrationBuild`), which build from GitHub's SHA-1 repository.
-
+The same limitation affects Source Link. The SDK's Source Link rejects 64-character SHA-256 commit ids ("not a valid commit hash"), including for GitHub Actions builds (the GitHub remote advertises SHA-256), so `Directory.Build.props` sets `EnableSourceLink` to `false` unconditionally. Remove that property when the SDK accepts SHA-256 revision ids. `ContinuousIntegrationBuild` (set for GitHub Actions) and the reproducible-builds package stay on.
 ## Architecture Rules
 
-- Business logic stays out of API endpoints. Use Minimal APIs in `*Endpoints.cs`; do not add MVC controllers.
-- Application features use immutable command/query records and separate Medino `IRequestHandler` types. Register services through Autofac.
-- Application and DataLayer depend on Ignixa abstractions, not `Hl7.Fhir.*` packages.
-- Prefer FHIRPath (`Ignixa.FhirPath`) for FHIR navigation over direct JSON traversal.
-- Every asynchronous API accepts a `CancellationToken` named `cancellationToken`.
+- **Layer boundaries.** `Api -> Application -> Domain <- DataLayer`. Domain has no references to Application, Api or DataLayer; the DataLayer implements Domain ports (stores, `IAqlExecutor`); Web is the host. Core libraries (`src/Core`) depend on nothing under `src/Application` or `src/DataLayer`.
+- **Minimal APIs.** Business logic stays out of API endpoints. Use Minimal APIs in `*Endpoints.cs`; do not add MVC controllers. Endpoints call Medino requests only.
+- **Medino.** Application features use immutable command/query records and separate Medino `IRequestHandler` types. Register services through Autofac.
+- **CancellationToken.** Every asynchronous API accepts a `CancellationToken` named `cancellationToken` and passes it through.
+- Application and DataLayer depend on Ignixa abstractions, not `Hl7.Fhir.*` packages. Prefer FHIRPath (`Ignixa.FhirPath`) for FHIR navigation over direct JSON traversal.
 - Every mapping conversion reports fidelity and issues; never drop data silently.
-
+- Tenant 0 is reserved: no route, token or configuration may address it.
 ## Coding Conventions
 
 Carried over from ignixa-fhir:

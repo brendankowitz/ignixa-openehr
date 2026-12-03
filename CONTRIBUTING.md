@@ -12,7 +12,7 @@ Thank you for your interest in contributing. [`AGENTS.md`](AGENTS.md) is the dev
 
 - **SDK**: .NET SDK 10.0.401 or a later compatible SDK selected by `global.json`.
 - **IDE**: Visual Studio, VS Code or Rider.
-- **Docker**: needed only for integration and E2E suites that run SQL Server, EHRbase or openFHIR.
+- **Docker**: needed only for integration and E2E suites that run SQL Server or the compose deployment (Ignixa FHIR, SQL Server, Ignixa openEHR server). The openEHR conformance runner under `test/conformance` is not .NET and has its own instructions.
 
 ## Building and Testing
 
@@ -22,13 +22,13 @@ dotnet build All.slnx -warnaserror
 dotnet test All.slnx --filter "Category!=Integration&Category!=E2E"
 ```
 
-CI runs the same commands. The repo guards in `test/Ignixa.OpenEhr.RepoGuards.Tests` check that:
+CI runs the same commands. The repo guards in `test/Ignixa.OpenEhr.RepoGuards.Tests` check three mechanical rules (conventions such as naming and package versions are reviewed, not checked):
 
 - every vendored source has a `LICENSE` and `SOURCE.md`;
 - every `src` library has a matching `.Tests` project;
 - every project is listed in `All.slnx`.
 
-New projects and new package versions go through the scaffold owner (contract C-REPO@1).
+New projects and new package versions go through the scaffold owner (contract C-REPO@2).
 
 ## Vendoring third-party material
 
