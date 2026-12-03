@@ -14,8 +14,12 @@ namespace Ignixa.OpenEhr.Rm.Generator;
 /// Other files (such as <c>.gitattributes</c>) are kept.
 /// </summary>
 /// <remarks>
-/// The output folder itself must not be a symbolic link or junction, and enumeration never descends
-/// into one, so cleanup cannot delete files outside the output folder.
+/// A preflight runs before anything is deleted or written and refuses (throws) when:
+/// two generated paths differ only by letter case; the output folder, or any existing folder or file
+/// on the way to a destination, is a symbolic link or junction (or a destination would resolve
+/// outside the output folder); or an existing folder differs from a generated folder only by letter
+/// case and holds something cleanup does not delete, so on a case-insensitive file system it would
+/// survive with the wrong spelling. Enumeration never descends into links.
 /// </remarks>
 public static class GeneratedFileWriter
 {
@@ -33,40 +37,36 @@ public static class GeneratedFileWriter
 
     /// <param name="outputDirectory">The folder to write into; created when missing.</param>
     /// <param name="files">Contents keyed by path relative to <paramref name="outputDirectory"/>, with forward slashes.</param>
-    /// <exception cref="InvalidOperationException">Two generated paths differ only by letter case; nothing is touched.</exception>
-    /// <exception cref="IOException">The output folder is a symbolic link or junction; nothing is touched.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Two generated paths differ only by letter case, or a path is not a plain relative path; nothing is touched.
+    /// </exception>
+    /// <exception cref="IOException">The preflight found a link or a wrong-case folder; nothing is touched.</exception>
     public static GeneratedFileWriteResult Write(string outputDirectory, IReadOnlyDictionary<string, string> files)
     {
-        EnsureNoCaseOnlyDifferences(files.Keys);
-        if (Directory.Exists(outputDirectory) && new DirectoryInfo(outputDirectory).Attributes.HasFlag(FileAttributes.ReparsePoint))
-        {
-            throw new IOException($"Output folder {outputDirectory} is a symbolic link or junction; refusing to clean it.");
-        }
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory));
+        var expectedFolders = ExpectedFolders(files.Keys);
+        Preflight(root, files.Keys, expectedFolders);
 
-        Directory.CreateDirectory(outputDirectory);
-
+        Directory.CreateDirectory(root);
         var staleDeleted = 0;
-        foreach (var path in Directory.EnumerateFiles(outputDirectory, "*.cs", SkipLinks).ToList())
+        foreach (var path in Directory.EnumerateFiles(root, "*.cs", SkipLinks).ToList())
         {
             File.Delete(path);
-            if (!files.ContainsKey(Path.GetRelativePath(outputDirectory, path).Replace('\\', '/')))
+            if (!files.ContainsKey(RelativePath(root, path)))
             {
                 staleDeleted++;
             }
         }
 
-        var emptyDirectories = Directory
-            .EnumerateDirectories(outputDirectory, "*", SkipLinks)
-            .OrderByDescending(d => d.Length)
-            .ToList();
-        foreach (var directory in emptyDirectories.Where(d => !Directory.EnumerateFileSystemEntries(d, "*", AnyEntry).Any()))
+        var directories = Directory.EnumerateDirectories(root, "*", SkipLinks).OrderByDescending(d => d.Length).ToList();
+        foreach (var directory in directories.Where(d => !Directory.EnumerateFileSystemEntries(d, "*", AnyEntry).Any()))
         {
             Directory.Delete(directory);
         }
 
         foreach (var (relativePath, content) in files)
         {
-            var path = Path.Combine(outputDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            var path = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(path, Utf8NoBom.GetBytes(content));
         }
@@ -75,20 +75,26 @@ public static class GeneratedFileWriter
     }
 
     /// <summary>
-    /// Generated file paths, and the folders they imply, must not differ only by letter case: a
-    /// case-insensitive file system would merge them.
+    /// The folders the generated files imply, keyed case-insensitively to their exact spelling.
+    /// Throws when generated files or folders differ only by letter case: a case-insensitive file
+    /// system would merge them.
     /// </summary>
-    private static void EnsureNoCaseOnlyDifferences(IEnumerable<string> files)
+    private static Dictionary<string, string> ExpectedFolders(IEnumerable<string> files)
     {
         var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var folders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files)
         {
             Check(file);
             for (var separator = file.LastIndexOf('/'); separator > 0; separator = file.LastIndexOf('/', separator - 1))
             {
-                Check(file[..separator]);
+                var folder = file[..separator];
+                Check(folder);
+                folders[folder] = folder;
             }
         }
+
+        return folders;
 
         void Check(string path)
         {
@@ -98,4 +104,81 @@ public static class GeneratedFileWriter
             }
         }
     }
+
+    private static void Preflight(string root, IEnumerable<string> files, Dictionary<string, string> expectedFolders)
+    {
+        if (IsLink(root))
+        {
+            throw new IOException($"Output folder {root} is a symbolic link or junction; refusing to clean or write through it.");
+        }
+
+        foreach (var file in files)
+        {
+            EnsurePlainDestination(root, file);
+        }
+
+        if (Directory.Exists(root))
+        {
+            EnsureNoSurvivingCaseVariantFolders(root, expectedFolders);
+        }
+    }
+
+    /// <summary>
+    /// The destination resolves inside <paramref name="root"/>, and no existing folder or file between
+    /// the root and the destination is a link.
+    /// </summary>
+    private static void EnsurePlainDestination(string root, string relativePath)
+    {
+        var segments = relativePath.Split('/');
+        if (segments.Any(s => s.Length == 0 || s is "." or ".." || s.Contains('\\', StringComparison.Ordinal) || Path.IsPathRooted(s))
+            || !Path.GetFullPath(Path.Combine(root, relativePath)).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Generated path {relativePath} is not a plain path inside {root}.");
+        }
+
+        var current = root;
+        foreach (var segment in segments)
+        {
+            current = Path.Combine(current, segment);
+            if (IsLink(current))
+            {
+                throw new IOException(
+                    $"{current} is a symbolic link or junction; generated file {relativePath} would be written through it. Remove the link and rerun.");
+            }
+
+            if (!Directory.Exists(current))
+            {
+                return;
+            }
+        }
+    }
+
+    private static void EnsureNoSurvivingCaseVariantFolders(string root, Dictionary<string, string> expectedFolders)
+    {
+        foreach (var directory in Directory.EnumerateDirectories(root, "*", SkipLinks))
+        {
+            var relative = RelativePath(root, directory);
+            if (expectedFolders.TryGetValue(relative, out var expected) && expected != relative && SurvivesCleanup(directory))
+            {
+                throw new IOException(
+                    $"Folder {directory} differs from generated folder {expected} only by letter case and holds files the generator does not own, "
+                    + $"so cleanup cannot remove it. Rename it to {expected} (or move its other files away) and rerun.");
+            }
+        }
+    }
+
+    /// <summary>Whether cleanup leaves the folder in place: it holds a link or a non-<c>*.cs</c> file, at any depth.</summary>
+    private static bool SurvivesCleanup(string directory) =>
+        Directory.EnumerateFileSystemEntries(directory, "*", AnyEntry).Any(entry =>
+            IsLink(entry)
+            || (Directory.Exists(entry)
+                ? SurvivesCleanup(entry)
+                : !entry.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>A symbolic link, junction or other reparse point; true for dangling links too.</summary>
+    private static bool IsLink(string path) =>
+        new FileInfo(path).LinkTarget is not null
+        || ((File.Exists(path) || Directory.Exists(path)) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint));
+
+    private static string RelativePath(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 }
