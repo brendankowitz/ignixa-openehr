@@ -67,6 +67,54 @@ public class ParserTests
     }
 
     [Fact]
+    public void GivenDefaultCharacterCap_WhenReadingIt_ThenItIsFiftyMebiCharacters()
+    {
+        OperationalTemplateParser.DefaultMaxCharactersInDocument.ShouldBe(50L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void GivenTemplateWithinTheConfiguredCharacterCap_WhenParsing_ThenItParsesAndTheStreamIsLeftOpen()
+    {
+        var xml = Template();
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+
+        var template = OperationalTemplateParser.Parse(stream, maxCharactersInDocument: xml.Length * 2L);
+
+        template.TemplateId.ShouldBe("synthetic.en.v1");
+        stream.CanRead.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenTemplateLongerThanTheConfiguredCharacterCap_WhenParsing_ThenTheXmlErrorIsWrapped()
+    {
+        var xml = Template();
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+
+        var error = Should.Throw<OperationalTemplateParseException>(() => OperationalTemplateParser.Parse(stream, maxCharactersInDocument: xml.Length / 2));
+
+        error.InnerException.ShouldBeOfType<XmlException>();
+        error.Reason.ShouldBe(error.InnerException.Message);
+        stream.CanRead.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public void GivenNonPositiveCharacterCap_WhenParsing_ThenArgumentOutOfRangeExceptionIsThrown(long cap)
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(Template()));
+
+        Should.Throw<ArgumentOutOfRangeException>(() => OperationalTemplateParser.Parse(stream, cap))
+            .ParamName.ShouldBe("maxCharactersInDocument");
+    }
+
+    [Fact]
+    public void GivenNullStreamWithACharacterCap_WhenParsing_ThenArgumentNullExceptionIsThrown()
+    {
+        Should.Throw<ArgumentNullException>(() => OperationalTemplateParser.Parse(null!, 1024));
+    }
+
+    [Fact]
     public void GivenRootOutsideTheOpenEhrNamespace_WhenParsing_ThenItIsRejectedAtTheRoot()
     {
         var error = Fixtures.ParseXmlFails(Template(ns: "urn:other"));

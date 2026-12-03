@@ -51,18 +51,46 @@ public static class OperationalTemplateParser
 
     private static readonly OptShape TermDefinitionsShape = new([], repeated: ["items"]);
 
-    /// <summary>Parses an OPT from <paramref name="stream"/>, which is read but not closed.</summary>
+    /// <summary>
+    /// The default limit, in characters, on the XML document <see cref="Parse(Stream)"/> reads: 50 Mi
+    /// characters, far above any real OPT (the CNF corpus is under 1 Mi) but finite.
+    /// </summary>
+    public const long DefaultMaxCharactersInDocument = 50L * 1024 * 1024;
+
+    /// <summary>
+    /// Parses an OPT from <paramref name="stream"/>, which is read but not closed, reading at most
+    /// <see cref="DefaultMaxCharactersInDocument"/> characters.
+    /// </summary>
     /// <param name="stream">The OPT XML.</param>
     /// <returns>The parsed template, with any non-fatal findings in <see cref="OperationalTemplate.Issues"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="stream"/> is <see langword="null"/>.</exception>
     /// <exception cref="OperationalTemplateParseException">
-    /// The XML is malformed or is not a syntactically valid OPT; the exception carries the reason and
-    /// the 1-based line and position of the offending node (the XML parser's position for malformed XML).
+    /// The XML is malformed, longer than the limit, or not a syntactically valid OPT; the exception carries
+    /// the reason and the 1-based line and position of the offending node (the XML parser's position for
+    /// malformed XML, and 0 for XML over the limit).
     /// </exception>
-    public static OperationalTemplate Parse(Stream stream)
+    public static OperationalTemplate Parse(Stream stream) => Parse(stream, DefaultMaxCharactersInDocument);
+
+    /// <summary>Parses an OPT from <paramref name="stream"/>, which is read but not closed.</summary>
+    /// <param name="stream">The OPT XML.</param>
+    /// <param name="maxCharactersInDocument">
+    /// The most characters of XML to read, entity-expanded text and markup included
+    /// (<see cref="XmlReaderSettings.MaxCharactersInDocument"/>). Reading stops with an error once it is
+    /// exceeded, so memory use is bounded for untrusted input. Must be positive; there is no unlimited value.
+    /// </param>
+    /// <returns>The parsed template, with any non-fatal findings in <see cref="OperationalTemplate.Issues"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="stream"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCharactersInDocument"/> is zero or negative.</exception>
+    /// <exception cref="OperationalTemplateParseException">
+    /// The XML is malformed, longer than <paramref name="maxCharactersInDocument"/>, or not a syntactically
+    /// valid OPT; the exception carries the reason and the 1-based line and position of the offending node
+    /// (the XML parser's position for malformed XML, and 0 for XML over the limit).
+    /// </exception>
+    public static OperationalTemplate Parse(Stream stream, long maxCharactersInDocument)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        var root = Load(stream).Root!;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCharactersInDocument);
+        var root = Load(stream, maxCharactersInDocument).Root!;
         if (!OpenEhrNamespaces.Contains(root.Name.NamespaceName) || root.Name.LocalName != "template")
         {
             throw OptElement.Error(root, $"root element must be 'template' in an openEHR namespace, not '{{{root.Name.NamespaceName}}}{root.Name.LocalName}'");
@@ -125,9 +153,15 @@ public static class OperationalTemplateParser
         return text.ToString();
     }
 
-    private static XDocument Load(Stream stream)
+    private static XDocument Load(Stream stream, long maxCharactersInDocument)
     {
-        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, CloseInput = false };
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            CloseInput = false,
+            MaxCharactersInDocument = maxCharactersInDocument,
+        };
         try
         {
             using var reader = XmlReader.Create(stream, settings);

@@ -112,9 +112,13 @@ rejects:
   ignored, since an unbounded side is never included).
 - duplicate term codes, term items or ontology languages
 
-DTDs are prohibited, and no external resource is resolved. Semantic rules are left to template
-validation, for example a non-empty `concept` or occurrences within cardinality. Element order is not
-enforced.
+DTDs are prohibited, and no external resource is resolved. Input is capped at
+`OperationalTemplateParser.DefaultMaxCharactersInDocument` (50 Mi characters; the largest CNF template
+is about 0.3 Mi) so memory use is bounded for untrusted input. `Parse(stream, maxCharactersInDocument)`
+sets another positive cap; there is no unlimited setting. Input over the cap throws
+`OperationalTemplateParseException` wrapping the `XmlException`, with `LineNumber` and `LinePosition` 0.
+Semantic rules are left to template validation, for example a non-empty `concept` or occurrences within
+cardinality. Element order is not enforced.
 
 Non-fatal findings are listed in `OperationalTemplate.Issues`, a read-only list in document order that
 is empty for most templates. Each `OperationalTemplateIssue` has:
