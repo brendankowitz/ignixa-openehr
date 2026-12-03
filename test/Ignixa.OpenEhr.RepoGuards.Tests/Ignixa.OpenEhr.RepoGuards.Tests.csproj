@@ -5,8 +5,6 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <!-- CA1062 flags xUnit [Theory] parameters, which the runner supplies from [InlineData]; no caller can pass null. -->
-    <NoWarn>$(NoWarn);CA1062</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

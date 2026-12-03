@@ -69,7 +69,7 @@ Rules:
 
 - Pin an upstream commit; never vendor a moving branch.
 - Do not edit vendored files. If a change is unavoidable, record it in `SOURCE.md` under modifications.
-- Add the source and its license to `NOTICE`.
+- The per-source `LICENSE` and `SOURCE.md` are authoritative for licensing; the root `NOTICE` only summarizes license types and need not be updated for each source.
 - **Never vendor** mapping-lib `projects/**/resources`, sources with no license (such as `ppazos/openehr-conformance-verification`), or the CC BY-SA AQL grammar.
 - Files that carry their own notices (for example CC BY-SA CKM-derived OPTs) keep the notice, and `SOURCE.md` records the license that applies to derivatives.
 - Generated C# (from the BMM) sits under `Generated/` and is committed; it is MIT.
@@ -104,7 +104,7 @@ Carried over from ignixa-fhir:
 - Nullable reference types enabled. Prefer primary constructors, collection expressions, pattern matching, and `ArgumentNullException.ThrowIfNull`.
 - Every `.cs` file starts with the header required by `.editorconfig` (IDE0073 is a warning, so a missing header fails the build).
 - Focused, self-documenting methods; avoid deep nesting and nested loops. Comments explain non-obvious invariants or reasons, not what the code does.
-- Suppress an analyzer only with a reason, in the narrowest scope (per project, not the global `NoWarn`).
+- Suppress an analyzer only with a reason, in the narrowest scope (per project, not the global `NoWarn`, which holds only the baseline shared with the sibling Ignixa repositories).
 
 ## Error Handling and Security
 

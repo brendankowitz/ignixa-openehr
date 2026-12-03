@@ -21,6 +21,3 @@ under the MIT License.
 
 Not vendored: mapping-lib projects/**/resources, sources with no license, and the CC BY-SA AQL
 grammar.
-
-No third-party material is vendored yet; this notice will be updated as each vendor/<source>/
-directory is added.

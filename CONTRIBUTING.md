@@ -32,7 +32,7 @@ New projects and new package versions go through the scaffold owner (contract C-
 
 ## Vendoring third-party material
 
-Put it under `vendor/<source>/` with the upstream `LICENSE` and a `SOURCE.md` listing each file's upstream repository, commit, path, license and any modification. Add the source to `NOTICE`. Do not vendor unlicensed sources or the CC BY-SA AQL grammar. See `AGENTS.md`.
+Put it under `vendor/<source>/` with the upstream `LICENSE` and a `SOURCE.md` listing each file's upstream repository, commit, path, license and any modification. The per-source `LICENSE` and `SOURCE.md` are authoritative; the root `NOTICE` need not be updated for each source. Do not vendor unlicensed sources or the CC BY-SA AQL grammar. See `AGENTS.md`.
 
 ## Pull Request Process
 
