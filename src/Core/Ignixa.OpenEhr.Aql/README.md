@@ -71,7 +71,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - A single root class with an optional variable.
   - The root's predicate depends on its type:
     - EHR: only `[ehr_id/value = 'id' | $p]`
-    - Other classes: an archetype id or `$p`, either as the shorthand `[openEHR-EHR-COMPOSITION.triage.v1]` or as exactly `[archetype_node_id = 'openEHR-EHR-COMPOSITION.triage.v1' | $p]`. The standard form is normalised to the shorthand, positioned at its value.
+    - Other classes: an archetype id or `$p`, either as the shorthand `[openEHR-EHR-COMPOSITION.triage.v1]` or as exactly `[archetype_node_id = openEHR-EHR-COMPOSITION.triage.v1 | 'openEHR-EHR-COMPOSITION.triage.v1' | $p]`. The standard form is normalised to the shorthand, positioned at its value.
   - Below the root: `CONTAINS` with `AND`, `OR` and parentheses.
 - **WHERE**
   - `AND`, `OR`, `NOT`, parentheses, `EXISTS path`
@@ -80,7 +80,8 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - `MATCHES {literal | $p, ...}`
 - **Path predicates**
   - `[at0001]`, `[id3.1]`, an archetype id or `[$p]`
-  - Optionally followed by `, 'name'` or `, $name`
+  - The standard form `[archetype_node_id = at0001]`, with an unquoted node id or archetype id, is normalised to the shorthand and positioned at its value. Other values, bare names included, are ordinary comparisons.
+  - Optionally followed by `, 'name'` or `, $name` (shorthand only)
   - Then `and path op value`, repeated as needed
 - **Literals**
   - Strings in `'…'` or `"…"`, with `\'`, `\"` and `\\` escapes

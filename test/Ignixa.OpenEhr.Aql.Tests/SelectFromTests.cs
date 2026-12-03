@@ -157,6 +157,7 @@ public class SelectFromTests
     [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id='openEHR-EHR-COMPOSITION.triage.v1']", "SELECT c FROM COMPOSITION c[openEHR-EHR-COMPOSITION.triage.v1]", 47)]
     [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id = \"openEHR-EHR-COMPOSITION.triage.v1\"]", "SELECT c FROM COMPOSITION c[openEHR-EHR-COMPOSITION.triage.v1]", 49)]
     [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id=$archetypeId]", "SELECT c FROM COMPOSITION c[$archetypeId]", 47)]
+    [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id=openEHR-EHR-COMPOSITION.triage.v1]", "SELECT c FROM COMPOSITION c[openEHR-EHR-COMPOSITION.triage.v1]", 47)]
     public void GivenStandardArchetypePredicateInFrom_WhenParsed_ThenItEqualsTheShorthandPositionedAtTheValue(string standard, string shorthand, int valueColumn)
     {
         AqlQuery expected = Aql.Parse(shorthand);
@@ -167,6 +168,22 @@ public class SelectFromTests
         AqlOperand archetypeId = actual.From.ArchetypeId.ShouldNotBeNull();
         archetypeId.ShouldBeOfType(expected.From.ArchetypeId.ShouldNotBeNull().GetType());
         archetypeId.Position.ShouldBe(new AqlPosition(1, valueColumn));
+    }
+
+    [Theory]
+    [InlineData("o/items[archetype_node_id=at0042]", "o/items[at0042]", 34)]
+    [InlineData("o/items[archetype_node_id = at0042 and name/value='Rate']/value", "o/items[at0042 and name/value='Rate']/value", 36)]
+    [InlineData("o/items[archetype_node_id=id3.1]", "o/items[id3.1]", 34)]
+    [InlineData("o/items[archetype_node_id=openEHR-EHR-CLUSTER.device.v1]", "o/items[openEHR-EHR-CLUSTER.device.v1]", 34)]
+    public void GivenStandardArchetypeNodeIdPredicateInPath_WhenParsed_ThenItEqualsTheShorthandPositionedAtTheValue(string standard, string shorthand, int valueColumn)
+    {
+        AqlIdentifiedPath expected = Aql.Column(shorthand);
+
+        AqlIdentifiedPath actual = Aql.Column(standard);
+
+        actual.ToString().ShouldBe(expected.ToString());
+        AqlPredicate predicate = actual.Path.ShouldNotBeNull().Segments[0].Predicate.ShouldNotBeNull();
+        predicate.ArchetypeNodeId.ShouldBeOfType<AqlNodeId>().Position.ShouldBe(new AqlPosition(1, valueColumn));
     }
 
     [Fact]

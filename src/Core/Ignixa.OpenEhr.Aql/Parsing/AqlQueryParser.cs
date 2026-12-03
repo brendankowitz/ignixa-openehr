@@ -78,8 +78,9 @@ internal sealed class AqlQueryParser
     }
 
     /// <summary>
-    /// Maps a FROM class predicate to its archetype id. The shorthand <c>[archetypeId]</c> / <c>[$p]</c> and exactly
-    /// the standard equivalent <c>[archetype_node_id = 'archetypeId' | $p]</c> are accepted; any other form, including
+    /// Maps a FROM class predicate to its archetype id. The shorthand <c>[archetypeId]</c> / <c>[$p]</c> (which the
+    /// unquoted standard form <c>[archetype_node_id = archetypeId]</c> already parses to) and exactly the standard
+    /// equivalent <c>[archetype_node_id = 'archetypeId' | $p]</c> are accepted; any other form, including
     /// extra comparisons or another operator, is unsupported.
     /// </summary>
     private static AqlOperand ToArchetypeId(AqlPredicate predicate)
@@ -597,7 +598,11 @@ internal sealed class AqlQueryParser
         AqlOperand? nodeId = null;
         AqlOperand? name = null;
         ImmutableArray<AqlPredicateComparison>.Builder comparisons = ImmutableArray.CreateBuilder<AqlPredicateComparison>();
-        if (_current.Kind == TokenKind.Identifier && (Peek().Kind == TokenKind.Slash || IsComparisonOperator(Peek().Kind)))
+        if (_current.Kind == TokenKind.Identifier && _current.Text == "archetype_node_id" && Peek().Kind == TokenKind.Equal)
+        {
+            nodeId = ParseStandardNodeIdHead(comparisons);
+        }
+        else if (_current.Kind == TokenKind.Identifier && (Peek().Kind == TokenKind.Slash || IsComparisonOperator(Peek().Kind)))
         {
             comparisons.Add(ParsePredicateComparison());
         }
@@ -625,6 +630,31 @@ internal sealed class AqlQueryParser
         return new AqlPredicate(nodeId, name, comparisons.ToImmutable(), open.Position);
     }
 
+    /// <summary>
+    /// Parses the predicate head <c>archetype_node_id = value</c>; the current token is the attribute and the next is
+    /// '='. This is the standard form of the shorthand <c>[at0042]</c>, so an unquoted node id or archetype id, read
+    /// in predicate-head mode to lex whole, becomes the predicate's node id. Any other value stays an ordinary
+    /// comparison, so a bare name is still reported as an unquoted value and quoted values keep their literal type.
+    /// </summary>
+    /// <returns>The node id, or <see langword="null"/> after adding the head to <paramref name="comparisons"/>.</returns>
+    private AqlOperand? ParseStandardNodeIdHead(ImmutableArray<AqlPredicateComparison>.Builder comparisons)
+    {
+        Token attribute = _current;
+        Advance();
+        Debug.Assert(_peeked is null, "The token after '=' must not have been read ahead.");
+        _current = Read(_lexer.NextPredicateHeadToken());
+        Token value = _current;
+        if (IsNodeId(value))
+        {
+            Advance();
+            return new AqlNodeId(value.Text, value.Position);
+        }
+
+        AqlPath path = new AqlPath([new AqlPathSegment(attribute.Text, null, attribute.Position)], attribute.Position);
+        comparisons.Add(new AqlPredicateComparison(path, AqlComparisonOperator.Equal, ParsePredicateValue(), attribute.Position));
+        return null;
+    }
+
     private AqlOperand ParseNodeId()
     {
         Token token = _current;
@@ -634,7 +664,7 @@ internal sealed class AqlQueryParser
             return new AqlParameter(token.Text, token.Position);
         }
 
-        if (token.Kind is TokenKind.Identifier or TokenKind.NodeId && (AqlSyntax.IsAtCode(token.Text) || AqlSyntax.IsArchetypeId(token.Text)))
+        if (IsNodeId(token))
         {
             Advance();
             return new AqlNodeId(token.Text, token.Position);
@@ -644,6 +674,9 @@ internal sealed class AqlQueryParser
             $"Expected an archetype node id, archetype id, parameter, or path in predicate, found {token.Describe()}.",
             token.Position);
     }
+
+    private static bool IsNodeId(Token token) =>
+        token.Kind is TokenKind.Identifier or TokenKind.NodeId && (AqlSyntax.IsAtCode(token.Text) || AqlSyntax.IsArchetypeId(token.Text));
 
     private AqlOperand ParsePredicateName()
     {
@@ -669,16 +702,16 @@ internal sealed class AqlQueryParser
         AqlPath path = ParsePath();
         AqlComparisonOperator comparisonOperator = ParseComparisonOperator()
             ?? throw Syntax($"Expected a comparison operator in predicate, found {_current.Describe()}.", _current.Position);
-        Token valueToken = _current;
-        AqlOperand? value = ParseLiteralOrParameter();
-        if (value is null)
-        {
-            throw valueToken.Kind is TokenKind.Identifier
-                ? Unsupported("path or unquoted value in predicate", "Predicate values must be literals or parameters.", valueToken.Position)
-                : Syntax($"Expected a literal or parameter in predicate, found {valueToken.Describe()}.", valueToken.Position);
-        }
+        return new AqlPredicateComparison(path, comparisonOperator, ParsePredicateValue(), start);
+    }
 
-        return new AqlPredicateComparison(path, comparisonOperator, value, start);
+    private AqlOperand ParsePredicateValue()
+    {
+        Token valueToken = _current;
+        return ParseLiteralOrParameter()
+            ?? throw (valueToken.Kind is TokenKind.Identifier or TokenKind.NodeId
+                ? Unsupported("path or unquoted value in predicate", "Predicate values must be literals or parameters.", valueToken.Position)
+                : Syntax($"Expected a literal or parameter in predicate, found {valueToken.Describe()}.", valueToken.Position));
     }
 
     private AqlOperand? ParseLiteralOrParameter()
