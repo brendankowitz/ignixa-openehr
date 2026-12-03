@@ -1,0 +1,67 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Api.Authentication;
+using Ignixa.OpenEhr.Api.Authorization;
+using Ignixa.OpenEhr.Api.Configuration;
+using Ignixa.OpenEhr.Api.Routing;
+using Medino.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+namespace Ignixa.OpenEhr.Api;
+
+/// <summary>Service registration for the openEHR Api.</summary>
+public static class OpenEhrApiServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers options (bound from the <c>OpenEhr</c> section and validated at host start), Medino, authentication with
+    /// the JwtBearer and LocalDemo schemes, the authorization fallback policy that requires an authenticated user, and the
+    /// <see cref="OpenEhrAuthorizationPolicies.TenantAccess"/> policy.
+    /// Pair it with <see cref="OpenEhrApiModule"/> in the Autofac container.
+    /// </summary>
+    public static IServiceCollection AddOpenEhrApi(this IServiceCollection services, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        services.AddOptions<OpenEhrTenancyOptions>()
+            .Bind(configuration.GetSection(OpenEhrTenancyOptions.SectionName))
+            .ValidateOnStart();
+        services.AddOptions<OpenEhrAuthenticationOptions>()
+            .Bind(configuration.GetSection(OpenEhrAuthenticationOptions.SectionName))
+            .ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrTenancyOptions>, OpenEhrTenancyOptionsValidator>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrAuthenticationOptions>, OpenEhrAuthenticationOptionsValidator>());
+
+        services.Configure<RouteOptions>(options =>
+            options.SetParameterPolicy<OpenEhrTenantIdRouteConstraint>(OpenEhrTenantIdRouteConstraint.Name));
+
+        services.AddMedino(typeof(OpenEhrApiModule).Assembly);
+
+        services.AddAuthentication()
+            .AddJwtBearer(OpenEhrAuthenticationSchemes.JwtBearer, _ => { })
+            .AddScheme<AuthenticationSchemeOptions, LocalDemoAuthenticationHandler>(OpenEhrAuthenticationSchemes.LocalDemo, _ => { });
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<AuthenticationOptions>, ConfigureOpenEhrAuthenticationOptions>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<JwtBearerOptions>, ConfigureOpenEhrJwtBearerOptions>());
+
+        // Every endpoint needs an authenticated caller unless it opts out with AllowAnonymous (health, OPTIONS). Tenant
+        // route groups additionally apply the TenantAccess policy (see WithOpenEhrTenantScope).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, OpenEhrTenantAccessHandler>());
+        services.AddAuthorizationBuilder()
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+            .AddPolicy(OpenEhrAuthorizationPolicies.TenantAccess, policy => policy
+                .RequireAuthenticatedUser()
+                .AddRequirements(new OpenEhrTenantAccessRequirement()));
+
+        return services;
+    }
+}
