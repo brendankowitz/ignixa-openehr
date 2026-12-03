@@ -215,6 +215,22 @@ public class SafeYamlReaderTests
 
         failure.Code.ShouldBe(FhirConnectIssueCodes.YamlSyntax);
         failure.Line.ShouldBe(2);
+        failure.Message.ShouldBe("YAML syntax error: invalid escape sequence");
+    }
+
+    [Theory]
+    [InlineData("v: !<> x", 1)]
+    [InlineData("v: !<:> x", 1)]
+    [InlineData("v: !<http://[> x", 1)]
+    [InlineData("%TAG ! :\n---\nv: !a x", 3)]
+    [InlineData("%TAG !e! \n---\nv: !e!x y", 1)]
+    public void GivenInvalidTagNameOrTagDirective_WhenReading_ThenUnsupportedInvalidTagIssue(string yaml, int line)
+    {
+        var failure = ReadFailure(yaml);
+
+        failure.Code.ShouldBe(FhirConnectIssueCodes.YamlUnsupported);
+        failure.Message.ShouldStartWith("invalid tag");
+        failure.Line.ShouldBe(line);
     }
 
     [Theory]

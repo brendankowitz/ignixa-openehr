@@ -42,16 +42,13 @@ internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions option
             {
                 return YamlReadResult.Failed(Fail(FhirConnectIssueCodes.YamlSyntax, $"YAML syntax error: {ex.Message}", ex.Start, NextPath()));
             }
-            catch (ArgumentException ex)
+            catch (ArgumentException ex) when (YamlLibraryFailures.Classify(ex) is { } libraryFailure)
             {
-                // YamlDotNet's scanner passes some malformed escapes (for example \UFFFFFFFF) to char.ConvertFromUtf32,
-                // which throws ArgumentOutOfRangeException instead of a YamlException. Only event advancement is
-                // guarded, so this is the scanner rejecting the file's text; it is reported where the scanner stopped.
-                return YamlReadResult.Failed(Fail(
-                    FhirConnectIssueCodes.YamlSyntax,
-                    $"YAML syntax error: invalid character or escape sequence ({MessageText.Excerpt(ex.Message)})",
-                    scanner.CurrentPosition,
-                    NextPath()));
+                // Only the YamlDotNet sites known to be driven by the file's text are reported; any other
+                // ArgumentException is a defect and propagates.
+                return YamlReadResult.Failed(libraryFailure == YamlLibraryFailure.InvalidEscape
+                    ? Fail(FhirConnectIssueCodes.YamlSyntax, "YAML syntax error: invalid escape sequence", scanner.CurrentPosition, NextPath())
+                    : Fail(FhirConnectIssueCodes.YamlUnsupported, $"invalid tag: {MessageText.Excerpt(ex.Message)}", scanner.CurrentPosition, NextPath()));
             }
 
             if (!advanced)
