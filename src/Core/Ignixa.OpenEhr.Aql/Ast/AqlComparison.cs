@@ -29,5 +29,5 @@ public sealed class AqlComparison : AqlCondition
 
     public AqlOperand Right { get; }
 
-    public override string ToString() => $"{Left} {AqlSyntax.Symbol(Operator)} {Right}";
+    internal override string Render() => $"{Left} {AqlSyntax.Symbol(Operator)} {Right}";
 }

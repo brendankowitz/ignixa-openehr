@@ -16,5 +16,5 @@ public sealed class AqlExists : AqlCondition
 
     public AqlIdentifiedPath Path { get; }
 
-    public override string ToString() => "EXISTS " + Path;
+    internal override string Render() => "EXISTS " + Path;
 }

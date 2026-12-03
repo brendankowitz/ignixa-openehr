@@ -22,5 +22,7 @@ public sealed class AqlAnd : AqlCondition
 
     public ImmutableArray<AqlCondition> Operands { get; }
 
-    public override string ToString() => "(" + string.Join(" AND ", Operands) + ")";
+    internal override int Binding => AndBinding;
+
+    internal override string Render() => string.Join(" AND ", Operands.Select(operand => RenderOperand(operand, AtomBinding)));
 }
