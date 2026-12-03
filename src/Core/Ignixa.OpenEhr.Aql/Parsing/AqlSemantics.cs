@@ -9,7 +9,8 @@ using Ignixa.OpenEhr.Aql.Ast;
 namespace Ignixa.OpenEhr.Aql.Parsing;
 
 /// <summary>
-/// Checks a syntactically valid query: FROM variables are unique (case-insensitive), every identified path uses a
+/// Checks a syntactically valid query: FROM variables are unique (case-insensitive), explicit SELECT aliases are
+/// unique (case-sensitive), every identified path uses a
 /// FROM variable, and EHR appears only as the FROM root. Collects every issue rather than stopping at the first.
 /// Recursion follows the AST, whose depth the parser bounds.
 /// </summary>
@@ -26,9 +27,14 @@ internal sealed class AqlSemantics
     {
         AqlSemantics semantics = new AqlSemantics();
         semantics.Define(query.From, isRoot: true);
+        HashSet<string> aliases = new HashSet<string>(StringComparer.Ordinal);
         foreach (AqlColumn column in query.Select.Columns)
         {
             semantics.Use(column.Expression as AqlIdentifiedPath ?? (column.Expression as AqlAggregate)?.Argument);
+            if (column.Alias is not null && !aliases.Add(column.Alias))
+            {
+                semantics._issues.Add(new AqlIssue(AqlIssueKind.Semantic, $"Alias '{column.Alias}' is defined more than once in SELECT.", column.AliasPosition));
+            }
         }
 
         if (query.Where is not null)

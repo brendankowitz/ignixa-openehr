@@ -32,7 +32,7 @@ Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`.
 
 | Clause | Nodes |
 | --- | --- |
-| SELECT | `AqlSelect` (`Distinct`, `Columns`), `AqlColumn` (`Expression`, `Alias`), `AqlIdentifiedPath`, `AqlAggregate` (`COUNT`/`MIN`/`MAX`, `Distinct`) |
+| SELECT | `AqlSelect` (`Distinct`, `Columns`), `AqlColumn` (`Expression`, `Alias`, `AliasPosition`), `AqlIdentifiedPath`, `AqlAggregate` (`COUNT`/`MIN`/`MAX`, `Distinct`) |
 | FROM | `AqlClassExpression` (`RmType`, `Variable`, `ArchetypeId`, `EhrId`, `Contains`), `AqlContainmentAnd`, `AqlContainmentOr`, `AqlEhrIdPredicate` |
 | WHERE | `AqlAnd`, `AqlOr` (n-ary), `AqlNot`, `AqlExists`, `AqlComparison`, `AqlLike`, `AqlMatches` |
 | Paths | `AqlIdentifiedPath` (`Variable`, `Predicate`, `Path`), `AqlPath`, `AqlPathSegment`, `AqlPredicate` (`ArchetypeNodeId`, `NameValue`, `Comparisons`), `AqlPredicateComparison` |
@@ -101,6 +101,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - `NOT` binds more tightly than `AND`, and `AND` more tightly than `OR`, in both WHERE and CONTAINS.
 - Chains of the same operator are flattened into one n-ary node. Parenthesised groups stay nested.
 - ORDER BY takes paths over FROM variables. SELECT aliases are not accepted there.
+- Explicit SELECT aliases must be unique. This is our reading of the specification prose only, not of its grammar. Comparison is case-sensitive, so `AS a` and `AS A` coexist, unlike FROM variables; each repeat is a `Semantic` issue at the repeated alias name. Columns without `AS` are not aliases and are never compared.
 - Attribute names in paths may be reserved words.
 
 ### Unsupported (reported as `Unsupported` with `Construct`)

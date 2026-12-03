@@ -5,10 +5,13 @@
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
-/// <summary>A SELECT column with an optional <c>AS</c> alias.</summary>
+/// <summary>
+/// A SELECT column with an optional <c>AS</c> alias. <see cref="AliasPosition"/> is where the alias name was written,
+/// or <see cref="AqlPosition.None"/> when there is no alias or the column was built rather than parsed.
+/// </summary>
 public sealed class AqlColumn : AqlNode
 {
-    public AqlColumn(IAqlColumnExpression expression, string? alias, AqlPosition position)
+    public AqlColumn(IAqlColumnExpression expression, string? alias, AqlPosition position, AqlPosition aliasPosition = default)
         : base(position)
     {
         if (expression is not (AqlIdentifiedPath or AqlAggregate))
@@ -20,14 +23,21 @@ public sealed class AqlColumn : AqlNode
         {
             AqlSyntax.ThrowIfNotVariableName(alias, nameof(alias));
         }
+        else if (aliasPosition != AqlPosition.None)
+        {
+            throw new ArgumentException("A column without an alias has no alias position.", nameof(aliasPosition));
+        }
 
         Expression = expression;
         Alias = alias;
+        AliasPosition = aliasPosition;
     }
 
     public IAqlColumnExpression Expression { get; }
 
     public string? Alias { get; }
+
+    public AqlPosition AliasPosition { get; }
 
     public override string ToString() => Expression + (Alias is null ? string.Empty : " AS " + Alias);
 }

@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Ast;
+
 namespace Ignixa.OpenEhr.Aql.Tests;
 
 public class IssueTests
@@ -119,6 +121,57 @@ public class IssueTests
         issue.Kind.ShouldBe(AqlIssueKind.Semantic);
         issue.Position.ShouldBe(new AqlPosition(1, 38));
         issue.Message.ShouldContain("'C' is defined more than once");
+    }
+
+    [Theory]
+    [InlineData("SELECT c/name/value AS x, c/uid/value AS x FROM COMPOSITION c", 1, 42)]
+    [InlineData("SELECT c/name/value AS x, COUNT(c) AS x FROM COMPOSITION c", 1, 39)]
+    [InlineData("SELECT DISTINCT c/name/value AS x,\r\n    c/uid/value  AS  x\r\nFROM COMPOSITION c", 2, 22)]
+    public void GivenSelectAliasDefinedTwice_WhenParsed_ThenSemanticIssueAtSecondAliasNamesIt(string text, int line, int column)
+    {
+        AqlIssue issue = Aql.SingleIssue(text);
+
+        issue.Kind.ShouldBe(AqlIssueKind.Semantic);
+        issue.Position.ShouldBe(new AqlPosition(line, column));
+        issue.Message.ShouldBe("Alias 'x' is defined more than once in SELECT.");
+    }
+
+    [Fact]
+    public void GivenSelectAliasDefinedThreeTimes_WhenParsed_ThenEveryRepeatIsReportedAtItsOwnAlias()
+    {
+        AqlParseResult result = AqlParser.Parse("SELECT c/a AS x, c/b AS x, c/d AS x FROM COMPOSITION c");
+
+        result.Issues.Select(i => (i.Message, i.Position)).ShouldBe(
+        [
+            ("Alias 'x' is defined more than once in SELECT.", new AqlPosition(1, 25)),
+            ("Alias 'x' is defined more than once in SELECT.", new AqlPosition(1, 35)),
+        ]);
+    }
+
+    [Fact]
+    public void GivenSelectAliasesDifferingOnlyByCase_WhenParsed_ThenTheyAreDistinct()
+    {
+        AqlQuery query = Aql.Parse("SELECT c/a AS x, c/b AS X FROM COMPOSITION c");
+
+        query.Select.Columns.Select(column => column.Alias).ShouldBe(["x", "X"]);
+    }
+
+    [Fact]
+    public void GivenRepeatedPathAndUnaliasedColumns_WhenParsed_ThenOnlyExplicitAliasesAreCompared()
+    {
+        Aql.Parse("SELECT c/a, c/a, c/a AS a, c/b FROM COMPOSITION c");
+    }
+
+    [Fact]
+    public void GivenUndefinedVariableAndDuplicateAlias_WhenParsed_ThenBothAreReportedInSelectOrder()
+    {
+        AqlParseResult result = AqlParser.Parse("SELECT c/a AS x, q/b AS x FROM COMPOSITION c");
+
+        result.Issues.Select(i => i.Message).ShouldBe(
+        [
+            "Variable 'q' is not defined in FROM.",
+            "Alias 'x' is defined more than once in SELECT.",
+        ]);
     }
 
     [Fact]

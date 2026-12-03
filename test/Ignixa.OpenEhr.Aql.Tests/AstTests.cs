@@ -82,6 +82,7 @@ public class AstTests
         { "MAX DISTINCT", () => new AqlAggregate(AqlAggregateFunction.Max, Path(), true, At) },
         { "COUNT DISTINCT *", () => new AqlAggregate(AqlAggregateFunction.Count, null, true, At) },
         { "reserved alias", () => new AqlColumn(Path(), "order", At) },
+        { "alias position without alias", () => new AqlColumn(Path(), null, At, new AqlPosition(1, 20)) },
         { "empty select", () => new AqlSelect(false, [], At) },
         { "empty path", () => new AqlPath([], At) },
         { "invalid node id", () => new AqlNodeId("name", At) },

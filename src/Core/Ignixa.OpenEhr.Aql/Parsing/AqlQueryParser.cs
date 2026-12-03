@@ -190,6 +190,7 @@ internal sealed class AqlQueryParser
         }
 
         string? alias = null;
+        AqlPosition aliasPosition = AqlPosition.None;
         if (AcceptKeyword("AS"))
         {
             if (_current.Kind != TokenKind.Identifier || !AqlSyntax.IsVariableName(_current.Text))
@@ -198,10 +199,11 @@ internal sealed class AqlQueryParser
             }
 
             alias = _current.Text;
+            aliasPosition = _current.Position;
             Advance();
         }
 
-        return new AqlColumn(expression, alias, start.Position);
+        return new AqlColumn(expression, alias, start.Position, aliasPosition);
     }
 
     private AqlAggregate ParseAggregate()
