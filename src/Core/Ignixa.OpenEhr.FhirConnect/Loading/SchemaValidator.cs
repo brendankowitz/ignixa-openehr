@@ -30,7 +30,18 @@ internal static class SchemaValidator
 
     public static IReadOnlyList<SchemaViolation> Validate(JsonObject root, FhirConnectSchema schema)
     {
-        var results = schema.Schema.Evaluate(root, ListOutput);
+        EvaluationResults results;
+        try
+        {
+            results = schema.Schema.Evaluate(root, ListOutput);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // The evaluator is third-party code running on untrusted input: a failure inside it rejects the file
+            // with a visible issue instead of escaping to the caller. Its exception message has no file content.
+            return [new SchemaViolation(FhirConnectIssueCodes.Schema, string.Empty, $"schema validation failed: {ex.GetType().Name}: {MessageText.Excerpt(ex.Message)}")];
+        }
+
         if (results.IsValid)
         {
             return [];

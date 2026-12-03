@@ -95,26 +95,12 @@ internal static partial class YamlCoreSchema
             return TryRadixInteger(text, out value, out error);
         }
 
-        if (IntDecimal().IsMatch(text))
+        // The schema evaluator (JsonSchema.Net) reads every JSON number as System.Decimal and throws when it
+        // cannot, so numbers outside the decimal range are rejected here, at the scalar's own position.
+        var style = IntDecimal().IsMatch(text) ? NumberStyles.AllowLeadingSign : NumberStyles.Float;
+        if (!decimal.TryParse(text, style, CultureInfo.InvariantCulture, out var number))
         {
-            // Decimal integers are normalized textually (no BigInteger), so arbitrarily long digit runs stay linear.
-            var negative = text[0] == '-';
-            var digits = text.TrimStart('-', '+').TrimStart('0');
-            value = JsonNode.Parse((negative ? "-" : string.Empty) + (digits.Length == 0 ? "0" : digits));
-            return true;
-        }
-
-        if (JsonNumber().IsMatch(text))
-        {
-            // Already valid JSON: keep the exact text (1.10 stays 1.10).
-            value = JsonNode.Parse(text);
-            return true;
-        }
-
-        var number = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
-        if (!double.IsFinite(number))
-        {
-            error = "the number is out of range";
+            error = "the number is outside the supported range (System.Decimal)";
             return false;
         }
 
@@ -161,7 +147,4 @@ internal static partial class YamlCoreSchema
 
     [GeneratedRegex(@"^(\.nan|\.NaN|\.NAN)\z", RegexOptions.CultureInvariant)]
     private static partial Regex NotANumber();
-
-    [GeneratedRegex(@"^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex JsonNumber();
 }

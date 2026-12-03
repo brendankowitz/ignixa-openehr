@@ -209,7 +209,7 @@ public class SafeYamlReaderTests
     [InlineData("v: 1.10", "1.10")]
     [InlineData("v: .5", "0.5")]
     [InlineData("v: 1.", "1")]
-    [InlineData("v: 2e3", "2e3")]
+    [InlineData("v: 2e3", "2000")]
     [InlineData("v: true", "true")]
     [InlineData("v: False", "false")]
     [InlineData("v: TRUE", "true")]
