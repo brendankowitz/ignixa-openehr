@@ -35,10 +35,11 @@ internal static class SchemaValidator
         {
             results = schema.Schema.Evaluate(root, ListOutput);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is FormatException or OverflowException)
         {
-            // The evaluator is third-party code running on untrusted input: a failure inside it rejects the file
-            // with a visible issue instead of escaping to the caller. Its exception message has no file content.
+            // JsonSchema.Net reads every JSON number as System.Decimal: a number it cannot convert throws FormatException
+            // (JSON text such as 1e400) or OverflowException (a double such as 1e300). That is a property of the input,
+            // so it rejects the file with a visible issue. Any other exception is a defect or cancellation and propagates.
             return [new SchemaViolation(FhirConnectIssueCodes.Schema, string.Empty, $"schema validation failed: {ex.GetType().Name}: {MessageText.Excerpt(ex.Message)}")];
         }
 

@@ -44,6 +44,32 @@ public class NumberRangeTests
         var violation = SchemaValidator.Validate(root, FhirConnectSchema.Model).ShouldHaveSingleItem();
 
         (violation.Code, violation.Pointer).ShouldBe((FhirConnectIssueCodes.Schema, string.Empty));
-        violation.Message.ShouldStartWith("schema validation failed: ");
+        violation.Message.ShouldStartWith("schema validation failed: FormatException");
     }
+
+    [Fact]
+    public void GivenDoubleOutsideTheDecimalRange_WhenValidating_ThenOverflowBecomesAFatalViolation()
+    {
+        var root = ValidHeader();
+        root["metadata"]!["version"] = JsonValue.Create(1e300);
+
+        var violation = SchemaValidator.Validate(root, FhirConnectSchema.Model).ShouldHaveSingleItem();
+
+        violation.Message.ShouldStartWith("schema validation failed: OverflowException");
+    }
+
+    [Fact]
+    public void GivenUnexpectedFailureInsideTheEvaluator_WhenValidating_ThenItPropagates()
+    {
+        // A defect (a CLR value no JSON reader produces), not a property of the file: it must not become a document issue.
+        var root = ValidHeader();
+        root["metadata"]!["version"] = JsonValue.Create(new IntPtr(1));
+
+        Should.Throw<Exception>(() => SchemaValidator.Validate(root, FhirConnectSchema.Model))
+            .ShouldNotBeOfType<FormatException>();
+    }
+
+    private static JsonObject ValidHeader() => JsonNode.Parse("""
+        {"grammar":"FHIRConnect/v1.0.0","type":"model","metadata":{"name":"x","version":"1"},"spec":{"system":"FHIR","version":"R4"}}
+        """)!.AsObject();
 }
