@@ -103,6 +103,29 @@ public sealed class OpenEhrAuthenticationOptionsValidatorTests
     }
 
     [Fact]
+    public void GivenJwtBearerWithAnEmptyTenantClaim_WhenValidated_ThenFails()
+    {
+        OpenEhrAuthenticationOptionsValidator validator = CreateValidator("Production");
+
+        ValidateOptionsResult result = validator.Validate(null, new OpenEhrAuthenticationOptions { TenantClaim = " " });
+
+        result.Failed.ShouldBeTrue();
+        result.FailureMessage.ShouldContain("Authentication:TenantClaim");
+    }
+
+    [Fact]
+    public void GivenLocalDemoWithAnEmptyTenantClaim_WhenValidated_ThenSucceedsBecauseTheClaimIsIgnored()
+    {
+        OpenEhrAuthenticationOptionsValidator validator = CreateValidator("Development");
+
+        ValidateOptionsResult result = validator.Validate(
+            null,
+            new OpenEhrAuthenticationOptions { Mode = OpenEhrAuthenticationMode.LocalDemo, TenantClaim = string.Empty });
+
+        result.Succeeded.ShouldBeTrue();
+    }
+
+    [Fact]
     public void GivenUndefinedMode_WhenValidated_ThenFails()
     {
         OpenEhrAuthenticationOptionsValidator validator = CreateValidator("Development");

@@ -41,6 +41,13 @@ public sealed class OpenEhrAuthenticationOptionsValidator(IHostEnvironment envir
                 "so that tokens issued for other applications are rejected.");
         }
 
+        if (options.Mode == OpenEhrAuthenticationMode.JwtBearer && string.IsNullOrWhiteSpace(options.TenantClaim))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{OpenEhrAuthenticationOptions.SectionName}:TenantClaim must not be empty in JwtBearer mode; it names the token claim " +
+                "that lists the tenants a caller may access.");
+        }
+
         if (!options.RequireHttpsMetadata && !environment.IsDevelopment())
         {
             return ValidateOptionsResult.Fail(

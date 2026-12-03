@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Api.Authorization;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -15,7 +16,8 @@ public static class OpenEhrTenantScopeRouteGroupExtensions
 {
     /// <summary>
     /// Makes every endpoint of <paramref name="group"/> tenant-scoped: it requires an authenticated caller who may access
-    /// the route's tenant, has its tenant resolved before it runs, and negotiates openEHR media types.
+    /// the route's tenant (<see cref="OpenEhrAuthorizationPolicies.TenantAccess"/>), has its tenant resolved before it runs,
+    /// and negotiates openEHR media types.
     /// </summary>
     /// <param name="group">The group to convert; endpoints added later inherit the conventions.</param>
     /// <param name="routeQualified">
@@ -26,7 +28,7 @@ public static class OpenEhrTenantScopeRouteGroupExtensions
     {
         ArgumentNullException.ThrowIfNull(group);
 
-        group.RequireAuthorization()
+        group.RequireAuthorization(OpenEhrAuthorizationPolicies.TenantAccess)
             .WithMetadata(new OpenEhrTenantScopeMetadata(routeQualified))
             .AddEndpointFilter<OpenEhrContentNegotiationFilter>();
 

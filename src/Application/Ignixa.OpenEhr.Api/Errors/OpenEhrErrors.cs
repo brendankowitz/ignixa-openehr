@@ -34,7 +34,7 @@ public static class OpenEhrErrors
     {
         StatusCodes.Status400BadRequest => "The request is not valid.",
         StatusCodes.Status401Unauthorized => "Authentication is required to access this resource.",
-        StatusCodes.Status403Forbidden => "Access to this resource is forbidden.",
+        StatusCodes.Status403Forbidden => "You are not authorized to access this resource.",
         StatusCodes.Status404NotFound => "The requested resource was not found.",
         StatusCodes.Status405MethodNotAllowed => "The method is not allowed for this resource.",
         StatusCodes.Status406NotAcceptable => "The requested media type is not supported.",

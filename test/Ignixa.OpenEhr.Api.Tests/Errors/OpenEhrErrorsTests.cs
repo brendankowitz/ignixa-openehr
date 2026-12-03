@@ -40,7 +40,7 @@ public sealed class OpenEhrErrorsTests
     [Theory]
     [InlineData(400, "The request is not valid.")]
     [InlineData(401, "Authentication is required to access this resource.")]
-    [InlineData(403, "Access to this resource is forbidden.")]
+    [InlineData(403, "You are not authorized to access this resource.")]
     [InlineData(404, "The requested resource was not found.")]
     [InlineData(405, "The method is not allowed for this resource.")]
     [InlineData(406, "The requested media type is not supported.")]

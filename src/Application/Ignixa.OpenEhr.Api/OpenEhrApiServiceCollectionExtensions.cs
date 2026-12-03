@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Authentication;
+using Ignixa.OpenEhr.Api.Authorization;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Routing;
 using Medino.Extensions.DependencyInjection;
@@ -23,7 +24,8 @@ public static class OpenEhrApiServiceCollectionExtensions
 {
     /// <summary>
     /// Registers options (bound from the <c>OpenEhr</c> section and validated at host start), Medino, authentication with
-    /// the JwtBearer and LocalDemo schemes, and the authorization fallback policy that requires an authenticated user.
+    /// the JwtBearer and LocalDemo schemes, the authorization fallback policy that requires an authenticated user, and the
+    /// <see cref="OpenEhrAuthorizationPolicies.TenantAccess"/> policy.
     /// Pair it with <see cref="OpenEhrApiModule"/> in the Autofac container.
     /// </summary>
     public static IServiceCollection AddOpenEhrApi(this IServiceCollection services, IConfiguration configuration)
@@ -51,9 +53,14 @@ public static class OpenEhrApiServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<AuthenticationOptions>, ConfigureOpenEhrAuthenticationOptions>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<JwtBearerOptions>, ConfigureOpenEhrJwtBearerOptions>());
 
-        // Every endpoint needs an authenticated caller unless it opts out with AllowAnonymous (health).
+        // Every endpoint needs an authenticated caller unless it opts out with AllowAnonymous (health, OPTIONS). Tenant
+        // route groups additionally apply the TenantAccess policy (see WithOpenEhrTenantScope).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, OpenEhrTenantAccessHandler>());
         services.AddAuthorizationBuilder()
-            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+            .AddPolicy(OpenEhrAuthorizationPolicies.TenantAccess, policy => policy
+                .RequireAuthenticatedUser()
+                .AddRequirements(new OpenEhrTenantAccessRequirement()));
 
         return services;
     }

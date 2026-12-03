@@ -22,4 +22,11 @@ public sealed class OpenEhrAuthenticationOptions
 
     /// <summary>Gets or sets a value indicating whether the authority metadata must be fetched over HTTPS.</summary>
     public bool RequireHttpsMetadata { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the token claim type that lists the tenants the caller may access. The claim may repeat, and each value
+    /// may hold several tenant ids separated by spaces. Required in <see cref="OpenEhrAuthenticationMode.JwtBearer"/> mode;
+    /// ignored in single-tenant mode and in <see cref="OpenEhrAuthenticationMode.LocalDemo"/>.
+    /// </summary>
+    public string TenantClaim { get; set; } = "tenant_id";
 }
