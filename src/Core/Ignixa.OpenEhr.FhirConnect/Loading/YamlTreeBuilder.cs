@@ -44,6 +44,17 @@ internal sealed class YamlTreeBuilder(string file, FhirConnectLoadOptions option
         {
             return YamlReadResult.Failed(Fail(FhirConnectIssueCodes.YamlSyntax, $"YAML syntax error: {ex.Message}", ex.Start, NextPath()));
         }
+        catch (ArgumentException ex)
+        {
+            // YamlDotNet's scanner passes some malformed escapes (for example \UFFFFFFFF) to char.ConvertFromUtf32,
+            // which throws instead of raising a YamlException. It is still a syntax error in the file; the scanner
+            // exposes no mark, so the end of the last complete event is the nearest known position.
+            return YamlReadResult.Failed(Fail(
+                FhirConnectIssueCodes.YamlSyntax,
+                $"YAML syntax error: invalid character or escape sequence ({MessageText.Excerpt(ex.Message)})",
+                parser.Current?.End ?? Mark.Empty,
+                NextPath()));
+        }
 
         return _root is null || _rootPosition is null
             ? YamlReadResult.Failed(Fail(FhirConnectIssueCodes.YamlUnsupported, "the file has no YAML content", Mark.Empty, PointerPath.Root))

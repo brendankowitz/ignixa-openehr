@@ -196,6 +196,18 @@ public class SafeYamlReaderTests
     }
 
     [Theory]
+    [InlineData("v: \"\\UFFFFFFFF\"")]
+    [InlineData("v: \"\\uD800\"")]
+    [InlineData("v: \"\\uDC00x\"")]
+    public void GivenQuotedScalarWithInvalidUnicodeEscape_WhenReading_ThenSyntaxIssueInsteadOfException(string yaml)
+    {
+        var failure = ReadFailure(yaml);
+
+        failure.Code.ShouldBe(FhirConnectIssueCodes.YamlSyntax);
+        failure.Line.ShouldBe(1);
+    }
+
+    [Theory]
     [InlineData("v: 253", "253")]
     [InlineData("v: \"253\"", "\"253\"")]
     [InlineData("v: '253'", "\"253\"")]
