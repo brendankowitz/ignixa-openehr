@@ -147,6 +147,7 @@ public class AstTests
         { "alias position without alias", () => new AqlColumn(Path(), null, At, new AqlPosition(1, 20)) },
         { "empty select", () => new AqlSelect(false, [], At) },
         { "empty path", () => new AqlPath([], At) },
+        { "null path segment", () => new AqlPath([new AqlPathSegment("value", null, At), null!], At) },
         { "invalid node id", () => new AqlNodeId("name", At) },
         { "invalid parameter name", () => new AqlParameter("ehr-id", At) },
         { "non-string LIKE pattern", () => new AqlLike(Path(), new AqlIntegerLiteral(1, At), At) },
