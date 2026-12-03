@@ -25,7 +25,7 @@ public sealed class TenantRoutingTests
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options(path));
+        using HttpResponseMessage response = await client.SendOptionsAsync(path);
 
         string message = await response.ShouldBeOpenEhrErrorAsync(404);
         message.ShouldBe("The requested resource was not found.");
@@ -37,7 +37,7 @@ public sealed class TenantRoutingTests
         await using OpenEhrFactory factory = MultiTenant();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options("/openehr/v1"));
+        using HttpResponseMessage response = await client.SendOptionsAsync("/openehr/v1");
 
         await response.ShouldBeOpenEhrErrorAsync(404);
     }
@@ -48,7 +48,7 @@ public sealed class TenantRoutingTests
         await using OpenEhrFactory factory = MultiTenant();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options("/tenant/2/openehr/v1"));
+        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/2/openehr/v1");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
@@ -59,7 +59,7 @@ public sealed class TenantRoutingTests
         await using OpenEhrFactory factory = MultiTenant();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options("/tenant/3/openehr/v1"));
+        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/3/openehr/v1");
 
         string message = await response.ShouldBeOpenEhrErrorAsync(404);
         message.ShouldBe("Tenant 3 was not found.");
@@ -74,7 +74,7 @@ public sealed class TenantRoutingTests
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant");
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options(path));
+        using HttpResponseMessage response = await client.SendOptionsAsync(path);
 
         response.StatusCode.ShouldBe(expected);
     }
@@ -87,7 +87,7 @@ public sealed class TenantRoutingTests
             .WithContainer(builder => builder.RegisterInstance(RegistryOf(TenancyMode.SingleTenant)).As<ITenantRegistry>());
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options("/openehr/v1"));
+        using HttpResponseMessage response = await client.SendOptionsAsync("/openehr/v1");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
@@ -100,7 +100,7 @@ public sealed class TenantRoutingTests
             .WithContainer(builder => builder.RegisterInstance(RegistryOf(TenancyMode.MultiTenant)).As<ITenantRegistry>());
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options("/openehr/v1"));
+        using HttpResponseMessage response = await client.SendOptionsAsync("/openehr/v1");
 
         await response.ShouldBeOpenEhrErrorAsync(404);
     }

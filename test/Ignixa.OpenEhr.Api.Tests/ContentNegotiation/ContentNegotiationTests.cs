@@ -16,7 +16,7 @@ public sealed class ContentNegotiationTests
     [Fact]
     public async Task GivenAcceptXml_WhenOptions_ThenNotAcceptable()
     {
-        HttpResponseMessage response = await SendWithAccept("application/xml");
+        using HttpResponseMessage response = await SendWithAccept("application/xml");
 
         string message = await response.ShouldBeOpenEhrErrorAsync(406);
         message.ShouldBe("The requested media type is not supported; this resource produces application/json.");
@@ -29,7 +29,7 @@ public sealed class ContentNegotiationTests
     [InlineData("application/xml, application/json;q=0.5")]
     public async Task GivenAcceptableRange_WhenOptions_ThenOk(string accept)
     {
-        HttpResponseMessage response = await SendWithAccept(accept);
+        using HttpResponseMessage response = await SendWithAccept(accept);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
@@ -41,7 +41,7 @@ public sealed class ContentNegotiationTests
     [InlineData("application/json;q=0, */*")]
     public async Task GivenNoMatchingRange_WhenOptions_ThenNotAcceptable(string accept)
     {
-        HttpResponseMessage response = await SendWithAccept(accept);
+        using HttpResponseMessage response = await SendWithAccept(accept);
 
         await response.ShouldBeOpenEhrErrorAsync(406);
     }
@@ -52,7 +52,7 @@ public sealed class ContentNegotiationTests
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options(TenantPath));
+        using HttpResponseMessage response = await client.SendOptionsAsync(TenantPath);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
@@ -62,7 +62,7 @@ public sealed class ContentNegotiationTests
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
-        var request = HttpResponseAssertions.Options(TenantPath);
+        using HttpRequestMessage request = new(HttpMethod.Options, TenantPath);
         request.Content = new StringContent("hello", Encoding.UTF8, "text/plain");
 
         using HttpResponseMessage response = await client.SendAsync(request);
@@ -76,7 +76,7 @@ public sealed class ContentNegotiationTests
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
-        var request = HttpResponseAssertions.Options(TenantPath);
+        using HttpRequestMessage request = new(HttpMethod.Options, TenantPath);
         request.Content = new StringContent("{}", Encoding.UTF8, new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" });
 
         using HttpResponseMessage response = await client.SendAsync(request);
@@ -88,7 +88,7 @@ public sealed class ContentNegotiationTests
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
-        var request = HttpResponseAssertions.Options(TenantPath);
+        using HttpRequestMessage request = new(HttpMethod.Options, TenantPath);
         request.Headers.TryAddWithoutValidation("Accept", accept);
 
         return await client.SendAsync(request);

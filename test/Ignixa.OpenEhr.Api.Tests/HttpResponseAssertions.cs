@@ -13,7 +13,8 @@ internal static class HttpResponseAssertions
     public static async Task<string> ShouldBeOpenEhrErrorAsync(this HttpResponseMessage response, int status)
     {
         ((int)response.StatusCode).ShouldBe(status);
-        response.Content.Headers.ContentType?.MediaType.ShouldBe("application/json");
+        response.Content.Headers.ContentType.ShouldNotBeNull();
+        response.Content.Headers.ContentType.MediaType.ShouldBe("application/json");
 
         string body = await response.Content.ReadAsStringAsync();
         using JsonDocument document = JsonDocument.Parse(body);
@@ -29,5 +30,11 @@ internal static class HttpResponseAssertions
     public static async Task<JsonDocument> ReadJsonAsync(this HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync());
 
-    public static HttpRequestMessage Options(string uri) => new(HttpMethod.Options, uri);
+    /// <summary>Sends an OPTIONS request for <paramref name="uri"/> and disposes the request; the caller owns the response.</summary>
+    public static async Task<HttpResponseMessage> SendOptionsAsync(this HttpClient client, string uri)
+    {
+        using HttpRequestMessage request = new(HttpMethod.Options, uri);
+
+        return await client.SendAsync(request);
+    }
 }

@@ -15,10 +15,11 @@ public sealed class SystemInfoEndpointTests
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options("/tenant/1/openehr/v1"));
+        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/1/openehr/v1");
 
         response.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.ShouldBe("application/json");
+        response.Content.Headers.ContentType.ShouldNotBeNull();
+        response.Content.Headers.ContentType.MediaType.ShouldBe("application/json");
         response.Content.Headers.Allow.ShouldBe(["OPTIONS"]);
         using JsonDocument document = await response.ReadJsonAsync();
         JsonElement root = document.RootElement;
@@ -42,7 +43,7 @@ public sealed class SystemInfoEndpointTests
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options(path));
+        using HttpResponseMessage response = await client.SendOptionsAsync(path);
 
         response.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
     }

@@ -45,7 +45,7 @@ public sealed class ErrorPipelineTests
         await using OpenEhrFactory factory = FailingRegistry(new InvalidOperationException("secret-detail"));
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options("/tenant/1/openehr/v1"));
+        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/1/openehr/v1");
 
         string body = await response.Content.ReadAsStringAsync();
         response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
@@ -61,7 +61,7 @@ public sealed class ErrorPipelineTests
         await using OpenEhrFactory factory = FailingRegistry(new BadHttpRequestException("secret-detail"));
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options("/tenant/1/openehr/v1"));
+        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/1/openehr/v1");
 
         string message = await response.ShouldBeOpenEhrErrorAsync(400);
         message.ShouldBe("The request is not valid.");

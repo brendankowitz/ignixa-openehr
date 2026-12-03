@@ -26,7 +26,7 @@ public sealed class AuthenticationTests
         await using OpenEhrFactory factory = JwtFactory();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options(TenantPath));
+        using HttpResponseMessage response = await client.SendOptionsAsync(TenantPath);
 
         string message = await response.ShouldBeOpenEhrErrorAsync(401);
         message.ShouldBe("Authentication is required to access this resource.");
@@ -127,7 +127,7 @@ public sealed class AuthenticationTests
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendAsync(HttpResponseAssertions.Options(TenantPath));
+        using HttpResponseMessage response = await client.SendOptionsAsync(TenantPath);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
@@ -154,12 +154,12 @@ public sealed class AuthenticationTests
             options.TokenValidationParameters.IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningSecret));
         }));
 
-    private static Task<HttpResponseMessage> Send(HttpClient client, string token)
+    private static async Task<HttpResponseMessage> Send(HttpClient client, string token)
     {
-        var request = HttpResponseAssertions.Options(TenantPath);
+        using HttpRequestMessage request = new(HttpMethod.Options, TenantPath);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        return client.SendAsync(request);
+        return await client.SendAsync(request);
     }
 
     private static string MintToken(
