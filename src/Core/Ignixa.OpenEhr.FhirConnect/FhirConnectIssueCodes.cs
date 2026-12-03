@@ -50,6 +50,9 @@ public static class FhirConnectIssueCodes
     /// <summary>A context depends on a file that was rejected or whose name is duplicated, or on a sub-context that is not usable.</summary>
     public const string DependencyRejected = "dependency-rejected";
 
+    /// <summary>A path below a loaded directory is a link (symbolic link, junction or other reparse point) or leads outside the directory; it is not followed.</summary>
+    public const string UnsupportedPath = "unsupported-path";
+
     /// <summary>A template id is mapped by more than one root context, so none is chosen.</summary>
     public const string AmbiguousTemplate = "ambiguous-template";
 }

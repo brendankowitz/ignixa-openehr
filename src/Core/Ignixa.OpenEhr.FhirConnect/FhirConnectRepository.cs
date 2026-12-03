@@ -61,7 +61,8 @@ public sealed class FhirConnectRepository
     /// Loads every <c>*.yml</c> and <c>*.yaml</c> file (extension matched case-insensitively) under <paramref name="path"/>,
     /// recursively, in ordinal order of their paths relative to <paramref name="path"/> written with <c>/</c>, which is
     /// also the path used in issues. A file larger than <see cref="FhirConnectLoadOptions.MaxFileBytes"/> on disk is reported
-    /// without being read, and reading stops once a file passes that limit (a symlink or a growing file). More than <see cref="FhirConnectLoadOptions.MaxFiles"/> files loads nothing and returns one
+    /// without being read, and reading stops once a file passes that limit (a symlink or a growing file). The root may be
+    /// a link, resolved once; below it no link is followed, and each link is reported (<see cref="FhirConnectIssueCodes.UnsupportedPath"/>). More than <see cref="FhirConnectLoadOptions.MaxFiles"/> files loads nothing and returns one
     /// fatal issue whose file is <paramref name="path"/>. Files are read sequentially.
     /// </summary>
     /// <exception cref="DirectoryNotFoundException"><paramref name="path"/> does not exist.</exception>
@@ -69,7 +70,7 @@ public sealed class FhirConnectRepository
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         var limits = options ?? new FhirConnectLoadOptions();
-        var files = DirectoryReader.List(path, limits.MaxFiles);
+        var (root, files) = DirectoryReader.List(path, limits.MaxFiles);
         if (files is null)
         {
             var tooMany = new FhirConnectIssue(
@@ -83,7 +84,7 @@ public sealed class FhirConnectRepository
             return Resolve([]) with { Issues = [tooMany] };
         }
 
-        return Resolve(files.Select(file => (file.Path, DirectoryReader.Read(file.Path, file.File, limits))));
+        return Resolve(files.Select(entry => (entry.Path, DirectoryReader.Read(root, entry, limits))));
     }
 
     /// <summary>Gets a resolved context by <c>metadata.name</c>.</summary>

@@ -16,11 +16,12 @@ This guide lists what the FHIR Connect loader (`Ignixa.OpenEhr.FhirConnect`, con
 `FhirConnectRepository.Load(sources)` and `FhirConnectRepository.LoadDirectory(path)` return the repository and every issue. Loading is sequential.
 
 1. **Limits.** Each file is checked before it is parsed: at most `MaxFileBytes` (1 MiB), `MaxDepth` (64, capped at 1000) and `MaxNodes` (100,000). `LoadDirectory` checks the size on disk before opening a file, stops reading a file once it passes the limit, and loads at most `MaxFiles` (10,000) `*.yml`/`*.yaml` files. Over a limit, the file (or the whole directory) is rejected with `yaml-limit`.
-2. **YAML.** One document per file. Anchors, aliases, custom tags, duplicate keys and non-string keys are rejected. Plain scalars are typed with the YAML 1.2 core schema; quoted scalars stay strings; `.inf` and `.nan` are rejected.
-3. **Schema.** The document is validated against the pinned model or context schema.
-4. **Feature scan.** Every use of a construct rejected in v0.1 is reported with its feature id.
-5. **Typed model.** The loader also checks what the schema leaves open: manual items, `with.type`, conditions, directions, extension shape and key allowlists.
-6. **Resolution.** Accepted documents are registered by `metadata.name`. Each context is resolved: references, extension merge and slot rules.
+2. **Links.** The directory given to `LoadDirectory` may itself be a link; it is resolved once. Below it, no link is followed: every symbolic link, junction or other reparse point (file or directory, whatever its name) is reported as a fatal `unsupported-path` issue with its relative path. A file is also rejected if its full path is outside the directory, or if it became a link after listing.
+3. **YAML.** One document per file. Anchors, aliases, custom tags, duplicate keys and non-string keys are rejected. Plain scalars are typed with the YAML 1.2 core schema; quoted scalars stay strings; `.inf` and `.nan` are rejected.
+4. **Schema.** The document is validated against the pinned model or context schema.
+5. **Feature scan.** Every use of a construct rejected in v0.1 is reported with its feature id.
+6. **Typed model.** The loader also checks what the schema leaves open: manual items, `with.type`, conditions, directions, extension shape and key allowlists.
+7. **Resolution.** Accepted documents are registered by `metadata.name`. Each context is resolved: references, extension merge and slot rules.
 
 Rejection is per file. A file with any fatal issue is not registered, and every problem in it is reported with file, line and column. A context that depends on a rejected, missing or duplicated file is rejected too. Unrelated contexts still load. Nothing is skipped silently.
 
@@ -29,6 +30,7 @@ Every issue is `Fatal` (the file or context is rejected) or `Warning` (accepted;
 | Code | Meaning |
 | --- | --- |
 | `yaml-syntax`, `yaml-limit`, `yaml-unsupported` | The YAML cannot be read safely. |
+| `unsupported-path` | `LoadDirectory` met a link below the directory, or a path outside it; it is not followed. |
 | `schema`, `unknown-key`, `missing-key`, `invalid-value` | The document is malformed. |
 | `unsupported-feature` | A construct rejected in v0.1; `FeatureId` names it. |
 | `normalized` | Warning: a tolerated irregularity was rewritten (see below). |

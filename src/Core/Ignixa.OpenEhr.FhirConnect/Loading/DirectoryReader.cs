@@ -7,50 +7,89 @@ using System.Text;
 
 namespace Ignixa.OpenEhr.FhirConnect.Loading;
 
-/// <summary>Lists and reads the FHIR Connect files of a directory tree within the <see cref="FhirConnectLoadOptions"/> limits.</summary>
+/// <summary>
+/// Lists and reads the FHIR Connect files of a directory tree within the <see cref="FhirConnectLoadOptions"/> limits.
+/// The root may itself be a link: it is resolved once. Below the root no link (symbolic link, junction or other
+/// reparse point) is followed; each is listed so it is reported, and every file read must lie under the root.
+/// </summary>
 internal static class DirectoryReader
 {
-    private static readonly EnumerationOptions Recursive = new()
+    private const string LinkReason = "it is a link (symbolic link, junction or other reparse point); links below the loaded directory are not followed";
+
+    private static readonly EnumerationOptions OneLevel = new()
     {
-        RecurseSubdirectories = true,
+        RecurseSubdirectories = false,
         AttributesToSkip = 0,
         IgnoreInaccessible = false,
         MatchType = MatchType.Simple,
     };
 
+    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
     /// <summary>
-    /// Lists every <c>*.yml</c>/<c>*.yaml</c> file under <paramref name="root"/> by its <c>/</c>-separated relative path,
-    /// in ordinal order. Stops enumerating, and returns null, as soon as there are more than <paramref name="maxFiles"/>.
+    /// Lists every <c>*.yml</c>/<c>*.yaml</c> file under the resolved root, and every link below it, by its
+    /// <c>/</c>-separated relative path in ordinal order. Stops, with null entries, as soon as there are more than
+    /// <paramref name="maxFiles"/>.
     /// </summary>
-    public static IReadOnlyList<(string Path, FileInfo File)>? List(string root, int maxFiles)
+    /// <exception cref="DirectoryNotFoundException">The root (or the target of a linked root) does not exist.</exception>
+    public static (DirectoryInfo Root, IReadOnlyList<DirectoryEntry>? Entries) List(string path, int maxFiles)
     {
-        var files = new List<(string Path, FileInfo File)>();
-        foreach (var file in new DirectoryInfo(root).EnumerateFiles("*", Recursive))
+        var root = ResolveRoot(path);
+        var entries = new List<DirectoryEntry>();
+        var pending = new Stack<DirectoryInfo>([root]);
+        while (pending.TryPop(out var directory))
         {
-            if (!IsYaml(file.Name))
+            foreach (var entry in directory.EnumerateFileSystemInfos("*", OneLevel))
             {
-                continue;
-            }
+                var linked = IsLink(entry.Attributes);
+                if (!linked && entry is DirectoryInfo subdirectory)
+                {
+                    pending.Push(subdirectory);
+                    continue;
+                }
 
-            if (files.Count == maxFiles)
-            {
-                return null;
-            }
+                if (!linked && !IsYaml(entry.Name))
+                {
+                    continue;
+                }
 
-            files.Add((Path.GetRelativePath(root, file.FullName).Replace(Path.DirectorySeparatorChar, '/'), file));
+                if (entries.Count == maxFiles)
+                {
+                    return (root, null);
+                }
+
+                entries.Add(new DirectoryEntry(Path.GetRelativePath(root.FullName, entry.FullName).Replace(Path.DirectorySeparatorChar, '/'), entry));
+            }
         }
 
-        files.Sort((left, right) => string.CompareOrdinal(left.Path, right.Path));
-        return files;
+        entries.Sort((left, right) => string.CompareOrdinal(left.Path, right.Path));
+        return (root, entries);
     }
 
     /// <summary>
-    /// Reads one listed file. Its size on disk is checked before it is opened, so an oversize file is not read. The
-    /// listed size can be wrong (a symlink lists its own size; a file can grow after listing), so the read itself also
-    /// stops once it passes the limit. A UTF-8 byte order mark is removed, as <see cref="File.ReadAllText(string)"/> does.
+    /// Reads one listed entry. A link, or an entry outside <paramref name="root"/>, is rejected without being opened. The
+    /// listed size is checked before the file is opened, and the read itself stops once it passes the limit (a file can
+    /// grow after listing). A UTF-8 byte order mark is removed, as <see cref="File.ReadAllText(string)"/> does.
     /// </summary>
-    public static DocumentReadResult Read(string path, FileInfo file, FhirConnectLoadOptions options)
+    public static DocumentReadResult Read(DirectoryInfo root, DirectoryEntry entry, FhirConnectLoadOptions options)
     {
+        var path = entry.Path;
+        if (entry.Info is not FileInfo file)
+        {
+            return Rejected(path, LinkReason);
+        }
+
+        if (!IsUnder(root, file))
+        {
+            return Rejected(path, "it is outside the loaded directory");
+        }
+
+        // Read fresh, just before opening: also catches an entry replaced by a link after it was listed.
+        if (IsLink(File.GetAttributes(file.FullName)))
+        {
+            return Rejected(path, LinkReason);
+        }
+
         if (file.Length > options.MaxFileBytes)
         {
             return new DocumentReadResult(null, [SafeYamlReader.FileTooLarge(path, file.Length, options)]);
@@ -60,6 +99,25 @@ internal static class DirectoryReader
             ? FhirConnectDocumentReader.Read(new FhirConnectSource(path, content), options)
             : new DocumentReadResult(null, [ReadPastLimit(path, options)]);
     }
+
+    private static DirectoryInfo ResolveRoot(string path)
+    {
+        var root = new DirectoryInfo(Path.GetFullPath(path));
+        if (root.LinkTarget is not null && root.ResolveLinkTarget(returnFinalTarget: true) is DirectoryInfo target)
+        {
+            root = new DirectoryInfo(Path.GetFullPath(target.FullName));
+        }
+
+        return root.Exists ? root : throw new DirectoryNotFoundException($"Could not find the FHIR Connect directory '{path}'.");
+    }
+
+    private static bool IsUnder(DirectoryInfo root, FileInfo file)
+    {
+        var prefix = Path.TrimEndingDirectorySeparator(root.FullName) + Path.DirectorySeparatorChar;
+        return Path.GetFullPath(file.FullName).StartsWith(prefix, PathComparison);
+    }
+
+    private static bool IsLink(FileAttributes attributes) => (attributes & FileAttributes.ReparsePoint) != 0;
 
     /// <summary>Returns the file's text, or null as soon as more than <paramref name="maxBytes"/> bytes arrive.</summary>
     private static string? ReadBounded(string fullName, int maxBytes)
@@ -82,6 +140,9 @@ internal static class DirectoryReader
         using var reader = new StreamReader(bytes, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
     }
+
+    private static DocumentReadResult Rejected(string path, string reason) =>
+        new(null, [new FhirConnectIssue(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.UnsupportedPath, $"'{path}' is not read: {reason}", path, 1, 1, string.Empty)]);
 
     private static FhirConnectIssue ReadPastLimit(string path, FhirConnectLoadOptions options) => new(
         FhirConnectIssueSeverity.Fatal,

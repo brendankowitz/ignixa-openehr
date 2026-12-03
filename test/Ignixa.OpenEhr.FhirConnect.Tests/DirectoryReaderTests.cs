@@ -28,7 +28,7 @@ public sealed class DirectoryReaderTests : IDisposable
         listed.Length.ShouldBe(8);
         File.WriteAllText(path, new string('#', 5_000));
 
-        var result = DirectoryReader.Read("grows.yml", listed, new FhirConnectLoadOptions { MaxFileBytes = 300 });
+        var result = DirectoryReader.Read(new DirectoryInfo(_root), new DirectoryEntry("grows.yml", listed), new FhirConnectLoadOptions { MaxFileBytes = 300 });
 
         var issue = result.SingleIssue();
         (issue.Code, issue.File, issue.Line, issue.Column).ShouldBe((FhirConnectIssueCodes.YamlLimit, "grows.yml", 1, 1));
@@ -41,7 +41,7 @@ public sealed class DirectoryReaderTests : IDisposable
         var path = Path.Combine(_root, "bom.yml");
         File.WriteAllText(path, MappingFiles.ModelFile("OBSERVATION.m", string.Empty).Content, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
-        var result = DirectoryReader.Read("bom.yml", new FileInfo(path), new FhirConnectLoadOptions());
+        var result = DirectoryReader.Read(new DirectoryInfo(_root), new DirectoryEntry("bom.yml", new FileInfo(path)), new FhirConnectLoadOptions());
 
         result.Issues.ShouldBeEmpty();
         result.Document.ShouldNotBeNull().Metadata.Name.ShouldBe("OBSERVATION.m");
