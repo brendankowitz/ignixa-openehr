@@ -19,7 +19,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # Full history (not used by the build today: GitVersion is not used, see AGENTS.md "Versioning")
+          fetch-depth: 0
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4

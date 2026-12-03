@@ -76,7 +76,7 @@ Rules:
 
 ## Versioning
 
-`Directory.Build.props` sets a static `VersionPrefix` of `0.1.0`. ADR 2612 names GitVersion, but GitVersion.MsBuild was attempted in this repository during scaffolding and is **not shipped**, because this repository uses the git `sha256` object format, which GitVersion does not support:
+`Directory.Build.props` sets a static `VersionPrefix` of `0.1.0`. GitVersion.MsBuild, named in revision 1 of ADR 2612, was attempted in this repository during scaffolding and is **not shipped**, because this repository uses the git `sha256` object format, which GitVersion does not support:
 
 - GitVersion.MsBuild 6.5.1: `LibGit2Sharp.LibGit2SharpException: unknown object format 'sha256'`, then `MSB3073` from `GitVersion.MsBuild.targets`.
 - GitVersion.MsBuild 7.0.1: `Repositories using the 'sha256' object format are not supported yet.`, then `MSB3073`.
@@ -101,7 +101,7 @@ Carried over from ignixa-fhir:
 - System usings first and outside namespaces.
 - `_camelCase` for private and internal fields (static ones included); PascalCase for constants and static readonly members. No `s_` prefix.
 - Language keywords (`int`, not `Int32`); explicit types unless the right-hand side makes the type obvious.
-- Nullable reference types enabled. Prefer primary constructors, collection expressions, target-typed `new`, pattern matching, and `ArgumentNullException.ThrowIfNull`.
+- Nullable reference types enabled. Prefer primary constructors, collection expressions, pattern matching, and `ArgumentNullException.ThrowIfNull`.
 - Every `.cs` file starts with the header required by `.editorconfig` (IDE0073 is a warning, so a missing header fails the build).
 - Focused, self-documenting methods; avoid deep nesting and nested loops. Comments explain non-obvious invariants or reasons, not what the code does.
 - Suppress an analyzer only with a reason, in the narrowest scope (per project, not the global `NoWarn`).

@@ -9,7 +9,7 @@ An openEHR server built on [Ignixa](https://github.com/brendankowitz/ignixa-fhir
 ## What this is
 
 - A native openEHR server: openEHR REST 1.1 under `/tenant/{tenantId}/openehr/v1`, with storage in SQL Server. There is no EHRbase or openFHIR deployment.
-- Built-in FHIR integration: converts between FHIR resources and openEHR compositions using FHIR Connect mappings, syncs one way from an Ignixa FHIR server to openEHR, and converts back on demand (``).
+- Built-in FHIR integration: converts between FHIR resources and openEHR compositions using FHIR Connect mappings, syncs one way from an Ignixa FHIR server to openEHR, and converts back on demand (`$tofhir`).
 - Ships reusable libraries (`Ignixa.OpenEhr.*`): openEHR RM 1.1.0 classes, canonical JSON, OPT 1.4 templates, archetype paths, an AQL parser, data-type converters, a FHIR Connect engine, and a typed openEHR REST client.
 
 The design and its rationale are in [ADR 2612](docs/adr/adr-2612-ignixa-openehr-architecture.md).
