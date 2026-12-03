@@ -44,6 +44,23 @@ public sealed class TenantRouteGroupGuardTests
         unqualifiedEndpoints.Select(endpoint => endpoint.DisplayName).ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("/openehr/v1", true)]
+    [InlineData("openehr/v1/x", true)]
+    [InlineData("/OpenEHR/V1/ehr", true)]
+    [InlineData("/openehr/v1/ehr/{ehrId}", true)]
+    [InlineData("/openehr/v2", false)]
+    [InlineData("/x/openehr/v1", false)]
+    [InlineData("/openehr", false)]
+    [InlineData("/openehr-x/v1", false)]
+    [InlineData("/{area}/v1", false)]
+    public void GivenARoutePattern_WhenSelectingUnqualifiedEndpoints_ThenOnlyTheOpenEhrV1PrefixMatchesRegardlessOfSpelling(string template, bool expected)
+    {
+        RoutePattern pattern = RoutePatternFactory.Parse(template);
+
+        IsUnqualified(pattern).ShouldBe(expected);
+    }
+
     // Selection is structural and case-insensitive rather than by exact template text, so an endpoint mapped outside the
     // groups (a different or missing constraint, other casing) is still held to the guard instead of escaping it.
     private static (RouteEndpoint[] Tenant, RouteEndpoint[] Unqualified) OpenEhrEndpoints(OpenEhrFactory factory)
@@ -79,8 +96,18 @@ public sealed class TenantRouteGroupGuardTests
         && openEhr.Content.Equals("openehr", StringComparison.OrdinalIgnoreCase)
         && version.Content.Equals("v1", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsUnqualified(RouteEndpoint endpoint) =>
-        endpoint.RoutePattern.RawText?.StartsWith(OpenEhrRoutes.SingleTenantBase, StringComparison.OrdinalIgnoreCase) == true;
+    private static bool IsUnqualified(RouteEndpoint endpoint) => IsUnqualified(endpoint.RoutePattern);
+
+    // First two segments are single literal parts openehr / v1 (case-insensitive). RawText is not used: it is null for
+    // patterns built without parsing and differs between equivalent spellings such as a missing leading slash.
+    internal static bool IsUnqualified(RoutePattern pattern) => pattern.PathSegments is
+        [
+            { Parts: [RoutePatternLiteralPart openEhr] },
+            { Parts: [RoutePatternLiteralPart version] },
+            ..
+        ]
+        && openEhr.Content.Equals("openehr", StringComparison.OrdinalIgnoreCase)
+        && version.Content.Equals("v1", StringComparison.OrdinalIgnoreCase);
 
     private static void AssertGuarded(RouteEndpoint[] endpoints, bool routeQualified)
     {
