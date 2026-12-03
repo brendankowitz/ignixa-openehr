@@ -117,13 +117,28 @@ public sealed class TenantAuthorizationTests
     }
 
     [Fact]
-    public async Task GivenUnknownTenantAndNoClaim_WhenProbing_ThenForbiddenNotNotFoundSoTenantExistenceIsNotRevealed()
+    public async Task GivenAClaimForAnotherTenant_WhenProbingUnknownAndKnownTenants_ThenBothAreForbiddenAlikeSoTenantExistenceIsNotRevealed()
     {
         await using OpenEhrProbeHost host = OpenEhrProbeHost.MultiTenant();
         using HttpClient client = await host.CreateClientAsync();
 
         using HttpResponseMessage unknown = await client.SendGetAsync(Tenant3, TestTokens.Valid(Tenant("1")));
         using HttpResponseMessage known = await client.SendGetAsync(Tenant2, TestTokens.Valid(Tenant("1")));
+
+        string unknownMessage = await unknown.ShouldBeOpenEhrErrorAsync(403);
+        string knownMessage = await known.ShouldBeOpenEhrErrorAsync(403);
+        unknownMessage.ShouldBe(knownMessage);
+    }
+
+    [Fact]
+    public async Task GivenATokenWithNoTenantClaim_WhenProbingUnknownAndKnownTenants_ThenBothAreForbiddenAlike()
+    {
+        await using OpenEhrProbeHost host = OpenEhrProbeHost.MultiTenant();
+        using HttpClient client = await host.CreateClientAsync();
+        string token = TestTokens.Valid(TestTokens.Claim("sub", "someone"));
+
+        using HttpResponseMessage unknown = await client.SendGetAsync(Tenant3, token);
+        using HttpResponseMessage known = await client.SendGetAsync(Tenant2, token);
 
         string unknownMessage = await unknown.ShouldBeOpenEhrErrorAsync(403);
         string knownMessage = await known.ShouldBeOpenEhrErrorAsync(403);

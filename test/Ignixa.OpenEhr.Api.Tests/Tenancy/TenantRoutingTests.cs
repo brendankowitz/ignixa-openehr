@@ -43,14 +43,17 @@ public sealed class TenantRoutingTests
     }
 
     [Fact]
-    public async Task GivenMultiTenantMode_WhenOptionsOnUnknownTenant_ThenTheSameDocumentIsServed()
+    public async Task GivenMultiTenantMode_WhenOptionsOnUnknownTenant_ThenTheSameDocumentAsAKnownTenantIsServed()
     {
         await using OpenEhrFactory factory = MultiTenantFactory();
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/3/openehr/v1");
+        using HttpResponseMessage known = await client.SendOptionsAsync("/tenant/1/openehr/v1");
+        using HttpResponseMessage unknown = await client.SendOptionsAsync("/tenant/3/openehr/v1");
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        known.StatusCode.ShouldBe(HttpStatusCode.OK);
+        unknown.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await unknown.Content.ReadAsStringAsync()).ShouldBe(await known.Content.ReadAsStringAsync());
     }
 
     [Fact]

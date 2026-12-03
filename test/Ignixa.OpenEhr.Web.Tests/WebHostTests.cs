@@ -50,7 +50,7 @@ public sealed class WebHostTests
     }
 
     [Fact]
-    public async Task GivenDefaultConfiguration_WhenUnauthenticatedRequestToAProtectedRoute_ThenUnauthorized()
+    public async Task GivenDefaultConfiguration_WhenUnauthenticatedRequestToAnUnmatchedRoute_ThenUnauthorized()
     {
         await using var factory = new WebApplicationFactory<Program>();
         using HttpClient client = factory.CreateClient();
