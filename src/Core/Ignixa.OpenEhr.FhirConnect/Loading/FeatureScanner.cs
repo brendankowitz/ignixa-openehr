@@ -240,18 +240,9 @@ internal static class FeatureScanner
         }
     }
 
-    /// <summary>True for <c>$context</c> used as a variable: the whole value, or followed by <c>.</c>, <c>/</c> or <c>[</c>.</summary>
-    private static bool UsesContextVariable(JsonValue value)
-    {
-        if (value.GetValueKind() != JsonValueKind.String)
-        {
-            return false;
-        }
-
-        var text = value.GetValue<string>();
-        return text.StartsWith(ContextVariable, StringComparison.Ordinal)
-            && (text.Length == ContextVariable.Length || text[ContextVariable.Length] is '.' or '/' or '[');
-    }
+    /// <summary>True for any path or expression value that starts with <c>$context</c> (ordinal prefix rule).</summary>
+    private static bool UsesContextVariable(JsonValue value) =>
+        value.GetValueKind() == JsonValueKind.String && value.GetValue<string>().StartsWith(ContextVariable, StringComparison.Ordinal);
 
     private static void ReportKey(
         IssueCollector issues,

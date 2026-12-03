@@ -104,7 +104,10 @@ public class FeatureCheckTests
     [InlineData("$context.who")]
     [InlineData("$context/who")]
     [InlineData("$context[0]")]
-    public void GivenContextVariable_WhenReading_ThenOperationalFeatureIssueAtItsKey(string value)
+    [InlineData("$contexts")]
+    [InlineData("$context_x")]
+    [InlineData("$context-who")]
+    public void GivenValueStartingWithContextVariable_WhenReading_ThenOperationalFeatureIssueAtItsKey(string value)
     {
         var issue = DocumentReading.ReadModel($"""
               - name: agentWho
@@ -121,9 +124,6 @@ public class FeatureCheckTests
     }
 
     [Theory]
-    [InlineData("$contexts")]
-    [InlineData("$context_x")]
-    [InlineData("$context-who")]
     [InlineData("$resource.context")]
     [InlineData("see $context")]
     public void GivenStringThatOnlyResemblesTheContextVariable_WhenReading_ThenAccepted(string value)
