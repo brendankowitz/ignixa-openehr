@@ -61,7 +61,7 @@ public sealed class AqlPredicate : AqlNode
     public override string ToString()
     {
         StringBuilder text = new StringBuilder("[");
-        if (ArchetypeNodeId is not null)
+        if (ArchetypeNodeId is not null && !RendersNodeIdLast)
         {
             text.Append(ArchetypeNodeId);
             if (NameValue is not null)
@@ -75,6 +75,24 @@ public sealed class AqlPredicate : AqlNode
             text.Append(text.Length == 1 ? string.Empty : " and ").Append(comparison);
         }
 
+        if (RendersNodeIdLast)
+        {
+            text.Append(" and archetype_node_id=").Append(ArchetypeNodeId);
+        }
+
         return text.Append(']').ToString();
     }
+
+    /// <summary>
+    /// True when a shorthand node id must follow the comparisons: the parser reads a quoted or parameter
+    /// <c>archetype_node_id=</c> value as a comparison and rejects it after a shorthand node id, so a predicate parsed from
+    /// <c>[archetype_node_id='x' and archetype_node_id=at0001]</c> reparses only when the node id stays last. The
+    /// shorthand is then written in its standard <c>archetype_node_id=at0001</c> form, as the parser read it.
+    /// </summary>
+    private bool RendersNodeIdLast =>
+        ArchetypeNodeId is AqlNodeId
+        && NameValue is null
+        && Comparisons.Any(comparison => comparison.Operator == AqlComparisonOperator.Equal
+            && comparison.Value is AqlStringLiteral or AqlParameter
+            && comparison.Path.IsPlainPath("archetype_node_id"));
 }
