@@ -19,12 +19,28 @@ public sealed class GeneratedFileWriterTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "Stale.cs"), "stale");
         var files = new Dictionary<string, string>(StringComparer.Ordinal) { ["DataTypes/DvQuantity.g.cs"] = "new\n" };
 
-        GeneratedFileWriter.Write(_root, files);
+        GeneratedFileWriter.Write(_root, files).ShouldBe(new GeneratedFileWriteResult(Written: 1, StaleDeleted: 2));
 
         OnDisk().ShouldBe(["DataTypes/DvQuantity.g.cs"]);
         File.ReadAllText(Path.Combine(_root, "DataTypes", "DvQuantity.g.cs")).ShouldBe("new\n");
-        GeneratedFileWriter.Write(_root, files).ShouldBe(new GeneratedFileWriteResult(Written: 0, Unchanged: 1, Deleted: 0));
+        GeneratedFileWriter.Write(_root, files).ShouldBe(new GeneratedFileWriteResult(Written: 1, StaleDeleted: 0));
         OnDisk().ShouldBe(["DataTypes/DvQuantity.g.cs"]);
+    }
+
+    [Fact]
+    public void GivenGeneratedPathsDifferingOnlyByCase_WhenWritten_ThenNothingIsTouchedAndItFails()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "Keep.cs"), "keep");
+        var files = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["DataTypes/A.g.cs"] = "a\n",
+            ["datatypes/B.g.cs"] = "b\n",
+        };
+
+        Should.Throw<InvalidOperationException>(() => GeneratedFileWriter.Write(_root, files));
+
+        OnDisk().ShouldBe(["Keep.cs"]);
     }
 
     public void Dispose()

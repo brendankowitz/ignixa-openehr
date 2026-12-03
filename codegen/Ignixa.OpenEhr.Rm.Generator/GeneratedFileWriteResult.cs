@@ -5,4 +5,6 @@
 
 namespace Ignixa.OpenEhr.Rm.Generator;
 
-public sealed record GeneratedFileWriteResult(int Written, int Unchanged, int Deleted);
+/// <param name="Written">Generated files written (every generated file is written on every run).</param>
+/// <param name="StaleDeleted">Existing <c>*.cs</c> files deleted whose exact path the generator no longer produces.</param>
+public sealed record GeneratedFileWriteResult(int Written, int StaleDeleted);

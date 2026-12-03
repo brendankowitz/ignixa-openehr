@@ -27,8 +27,7 @@ internal static class Program
 
         var files = RmCodeGenerator.Generate(bmmDirectory);
         var result = GeneratedFileWriter.Write(outputDirectory, files);
-        Console.WriteLine(
-            $"{files.Count} files for {outputDirectory}: {result.Written} written, {result.Unchanged} unchanged, {result.Deleted} stale deleted.");
+        Console.WriteLine($"{outputDirectory}: {result.Written} written, {result.StaleDeleted} stale deleted.");
         return 0;
     }
 
