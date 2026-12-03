@@ -17,12 +17,6 @@ internal static class FeatureScanner
 {
     private const string ContextVariable = "$context";
 
-    /// <summary>Gets the keys that are themselves rejected features; a schema "unknown key" error for one of them is subsumed by the feature issue.</summary>
-    public static IReadOnlySet<string> FeatureKeys { get; } = new HashSet<string>(StringComparer.Ordinal)
-    {
-        FhirConnectFeatures.Link, FhirConnectFeatures.MappingCode, FhirConnectFeatures.ConceptMap, FhirConnectFeatures.Operational,
-    };
-
     /// <summary>Reports an unsupported grammar once, at <c>/grammar</c>. A missing or non-string grammar is left to the schema.</summary>
     /// <returns>False when the grammar is a string other than <see cref="FhirConnectFeatures.SupportedGrammar"/>.</returns>
     public static bool CheckGrammar(JsonObject root, IssueCollector issues)
@@ -46,23 +40,30 @@ internal static class FeatureScanner
         return false;
     }
 
-    public static void Scan(JsonObject root, IssueCollector issues)
+    /// <summary>Reports every rejected construct.</summary>
+    /// <returns>
+    /// The (pointer, key) of every rejected feature reported as a key, so a schema "unknown key" error for
+    /// exactly that key can be recognized as the same problem.
+    /// </returns>
+    public static IReadOnlySet<(string Pointer, string Key)> Scan(JsonObject root, IssueCollector issues)
     {
+        var reportedKeys = new HashSet<(string Pointer, string Key)>();
         if (root["spec"] is JsonObject spec && spec.ContainsKey(FhirConnectFeatures.ConceptMap))
         {
-            Report(issues, FhirConnectFeatures.ConceptMap, "/spec/conceptmap", "ConceptMap translation ('conceptmap') is not supported");
+            ReportKey(issues, reportedKeys, FhirConnectFeatures.ConceptMap, "/spec", FhirConnectFeatures.ConceptMap, "ConceptMap translation ('conceptmap') is not supported");
         }
 
         if (root["context"] is JsonObject context && context.ContainsKey(FhirConnectFeatures.Operational))
         {
-            Report(issues, FhirConnectFeatures.Operational, "/context/operational", "operational mappings ('operational') are not supported");
+            ReportKey(issues, reportedKeys, FhirConnectFeatures.Operational, "/context", FhirConnectFeatures.Operational, "operational mappings ('operational') are not supported");
         }
 
-        ScanMappings(root["mappings"], "/mappings", issues);
+        ScanMappings(root["mappings"], "/mappings", issues, reportedKeys);
         ScanContextVariables(root, issues);
+        return reportedKeys;
     }
 
-    private static void ScanMappings(JsonNode? mappings, string pointer, IssueCollector issues)
+    private static void ScanMappings(JsonNode? mappings, string pointer, IssueCollector issues, HashSet<(string Pointer, string Key)> reportedKeys)
     {
         if (mappings is not JsonArray array)
         {
@@ -73,26 +74,26 @@ internal static class FeatureScanner
         {
             if (array[i] is JsonObject mapping)
             {
-                ScanMapping(mapping, JsonPointerText.Append(pointer, i), issues);
+                ScanMapping(mapping, JsonPointerText.Append(pointer, i), issues, reportedKeys);
             }
         }
     }
 
-    private static void ScanMapping(JsonObject mapping, string pointer, IssueCollector issues)
+    private static void ScanMapping(JsonObject mapping, string pointer, IssueCollector issues, HashSet<(string Pointer, string Key)> reportedKeys)
     {
         if (mapping.ContainsKey(FhirConnectFeatures.Link))
         {
-            Report(issues, FhirConnectFeatures.Link, JsonPointerText.Append(pointer, FhirConnectFeatures.Link), "linked mappings ('link') are not supported");
+            ReportKey(issues, reportedKeys, FhirConnectFeatures.Link, pointer, FhirConnectFeatures.Link, "linked mappings ('link') are not supported");
         }
 
         if (mapping.ContainsKey(FhirConnectFeatures.MappingCode))
         {
-            Report(issues, FhirConnectFeatures.MappingCode, JsonPointerText.Append(pointer, FhirConnectFeatures.MappingCode), "programmed mappings ('mappingCode') are not supported");
+            ReportKey(issues, reportedKeys, FhirConnectFeatures.MappingCode, pointer, FhirConnectFeatures.MappingCode, "programmed mappings ('mappingCode') are not supported");
         }
 
         if (mapping.ContainsKey(FhirConnectFeatures.ConceptMap))
         {
-            Report(issues, FhirConnectFeatures.ConceptMap, JsonPointerText.Append(pointer, FhirConnectFeatures.ConceptMap), "ConceptMap translation ('conceptmap') is not supported");
+            ReportKey(issues, reportedKeys, FhirConnectFeatures.ConceptMap, pointer, FhirConnectFeatures.ConceptMap, "ConceptMap translation ('conceptmap') is not supported");
         }
 
         ScanDosage(mapping, pointer, issues);
@@ -108,7 +109,7 @@ internal static class FeatureScanner
                 if (manual[i] is JsonObject item && item.ContainsKey(FhirConnectFeatures.Link))
                 {
                     var itemPointer = JsonPointerText.Append(JsonPointerText.Append(pointer, "manual"), i);
-                    Report(issues, FhirConnectFeatures.Link, JsonPointerText.Append(itemPointer, FhirConnectFeatures.Link), "linked mappings ('link') are not supported");
+                    ReportKey(issues, reportedKeys, FhirConnectFeatures.Link, itemPointer, FhirConnectFeatures.Link, "linked mappings ('link') are not supported");
                 }
             }
         }
@@ -117,7 +118,7 @@ internal static class FeatureScanner
         {
             if (mapping[nested] is JsonObject container)
             {
-                ScanMappings(container["mappings"], $"{JsonPointerText.Append(pointer, nested)}/mappings", issues);
+                ScanMappings(container["mappings"], $"{JsonPointerText.Append(pointer, nested)}/mappings", issues, reportedKeys);
             }
         }
     }
@@ -170,6 +171,19 @@ internal static class FeatureScanner
     private static bool UsesContextVariable(string text) =>
         text.StartsWith(ContextVariable, StringComparison.Ordinal)
         && (text.Length == ContextVariable.Length || !(char.IsLetterOrDigit(text[ContextVariable.Length]) || text[ContextVariable.Length] == '_'));
+
+    private static void ReportKey(
+        IssueCollector issues,
+        HashSet<(string Pointer, string Key)> reportedKeys,
+        string featureId,
+        string parentPointer,
+        string key,
+        string message)
+    {
+        var pointer = JsonPointerText.Append(parentPointer, key);
+        reportedKeys.Add((pointer, key));
+        Report(issues, featureId, pointer, message);
+    }
 
     private static void Report(IssueCollector issues, string featureId, string pointer, string message) =>
         issues.Fatal(FhirConnectIssueCodes.UnsupportedFeature, pointer, message, featureId);

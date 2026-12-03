@@ -43,9 +43,9 @@ internal static class FhirConnectDocumentReader
         }
 
         var violations = SchemaValidator.Validate(root, kind == FhirConnectDocumentKind.Context ? FhirConnectSchema.Context : FhirConnectSchema.Model);
-        FeatureScanner.Scan(root, issues);
+        var reportedFeatureKeys = FeatureScanner.Scan(root, issues);
         var reportedViolations = 0;
-        foreach (var violation in violations.Where(v => !IsSubsumedByFeature(v, issues)))
+        foreach (var violation in violations.Where(v => !IsSubsumedByFeature(v, reportedFeatureKeys)))
         {
             issues.Fatal(violation.Code, violation.Pointer, violation.Message);
             reportedViolations++;
@@ -59,10 +59,11 @@ internal static class FhirConnectDocumentReader
 
     /// <summary>
     /// The pinned schema forbids the rejected feature keys (link, mappingCode, conceptmap) on a mapping, so the
-    /// same key would be reported twice. Only that exact pair is merged; every other schema error is kept.
+    /// same key would be reported twice. Only an unknown-key error for exactly a key reported as a feature (same
+    /// pointer, same key) is merged; every other schema error is kept.
     /// </summary>
-    private static bool IsSubsumedByFeature(SchemaViolation violation, IssueCollector issues) =>
-        violation.UnknownKey is { } key && FeatureScanner.FeatureKeys.Contains(key) && issues.HasFeatureIssueAt(violation.Pointer);
+    private static bool IsSubsumedByFeature(SchemaViolation violation, IReadOnlySet<(string Pointer, string Key)> reportedFeatureKeys) =>
+        violation.UnknownKey is { } key && reportedFeatureKeys.Contains((violation.Pointer, key));
 
     private static FhirConnectDocumentKind? ReadKind(JsonObject root, IssueCollector issues)
     {

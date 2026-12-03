@@ -20,9 +20,6 @@ internal sealed class IssueCollector(string file, SourcePositions positions)
     public void Warning(string code, string pointer, string message) =>
         Add(FhirConnectIssueSeverity.Warning, code, pointer, message, null);
 
-    public bool HasFeatureIssueAt(string pointer) =>
-        _issues.Exists(i => i.Code == FhirConnectIssueCodes.UnsupportedFeature && i.Pointer == pointer);
-
     public SourceLocation Locate(string pointer)
     {
         var position = positions.Locate(pointer);

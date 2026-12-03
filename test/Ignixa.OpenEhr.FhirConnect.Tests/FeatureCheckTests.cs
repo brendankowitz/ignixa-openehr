@@ -241,6 +241,22 @@ public class FeatureCheckTests
             ignoreOrder: true);
     }
 
+    [Fact]
+    public void GivenContextVariableUnderAMisplacedFeatureKey_WhenReading_ThenTheUnknownKeyIsStillReported()
+    {
+        // 'link' under 'with' is not a reported link feature, so its schema error must not be subsumed by
+        // another feature issue that merely shares the pointer.
+        var result = DocumentReading.ReadModel("""
+              - name: m
+                with:
+                  fhir: $resource
+                  link: $context.who
+            """);
+
+        result.Document.ShouldBeNull();
+        result.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.UnknownKey && i.Pointer == "/mappings/0/with/link");
+    }
+
     private static void AssertFeature(FhirConnectIssue issue, string featureId, string pointer, int line, int column)
     {
         (issue.Severity, issue.Code, issue.FeatureId).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.UnsupportedFeature, featureId));
