@@ -32,8 +32,9 @@ public partial class ObjectVersionId
 
     /// <summary>
     /// Parses <c>object_id::creating_system_id::version_tree_id</c>. The object id must be a UID, the system id non-empty
-    /// without whitespace that neither contains <c>::</c> nor starts or ends with <c>:</c>, and the version tree id
-    /// <c>trunk</c> or <c>trunk.branch.version</c> of positive integers without leading zeros.
+    /// without whitespace, control characters, <c>/</c>, <c>?</c> or <c>#</c>, that neither contains <c>::</c> nor starts
+    /// or ends with <c>:</c>, and the version tree id <c>trunk</c> or <c>trunk.branch.version</c> of positive integers
+    /// without leading zeros.
     /// </summary>
     /// <exception cref="FormatException"><paramref name="s"/> is malformed; the message names the input and failing part.</exception>
     public static ObjectVersionId Parse(string s)
@@ -116,13 +117,16 @@ public partial class ObjectVersionId
         UidSyntax.IsValid(objectId) ? null : $"object_id '{objectId}' is not a UID";
 
     // A leading or trailing ':' would merge with the '::' separator and move the boundary on reparse, so it cannot round-trip.
+    // Control characters and the URI delimiters '/', '?' and '#' are rejected so that a version id can later be placed in a
+    // route segment or header without escaping ambiguities or injection.
     private static string? CheckCreatingSystemId(string system) =>
         system.Length == 0
-            || system.Any(char.IsWhiteSpace)
+            || system.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '/' or '?' or '#')
             || system.Contains(UidSyntax.Separator, StringComparison.Ordinal)
             || system[0] == ':'
             || system[^1] == ':'
-            ? $"creating_system_id '{system}' must be non-empty, without whitespace or '::', and must not start or end with ':'"
+            ? $"creating_system_id '{system}' must be non-empty, without whitespace, control characters, '/', '?', '#' or '::', "
+                + "and must not start or end with ':'"
             : null;
 
     private static bool TryReadVersionTree(string tree, out int trunk, out bool isBranch)

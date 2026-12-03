@@ -88,6 +88,25 @@ public class ObjectVersionIdTests
     }
 
     [Theory]
+    [InlineData("sys/evil")]
+    [InlineData("/")]
+    [InlineData("sys?x=1")]
+    [InlineData("sys#fragment")]
+    [InlineData("sys\u0000")]
+    [InlineData("sys\u001bx")]
+    [InlineData("sys\u007f")]
+    public void GivenSystemIdWithControlOrUriDelimiterCharacter_WhenCreatedOrParsed_ThenRejectedNamingCreatingSystemId(string system)
+    {
+        FormatException created = Should.Throw<FormatException>(() => ObjectVersionId.Create(Uuid, system, 1));
+        FormatException parsed = Should.Throw<FormatException>(() => ObjectVersionId.Parse($"{Uuid}::{system}::1"));
+
+        created.Message.ShouldContain("creating_system_id");
+        parsed.Message.ShouldContain("creating_system_id");
+        ObjectVersionId.TryParse($"{Uuid}::{system}::1", out var id).ShouldBeFalse();
+        id.ShouldBeNull();
+    }
+
+    [Theory]
     [InlineData("a::b")]
     [InlineData("a::b::c")]
     [InlineData("")]
