@@ -61,6 +61,41 @@ Each file was scanned for license, copyright, Creative Commons, share-alike, att
 - Embedded `ehrn_vital_signs.v2.opt` / `cache/case*.opt` mentions of HL7 and LOINC are archetype description text, not notices.
 - Upstream keeps some non-template data beside the templates (compositions, versions, contributions, ADL, OET). They are vendored with the directory as is; only the `.opt` files are parser inputs.
 
+## Invalid OPT classification
+
+How the Ignixa OPT 1.4 parser at commit `a3c1930` treats each of the 18 OPTs under `invalid_templates/`. This is the parser's behaviour, recorded from `CorpusTests` (`test/Ignixa.OpenEhr.Templates.Tests/CorpusTests.cs`); it does not change the vendored files or say anything about upstream's intent. `GivenInvalidCnfTemplate_WhenParsing_ThenItIsRejectedOrAcceptedPerItsClassification` passes for all 18 (`dotnet test test/Ignixa.OpenEhr.Templates.Tests --filter FullyQualifiedName~CorpusTests`: 58 of 58 passed). Paths are relative to this folder. The valid OPTs are not listed: `CorpusTests` asserts that each one parses.
+
+Rejected by the parser: 17 (2 malformed XML, 15 malformed OPT structure).
+
+Malformed XML (2). The parser reports the XML reader's own error.
+
+- `invalid_templates/empty_file/empty_file.opt`
+- `invalid_templates/empty_file/empty_xml.opt`
+
+Malformed OPT structure (15). The error reason contains the quoted text.
+
+| Path | Reason contains |
+|---|---|
+| `invalid_templates/alien_tags/minimal_action.opt` | `unexpected element 'bullfrog'` |
+| `invalid_templates/empty_file/empty_xml_template.opt` | `missing required element 'template_id'` |
+| `invalid_templates/multiple_elements/minimal_action_concept_twice_1.opt` | `duplicate element 'concept'` |
+| `invalid_templates/multiple_elements/minimal_action_concept_twice_2.opt` | `duplicate element 'concept'` |
+| `invalid_templates/multiple_elements/minimal_action_definition_twice.opt` | `duplicate element 'concept'` |
+| `invalid_templates/multiple_elements/minimal_action_template-id_twice_1.opt` | `duplicate element 'template_id'` |
+| `invalid_templates/multiple_elements/minimal_action_template-id_twice_2.opt` | `duplicate element 'template_id'` |
+| `invalid_templates/multiple_elements/minimal_action_template-id_twice_3.opt` | `duplicate element 'template_id'` |
+| `invalid_templates/removed_mandatory_elements/minimal_action_removed_concept.opt` | `missing required element 'concept'` |
+| `invalid_templates/removed_mandatory_elements/minimal_action_removed_definition.opt` | `missing required element 'definition'` |
+| `invalid_templates/removed_mandatory_elements/minimal_action_removed_description_and_concept.opt` | `missing required element 'concept'` |
+| `invalid_templates/removed_template_id/minimal_admin_invalid_1.opt` | `'template_id' value must not be empty` |
+| `invalid_templates/removed_template_id/minimal_admin_invalid_2.opt` | `missing required element 'value'` |
+| `invalid_templates/removed_template_id/minimal_admin_invalid_3.opt` | `unexpected text in element 'template_id'` |
+| `invalid_templates/removed_template_id/minimal_admin_invalid_4.opt` | `missing required element 'template_id'` |
+
+Parsed but semantically invalid (1). The parser accepts it with an empty `concept`, and the test `GivenEmptyConcept_WhenParsing_ThenTheEmptyConceptIsKeptForTemplateValidation` pins that. It stays invalid at template validation, which is later work, not parsing.
+
+- `invalid_templates/removed_mandatory_elements/minimal_action_removed_concept_value.opt`
+
 ## Files
 
 Paths are relative to this folder. Upstream path = `tests/platform/robot/_resources/test_data_sets/` + path. Blob = git blob id at the pinned commit. License = Apache-2.0 (`LICENSE` and `LICENSE-Apache-2.0.txt` here) for every row except the X2 row, which also carries its own CC BY-SA 3.0 notice (the X1 row is Apache-2.0 plus its attribution). Modification = none for every row. Notice = codes above, or none.
