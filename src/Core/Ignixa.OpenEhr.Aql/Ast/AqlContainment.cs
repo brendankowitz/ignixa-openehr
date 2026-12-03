@@ -12,4 +12,14 @@ public abstract class AqlContainment : AqlNode
         : base(position)
     {
     }
+
+    /// <summary>Renders the containment as AQL that parses back to the same tree.</summary>
+    public abstract override string ToString();
+
+    /// <summary>
+    /// Renders an AND/OR operand. A class with its own CONTAINS is parenthesised: CONTAINS takes the whole AND/OR
+    /// expression to its right, so unparenthesised its following siblings would reparse as its children.
+    /// </summary>
+    private protected static string RenderOperand(AqlContainment operand) =>
+        operand is AqlClassExpression { Contains: not null } ? "(" + operand + ")" : operand.ToString();
 }

@@ -110,6 +110,34 @@ public class AstTests
         new AqlParseResult(query, []).IsSuccess.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData("EHR e CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) AND EVALUATION v", "e{and(c{o},v)}")]
+    [InlineData("EHR e CONTAINS (COMPOSITION c CONTAINS (OBSERVATION o OR OBSERVATION p)) AND EVALUATION v", "e{and(c{or(o,p)},v)}")]
+    [InlineData("EHR e CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) OR COMPOSITION d CONTAINS EVALUATION v", "e{or(c{o},d{v})}")]
+    [InlineData("EHR e CONTAINS ((COMPOSITION c CONTAINS OBSERVATION o) AND EVALUATION v) OR INSTRUCTION i", "e{or(and(c{o},v),i)}")]
+    [InlineData("EHR e CONTAINS EVALUATION v AND COMPOSITION c CONTAINS OBSERVATION o", "e{and(v,c{o})}")]
+    [InlineData("EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o AND EVALUATION v", "e{c{and(o,v)}}")]
+    [InlineData("EHR e CONTAINS COMPOSITION c CONTAINS SECTION s CONTAINS OBSERVATION o", "e{c{s{o}}}")]
+    public void GivenContainment_WhenRenderedAndReparsed_ThenChildAndSiblingStructureIsPreserved(string from, string shape)
+    {
+        AqlQuery parsed = Aql.Parse("SELECT e FROM " + from);
+        Shape(parsed.From).ShouldBe(shape);
+        string rendered = parsed.From.ToString();
+
+        AqlQuery reparsed = Aql.Parse("SELECT e FROM " + rendered);
+
+        Shape(reparsed.From).ShouldBe(shape, rendered);
+        reparsed.From.ToString().ShouldBe(rendered);
+    }
+
+    private static string Shape(AqlContainment node) => node switch
+    {
+        AqlClassExpression type => type.Variable + (type.Contains is null ? string.Empty : "{" + Shape(type.Contains) + "}"),
+        AqlContainmentAnd and => "and(" + string.Join(",", and.Operands.Select(Shape)) + ")",
+        AqlContainmentOr or => "or(" + string.Join(",", or.Operands.Select(Shape)) + ")",
+        _ => throw new ArgumentOutOfRangeException(nameof(node), node.GetType().Name, "Unknown containment."),
+    };
+
     private static AqlParameter Parameter() => new AqlParameter("p", At);
 
     private static AqlIdentifiedPath Path() =>

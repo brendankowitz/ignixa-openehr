@@ -5,16 +5,20 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
+using Ignixa.OpenEhr.Aql.Ast;
 
 namespace Ignixa.OpenEhr.Aql.Tests;
 
 /// <summary>
 /// Seeded random inputs check the parser's contract on text no hand-written test anticipates: it returns, never
-/// throws, and every result holds a query or issues but not both, with issue positions inside the text.
+/// throws, and every result holds a query or issues but not both, with issue positions inside the text. Each test
+/// runs its work on a pool thread under <see cref="Deadline"/>, so a hang or super-linear regression fails the test
+/// rather than stalling the run; the deadline is generous (current runs take well under a second).
 /// </summary>
 [SuppressMessage("Security", "CA5394:Do not use insecure randomness", Justification = "Seeded Random makes fuzz inputs reproducible; nothing is security-sensitive.")]
 public class FuzzTests
 {
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
     private static readonly string[] Fragments =
     [
         "SELECT", "FROM", "WHERE", "CONTAINS", "AND", "OR", "NOT", "EXISTS", "LIKE", "MATCHES", "ORDER", "BY",
@@ -33,7 +37,7 @@ public class FuzzTests
     ];
 
     [Fact]
-    public void GivenRandomTokenSequences_WhenParsed_ThenParserNeverThrowsAndResultIsConsistent()
+    public Task GivenRandomTokenSequences_WhenParsed_ThenParserNeverThrowsAndResultIsConsistent() => WithinDeadline(() =>
     {
         Random random = new Random(20240611);
         for (int i = 0; i < 20_000; i++)
@@ -52,10 +56,10 @@ public class FuzzTests
 
             AssertContract(text.ToString());
         }
-    }
+    });
 
     [Fact]
-    public void GivenValidQueriesWithRandomCharacterEdits_WhenParsed_ThenParserNeverThrowsAndResultIsConsistent()
+    public Task GivenValidQueriesWithRandomCharacterEdits_WhenParsed_ThenParserNeverThrowsAndResultIsConsistent() => WithinDeadline(() =>
     {
         Random random = new Random(7);
         foreach (string valid in ValidQueries)
@@ -86,7 +90,57 @@ public class FuzzTests
                 AssertContract(text.ToString());
             }
         }
-    }
+    });
+
+    [Fact]
+    public Task GivenNearLimitInputNestedToMaximumDepthThroughout_WhenParsedRepeatedly_ThenEveryParseSucceedsWithinDeadline() => WithinDeadline(() =>
+    {
+        // Every OR operand reaches the maximum parenthesis depth and, inside it, the maximum predicate depth; the
+        // FROM clause is a CONTAINS chain at maximum depth. The whole text sits just under MaxQueryLength.
+        StringBuilder from = new StringBuilder("SELECT c FROM COMPOSITION c");
+        for (int i = 0; i < AqlParser.MaxNestingDepth; i++)
+        {
+            from.Append(" CONTAINS SECTION s").Append(i).Append("[openEHR-EHR-SECTION.adhoc.v1]");
+        }
+
+        string operand = Repeat("(", AqlParser.MaxNestingDepth) + "c/a" + Repeat("[x/a", AqlParser.MaxNestingDepth)
+            + Repeat("=1]", AqlParser.MaxNestingDepth) + " = 1" + Repeat(")", AqlParser.MaxNestingDepth);
+        StringBuilder text = from.Append(" WHERE ").Append(operand);
+        int operands = 1;
+        while (text.Length + " OR ".Length + operand.Length <= AqlParser.MaxQueryLength)
+        {
+            text.Append(" OR ").Append(operand);
+            operands++;
+        }
+
+        string query = text.ToString();
+        query.Length.ShouldBeGreaterThan(AqlParser.MaxQueryLength - operand.Length - " OR ".Length);
+        for (int i = 0; i < 20; i++)
+        {
+            AqlParseResult result = AqlParser.Parse(query);
+            result.Issues.ShouldBeEmpty();
+            result.Query.ShouldNotBeNull().Where.ShouldBeOfType<AqlOr>().Operands.Length.ShouldBe(operands);
+        }
+    });
+
+    [Theory]
+    [InlineData("(")]
+    [InlineData("NOT ")]
+    [InlineData("c/a[")]
+    [InlineData("c/a[x/a")]
+    [InlineData("((c/a = 1) AND ")]
+    public Task GivenNearLimitAdversarialRepetition_WhenParsed_ThenParserReturnsIssuesWithinDeadline(string unit) => WithinDeadline(() =>
+    {
+        const string Prefix = "SELECT c FROM COMPOSITION c WHERE ";
+        string text = Prefix + Repeat(unit, (AqlParser.MaxQueryLength - Prefix.Length) / unit.Length);
+
+        AssertContract(text);
+        AqlParser.Parse(text).IsSuccess.ShouldBeFalse();
+    });
+
+    private static Task WithinDeadline(Action work) => Task.Run(work).WaitAsync(Deadline);
+
+    private static string Repeat(string value, int count) => string.Concat(Enumerable.Repeat(value, count));
 
     private static void AssertContract(string text)
     {

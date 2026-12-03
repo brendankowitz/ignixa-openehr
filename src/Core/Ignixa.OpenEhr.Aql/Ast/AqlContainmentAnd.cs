@@ -22,5 +22,5 @@ public sealed class AqlContainmentAnd : AqlContainment
 
     public ImmutableArray<AqlContainment> Operands { get; }
 
-    public override string ToString() => "(" + string.Join(" AND ", Operands) + ")";
+    public override string ToString() => "(" + string.Join(" AND ", Operands.Select(RenderOperand)) + ")";
 }

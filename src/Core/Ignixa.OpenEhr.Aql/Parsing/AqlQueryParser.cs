@@ -6,6 +6,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
+using System.Numerics;
 using Ignixa.OpenEhr.Aql.Ast;
 
 namespace Ignixa.OpenEhr.Aql.Parsing;
@@ -19,6 +20,8 @@ namespace Ignixa.OpenEhr.Aql.Parsing;
 /// </summary>
 internal sealed class AqlQueryParser
 {
+    private static readonly BigInteger MaxDecimalSignificand = (BigInteger.One << 96) - 1;
+
     private readonly AqlLexer _lexer;
     private Token _current;
     private Token? _peeked;
@@ -74,11 +77,28 @@ internal sealed class AqlQueryParser
             predicate.Position);
     }
 
+    /// <summary>
+    /// Maps a FROM class predicate to its archetype id. The shorthand <c>[archetypeId]</c> / <c>[$p]</c> and exactly
+    /// the standard equivalent <c>[archetype_node_id = 'archetypeId' | $p]</c> are accepted; any other form, including
+    /// extra comparisons or another operator, is unsupported.
+    /// </summary>
     private static AqlOperand ToArchetypeId(AqlPredicate predicate)
     {
         if (predicate is { NameValue: null, Comparisons.IsEmpty: true, ArchetypeNodeId: AqlParameter or AqlNodeId { IsArchetypeId: true } })
         {
             return predicate.ArchetypeNodeId;
+        }
+
+        if (predicate is { ArchetypeNodeId: null, Comparisons: [{ Operator: AqlComparisonOperator.Equal } comparison] }
+            && comparison.Path.ToString() == "archetype_node_id")
+        {
+            switch (comparison.Value)
+            {
+                case AqlParameter parameter:
+                    return parameter;
+                case AqlStringLiteral literal when AqlSyntax.IsArchetypeId(literal.Value):
+                    return new AqlNodeId(literal.Value, literal.Position);
+            }
         }
 
         throw Unsupported(
@@ -91,14 +111,38 @@ internal sealed class AqlQueryParser
     {
         if (text.Contains('.', StringComparison.Ordinal))
         {
-            return decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal real)
+            if (!decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal real))
+            {
+                throw Syntax($"Real literal {text} is out of range.", position);
+            }
+
+            return IsExactDecimal(text)
                 ? new AqlRealLiteral(real, position)
-                : throw Syntax($"Real literal {text} is out of range.", position);
+                : throw Unsupported(
+                    "real literal beyond decimal precision",
+                    $"Real literal {text} has more precision than a decimal holds (28 fractional digits, 96-bit significand); it would be rounded.",
+                    position);
         }
 
         return long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long integer)
             ? new AqlIntegerLiteral(integer, position)
             : throw Syntax($"Integer literal {text} is out of range.", position);
+    }
+
+    /// <summary>
+    /// True when <paramref name="text"/> (lexer form <c>-?digits.digits</c>) has a decimal representation with no
+    /// rounding: at most 28 significant fractional digits and a significand below 2^96. Trailing fractional zeros do
+    /// not count, so <c>1.000…0</c> stays exact however many zeros it has.
+    /// </summary>
+    private static bool IsExactDecimal(string text)
+    {
+        ReadOnlySpan<char> unsigned = text.AsSpan().TrimStart('-');
+        int dot = unsigned.IndexOf('.');
+        ReadOnlySpan<char> fraction = unsigned[(dot + 1)..].TrimEnd('0');
+        string significand = string.Concat(unsigned[..dot], fraction).TrimStart('0');
+        return fraction.Length <= 28
+            && (significand.Length < 29
+                || (significand.Length == 29 && BigInteger.Parse(significand, CultureInfo.InvariantCulture) <= MaxDecimalSignificand));
     }
 
     private static bool IsComparisonOperator(TokenKind kind) =>
@@ -414,6 +458,11 @@ internal sealed class AqlQueryParser
 
     private ImmutableArray<AqlOperand> ParseMatchesValues()
     {
+        if (IsFunctionCall())
+        {
+            throw UnsupportedFunction(_current);
+        }
+
         Expect(TokenKind.LeftBrace, "'{' after MATCHES");
         ImmutableArray<AqlOperand>.Builder values = ImmutableArray.CreateBuilder<AqlOperand>();
         do

@@ -149,6 +149,22 @@ public class SelectFromTests
         query.From.RmType.ShouldBe("EHR");
     }
 
+    [Theory]
+    [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id='openEHR-EHR-COMPOSITION.triage.v1']", "SELECT c FROM COMPOSITION c[openEHR-EHR-COMPOSITION.triage.v1]", 47)]
+    [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id = \"openEHR-EHR-COMPOSITION.triage.v1\"]", "SELECT c FROM COMPOSITION c[openEHR-EHR-COMPOSITION.triage.v1]", 49)]
+    [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id=$archetypeId]", "SELECT c FROM COMPOSITION c[$archetypeId]", 47)]
+    public void GivenStandardArchetypePredicateInFrom_WhenParsed_ThenItEqualsTheShorthandPositionedAtTheValue(string standard, string shorthand, int valueColumn)
+    {
+        AqlQuery expected = Aql.Parse(shorthand);
+
+        AqlQuery actual = Aql.Parse(standard);
+
+        actual.From.ToString().ShouldBe(expected.From.ToString());
+        AqlOperand archetypeId = actual.From.ArchetypeId.ShouldNotBeNull();
+        archetypeId.ShouldBeOfType(expected.From.ArchetypeId.ShouldNotBeNull().GetType());
+        archetypeId.Position.ShouldBe(new AqlPosition(1, valueColumn));
+    }
+
     [Fact]
     public void GivenArchetypeParameter_WhenParsed_ThenClassArchetypeIsParameter()
     {

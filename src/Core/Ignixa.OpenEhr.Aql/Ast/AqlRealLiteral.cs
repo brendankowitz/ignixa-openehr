@@ -7,7 +7,10 @@ using System.Globalization;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
-/// <summary>A real literal, held as <see cref="decimal"/> so the written digits are preserved exactly.</summary>
+/// <summary>
+/// A real literal, held as <see cref="decimal"/>. The parser rejects literals a decimal cannot hold without rounding,
+/// so <see cref="Value"/> equals the written number exactly.
+/// </summary>
 public sealed class AqlRealLiteral : AqlLiteral
 {
     public AqlRealLiteral(decimal value, AqlPosition position)

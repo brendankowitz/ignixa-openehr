@@ -28,7 +28,7 @@ else
 
 ### AST
 
-Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`. Constructors enforce invariants and throw `ArgumentException`, so every instance is valid. `ToString()` renders canonical AQL.
+Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`. Constructors enforce invariants and throw `ArgumentException`, so every instance is valid. Clause and expression nodes render canonical AQL from `ToString()` (`AqlQuery` itself does not). A rendered FROM parses back to the same containment tree: a class with its own `CONTAINS` is parenthesised when it is an `AND`/`OR` operand.
 
 | Clause | Nodes |
 | --- | --- |
@@ -52,6 +52,8 @@ AqlQuery scoped = query.From.RmType == "EHR"
 
 Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 
+**`WithEhrId` replaces any existing predicate.** If the query already has an explicit `EHR e[ehr_id/value = ...]`, the snippet above discards it, and with it the author's filter. Before binding, check `query.From.EhrId`. If it is not null, the caller must either refuse implicit binding or keep both and enforce both: the explicit value must equal the bound EHR id, otherwise the result is empty. This package does not combine the two for you.
+
 ## Supported subset
 
 - **SELECT**
@@ -62,7 +64,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - A single root class with an optional variable.
   - The root's predicate depends on its type:
     - EHR: only `[ehr_id/value = 'id' | $p]`
-    - Other classes: an archetype id or `$p`
+    - Other classes: an archetype id or `$p`, either as the shorthand `[openEHR-EHR-COMPOSITION.triage.v1]` or as exactly `[archetype_node_id = 'openEHR-EHR-COMPOSITION.triage.v1' | $p]`. The standard form is normalised to the shorthand, positioned at its value.
   - Below the root: `CONTAINS` with `AND`, `OR` and parentheses.
 - **WHERE**
   - `AND`, `OR`, `NOT`, parentheses, `EXISTS path`
@@ -75,7 +77,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - Then `and path op value`, repeated as needed
 - **Literals**
   - Strings in `'…'` or `"…"`, with `\'`, `\"` and `\\` escapes
-  - Integers (`long`), decimals (`decimal`) and booleans
+  - Integers (`long`), decimals (`decimal`, held exactly) and booleans
   - Dates and times are strings; `AqlStringLiteral.Temporal` classifies ISO 8601 date, time and date-time shapes.
 - **ORDER BY** `path [ASC|ASCENDING|DESC|DESCENDING]`
 - **LIMIT** `n [OFFSET m]`
@@ -95,19 +97,20 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 ### Unsupported (reported as `Unsupported` with `Construct`)
 
 - `TOP`
-- Functions other than `COUNT`/`MIN`/`MAX`, including `TERMINOLOGY()`
+- Functions other than `COUNT`/`MIN`/`MAX`, including `TERMINOLOGY()` after `MATCHES`, with or without braces
 - Non-path columns
 - `VERSION` containment
 - `NOT CONTAINS`
 - Multiple FROM roots
 - EHR below the FROM root
 - EHR predicates other than `ehr_id/value`
-- Class predicates other than an archetype id
+- Class predicates other than an archetype id, shorthand or standard: other operators, extra `and` comparisons, or non-archetype-id values
 - `OR` in predicates
 - Coded-term name predicates
 - Paths or unquoted values inside predicates
 - The `NULL` literal (use `NOT EXISTS`)
 - URIs in `MATCHES`
+- Real literals a `decimal` cannot hold without rounding: more than 28 significant fractional digits, or a significand of 2^96 or more. These are rejected rather than silently rounded; trailing fractional zeros do not count.
 
 ## Limits
 

@@ -39,6 +39,19 @@ public class WhereTests
         ((AqlComparison)and.Operands[2]).Right.ShouldBeOfType<AqlRealLiteral>().Value.ShouldBe(-0.25m);
     }
 
+    [Theory]
+    [InlineData("0.0000000000000000000000000001", "0.0000000000000000000000000001")]
+    [InlineData("79228162514264337593543950335.0", "79228162514264337593543950335")]
+    [InlineData("7922816251426433759354395033.5", "7922816251426433759354395033.5")]
+    [InlineData("1.00000000000000000000000000000000", "1")]
+    [InlineData("-0.0", "0")]
+    public void GivenRealLiteralDecimalHoldsExactly_WhenParsed_ThenValueIsExact(string literal, string expected)
+    {
+        AqlComparison comparison = Aql.Where("o/value/magnitude = " + literal).ShouldBeOfType<AqlComparison>();
+
+        comparison.Right.ShouldBeOfType<AqlRealLiteral>().Value.ShouldBe(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     [Fact]
     public void GivenSingleAndDoubleQuotedStringsWithEscapes_WhenParsed_ThenValuesAreUnescaped()
     {

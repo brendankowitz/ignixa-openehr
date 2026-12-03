@@ -65,7 +65,11 @@ public sealed class AqlClassExpression : AqlContainment
 
     public AqlContainment? Contains { get; }
 
-    /// <summary>Returns a copy with <paramref name="ehrId"/> set; used to bind an implicit EHR id.</summary>
+    /// <summary>
+    /// Returns a copy with <paramref name="ehrId"/> set; used to bind an implicit EHR id. Replaces any existing
+    /// predicate, including an explicit one from the query text: a caller binding an implicit id must first check
+    /// <see cref="EhrId"/> and either refuse or enforce both.
+    /// </summary>
     public AqlClassExpression WithEhrId(AqlEhrIdPredicate? ehrId) =>
         new AqlClassExpression(RmType, Variable, ArchetypeId, ehrId, Contains, Position);
 

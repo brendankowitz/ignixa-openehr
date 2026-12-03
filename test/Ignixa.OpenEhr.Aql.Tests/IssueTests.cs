@@ -23,6 +23,11 @@ public class IssueTests
     [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = NULL", "NULL literal", 41)]
     [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {http://snomed.info/id/12345}", "URI in MATCHES", 48)]
     [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {TERMINOLOGY('expand', 'hl7.org/fhir/4.0', 'url=x')}", "TERMINOLOGY() function", 48)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES TERMINOLOGY('expand', 'local', 'panel')", "TERMINOLOGY() function", 47)]
+    [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id!='openEHR-EHR-COMPOSITION.triage.v1']", "class predicate other than archetype id", 28)]
+    [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id='at0001']", "class predicate other than archetype id", 28)]
+    [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id='openEHR-EHR-COMPOSITION.triage.v1' and name/value='Triage']", "class predicate other than archetype id", 28)]
+    [InlineData("SELECT c FROM COMPOSITION c[name/archetype_node_id='openEHR-EHR-COMPOSITION.triage.v1']", "class predicate other than archetype id", 28)]
     [InlineData("SELECT c FROM COMPOSITION c WHERE LENGTH(c/name/value) > 3", "LENGTH() function", 35)]
     [InlineData("SELECT c FROM COMPOSITION c WHERE c/a > current_date()", "CURRENT_DATE() function", 41)]
     public void GivenUnsupportedConstruct_WhenParsed_ThenSingleUnsupportedIssueNamesConstructAndPosition(string text, string construct, int column)
@@ -61,6 +66,22 @@ public class IssueTests
         issue.Position.ShouldBe(new AqlPosition(1, column));
         issue.Message.ShouldContain(message);
         issue.Construct.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 0.00000000000000000000000000001", 41)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = -0.00000000000000000000000000001", 41)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 0.12345678901234567890123456789", 41)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 7922816251426433759354395033.55", 41)]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 7922816251426433759354395033.6", 41)]
+    [InlineData("SELECT o/items[x/a=0.00000000000000000000000000001] FROM OBSERVATION o", 20)]
+    public void GivenRealLiteralThatDecimalCannotHoldExactly_WhenParsed_ThenUnsupportedIssueAtLiteralInsteadOfRounding(string text, int column)
+    {
+        AqlIssue issue = Aql.SingleIssue(text);
+
+        issue.Kind.ShouldBe(AqlIssueKind.Unsupported);
+        issue.Construct.ShouldBe("real literal beyond decimal precision");
+        issue.Position.ShouldBe(new AqlPosition(1, column));
     }
 
     [Fact]
