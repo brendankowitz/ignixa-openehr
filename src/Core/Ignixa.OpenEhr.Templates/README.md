@@ -76,13 +76,27 @@ DTDs are prohibited, and no external resource is resolved. Semantic rules are le
 validation, for example a non-empty `concept` or occurrences within cardinality. Element order is not
 enforced.
 
+Non-fatal findings are listed in `OperationalTemplate.Issues`, a read-only list in document order that
+is empty for most templates. Each `OperationalTemplateIssue` has:
+
+- `Severity`: currently always `Warning`
+- a stable `Code`
+- a `Message`
+- the 1-based `LineNumber` and `LinePosition` of the affected element
+- the `NodeId` of the enclosing constraint object
+
+A warning means the parsed tree is incomplete. Errors are never reported here; they are thrown. The
+only code today is `unaddressable-children`.
+
 Known tolerances and gaps:
 
 - **Malformed namespace.** `xsi:type` in the namespace `http //www.w3.org/2001/XMLSchema-instance`
   (missing colon) is accepted, because CNF valid templates declare it.
 - **Optional language.** `language` is optional, so `Language` may be `null`.
-- **Stray children.** `children` placed directly inside a `C_COMPLEX_OBJECT`, without a `C_ATTRIBUTE`,
-  is skipped. One CNF valid template has this, and its RM attribute is unknown.
+- **Stray children.** A `children` element placed directly inside a `C_COMPLEX_OBJECT` or
+  `C_ARCHETYPE_ROOT`, without a `C_ATTRIBUTE`, names no RM attribute and so cannot be addressed by path.
+  It is dropped from `Definition` and reported in `Issues` as a warning (see below). One CNF valid
+  template has this: `clinical_content_validation.opt`, line 382.
 - **Skipped content.**
   - Template metadata (`description`, `annotations`, `constraints`, `view` and similar) is skipped.
   - Ontology `constraint_definitions`, `term_bindings` and `constraint_bindings` are skipped. Bindings

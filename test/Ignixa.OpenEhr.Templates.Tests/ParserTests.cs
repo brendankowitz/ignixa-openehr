@@ -255,4 +255,23 @@ public class ParserTests
         Should.Throw<ArgumentNullException>(() => template.TermText(template.Definition, null!, "en"));
         Should.Throw<ArgumentNullException>(() => template.TermText(template.Definition, "at0000", null!));
     }
+
+    [Fact]
+    public void GivenArchetypeRootWithChildrenOutsideAnAttribute_WhenParsing_ThenEachDroppedChildIsAWarning()
+    {
+        const string Stray = "<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>ELEMENT</rm_type_name><node_id>at0009</node_id></children>";
+
+        var template = Fixtures.ParseXml(Template(definitionContent: Stray + Stray));
+
+        template.Definition.Children.ShouldBeEmpty();
+        template.Issues.Count.ShouldBe(2);
+        template.Issues.ShouldAllBe(i => i.Severity == OperationalTemplateIssueSeverity.Warning && i.NodeId == "at0000");
+        template.Issues[0].LinePosition.ShouldBeLessThan(template.Issues[1].LinePosition);
+    }
+
+    [Fact]
+    public void GivenTemplateWithoutStrayChildren_WhenParsing_ThenThereAreNoIssues()
+    {
+        Fixtures.ParseXml(Template()).Issues.ShouldBeEmpty();
+    }
 }

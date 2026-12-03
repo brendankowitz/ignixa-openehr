@@ -17,7 +17,8 @@ public sealed class OperationalTemplate
         CodePhrase? language,
         CArchetypeRoot definition,
         ArchetypeOntology? ontology,
-        IReadOnlyList<ArchetypeOntology> componentOntologies)
+        IReadOnlyList<ArchetypeOntology> componentOntologies,
+        IReadOnlyList<OperationalTemplateIssue> issues)
     {
         TemplateId = templateId;
         Concept = concept;
@@ -25,6 +26,7 @@ public sealed class OperationalTemplate
         Definition = definition;
         Ontology = ontology;
         ComponentOntologies = componentOntologies;
+        Issues = issues;
     }
 
     /// <summary>Gets the template id (<c>template_id/value</c>).</summary>
@@ -44,6 +46,13 @@ public sealed class OperationalTemplate
 
     /// <summary>Gets the ontologies of the component archetypes, in document order.</summary>
     public IReadOnlyList<ArchetypeOntology> ComponentOntologies { get; }
+
+    /// <summary>
+    /// Gets the non-fatal issues found while parsing, in document order; empty when there are none.
+    /// A warning means part of the XML is not represented in <see cref="Definition"/>, so the tree is
+    /// incomplete; callers that need a complete tree must check this.
+    /// </summary>
+    public IReadOnlyList<OperationalTemplateIssue> Issues { get; }
 
     /// <summary>
     /// Finds the constraint nodes an archetype path selects, starting at <see cref="Definition"/>.

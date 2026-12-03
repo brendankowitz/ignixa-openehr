@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Ignixa.OpenEhr.Templates;
@@ -13,11 +14,15 @@ namespace Ignixa.OpenEhr.Templates;
 /// </summary>
 internal static class ConstraintReader
 {
+    /// <summary>The <see cref="OperationalTemplateIssue.Code"/> of a dropped, unaddressable <c>children</c> element.</summary>
+    public const string UnaddressableChildrenCode = "unaddressable-children";
+
     private static readonly OptShape ObjectShape = new(["rm_type_name", "occurrences", "node_id"]);
 
     // children directly inside a C_COMPLEX_OBJECT, with no C_ATTRIBUTE naming the RM attribute they
-    // constrain, are skipped: the CNF valid corpus contains one (clinical_content_validation.opt).
-    private static readonly OptShape ComplexShape = ObjectShape.With([], repeated: ["attributes"], skipped: ["children"]);
+    // constrain, are not addressable by path: they are dropped and reported as a warning issue. The CNF
+    // valid corpus contains one (clinical_content_validation.opt).
+    private static readonly OptShape ComplexShape = ObjectShape.With([], repeated: ["attributes", "children"]);
 
     private static readonly OptShape RootShape = ComplexShape.With(
         ["archetype_id", "template_id"],
@@ -76,15 +81,18 @@ internal static class ConstraintReader
 
     private static readonly OptShape UnaryShape = new(["type", "operator", "precedence_overridden", "operand"]);
 
-    /// <summary>Reads the template <c>definition</c>, a <c>C_ARCHETYPE_ROOT</c> whose <c>xsi:type</c> may be omitted.</summary>
-    public static CArchetypeRoot ReadDefinition(XElement definition)
+    /// <summary>
+    /// Reads the template <c>definition</c>, a <c>C_ARCHETYPE_ROOT</c> whose <c>xsi:type</c> may be omitted,
+    /// adding non-fatal findings to <paramref name="issues"/>.
+    /// </summary>
+    public static CArchetypeRoot ReadDefinition(XElement definition, List<OperationalTemplateIssue> issues)
     {
         if (XsiType.Find(definition) is not null && XsiType.Resolve(definition) != "C_ARCHETYPE_ROOT")
         {
             throw OptElement.Error(definition, "'definition' must be a C_ARCHETYPE_ROOT");
         }
 
-        return ReadArchetypeRoot(new OptElement(definition, RootShape));
+        return ReadArchetypeRoot(new OptElement(definition, RootShape), issues);
     }
 
     /// <summary>Reads a <c>CODE_PHRASE</c>.</summary>
@@ -139,13 +147,13 @@ internal static class ConstraintReader
         return terms;
     }
 
-    private static CObject ReadObject(XElement element)
+    private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues)
     {
         var type = XsiType.Resolve(element);
         return type switch
         {
-            "C_COMPLEX_OBJECT" => ReadComplexObject(new OptElement(element, ComplexShape)),
-            "C_ARCHETYPE_ROOT" => ReadArchetypeRoot(new OptElement(element, RootShape)),
+            "C_COMPLEX_OBJECT" => ReadComplexObject(new OptElement(element, ComplexShape), issues),
+            "C_ARCHETYPE_ROOT" => ReadArchetypeRoot(new OptElement(element, RootShape), issues),
             "ARCHETYPE_SLOT" => ReadSlot(new OptElement(element, SlotShape)),
             "ARCHETYPE_INTERNAL_REF" => ReadInternalRef(new OptElement(element, InternalRefShape)),
             "CONSTRAINT_REF" => ReadConstraintRef(new OptElement(element, ConstraintRefShape)),
@@ -167,23 +175,47 @@ internal static class ConstraintReader
             PrimitiveReader.ReadInterval(element.Required("occurrences"), OptElement.ToInt32));
     }
 
-    private static CAttribute[] ReadAttributes(OptElement element) =>
-        element.Many("attributes").Select(ReadAttribute).ToArray();
+    private static CAttribute[] ReadAttributes(OptElement element, List<OperationalTemplateIssue> issues) =>
+        element.Many("attributes").Select(attribute => ReadAttribute(attribute, issues)).ToArray();
 
-    private static CComplexObject ReadComplexObject(OptElement element)
+    private static void ReportUnaddressableChildren(OptElement element, string? nodeId, List<OperationalTemplateIssue> issues)
     {
-        var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        return new CComplexObject(rmTypeName, nodeId, occurrences, ReadAttributes(element));
+        foreach (var child in element.Many("children"))
+        {
+            var ns = child.Name.Namespace;
+            var dropped = string.Join(
+                ' ',
+                new[] { child.Element(ns + "rm_type_name")?.Value, child.Element(ns + "node_id")?.Value }
+                    .Select(s => s?.Trim())
+                    .Where(s => !string.IsNullOrEmpty(s)));
+            var info = (IXmlLineInfo)child;
+            issues.Add(new OperationalTemplateIssue(
+                OperationalTemplateIssueSeverity.Warning,
+                UnaddressableChildrenCode,
+                $"'children' outside any C_ATTRIBUTE in '{OptElement.Name(element.Element)}' is not addressable by path and was dropped" +
+                    (dropped.Length == 0 ? string.Empty : $": {dropped}"),
+                info.LineNumber,
+                info.LinePosition,
+                nodeId));
+        }
     }
 
-    private static CArchetypeRoot ReadArchetypeRoot(OptElement element)
+    private static CComplexObject ReadComplexObject(OptElement element, List<OperationalTemplateIssue> issues)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
+        ReportUnaddressableChildren(element, nodeId, issues);
+        return new CComplexObject(rmTypeName, nodeId, occurrences, ReadAttributes(element, issues));
+    }
+
+    private static CArchetypeRoot ReadArchetypeRoot(OptElement element, List<OperationalTemplateIssue> issues)
+    {
+        var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
+        ReportUnaddressableChildren(element, nodeId, issues);
         return new CArchetypeRoot(
             rmTypeName,
             nodeId,
             occurrences,
-            ReadAttributes(element),
+            ReadAttributes(element, issues),
             ReadObjectId(element.Required("archetype_id")),
             element.Optional("template_id") is { } templateId ? ReadObjectId(templateId) : null,
             ReadTerms(element.Many("term_definitions")),
@@ -296,7 +328,7 @@ internal static class ConstraintReader
         return new Ordinal(OptElement.ToInt32(ordinal.Required("value")), code);
     }
 
-    private static CAttribute ReadAttribute(XElement element)
+    private static CAttribute ReadAttribute(XElement element, List<OperationalTemplateIssue> issues)
     {
         var type = XsiType.Resolve(element);
         var multiple = type switch
@@ -312,7 +344,7 @@ internal static class ConstraintReader
             PrimitiveReader.ReadInterval(attribute.Required("existence"), OptElement.ToInt32),
             multiple ? ReadCardinality(attribute.Required("cardinality")) : null,
             attribute.Optional("match_negated") is { } negated ? OptElement.ToBoolean(negated) : null,
-            attribute.Many("children").Select(ReadObject).ToArray());
+            attribute.Many("children").Select(child => ReadObject(child, issues)).ToArray());
     }
 
     private static Cardinality ReadCardinality(XElement element)

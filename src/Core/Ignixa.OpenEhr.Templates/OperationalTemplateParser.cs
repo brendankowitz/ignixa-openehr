@@ -15,7 +15,9 @@ namespace Ignixa.OpenEhr.Templates;
 /// form of numbers, booleans, intervals and ISO 8601 values. Semantic rules (for example a non-empty
 /// concept, or occurrences within cardinality) are left to template validation. Template metadata
 /// (<c>description</c>, <c>annotations</c>, <c>constraints</c>, <c>view</c> and similar) is skipped.
-/// DTDs are prohibited and no external resources are resolved.
+/// DTDs are prohibited and no external resources are resolved. Errors are thrown; content the parser
+/// accepts but cannot represent (constraint objects outside any <c>C_ATTRIBUTE</c>) is dropped and
+/// reported as a warning in <see cref="OperationalTemplate.Issues"/>.
 /// </remarks>
 public static class OperationalTemplateParser
 {
@@ -39,7 +41,7 @@ public static class OperationalTemplateParser
 
     /// <summary>Parses an OPT from <paramref name="stream"/>, which is read but not closed.</summary>
     /// <param name="stream">The OPT XML.</param>
-    /// <returns>The parsed template.</returns>
+    /// <returns>The parsed template, with any non-fatal findings in <see cref="OperationalTemplate.Issues"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="stream"/> is <see langword="null"/>.</exception>
     /// <exception cref="OperationalTemplateParseException">
     /// The XML is malformed or is not a syntactically valid OPT; the exception carries the reason and
@@ -58,10 +60,12 @@ public static class OperationalTemplateParser
         var language = template.Optional("language") is { } lang ? ConstraintReader.ReadCodePhrase(lang) : null;
         var templateId = ConstraintReader.ReadObjectId(template.Required("template_id"));
         var concept = template.RequiredText("concept");
-        var definition = ConstraintReader.ReadDefinition(template.Required("definition"));
+        var issues = new List<OperationalTemplateIssue>();
+        var definition = ConstraintReader.ReadDefinition(template.Required("definition"), issues);
         var ontology = template.Optional("ontology") is { } own ? ReadOntology(own) : null;
         var components = template.Many("component_ontologies").Select(ReadOntology).ToArray();
-        return new OperationalTemplate(templateId, concept, language, definition, ontology, components);
+        var ordered = issues.OrderBy(i => i.LineNumber).ThenBy(i => i.LinePosition).ToArray();
+        return new OperationalTemplate(templateId, concept, language, definition, ontology, components, ordered);
     }
 
     private static XDocument Load(Stream stream)

@@ -137,6 +137,34 @@ public class CorpusTests
     }
 
     [Fact]
+    public void GivenComplexObjectWithChildrenOutsideAnAttribute_WhenParsing_ThenAPositionedWarningReportsTheDroppedChildren()
+    {
+        var template = Fixtures.Parse("valid_templates/validation/clinical_content_validation.opt");
+
+        var issue = template.Issues.ShouldHaveSingleItem();
+
+        issue.Severity.ShouldBe(OperationalTemplateIssueSeverity.Warning);
+        issue.Code.ShouldBe("unaddressable-children");
+        issue.LineNumber.ShouldBe(382);
+        issue.LinePosition.ShouldBe(5); // three tabs, then '<'; the position is the element name's.
+        issue.NodeId.ShouldBe("at0001");
+        issue.Message.ShouldContain("children");
+        issue.Message.ShouldContain("ELEMENT at0005");
+    }
+
+    [Theory]
+    [MemberData(nameof(Fixtures.ValidNames), MemberType = typeof(Fixtures))]
+    public void GivenValidCnfTemplateWithoutStrayChildren_WhenParsing_ThenThereAreNoIssues(string name)
+    {
+        if (name == "valid_templates/validation/clinical_content_validation.opt")
+        {
+            return;
+        }
+
+        Fixtures.Parse(name).Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenDefinitionDeclaredTwice_WhenParsing_ThenTheFirstDuplicateInDocumentOrderIsReported()
     {
         // definition_twice also repeats <concept> (line 42) before its second <definition> (line 516).
