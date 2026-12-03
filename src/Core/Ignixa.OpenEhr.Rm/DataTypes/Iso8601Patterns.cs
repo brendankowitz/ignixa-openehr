@@ -205,8 +205,9 @@ internal static partial class Iso8601Patterns
         return true;
     }
 
-    // decimal.TryParse silently rounds past 28 significant decimals (a tiny nonzero fraction would become zero), so a
-    // value is accepted only if formatting the parsed decimal reproduces the digits that were written.
+    // decimal.TryParse silently rounds past 28 decimals (a tiny nonzero fraction would become zero), so a value is
+    // accepted only if the parsed decimal and the written digits are numerically equal once redundant leading and
+    // trailing zeros are ignored. Excess trailing zeros alone are exact, so they must not cause a rejection.
     private static bool TryReadOptionalDecimal(Group group, out decimal? value)
     {
         value = null;
@@ -217,7 +218,7 @@ internal static partial class Iso8601Patterns
 
         string text = group.Value.Replace(',', '.');
         if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal number)
-            || number.ToString(CultureInfo.InvariantCulture) != WithoutLeadingZeros(text))
+            || Canonical(number.ToString(CultureInfo.InvariantCulture)) != Canonical(text))
         {
             return false;
         }
@@ -226,9 +227,12 @@ internal static partial class Iso8601Patterns
         return true;
     }
 
-    private static string WithoutLeadingZeros(string text)
+    // Digits only, '.' as the separator: drops leading integer zeros and trailing fractional zeros ("007.50" -> "7.5").
+    private static string Canonical(string number)
     {
-        string trimmed = text.TrimStart('0');
-        return trimmed.Length == 0 || trimmed[0] == '.' ? "0" + trimmed : trimmed;
+        int dot = number.IndexOf('.', StringComparison.Ordinal);
+        string integer = (dot < 0 ? number : number[..dot]).TrimStart('0');
+        string fraction = dot < 0 ? string.Empty : number[(dot + 1)..].TrimEnd('0');
+        return (integer.Length == 0 ? "0" : integer) + (fraction.Length == 0 ? string.Empty : "." + fraction);
     }
 }

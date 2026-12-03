@@ -103,6 +103,19 @@ public class Iso8601DurationTests
     }
 
     [Theory]
+    [InlineData("PT0.00000000000000000000000000000S", 0)]
+    [InlineData("PT0.000000000000000000000000000000000000S", 0)]
+    [InlineData("PT1.000000000000000000000000000000S", 1)]
+    [InlineData("PT0.50000000000000000000000000000000S", 0.5)]
+    [InlineData("PT12,3400000000000000000000000000000S", 12.34)]
+    public void GivenExactValueWithExcessTrailingZeros_WhenParsed_ThenAcceptedWithSameNumericValue(string text, double expected)
+    {
+        Iso8601Duration.TryParse(text, out Iso8601Duration duration).ShouldBeTrue();
+
+        duration.Seconds.ShouldBe((decimal)expected);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("  ")]
