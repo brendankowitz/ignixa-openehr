@@ -32,6 +32,8 @@ public sealed class OpenEhrTenantIdRouteConstraintTests
     [InlineData("1 ")]
     [InlineData(" 1")]
     [InlineData("")]
+    [InlineData("1\0")]
+    [InlineData("12\0\0")]
     [InlineData("2147483648")]
     [InlineData("99999999999999999999")]
     [InlineData("١")] // Arabic-Indic digit one: a Unicode digit, not an ASCII digit.
