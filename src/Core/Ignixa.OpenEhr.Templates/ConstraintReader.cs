@@ -175,6 +175,13 @@ internal static class ConstraintReader
     /// </summary>
     public static XElement? ReadTemplateObject(XElement element, string rmAttributeName, string differentialPath, List<OperationalTemplateIssue> issues)
     {
+        // Template.xsd declares T_ATTRIBUTE children as T_COMPLEX_OBJECT and derives no type from it, so an explicit
+        // xsi:type may only name T_COMPLEX_OBJECT itself; its base C_COMPLEX_OBJECT is not a valid substitute.
+        if (XsiType.Find(element) is not null && XsiType.Resolve(element) is var type && type != "T_COMPLEX_OBJECT")
+        {
+            throw OptElement.Error(element, $"'{OptElement.Name(element)}' of a template constraint must be a T_COMPLEX_OBJECT, not '{type}'");
+        }
+
         var templateObject = new OptElement(element, TemplateObjectShape);
         if (!Array.Exists(TemplateObjectFields, name => templateObject.Optional(name) is not null))
         {

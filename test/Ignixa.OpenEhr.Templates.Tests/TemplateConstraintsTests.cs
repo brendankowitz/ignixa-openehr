@@ -79,6 +79,39 @@ public class TemplateConstraintsTests
         Fixtures.ParseXmlFails(Constraints(Override(content))).Reason.ShouldContain(fragment);
     }
 
+    [Theory]
+    [InlineData("", false)]
+    [InlineData(" xsi:type=\"T_COMPLEX_OBJECT\"", false)]
+    [InlineData(" xsi:type=\"oe:T_COMPLEX_OBJECT\" xmlns:oe=\"http://schemas.openehr.org/v1\"", false)]
+    [InlineData("", true)]
+    [InlineData(" xsi:type=\"T_COMPLEX_OBJECT\"", true)]
+    public void GivenOverrideTypedAsTheSchemaDeclaresOrUntyped_WhenParsing_ThenItsDefaultIsKept(string typeAttributes, bool legacy)
+    {
+        var content = legacy ? DefaultText : Header("DV_TEXT", "at0003") + DefaultText;
+
+        var template = Fixtures.ParseXml(Constraints($"<children{typeAttributes}>{content}</children>"));
+
+        template.DefaultValues.ShouldHaveSingleItem().RmTypeName.ShouldBe("DV_TEXT");
+    }
+
+    [Theory]
+    [InlineData("C_COMPLEX_OBJECT", false, "must be a T_COMPLEX_OBJECT, not 'C_COMPLEX_OBJECT'")]
+    [InlineData("C_COMPLEX_OBJECT", true, "must be a T_COMPLEX_OBJECT, not 'C_COMPLEX_OBJECT'")]
+    [InlineData("C_ARCHETYPE_ROOT", false, "must be a T_COMPLEX_OBJECT, not 'C_ARCHETYPE_ROOT'")]
+    [InlineData("T_OBJECT", true, "must be a T_COMPLEX_OBJECT, not 'T_OBJECT'")]
+    [InlineData("xsi:string", false, "xsi:type 'xsi:string' on 'children' is not an openEHR type")]
+    [InlineData(":T_COMPLEX_OBJECT", true, "malformed xsi:type ':T_COMPLEX_OBJECT'")]
+    public void GivenOverrideWithAnotherXsiType_WhenParsing_ThenItIsASyntaxErrorAtTheOverride(string type, bool legacy, string fragment)
+    {
+        var content = legacy ? DefaultText : Header("DV_TEXT", "at0003") + DefaultText;
+        var xml = Constraints($"\n<children xsi:type=\"{type}\">{content}</children>");
+
+        var error = Fixtures.ParseXmlFails(xml);
+
+        error.Reason.ShouldContain(fragment);
+        (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, xml.IndexOf("<children", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void GivenOverrideAttributeOfUnsupportedType_WhenParsing_ThenItIsASyntaxError()
     {

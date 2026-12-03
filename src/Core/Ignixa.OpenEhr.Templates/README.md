@@ -74,7 +74,9 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
 - `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on),
   so the library takes no Reference Model dependency.
 
-Each `children` element there is a `T_COMPLEX_OBJECT` override. Two forms are accepted:
+Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name
+`T_COMPLEX_OBJECT` (in an openEHR namespace); any other type, including the base `C_COMPLEX_OBJECT`, is
+a syntax error at the `children` element. Two forms are accepted:
 
 - **Schema form.** `Template.xsd` derives `T_COMPLEX_OBJECT` from `C_COMPLEX_OBJECT`: the header
   (`rm_type_name`, `occurrences`, `node_id`), repeatable `attributes`, and an optional `default_value`.
