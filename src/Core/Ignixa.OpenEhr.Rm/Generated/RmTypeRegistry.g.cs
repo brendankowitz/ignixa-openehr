@@ -3767,7 +3767,15 @@ public static partial class RmTypeRegistry
         isAbstract: false,
         ancestors: [],
         attributes: [],
-        factory: static () => new ProportionKind());
+        factory: null,
+        enumerationItems:
+        [
+            new("pk_ratio", 0, ProportionKind.PkRatio),
+            new("pk_unitary", 1, ProportionKind.PkUnitary),
+            new("pk_percent", 2, ProportionKind.PkPercent),
+            new("pk_fraction", 3, ProportionKind.PkFraction),
+            new("pk_integer_fraction", 4, ProportionKind.PkIntegerFraction),
+        ]);
 
     private static RmTypeInfo CreateReferenceRangeOfDvAbsoluteQuantity() => new(
         "REFERENCE_RANGE<DV_ABSOLUTE_QUANTITY>",
@@ -4451,7 +4459,12 @@ public static partial class RmTypeRegistry
         isAbstract: false,
         ancestors: [],
         attributes: [],
-        factory: static () => new ViewStatus());
+        factory: null,
+        enumerationItems:
+        [
+            new("active", "active", ViewStatus.Active),
+            new("inactive", "inactive", ViewStatus.Inactive),
+        ]);
 
     private static RmTypeInfo CreateXContribution() => new(
         "X_CONTRIBUTION",

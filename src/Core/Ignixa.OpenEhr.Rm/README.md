@@ -9,7 +9,8 @@ The classes under `Generated/` are produced from the openEHR BMM schemas vendore
 - one `public partial class` per non-demographic RM class, plus the BASE classes they reach (`ObjectId`, `HierObjectId`, `ObjectVersionId`, `ArchetypeId`, `PartyRef`, ...);
 - PascalCase names (`DV_QUANTITY` becomes `DvQuantity`, `archetype_node_id` becomes `ArchetypeNodeId`);
 - CLR generics for BMM generics (`History<T>`, `Event<T>`, `OriginalVersion<T>`, `DvInterval<T>`, ...), with the BMM constraints as `where` clauses;
-- nullable properties for everything except value types the BMM declares mandatory, and `List<T>?` / `Dictionary<K, V>?` for containers (null when absent).
+- nullable properties for everything except value types the BMM declares mandatory, and `List<T>?` / `Dictionary<K, V>?` for containers (null when absent);
+- C# enums for BMM enumerations (`ProportionKind` with the BMM integer values, `ViewStatus` in BMM order), registered with `RmTypeInfo.IsEnumeration` and `EnumerationItems` (each item's RM value and enum member).
 
 Do not edit `Generated/`. Hand-written members go in partial classes outside it (for example `DataTypes/DvDateTime.cs`). To regenerate after changing the generator or the vendored BMM, run this from the repository root and commit the result:
 

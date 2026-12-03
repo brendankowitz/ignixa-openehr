@@ -25,6 +25,9 @@ public static class RmNaming
 
     public static string ClassName(string rmClassName) => ToPascalCase(rmClassName);
 
+    /// <summary>The C# enum member for a BMM enumeration item (<c>pk_integer_fraction</c> to <c>PkIntegerFraction</c>).</summary>
+    public static string EnumMemberName(string rmItemName) => ToPascalCase(rmItemName);
+
     public static string PropertyName(string rmPropertyName, string declaringClrClassName)
     {
         var name = ToPascalCase(rmPropertyName);

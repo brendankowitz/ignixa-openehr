@@ -385,6 +385,11 @@ internal sealed class RmModelBuilder
     private RmClass CreateClass(string name)
     {
         var bmmClass = _schema[name];
+        if (bmmClass.Enumeration is not null && (bmmClass.Properties.Count > 0 || bmmClass.GenericParameters.Count > 0))
+        {
+            throw new InvalidDataException($"Enumeration {name} declares properties or generic parameters; only plain item lists are supported.");
+        }
+
         var clrName = RmNaming.ClassName(name);
         var parameters = GetParameters(name);
         var parameterNames = parameters.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
@@ -451,8 +456,10 @@ internal sealed class RmModelBuilder
             }
         }
 
+        // An enumeration (a C# enum) can never be a CLR base: DV_PROPORTION keeps PROPORTION_KIND as an RM ancestor by name only.
         // MaxBy keeps the first of equal keys, so ties go to BMM declaration order.
-        var clrBase = ancestors.Count == 0 ? null : ancestors.MaxBy(a => _classes[a.Name].Attributes.Count);
+        var baseCandidates = ancestors.Where(a => !_classes[a.Name].IsEnumeration).ToList();
+        var clrBase = baseCandidates.Count == 0 ? null : baseCandidates.MaxBy(a => _classes[a.Name].Attributes.Count);
         var declared = AssignClrDeclarations(name, clrName, clrBase, attributes);
         return new RmClass(bmmClass, clrName, parameters, ancestors, clrBase, declared);
 

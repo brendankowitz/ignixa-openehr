@@ -121,8 +121,27 @@ internal static class RegistryEmitter
             writer.Line("    ],");
         }
 
+        if (closure.Class.Bmm.Enumeration is { } enumeration)
+        {
+            writer.Line("    factory: null,");
+            writer.Line("    enumerationItems:");
+            writer.Line("    [");
+            foreach (var item in enumeration.Items)
+            {
+                var rmValue = enumeration.IsInteger ? item.Value : StringLiteral(item.Value);
+                writer.Line($"        new({StringLiteral(item.Name)}, {rmValue}, {clrType}.{RmNaming.EnumMemberName(item.Name)}),");
+            }
+
+            writer.Line("    ]);");
+            return;
+        }
+
         writer.Line(closure.Class.Bmm.IsAbstract ? "    factory: null);" : $"    factory: static () => new {clrType}());");
     }
+
+    /// <summary>A C# string literal; BMM item names and values are plain text, but quotes and backslashes are escaped anyway.</summary>
+    private static string StringLiteral(string value) =>
+        "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
     private static string AttributeExpression(ClrTypeRenderer renderer, string ownerClrType, RmAttribute attribute)
     {

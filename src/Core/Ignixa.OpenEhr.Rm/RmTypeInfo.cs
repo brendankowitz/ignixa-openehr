@@ -22,12 +22,26 @@ public sealed class RmTypeInfo
     /// <param name="isAbstract">Whether BMM declares the class abstract.</param>
     /// <param name="ancestors">All RM ancestor names, transitive, nearest first.</param>
     /// <param name="attributes">All attributes, inherited first, in RM order.</param>
-    /// <param name="factory">Creates an instance; must be null exactly when <paramref name="isAbstract"/>.</param>
-    internal RmTypeInfo(string rmName, Type clrType, bool isAbstract, string[] ancestors, RmAttributeInfo[] attributes, Func<object>? factory)
+    /// <param name="factory">Creates an instance; null exactly for abstract types and enumerations.</param>
+    /// <param name="enumerationItems">The items of a BMM enumeration (non-null exactly for enumerations).</param>
+    internal RmTypeInfo(
+        string rmName,
+        Type clrType,
+        bool isAbstract,
+        string[] ancestors,
+        RmAttributeInfo[] attributes,
+        Func<object>? factory,
+        RmEnumerationItem[]? enumerationItems = null)
     {
-        if (isAbstract != (factory is null))
+        var isEnumeration = enumerationItems is not null;
+        if ((factory is null) != (isAbstract || isEnumeration))
         {
-            throw new ArgumentException($"RM type {rmName}: a factory is required exactly for concrete types.", nameof(factory));
+            throw new ArgumentException($"RM type {rmName}: a factory is required exactly for concrete, non-enumeration types.", nameof(factory));
+        }
+
+        if (isEnumeration && (isAbstract || attributes.Length > 0))
+        {
+            throw new ArgumentException($"RM type {rmName}: an enumeration is neither abstract nor has attributes.", nameof(enumerationItems));
         }
 
         RmName = rmName;
@@ -36,6 +50,8 @@ public sealed class RmTypeInfo
         IsAbstract = isAbstract;
         Ancestors = Array.AsReadOnly(ancestors);
         Attributes = Array.AsReadOnly(attributes);
+        IsEnumeration = isEnumeration;
+        EnumerationItems = Array.AsReadOnly(enumerationItems ?? []);
         _factory = factory;
         _attributesByName = attributes.ToFrozenDictionary(a => a.Name, StringComparer.Ordinal);
         _conformingNames = ancestors
@@ -60,6 +76,15 @@ public sealed class RmTypeInfo
     /// <summary>All attributes: inherited first (root-most ancestor first), then own, in BMM declaration order.</summary>
     public IReadOnlyList<RmAttributeInfo> Attributes { get; }
 
+    /// <summary>
+    /// Whether this is a BMM enumeration: <see cref="ClrType"/> is a C# enum, there are no attributes,
+    /// and <see cref="Create"/> throws; the values are <see cref="EnumerationItems"/>.
+    /// </summary>
+    public bool IsEnumeration { get; }
+
+    /// <summary>The items of an enumeration in BMM order; empty for every other type.</summary>
+    public IReadOnlyList<RmEnumerationItem> EnumerationItems { get; }
+
     /// <summary>Finds an attribute by RM name (<c>archetype_node_id</c>); null when the type has none.</summary>
     public RmAttributeInfo? FindAttribute(string rmAttributeName)
     {
@@ -68,9 +93,13 @@ public sealed class RmTypeInfo
     }
 
     /// <summary>Creates a new, empty instance of <see cref="ClrType"/>.</summary>
-    /// <exception cref="InvalidOperationException">The type is abstract.</exception>
+    /// <exception cref="InvalidOperationException">The type is abstract or an enumeration.</exception>
     public object Create() =>
-        _factory is null ? throw new InvalidOperationException($"RM type {RmName} is abstract and cannot be instantiated.") : _factory();
+        _factory?.Invoke()
+        ?? throw new InvalidOperationException(
+            IsEnumeration
+                ? $"RM type {RmName} is an enumeration; its values are listed in EnumerationItems."
+                : $"RM type {RmName} is abstract and cannot be instantiated.");
 
     /// <summary>
     /// True when <paramref name="rmTypeName"/> names this type or one of its ancestors, either exactly

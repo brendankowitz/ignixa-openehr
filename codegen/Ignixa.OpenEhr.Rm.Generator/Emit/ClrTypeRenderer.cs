@@ -59,8 +59,9 @@ internal sealed class ClrTypeRenderer(RmModel model, IReadOnlySet<string> generi
     public bool IsValueType(BmmType type) =>
         type is BmmNamedType { Arguments.Count: 0 } named
         && !genericParameters.Contains(named.Name)
-        && !model.Classes.ContainsKey(named.Name)
-        && ValueTypes.Contains(PrimitiveName(named.Name));
+        && (model.Classes.TryGetValue(named.Name, out var rmClass)
+            ? rmClass.IsEnumeration
+            : ValueTypes.Contains(PrimitiveName(named.Name)));
 
     private string ClassName(RmClass rmClass, IReadOnlyList<BmmType> arguments)
     {

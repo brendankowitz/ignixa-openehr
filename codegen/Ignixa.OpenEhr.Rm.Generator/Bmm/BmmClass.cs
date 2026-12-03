@@ -19,4 +19,5 @@ internal sealed record BmmClass(
     IReadOnlyList<string> Ancestors,
     IReadOnlyList<BmmGenericParameter> GenericParameters,
     IReadOnlyList<BmmProperty> Properties,
-    IReadOnlyList<string> FunctionTypeNames);
+    IReadOnlyList<string> FunctionTypeNames,
+    BmmEnumeration? Enumeration);

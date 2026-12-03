@@ -32,6 +32,9 @@ internal sealed record RmClass(
 
     public bool IsGeneric => GenericParameters.Count > 0;
 
+    /// <summary>A BMM enumeration, generated as a C# <c>enum</c> and registered as a value type.</summary>
+    public bool IsEnumeration => Bmm.Enumeration is not null;
+
     /// <summary>Attributes whose CLR property this class declares.</summary>
     public IEnumerable<RmAttribute> DeclaredAttributes => Attributes.Where(a => a.DeclaringClass == Name);
 

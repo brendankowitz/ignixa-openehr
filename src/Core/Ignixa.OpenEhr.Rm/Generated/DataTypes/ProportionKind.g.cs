@@ -8,7 +8,21 @@
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <remarks>Generated from BMM class <c>PROPORTION_KIND</c> (openehr_rm_1.1.0).</remarks>
-public partial class ProportionKind
+/// <remarks>Generated from BMM enumeration <c>PROPORTION_KIND</c> (openehr_rm_1.1.0).</remarks>
+public enum ProportionKind
 {
+    /// <summary>RM item <c>pk_ratio</c> = <c>0</c>.</summary>
+    PkRatio = 0,
+
+    /// <summary>RM item <c>pk_unitary</c> = <c>1</c>.</summary>
+    PkUnitary = 1,
+
+    /// <summary>RM item <c>pk_percent</c> = <c>2</c>.</summary>
+    PkPercent = 2,
+
+    /// <summary>RM item <c>pk_fraction</c> = <c>3</c>.</summary>
+    PkFraction = 3,
+
+    /// <summary>RM item <c>pk_integer_fraction</c> = <c>4</c>.</summary>
+    PkIntegerFraction = 4,
 }

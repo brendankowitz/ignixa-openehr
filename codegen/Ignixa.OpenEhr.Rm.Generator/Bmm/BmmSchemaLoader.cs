@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using System.Text.Json;
 
 namespace Ignixa.OpenEhr.Rm.Generator.Bmm;
@@ -129,7 +130,26 @@ internal static class BmmSchemaLoader
             ancestors,
             genericParameters,
             properties,
-            [.. functionTypeNames]);
+            [.. functionTypeNames],
+            ParseEnumeration(name, json));
+    }
+
+    private static BmmEnumeration? ParseEnumeration(string className, JsonElement json)
+    {
+        var kind = OptionalString(json, "_type");
+        var isInteger = kind == "P_BMM_ENUMERATION_INTEGER";
+        if (!isInteger && kind != "P_BMM_ENUMERATION_STRING")
+        {
+            return null;
+        }
+
+        var names = json.GetProperty("item_names").EnumerateArray().Select(n => n.GetString()!).ToList();
+        List<string> values = json.TryGetProperty("item_values", out var itemValues)
+            ? [.. itemValues.EnumerateArray().Select(v => isInteger ? v.GetInt32().ToString(CultureInfo.InvariantCulture) : v.GetString()!)]
+            : [.. names.Select((name, index) => isInteger ? index.ToString(CultureInfo.InvariantCulture) : name)];
+        return values.Count == names.Count
+            ? new BmmEnumeration(isInteger, [.. names.Zip(values, (name, value) => new BmmEnumerationItem(name, value))])
+            : throw new InvalidDataException($"Enumeration {className} has {names.Count} item_names but {values.Count} item_values.");
     }
 
     private static BmmGenericParameter ParseGenericParameter(JsonElement json)
