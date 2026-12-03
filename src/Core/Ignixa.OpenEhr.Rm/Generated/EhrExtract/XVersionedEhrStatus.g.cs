@@ -12,6 +12,6 @@ namespace Ignixa.OpenEhr.Rm;
 /// Form of `X_VERSIONED_OBJECT` for `EHR_STATUS` EHR object.
 /// </summary>
 /// <remarks>Generated from BMM class <c>X_VERSIONED_EHR_STATUS</c> (openehr_rm_1.1.0).</remarks>
-public partial class XVersionedEhrStatus : XVersionedObject<object>
+public partial class XVersionedEhrStatus : XVersionedObject<EhrStatus>
 {
 }

@@ -139,6 +139,7 @@ internal static class RegistryEmitter
             + $"typeof({renderer.RuntimeType(attribute.ClrType, attribute.DeclaredMandatory)}), "
             + $"containerType: {(container is null ? "null" : $"\"{container.Container}\"")}, "
             + $"isMandatory: {Literal(attribute.IsMandatory)}, "
+            + $"acceptsNull: {Literal(propertyType.EndsWith('?'))}, "
             + $"cardinalityLower: {Literal(attribute.Cardinality?.Lower)}, cardinalityUpper: {Literal(attribute.Cardinality?.Upper)}, "
             + $"getter: static o => (({ownerClrType})o).{attribute.ClrName}, "
             + $"setter: static (o, v) => (({ownerClrType})o).{attribute.ClrName} = {castValue})";

@@ -12,6 +12,6 @@ namespace Ignixa.OpenEhr.Rm;
 /// A version-controlled hierarchy of `FOLDERs` giving the effect of a directory.
 /// </summary>
 /// <remarks>Generated from BMM class <c>VERSIONED_FOLDER</c> (openehr_rm_1.1.0).</remarks>
-public partial class VersionedFolder : VersionedObject<object>
+public partial class VersionedFolder : VersionedObject<Folder>
 {
 }

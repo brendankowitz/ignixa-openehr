@@ -12,6 +12,6 @@ namespace Ignixa.OpenEhr.Rm;
 /// Version container for EHR_STATUS instance.
 /// </summary>
 /// <remarks>Generated from BMM class <c>VERSIONED_EHR_STATUS</c> (openehr_rm_1.1.0).</remarks>
-public partial class VersionedEhrStatus : VersionedObject<object>
+public partial class VersionedEhrStatus : VersionedObject<EhrStatus>
 {
 }

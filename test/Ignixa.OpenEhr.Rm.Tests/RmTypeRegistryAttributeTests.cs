@@ -214,6 +214,26 @@ public class RmTypeRegistryAttributeTests
         Should.Throw<ArgumentNullException>(() => info.FindAttribute("magnitude")!.Set(info.Create(), null));
     }
 
+    [Theory]
+    [InlineData("magnitude", false)]
+    [InlineData("precision", true)]
+    [InlineData("units", true)]
+    [InlineData("normal_range", true)]
+    [InlineData("other_reference_ranges", true)]
+    public void GivenDvQuantityAttribute_WhenAcceptsNullRead_ThenOnlyMandatoryValueTypesRejectNull(string attribute, bool acceptsNull)
+    {
+        var info = RmTypeRegistry.Get("DV_QUANTITY");
+        var instance = info.Create();
+        var attributeInfo = info.FindAttribute(attribute)!;
+
+        attributeInfo.AcceptsNull.ShouldBe(acceptsNull);
+        if (acceptsNull)
+        {
+            attributeInfo.Set(instance, null);
+            attributeInfo.Get(instance).ShouldBeNull();
+        }
+    }
+
     [Fact]
     public void GivenValueOfWrongType_WhenSet_ThenArgumentExceptionNamesTheAttribute()
     {

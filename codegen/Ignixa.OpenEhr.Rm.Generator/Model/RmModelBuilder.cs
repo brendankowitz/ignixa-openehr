@@ -24,7 +24,9 @@ namespace Ignixa.OpenEhr.Rm.Generator.Model;
 /// DV_INTERVAL</c>). Each target parameter is passed through when the enclosing class has a
 /// same-named parameter whose constraint conforms to the target's, otherwise closed by default (its
 /// constraint, or <c>Any</c>): <c>DV_ORDERED.normal_range: DV_INTERVAL</c> becomes
-/// <c>DV_INTERVAL&lt;DV_ORDERED&gt;</c>. Of several RM ancestors, the CLR base is the one with the most
+/// <c>DV_INTERVAL&lt;DV_ORDERED&gt;</c>. The versioned specializations are the exception: their
+/// bindings, stated only in BMM documentation, come from <see cref="AncestorBindings"/>
+/// (<c>VERSIONED_COMPOSITION</c> inherits <c>VERSIONED_OBJECT&lt;COMPOSITION&gt;</c>). Of several RM ancestors, the CLR base is the one with the most
 /// attributes (ties: BMM order); the other ancestors' attributes are declared on the class itself.
 /// Primitive ancestors contribute their own properties only (not their ancestors'), with formal
 /// parameters matched by name, so <c>Interval&lt;T&gt;</c> gives <c>DV_INTERVAL</c> its bounds.
@@ -53,7 +55,29 @@ internal sealed class RmModelBuilder
     {
         _schema = schema;
         _scope = ComputeScope(schema);
+        ValidateAncestorBindings();
     }
+
+    /// <summary>
+    /// Generic-ancestor bindings the BMM leaves implicit: these classes name their generic ancestor
+    /// bare, and the binding is stated only in their documentation in the vendored RM 1.1.0 BMM
+    /// (<c>VERSIONED_COMPOSITION</c>: "defined by inheriting <c>VERSIONED_OBJECT&lt;COMPOSITION&gt;</c>";
+    /// <c>VERSIONED_EHR_STATUS</c>: "Version container for EHR_STATUS instance";
+    /// <c>X_VERSIONED_COMPOSITION</c>: "Form of <c>X_VERSIONED_OBJECT</c> for <c>COMPOSITION</c>"; and so on).
+    /// <c>VERSIONED_PARTY</c> is demographic and <c>X_VERSIONED_PARTY</c> would bind demographic
+    /// <c>PARTY</c>, which is not generated, so <c>X_VERSIONED_PARTY</c> keeps the default closure.
+    /// </summary>
+    private static readonly Dictionary<string, (string Ancestor, string Argument)> AncestorBindings = new(StringComparer.Ordinal)
+    {
+        ["VERSIONED_COMPOSITION"] = ("VERSIONED_OBJECT", "COMPOSITION"),
+        ["VERSIONED_EHR_ACCESS"] = ("VERSIONED_OBJECT", "EHR_ACCESS"),
+        ["VERSIONED_EHR_STATUS"] = ("VERSIONED_OBJECT", "EHR_STATUS"),
+        ["VERSIONED_FOLDER"] = ("VERSIONED_OBJECT", "FOLDER"),
+        ["X_VERSIONED_COMPOSITION"] = ("X_VERSIONED_OBJECT", "COMPOSITION"),
+        ["X_VERSIONED_EHR_ACCESS"] = ("X_VERSIONED_OBJECT", "EHR_ACCESS"),
+        ["X_VERSIONED_EHR_STATUS"] = ("X_VERSIONED_OBJECT", "EHR_STATUS"),
+        ["X_VERSIONED_FOLDER"] = ("X_VERSIONED_OBJECT", "FOLDER"),
+    };
 
     public static RmModel Build(BmmSchema schema)
     {
@@ -314,7 +338,11 @@ internal sealed class RmModelBuilder
             if (_scope.Contains(ancestorName))
             {
                 var ancestor = GetClass(ancestorName);
-                var reference = new BmmNamedType(ancestorName, BareArguments(ancestorName, parameters));
+                var reference = new BmmNamedType(
+                    ancestorName,
+                    AncestorBindings.TryGetValue(name, out var binding) && binding.Ancestor == ancestorName
+                        ? [BmmNamedType.Simple(binding.Argument)]
+                        : BareArguments(ancestorName, parameters));
                 ancestors.Add(reference);
                 var map = ancestor.ArgumentMap(reference.Arguments);
                 foreach (var attribute in ancestor.Attributes)
@@ -424,6 +452,34 @@ internal sealed class RmModelBuilder
             property.IsMandatory,
             property.Documentation,
             declaringClass);
+
+    /// <summary>
+    /// Fails the run when an <see cref="AncestorBindings"/> entry no longer matches the BMM: every
+    /// class must be generated, the ancestor must be a direct BMM ancestor with one generic
+    /// parameter, and the argument must satisfy that parameter's constraint.
+    /// </summary>
+    private void ValidateAncestorBindings()
+    {
+        foreach (var (className, (ancestor, argument)) in AncestorBindings)
+        {
+            var notGenerated = new[] { className, ancestor, argument }.FirstOrDefault(n => !_scope.Contains(n));
+            if (notGenerated is not null)
+            {
+                throw new InvalidDataException($"Ancestor binding {className} -> {ancestor}<{argument}> names {notGenerated}, which is not a generated class.");
+            }
+
+            if (!_schema[className].Ancestors.Contains(ancestor))
+            {
+                throw new InvalidDataException($"Ancestor binding {className} -> {ancestor}<{argument}>: {ancestor} is not a BMM ancestor of {className}.");
+            }
+
+            var parameters = GetParameters(ancestor);
+            if (parameters.Count != 1 || !ConstraintConforms(argument, parameters[0].Constraint))
+            {
+                throw new InvalidDataException($"Ancestor binding {className} -> {ancestor}<{argument}> does not fit the generic parameters of {ancestor}.");
+            }
+        }
+    }
 
     /// <summary>
     /// Arguments for a bare use of generic class <paramref name="target"/> inside a class with

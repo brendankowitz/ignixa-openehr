@@ -12,6 +12,6 @@ namespace Ignixa.OpenEhr.Rm;
 /// Form of `X_VERSIONED_OBJECT` for `COMPOSITION` EHR object.
 /// </summary>
 /// <remarks>Generated from BMM class <c>X_VERSIONED_COMPOSITION</c> (openehr_rm_1.1.0).</remarks>
-public partial class XVersionedComposition : XVersionedObject<object>
+public partial class XVersionedComposition : XVersionedObject<Composition>
 {
 }

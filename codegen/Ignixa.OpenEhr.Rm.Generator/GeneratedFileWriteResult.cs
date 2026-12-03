@@ -5,4 +5,4 @@
 
 namespace Ignixa.OpenEhr.Rm.Generator;
 
-internal sealed record GeneratedFileWriteResult(int Written, int Unchanged, int Deleted);
+public sealed record GeneratedFileWriteResult(int Written, int Unchanged, int Deleted);

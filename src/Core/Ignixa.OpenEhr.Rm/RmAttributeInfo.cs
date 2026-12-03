@@ -20,6 +20,7 @@ public sealed class RmAttributeInfo
         Type clrType,
         string? containerType,
         bool isMandatory,
+        bool acceptsNull,
         int? cardinalityLower,
         int? cardinalityUpper,
         Func<object, object?> getter,
@@ -30,6 +31,7 @@ public sealed class RmAttributeInfo
         ClrType = clrType;
         ContainerType = containerType;
         IsMandatory = isMandatory;
+        AcceptsNull = acceptsNull;
         CardinalityLower = cardinalityLower;
         CardinalityUpper = cardinalityUpper;
         _getter = getter;
@@ -56,6 +58,12 @@ public sealed class RmAttributeInfo
 
     public bool IsMandatory { get; }
 
+    /// <summary>
+    /// Whether the CLR property is nullable (reference types, generic parameters, and value types the
+    /// BMM declares optional), i.e. whether <see cref="Set"/> accepts null. Emitted by the generator.
+    /// </summary>
+    public bool AcceptsNull { get; }
+
     /// <summary>BMM cardinality lower bound; containers declared with a cardinality only.</summary>
     public int? CardinalityLower { get; }
 
@@ -79,7 +87,7 @@ public sealed class RmAttributeInfo
         ArgumentNullException.ThrowIfNull(instance);
         if (value is null)
         {
-            if (ClrType.IsValueType && Nullable.GetUnderlyingType(ClrType) is null)
+            if (!AcceptsNull)
             {
                 throw new ArgumentNullException(nameof(value), $"RM attribute '{Name}' has non-nullable type {ClrType} and cannot be set to null.");
             }
