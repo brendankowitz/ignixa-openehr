@@ -207,6 +207,16 @@ public class SafeYamlReaderTests
         failure.Line.ShouldBe(1);
     }
 
+    [Fact]
+    public void GivenInvalidUnicodeEscapeOnALaterLineThanThePreviousEvent_WhenReading_ThenPositionedAtTheScanner()
+    {
+        // The previous complete event (the key 'v') ends on line 1; the bad escape is on line 2.
+        var failure = ReadFailure("v:\n  \"ok \\UFFFFFFFF\"\n");
+
+        failure.Code.ShouldBe(FhirConnectIssueCodes.YamlSyntax);
+        failure.Line.ShouldBe(2);
+    }
+
     [Theory]
     [InlineData("v: 253", "253")]
     [InlineData("v: \"253\"", "\"253\"")]
