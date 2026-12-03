@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Configuration;
-using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Api.Endpoints;
 using Ignixa.OpenEhr.Api.Routing;
 using Ignixa.OpenEhr.Api.Tenancy;
@@ -39,12 +38,7 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
 
     private static void MapGroup(IEndpointRouteBuilder endpoints, string prefix, bool routeQualified)
     {
-        RouteGroupBuilder group = endpoints.MapGroup(prefix)
-            .RequireAuthorization()
-            .WithMetadata(new OpenEhrTenantScopeMetadata(routeQualified))
-            .AddEndpointFilter<OpenEhrContentNegotiationFilter>();
-
-        MapOpenEhrEndpoints(group);
+        MapOpenEhrEndpoints(endpoints.MapGroup(prefix).WithOpenEhrTenantScope(routeQualified));
     }
 
     // Both base routes serve the same endpoints. Later tasks add the /ehr, /definition and /query groups here.

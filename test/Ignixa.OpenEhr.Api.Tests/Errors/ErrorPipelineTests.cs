@@ -42,10 +42,10 @@ public sealed class ErrorPipelineTests
     [Fact]
     public async Task GivenUnexpectedFailure_WhenRequested_ThenGeneric500WithTraceIdAndNoDetails()
     {
-        await using OpenEhrFactory factory = FailingRegistry(new InvalidOperationException("secret-detail"));
-        using HttpClient client = factory.CreateClient();
+        await using OpenEhrProbeHost host = FailingRegistry(new InvalidOperationException("secret-detail"));
+        using HttpClient client = await host.CreateClientAsync();
 
-        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/1/openehr/v1");
+        using HttpResponseMessage response = await client.SendGetAsync("/tenant/1/openehr/v1/probe");
 
         string body = await response.Content.ReadAsStringAsync();
         string message = await response.ShouldBeOpenEhrErrorAsync(500);
@@ -58,16 +58,17 @@ public sealed class ErrorPipelineTests
     [Fact]
     public async Task GivenBadHttpRequestFailure_WhenRequested_ThenOpenEhr400Body()
     {
-        await using OpenEhrFactory factory = FailingRegistry(new BadHttpRequestException("secret-detail"));
-        using HttpClient client = factory.CreateClient();
+        await using OpenEhrProbeHost host = FailingRegistry(new BadHttpRequestException("secret-detail"));
+        using HttpClient client = await host.CreateClientAsync();
 
-        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/1/openehr/v1");
+        using HttpResponseMessage response = await client.SendGetAsync("/tenant/1/openehr/v1/probe");
 
         string message = await response.ShouldBeOpenEhrErrorAsync(400);
         message.ShouldBe("The request is not valid.");
     }
 
-    private static OpenEhrFactory FailingRegistry(Exception exception) => OpenEhrFactory.LocalDemo().WithContainer(builder =>
+    // The failing registry is hit by tenant resolution, which only tenant-scoped endpoints run; OPTIONS is tenant-agnostic.
+    private static OpenEhrProbeHost FailingRegistry(Exception exception) => OpenEhrProbeHost.LocalDemo().WithContainer(builder =>
     {
         ITenantRegistry registry = Substitute.For<ITenantRegistry>();
         registry.IsKnown(Arg.Any<int>()).Returns(_ => throw exception);

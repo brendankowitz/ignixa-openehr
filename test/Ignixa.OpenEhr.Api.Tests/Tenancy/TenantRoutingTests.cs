@@ -34,7 +34,7 @@ public sealed class TenantRoutingTests
     [Fact]
     public async Task GivenMultiTenantMode_WhenOptionsOnUnqualifiedRoute_ThenNotFound()
     {
-        await using OpenEhrFactory factory = MultiTenant();
+        await using OpenEhrFactory factory = MultiTenantFactory();
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.SendOptionsAsync("/openehr/v1");
@@ -43,33 +43,62 @@ public sealed class TenantRoutingTests
     }
 
     [Fact]
-    public async Task GivenMultiTenantMode_WhenOptionsOnKnownSecondTenant_ThenOk()
+    public async Task GivenMultiTenantMode_WhenProbingKnownSecondTenant_ThenTheBoundTenantContextIsTenantTwo()
     {
-        await using OpenEhrFactory factory = MultiTenant();
-        using HttpClient client = factory.CreateClient();
+        await using OpenEhrProbeHost host = MultiTenant();
+        using HttpClient client = await host.CreateClientAsync();
 
-        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/2/openehr/v1");
+        using HttpResponseMessage response = await client.SendGetAsync("/tenant/2/openehr/v1/probe");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).ShouldBe("2");
     }
 
     [Fact]
-    public async Task GivenMultiTenantMode_WhenOptionsOnUnknownTenant_ThenNotFoundNamingTenant()
+    public async Task GivenMultiTenantMode_WhenProbingUnknownTenant_ThenNotFoundNamingTenant()
     {
-        await using OpenEhrFactory factory = MultiTenant();
-        using HttpClient client = factory.CreateClient();
+        await using OpenEhrProbeHost host = MultiTenant();
+        using HttpClient client = await host.CreateClientAsync();
 
-        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/3/openehr/v1");
+        using HttpResponseMessage response = await client.SendGetAsync("/tenant/3/openehr/v1/probe");
 
         string message = await response.ShouldBeOpenEhrErrorAsync(404);
         message.ShouldBe("Tenant 3 was not found.");
     }
 
+    [Fact]
+    public async Task GivenMultiTenantMode_WhenProbingUnqualifiedRoute_ThenNotFound()
+    {
+        await using OpenEhrProbeHost host = MultiTenant();
+        using HttpClient client = await host.CreateClientAsync();
+
+        using HttpResponseMessage response = await client.SendGetAsync("/openehr/v1/probe");
+
+        await response.ShouldBeOpenEhrErrorAsync(404);
+    }
+
+    [Theory]
+    [InlineData("/openehr/v1/probe", HttpStatusCode.OK, "1")]
+    [InlineData("/tenant/1/openehr/v1/probe", HttpStatusCode.OK, "1")]
+    [InlineData("/tenant/2/openehr/v1/probe", HttpStatusCode.NotFound, null)]
+    public async Task GivenSingleTenantMode_WhenProbing_ThenOnlyTheSingleTenantIsServed(string path, HttpStatusCode expected, string? tenantId)
+    {
+        await using OpenEhrProbeHost host = OpenEhrProbeHost.LocalDemo();
+        using HttpClient client = await host.CreateClientAsync();
+
+        using HttpResponseMessage response = await client.SendGetAsync(path);
+
+        response.StatusCode.ShouldBe(expected);
+        if (tenantId is not null)
+        {
+            (await response.Content.ReadAsStringAsync()).ShouldBe(tenantId);
+        }
+    }
+
     [Theory]
     [InlineData("/openehr/v1", HttpStatusCode.OK)]
     [InlineData("/tenant/1/openehr/v1", HttpStatusCode.OK)]
-    [InlineData("/tenant/2/openehr/v1", HttpStatusCode.NotFound)]
-    public async Task GivenSingleTenantMode_WhenOptions_ThenOnlyTheSingleTenantIsServed(string path, HttpStatusCode expected)
+    public async Task GivenSingleTenantMode_WhenOptions_ThenTheSingleTenantRoutesServeTheDocument(string path, HttpStatusCode expected)
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant");
         using HttpClient client = factory.CreateClient();
@@ -115,7 +144,9 @@ public sealed class TenantRoutingTests
         return registry;
     }
 
-    private static OpenEhrFactory MultiTenant() => OpenEhrFactory.LocalDemo()
+    private static OpenEhrFactory MultiTenantFactory() => OpenEhrFactory.LocalDemo()
         .WithSetting("OpenEhr:Tenancy:Mode", "MultiTenant")
         .WithSetting("OpenEhr:Tenancy:Tenants:1:TenantId", "2");
+
+    private static OpenEhrProbeHost MultiTenant() => OpenEhrProbeHost.MultiTenant().WithSetting("OpenEhr:Authentication:Mode", "LocalDemo");
 }
