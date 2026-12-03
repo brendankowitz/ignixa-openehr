@@ -587,6 +587,8 @@ internal sealed class AqlQueryParser
     /// <summary>
     /// Parses <c>[nodeId[, name] (and comparison)*]</c> or <c>[comparison (and comparison)*]</c>; the current
     /// token is '['. The token after '[' is read in predicate-head mode so node ids containing '.' or '-' lex whole.
+    /// An identifier followed by '/', '[' or a comparison operator starts a comparison path, so its first segment may
+    /// carry its own predicate; nesting is bounded by the predicate depth.
     /// </summary>
     private AqlPredicate ParsePredicate()
     {
@@ -602,7 +604,8 @@ internal sealed class AqlQueryParser
         {
             nodeId = ParseStandardNodeIdHead(comparisons);
         }
-        else if (_current.Kind == TokenKind.Identifier && (Peek().Kind == TokenKind.Slash || IsComparisonOperator(Peek().Kind)))
+        else if (_current.Kind == TokenKind.Identifier
+            && (Peek().Kind is TokenKind.Slash or TokenKind.LeftBracket || IsComparisonOperator(Peek().Kind)))
         {
             comparisons.Add(ParsePredicateComparison());
         }

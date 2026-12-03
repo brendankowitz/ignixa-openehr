@@ -228,6 +228,23 @@ public class SelectFromTests
         column.ToString().ShouldBe("o/data[at0001]/items[at0004 and name/value='Systolic']/value");
     }
 
+    [Theory]
+    [InlineData("o/items[items[at0042]/value=1]")]
+    [InlineData("o/items[at0001 and items[at0042]/value=1]")]
+    public void GivenPredicateComparisonWhoseFirstSegmentIsFiltered_WhenParsed_ThenItIsAcceptedLikeLaterFilteredSegments(string text)
+    {
+        AqlIdentifiedPath column = Aql.Column(text);
+
+        AqlPredicateComparison comparison = column.Path!.Segments[0].Predicate!.Comparisons.ShouldHaveSingleItem();
+        AqlPathSegment first = comparison.Path.Segments[0];
+        first.Attribute.ShouldBe("items");
+        first.Predicate!.ArchetypeNodeId!.ToString().ShouldBe("at0042");
+        comparison.Path.Segments[1].Attribute.ShouldBe("value");
+        comparison.Value.ShouldBeOfType<AqlIntegerLiteral>().Value.ShouldBe(1);
+        column.ToString().ShouldBe(text);
+        Aql.Column(column.ToString()).ToString().ShouldBe(text);
+    }
+
     [Fact]
     public void GivenStandardPredicateOnly_WhenParsed_ThenPredicateHasNoNodeId()
     {

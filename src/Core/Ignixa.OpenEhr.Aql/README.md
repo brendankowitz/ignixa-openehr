@@ -83,6 +83,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - The standard form `[archetype_node_id = at0001]`, with an unquoted node id or archetype id, is normalised to the shorthand and positioned at its value. Other values, bare names included, are ordinary comparisons.
   - Optionally followed by `, 'name'` or `, $name` (shorthand only)
   - Then `and path op value`, repeated as needed
+  - Or comparisons only: `[path op value (and path op value)*]`. Any segment of a comparison path, the first included, may carry its own predicate, e.g. `[items[at0042]/value = 1]`.
 - **Literals**
   - Strings in `'…'` or `"…"`, with `\'`, `\"` and `\\` escapes
   - Integers (`long`), decimals (`decimal`, held exactly) and booleans

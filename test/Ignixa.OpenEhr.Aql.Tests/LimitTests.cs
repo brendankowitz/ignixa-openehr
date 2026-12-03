@@ -89,6 +89,27 @@ public class LimitTests
     }
 
     [Fact]
+    public void GivenFirstSegmentPredicatesNestedToMaximumDepth_WhenParsed_ThenItParses()
+    {
+        string text = "SELECT o/a" + Repeat("[a", AqlParser.MaxNestingDepth) + Repeat("/v=1]", AqlParser.MaxNestingDepth) + " FROM OBSERVATION o";
+
+        Aql.Parse(text).Select.Columns.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public void GivenFirstSegmentPredicatesNestedBeyondMaximumDepth_WhenParsed_ThenLimitExceededAtFirstExcessBracket()
+    {
+        const string SelectPath = "SELECT o/a";
+        int depth = AqlParser.MaxNestingDepth + 1;
+        string text = SelectPath + Repeat("[a", depth) + Repeat("/v=1]", depth) + " FROM OBSERVATION o";
+
+        AqlIssue issue = Aql.SingleIssue(text);
+
+        issue.Kind.ShouldBe(AqlIssueKind.LimitExceeded);
+        issue.Position.ShouldBe(new AqlPosition(1, SelectPath.Length + (AqlParser.MaxNestingDepth * 2) + 1));
+    }
+
+    [Fact]
     public void GivenContainsChainAtMaximumDepth_WhenParsed_ThenItParses()
     {
         AqlQuery query = Aql.Parse(ContainsChain(AqlParser.MaxNestingDepth));
