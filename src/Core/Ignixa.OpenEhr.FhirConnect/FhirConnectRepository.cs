@@ -56,6 +56,35 @@ public sealed class FhirConnectRepository
         }));
     }
 
+    /// <summary>
+    /// Loads every <c>*.yml</c> and <c>*.yaml</c> file (extension matched case-insensitively) under <paramref name="path"/>,
+    /// recursively, in ordinal order of their paths relative to <paramref name="path"/> written with <c>/</c>, which is
+    /// also the path used in issues. A file larger than <see cref="FhirConnectLoadOptions.MaxFileBytes"/> is reported
+    /// without being read. More than <see cref="FhirConnectLoadOptions.MaxFiles"/> files loads nothing and returns one
+    /// fatal issue whose file is <paramref name="path"/>. Files are read sequentially.
+    /// </summary>
+    /// <exception cref="DirectoryNotFoundException"><paramref name="path"/> does not exist.</exception>
+    public static FhirConnectLoadResult LoadDirectory(string path, FhirConnectLoadOptions? options = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        var limits = options ?? new FhirConnectLoadOptions();
+        var files = DirectoryReader.List(path, limits.MaxFiles);
+        if (files is null)
+        {
+            var tooMany = new FhirConnectIssue(
+                FhirConnectIssueSeverity.Fatal,
+                FhirConnectIssueCodes.YamlLimit,
+                $"the directory holds more than {limits.MaxFiles} FHIR Connect files; nothing was loaded",
+                path,
+                1,
+                1,
+                string.Empty);
+            return Resolve([]) with { Issues = [tooMany] };
+        }
+
+        return Resolve(files.Select(file => (file.Path, DirectoryReader.Read(file.Path, file.File, limits))));
+    }
+
     /// <summary>Gets a resolved context by <c>metadata.name</c>.</summary>
     public bool TryGetContext(string name, [NotNullWhen(true)] out ResolvedContext? context)
     {

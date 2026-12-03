@@ -15,6 +15,13 @@ public class FhirConnectLoadOptionsTests
         Should.Throw<ArgumentOutOfRangeException>(() => new FhirConnectLoadOptions { MaxFileBytes = value });
         Should.Throw<ArgumentOutOfRangeException>(() => new FhirConnectLoadOptions { MaxDepth = value });
         Should.Throw<ArgumentOutOfRangeException>(() => new FhirConnectLoadOptions { MaxNodes = value });
+        Should.Throw<ArgumentOutOfRangeException>(() => new FhirConnectLoadOptions { MaxFiles = value });
+    }
+
+    [Fact]
+    public void GivenDefaultOptions_WhenReadingMaxFiles_ThenTenThousand()
+    {
+        new FhirConnectLoadOptions().MaxFiles.ShouldBe(10_000);
     }
 
     [Fact]

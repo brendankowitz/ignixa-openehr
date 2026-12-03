@@ -19,16 +19,19 @@ internal static class SafeYamlReader
         var bytes = Encoding.UTF8.GetByteCount(content);
         if (bytes > options.MaxFileBytes)
         {
-            return YamlReadResult.Failed(new FhirConnectIssue(
-                FhirConnectIssueSeverity.Fatal,
-                FhirConnectIssueCodes.YamlLimit,
-                $"the file is {bytes} bytes, over the limit of {options.MaxFileBytes} bytes",
-                file,
-                TextPosition.Start.Line,
-                TextPosition.Start.Column,
-                string.Empty));
+            return YamlReadResult.Failed(FileTooLarge(file, bytes, options));
         }
 
         return new YamlTreeBuilder(file, options).Build(content);
     }
+
+    /// <summary>The issue for a file over <see cref="FhirConnectLoadOptions.MaxFileBytes"/>, positioned at the start of the file.</summary>
+    public static FhirConnectIssue FileTooLarge(string file, long bytes, FhirConnectLoadOptions options) => new(
+        FhirConnectIssueSeverity.Fatal,
+        FhirConnectIssueCodes.YamlLimit,
+        $"the file is {bytes} bytes, over the limit of {options.MaxFileBytes} bytes",
+        file,
+        TextPosition.Start.Line,
+        TextPosition.Start.Column,
+        string.Empty);
 }

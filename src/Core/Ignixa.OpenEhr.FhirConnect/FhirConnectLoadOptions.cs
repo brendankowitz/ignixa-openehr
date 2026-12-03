@@ -52,4 +52,18 @@ public sealed record FhirConnectLoadOptions
             field = value;
         }
     } = 100_000;
+
+    /// <summary>
+    /// Maximum number of <c>*.yml</c>/<c>*.yaml</c> files <see cref="FhirConnectRepository.LoadDirectory"/> loads from one
+    /// directory tree. Default 10,000. Over the limit, nothing is loaded and one fatal issue is returned.
+    /// </summary>
+    public int MaxFiles
+    {
+        get;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 10_000;
 }
