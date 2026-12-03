@@ -23,7 +23,7 @@ public sealed class OpenEhrExceptionMiddleware(RequestDelegate next, ILogger<Ope
         {
             await next(context);
         }
-        catch (Exception exception) when (!IsClientAbort(exception, context))
+        catch (Exception exception) when (!IsClientAbort(context))
         {
             if (context.Response.HasStarted)
             {
@@ -35,14 +35,13 @@ public sealed class OpenEhrExceptionMiddleware(RequestDelegate next, ILogger<Ope
         }
     }
 
-    private static bool IsClientAbort(Exception exception, HttpContext context) =>
-        exception is OperationCanceledException && context.RequestAborted.IsCancellationRequested;
+    // A client that has gone away cannot receive an error body, whatever the failure looks like (cancellation, I/O reset).
+    private static bool IsClientAbort(HttpContext context) => context.RequestAborted.IsCancellationRequested;
 
     private Task WriteErrorAsync(HttpContext context, Exception exception)
     {
-        // The pipeline may have set partial headers for a body it never wrote.
-        context.Response.ContentLength = null;
-        context.Response.ContentType = null;
+        // The pipeline may have set partial headers (Allow, ETag, Location, content type) for a response it never wrote.
+        context.Response.Clear();
 
         if (exception is BadHttpRequestException badRequest)
         {

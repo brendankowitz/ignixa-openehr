@@ -6,6 +6,7 @@
 using Ignixa.OpenEhr.Api.Errors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Ignixa.OpenEhr.Api.Tests.Errors;
@@ -71,6 +72,47 @@ public sealed class OpenEhrExceptionMiddlewareTests
     }
 
     [Fact]
+    public async Task GivenHandlerSetPartialHeaders_WhenItThrows_ThenStaleHeadersDoNotSurviveInTheErrorResponse()
+    {
+        DefaultHttpContext context = CreateContext();
+        var middleware = new OpenEhrExceptionMiddleware(
+            innerContext =>
+            {
+                innerContext.Response.Headers.Allow = "OPTIONS";
+                innerContext.Response.Headers.ETag = "\"stale\"";
+                innerContext.Response.Headers.Location = "/stale";
+                innerContext.Response.ContentType = "text/plain";
+                throw new InvalidOperationException("secret-detail");
+            },
+            NullLogger<OpenEhrExceptionMiddleware>.Instance);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        context.Response.Headers.ContainsKey("Allow").ShouldBeFalse();
+        context.Response.Headers.ContainsKey("ETag").ShouldBeFalse();
+        context.Response.Headers.ContainsKey("Location").ShouldBeFalse();
+        context.Response.ContentType.ShouldBe("application/json; charset=utf-8");
+    }
+
+    [Fact]
+    public async Task GivenAnyExceptionAfterClientAbort_WhenInvoked_ThenPropagatesWithoutBodyOrErrorLog()
+    {
+        DefaultHttpContext context = CreateContext();
+        using var cts = new CancellationTokenSource();
+        context.RequestAborted = cts.Token;
+        await cts.CancelAsync();
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw new IOException("connection reset by peer"), logger);
+
+        await Should.ThrowAsync<IOException>(() => middleware.InvokeAsync(context));
+
+        context.Response.Body.Length.ShouldBe(0);
+        logger.Levels.ShouldNotContain(LogLevel.Error);
+        logger.Levels.ShouldNotContain(LogLevel.Critical);
+    }
+
+    [Fact]
     public async Task GivenResponseAlreadyStarted_WhenHandlerThrows_ThenRethrows()
     {
         DefaultHttpContext context = CreateContext();
@@ -98,6 +140,19 @@ public sealed class OpenEhrExceptionMiddlewareTests
         using var reader = new StreamReader(context.Response.Body);
 
         return reader.ReadToEnd();
+    }
+
+    private sealed class RecordingLogger : ILogger<OpenEhrExceptionMiddleware>
+    {
+        public List<LogLevel> Levels { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Levels.Add(logLevel);
     }
 
     private sealed class StartedResponseFeature : HttpResponseFeature
