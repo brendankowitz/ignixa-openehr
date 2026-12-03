@@ -145,12 +145,55 @@ public class RmValidatorTests
     }
 
     [Fact]
-    public void GivenSameInstanceSharedTwice_WhenCheckMandatory_ThenReportsUnderBothPaths()
+    public void GivenSameInstanceSharedTwice_WhenCheckMandatory_ThenReportsOnceUnderFirstPath()
     {
         var shared = new Element { ArchetypeNodeId = "at0009" };
         var tree = new ItemTree { Name = Text("t"), ArchetypeNodeId = "at0001", Items = [shared, shared] };
 
-        RmValidator.CheckMandatory(tree).Select(i => i.Path).ShouldBe(["/items[0]/name", "/items[1]/name"]);
+        RmValidator.CheckMandatory(tree).Select(i => i.Path).ShouldBe(["/items[0]/name"]);
+    }
+
+    [Fact]
+    public void GivenChainWhereEachNodeReferencesSameChildTwice_WhenCheckMandatory_ThenValidatesEachNodeOnce()
+    {
+        // Without a global visited set this graph has 2^20 root-to-leaf paths.
+        var node = new Cluster { Name = Text("leaf"), ArchetypeNodeId = "at0000", Items = [new Element { ArchetypeNodeId = "at0001" }] };
+        for (var level = 0; level < 20; level++)
+        {
+            node = new Cluster { Name = Text("n"), ArchetypeNodeId = "at0002", Items = [node, node] };
+        }
+
+        var issues = RmValidator.CheckMandatory(node);
+
+        issues.Select(i => i.Path).ShouldBe([string.Concat(Enumerable.Repeat("/items[0]", 20)) + "/items[0]/name"]);
+    }
+
+    [Fact]
+    public void GivenMultimediaWithLargeBinaryData_WhenCheckMandatory_ThenDoesNotEnumerateBinaryAndStillReportsSiblings()
+    {
+        var multimedia = new DvMultimedia { Data = new byte[5_000_000] };
+        RmValidator.CheckMandatory(multimedia);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var issues = RmValidator.CheckMandatory(multimedia);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        issues.Select(i => i.Path).ShouldBe(["/media_type"]);
+        allocated.ShouldBeLessThan(1_000_000);
+    }
+
+    [Fact]
+    public void GivenRegistry_WhenListingContainerElementTypesOutsideTheRm_ThenOnlyPrimitivesAreSkipped()
+    {
+        var nonRmElementTypes = RmTypeRegistry.All
+            .SelectMany(t => t.Attributes)
+            .Where(a => a.IsContainer && !RmTypeRegistry.TryGet(a.RmTypeName, out _))
+            .Select(a => a.RmTypeName)
+            .Distinct()
+            .Order()
+            .ToList();
+
+        nonRmElementTypes.ShouldBe(["Octet", "String"]);
     }
 
     [Fact]

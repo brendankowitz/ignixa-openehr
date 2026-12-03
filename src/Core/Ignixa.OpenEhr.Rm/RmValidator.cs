@@ -28,9 +28,10 @@ public static class RmValidator
     /// lower bound is reported at the container's path. A non-mandatory container that is null is valid.
     /// </para>
     /// <para>
-    /// A reference that points back to an object currently being walked (a cycle) is not followed again,
-    /// so a malformed graph cannot recurse forever. An object shared by several parents is validated
-    /// under each path.
+    /// A cycle cannot recurse forever, and an object reachable by several paths (a shared subgraph) is
+    /// validated once, under the first path that reaches it, so cost is linear in the number of objects.
+    /// Traversal is recursive: the input is assumed to come from a depth-bounded deserializer, and
+    /// guarding against very deep programmatic graphs is the caller's responsibility.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="root"/> is null.</exception>
@@ -50,14 +51,14 @@ public static class RmValidator
 
     private sealed class Walk
     {
-        private readonly HashSet<object> _inProgress = new(ReferenceEqualityComparer.Instance);
+        private readonly HashSet<object> _visited = new(ReferenceEqualityComparer.Instance);
 
         public List<RmValidationIssue> Issues { get; } = [];
 
         // Values whose CLR type is not registered (strings, boxed primitives) carry no RM structure.
         public void Visit(object value, string path)
         {
-            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info) || !_inProgress.Add(value))
+            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info) || !_visited.Add(value))
             {
                 return;
             }
@@ -66,8 +67,6 @@ public static class RmValidator
             {
                 VisitAttribute(info, attribute, value, path);
             }
-
-            _inProgress.Remove(value);
         }
 
         private void VisitAttribute(RmTypeInfo owner, RmAttributeInfo attribute, object instance, string ownerPath)
@@ -96,7 +95,12 @@ public static class RmValidator
                 Report(attributePath, owner, attribute, $"Attribute '{attribute.Name}' of {owner.RmName} has {count} elements; at least {lower} required.");
             }
 
-            VisitContainer(value, attributePath);
+            // Containers of primitives (Octet, String, ...) hold no RM objects; enumerating a binary
+            // payload would box every byte.
+            if (RmTypeRegistry.TryGet(attribute.RmTypeName, out _))
+            {
+                VisitContainer(value, attributePath);
+            }
         }
 
         private void VisitContainer(object container, string path)
