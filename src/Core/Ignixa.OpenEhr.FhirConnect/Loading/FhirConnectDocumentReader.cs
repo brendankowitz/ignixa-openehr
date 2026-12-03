@@ -10,9 +10,10 @@ using Ignixa.OpenEhr.FhirConnect.Model;
 namespace Ignixa.OpenEhr.FhirConnect.Loading;
 
 /// <summary>
-/// Reads and validates one FHIR Connect file on its own: limits, YAML, document type, then the typed
-/// model. A file with any fatal issue is rejected as a whole (no document) and every issue found is
-/// returned. Cross-file resolution (extends, slots, contexts, extension merge) is not done here.
+/// Reads and validates one FHIR Connect file on its own: limits, YAML, grammar, document type, schema,
+/// rejected features, then the typed model. A file with any fatal issue is rejected as a whole (no
+/// document) and every issue found is returned. Cross-file resolution (extends, slots, contexts,
+/// extension merge) is not done here.
 /// </summary>
 internal static class FhirConnectDocumentReader
 {
@@ -34,6 +35,7 @@ internal static class FhirConnectDocumentReader
             return Rejected(issues);
         }
 
+        var grammarSupported = FeatureScanner.CheckGrammar(root, issues);
         var kind = ReadKind(root, issues);
         if (kind is null)
         {
@@ -41,15 +43,26 @@ internal static class FhirConnectDocumentReader
         }
 
         var violations = SchemaValidator.Validate(root, kind == FhirConnectDocumentKind.Context ? FhirConnectSchema.Context : FhirConnectSchema.Model);
-        foreach (var violation in violations)
+        FeatureScanner.Scan(root, issues);
+        var reportedViolations = 0;
+        foreach (var violation in violations.Where(v => !IsSubsumedByFeature(v, issues)))
         {
             issues.Fatal(violation.Code, violation.Pointer, violation.Message);
+            reportedViolations++;
         }
 
-        // The typed model relies on the schema-checked shape, so it is only built from a schema-valid tree.
-        var document = violations.Count == 0 ? new DocumentMapper(issues).Map(root, kind.Value) : null;
+        // The typed model relies on the schema-checked shape, so it is only built from a schema-valid tree
+        // of the supported grammar. Feature issues do not change the shape, so typed checks still run then.
+        var document = grammarSupported && reportedViolations == 0 ? new DocumentMapper(issues).Map(root, kind.Value) : null;
         return new DocumentReadResult(issues.HasFatal ? null : document, issues.ToList());
     }
+
+    /// <summary>
+    /// The pinned schema forbids the rejected feature keys (link, mappingCode, conceptmap) on a mapping, so the
+    /// same key would be reported twice. Only that exact pair is merged; every other schema error is kept.
+    /// </summary>
+    private static bool IsSubsumedByFeature(SchemaViolation violation, IssueCollector issues) =>
+        violation.UnknownKey is { } key && FeatureScanner.FeatureKeys.Contains(key) && issues.HasFeatureIssueAt(violation.Pointer);
 
     private static FhirConnectDocumentKind? ReadKind(JsonObject root, IssueCollector issues)
     {

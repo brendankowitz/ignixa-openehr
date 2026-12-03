@@ -12,6 +12,9 @@ namespace Ignixa.OpenEhr.FhirConnect;
 /// </summary>
 public sealed record FhirConnectLoadOptions
 {
+    /// <summary>The largest accepted <see cref="MaxDepth"/>.</summary>
+    public const int MaxDepthCap = 1_000;
+
     /// <summary>Maximum UTF-8 size of a file, checked before parsing. Default 1 MiB.</summary>
     public int MaxFileBytes
     {
@@ -23,13 +26,18 @@ public sealed record FhirConnectLoadOptions
         }
     } = 1_048_576;
 
-    /// <summary>Maximum nesting of YAML mappings and sequences (the root mapping is depth 1). Default 64.</summary>
+    /// <summary>
+    /// Maximum nesting of YAML mappings and sequences (the root mapping is depth 1). Default 64, at most
+    /// <see cref="MaxDepthCap"/>: validation and typing recurse over the nesting, so the cap keeps a
+    /// hostile file from exhausting the stack.
+    /// </summary>
     public int MaxDepth
     {
         get;
         init
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(value, MaxDepthCap);
             field = value;
         }
     } = 64;
