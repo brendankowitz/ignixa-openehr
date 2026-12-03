@@ -221,6 +221,25 @@ public class TypedValidationTests
     }
 
     [Fact]
+    public void GivenManualEntriesWithNonStringScalars_WhenReading_ThenPathAndValueAreTheirText()
+    {
+        var result = DocumentReading.ReadModel("""
+              - name: m
+                manual:
+                  - name: item
+                    openehr:
+                      - path: 253
+                        value: 1.5
+                      - path: true
+                        value: false
+            """);
+
+        result.Issues.ShouldBeEmpty();
+        result.Document.ShouldBeOfType<ModelDocument>().Mappings[0].Manual[0].OpenEhr
+            .ShouldBe([new ManualEntry("253", "1.5"), new ManualEntry("true", "false")]);
+    }
+
+    [Fact]
     public void GivenManualItemWithUnknownKeys_WhenReading_ThenEachIsAFatalUnknownKeyAtTheKey()
     {
         var result = DocumentReading.ReadModel("""

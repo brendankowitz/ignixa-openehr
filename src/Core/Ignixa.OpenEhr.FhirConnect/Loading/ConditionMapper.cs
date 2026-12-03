@@ -34,6 +34,10 @@ internal sealed class ConditionMapper(IssueCollector issues, JsonFieldReader fie
         var (targetAttributes, _) = SingleOrList(condition, conditionPointer, "targetAttribute", "targetAttributes", textOfAnyScalar: false);
         var operatorText = fields.String(condition, conditionPointer, "operator", required: true);
         var op = operatorText is null ? null : Operator(operatorText, conditionPointer);
+
+        // Criteria are read as text of any scalar. On mapping and preprocessor conditions the pinned schema is
+        // authoritative and has already required a string for the singular 'criteria'; manual-item conditions
+        // are outside the schema, so a numeric criterion such as 524 is accepted there as "524".
         var (criteria, criteriaKey) = SingleOrList(condition, conditionPointer, "criteria", "criterias", textOfAnyScalar: true);
         var identifying = fields.Boolean(condition, conditionPointer, "identifying") ?? false;
 

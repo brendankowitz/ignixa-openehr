@@ -126,6 +126,8 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
 
     private MappingType? ParseType(JsonObject obj, string pointer)
     {
+        // The parse is case-insensitive for with.type, which the pinned schema leaves free. The mapping-level
+        // 'type' is schema-authoritative: the schema's uppercase enum has already rejected any other spelling.
         var text = fields.String(obj, pointer, "type");
         if (text is null)
         {
@@ -279,7 +281,9 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
     private ManualEntry? MapEntry(JsonObject obj, string pointer)
     {
         fields.RejectUnknownKeys(obj, pointer, ManualEntryKeys);
-        var path = fields.String(obj, pointer, "path", required: true);
+
+        // Manual entries are not covered by the pinned schema; any JSON scalar is accepted and kept as its text.
+        var path = fields.ScalarText(obj, pointer, "path", required: true);
         var value = fields.ScalarText(obj, pointer, "value", required: true);
         return path is null || value is null ? null : new ManualEntry(path, value);
     }
