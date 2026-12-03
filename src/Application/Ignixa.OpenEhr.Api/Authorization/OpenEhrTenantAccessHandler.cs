@@ -15,10 +15,13 @@ namespace Ignixa.OpenEhr.Api.Authorization;
 
 /// <summary>
 /// Decides whether the caller may access the tenant of a tenant-qualified route. It succeeds when the host serves a single
-/// tenant, authentication is <see cref="OpenEhrAuthenticationMode.LocalDemo"/>, the endpoint is not route-qualified, or the
-/// caller's <see cref="OpenEhrAuthenticationOptions.TenantClaim"/> lists the route's tenant. Otherwise it does not succeed
-/// and the authenticated caller receives 403. It never consults <see cref="ITenantRegistry.IsKnown"/>, so a caller learns
-/// nothing about which tenants exist; unknown tenants are answered 404 only after this handler succeeded.
+/// tenant, authentication is <see cref="OpenEhrAuthenticationMode.LocalDemo"/>, the endpoint is explicitly marked as not
+/// route-qualified (<see cref="OpenEhrTenantScopeMetadata.RouteQualified"/> false), or the caller's
+/// <see cref="OpenEhrAuthenticationOptions.TenantClaim"/> lists the route's tenant. An endpoint without the scope marker
+/// is never exempt: it falls through to the claim check, which refuses when there is no route tenant, so a missing marker
+/// fails closed. Otherwise it does not succeed and the authenticated caller receives 403. It never consults
+/// <see cref="ITenantRegistry.IsKnown"/>, so a caller learns nothing about which tenants exist; unknown tenants are
+/// answered 404 only after this handler succeeded.
 /// </summary>
 public sealed class OpenEhrTenantAccessHandler(ITenantRegistry registry, IOptions<OpenEhrAuthenticationOptions> settings)
     : AuthorizationHandler<OpenEhrTenantAccessRequirement>
@@ -39,7 +42,7 @@ public sealed class OpenEhrTenantAccessHandler(ITenantRegistry registry, IOption
         OpenEhrAuthenticationOptions authentication = settings.Value;
         if (registry.Mode == TenancyMode.SingleTenant
             || authentication.Mode == OpenEhrAuthenticationMode.LocalDemo
-            || httpContext.GetEndpoint()?.Metadata.GetMetadata<OpenEhrTenantScopeMetadata>() is not { RouteQualified: true })
+            || httpContext.GetEndpoint()?.Metadata.GetMetadata<OpenEhrTenantScopeMetadata>() is { RouteQualified: false })
         {
             context.Succeed(requirement);
 

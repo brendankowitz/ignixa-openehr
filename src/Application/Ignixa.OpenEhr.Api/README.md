@@ -42,7 +42,8 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 - `/tenant/{tenantId}/openehr/v1` is always mapped. `/openehr/v1` is mapped only in `SingleTenant` mode and addresses the
   single tenant.
 - `tenantId` must be a canonical positive integer (ASCII digits, no leading zero, at least 1). `/tenant/0/...`,
-  `/tenant/00/...`, `/tenant/-1/...` and `/tenant/abc/...` match no route and answer 404; tenant 0 is never addressable.
+  `/tenant/00/...`, `/tenant/-1/...` and `/tenant/abc/...` match no route (404 for an authenticated caller; 401 without a
+  token, as for any unmatched route); tenant 0 is never addressable.
 - Tenant-scoped groups are built with `WithOpenEhrTenantScope(routeQualified)`, which applies the tenant policy, tenant
   resolution and content negotiation; endpoints added to a group inherit all three.
 - `OPTIONS /` (the system information document) is anonymous (`security: []` in the spec) and tenant-agnostic: it is
@@ -54,7 +55,8 @@ Every endpoint requires an authenticated caller (fallback policy) unless it opts
 `OPTIONS /`). Tenant-qualified routes additionally require the `OpenEhrTenantAccess` policy: the route's tenant id must
 appear in the caller's `TenantClaim` values. The claim may repeat and each value may hold a space-separated list; ids are
 compared as exact strings (no substring or number-format matching). The requirement is skipped in `SingleTenant` mode,
-in `LocalDemo`, and for endpoints that are not route-qualified.
+in `LocalDemo`, and for endpoints explicitly marked as not route-qualified (the unqualified single-tenant group); an
+endpoint without the tenant scope marker is never exempt.
 
 Order of outcomes for a tenant-qualified request:
 

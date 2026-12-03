@@ -67,9 +67,29 @@ public sealed class OpenEhrTenantAccessHandlerTests
     }
 
     [Fact]
-    public async Task GivenAnEndpointWithoutTenantScope_WhenHandled_ThenSucceedsWithoutAClaim()
+    public async Task GivenAnEndpointWithoutTenantScopeAndNoClaim_WhenHandled_ThenItDoesNotSucceedSoAMissingMarkerCannotBypassTenantAccess()
     {
         AuthorizationHandlerContext context = Context(routeTenant: "2", claims: [], routeQualified: null);
+
+        await Handler(TenancyMode.MultiTenant, OpenEhrAuthenticationMode.JwtBearer).HandleAsync(context);
+
+        context.HasSucceeded.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenAnEndpointWithoutTenantScopeAndNoRouteTenant_WhenHandled_ThenItDoesNotSucceed()
+    {
+        AuthorizationHandlerContext context = Context(routeTenant: null, claims: [new Claim("tenant_id", "1")], routeQualified: null);
+
+        await Handler(TenancyMode.MultiTenant, OpenEhrAuthenticationMode.JwtBearer).HandleAsync(context);
+
+        context.HasSucceeded.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenAnEndpointWithoutTenantScopeButAMatchingClaim_WhenHandled_ThenTheClaimCheckStillApplies()
+    {
+        AuthorizationHandlerContext context = Context(routeTenant: "2", claims: [new Claim("tenant_id", "2")], routeQualified: null);
 
         await Handler(TenancyMode.MultiTenant, OpenEhrAuthenticationMode.JwtBearer).HandleAsync(context);
 
