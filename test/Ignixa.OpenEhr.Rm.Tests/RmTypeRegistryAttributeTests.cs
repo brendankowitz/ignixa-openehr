@@ -143,6 +143,23 @@ public class RmTypeRegistryAttributeTests
         info.FindAttribute("lower_unbounded")!.ClrType.ShouldBe(typeof(bool));
     }
 
+    [Theory]
+    [InlineData("REFERENCE_RANGE<DV_QUANTITY>", "range", "DV_INTERVAL<DV_QUANTITY>", typeof(DvInterval<DvQuantity>))]
+    [InlineData("REFERENCE_RANGE<DV_ORDERED>", "range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>))]
+    [InlineData("IMPORTED_VERSION<COMPOSITION>", "item", "ORIGINAL_VERSION<COMPOSITION>", typeof(OriginalVersion<Composition>))]
+    [InlineData("IMPORTED_VERSION<Any>", "item", "ORIGINAL_VERSION<Any>", typeof(OriginalVersion<object>))]
+    public void GivenBareGenericPropertyTypeInGenericClass_WhenAttributeRead_ThenEnclosingParameterIsPassedThrough(
+        string rmTypeName,
+        string attribute,
+        string attributeRmTypeName,
+        Type clrType)
+    {
+        var info = RmTypeRegistry.Get(rmTypeName).FindAttribute(attribute)!;
+
+        info.RmTypeName.ShouldBe(attributeRmTypeName);
+        info.ClrType.ShouldBe(clrType);
+    }
+
     [Fact]
     public void GivenHistoryOfItemTree_WhenEventsAttributeRead_ThenElementTypeIsTheClosedEvent()
     {

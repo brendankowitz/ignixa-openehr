@@ -2926,7 +2926,7 @@ public static partial class RmTypeRegistry
             new("contribution", "OBJECT_REF", typeof(ObjectRef), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Composition>)o).Contribution, setter: static (o, v) => ((ImportedVersion<Composition>)o).Contribution = (ObjectRef?)v),
             new("signature", "String", typeof(string), containerType: null, isMandatory: false, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Composition>)o).Signature, setter: static (o, v) => ((ImportedVersion<Composition>)o).Signature = (string?)v),
             new("commit_audit", "AUDIT_DETAILS", typeof(AuditDetails), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Composition>)o).CommitAudit, setter: static (o, v) => ((ImportedVersion<Composition>)o).CommitAudit = (AuditDetails?)v),
-            new("item", "ORIGINAL_VERSION<Any>", typeof(OriginalVersion<object>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Composition>)o).Item, setter: static (o, v) => ((ImportedVersion<Composition>)o).Item = (OriginalVersion<object>?)v),
+            new("item", "ORIGINAL_VERSION<COMPOSITION>", typeof(OriginalVersion<Composition>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Composition>)o).Item, setter: static (o, v) => ((ImportedVersion<Composition>)o).Item = (OriginalVersion<Composition>?)v),
         ],
         factory: static () => new ImportedVersion<Composition>());
 
@@ -2940,7 +2940,7 @@ public static partial class RmTypeRegistry
             new("contribution", "OBJECT_REF", typeof(ObjectRef), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrAccess>)o).Contribution, setter: static (o, v) => ((ImportedVersion<EhrAccess>)o).Contribution = (ObjectRef?)v),
             new("signature", "String", typeof(string), containerType: null, isMandatory: false, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrAccess>)o).Signature, setter: static (o, v) => ((ImportedVersion<EhrAccess>)o).Signature = (string?)v),
             new("commit_audit", "AUDIT_DETAILS", typeof(AuditDetails), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrAccess>)o).CommitAudit, setter: static (o, v) => ((ImportedVersion<EhrAccess>)o).CommitAudit = (AuditDetails?)v),
-            new("item", "ORIGINAL_VERSION<Any>", typeof(OriginalVersion<object>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrAccess>)o).Item, setter: static (o, v) => ((ImportedVersion<EhrAccess>)o).Item = (OriginalVersion<object>?)v),
+            new("item", "ORIGINAL_VERSION<EHR_ACCESS>", typeof(OriginalVersion<EhrAccess>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrAccess>)o).Item, setter: static (o, v) => ((ImportedVersion<EhrAccess>)o).Item = (OriginalVersion<EhrAccess>?)v),
         ],
         factory: static () => new ImportedVersion<EhrAccess>());
 
@@ -2954,7 +2954,7 @@ public static partial class RmTypeRegistry
             new("contribution", "OBJECT_REF", typeof(ObjectRef), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrStatus>)o).Contribution, setter: static (o, v) => ((ImportedVersion<EhrStatus>)o).Contribution = (ObjectRef?)v),
             new("signature", "String", typeof(string), containerType: null, isMandatory: false, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrStatus>)o).Signature, setter: static (o, v) => ((ImportedVersion<EhrStatus>)o).Signature = (string?)v),
             new("commit_audit", "AUDIT_DETAILS", typeof(AuditDetails), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrStatus>)o).CommitAudit, setter: static (o, v) => ((ImportedVersion<EhrStatus>)o).CommitAudit = (AuditDetails?)v),
-            new("item", "ORIGINAL_VERSION<Any>", typeof(OriginalVersion<object>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrStatus>)o).Item, setter: static (o, v) => ((ImportedVersion<EhrStatus>)o).Item = (OriginalVersion<object>?)v),
+            new("item", "ORIGINAL_VERSION<EHR_STATUS>", typeof(OriginalVersion<EhrStatus>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<EhrStatus>)o).Item, setter: static (o, v) => ((ImportedVersion<EhrStatus>)o).Item = (OriginalVersion<EhrStatus>?)v),
         ],
         factory: static () => new ImportedVersion<EhrStatus>());
 
@@ -2968,7 +2968,7 @@ public static partial class RmTypeRegistry
             new("contribution", "OBJECT_REF", typeof(ObjectRef), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Folder>)o).Contribution, setter: static (o, v) => ((ImportedVersion<Folder>)o).Contribution = (ObjectRef?)v),
             new("signature", "String", typeof(string), containerType: null, isMandatory: false, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Folder>)o).Signature, setter: static (o, v) => ((ImportedVersion<Folder>)o).Signature = (string?)v),
             new("commit_audit", "AUDIT_DETAILS", typeof(AuditDetails), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Folder>)o).CommitAudit, setter: static (o, v) => ((ImportedVersion<Folder>)o).CommitAudit = (AuditDetails?)v),
-            new("item", "ORIGINAL_VERSION<Any>", typeof(OriginalVersion<object>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Folder>)o).Item, setter: static (o, v) => ((ImportedVersion<Folder>)o).Item = (OriginalVersion<object>?)v),
+            new("item", "ORIGINAL_VERSION<FOLDER>", typeof(OriginalVersion<Folder>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ImportedVersion<Folder>)o).Item, setter: static (o, v) => ((ImportedVersion<Folder>)o).Item = (OriginalVersion<Folder>?)v),
         ],
         factory: static () => new ImportedVersion<Folder>());
 
@@ -3742,7 +3742,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvAbsoluteQuantity>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvAbsoluteQuantity>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvAbsoluteQuantity>)o).Range, setter: static (o, v) => ((ReferenceRange<DvAbsoluteQuantity>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_ABSOLUTE_QUANTITY>", typeof(DvInterval<DvAbsoluteQuantity>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvAbsoluteQuantity>)o).Range, setter: static (o, v) => ((ReferenceRange<DvAbsoluteQuantity>)o).Range = (DvInterval<DvAbsoluteQuantity>?)v),
         ],
         factory: static () => new ReferenceRange<DvAbsoluteQuantity>());
 
@@ -3754,7 +3754,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvAmount>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvAmount>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvAmount>)o).Range, setter: static (o, v) => ((ReferenceRange<DvAmount>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_AMOUNT>", typeof(DvInterval<DvAmount>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvAmount>)o).Range, setter: static (o, v) => ((ReferenceRange<DvAmount>)o).Range = (DvInterval<DvAmount>?)v),
         ],
         factory: static () => new ReferenceRange<DvAmount>());
 
@@ -3766,7 +3766,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvCount>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvCount>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvCount>)o).Range, setter: static (o, v) => ((ReferenceRange<DvCount>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_COUNT>", typeof(DvInterval<DvCount>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvCount>)o).Range, setter: static (o, v) => ((ReferenceRange<DvCount>)o).Range = (DvInterval<DvCount>?)v),
         ],
         factory: static () => new ReferenceRange<DvCount>());
 
@@ -3778,7 +3778,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvDate>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvDate>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvDate>)o).Range, setter: static (o, v) => ((ReferenceRange<DvDate>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_DATE>", typeof(DvInterval<DvDate>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvDate>)o).Range, setter: static (o, v) => ((ReferenceRange<DvDate>)o).Range = (DvInterval<DvDate>?)v),
         ],
         factory: static () => new ReferenceRange<DvDate>());
 
@@ -3790,7 +3790,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvDateTime>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvDateTime>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvDateTime>)o).Range, setter: static (o, v) => ((ReferenceRange<DvDateTime>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_DATE_TIME>", typeof(DvInterval<DvDateTime>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvDateTime>)o).Range, setter: static (o, v) => ((ReferenceRange<DvDateTime>)o).Range = (DvInterval<DvDateTime>?)v),
         ],
         factory: static () => new ReferenceRange<DvDateTime>());
 
@@ -3802,7 +3802,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvDuration>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvDuration>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvDuration>)o).Range, setter: static (o, v) => ((ReferenceRange<DvDuration>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_DURATION>", typeof(DvInterval<DvDuration>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvDuration>)o).Range, setter: static (o, v) => ((ReferenceRange<DvDuration>)o).Range = (DvInterval<DvDuration>?)v),
         ],
         factory: static () => new ReferenceRange<DvDuration>());
 
@@ -3826,7 +3826,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvOrdinal>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvOrdinal>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvOrdinal>)o).Range, setter: static (o, v) => ((ReferenceRange<DvOrdinal>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_ORDINAL>", typeof(DvInterval<DvOrdinal>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvOrdinal>)o).Range, setter: static (o, v) => ((ReferenceRange<DvOrdinal>)o).Range = (DvInterval<DvOrdinal>?)v),
         ],
         factory: static () => new ReferenceRange<DvOrdinal>());
 
@@ -3838,7 +3838,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvProportion>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvProportion>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvProportion>)o).Range, setter: static (o, v) => ((ReferenceRange<DvProportion>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_PROPORTION>", typeof(DvInterval<DvProportion>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvProportion>)o).Range, setter: static (o, v) => ((ReferenceRange<DvProportion>)o).Range = (DvInterval<DvProportion>?)v),
         ],
         factory: static () => new ReferenceRange<DvProportion>());
 
@@ -3850,7 +3850,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvQuantified>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvQuantified>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvQuantified>)o).Range, setter: static (o, v) => ((ReferenceRange<DvQuantified>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_QUANTIFIED>", typeof(DvInterval<DvQuantified>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvQuantified>)o).Range, setter: static (o, v) => ((ReferenceRange<DvQuantified>)o).Range = (DvInterval<DvQuantified>?)v),
         ],
         factory: static () => new ReferenceRange<DvQuantified>());
 
@@ -3862,7 +3862,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvQuantity>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvQuantity>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvQuantity>)o).Range, setter: static (o, v) => ((ReferenceRange<DvQuantity>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_QUANTITY>", typeof(DvInterval<DvQuantity>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvQuantity>)o).Range, setter: static (o, v) => ((ReferenceRange<DvQuantity>)o).Range = (DvInterval<DvQuantity>?)v),
         ],
         factory: static () => new ReferenceRange<DvQuantity>());
 
@@ -3874,7 +3874,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvScale>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvScale>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvScale>)o).Range, setter: static (o, v) => ((ReferenceRange<DvScale>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_SCALE>", typeof(DvInterval<DvScale>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvScale>)o).Range, setter: static (o, v) => ((ReferenceRange<DvScale>)o).Range = (DvInterval<DvScale>?)v),
         ],
         factory: static () => new ReferenceRange<DvScale>());
 
@@ -3886,7 +3886,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvTemporal>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvTemporal>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvTemporal>)o).Range, setter: static (o, v) => ((ReferenceRange<DvTemporal>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_TEMPORAL>", typeof(DvInterval<DvTemporal>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvTemporal>)o).Range, setter: static (o, v) => ((ReferenceRange<DvTemporal>)o).Range = (DvInterval<DvTemporal>?)v),
         ],
         factory: static () => new ReferenceRange<DvTemporal>());
 
@@ -3898,7 +3898,7 @@ public static partial class RmTypeRegistry
         attributes:
         [
             new("meaning", "DV_TEXT", typeof(DvText), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvTime>)o).Meaning, setter: static (o, v) => ((ReferenceRange<DvTime>)o).Meaning = (DvText?)v),
-            new("range", "DV_INTERVAL<DV_ORDERED>", typeof(DvInterval<DvOrdered>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvTime>)o).Range, setter: static (o, v) => ((ReferenceRange<DvTime>)o).Range = (DvInterval<DvOrdered>?)v),
+            new("range", "DV_INTERVAL<DV_TIME>", typeof(DvInterval<DvTime>), containerType: null, isMandatory: true, cardinalityLower: null, cardinalityUpper: null, getter: static o => ((ReferenceRange<DvTime>)o).Range, setter: static (o, v) => ((ReferenceRange<DvTime>)o).Range = (DvInterval<DvTime>?)v),
         ],
         factory: static () => new ReferenceRange<DvTime>());
 

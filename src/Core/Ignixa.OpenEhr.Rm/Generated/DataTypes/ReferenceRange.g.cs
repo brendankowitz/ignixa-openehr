@@ -23,5 +23,5 @@ public partial class ReferenceRange<T>
     /// <summary>
     /// The data range for this meaning, e.g. critical  etc.
     /// </summary>
-    public DvInterval<DvOrdered>? Range { get; set; }
+    public DvInterval<T>? Range { get; set; }
 }

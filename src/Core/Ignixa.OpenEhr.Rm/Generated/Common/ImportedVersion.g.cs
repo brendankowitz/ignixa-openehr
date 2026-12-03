@@ -17,5 +17,5 @@ public partial class ImportedVersion<T> : Version<T>
     /// <summary>
     /// The `ORIGINAL_VERSION` object that was imported.
     /// </summary>
-    public OriginalVersion<object>? Item { get; set; }
+    public OriginalVersion<T>? Item { get; set; }
 }

@@ -18,19 +18,20 @@ namespace Ignixa.OpenEhr.Rm.Generator.Model;
 /// reachable class (a property typed <c>OBJECT_ID</c> can hold any of them).
 /// </para>
 /// <para>
-/// <b>Ancestors.</b> BMM names generic ancestors bare (<c>POINT_EVENT</c> inherits <c>EVENT</c>,
-/// <c>VERSIONED_COMPOSITION</c> inherits <c>VERSIONED_OBJECT</c>). Each ancestor parameter is passed
-/// through when the descendant has a parameter of the same name, otherwise closed by default (its
-/// constraint, or <c>Any</c>). Of several RM ancestors, the CLR base is the one with the most
+/// <b>Ancestors and bare generic names.</b> BMM names generic classes bare when they are used as
+/// ancestors (<c>POINT_EVENT</c> inherits <c>EVENT</c>, <c>VERSIONED_COMPOSITION</c> inherits
+/// <c>VERSIONED_OBJECT</c>) and sometimes as property types (<c>REFERENCE_RANGE&lt;T&gt;.range:
+/// DV_INTERVAL</c>). Each target parameter is passed through when the enclosing class has a
+/// same-named parameter whose constraint conforms to the target's, otherwise closed by default (its
+/// constraint, or <c>Any</c>): <c>DV_ORDERED.normal_range: DV_INTERVAL</c> becomes
+/// <c>DV_INTERVAL&lt;DV_ORDERED&gt;</c>. Of several RM ancestors, the CLR base is the one with the most
 /// attributes (ties: BMM order); the other ancestors' attributes are declared on the class itself.
 /// Primitive ancestors contribute their own properties only (not their ancestors'), with formal
 /// parameters matched by name, so <c>Interval&lt;T&gt;</c> gives <c>DV_INTERVAL</c> its bounds.
 /// </para>
 /// <para>
-/// <b>Property types.</b> A bare generic class name closes by default (<c>DV_ORDERED.normal_range:
-/// DV_INTERVAL</c> becomes <c>DV_INTERVAL&lt;DV_ORDERED&gt;</c>). A redefinition in a descendant
-/// keeps the CLR property of the first declaration and only updates the RM type, mandatory flag and
-/// cardinality the registry reports.
+/// <b>Redefinitions.</b> A redefinition in a descendant keeps the CLR property of the first
+/// declaration and only updates the RM type, mandatory flag and cardinality the registry reports.
 /// </para>
 /// </remarks>
 internal sealed class RmModelBuilder
@@ -313,7 +314,7 @@ internal sealed class RmModelBuilder
             if (_scope.Contains(ancestorName))
             {
                 var ancestor = GetClass(ancestorName);
-                var reference = AncestorReference(ancestor, parameterNames);
+                var reference = new BmmNamedType(ancestorName, BareArguments(ancestorName, parameters));
                 ancestors.Add(reference);
                 var map = ancestor.ArgumentMap(reference.Arguments);
                 foreach (var attribute in ancestor.Attributes)
@@ -337,14 +338,14 @@ internal sealed class RmModelBuilder
 
             foreach (var property in primitive.Properties)
             {
-                var type = Normalize(property.Type, parameterNames, $"{name} (from {ancestorName}).{property.Name}");
+                var type = Normalize(property.Type, parameters, $"{name} (from {ancestorName}).{property.Name}");
                 AddInherited(NewAttribute(property, type, clrName, name));
             }
         }
 
         foreach (var property in bmmClass.Properties)
         {
-            var type = Normalize(property.Type, parameterNames, $"{name}.{property.Name}");
+            var type = Normalize(property.Type, parameters, $"{name}.{property.Name}");
             if (positions.TryGetValue(property.Name, out var index))
             {
                 var previous = attributes[index];
@@ -424,32 +425,76 @@ internal sealed class RmModelBuilder
             property.Documentation,
             declaringClass);
 
-    private BmmNamedType AncestorReference(RmClass ancestor, HashSet<string> parameterNames) =>
-        new(
-            ancestor.Name,
-            [.. ancestor.GenericParameters.Select(p => parameterNames.Contains(p.Name) ? BmmNamedType.Simple(p.Name) : DefaultArgument(p))]);
+    /// <summary>
+    /// Arguments for a bare use of generic class <paramref name="target"/> inside a class with
+    /// <paramref name="enclosing"/> parameters, as an ancestor or a property type. Each target
+    /// parameter is passed through when the enclosing class has a same-named parameter whose
+    /// constraint conforms to the target parameter's (<c>REFERENCE_RANGE&lt;T&gt;.range: DV_INTERVAL</c>
+    /// becomes <c>DV_INTERVAL&lt;T&gt;</c>); otherwise it is closed by default.
+    /// </summary>
+    private List<BmmType> BareArguments(string target, IReadOnlyList<RmGenericParameter> enclosing) =>
+        [
+            .. GetParameters(target).Select(p =>
+                enclosing.FirstOrDefault(e => e.Name == p.Name) is { } match && ConstraintConforms(match.Constraint, p.Constraint)
+                    ? BmmNamedType.Simple(p.Name)
+                    : DefaultArgument(p)),
+        ];
 
-    private BmmType Normalize(BmmType type, HashSet<string> parameterNames, string location)
+    /// <summary>Whether a parameter constrained by <paramref name="constraint"/> (null: unconstrained) satisfies <paramref name="required"/>.</summary>
+    private bool ConstraintConforms(string? constraint, string? required)
+    {
+        if (required is null)
+        {
+            return true;
+        }
+
+        if (constraint is null)
+        {
+            return false;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<string>([constraint]);
+        while (pending.TryDequeue(out var name))
+        {
+            if (name == required)
+            {
+                return true;
+            }
+
+            if (seen.Add(name))
+            {
+                foreach (var ancestor in _schema[name].Ancestors.Where(_scope.Contains))
+                {
+                    pending.Enqueue(ancestor);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private BmmType Normalize(BmmType type, IReadOnlyList<RmGenericParameter> enclosing, string location)
     {
         switch (type)
         {
             case BmmContainerType container:
                 return container with
                 {
-                    Key = container.Key is null ? null : Normalize(container.Key, parameterNames, location),
-                    Element = Normalize(container.Element, parameterNames, location),
+                    Key = container.Key is null ? null : Normalize(container.Key, enclosing, location),
+                    Element = Normalize(container.Element, enclosing, location),
                 };
-            case BmmNamedType { Arguments.Count: 0 } named when parameterNames.Contains(named.Name):
+            case BmmNamedType { Arguments.Count: 0 } named when enclosing.Any(p => p.Name == named.Name):
                 return named;
             case BmmNamedType named when _scope.Contains(named.Name):
                 var parameters = GetParameters(named.Name);
                 if (named.Arguments.Count == 0)
                 {
-                    return DefaultClosure(named.Name);
+                    return named with { Arguments = BareArguments(named.Name, enclosing) };
                 }
 
                 return named.Arguments.Count == parameters.Count
-                    ? named with { Arguments = [.. named.Arguments.Select(a => Normalize(a, parameterNames, location))] }
+                    ? named with { Arguments = [.. named.Arguments.Select(a => Normalize(a, enclosing, location))] }
                     : throw new InvalidDataException($"{BmmTypes.RmName(named)} at {location} has {named.Arguments.Count} generic arguments; {named.Name} takes {parameters.Count}.");
             case BmmNamedType { Arguments.Count: 0 } named when _schema.Classes.TryGetValue(named.Name, out var primitive) && primitive.IsPrimitive:
                 return named;
