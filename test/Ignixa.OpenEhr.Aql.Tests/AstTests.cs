@@ -53,19 +53,27 @@ public class AstTests
     }
 
     [Fact]
-    public void GivenNodeIdBesideOtherOperatorOrNonStringNodeIdComparison_WhenPredicateCreated_ThenItIsAccepted()
+    public void GivenNodeIdBesideOtherOperatorOrLongerPathComparison_WhenPredicateCreated_ThenItIsAccepted()
     {
         AqlPredicate predicate = new AqlPredicate(
             new AqlNodeId("at0001", At),
             null,
             [
                 NodeIdComparison(new AqlStringLiteral("x", At), AqlComparisonOperator.NotEqual),
-                NodeIdComparison(new AqlIntegerLiteral(5, At)),
+                NodeIdComparison(new AqlIntegerLiteral(5, At), AqlComparisonOperator.GreaterThan),
                 new AqlPredicateComparison(PlainPath("name", "archetype_node_id"), AqlComparisonOperator.Equal, new AqlStringLiteral("y", At), At),
             ],
             At);
 
-        predicate.ToString().ShouldBe("[at0001 and archetype_node_id!='x' and archetype_node_id=5 and name/archetype_node_id='y']");
+        predicate.ToString().ShouldBe("[at0001 and archetype_node_id!='x' and archetype_node_id>5 and name/archetype_node_id='y']");
+    }
+
+    [Fact]
+    public void GivenSingleNumericNodeIdEquality_WhenPredicateCreated_ThenItIsAcceptedAndRenderedUnchanged()
+    {
+        AqlPredicate predicate = new AqlPredicate(null, null, [NodeIdComparison(new AqlIntegerLiteral(5, At))], At);
+
+        predicate.ToString().ShouldBe("[archetype_node_id=5]");
     }
 
     [Fact]
@@ -140,6 +148,10 @@ public class AstTests
         { "node id and quoted node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlStringLiteral("at0002", At))], At) },
         { "node id and parameter node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(Parameter())], At) },
         { "two node id comparisons", () => new AqlPredicate(null, null, [NodeIdComparison(Parameter()), NodeIdComparison(new AqlStringLiteral("at0002", At))], At) },
+        { "node id and integer node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlIntegerLiteral(5, At))], At) },
+        { "node id and boolean node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlBooleanLiteral(true, At))], At) },
+        { "two numeric node id comparisons", () => new AqlPredicate(null, null, [NodeIdComparison(new AqlIntegerLiteral(5, At)), NodeIdComparison(new AqlIntegerLiteral(6, At))], At) },
+        { "string and boolean node id comparisons", () => new AqlPredicate(null, null, [NodeIdComparison(new AqlStringLiteral("at0002", At)), NodeIdComparison(new AqlBooleanLiteral(false, At))], At) },
         { "MIN without argument", () => new AqlAggregate(AqlAggregateFunction.Min, null, false, At) },
         { "MAX DISTINCT", () => new AqlAggregate(AqlAggregateFunction.Max, Path(), true, At) },
         { "COUNT DISTINCT *", () => new AqlAggregate(AqlAggregateFunction.Count, null, true, At) },

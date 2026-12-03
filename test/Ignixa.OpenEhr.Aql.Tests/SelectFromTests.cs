@@ -190,14 +190,15 @@ public class SelectFromTests
     }
 
     [Theory]
-    [InlineData("o/items[at0001 and archetype_node_id=true]/value = 1", "o/items[at0001 and archetype_node_id=true]/value = 1")]
-    [InlineData("o/items[at0001 and archetype_node_id=5]/value = 1", "o/items[at0001 and archetype_node_id=5]/value = 1")]
-    [InlineData("o/items[at0001 and archetype_node_id=1.5]/value = 1", "o/items[at0001 and archetype_node_id=1.5]/value = 1")]
-    [InlineData("o/items[archetype_node_id=false and archetype_node_id=at0001]/value = 1", "o/items[at0001 and archetype_node_id=false]/value = 1")]
-    [InlineData("o/items[archetype_node_id=7 and archetype_node_id=at0001 and v/m>1]/value = 1", "o/items[at0001 and archetype_node_id=7 and v/m>1]/value = 1")]
+    [InlineData("o/items[archetype_node_id=true]/value = 1", "o/items[archetype_node_id=true]/value = 1")]
+    [InlineData("o/items[archetype_node_id=5]/value = 1", "o/items[archetype_node_id=5]/value = 1")]
+    [InlineData("o/items[archetype_node_id=-1.5]/value = 1", "o/items[archetype_node_id=-1.5]/value = 1")]
+    [InlineData("o/items[v/m>1 and archetype_node_id=7]/value = 1", "o/items[v/m>1 and archetype_node_id=7]/value = 1")]
+    [InlineData("o/items[at0001 and archetype_node_id>5]/value = 1", "o/items[at0001 and archetype_node_id>5]/value = 1")]
+    [InlineData("o/items[archetype_node_id=7 and archetype_node_id!=8]/value = 1", "o/items[archetype_node_id=7 and archetype_node_id!=8]/value = 1")]
     [InlineData("o/items[at0001 and archetype_node_id!='x']/value = 1", "o/items[at0001 and archetype_node_id!='x']/value = 1")]
     [InlineData("o/items[at0001 and other/archetype_node_id='x']/value = 1", "o/items[at0001 and other/archetype_node_id='x']/value = 1")]
-    public void GivenArchetypeNodeIdComparisonThatIsNotAStringOrParameterEquality_WhenParsedAndRendered_ThenItIsAnOrdinaryComparisonBesideTheNodeId(string where, string expected)
+    public void GivenStandaloneNumericNodeIdEqualityOrOtherOperator_WhenParsedAndRendered_ThenItIsAnOrdinaryComparisonThatRendersUnchanged(string where, string expected)
     {
         AqlCondition condition = Aql.Where(where);
 
