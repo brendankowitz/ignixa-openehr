@@ -227,6 +227,20 @@ public class FeatureCheckTests
             ignoreOrder: true);
     }
 
+    [Fact]
+    public void GivenContextVariableUnderAnUnknownKey_WhenReading_ThenBothTheFeatureAndTheUnknownKeyAreReported()
+    {
+        // Same pointer, but 'extra' is not a feature key, so the schema error is not subsumed.
+        var result = DocumentReading.ReadModel("""
+              - name: m
+                extra: $context.who
+            """);
+
+        result.Issues.Select(i => (i.Code, i.Pointer)).ShouldBe(
+            [(FhirConnectIssueCodes.UnsupportedFeature, "/mappings/0/extra"), (FhirConnectIssueCodes.UnknownKey, "/mappings/0/extra")],
+            ignoreOrder: true);
+    }
+
     private static void AssertFeature(FhirConnectIssue issue, string featureId, string pointer, int line, int column)
     {
         (issue.Severity, issue.Code, issue.FeatureId).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.UnsupportedFeature, featureId));
