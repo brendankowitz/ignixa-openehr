@@ -283,8 +283,24 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
         fields.RejectUnknownKeys(obj, pointer, ManualEntryKeys);
 
         // Manual entries are not covered by the pinned schema; any JSON scalar is accepted and kept as its text.
-        var path = fields.ScalarText(obj, pointer, "path", required: true);
-        var value = fields.ScalarText(obj, pointer, "value", required: true);
-        return path is null || value is null ? null : new ManualEntry(path, value);
+        // An explicit null is not the same as an absent key: a null value is kept as null, a null path is invalid.
+        string? path = null;
+        if (obj.TryGetPropertyValue("path", out var pathNode) && pathNode is null)
+        {
+            issues.Fatal(FhirConnectIssueCodes.InvalidValue, JsonPointerText.Append(pointer, "path"), "path must not be null");
+        }
+        else
+        {
+            path = fields.ScalarText(obj, pointer, "path", required: true);
+        }
+
+        var hasValue = obj.ContainsKey("value");
+        if (!hasValue)
+        {
+            issues.Fatal(FhirConnectIssueCodes.MissingKey, pointer, "missing required key 'value'");
+        }
+
+        var value = fields.ScalarText(obj, pointer, "value");
+        return path is null || !hasValue ? null : new ManualEntry(path, value);
     }
 }

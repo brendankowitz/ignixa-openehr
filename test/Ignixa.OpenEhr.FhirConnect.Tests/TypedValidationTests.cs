@@ -240,6 +240,44 @@ public class TypedValidationTests
     }
 
     [Fact]
+    public void GivenManualEntryWithExplicitNullValue_WhenReading_ThenEntryHasNullValueAndNoIssue()
+    {
+        var result = DocumentReading.ReadModel("""
+              - name: m
+                manual:
+                  - name: item
+                    value: null
+                    openehr:
+                      - path: null_flavour
+                        value: null
+                      - path: other
+                        value:
+            """);
+
+        result.Issues.ShouldBeEmpty();
+        var item = result.Document.ShouldBeOfType<ModelDocument>().Mappings[0].Manual[0];
+        item.Value.ShouldBeNull();
+        item.OpenEhr.Select(e => e.Path).ShouldBe(["null_flavour", "other"]);
+        item.OpenEhr.ShouldAllBe(e => e.Value == null);
+    }
+
+    [Fact]
+    public void GivenManualEntryWithExplicitNullPath_WhenReading_ThenFatalInvalidValueAtThePathKey()
+    {
+        var issue = DocumentReading.ReadModel("""
+              - name: m
+                manual:
+                  - name: item
+                    openehr:
+                      - path: null
+                        value: x
+            """).SingleIssue();
+
+        (issue.Code, issue.Pointer, issue.Line, issue.Column, issue.Message)
+            .ShouldBe((FhirConnectIssueCodes.InvalidValue, "/mappings/0/manual/0/openehr/0/path", 14, 13, "path must not be null"));
+    }
+
+    [Fact]
     public void GivenManualItemWithUnknownKeys_WhenReading_ThenEachIsAFatalUnknownKeyAtTheKey()
     {
         var result = DocumentReading.ReadModel("""
