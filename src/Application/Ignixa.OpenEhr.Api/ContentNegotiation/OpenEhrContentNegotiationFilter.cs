@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Api.Errors;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
@@ -58,27 +59,59 @@ public sealed class OpenEhrContentNegotiationFilter : IEndpointFilter
             return true;
         }
 
-        return request.GetTypedHeaders().Accept.Any(range => (range.Quality ?? 1.0) > 0 && produces.Any(produced => Matches(range, produced)));
+        IList<MediaTypeHeaderValue> ranges = request.GetTypedHeaders().Accept;
+
+        return produces.Any(produced => IsAccepted(ranges, produced));
     }
 
-    private static bool Matches(MediaTypeHeaderValue range, string produced)
+    // RFC 9110 section 12.5.1: the most specific range that matches a media type decides its quality; q=0 means "not acceptable".
+    private static bool IsAccepted(IList<MediaTypeHeaderValue> ranges, string produced)
+    {
+        int bestSpecificity = 0;
+        double quality = 0;
+
+        foreach (MediaTypeHeaderValue range in ranges)
+        {
+            int specificity = Specificity(range, produced);
+            if (specificity == 0 || specificity < bestSpecificity)
+            {
+                continue;
+            }
+
+            double rangeQuality = range.Quality ?? 1.0;
+            quality = specificity > bestSpecificity ? rangeQuality : Math.Max(quality, rangeQuality);
+            bestSpecificity = specificity;
+        }
+
+        return quality > 0;
+    }
+
+    // 0 = no match, 1 = */*, 2 = type/*, 3 = type/subtype.
+    private static int Specificity(MediaTypeHeaderValue range, string produced)
     {
         if (range.MatchesAllTypes)
         {
-            return true;
+            return 1;
         }
 
         int separator = produced.IndexOf('/', StringComparison.Ordinal);
-        ReadOnlySpan<char> producedType = produced.AsSpan(0, separator);
-        ReadOnlySpan<char> producedSubType = produced.AsSpan(separator + 1);
+        if (!range.Type.AsSpan().Equals(produced.AsSpan(0, separator), StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
 
-        return range.Type.AsSpan().Equals(producedType, StringComparison.OrdinalIgnoreCase)
-            && (range.MatchesAllSubTypes || range.SubType.AsSpan().Equals(producedSubType, StringComparison.OrdinalIgnoreCase));
+        if (range.MatchesAllSubTypes)
+        {
+            return 2;
+        }
+
+        return range.SubType.AsSpan().Equals(produced.AsSpan(separator + 1), StringComparison.OrdinalIgnoreCase) ? 3 : 0;
     }
 
+    // The server tells us whether the request can carry a body (Content-Length > 0 or chunked, per protocol version).
+    // Hosts without the feature fall back to a declared content length.
     private static bool HasBody(HttpRequest request) =>
-        request.ContentLength > 0
-        || request.Headers.TransferEncoding.ToString().Contains("chunked", StringComparison.OrdinalIgnoreCase);
+        request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody ?? request.ContentLength > 0;
 
     private static bool IsConsumed(HttpRequest request, IReadOnlyList<string> consumes) =>
         MediaTypeHeaderValue.TryParse(request.ContentType, out MediaTypeHeaderValue? contentType)

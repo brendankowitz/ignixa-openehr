@@ -38,6 +38,7 @@ public sealed class ContentNegotiationTests
     [InlineData("application/json;q=0")]
     [InlineData("text/*")]
     [InlineData("application/jsonx")]
+    [InlineData("application/json;q=0, */*")]
     public async Task GivenNoMatchingRange_WhenOptions_ThenNotAcceptable(string accept)
     {
         HttpResponseMessage response = await SendWithAccept(accept);
