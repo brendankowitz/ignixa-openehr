@@ -190,30 +190,6 @@ public class SelectFromTests
     }
 
     [Theory]
-    [InlineData(
-        "o/items[archetype_node_id='at0042' and archetype_node_id=at0001]/value = 1",
-        "o/items[archetype_node_id='at0042' and archetype_node_id=at0001]/value = 1")]
-    [InlineData(
-        "o/items[archetype_node_id=\"x\" and archetype_node_id=openEHR-EHR-CLUSTER.device.v1]/value = 1",
-        "o/items[archetype_node_id='x' and archetype_node_id=openEHR-EHR-CLUSTER.device.v1]/value = 1")]
-    [InlineData(
-        "o/items[archetype_node_id=$p and archetype_node_id=id3.1]/value = 1",
-        "o/items[archetype_node_id=$p and archetype_node_id=id3.1]/value = 1")]
-    [InlineData(
-        "o/items[name/value='n' and archetype_node_id='x' and archetype_node_id=at0001 and v/m>1]/value = 1",
-        "o/items[name/value='n' and archetype_node_id='x' and v/m>1 and archetype_node_id=at0001]/value = 1")]
-    public void GivenQuotedOrParameterNodeIdBeforeUnquotedOne_WhenParsedAndRendered_ThenTheReverseOrderIsKeptAndReparses(string where, string expected)
-    {
-        AqlCondition condition = Aql.Where(where);
-
-        condition.ToString().ShouldBe(expected);
-        Aql.Where(expected).ToString().ShouldBe(expected);
-        AqlPredicate predicate = condition.ShouldBeOfType<AqlComparison>().Left.Path.ShouldNotBeNull().Segments[0].Predicate.ShouldNotBeNull();
-        predicate.ArchetypeNodeId.ShouldBeOfType<AqlNodeId>();
-        predicate.Comparisons.ShouldContain(comparison => comparison.Path.ToString() == "archetype_node_id");
-    }
-
-    [Theory]
     [InlineData("o/items[at0001 and archetype_node_id=true]/value = 1", "o/items[at0001 and archetype_node_id=true]/value = 1")]
     [InlineData("o/items[at0001 and archetype_node_id=5]/value = 1", "o/items[at0001 and archetype_node_id=5]/value = 1")]
     [InlineData("o/items[at0001 and archetype_node_id=1.5]/value = 1", "o/items[at0001 and archetype_node_id=1.5]/value = 1")]
@@ -221,7 +197,7 @@ public class SelectFromTests
     [InlineData("o/items[archetype_node_id=7 and archetype_node_id=at0001 and v/m>1]/value = 1", "o/items[at0001 and archetype_node_id=7 and v/m>1]/value = 1")]
     [InlineData("o/items[at0001 and archetype_node_id!='x']/value = 1", "o/items[at0001 and archetype_node_id!='x']/value = 1")]
     [InlineData("o/items[at0001 and other/archetype_node_id='x']/value = 1", "o/items[at0001 and other/archetype_node_id='x']/value = 1")]
-    public void GivenNonStringNonParameterArchetypeNodeIdComparisonBesideNodeId_WhenParsedAndRendered_ThenItIsAnOrdinaryComparison(string where, string expected)
+    public void GivenArchetypeNodeIdComparisonThatIsNotAStringOrParameterEquality_WhenParsedAndRendered_ThenItIsAnOrdinaryComparisonBesideTheNodeId(string where, string expected)
     {
         AqlCondition condition = Aql.Where(where);
 

@@ -53,6 +53,22 @@ public class AstTests
     }
 
     [Fact]
+    public void GivenNodeIdBesideOtherOperatorOrNonStringNodeIdComparison_WhenPredicateCreated_ThenItIsAccepted()
+    {
+        AqlPredicate predicate = new AqlPredicate(
+            new AqlNodeId("at0001", At),
+            null,
+            [
+                NodeIdComparison(new AqlStringLiteral("x", At), AqlComparisonOperator.NotEqual),
+                NodeIdComparison(new AqlIntegerLiteral(5, At)),
+                new AqlPredicateComparison(PlainPath("name", "archetype_node_id"), AqlComparisonOperator.Equal, new AqlStringLiteral("y", At), At),
+            ],
+            At);
+
+        predicate.ToString().ShouldBe("[at0001 and archetype_node_id!='x' and archetype_node_id=5 and name/archetype_node_id='y']");
+    }
+
+    [Fact]
     public void GivenImplicitEhrIdWithNonStringValue_WhenCreated_ThenArgumentExceptionIsThrown()
     {
         Should.Throw<ArgumentException>(() => AqlEhrIdPredicate.Implicit(new AqlIntegerLiteral(5, At)));
@@ -121,6 +137,9 @@ public class AstTests
         { "single containment AND operand", () => new AqlContainmentAnd([new AqlClassExpression("OBSERVATION", "o", null, null, null, At)], At) },
         { "name without node id", () => new AqlPredicate(null, new AqlStringLiteral("x", At), [], At) },
         { "empty predicate", () => new AqlPredicate(null, null, [], At) },
+        { "node id and quoted node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlStringLiteral("at0002", At))], At) },
+        { "node id and parameter node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(Parameter())], At) },
+        { "two node id comparisons", () => new AqlPredicate(null, null, [NodeIdComparison(Parameter()), NodeIdComparison(new AqlStringLiteral("at0002", At))], At) },
         { "MIN without argument", () => new AqlAggregate(AqlAggregateFunction.Min, null, false, At) },
         { "MAX DISTINCT", () => new AqlAggregate(AqlAggregateFunction.Max, Path(), true, At) },
         { "COUNT DISTINCT *", () => new AqlAggregate(AqlAggregateFunction.Count, null, true, At) },
@@ -251,6 +270,9 @@ public class AstTests
         new AqlPath([.. attributes.Select(attribute => new AqlPathSegment(attribute, null, At))], At);
 
     private static AqlPredicate NodePredicate() => new AqlPredicate(new AqlNodeId("at0001", At), null, [], At);
+
+    private static AqlPredicateComparison NodeIdComparison(AqlOperand value, AqlComparisonOperator comparisonOperator = AqlComparisonOperator.Equal) =>
+        new AqlPredicateComparison(PlainPath("archetype_node_id"), comparisonOperator, value, At);
 
     private static AqlIdentifiedPath Path() =>
         new AqlIdentifiedPath("o", null, new AqlPath([new AqlPathSegment("value", null, At)], At), At);

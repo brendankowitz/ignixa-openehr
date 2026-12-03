@@ -47,6 +47,13 @@ public sealed class AqlPredicate : AqlNode
             throw new ArgumentException("A predicate has a node id or at least one comparison.", nameof(comparisons));
         }
 
+        // The shorthand and the standard archetype_node_id equality are one constraint, so a predicate holds only one;
+        // the rendering writes the node id first and would not reparse otherwise.
+        if ((archetypeNodeId is null ? 0 : 1) + comparisons.Count(comparison => comparison.ConstrainsArchetypeNodeId) > 1)
+        {
+            throw new ArgumentException("A predicate constrains the archetype node id at most once.", nameof(comparisons));
+        }
+
         ArchetypeNodeId = archetypeNodeId;
         NameValue = nameValue;
         Comparisons = comparisons;
@@ -61,7 +68,7 @@ public sealed class AqlPredicate : AqlNode
     public override string ToString()
     {
         StringBuilder text = new StringBuilder("[");
-        if (ArchetypeNodeId is not null && !RendersNodeIdLast)
+        if (ArchetypeNodeId is not null)
         {
             text.Append(ArchetypeNodeId);
             if (NameValue is not null)
@@ -75,24 +82,6 @@ public sealed class AqlPredicate : AqlNode
             text.Append(text.Length == 1 ? string.Empty : " and ").Append(comparison);
         }
 
-        if (RendersNodeIdLast)
-        {
-            text.Append(" and archetype_node_id=").Append(ArchetypeNodeId);
-        }
-
         return text.Append(']').ToString();
     }
-
-    /// <summary>
-    /// True when a shorthand node id must follow the comparisons: the parser reads a quoted or parameter
-    /// <c>archetype_node_id=</c> value as a comparison and rejects it after a shorthand node id, so a predicate parsed from
-    /// <c>[archetype_node_id='x' and archetype_node_id=at0001]</c> reparses only when the node id stays last. The
-    /// shorthand is then written in its standard <c>archetype_node_id=at0001</c> form, as the parser read it.
-    /// </summary>
-    private bool RendersNodeIdLast =>
-        ArchetypeNodeId is AqlNodeId
-        && NameValue is null
-        && Comparisons.Any(comparison => comparison.Operator == AqlComparisonOperator.Equal
-            && comparison.Value is AqlStringLiteral or AqlParameter
-            && comparison.Path.IsPlainPath("archetype_node_id"));
 }

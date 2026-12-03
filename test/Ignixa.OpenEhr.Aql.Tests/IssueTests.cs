@@ -42,6 +42,15 @@ public class IssueTests
     [InlineData("SELECT o/items[$node and archetype_node_id=$other] FROM OBSERVATION o", "multiple archetype node ids in predicate", 44)]
     [InlineData("SELECT o/items[at0001 and name/value='x' and archetype_node_id=$other] FROM OBSERVATION o", "multiple archetype node ids in predicate", 64)]
     [InlineData("SELECT o/items[at0001, 'x' and name/value='y' and archetype_node_id='at0042'] FROM OBSERVATION o", "multiple archetype node ids in predicate", 69)]
+    [InlineData("SELECT o/items[archetype_node_id='at0042' and archetype_node_id=at0001] FROM OBSERVATION o", "multiple archetype node ids in predicate", 65)]
+    [InlineData("SELECT o/items[archetype_node_id=$p and archetype_node_id=at0001] FROM OBSERVATION o", "multiple archetype node ids in predicate", 59)]
+    [InlineData("SELECT o/items[archetype_node_id='a' and archetype_node_id='b'] FROM OBSERVATION o", "multiple archetype node ids in predicate", 60)]
+    [InlineData("SELECT o/items[archetype_node_id=$p and archetype_node_id=$q] FROM OBSERVATION o", "multiple archetype node ids in predicate", 59)]
+    [InlineData("SELECT o/items[archetype_node_id=$p and archetype_node_id='x'] FROM OBSERVATION o", "multiple archetype node ids in predicate", 59)]
+    [InlineData("SELECT o/items[name/value='n' and archetype_node_id='x' and archetype_node_id=at0001] FROM OBSERVATION o", "multiple archetype node ids in predicate", 79)]
+    [InlineData("SELECT o/items[archetype_node_id='x' and name/value='n' and archetype_node_id=at0001] FROM OBSERVATION o", "multiple archetype node ids in predicate", 79)]
+    [InlineData("SELECT o/items[archetype_node_id='a' and archetype_node_id=5 and archetype_node_id='b'] FROM OBSERVATION o", "multiple archetype node ids in predicate", 84)]
+    [InlineData("SELECT c FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o WHERE o/items[archetype_node_id='x' and archetype_node_id=at0001]/value = 1", "multiple archetype node ids in predicate", 125)]
     [InlineData("SELECT o/items[name/value='x' and archetype_node_id=Systolic] FROM OBSERVATION o", "path or unquoted value in predicate", 53)]
     [InlineData("SELECT o/items[name/value='x' and archetype_node_id!=at0042] FROM OBSERVATION o", "path or unquoted value in predicate", 54)]
     [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = NULL", "NULL literal", 41)]
@@ -101,6 +110,12 @@ public class IssueTests
     [InlineData("SELECT o/items[name/value='x' and archetype_node_id='at0042'] FROM OBSERVATION o")]
     [InlineData("SELECT o/items[at0001 and archetype_node_id!='at0042'] FROM OBSERVATION o")]
     [InlineData("SELECT o/items[at0001 and name/archetype_node_id='at0042'] FROM OBSERVATION o")]
+    [InlineData("SELECT o/items[archetype_node_id='x' and archetype_node_id=5] FROM OBSERVATION o")]
+    [InlineData("SELECT o/items[archetype_node_id=true and archetype_node_id='x'] FROM OBSERVATION o")]
+    [InlineData("SELECT o/items[archetype_node_id=5 and archetype_node_id=6] FROM OBSERVATION o")]
+    [InlineData("SELECT o/items[archetype_node_id=5 and archetype_node_id=at0001] FROM OBSERVATION o")]
+    [InlineData("SELECT o/items[archetype_node_id=$p and archetype_node_id!='y'] FROM OBSERVATION o")]
+    [InlineData("SELECT o/items[archetype_node_id=$p and name/archetype_node_id='y'] FROM OBSERVATION o")]
     public void GivenSingleNodeIdConstraintOrOrdinaryComparisons_WhenParsed_ThenNoSecondNodeIdIssueIsReported(string text)
     {
         Aql.Parse(text);
