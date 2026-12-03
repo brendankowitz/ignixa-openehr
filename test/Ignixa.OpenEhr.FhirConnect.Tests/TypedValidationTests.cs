@@ -334,6 +334,26 @@ public class TypedValidationTests
     }
 
     [Fact]
+    public void GivenHierarchyWithValue_WhenReading_ThenAcceptedAndKeptInTheWithClause()
+    {
+        var yaml = DocumentReading.ModelHeader + """
+
+            preprocessor:
+              hierarchy:
+                with:
+                  fhir: $resource.dosage
+                  openehr: $archetype/data[at0001]/events[at0002]
+                  value: constant
+            """;
+
+        var result = DocumentReading.Read(yaml);
+
+        result.Issues.ShouldBeEmpty();
+        result.Document.ShouldBeOfType<ModelDocument>().Preprocessor.ShouldNotBeNull().Hierarchy.ShouldNotBeNull()
+            .With.ShouldBe(new WithClause("$resource.dosage", "$archetype/data[at0001]/events[at0002]", "constant"));
+    }
+
+    [Fact]
     public void GivenHierarchyWithoutWith_WhenReading_ThenFatalMissingKeyAtTheHierarchy()
     {
         var yaml = DocumentReading.ModelHeader + """

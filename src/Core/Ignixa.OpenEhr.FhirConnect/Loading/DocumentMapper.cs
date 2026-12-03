@@ -29,7 +29,7 @@ internal sealed class DocumentMapper
     private static readonly HashSet<string> TemplateKeys = Keys("id", "sem_ver");
     private static readonly HashSet<string> PreprocessorKeys = Keys("fhirCondition", "openehrCondition", "hierarchy");
     private static readonly HashSet<string> HierarchyKeys = Keys("with", "split");
-    private static readonly HashSet<string> HierarchyWithKeys = Keys("fhir", "openehr");
+    private static readonly HashSet<string> HierarchyWithKeys = Keys("fhir", "openehr", "value");
     private static readonly HashSet<string> SplitKeys = Keys("fhir", "openehr");
     private static readonly HashSet<string> SplitSideKeys = Keys("create", "path", "unique");
 
