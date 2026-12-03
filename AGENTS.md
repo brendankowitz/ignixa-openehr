@@ -102,7 +102,7 @@ Carried over from ignixa-fhir:
 - `_camelCase` for private and internal fields (static ones included); PascalCase for constants and static readonly members. No `s_` prefix.
 - Language keywords (`int`, not `Int32`); explicit types unless the right-hand side makes the type obvious.
 - Nullable reference types enabled. Prefer primary constructors, collection expressions, pattern matching, and `ArgumentNullException.ThrowIfNull`.
-- Every `.cs` file starts with the header required by `.editorconfig` (IDE0073 is a warning, so a missing header fails the build).
+- Every `.cs` file starts with the header required by `.editorconfig`; IDE0073 is part of the shared `NoWarn` baseline, so header compliance is enforced in review.
 - Focused, self-documenting methods; avoid deep nesting and nested loops. Comments explain non-obvious invariants or reasons, not what the code does.
 - Suppress an analyzer only with a reason, in the narrowest scope (per project, not the global `NoWarn`, which holds only the baseline shared with the sibling Ignixa repositories).
 
