@@ -1,0 +1,49 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.FhirConnect.Loading;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests;
+
+/// <summary>
+/// The size listed for a file can differ from what opening it yields (a symlink lists its own size, a file can grow
+/// after listing). Reading is therefore bounded by the limit too, not only checked against the listed size.
+/// </summary>
+public sealed class DirectoryReaderTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "fhirconnect-tests-" + Guid.NewGuid().ToString("N"));
+
+    public DirectoryReaderTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    [Fact]
+    public void GivenFileThatGrewPastTheLimitAfterListing_WhenReading_ThenReadingStopsAtTheLimitWithYamlLimit()
+    {
+        var path = Path.Combine(_root, "grows.yml");
+        File.WriteAllText(path, "# small\n");
+        var listed = new FileInfo(path);
+        listed.Length.ShouldBe(8);
+        File.WriteAllText(path, new string('#', 5_000));
+
+        var result = DirectoryReader.Read("grows.yml", listed, new FhirConnectLoadOptions { MaxFileBytes = 300 });
+
+        var issue = result.SingleIssue();
+        (issue.Code, issue.File, issue.Line, issue.Column).ShouldBe((FhirConnectIssueCodes.YamlLimit, "grows.yml", 1, 1));
+        issue.Message.ShouldContain("more than 300 bytes");
+    }
+
+    [Fact]
+    public void GivenFileWithUtf8ByteOrderMark_WhenReading_ThenTheMarkIsNotPartOfTheText()
+    {
+        var path = Path.Combine(_root, "bom.yml");
+        File.WriteAllText(path, MappingFiles.ModelFile("OBSERVATION.m", string.Empty).Content, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        var result = DirectoryReader.Read("bom.yml", new FileInfo(path), new FhirConnectLoadOptions());
+
+        result.Issues.ShouldBeEmpty();
+        result.Document.ShouldNotBeNull().Metadata.Name.ShouldBe("OBSERVATION.m");
+    }
+}

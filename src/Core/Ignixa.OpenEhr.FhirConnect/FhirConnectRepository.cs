@@ -60,8 +60,8 @@ public sealed class FhirConnectRepository
     /// <summary>
     /// Loads every <c>*.yml</c> and <c>*.yaml</c> file (extension matched case-insensitively) under <paramref name="path"/>,
     /// recursively, in ordinal order of their paths relative to <paramref name="path"/> written with <c>/</c>, which is
-    /// also the path used in issues. A file larger than <see cref="FhirConnectLoadOptions.MaxFileBytes"/> is reported
-    /// without being read. More than <see cref="FhirConnectLoadOptions.MaxFiles"/> files loads nothing and returns one
+    /// also the path used in issues. A file larger than <see cref="FhirConnectLoadOptions.MaxFileBytes"/> on disk is reported
+    /// without being read, and reading stops once a file passes that limit (a symlink or a growing file). More than <see cref="FhirConnectLoadOptions.MaxFiles"/> files loads nothing and returns one
     /// fatal issue whose file is <paramref name="path"/>. Files are read sequentially.
     /// </summary>
     /// <exception cref="DirectoryNotFoundException"><paramref name="path"/> does not exist.</exception>

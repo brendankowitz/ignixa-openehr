@@ -15,7 +15,7 @@ This guide lists what the FHIR Connect loader (`Ignixa.OpenEhr.FhirConnect`, con
 
 `FhirConnectRepository.Load(sources)` and `FhirConnectRepository.LoadDirectory(path)` return the repository and every issue. Loading is sequential.
 
-1. **Limits.** Each file is checked before it is parsed: at most `MaxFileBytes` (1 MiB), `MaxDepth` (64, capped at 1000) and `MaxNodes` (100,000). `LoadDirectory` checks the size on disk before opening a file, and loads at most `MaxFiles` (10,000) `*.yml`/`*.yaml` files. Over a limit, the file (or the whole directory) is rejected with `yaml-limit`.
+1. **Limits.** Each file is checked before it is parsed: at most `MaxFileBytes` (1 MiB), `MaxDepth` (64, capped at 1000) and `MaxNodes` (100,000). `LoadDirectory` checks the size on disk before opening a file, stops reading a file once it passes the limit, and loads at most `MaxFiles` (10,000) `*.yml`/`*.yaml` files. Over a limit, the file (or the whole directory) is rejected with `yaml-limit`.
 2. **YAML.** One document per file. Anchors, aliases, custom tags, duplicate keys and non-string keys are rejected. Plain scalars are typed with the YAML 1.2 core schema; quoted scalars stay strings; `.inf` and `.nan` are rejected.
 3. **Schema.** The document is validated against the pinned model or context schema.
 4. **Feature scan.** Every use of a construct rejected in v0.1 is reported with its feature id.
