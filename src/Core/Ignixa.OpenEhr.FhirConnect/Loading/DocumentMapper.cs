@@ -16,6 +16,23 @@ internal sealed class DocumentMapper
 {
     private const string Root = "";
 
+    // Key allowlists for the sections the pinned schema leaves open (verdict D3): an unknown key there would
+    // otherwise be dropped silently. Rejected feature keys (conceptmap, operational) are reported as features.
+    private static readonly HashSet<string> ModelRootKeys = Keys("grammar", "type", "metadata", "spec", "mappings", "preprocessor");
+    private static readonly HashSet<string> ContextRootKeys = Keys("grammar", "type", "metadata", "spec", "context");
+    private static readonly HashSet<string> MetadataKeys = Keys("name", "version");
+    private static readonly HashSet<string> SpecKeys = Keys("system", "version", "extends", "unidirectional", "openEhrConfig", "fhirConfig");
+    private static readonly HashSet<string> OpenEhrConfigKeys = Keys("archetype", "revision");
+    private static readonly HashSet<string> FhirConfigKeys = Keys("structureDefinition");
+    private static readonly HashSet<string> ContextKeys = Keys("scope", "profile", "template", "archetypes", "extensions", "contexts", "start");
+    private static readonly HashSet<string> ProfileKeys = Keys("url", "version");
+    private static readonly HashSet<string> TemplateKeys = Keys("id", "sem_ver");
+    private static readonly HashSet<string> PreprocessorKeys = Keys("fhirCondition", "openehrCondition", "hierarchy");
+    private static readonly HashSet<string> HierarchyKeys = Keys("with", "split");
+    private static readonly HashSet<string> HierarchyWithKeys = Keys("fhir", "openehr");
+    private static readonly HashSet<string> SplitKeys = Keys("fhir", "openehr");
+    private static readonly HashSet<string> SplitSideKeys = Keys("create", "path", "unique");
+
     private readonly IssueCollector _issues;
     private readonly JsonFieldReader _fields;
     private readonly ConditionMapper _conditions;
@@ -31,6 +48,7 @@ internal sealed class DocumentMapper
 
     public FhirConnectDocument? Map(JsonObject root, FhirConnectDocumentKind kind)
     {
+        _fields.RejectUnknownKeys(root, Root, kind == FhirConnectDocumentKind.Context ? ContextRootKeys : ModelRootKeys);
         var grammar = _fields.String(root, Root, "grammar", required: true);
         var metadata = MapMetadata(root);
         var spec = MapSpec(root);
@@ -56,6 +74,7 @@ internal sealed class DocumentMapper
             return null;
         }
 
+        _fields.RejectUnknownKeys(metadata, "/metadata", MetadataKeys);
         var name = _fields.String(metadata, "/metadata", "name", required: true);
         var version = _fields.String(metadata, "/metadata", "version", required: true);
         return name is null || version is null ? null : new MappingMetadata(name, version);
@@ -70,14 +89,25 @@ internal sealed class DocumentMapper
             return null;
         }
 
+        _fields.RejectUnknownKeys(spec, pointer, SpecKeys, tolerated: FhirConnectFeatures.ConceptMap);
         var system = _fields.String(spec, pointer, "system", required: true);
         var version = _fields.String(spec, pointer, "version", required: true);
         var extends = _fields.String(spec, pointer, "extends");
         var unidirectional = _mappings.Direction(spec, pointer, "unidirectional");
         var openEhr = _fields.Object(spec, pointer, "openEhrConfig");
+        if (openEhr is not null)
+        {
+            _fields.RejectUnknownKeys(openEhr, "/spec/openEhrConfig", OpenEhrConfigKeys);
+        }
+
         var archetype = openEhr is null ? null : _fields.String(openEhr, "/spec/openEhrConfig", "archetype");
         var revision = openEhr is null ? null : _fields.ScalarText(openEhr, "/spec/openEhrConfig", "revision");
         var fhir = _fields.Object(spec, pointer, "fhirConfig");
+        if (fhir is not null)
+        {
+            _fields.RejectUnknownKeys(fhir, "/spec/fhirConfig", FhirConfigKeys);
+        }
+
         var structureDefinition = fhir is null ? null : _fields.String(fhir, "/spec/fhirConfig", "structureDefinition");
 
         return system is null || version is null
@@ -94,11 +124,12 @@ internal sealed class DocumentMapper
             return null;
         }
 
+        _fields.RejectUnknownKeys(context, pointer, ContextKeys, tolerated: FhirConnectFeatures.Operational);
         var scope = MapScope(context, pointer);
-        var profile = _fields.Object(context, pointer, "profile", required: true) is { } p
+        var profile = Section(context, pointer, "profile", ProfileKeys) is { } p
             ? new ContextProfile(_fields.String(p, "/context/profile", "url"), _fields.String(p, "/context/profile", "version"))
             : null;
-        var template = _fields.Object(context, pointer, "template", required: true) is { } t
+        var template = Section(context, pointer, "template", TemplateKeys) is { } t
             ? new ContextTemplate(_fields.String(t, "/context/template", "id"), _fields.String(t, "/context/template", "sem_ver"))
             : null;
         var archetypes = _fields.StringList(context, pointer, "archetypes");
@@ -138,6 +169,7 @@ internal sealed class DocumentMapper
             return null;
         }
 
+        _fields.RejectUnknownKeys(preprocessor, pointer, PreprocessorKeys);
         var fhirCondition = _conditions.Map(preprocessor, pointer, "fhirCondition");
         var openEhrCondition = _conditions.Map(preprocessor, pointer, "openehrCondition");
         var hierarchy = _fields.Object(preprocessor, pointer, "hierarchy");
@@ -146,9 +178,20 @@ internal sealed class DocumentMapper
 
     private HierarchyPreprocessor? MapHierarchy(JsonObject hierarchy, string pointer)
     {
+        _fields.RejectUnknownKeys(hierarchy, pointer, HierarchyKeys);
         var with = _fields.Object(hierarchy, pointer, "with", required: true);
+        if (with is not null)
+        {
+            _fields.RejectUnknownKeys(with, $"{pointer}/with", HierarchyWithKeys);
+        }
+
         var split = _fields.Object(hierarchy, pointer, "split");
         var splitPointer = $"{pointer}/split";
+        if (split is not null)
+        {
+            _fields.RejectUnknownKeys(split, splitPointer, SplitKeys);
+        }
+
         var fhir = split is null ? null : MapSplit(split, splitPointer, "fhir");
         var openEhr = split is null ? null : MapSplit(split, splitPointer, "openehr");
         return with is null ? null : new HierarchyPreprocessor(_mappings.MapWith(with, $"{pointer}/with"), fhir, openEhr);
@@ -163,9 +206,24 @@ internal sealed class DocumentMapper
         }
 
         var sidePointer = JsonPointerText.Append(pointer, key);
+        _fields.RejectUnknownKeys(side, sidePointer, SplitSideKeys);
         return new HierarchySplit(
             _fields.String(side, sidePointer, "create"),
             _fields.String(side, sidePointer, "path"),
             _fields.StringList(side, sidePointer, "unique"));
+    }
+
+    private static HashSet<string> Keys(params string[] keys) => new(keys, StringComparer.Ordinal);
+
+    /// <summary>Reads a required object section and reports its keys outside <paramref name="keys"/>.</summary>
+    private JsonObject? Section(JsonObject parent, string pointer, string key, HashSet<string> keys)
+    {
+        var section = _fields.Object(parent, pointer, key, required: true);
+        if (section is not null)
+        {
+            _fields.RejectUnknownKeys(section, JsonPointerText.Append(pointer, key), keys);
+        }
+
+        return section;
     }
 }
