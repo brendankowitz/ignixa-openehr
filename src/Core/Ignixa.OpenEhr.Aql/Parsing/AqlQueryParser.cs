@@ -110,6 +110,11 @@ internal sealed class AqlQueryParser
 
     private static AqlLiteral ParseNumber(string text, AqlPosition position)
     {
+        if (HasExponent(text))
+        {
+            throw UnsupportedExponent(text, position);
+        }
+
         if (text.Contains('.', StringComparison.Ordinal))
         {
             if (!decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal real))
@@ -129,6 +134,12 @@ internal sealed class AqlQueryParser
             ? new AqlIntegerLiteral(integer, position)
             : throw Syntax($"Integer literal {text} is out of range.", position);
     }
+
+    /// <summary>True when the lexer's number text carries an exponent: only a number token can contain 'e' or 'E'.</summary>
+    private static bool HasExponent(string text) => text.AsSpan().IndexOfAny('e', 'E') >= 0;
+
+    private static ParseAbortedException UnsupportedExponent(string text, AqlPosition position) =>
+        Unsupported("exponent notation", $"Number {text} uses exponent notation, which is not supported; write the value out in full.", position);
 
     /// <summary>
     /// True when <paramref name="text"/> (lexer form <c>-?digits.digits</c>) has a decimal representation with no
@@ -536,6 +547,11 @@ internal sealed class AqlQueryParser
     private int ParseCount(string clause, int minimum)
     {
         Token token = _current;
+        if (token.Kind == TokenKind.Number && HasExponent(token.Text))
+        {
+            throw UnsupportedExponent(token.Text, token.Position);
+        }
+
         if (token.Kind != TokenKind.Number
             || !int.TryParse(token.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int value)
             || value < minimum)
