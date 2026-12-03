@@ -171,7 +171,8 @@ internal static class ConstraintReader
     /// Reads a template constraint override (<c>T_COMPLEX_OBJECT</c>) under the template's <c>constraints</c>
     /// and returns its <c>default_value</c>, or <see langword="null"/> when it has none. Its object fields and
     /// attributes are read like any constraint, so syntax errors throw, but nothing is applied to the
-    /// definition: each attribute is reported as an <see cref="UnappliedTemplateConstraintCode"/> warning.
+    /// definition: each attribute, and an override with neither attributes nor a default, is reported as an
+    /// <see cref="UnappliedTemplateConstraintCode"/> warning.
     /// </summary>
     public static XElement? ReadTemplateObject(XElement element, string rmAttributeName, string differentialPath, List<OperationalTemplateIssue> issues)
     {
@@ -189,21 +190,31 @@ internal static class ConstraintReader
         }
 
         var (rmTypeName, nodeId, _) = ReadObjectHeader(templateObject);
-        foreach (var attributeElement in templateObject.Many("attributes"))
+        var owner = $"{rmTypeName} {nodeId ?? "without node id"} (T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}')";
+        var attributes = templateObject.Many("attributes");
+        var value = templateObject.Optional("default_value");
+        if (attributes.Count == 0 && value is null)
+        {
+            issues.Add(Unapplied(element, $"template constraint {owner} has no attributes or default value and is not applied", nodeId));
+        }
+
+        foreach (var attributeElement in attributes)
         {
             var attribute = ReadAttribute(attributeElement, issues, depth: 1);
-            var info = (IXmlLineInfo)attributeElement;
-            issues.Add(new OperationalTemplateIssue(
-                OperationalTemplateIssueSeverity.Warning,
-                UnappliedTemplateConstraintCode,
-                $"template constraint on '{attribute.RmAttributeName}' of {rmTypeName} {nodeId ?? "without node id"} " +
-                    $"(T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}') is not applied to the definition",
-                info.LineNumber,
-                info.LinePosition,
+            issues.Add(Unapplied(
+                attributeElement,
+                $"template constraint on '{attribute.RmAttributeName}' of {owner} is not applied to the definition",
                 nodeId));
         }
 
-        return templateObject.Optional("default_value") is { } value ? CheckValueDepth(value) : null;
+        return value is null ? null : CheckValueDepth(value);
+    }
+
+    private static OperationalTemplateIssue Unapplied(XElement at, string message, string? nodeId)
+    {
+        var info = (IXmlLineInfo)at;
+        return new OperationalTemplateIssue(
+            OperationalTemplateIssueSeverity.Warning, UnappliedTemplateConstraintCode, message, info.LineNumber, info.LinePosition, nodeId);
     }
 
     private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues, int depth)

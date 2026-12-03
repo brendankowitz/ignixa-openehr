@@ -81,9 +81,11 @@ a syntax error at the `children` element. Two forms are accepted:
 - **Schema form.** `Template.xsd` derives `T_COMPLEX_OBJECT` from `C_COMPLEX_OBJECT`: the header
   (`rm_type_name`, `occurrences`, `node_id`), repeatable `attributes`, and an optional `default_value`.
   The header and attributes are read with the same syntax checks as the definition, so malformed ones
-  throw. Only the default is kept. A header-only override yields no default. Each top-level
-  `attributes` element is reported as an `unapplied-template-constraint` warning (see below), because
-  overrides are not merged into `Definition`; header occurrences are checked but not reported.
+  throw. Only the default is kept. Each top-level `attributes` element is reported as an
+  `unapplied-template-constraint` warning (see below), because overrides are not merged into
+  `Definition`; header occurrences are checked but not reported. A header-only override (no
+  `attributes` and no `default_value`) has no effect: it yields no default and is reported as one
+  `unapplied-template-constraint` warning at its `children` element.
 - **Legacy form.** The CNF corpus (`ehrn_vital_signs.v2.opt`) writes only `default_value`. With no
   header field or attribute, `default_value` is required.
 
@@ -120,8 +122,8 @@ is empty for most templates. Each `OperationalTemplateIssue` has:
 - the 1-based `LineNumber` and `LinePosition` of the affected element
 - the `NodeId` of the affected constraint object. For `unaddressable-children` this is the dropped
   object; the object that contains it is named in the `Message`. For `unapplied-template-constraint`
-  this is the override's `node_id`, and the `Message` names the attribute, the override's RM type and
-  its `DifferentialPath`.
+  this is the override's `node_id`, and the `Message` names the attribute (when the warning is for an
+  attribute), the override's RM type and its `DifferentialPath`.
 
 A warning means the parsed result is incomplete. Errors are never reported here; they are thrown. The
 codes are `unaddressable-children` and `unapplied-template-constraint`.

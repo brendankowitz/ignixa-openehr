@@ -18,8 +18,8 @@ namespace Ignixa.OpenEhr.Templates;
 /// concept, or occurrences within cardinality) are left to template validation. Template metadata
 /// (<c>description</c>, <c>annotations</c>, <c>view</c> and similar) is skipped. Template-level overrides
 /// (<c>constraints</c>, schema-shaped or legacy default-only) are syntax-checked; only their default values
-/// are kept, unapplied, in <see cref="OperationalTemplate.DefaultValues"/>, and each override attribute is
-/// reported as an unapplied warning.
+/// are kept, unapplied, in <see cref="OperationalTemplate.DefaultValues"/>, and each override attribute, or
+/// header-only override, is reported as an unapplied warning.
 /// DTDs are prohibited and no external resources are resolved. Errors are thrown; content the parser
 /// accepts but cannot represent (constraint objects outside any <c>C_ATTRIBUTE</c>, override attributes) is
 /// type-checked, not applied, and reported as a warning in <see cref="OperationalTemplate.Issues"/>. Every

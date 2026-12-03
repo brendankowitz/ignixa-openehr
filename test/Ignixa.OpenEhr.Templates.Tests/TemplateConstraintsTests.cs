@@ -33,12 +33,30 @@ public class TemplateConstraintsTests
     }
 
     [Fact]
-    public void GivenHeaderOnlyOverride_WhenParsing_ThenThereAreNoDefaultsAndNoIssues()
+    public void GivenHeaderOnlyOverride_WhenParsing_ThenThereIsNoDefaultAndItIsWarnedAtItsPositionAsUnapplied()
     {
-        var template = Fixtures.ParseXml(Constraints(Override(Header("DV_TEXT", string.Empty))));
+        var xml = Constraints("\n" + Override(Header("DV_TEXT", "at0003")));
+
+        var template = Fixtures.ParseXml(xml);
 
         template.DefaultValues.ShouldBeEmpty();
-        template.Issues.ShouldBeEmpty();
+        var issue = template.Issues.ShouldHaveSingleItem();
+        (issue.Severity, issue.Code, issue.NodeId, (issue.LineNumber, issue.LinePosition)).ShouldBe((
+            OperationalTemplateIssueSeverity.Warning,
+            "unapplied-template-constraint",
+            "at0003",
+            ElementPosition(xml, xml.IndexOf("<children", StringComparison.Ordinal))));
+        issue.Message.ShouldContain("DV_TEXT at0003");
+        issue.Message.ShouldContain(DifferentialPath);
+    }
+
+    [Fact]
+    public void GivenHeaderOnlyOverrideWithoutNodeId_WhenParsing_ThenItIsWarnedWithoutNodeId()
+    {
+        var issue = Fixtures.ParseXml(Constraints(Override(Header("DV_TEXT", string.Empty)))).Issues.ShouldHaveSingleItem();
+
+        (issue.Code, issue.NodeId).ShouldBe(("unapplied-template-constraint", null));
+        issue.Message.ShouldContain("DV_TEXT without node id");
     }
 
     [Fact]
