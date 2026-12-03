@@ -194,6 +194,19 @@ internal sealed class RmModelBuilder
                 Visit(BmmTypes.Substitute(attribute.RmType, map));
                 Visit(BmmTypes.Substitute(attribute.ClrType, map));
             }
+
+            // A slot typed G<A> can hold any concrete descendant D<A>, so register those too
+            // (VERSION<X_CONTRIBUTION> brings ORIGINAL_VERSION<X_CONTRIBUTION> and IMPORTED_VERSION<X_CONTRIBUTION>).
+            foreach (var descendant in model.Classes.Values.Where(c => c.IsGeneric))
+            {
+                foreach (var ancestor in descendant.Ancestors.Where(a => a.Name == closure.Class.Name))
+                {
+                    if (TryBindDescendant(model, descendant, ancestor, closure.Arguments) is { } arguments)
+                    {
+                        Add(descendant, arguments);
+                    }
+                }
+            }
         }
 
         return [.. closures.Values];
@@ -241,6 +254,52 @@ internal sealed class RmModelBuilder
             }
         }
     }
+
+    /// <summary>
+    /// The arguments that make generic <paramref name="descendant"/> a subtype of the closure
+    /// <c>G&lt;<paramref name="closureArguments"/>&gt;</c>, given its ancestor reference
+    /// <paramref name="ancestor"/> to G: each descendant parameter takes the closure argument at the
+    /// position where the reference passes it through. Null when a parameter is not passed through,
+    /// a fixed reference argument differs from the closure's, or an argument breaks a constraint.
+    /// </summary>
+    private static List<BmmType>? TryBindDescendant(
+        RmModel model,
+        RmClass descendant,
+        BmmNamedType ancestor,
+        IReadOnlyList<BmmType> closureArguments)
+    {
+        var bound = new Dictionary<string, BmmType>(StringComparer.Ordinal);
+        for (var i = 0; i < ancestor.Arguments.Count; i++)
+        {
+            if (ancestor.Arguments[i] is BmmNamedType { Arguments.Count: 0 } passed && descendant.GenericParameters.Any(p => p.Name == passed.Name))
+            {
+                bound[passed.Name] = closureArguments[i];
+            }
+            else if (BmmTypes.RmName(ancestor.Arguments[i]) != BmmTypes.RmName(closureArguments[i]))
+            {
+                return null;
+            }
+        }
+
+        var arguments = new List<BmmType>();
+        foreach (var parameter in descendant.GenericParameters)
+        {
+            if (!bound.TryGetValue(parameter.Name, out var argument) || !Satisfies(model, argument, parameter.Constraint))
+            {
+                return null;
+            }
+
+            arguments.Add(argument);
+        }
+
+        return arguments;
+    }
+
+    private static bool Satisfies(RmModel model, BmmType argument, string? constraint) =>
+        constraint is null
+        || (argument is BmmNamedType named
+            && model.Classes.ContainsKey(named.Name)
+            && (named.Name == constraint || model.AncestorClassNames(named.Name).Contains(constraint)));
 
     /// <summary>
     /// The registered arguments for one parameter before fix-point expansion: the constraint and all

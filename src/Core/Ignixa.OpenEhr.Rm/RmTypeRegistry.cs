@@ -28,6 +28,9 @@ public static partial class RmTypeRegistry
     private static readonly RmTypeInfo[] Types = CreateTypes();
     private static readonly FrozenDictionary<string, RmTypeInfo> ByName = IndexByName();
     private static readonly FrozenDictionary<Type, RmTypeInfo> ByClrType = Types.ToFrozenDictionary(t => t.ClrType);
+    private static readonly FrozenDictionary<string, RmTypeInfo[]> ByGenericName = Types
+        .GroupBy(t => t.RmGenericName, StringComparer.Ordinal)
+        .ToFrozenDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
 
     /// <summary>Every registered type (each generic closure separately), ordered by RM name.</summary>
     public static IReadOnlyCollection<RmTypeInfo> All { get; } = Array.AsReadOnly(Types);
@@ -48,6 +51,10 @@ public static partial class RmTypeRegistry
         ArgumentNullException.ThrowIfNull(clrType);
         return ByClrType.TryGetValue(clrType, out info);
     }
+
+    /// <summary>Every registered closure of a generic name (the single type for non-generic names), ordered by RM name.</summary>
+    internal static IReadOnlyList<RmTypeInfo> ClosuresOf(string rmGenericName) =>
+        ByGenericName.TryGetValue(rmGenericName, out var closures) ? closures : [];
 
     /// <summary>Generated: every registered type, ordered by RM name.</summary>
     private static partial RmTypeInfo[] CreateTypes();

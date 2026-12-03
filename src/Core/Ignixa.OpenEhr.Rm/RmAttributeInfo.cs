@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
+
 namespace Ignixa.OpenEhr.Rm;
 
 /// <summary>
@@ -11,6 +13,8 @@ namespace Ignixa.OpenEhr.Rm;
 /// </summary>
 public sealed class RmAttributeInfo
 {
+    private const string AnyRmType = "Any";
+
     private readonly Func<object, object?> _getter;
     private readonly Action<object, object?> _setter;
 
@@ -18,6 +22,7 @@ public sealed class RmAttributeInfo
         string name,
         string rmTypeName,
         Type clrType,
+        Type elementClrType,
         string? containerType,
         bool isMandatory,
         bool acceptsNull,
@@ -29,6 +34,7 @@ public sealed class RmAttributeInfo
         Name = name;
         RmTypeName = rmTypeName;
         ClrType = clrType;
+        ElementClrType = elementClrType;
         ContainerType = containerType;
         IsMandatory = isMandatory;
         AcceptsNull = acceptsNull;
@@ -50,6 +56,13 @@ public sealed class RmAttributeInfo
 
     /// <summary>The CLR property type, e.g. <c>List&lt;Event&lt;ItemTree&gt;&gt;</c> or <c>int?</c>.</summary>
     public Type ClrType { get; }
+
+    /// <summary>
+    /// The CLR type one value of this attribute must be assignable to: the element type for containers
+    /// (<c>Event&lt;ItemTree&gt;</c> for <c>List&lt;Event&lt;ItemTree&gt;&gt;</c>, the value type for a
+    /// <c>Hash</c>, <c>byte</c> for <c>Array&lt;Octet&gt;</c>), otherwise <see cref="ClrType"/>.
+    /// </summary>
+    public Type ElementClrType { get; }
 
     public bool IsContainer => ContainerType is not null;
 
@@ -99,6 +112,46 @@ public sealed class RmAttributeInfo
 
         _setter(instance, value);
     }
+
+    /// <summary>
+    /// Resolves the RM type of one value of this attribute (for example a canonical-JSON <c>_type</c>)
+    /// to a registered type whose instances this attribute can store.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The CLR property of an attribute is declared once, so a value's registered closure may not be
+    /// storable as-is: <c>DV_QUANTITY.normal_range</c> is RM-typed <c>DV_INTERVAL&lt;DV_QUANTITY&gt;</c>
+    /// but stores a <c>DvInterval&lt;DvOrdered&gt;</c>. Resolution therefore uses the exact closure
+    /// named by <paramref name="rmTypeName"/> when its <see cref="RmTypeInfo.ClrType"/> is assignable
+    /// to <see cref="ElementClrType"/>, and otherwise the single closure with the same generic name
+    /// that is (so <c>DV_INTERVAL&lt;DV_QUANTITY&gt;</c> or <c>DV_INTERVAL</c> resolves to
+    /// <c>DV_INTERVAL&lt;DV_ORDERED&gt;</c>, and <c>POINT_EVENT</c> under
+    /// <c>HISTORY&lt;ITEM_TREE&gt;.events</c> to <c>POINT_EVENT&lt;ITEM_TREE&gt;</c>).
+    /// </para>
+    /// <para>
+    /// The result must also conform to <see cref="RmTypeName"/> (by name or generic name; <c>Any</c>
+    /// accepts every type), which matters where the CLR property is <see cref="object"/>. Unknown names,
+    /// non-conforming types and ambiguous candidates resolve to false. No reflection beyond
+    /// <see cref="Type.IsAssignableFrom(Type)"/> is used.
+    /// </para>
+    /// </remarks>
+    public bool TryResolveValueType(string rmTypeName, [NotNullWhen(true)] out RmTypeInfo? info)
+    {
+        ArgumentNullException.ThrowIfNull(rmTypeName);
+        if (RmTypeRegistry.TryGet(rmTypeName, out var exact) && CanHold(exact))
+        {
+            info = exact;
+            return true;
+        }
+
+        var candidates = RmTypeRegistry.ClosuresOf(RmTypeNames.GenericName(RmTypeNames.Normalize(rmTypeName))).Where(CanHold).Take(2).ToList();
+        info = candidates.Count == 1 ? candidates[0] : null;
+        return info is not null;
+    }
+
+    private bool CanHold(RmTypeInfo candidate) =>
+        ElementClrType.IsAssignableFrom(candidate.ClrType)
+        && (RmTypeName == AnyRmType || candidate.Conforms(RmTypeName) || candidate.Conforms(RmTypeNames.GenericName(RmTypeName)));
 
     public override string ToString() => $"{Name}: {RmTypeName}";
 }

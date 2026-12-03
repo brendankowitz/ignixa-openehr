@@ -128,6 +128,9 @@ internal static class RegistryEmitter
     {
         var container = attribute.RmType as BmmContainerType;
         var propertyType = renderer.PropertyType(attribute.ClrType, attribute.DeclaredMandatory);
+        var elementType = attribute.ClrType is BmmContainerType clrContainer
+            ? renderer.TypeName(clrContainer.Element)
+            : renderer.RuntimeType(attribute.ClrType, attribute.DeclaredMandatory);
         var castValue = propertyType switch
         {
             "object?" => "v",
@@ -137,6 +140,7 @@ internal static class RegistryEmitter
 
         return $"new(\"{attribute.Name}\", \"{BmmTypes.ElementRmName(attribute.RmType)}\", "
             + $"typeof({renderer.RuntimeType(attribute.ClrType, attribute.DeclaredMandatory)}), "
+            + $"elementClrType: typeof({elementType}), "
             + $"containerType: {(container is null ? "null" : $"\"{container.Container}\"")}, "
             + $"isMandatory: {Literal(attribute.IsMandatory)}, "
             + $"acceptsNull: {Literal(propertyType.EndsWith('?'))}, "
