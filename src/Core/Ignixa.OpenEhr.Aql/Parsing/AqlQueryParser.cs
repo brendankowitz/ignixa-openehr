@@ -552,6 +552,12 @@ internal sealed class AqlQueryParser
             throw UnsupportedExponent(token.Text, token.Position);
         }
 
+        if (token.Kind == TokenKind.Minus && Peek() is { Kind: TokenKind.Number } digits && HasExponent(digits.Text))
+        {
+            // The sign is its own token, so the literal starts at the minus, as it does in a value.
+            throw UnsupportedExponent("-" + digits.Text, token.Position);
+        }
+
         if (token.Kind != TokenKind.Number
             || !int.TryParse(token.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int value)
             || value < minimum)

@@ -73,6 +73,8 @@ public class IssueTests
     [InlineData("SELECT c FROM COMPOSITION c OFFSET 5", 29, "OFFSET requires a preceding LIMIT.")]
     [InlineData("SELECT c FROM COMPOSITION c LIMIT 0", 35, "LIMIT takes an integer of at least 1")]
     [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -1", 45, "OFFSET takes an integer of at least 0")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT -1", 35, "LIMIT takes an integer of at least 1")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -e", 45, "OFFSET takes an integer of at least 0")]
     [InlineData("SELECT MIN(DISTINCT o/x) FROM OBSERVATION o", 12, "DISTINCT is only valid in COUNT.")]
     [InlineData("SELECT COUNT(DISTINCT *) FROM OBSERVATION o", 23, "'*' is only valid as COUNT(*).")]
     [InlineData("SELECT c FROM COMPOSITION c c", 29, "expected end of query")]
@@ -133,6 +135,9 @@ public class IssueTests
     [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {'x', -1.5e-3}", 53, "-1.5e-3")]
     [InlineData("SELECT c FROM COMPOSITION c LIMIT 1e2", 35, "1e2")]
     [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET 1E1", 45, "1E1")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT -1e2", 35, "-1e2")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -1e2", 45, "-1e2")]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -2.5E+3", 45, "-2.5E+3")]
     public void GivenExponentLiteral_WhenParsed_ThenUnsupportedIssueAtLiteralNamesExponentNotation(string text, int column, string literal)
     {
         AqlIssue issue = Aql.SingleIssue(text);
