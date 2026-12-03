@@ -148,6 +148,8 @@ public class AstTests
         { "node id and quoted node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlStringLiteral("at0002", At))], At) },
         { "node id and parameter node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(Parameter())], At) },
         { "two node id comparisons", () => new AqlPredicate(null, null, [NodeIdComparison(Parameter()), NodeIdComparison(new AqlStringLiteral("at0002", At))], At) },
+        { "null predicate comparison", () => new AqlPredicate(null, null, [null!], At) },
+        { "null predicate comparison beside valid", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlStringLiteral("x", At), AqlComparisonOperator.NotEqual), null!], At) },
         { "node id and integer node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlIntegerLiteral(5, At))], At) },
         { "node id and boolean node id comparison", () => new AqlPredicate(new AqlNodeId("at0001", At), null, [NodeIdComparison(new AqlBooleanLiteral(true, At))], At) },
         { "two numeric node id comparisons", () => new AqlPredicate(null, null, [NodeIdComparison(new AqlIntegerLiteral(5, At)), NodeIdComparison(new AqlIntegerLiteral(6, At))], At) },
@@ -174,6 +176,14 @@ public class AstTests
     public void GivenInvalidNode_WhenConstructed_ThenArgumentExceptionIsThrown(string scenario, Func<object> construct)
     {
         Should.Throw<ArgumentException>(construct, scenario);
+    }
+
+    [Fact]
+    public void GivenNullPredicateComparison_WhenConstructed_ThenArgumentExceptionNamesComparisons()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(() => new AqlPredicate(null, null, [null!], At));
+
+        exception.ParamName.ShouldBe("comparisons");
     }
 
     [Fact]

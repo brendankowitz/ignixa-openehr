@@ -47,6 +47,11 @@ public sealed class AqlPredicate : AqlNode
             throw new ArgumentException("A predicate has a node id or at least one comparison.", nameof(comparisons));
         }
 
+        if (comparisons.Any(comparison => comparison is null))
+        {
+            throw new ArgumentException("A predicate comparison must not be null.", nameof(comparisons));
+        }
+
         // The shorthand and the standard archetype_node_id equality are one constraint, so a predicate holds only one;
         // the rendering writes the node id first and would not reparse otherwise.
         if ((archetypeNodeId is null ? 0 : 1) + comparisons.Count(comparison => comparison.ConstrainsArchetypeNodeId) > 1)
