@@ -48,8 +48,8 @@ public sealed class ErrorPipelineTests
         using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/1/openehr/v1");
 
         string body = await response.Content.ReadAsStringAsync();
-        response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
-        body.ShouldContain("Trace id");
+        string message = await response.ShouldBeOpenEhrErrorAsync(500);
+        message.ShouldContain("Trace id");
         body.ShouldNotContain("secret-detail");
         body.ShouldNotContain("InvalidOperationException");
         body.ShouldNotContain("   at ");
