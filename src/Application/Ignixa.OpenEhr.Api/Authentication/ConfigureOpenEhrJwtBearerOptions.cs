@@ -6,6 +6,7 @@
 using Ignixa.OpenEhr.Api.Configuration;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Ignixa.OpenEhr.Api.Authentication;
 
@@ -27,15 +28,30 @@ public sealed class ConfigureOpenEhrJwtBearerOptions(IOptions<OpenEhrAuthenticat
         string? authority = string.IsNullOrWhiteSpace(auth.Authority) ? null : auth.Authority;
         string? audience = string.IsNullOrWhiteSpace(auth.Audience) ? null : auth.Audience;
 
+        // OpenEhr:Authentication is the only source for this scheme. AddJwtBearer also binds the framework's
+        // Authentication:Schemes:Bearer:* section (signing keys, valid issuers/audiences, forwarding, metadata address),
+        // so start from fresh validation parameters and clear every framework-bound value that could widen trust.
         options.Authority = authority;
         options.Audience = audience;
+        options.MetadataAddress = null!; // The property is declared non-nullable but null means "derive from Authority".
+        options.ForwardDefault = null;
+        options.ForwardAuthenticate = null;
+        options.ForwardChallenge = null;
+        options.ForwardForbid = null;
+        options.ForwardSignIn = null;
+        options.ForwardSignOut = null;
+        options.ForwardDefaultSelector = null;
         options.RequireHttpsMetadata = auth.RequireHttpsMetadata;
         options.MapInboundClaims = false;
         options.IncludeErrorDetails = false;
-        options.TokenValidationParameters.ValidateIssuer = true;
-        options.TokenValidationParameters.ValidateLifetime = true;
-        options.TokenValidationParameters.ValidateIssuerSigningKey = true;
-        options.TokenValidationParameters.ValidateAudience = audience is not null;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            ValidateAudience = audience is not null,
+            ValidAudience = audience,
+        };
     }
 
     /// <inheritdoc />

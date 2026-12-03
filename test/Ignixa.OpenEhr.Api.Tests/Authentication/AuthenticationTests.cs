@@ -122,6 +122,36 @@ public sealed class AuthenticationTests
     }
 
     [Fact]
+    public async Task GivenProductionJwtBearerWithoutAuthority_WhenFrameworkBearerSectionConfiguresASigningKey_ThenTokensSignedWithItAreStillRejected()
+    {
+        byte[] key = Encoding.UTF8.GetBytes(SigningSecret);
+        await using OpenEhrFactory factory = new OpenEhrFactory()
+            .WithEnvironment("Production")
+            .WithSetting("Authentication:Schemes:Bearer:ValidIssuer", Issuer)
+            .WithSetting("Authentication:Schemes:Bearer:SigningKeys:0:Issuer", Issuer)
+            .WithSetting("Authentication:Schemes:Bearer:SigningKeys:0:Value", Convert.ToBase64String(key));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await Send(client, MintToken(SigningSecret, DateTime.UtcNow.AddHours(1)));
+
+        await response.ShouldBeOpenEhrErrorAsync(401);
+    }
+
+    [Fact]
+    public async Task GivenJwtBearerMode_WhenNoTokenOnAnUnknownTenant_ThenAuthenticationIsRequiredBeforeTenantResolution()
+    {
+        await using OpenEhrFactory factory = JwtFactory()
+            .WithSetting("OpenEhr:Tenancy:Mode", "MultiTenant")
+            .WithSetting("OpenEhr:Tenancy:Tenants:1:TenantId", "2");
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendOptionsAsync("/tenant/3/openehr/v1");
+
+        string message = await response.ShouldBeOpenEhrErrorAsync(401);
+        message.ShouldBe("Authentication is required to access this resource.");
+    }
+
+    [Fact]
     public async Task GivenLocalDemoMode_WhenNoToken_ThenOk()
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
