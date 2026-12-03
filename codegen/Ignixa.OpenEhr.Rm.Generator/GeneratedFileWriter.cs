@@ -21,7 +21,13 @@ public static class GeneratedFileWriter
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    private static readonly EnumerationOptions SkipLinks = new() { AttributesToSkip = FileAttributes.ReparsePoint, RecurseSubdirectories = true };
+    // MatchCasing: on a case-sensitive file system "*.cs" would miss a stale "Old.CS".
+    private static readonly EnumerationOptions SkipLinks = new()
+    {
+        AttributesToSkip = FileAttributes.ReparsePoint,
+        RecurseSubdirectories = true,
+        MatchCasing = MatchCasing.CaseInsensitive,
+    };
 
     private static readonly EnumerationOptions AnyEntry = new() { AttributesToSkip = 0 };
 

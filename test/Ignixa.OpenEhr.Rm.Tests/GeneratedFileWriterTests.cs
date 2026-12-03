@@ -28,6 +28,18 @@ public sealed class GeneratedFileWriterTests : IDisposable
     }
 
     [Fact]
+    public void GivenStaleFileWithUpperCaseExtension_WhenWritten_ThenItIsDeleted()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "Common"));
+        File.WriteAllText(Path.Combine(_root, "Common", "Legacy.CS"), "stale");
+        var files = new Dictionary<string, string>(StringComparer.Ordinal) { ["Common/Link.g.cs"] = "link\n" };
+
+        GeneratedFileWriter.Write(_root, files).ShouldBe(new GeneratedFileWriteResult(Written: 1, StaleDeleted: 1));
+
+        OnDisk().ShouldBe(["Common/Link.g.cs"]);
+    }
+
+    [Fact]
     public void GivenGeneratedPathsDifferingOnlyByCase_WhenWritten_ThenNothingIsTouchedAndItFails()
     {
         Directory.CreateDirectory(_root);
