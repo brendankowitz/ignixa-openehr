@@ -8,21 +8,24 @@ OPT/OET/ADL templates and example data used by the openEHR Conformance test suit
 | Pinned commit | `239dfb4ed2c634ca713aee95df074604a6f5ab56` (upstream HEAD when vendored; merge of PR #7, 2026-10-10) |
 | Upstream paths | `tests/platform/robot/_resources/test_data_sets/valid_templates/**` and `tests/platform/robot/_resources/test_data_sets/invalid_templates/**` |
 | Local layout | the upstream path with the `tests/platform/robot/_resources/test_data_sets/` prefix removed, so `valid_templates/...` and `invalid_templates/...` under this folder |
-| License | Apache-2.0, see `LICENSE` here (verbatim copy of upstream `tests/LICENSE`, blob `ce9b5755c9740e27a269d162fb89e356e25c4a69`; "Copyright (c) 2019 Vitasystems GmbH and Hannover Medical School") |
+| License | Apache-2.0 for the upstream `tests/` tree, except the file-specific terms in "Embedded notices" (X2 is under CC BY-SA 3.0). `LICENSE` here is a verbatim copy of upstream `tests/LICENSE` (blob `ce9b5755c9740e27a269d162fb89e356e25c4a69`), which holds the upstream copyright line "Copyright (c) 2019 Vitasystems GmbH and Hannover Medical School" and the Apache-2.0 boilerplate notice. The full license text is in `LICENSE-Apache-2.0.txt` |
 | Modifications | none |
-| Files | 190 fixtures + `LICENSE` + `SOURCE.md` + `.gitattributes` + `.gitignore` |
+| Files | 190 fixtures + `LICENSE` + `LICENSE-Apache-2.0.txt` + `SOURCE.md` + `.gitattributes` + `.gitignore` |
 | Size | 3,891,705 bytes of fixtures |
 
 ## Redistribution terms
 
-- The upstream repository has two licenses. The root `LICENSE` is Creative Commons Attribution-ShareAlike 3.0 and covers the specification documents. `tests/LICENSE` is Apache-2.0 and is the only license file in the `tests/` subtree, which contains every vendored path. The Apache-2.0 text allows redistribution, including inside this MIT repository, provided the license text is kept. This folder keeps it.
+- The upstream repository has two licenses. The root `LICENSE` is Creative Commons Attribution-ShareAlike 3.0 and covers the specification documents. `tests/LICENSE` is the only license file in the `tests/` subtree, which contains every vendored path. It is not the full Apache-2.0 license: it is the upstream copyright line plus the short Apache-2.0 boilerplate notice that points to http://www.apache.org/licenses/LICENSE-2.0. It is kept here verbatim as `LICENSE`.
+- `LICENSE-Apache-2.0.txt` is the canonical full Apache License, Version 2.0 text, downloaded unmodified from https://www.apache.org/licenses/LICENSE-2.0.txt (served with `Last-Modified: Sun, 28 Dec 2025 17:09:26 GMT`; 11,358 bytes; LF line endings; SHA-256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`). It comes from the Apache Software Foundation, not from upstream. Its appendix line `Copyright [yyyy] [name of copyright owner]` is the license's own unfilled template, not a copyright claim. The copyright holder for the upstream `tests/` tree is only the one named in `LICENSE`. No copyright statement has been added by this repository.
 - The upstream `tests/` tree has no `NOTICE` file and no per-directory license files. No fixture in the two vendored directories carries its own license header, except the notices inventoried below.
-- Apache-2.0 attribution is satisfied by the retained `LICENSE`. The folder does not claim copyright over any fixture.
+- The Apache-2.0 terms allow redistribution, including inside this MIT repository, provided the license is kept; both license files are kept. The folder does not claim copyright over any fixture.
+- Two files carry notices of their own (X1, X2). X2 states its own license (CC BY-SA 3.0) and that applies to that file. X1 is an attribution (a copyright line with no license named); it does not change the Apache-2.0 terms upstream distributes it under.
+- Lineage: `openEHR/specifications-CNF` imported its test data from EHRbase. Checked against EHRbase commit `157a0607184143ea8e7ad301ad4f28aac57c4d45` ("update version to 0.20.0-SNAPSHOT"): `tests/robot/_resources/test_data_sets/valid_templates/all_types/ehrn_vital_signs.v2.opt` there is blob `906eac197d74195cb813adaa3c3d3536e7c2542f`, identical to the X1 file at the pinned CNF commit, and EHRbase `tests/LICENSE` there is blob `ce9b5755c9740e27a269d162fb89e356e25c4a69`, identical to the pinned CNF `tests/LICENSE`. The X1 attribution and the Apache terms are therefore the same in the source project and in upstream CNF for these two files. The import itself is as reported to this task; only the blob equality was checked here.
 - No fixture was excluded for licensing reasons. Two notices need attention and are described under X1 and X2; neither prevents redistribution.
 
 ## Verification
 
-Every file was extracted with `git cat-file blob` from the pinned commit and its git blob id (SHA-1 of `blob <size>\0<bytes>`) and size were checked against `git ls-tree` at that commit before writing. The table lists each upstream (SHA-1) blob id. This repository uses SHA-256 object ids, so `git hash-object` here will not reproduce them; recompute SHA-1 over `blob <size>\0<bytes>` instead, or compare against a checkout of the pinned upstream commit. The bytes are not modified: line endings are mixed (LF and CRLF), one ADL file is Latin-1, and `.gitattributes` here sets `-text` so Git on any platform stores them unchanged. The repository root `.gitignore` ignores `*.opt`; `.gitignore` here re-includes them. Five upstream files have mode `100755` (`minimal_action_2.es.opt`, `minimal_action_2.instance.composition.json`, `minimal_action_2.instance.composition.xml`, `minimal_action_2.instance.version.xml`, `minimal_action_2.oet`); the executable bit is not preserved and is not meaningful for fixtures.
+Every file was extracted with `git cat-file blob` from the pinned commit and its git blob id (SHA-1 of `blob <size>\0<bytes>`) and size were checked against `git ls-tree` at that commit before writing. The table lists each upstream (SHA-1) blob id. This repository uses SHA-256 object ids, so `git hash-object` here will not reproduce them; recompute SHA-1 over `blob <size>\0<bytes>` instead, or compare against a checkout of the pinned upstream commit. The bytes are not modified: line endings are mixed (LF and CRLF), one ADL file is Latin-1, and `.gitattributes` here sets `-text` so Git on any platform stores them unchanged. The repository root `.gitignore` ignores `*.opt`; `.gitignore` here re-includes them. Five upstream files have mode `100755`, all in `valid_templates/minimal/`: `minimal_action_2.es.opt`, `minimal_action_2.instance.composition.xml`, `minimal_action_2.instance.version.xml`, `minimal_action_2.oet` and `openEHR-EHR-ACTION.minimal_2.v1.adl`; the executable bit is not preserved and is not meaningful for fixtures.
 
 ## Embedded notices
 
@@ -41,16 +44,16 @@ Each file was scanned for license, copyright, Creative Commons, share-alike, att
 
 - `<copyright>@HealtheLifeVentures LLP</copyright>` (line 41), with no license named.
 - `<original_author id="organisation">Healthelife ventures LLP</original_author>` (line 13).
-- `<original_author id="email">dileep@healthelife.in</original_author>` (line 14), and the same address in `<other_details id="Generated By">` (line 32). Upstream publishes this email address.
+- An author email address is embedded in `<original_author id="email">` (line 14) and repeated in `<other_details id="Generated By">` (line 32). It is retained unchanged in the file and deliberately not repeated here.
 - It is a template (EHR.Network "vital signs") that includes archetypes `openEHR-EHR-OBSERVATION.blood_pressure.v2`, `body_temperature.v2`, `pulse.v1`, `pulse_oximetry.v1`, `respiration.v1`, `EVALUATION.clinical_synopsis.v1`, `SECTION.vital_signs.v1`, `COMPOSITION.encounter.v1` and `CLUSTER.ehrn_metadata.v0`. It has no CKM or Creative Commons notice of its own.
-- The copyright holder asserted is a third party. Upstream redistributes the file under its Apache-2.0 `tests/LICENSE`; the file itself names no license, so the third party's grant is not independently verified. It is kept as upstream ships it.
+- The copyright holder asserted is a third party. The file names no license, so the attribution is kept as is and does not override the Apache-2.0 terms upstream distributes it under (see Lineage above). The third party's own grant is not independently verified.
 
 ### X2: `valid_templates/versioned/openEHR-EHR-OBSERVATION.blood_pressure.v2.adl`
 
 - This is the CKM blood pressure archetype (Latin-1, with German translation text). It has `copyright = <"© openEHR Foundation">` in each language block (lines 139 to 343).
 - Lines 349 to 360 (`other_details`): `["licence"] = <"This work is licensed under the Creative Commons Attribution-ShareAlike 3.0 License. To view a copy of this license, visit http://creativecommons.org/licenses/by-sa/3.0/.">`, `["custodian_organisation"] = <"openEHR Foundation">`, `["original_publisher"] = <"openEHR Foundation">`.
 - Line 360 `["ip_acknowledgements"]` is a SNOMED CT notice: the artefact includes SNOMED CT content (copyright IHTSDO, now SNOMED International), and an implementation that uses that content needs a SNOMED CT Affiliate license. This repository only stores the file as a fixture and does not use its SNOMED CT content.
-- CC BY-SA 3.0 permits redistribution with attribution, and requires ShareAlike for adaptations. The file is vendored unmodified, so these notices apply to this file only. Anything derived from its content must keep the CC BY-SA 3.0 and SNOMED notices. This file is a CC BY-SA island inside an Apache-2.0 folder; it is the only embedded CC BY-SA notice in the vendored set. Do not copy text from it into MIT-licensed source.
+- CC BY-SA 3.0 permits redistribution with attribution, and requires ShareAlike for adaptations. The file is vendored unmodified, so these notices apply to this file only. Anything derived from its content must keep the CC BY-SA 3.0 and SNOMED notices. This file is a CC BY-SA island inside a folder otherwise distributed under Apache-2.0; it is the only embedded CC BY-SA notice in the vendored set. Do not copy text from it into MIT-licensed source.
 
 ### Reader notes
 
@@ -60,7 +63,7 @@ Each file was scanned for license, copyright, Creative Commons, share-alike, att
 
 ## Files
 
-Paths are relative to this folder. Upstream path = `tests/platform/robot/_resources/test_data_sets/` + path. Blob = git blob id at the pinned commit. License = Apache-2.0 (`LICENSE` here) for every row. Modification = none for every row. Notice = codes above, or none.
+Paths are relative to this folder. Upstream path = `tests/platform/robot/_resources/test_data_sets/` + path. Blob = git blob id at the pinned commit. License = Apache-2.0 (`LICENSE` and `LICENSE-Apache-2.0.txt` here) for every row except the X2 row, which also carries its own CC BY-SA 3.0 notice (the X1 row is Apache-2.0 plus its attribution). Modification = none for every row. Notice = codes above, or none.
 
 | Path | Blob | Notice |
 |---|---|---|
