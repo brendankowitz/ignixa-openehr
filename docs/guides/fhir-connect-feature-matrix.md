@@ -70,6 +70,7 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | `spec.openEhrConfig.archetype`, `.revision` | | Supported | On a model. The revision is recorded, not checked. |
 | `spec.fhirConfig.structureDefinition` | | Supported | On a model. |
 | `spec.openEhrConfig` or `spec.fhirConfig` on an extension | | Rejected at load (`invalid-value`) | Not supported on extensions in v0.1: the spec defines no meaning for them, and the extended model's spec applies. |
+| `spec.openEhrConfig` or `spec.fhirConfig` on a context | | Rejected at load (`invalid-value`) | Not supported on contexts: a context binds its template and profile through `context`; archetypes and structure definitions belong on the models it lists. |
 | `spec.conceptmap` | `conceptmap` | Rejected at load | |
 | `context.profile` (`url`, `version`), `context.template` (`id`, `sem_ver`) | | Supported | Root contexts are found by `template.id`. |
 | `context.archetypes`, `context.extensions`, `context.start` | | Supported | `start` must be in `archetypes`. Each extension must extend a listed model. No entry may repeat. |

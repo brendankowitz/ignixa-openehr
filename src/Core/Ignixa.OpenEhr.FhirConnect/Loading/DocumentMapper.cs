@@ -115,6 +115,19 @@ internal sealed class DocumentMapper
                 "/spec/unidirectional",
                 "spec.unidirectional is not supported on contexts; put unidirectional on the model or its mappings");
         }
+
+        // A context binds a template and profile through 'context'; an archetype or structure definition in its spec
+        // would be kept and silently ignored.
+        foreach (var key in (string[])["openEhrConfig", "fhirConfig"])
+        {
+            if (kind == FhirConnectDocumentKind.Context && spec.ContainsKey(key))
+            {
+                _issues.Fatal(
+                    FhirConnectIssueCodes.InvalidValue,
+                    JsonPointerText.Append(pointer, key),
+                    $"spec.{key} is not supported on contexts; it belongs on the models the context lists");
+            }
+        }
         var openEhr = _fields.Object(spec, pointer, "openEhrConfig");
         if (openEhr is not null)
         {

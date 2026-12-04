@@ -54,6 +54,20 @@ public class ExtensionKeyPlacementTests
         issue.Message.ShouldContain("not supported on extensions in v0.1");
     }
 
+    [Theory]
+    [InlineData("  openEhrConfig:\n    archetype: openEHR-EHR-COMPOSITION.c.v1\n", "/spec/openEhrConfig")]
+    [InlineData("  fhirConfig:\n    structureDefinition: http://hl7.org/fhir/StructureDefinition/Bundle\n", "/spec/fhirConfig")]
+    public void GivenContextWithSpecConfig_WhenReading_ThenFatalInvalidValueAtTheKey(string specLines, string expectedPointer)
+    {
+        var context = MappingFiles.ContextFile("C", "OBSERVATION.o", ["OBSERVATION.o"]).Content
+            .Replace("  version: R4\n", "  version: R4\n" + specLines, StringComparison.Ordinal);
+
+        var issue = DocumentReading.Read(context).SingleIssue();
+
+        (issue.Code, issue.Pointer, issue.Line, issue.Column).ShouldBe((FhirConnectIssueCodes.InvalidValue, expectedPointer, 9, 3));
+        issue.Message.ShouldContain("not supported on contexts");
+    }
+
     [Fact]
     public void GivenModelWithSpecUnidirectional_WhenReading_ThenStillSupported()
     {
