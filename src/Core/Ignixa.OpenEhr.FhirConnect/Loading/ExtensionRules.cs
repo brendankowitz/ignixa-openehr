@@ -40,6 +40,19 @@ internal static class ExtensionRules
                 "spec.unidirectional is not supported on extensions in v0.1; put unidirectional on the mappings");
         }
 
+        // The effective spec is the extended model's; the spec defines no meaning for an extension's own archetype or
+        // structure definition, so either key would be kept and silently ignored.
+        foreach (var key in (string[])["openEhrConfig", "fhirConfig"])
+        {
+            if (root["spec"] is JsonObject configSpec && configSpec.ContainsKey(key))
+            {
+                issues.Fatal(
+                    FhirConnectIssueCodes.InvalidValue,
+                    JsonPointerText.Append("/spec", key),
+                    $"spec.{key} is not supported on extensions in v0.1; the extended model's spec applies");
+            }
+        }
+
         if (root.ContainsKey("preprocessor"))
         {
             issues.Fatal(FhirConnectIssueCodes.ExtensionMerge, "/preprocessor", "an extension cannot carry a preprocessor; the extended model's preprocessor applies");

@@ -57,7 +57,7 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | Construct | Feature id | v0.1 status | Notes |
 | --- | --- | --- | --- |
 | `type: model` | | Supported | |
-| `type: extension` | | Supported | Needs `spec.extends`. Cannot carry a `preprocessor` or `spec.unidirectional`. Every top-level mapping declares `extension`. |
+| `type: extension` | | Supported | Needs `spec.extends`. Cannot carry a `preprocessor`, `spec.unidirectional`, `spec.openEhrConfig` or `spec.fhirConfig`. Every top-level mapping declares `extension`. |
 | `type: context` | | Supported | |
 | `grammar: FHIRConnect/v1.0.0` | | Supported | |
 | Any other grammar (for example `v0.0.1`) | `grammar` | Rejected at load | |
@@ -67,8 +67,9 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | `spec.unidirectional` | | Supported | Models only: `fhir->openehr` or `openehr->fhir`, any case, for the whole file. |
 | `spec.unidirectional` on a context | | Rejected at load (`invalid-value`) | A context has no mappings of its own, so the key would have no effect. Put `unidirectional` on the model or its mappings. |
 | `spec.unidirectional` on an extension | | Rejected at load (`invalid-value`) | Not supported on extensions in v0.1: the merge applies an extension's mappings, not its header. Put `unidirectional` on the mappings. |
-| `spec.openEhrConfig.archetype`, `.revision` | | Supported | The revision is recorded, not checked. |
-| `spec.fhirConfig.structureDefinition` | | Supported | |
+| `spec.openEhrConfig.archetype`, `.revision` | | Supported | On a model. The revision is recorded, not checked. |
+| `spec.fhirConfig.structureDefinition` | | Supported | On a model. |
+| `spec.openEhrConfig` or `spec.fhirConfig` on an extension | | Rejected at load (`invalid-value`) | Not supported on extensions in v0.1: the spec defines no meaning for them, and the extended model's spec applies. |
 | `spec.conceptmap` | `conceptmap` | Rejected at load | |
 | `context.profile` (`url`, `version`), `context.template` (`id`, `sem_ver`) | | Supported | Root contexts are found by `template.id`. |
 | `context.archetypes`, `context.extensions`, `context.start` | | Supported | `start` must be in `archetypes`. Each extension must extend a listed model. No entry may repeat. |

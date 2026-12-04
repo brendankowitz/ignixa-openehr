@@ -41,6 +41,19 @@ public class ExtensionKeyPlacementTests
         issue.Message.ShouldContain("not supported on contexts");
     }
 
+    [Theory]
+    [InlineData("  openEhrConfig:\n    archetype: openEHR-EHR-OBSERVATION.test.v1\n", "/spec/openEhrConfig")]
+    [InlineData("  fhirConfig:\n    structureDefinition: http://hl7.org/fhir/StructureDefinition/Observation\n", "/spec/fhirConfig")]
+    public void GivenExtensionWithSpecConfigOverride_WhenReading_ThenFatalInvalidValueAtTheKey(string specLines, string expectedPointer)
+    {
+        var yaml = ExtensionHeader.Replace("mappings:\n", specLines + "mappings:\n", StringComparison.Ordinal) + "- name: m\n  extension: add\n";
+
+        var issue = DocumentReading.Read(yaml).SingleIssue();
+
+        (issue.Code, issue.Pointer, issue.Line, issue.Column).ShouldBe((FhirConnectIssueCodes.InvalidValue, expectedPointer, 10, 3));
+        issue.Message.ShouldContain("not supported on extensions in v0.1");
+    }
+
     [Fact]
     public void GivenModelWithSpecUnidirectional_WhenReading_ThenStillSupported()
     {
