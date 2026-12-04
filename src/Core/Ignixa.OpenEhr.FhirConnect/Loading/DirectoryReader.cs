@@ -41,6 +41,8 @@ internal static class DirectoryReader
         {
             foreach (var entry in directory.EnumerateFileSystemInfos("*", OneLevel))
             {
+                // Configuration hygiene, not a security boundary: a concurrent change to the folder can race this check.
+                // The mapping folder must be writable only by the operator.
                 var linked = IsLink(entry.Attributes);
                 if (!linked && entry is DirectoryInfo subdirectory)
                 {
