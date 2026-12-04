@@ -5,7 +5,7 @@ Canonical JSON compositions, EHR_STATUS documents and contribution payloads from
 | | |
 |---|---|
 | Upstream repository | https://github.com/openEHR/specifications-CNF |
-| Pinned commit | `239dfb4ed2c634ca713aee95df074604a6f5ab56` (the commit `vendor/openehr-cnf-templates` pins) |
+| Pinned commit | `239dfb4ed2c634ca713aee95df074604a6f5ab56` (upstream HEAD on 2026-10-10, merge of PR #7; the same commit is pinned by the CNF template fixtures, `vendor/openehr-cnf-templates`, added to `main` in brendankowitz/ignixa-openehr#7) |
 | Upstream paths | under `tests/platform/robot/_resources/test_data_sets/`: `compositions/CANONICAL_JSON/**`, `compositions/valid/**`, `data_load/compositions/**`, `query/data_load/compositions/**`, `query/data_load/ehrs/**`, `ehr/valid/**`, `contributions/valid/**` (`*.json` only) |
 | Local layout | the upstream path with the `tests/platform/robot/_resources/test_data_sets/` prefix removed |
 | License | Apache-2.0. `LICENSE` is a verbatim copy of upstream `tests/LICENSE` (blob `ce9b5755c9740e27a269d162fb89e356e25c4a69`): the upstream copyright line "Copyright (c) 2019 Vitasystems GmbH and Hannover Medical School." and the Apache-2.0 boilerplate notice. `LICENSE-Apache-2.0.txt` is the full Apache License 2.0 text from https://www.apache.org/licenses/LICENSE-2.0.txt (SHA-256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`), not an upstream file. The upstream root `LICENSE` (CC BY-SA 3.0) covers the specification documents, not the `tests/` tree. |
