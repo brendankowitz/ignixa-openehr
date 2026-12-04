@@ -22,7 +22,12 @@ namespace Ignixa.OpenEhr.Serialization;
 public sealed class OpenEhrJsonException : JsonException
 {
     public OpenEhrJsonException(string reason, string jsonPath)
-        : base($"{reason} at {jsonPath}.")
+        : this(reason, jsonPath, null)
+    {
+    }
+
+    public OpenEhrJsonException(string reason, string jsonPath, Exception? innerException)
+        : base($"{reason} at {jsonPath}.", innerException)
     {
         ArgumentNullException.ThrowIfNull(jsonPath);
         Reason = reason;

@@ -356,4 +356,33 @@ public class OpenEhrJsonReaderTests
         Should.Throw<ArgumentException>(() => OpenEhrJson.Deserialize<string>("\"x\""));
         Should.Throw<ArgumentException>(() => OpenEhrJson.Deserialize("{}", "NOT_A_TYPE"));
     }
+
+    [Theory]
+    [InlineData("""{"_type":"DV_TEXT","value":"a\uD800"}""", "DV_TEXT", "$.value")]
+    [InlineData("""{"_type":"\uDC00"}""", "DV_TEXT", "$._type")]
+    [InlineData("""{"_type":"TERM_MAPPING","match":"\uD800"}""", "TERM_MAPPING", "$.match")]
+    [InlineData("""{"_type":"RESOURCE_USAGE","reference":"\uD800"}""", "RESOURCE_USAGE", "$.reference")]
+    [InlineData("""{"_type":"RESOURCE_DESCRIPTION","other_contributors":["ok","\uDBFF"]}""", "RESOURCE_DESCRIPTION", "$.other_contributors[1]")]
+    [InlineData("\"\\uD800\"", "VIEW_STATUS", "$")]
+    [InlineData("""{"_type":"DV_TEXT","\uD800":"x"}""", "DV_TEXT", "$")]
+    [InlineData("""{"_type":"TRANSLATION_DETAILS","author":{"\uDC00":"x"}}""", "TRANSLATION_DETAILS", "$.author")]
+    public void GivenUnpairedSurrogateEscape_WhenDeserialized_ThenTheErrorNamesThePath(string json, string rootType, string path)
+    {
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize(json, rootType));
+
+        error.JsonPath.ShouldBe(path);
+    }
+
+    [Theory]
+    [InlineData("""{"_type":"DV_TEXT","value":"#"}""", "$.value")]
+    [InlineData("""{"_type":"DV_TEXT","#":"x"}""", "$")]
+    public void GivenInvalidUtf8Bytes_WhenDeserialized_ThenTheErrorNamesThePath(string template, string path)
+    {
+        // '#' marks where a lone 0xFF byte (never valid in UTF-8) replaces the character.
+        var utf8 = Encoding.UTF8.GetBytes(template).Select(b => b == (byte)'#' ? (byte)0xFF : b).ToArray();
+
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<DvText>(utf8));
+
+        error.JsonPath.ShouldBe(path);
+    }
 }

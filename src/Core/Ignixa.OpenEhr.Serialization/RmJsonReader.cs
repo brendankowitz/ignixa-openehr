@@ -35,40 +35,60 @@ internal static class RmJsonReader
     private static object ReadObject(JsonElement element, ObjectSlot slot, RmJsonPath path)
     {
         RequireKind(element, JsonValueKind.Object, "a JSON object", path);
-        var (logical, storage) = ResolveType(element, slot, path);
-        var instance = storage.Create();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var property in element.EnumerateObject())
-        {
-            var propertyPath = path.Property(property.Name);
-            if (!seen.Add(property.Name))
-            {
-                throw new OpenEhrJsonException($"Duplicate property '{property.Name}'", propertyPath.ToString());
-            }
+        var properties = ReadProperties(element, path);
 
-            if (property.Name == RmJson.TypeProperty || property.Value.ValueKind == JsonValueKind.Null)
+        // default(JsonElement) is Undefined, which ResolveType treats like an absent _type.
+        var typeElement = properties.FirstOrDefault(p => p.Name == RmJson.TypeProperty).Value;
+        var (logical, storage) = ResolveType(typeElement, slot, path);
+        var instance = storage.Create();
+        foreach (var (name, value) in properties)
+        {
+            if (name == RmJson.TypeProperty || value.ValueKind == JsonValueKind.Null)
             {
                 continue;
             }
 
-            var storageAttribute = storage.FindAttribute(property.Name);
-            var logicalAttribute = ReferenceEquals(logical, storage) ? storageAttribute : logical.FindAttribute(property.Name);
+            var propertyPath = path.Property(name);
+            var storageAttribute = storage.FindAttribute(name);
+            var logicalAttribute = ReferenceEquals(logical, storage) ? storageAttribute : logical.FindAttribute(name);
             if (logicalAttribute is null || storageAttribute is null)
             {
-                throw new OpenEhrJsonException($"Unknown property '{property.Name}' for RM type {logical.RmName}", propertyPath.ToString());
+                throw new OpenEhrJsonException($"Unknown property '{name}' for RM type {logical.RmName}", propertyPath.ToString());
             }
 
-            storageAttribute.Set(instance, ReadAttribute(property.Value, logicalAttribute, storageAttribute, propertyPath));
+            storageAttribute.Set(instance, ReadAttribute(value, logicalAttribute, storageAttribute, propertyPath));
         }
 
         return instance;
     }
 
-    /// <summary>Finds <c>_type</c> anywhere in the object and resolves it, or the slot's declared type when it is absent.</summary>
-    private static (RmTypeInfo Logical, RmTypeInfo Storage) ResolveType(JsonElement element, ObjectSlot slot, RmJsonPath path)
+    /// <summary>
+    /// Decodes each property name of an object once, in document order, rejecting duplicates, so
+    /// <c>_type</c> can be found wherever it appears before the object is created.
+    /// </summary>
+    private static List<(string Name, JsonElement Value)> ReadProperties(JsonElement element, RmJsonPath path)
+    {
+        var properties = new List<(string Name, JsonElement Value)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in element.EnumerateObject())
+        {
+            var name = ReadName(property, path);
+            if (!seen.Add(name))
+            {
+                throw new OpenEhrJsonException($"Duplicate property '{name}'", path.Property(name).ToString());
+            }
+
+            properties.Add((name, property.Value));
+        }
+
+        return properties;
+    }
+
+    /// <summary>Resolves a present <c>_type</c>, or the slot's declared type when it is absent or null.</summary>
+    private static (RmTypeInfo Logical, RmTypeInfo Storage) ResolveType(JsonElement typeElement, ObjectSlot slot, RmJsonPath path)
     {
         var typePath = path.Property(RmJson.TypeProperty);
-        if (!element.TryGetProperty(RmJson.TypeProperty, out var typeElement) || typeElement.ValueKind == JsonValueKind.Null)
+        if (typeElement.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
         {
             var declared = slot.DeclaredRmTypeName;
             if (!RmTypeRegistry.TryGet(declared, out var declaredType) || declaredType.IsAbstract)
@@ -82,7 +102,7 @@ internal static class RmJsonReader
         }
 
         RequireKind(typeElement, JsonValueKind.String, "a JSON string", typePath);
-        var typeName = typeElement.GetString()!;
+        var typeName = ReadText(typeElement, typePath);
         if (!RmTypeRegistry.TryGet(typeName, out _))
         {
             throw new OpenEhrJsonException($"Unknown RM type '{typeName}'", typePath.ToString());
@@ -141,13 +161,14 @@ internal static class RmJsonReader
         var hash = (IDictionary)storage.CreateContainer();
         foreach (var entry in element.EnumerateObject())
         {
-            var entryPath = path.Key(entry.Name);
-            if (hash.Contains(entry.Name))
+            var key = ReadName(entry, path);
+            var entryPath = path.Key(key);
+            if (hash.Contains(key))
             {
-                throw new OpenEhrJsonException($"Duplicate key '{entry.Name}'", entryPath.ToString());
+                throw new OpenEhrJsonException($"Duplicate key '{key}'", entryPath.ToString());
             }
 
-            hash.Add(entry.Name, ReadContainerElement(entry.Value, logical, storage, entryPath));
+            hash.Add(key, ReadContainerElement(entry.Value, logical, storage, entryPath));
         }
 
         return hash;
@@ -218,7 +239,7 @@ internal static class RmJsonReader
     /// </summary>
     private static object ReadAnyPrimitive(JsonElement element, RmJsonPath path) => element.ValueKind switch
     {
-        JsonValueKind.String => element.GetString()!,
+        JsonValueKind.String => ReadText(element, path),
         JsonValueKind.True => true,
         JsonValueKind.False => false,
         JsonValueKind.Number when element.TryGetInt32(out var integer) => integer,
@@ -232,7 +253,7 @@ internal static class RmJsonReader
         if (clrType == typeof(string))
         {
             RequireKind(element, JsonValueKind.String, "a JSON string", path);
-            value = element.GetString()!;
+            value = ReadText(element, path);
         }
         else if (clrType == typeof(bool) || clrType == typeof(bool?))
         {
@@ -260,7 +281,7 @@ internal static class RmJsonReader
         else if (clrType == typeof(char) || clrType == typeof(char?))
         {
             RequireKind(element, JsonValueKind.String, "a JSON string", path);
-            var text = element.GetString()!;
+            var text = ReadText(element, path);
             value = text.Length == 1 ? text[0] : throw new OpenEhrJsonException($"Expected a single Character, found a string of length {text.Length}", path.ToString());
         }
         else
@@ -284,7 +305,7 @@ internal static class RmJsonReader
         RequireKind(element, isInteger ? JsonValueKind.Number : JsonValueKind.String, isInteger ? "a JSON number" : "a JSON string", path);
         object? rmValue = isInteger
             ? (element.TryGetInt32(out var integer) ? integer : null)
-            : element.GetString();
+            : ReadText(element, path);
         var item = enumeration.EnumerationItems.FirstOrDefault(i => i.RmValue.Equals(rmValue))
             ?? throw new OpenEhrJsonException($"{element.GetRawText()} is not a value of the RM enumeration {enumeration.RmName}", path.ToString());
         return item.ClrValue;
@@ -295,6 +316,35 @@ internal static class RmJsonReader
         if (element.ValueKind != kind)
         {
             throw WrongKind(element, expected, path);
+        }
+    }
+
+    /// <summary>
+    /// Decodes a JSON string. The parser checks structure only, so an unpaired surrogate escape
+    /// (<c>"\uD800"</c>) or invalid UTF-8 surfaces here, as <see cref="InvalidOperationException"/>.
+    /// </summary>
+    private static string ReadText(JsonElement element, RmJsonPath path)
+    {
+        try
+        {
+            return element.GetString()!;
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new OpenEhrJsonException("The string is not valid Unicode (an unpaired surrogate or invalid UTF-8)", path.ToString(), ex);
+        }
+    }
+
+    /// <summary>Decodes a property name as <see cref="ReadText"/> does; a bad name is reported at its object's path.</summary>
+    private static string ReadName(JsonProperty property, RmJsonPath objectPath)
+    {
+        try
+        {
+            return property.Name;
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new OpenEhrJsonException("A property name is not valid Unicode (an unpaired surrogate or invalid UTF-8)", objectPath.ToString(), ex);
         }
     }
 
