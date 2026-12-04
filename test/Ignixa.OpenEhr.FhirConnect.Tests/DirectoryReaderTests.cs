@@ -50,6 +50,29 @@ public sealed class DirectoryReaderTests : IDisposable
     }
 
     [Fact]
+    public void GivenFileSystemRoot_WhenCheckingContainment_ThenAnOrdinaryDescendantIsUnderIt()
+    {
+        // C:\ on Windows, / elsewhere: the root already ends with a separator.
+        var volumeRoot = Path.GetPathRoot(Path.GetTempPath())!;
+
+        DirectoryReader.IsUnder(volumeRoot, Path.Combine(volumeRoot, "ordinary.yml")).ShouldBeTrue();
+        DirectoryReader.IsUnder(volumeRoot, Path.Combine(volumeRoot, "maps", "nested.yml")).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("/")]
+    public void GivenDirectoryWithOrWithoutTrailingSeparator_WhenCheckingContainment_ThenDescendantsOnlyAreUnderIt(string trailing)
+    {
+        var root = _root + trailing.Replace('/', Path.DirectorySeparatorChar);
+
+        DirectoryReader.IsUnder(root, Path.Combine(_root, "a.yml")).ShouldBeTrue();
+        DirectoryReader.IsUnder(root, Path.Combine(_root, "sub", "b.yml")).ShouldBeTrue();
+        DirectoryReader.IsUnder(root, _root + "-sibling" + Path.DirectorySeparatorChar + "c.yml").ShouldBeFalse();
+        DirectoryReader.IsUnder(root, Path.Combine(Path.GetDirectoryName(_root)!, "d.yml")).ShouldBeFalse();
+    }
+
+    [Fact]
     public void GivenFileWithUtf8ByteOrderMark_WhenReading_ThenTheMarkIsNotPartOfTheText()
     {
         var path = Path.Combine(_root, "bom.yml");

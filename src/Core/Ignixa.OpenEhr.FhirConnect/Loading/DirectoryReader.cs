@@ -82,7 +82,7 @@ internal static class DirectoryReader
             return Rejected(path, LinkReason);
         }
 
-        if (!IsUnder(root, file))
+        if (!IsUnder(root.FullName, file.FullName))
         {
             return Rejected(path, "it is outside the loaded directory");
         }
@@ -124,10 +124,13 @@ internal static class DirectoryReader
         return root.Exists ? root : throw new DirectoryNotFoundException($"Could not find the FHIR Connect directory '{path}'.");
     }
 
-    private static bool IsUnder(DirectoryInfo root, FileInfo file)
+    /// <summary>True when <paramref name="filePath"/> lies below the directory <paramref name="rootPath"/> (both made absolute first).</summary>
+    internal static bool IsUnder(string rootPath, string filePath)
     {
-        var prefix = Path.TrimEndingDirectorySeparator(root.FullName) + Path.DirectorySeparatorChar;
-        return Path.GetFullPath(file.FullName).StartsWith(prefix, PathComparison);
+        // A volume root (C:\ or /) already ends with a separator; add one only when it is absent.
+        var root = Path.GetFullPath(rootPath);
+        var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        return Path.GetFullPath(filePath).StartsWith(prefix, PathComparison);
     }
 
     private static bool IsLink(FileAttributes attributes) => (attributes & FileAttributes.ReparsePoint) != 0;
