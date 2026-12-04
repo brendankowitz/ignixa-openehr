@@ -109,14 +109,14 @@ public static class OpenEhrJson
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="json"/> is null.</exception>
     /// <exception cref="ArgumentException"><typeparamref name="T"/> is not a registered RM type.</exception>
-    /// <exception cref="OpenEhrJsonException">The JSON does not describe a <typeparamref name="T"/>; the path locates the value.</exception>
+    /// <exception cref="OpenEhrJsonException">The JSON does not describe a <typeparamref name="T"/>, or its text is not valid Unicode; the path locates the value (<c>$</c> for a raw unpaired surrogate in a .NET string).</exception>
     /// <exception cref="JsonException">The text is not well-formed JSON, or nests deeper than 256 levels.</exception>
     public static T Deserialize<T>(string json)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(json);
         var staticType = RegisteredType(typeof(T));
-        using var document = JsonDocument.Parse(json, DocumentOptions);
+        using var document = ParseDocument(json);
         return (T)RmJsonReader.Read(document.RootElement, staticType);
     }
 
@@ -144,7 +144,7 @@ public static class OpenEhrJson
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="json"/> or <paramref name="rmTypeName"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="rmTypeName"/> is not registered.</exception>
-    /// <exception cref="OpenEhrJsonException">The JSON does not describe a value of that type; the path locates the value.</exception>
+    /// <exception cref="OpenEhrJsonException">The JSON does not describe a value of that type, or its text is not valid Unicode; the path locates the value (<c>$</c> for a raw unpaired surrogate in <paramref name="json"/>).</exception>
     /// <exception cref="JsonException">The text is not well-formed JSON, or nests deeper than 256 levels.</exception>
     public static object Deserialize(string json, string rmTypeName)
     {
@@ -155,12 +155,27 @@ public static class OpenEhrJson
             throw new ArgumentException($"RM type '{rmTypeName}' is not registered.", nameof(rmTypeName));
         }
 
-        using var document = JsonDocument.Parse(json, DocumentOptions);
+        using var document = ParseDocument(json);
         return RmJsonReader.Read(document.RootElement, staticType);
     }
 
-    private static RmTypeInfo RegisteredType(Type clrType) =>
-        RmTypeRegistry.TryGetByClrType(clrType, out var info)
+    /// <summary>
+    /// Parses a .NET string. It is transcoded to UTF-8 first, which fails with <see cref="ArgumentException"/>
+    /// on a raw unpaired surrogate; that is reported like the reader's own text errors, at the root.
+    /// </summary>
+    private static JsonDocument ParseDocument(string json)
+    {
+        try
+        {
+            return JsonDocument.Parse(json, DocumentOptions);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new OpenEhrJsonException("The JSON text is not valid Unicode (an unpaired surrogate)", RmJsonPath.Root.ToString(), ex);
+        }
+    }
+
+    private static RmTypeInfo RegisteredType(Type clrType) =>        RmTypeRegistry.TryGetByClrType(clrType, out var info)
             ? info
             : throw new ArgumentException($"{clrType} is not a registered RM type.", nameof(clrType));
 

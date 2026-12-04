@@ -382,6 +382,27 @@ public class OpenEhrJsonReaderTests
         error.JsonPath.ShouldBe(path);
     }
 
+    [Fact]
+    public void GivenUnpairedSurrogateEscapeInOctets_WhenDeserialized_ThenTheErrorNamesThePath()
+    {
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<DvMultimedia>("""{"_type":"DV_MULTIMEDIA","data":"\uD800"}"""));
+
+        error.JsonPath.ShouldBe("$.data");
+    }
+
+    [Fact]
+    public void GivenRawUnpairedSurrogateInTheInputString_WhenDeserialized_ThenBothStringOverloadsReportAJsonErrorAtTheRoot()
+    {
+        // A regular (not raw) literal: \uD800 here is a lone UTF-16 surrogate in the .NET string, not a JSON escape.
+        var json = "{\"_type\":\"DV_TEXT\",\"value\":\"a\uD800\"}";
+
+        var generic = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<DvText>(json));
+        var byName = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize(json, "DV_TEXT"));
+
+        generic.JsonPath.ShouldBe("$");
+        byName.JsonPath.ShouldBe("$");
+    }
+
     [Theory]
     [InlineData("""{"_type":"DV_TEXT","value":"#"}""", "$.value")]
     [InlineData("""{"_type":"DV_TEXT","#":"x"}""", "$")]

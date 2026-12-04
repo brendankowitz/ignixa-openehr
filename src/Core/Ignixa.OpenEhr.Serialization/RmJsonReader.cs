@@ -25,6 +25,7 @@ namespace Ignixa.OpenEhr.Serialization;
 internal static class RmJsonReader
 {
     private const string Any = "Any";
+    private const string InvalidUnicode = "is not valid Unicode (an unpaired surrogate or invalid UTF-8)";
 
     /// <exception cref="OpenEhrJsonException">The JSON does not describe a value of <paramref name="staticType"/>.</exception>
     public static object Read(JsonElement root, RmTypeInfo staticType) =>
@@ -135,9 +136,7 @@ internal static class RmJsonReader
         if (storage.ClrType == typeof(byte[]))
         {
             RequireKind(element, JsonValueKind.String, "a base64 JSON string", path);
-            return element.TryGetBytesFromBase64(out var octets)
-                ? octets
-                : throw new OpenEhrJsonException("Invalid base64 for an Array<Octet>", path.ToString());
+            return ReadOctets(element, path);
         }
 
         return logical.ContainerType == "Hash"
@@ -335,7 +334,7 @@ internal static class RmJsonReader
         }
         catch (InvalidOperationException ex)
         {
-            throw new OpenEhrJsonException("The string is not valid Unicode (an unpaired surrogate or invalid UTF-8)", path.ToString(), ex);
+            throw new OpenEhrJsonException($"The string {InvalidUnicode}", path.ToString(), ex);
         }
     }
 
@@ -348,8 +347,25 @@ internal static class RmJsonReader
         }
         catch (InvalidOperationException ex)
         {
-            throw new OpenEhrJsonException("A property name is not valid Unicode (an unpaired surrogate or invalid UTF-8)", objectPath.ToString(), ex);
+            throw new OpenEhrJsonException($"A property name {InvalidUnicode}", objectPath.ToString(), ex);
         }
+    }
+
+    /// <summary>Decodes base64 <c>Array&lt;Octet&gt;</c> text; undecodable text fails like <see cref="ReadText"/>.</summary>
+    private static byte[] ReadOctets(JsonElement element, RmJsonPath path)
+    {
+        bool decoded;
+        byte[]? octets;
+        try
+        {
+            decoded = element.TryGetBytesFromBase64(out octets);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new OpenEhrJsonException($"The string {InvalidUnicode}", path.ToString(), ex);
+        }
+
+        return decoded ? octets! : throw new OpenEhrJsonException("Invalid base64 for an Array<Octet>", path.ToString());
     }
 
     private static OpenEhrJsonException WrongKind(JsonElement element, string expected, RmJsonPath path) =>
