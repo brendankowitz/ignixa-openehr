@@ -5,6 +5,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Serialization.Tests;
@@ -13,6 +14,11 @@ namespace Ignixa.OpenEhr.Serialization.Tests;
 /// Embedding RM objects in a model serialized through a source-generated <see cref="JsonSerializerContext"/>
 /// (the trimming- and AOT-safe path): the public converter replaces the generated metadata for RM types.
 /// </summary>
+/// <remarks>
+/// Every call uses the <see cref="JsonTypeInfo{T}"/> overloads with the type info resolved from the configured
+/// options, as the README shows: the <c>(value, JsonSerializerOptions)</c> overloads are themselves annotated
+/// <c>[RequiresUnreferencedCode]</c>/<c>[RequiresDynamicCode]</c>, so they are not the AOT-safe usage.
+/// </remarks>
 public partial class OpenEhrJsonSourceGenerationTests
 {
     private const string EnvelopeJson =
@@ -22,11 +28,12 @@ public partial class OpenEhrJsonSourceGenerationTests
     public void GivenCreateOptionsOverASourceGeneratedContext_WhenRoundTripped_ThenTheCompositionIsCanonicalJson()
     {
         var options = OpenEhrJson.CreateOptions(SourceGeneratedEnvelopeContext.Default);
+        var typeInfo = EnvelopeTypeInfo(options);
 
-        var read = JsonSerializer.Deserialize<SourceGeneratedEnvelope>(EnvelopeJson, options)!;
+        var read = JsonSerializer.Deserialize(EnvelopeJson, typeInfo)!;
 
         read.Composition.Content.ShouldHaveSingleItem().ShouldBeOfType<Observation>();
-        JsonSerializer.Serialize(read, options).ShouldBe(EnvelopeJson);
+        JsonSerializer.Serialize(read, typeInfo).ShouldBe(EnvelopeJson);
         options.IsReadOnly.ShouldBeTrue();
         options.MaxDepth.ShouldBe(256);
     }
@@ -36,9 +43,11 @@ public partial class OpenEhrJsonSourceGenerationTests
     {
         var options = new JsonSerializerOptions { TypeInfoResolver = SourceGeneratedEnvelopeContext.Default, Converters = { OpenEhrJson.Converter } };
 
-        var read = JsonSerializer.Deserialize(EnvelopeJson, options.GetTypeInfo(typeof(SourceGeneratedEnvelope)))!;
+        var typeInfo = EnvelopeTypeInfo(options);
 
-        JsonSerializer.Serialize(read, options.GetTypeInfo(typeof(SourceGeneratedEnvelope))).ShouldBe(EnvelopeJson);
+        var read = JsonSerializer.Deserialize(EnvelopeJson, typeInfo)!;
+
+        JsonSerializer.Serialize(read, typeInfo).ShouldBe(EnvelopeJson);
     }
 
     [Fact]
@@ -47,11 +56,14 @@ public partial class OpenEhrJsonSourceGenerationTests
         var options = OpenEhrJson.CreateOptions(SourceGeneratedEnvelopeContext.Default);
 
         var error = Should.Throw<OpenEhrJsonException>(
-            () => JsonSerializer.Deserialize<SourceGeneratedEnvelope>("""{"Id":"e1","Composition":{"_type":"COMPOSITION","bogus":1}}""", options));
+            () => JsonSerializer.Deserialize("""{"Id":"e1","Composition":{"_type":"COMPOSITION","bogus":1}}""", EnvelopeTypeInfo(options)));
 
         error.JsonPath.ShouldBe("$.bogus");
         error.Path.ShouldBe("$.Composition");
     }
+
+    private static JsonTypeInfo<SourceGeneratedEnvelope> EnvelopeTypeInfo(JsonSerializerOptions options) =>
+        (JsonTypeInfo<SourceGeneratedEnvelope>)options.GetTypeInfo(typeof(SourceGeneratedEnvelope));
 
     public sealed record SourceGeneratedEnvelope(string Id, Composition Composition);
 

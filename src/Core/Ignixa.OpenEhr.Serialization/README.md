@@ -39,8 +39,12 @@ record CompositionEnvelope(string Id, Composition Composition);
 partial class EnvelopeContext : JsonSerializerContext;
 
 var options = OpenEhrJson.CreateOptions(EnvelopeContext.Default);
-var json = JsonSerializer.Serialize(envelope, options);
+var typeInfo = (JsonTypeInfo<CompositionEnvelope>)options.GetTypeInfo(typeof(CompositionEnvelope));
+var json = JsonSerializer.Serialize(envelope, typeInfo);
+var read = JsonSerializer.Deserialize(json, typeInfo);
 ```
+
+Use the `JsonTypeInfo<T>` overloads with the type info resolved from these options (not `EnvelopeContext.Default.CompositionEnvelope`, which would bypass the RM converter). The `JsonSerializer.Serialize(value, options)` overloads are themselves annotated `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, so they are not the AOT-safe call.
 
 `OpenEhrJson.Options` is the same over System.Text.Json's reflection-based resolver, created on first use; it is annotated `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. The standalone `Serialize` and `Deserialize` methods never use it. `MaxDepth` counts the whole document, so the envelope's own levels count toward it. Errors in an embedded RM object keep their RM-relative `JsonPath`; `JsonException.Path` is their path in the document. Syntax errors in the containing document are System.Text.Json's own, since `JsonSerializer` parses it.
 
