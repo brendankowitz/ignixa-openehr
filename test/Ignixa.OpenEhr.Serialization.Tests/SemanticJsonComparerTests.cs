@@ -12,156 +12,266 @@ public class SemanticJsonComparerTests
     [Fact]
     public void GivenIdenticalDocuments_WhenCompared_ThenThereIsNoDifference()
     {
-        Compare("""{"a":"x","b":[1,2],"c":{"d":true,"e":null}}""", """{"a":"x","b":[1,2],"c":{"d":true,"e":null}}""")
+        Compare(
+            "DV_TEXT",
+            """{"value":"x","mappings":[{"match":"="}],"language":{"code_string":"en"},"formatting":null}""",
+            """{"value":"x","mappings":[{"match":"="}],"language":{"code_string":"en"},"formatting":null}""")
             .ShouldBeNull();
     }
 
     [Fact]
     public void GivenReorderedProperties_WhenCompared_ThenThereIsNoDifference()
     {
-        Compare("""{"a":1,"b":{"c":2,"d":3}}""", """{"b":{"d":3,"c":2},"a":1}""").ShouldBeNull();
-    }
-
-    [Fact]
-    public void GivenAddedTypeNamingARegisteredConcreteType_WhenCompared_ThenThereIsNoDifference()
-    {
-        Compare("""{"code_string":"at1"}""", """{"_type":"CODE_PHRASE","code_string":"at1"}""").ShouldBeNull();
-    }
-
-    [Fact]
-    public void GivenAddedTypeOnANestedObject_WhenCompared_ThenThereIsNoDifference()
-    {
-        Compare("""{"_type":"ELEMENT","value":{"value":"x"}}""", """{"_type":"ELEMENT","value":{"_type":"DV_TEXT","value":"x"}}""")
-            .ShouldBeNull();
+        Compare("DV_QUANTITY", """{"magnitude":1,"units":"mg"}""", """{"units":"mg","magnitude":1}""").ShouldBeNull();
     }
 
     [Theory]
-    [InlineData("""{"a":null}""", """{}""")]
-    [InlineData("""{"a":[]}""", """{}""")]
-    [InlineData("""{"a":{}}""", """{}""")]
-    public void GivenInputPropertyThatIsNullOrEmpty_WhenOutputOmitsIt_ThenThereIsNoDifference(string input, string output)
+    [InlineData("""{"code_string":"at1"}""", """{"_type":"CODE_PHRASE","code_string":"at1"}""")]
+    [InlineData("""{"terminology_id":{"value":"local"}}""", """{"terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"}}""")]
+    public void GivenAddedTypeEqualToTheInferredSlotType_WhenCompared_ThenThereIsNoDifference(string input, string output)
     {
-        Compare(input, output).ShouldBeNull();
+        Compare("CODE_PHRASE", input, output).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenAddedTypeThatIsARegisteredSubtypeOfTheSlot_WhenCompared_ThenTheDifferenceNamesThePath()
+    {
+        var difference = Compare("PARTICIPATION", """{"function":{"value":"x"}}""", """{"function":{"_type":"DV_CODED_TEXT","value":"x"}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.function._type:");
+        difference.ShouldContain("DV_TEXT");
+    }
+
+    [Theory]
+    [InlineData("DV_NOPE")]
+    [InlineData("DATA_VALUE")]
+    [InlineData("CODE_PHRASE")]
+    public void GivenAddedTypeThatIsNotTheInferredSlotType_WhenCompared_ThenTheDifferenceNamesThePath(string addedType)
+    {
+        var difference = Compare("PARTICIPATION", """{"function":{"value":"x"}}""", $$$"""{"function":{"_type":"{{{addedType}}}","value":"x"}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.function._type:");
+    }
+
+    [Fact]
+    public void GivenAddedTypeOnTheRoot_WhenItIsNotTheStaticType_ThenTheDifferenceNamesTheRoot()
+    {
+        var difference = Compare("CODE_PHRASE", """{"code_string":"at1"}""", """{"_type":"TERMINOLOGY_ID","code_string":"at1"}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$._type:");
+    }
+
+    [Fact]
+    public void GivenInputTypeNull_WhenTheOutputAddsTheInferredType_ThenThereIsNoDifference()
+    {
+        Compare("PARTICIPATION", """{"function":{"_type":null,"value":"x"}}""", """{"function":{"_type":"DV_TEXT","value":"x"}}""")
+            .ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenInputTypeNull_WhenTheOutputAddsAnotherType_ThenTheDifferenceNamesThePath()
+    {
+        var difference = Compare("PARTICIPATION", """{"function":{"_type":null,"value":"x"}}""", """{"function":{"_type":"DV_CODED_TEXT","value":"x"}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.function._type:");
+    }
+
+    [Fact]
+    public void GivenInputTypeOnASubtype_WhenCompared_ThenItSelectsTheAttributesOfTheNextLevel()
+    {
+        // defining_code exists only on DV_CODED_TEXT; its CODE_PHRASE type is then inferred from that attribute.
+        Compare(
+            "PARTICIPATION",
+            """{"function":{"_type":"DV_CODED_TEXT","value":"x","defining_code":{"code_string":"at1"}}}""",
+            """{"function":{"_type":"DV_CODED_TEXT","value":"x","defining_code":{"_type":"CODE_PHRASE","code_string":"at1"}}}""")
+            .ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenInputTypeThatDiffersFromTheOutputType_WhenCompared_ThenTheDifferenceNamesThePath()
+    {
+        var difference = Compare(
+            "PARTICIPATION",
+            """{"function":{"_type":"DV_CODED_TEXT","value":"x"}}""",
+            """{"function":{"_type":"DV_TEXT","value":"x"}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.function._type:");
+    }
+
+    [Fact]
+    public void GivenInputTypeThatDoesNotFitTheSlot_WhenCompared_ThenTheDifferenceNamesThePath()
+    {
+        var difference = Compare("PARTICIPATION", """{"function":{"_type":"CODE_PHRASE"}}""", """{"function":{"_type":"CODE_PHRASE"}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.function._type:");
+    }
+
+    [Fact]
+    public void GivenAnAttributeTheTypeDoesNotHave_WhenCompared_ThenTheDifferenceNamesThePath()
+    {
+        var difference = Compare("DV_TEXT", """{"value":"x","nope":1}""", """{"value":"x","nope":1}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.nope:");
+    }
+
+    [Theory]
+    [InlineData("""{"hyperlink":null}""", """{}""")]
+    [InlineData("""{"mappings":[]}""", """{}""")]
+    [InlineData("""{"hyperlink":null}""", """{"hyperlink":null}""")]
+    public void GivenInputPropertyThatIsNullOrAnEmptyArray_WhenOutputOmitsIt_ThenThereIsNoDifference(string input, string output)
+    {
+        Compare("DV_TEXT", input, output).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenEmptyInputObject_WhenOutputOmitsIt_ThenTheDifferenceNamesThePath()
+    {
+        var difference = Compare("PARTICIPATION", """{"function":{}}""", """{}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.function:");
+    }
+
+    [Fact]
+    public void GivenEmptyInputObject_WhenOutputAddsTheInferredType_ThenThereIsNoDifference()
+    {
+        Compare("PARTICIPATION", """{"function":{}}""", """{"function":{"_type":"DV_TEXT"}}""").ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenEmptyInputObject_WhenOutputAddsAnotherType_ThenTheDifferenceNamesThePath()
+    {
+        var difference = Compare("PARTICIPATION", """{"function":{}}""", """{"function":{"_type":"DV_CODED_TEXT"}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.function._type:");
     }
 
     [Theory]
     [InlineData("120", "120.0")]
+    [InlineData("120", "1.2e2")]
+    [InlineData("120.0", "1.2E+2")]
     [InlineData("1.50", "1.5")]
     [InlineData("1E2", "100")]
+    [InlineData("0.00120", "1.2e-3")]
     [InlineData("-0.0", "0")]
+    [InlineData("1E+400", "10E+399")]
     public void GivenEqualNumbersWithDifferentText_WhenCompared_ThenThereIsNoDifference(string input, string output)
     {
-        Compare($$"""{"n":{{input}}}""", $$"""{"n":{{output}}}""").ShouldBeNull();
+        Compare("DV_QUANTITY", $$"""{"magnitude":{{input}}}""", $$"""{"magnitude":{{output}}}""").ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("1e-29", "2e-29")]
+    [InlineData("1e-400", "2e-400")]
+    [InlineData("0.1", "0.10000000000000001")]
+    [InlineData("120", "121")]
+    [InlineData("120", "-120")]
+    [InlineData("120", "1.2e3")]
+    [InlineData("1E+400", "1E+401")]
+    public void GivenDifferentNumbers_WhenCompared_ThenTheDifferenceNamesThePath(string input, string output)
+    {
+        var difference = Compare("DV_QUANTITY", $$"""{"magnitude":{{input}}}""", $$"""{"magnitude":{{output}}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.magnitude:");
     }
 
     [Fact]
     public void GivenChangedString_WhenCompared_ThenTheDifferenceNamesThePath()
     {
-        var difference = Compare("""{"a":{"b":"x"}}""", """{"a":{"b":"y"}}""");
+        var difference = Compare("DV_TEXT", """{"language":{"code_string":"en"}}""", """{"language":{"code_string":"fr"}}""");
 
-        difference.ShouldNotBeNull().ShouldStartWith("$.a.b:");
+        difference.ShouldNotBeNull().ShouldStartWith("$.language.code_string:");
     }
 
     [Fact]
     public void GivenMissingProperty_WhenCompared_ThenTheDifferenceNamesThePath()
     {
-        var difference = Compare("""{"a":1,"b":2}""", """{"a":1}""");
+        var difference = Compare("DV_QUANTITY", """{"magnitude":1,"units":"mg"}""", """{"magnitude":1}""");
 
-        difference.ShouldNotBeNull().ShouldStartWith("$.b:");
+        difference.ShouldNotBeNull().ShouldStartWith("$.units:");
     }
 
     [Fact]
     public void GivenReorderedArray_WhenCompared_ThenTheDifferenceNamesTheIndex()
     {
-        var difference = Compare("""{"a":[1,2,3]}""", """{"a":[1,3,2]}""");
+        var difference = Compare("DV_TEXT", """{"mappings":[{"match":"="},{"match":"<"}]}""", """{"mappings":[{"match":"<"},{"match":"="}]}""");
 
-        difference.ShouldNotBeNull().ShouldStartWith("$.a[1]:");
+        difference.ShouldNotBeNull().ShouldStartWith("$.mappings[0].match:");
     }
 
     [Fact]
     public void GivenArrayWithDifferentLength_WhenCompared_ThenTheDifferenceNamesTheArray()
     {
-        var difference = Compare("""{"a":[1,2]}""", """{"a":[1,2,3]}""");
+        var difference = Compare("DV_TEXT", """{"mappings":[{"match":"="}]}""", """{"mappings":[{"match":"="},{"match":"<"}]}""");
 
-        difference.ShouldNotBeNull().ShouldStartWith("$.a:");
+        difference.ShouldNotBeNull().ShouldStartWith("$.mappings:");
     }
 
     [Fact]
     public void GivenExtraPropertyInOutput_WhenCompared_ThenTheDifferenceNamesThePath()
     {
-        var difference = Compare("""{"a":1}""", """{"a":1,"extra":"x"}""");
+        var difference = Compare("DV_QUANTITY", """{"magnitude":1}""", """{"magnitude":1,"units":"mg"}""");
 
-        difference.ShouldNotBeNull().ShouldStartWith("$.extra:");
+        difference.ShouldNotBeNull().ShouldStartWith("$.units:");
     }
 
     [Fact]
-    public void GivenExtraPropertyOverAnInputThatWasNull_WhenCompared_ThenTheDifferenceNamesThePath()
+    public void GivenInputPropertyThatWasNull_WhenOutputHasAValue_ThenTheDifferenceNamesThePath()
     {
-        var difference = Compare("""{"a":null}""", """{"a":"x"}""");
+        var difference = Compare("DV_QUANTITY", """{"units":null}""", """{"units":"mg"}""");
 
-        difference.ShouldNotBeNull().ShouldStartWith("$.a:");
-    }
-
-    [Fact]
-    public void GivenAddedTypeThatIsNotARegisteredType_WhenCompared_ThenTheDifferenceNamesThePath()
-    {
-        var difference = Compare("""{"a":1}""", """{"_type":"DV_NOPE","a":1}""");
-
-        difference.ShouldNotBeNull().ShouldStartWith("$._type:");
-    }
-
-    [Fact]
-    public void GivenAddedTypeThatIsAbstract_WhenCompared_ThenTheDifferenceNamesThePath()
-    {
-        var difference = Compare("""{"a":1}""", """{"_type":"DATA_VALUE","a":1}""");
-
-        difference.ShouldNotBeNull().ShouldStartWith("$._type:");
-    }
-
-    [Fact]
-    public void GivenChangedType_WhenCompared_ThenTheDifferenceNamesThePath()
-    {
-        var difference = Compare("""{"_type":"DV_TEXT","value":"x"}""", """{"_type":"DV_CODED_TEXT","value":"x"}""");
-
-        difference.ShouldNotBeNull().ShouldStartWith("$._type:");
-    }
-
-    [Fact]
-    public void GivenDifferentNumber_WhenCompared_ThenTheDifferenceNamesThePath()
-    {
-        var difference = Compare("""{"a":[{"n":120}]}""", """{"a":[{"n":121}]}""");
-
-        difference.ShouldNotBeNull().ShouldStartWith("$.a[0].n:");
+        difference.ShouldNotBeNull().ShouldStartWith("$.units:");
     }
 
     [Fact]
     public void GivenNumberWhereStringWasExpected_WhenCompared_ThenTheDifferenceNamesThePath()
     {
-        var difference = Compare("""{"a":"1"}""", """{"a":1}""");
+        var difference = Compare("DV_QUANTITY", """{"units":"1"}""", """{"units":1}""");
 
-        difference.ShouldNotBeNull().ShouldStartWith("$.a:");
+        difference.ShouldNotBeNull().ShouldStartWith("$.units:");
     }
 
     [Fact]
     public void GivenBooleanFlipped_WhenCompared_ThenTheDifferenceNamesThePath()
     {
-        var difference = Compare("""{"a":true}""", """{"a":false}""");
+        var difference = Compare("DV_BOOLEAN", """{"value":true}""", """{"value":false}""");
 
-        difference.ShouldNotBeNull().ShouldStartWith("$.a:");
+        difference.ShouldNotBeNull().ShouldStartWith("$.value:");
     }
 
     [Fact]
-    public void GivenPropertyNameThatIsNotAnIdentifier_WhenCompared_ThenThePathUsesBrackets()
+    public void GivenHashOfObjects_WhenTheOutputAddsTheInferredValueType_ThenThereIsNoDifference()
     {
-        var difference = Compare("""{"details":{"en-GB":"x"}}""", """{"details":{"en-GB":"y"}}""");
-
-        difference.ShouldNotBeNull().ShouldStartWith("$.details['en-GB']:");
+        // Hash keys are not attributes, and each value is a slot of the hash's value type.
+        Compare(
+            "RESOURCE_DESCRIPTION",
+            """{"details":{"en-GB":{"purpose":"p"}}}""",
+            """{"details":{"en-GB":{"_type":"RESOURCE_DESCRIPTION_ITEM","purpose":"p"}}}""")
+            .ShouldBeNull();
     }
 
-    private static string? Compare(string input, string output)
+    [Fact]
+    public void GivenHashOfObjects_WhenTheOutputAddsAnotherType_ThenTheDifferenceNamesThePath()
+    {
+        var difference = Compare(
+            "RESOURCE_DESCRIPTION",
+            """{"details":{"en-GB":{"purpose":"p"}}}""",
+            """{"details":{"en-GB":{"_type":"CODE_PHRASE","purpose":"p"}}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.details['en-GB']._type:");
+    }
+
+    [Fact]
+    public void GivenHashOfStrings_WhenAValueChanges_ThenThePathUsesBrackets()
+    {
+        var difference = Compare("RESOURCE_DESCRIPTION", """{"original_author":{"name":"a"}}""", """{"original_author":{"name":"b"}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.original_author['name']:");
+    }
+
+    private static string? Compare(string rmTypeName, string input, string output)
     {
         using var inputDocument = JsonDocument.Parse(input);
         using var outputDocument = JsonDocument.Parse(output);
-        return SemanticJsonComparer.FirstDifference(inputDocument.RootElement, outputDocument.RootElement);
+        return SemanticJsonComparer.FirstDifference(inputDocument.RootElement, outputDocument.RootElement, rmTypeName);
     }
 }

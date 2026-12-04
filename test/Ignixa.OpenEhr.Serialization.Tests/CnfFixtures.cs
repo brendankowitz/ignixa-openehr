@@ -6,9 +6,10 @@
 namespace Ignixa.OpenEhr.Serialization.Tests;
 
 /// <summary>
-/// The vendored openEHR CNF canonical JSON fixtures (<c>vendor/openehr-cnf-compositions</c>), copied to
-/// <c>cnf/</c> beside the test assembly. Each member yields one theory row per file, so a failure names the
-/// fixture. Rows are paths relative to <c>cnf/</c> with forward slashes.
+/// The vendored openEHR CNF canonical JSON fixtures (<c>vendor/openehr-cnf-compositions</c>). The inventory
+/// comes from that source directory; the bytes are read from the copy beside the test assembly
+/// (<c>cnf/</c>, made by the csproj), so a file the copy misses fails by name. Each member yields one theory
+/// row per file, so a failure names the fixture. Rows are paths relative to the fixture root with forward slashes.
 /// </summary>
 internal static class CnfFixtures
 {
@@ -27,6 +28,8 @@ internal static class CnfFixtures
 
     private static readonly string Root = Path.Combine(AppContext.BaseDirectory, "cnf");
 
+    private static readonly Lazy<string> SourceRoot = new(FindSourceRoot);
+
     public static TheoryData<string> Compositions => ToTheoryData(CompositionPaths());
 
     public static TheoryData<string> EhrStatuses => ToTheoryData(Matching("ehr/valid/", "query/data_load/ehrs/"));
@@ -38,7 +41,10 @@ internal static class CnfFixtures
 
     public static TheoryData<string> InvalidRmPayloads => ToTheoryData(NotValidRmPayloads);
 
-    /// <summary>Fixtures that are neither positive nor a listed negative; empty unless the vendored set gains a file nobody wired up.</summary>
+    /// <summary>
+    /// Source fixtures under <c>vendor/openehr-cnf-compositions</c> that are neither positive nor a listed
+    /// negative; empty unless the vendored set gains a file nobody wired up.
+    /// </summary>
     public static IReadOnlyList<string> Uncovered() =>
         [.. AllPaths()
             .Except(CompositionPaths())
@@ -46,6 +52,9 @@ internal static class CnfFixtures
             .Except(ContributionPaths())
             .Except(NotValidRmPayloads)
             .Except(AllPaths().Where(path => path.EndsWith(InvalidWrongStructureSuffix, StringComparison.Ordinal)))];
+
+    /// <summary>Source fixtures that are missing from the copied set the theories read; empty when the csproj glob copies them all.</summary>
+    public static IReadOnlyList<string> NotCopied() => [.. AllPaths().Except(CopiedPaths())];
 
     public static byte[] ReadBytes(string path) => File.ReadAllBytes(Path.Combine(Root, path));
 
@@ -66,10 +75,28 @@ internal static class CnfFixtures
     private static bool IsDirectChildOf(string path, string directory) =>
         path.StartsWith(directory, StringComparison.Ordinal) && !path.AsSpan(directory.Length).Contains('/');
 
-    private static IEnumerable<string> AllPaths() =>
-        Directory.EnumerateFiles(Root, "*.json", SearchOption.AllDirectories)
-            .Select(file => Path.GetRelativePath(Root, file).Replace('\\', '/'))
+    private static IEnumerable<string> AllPaths() => Inventory(SourceRoot.Value);
+
+    private static IEnumerable<string> CopiedPaths() => Inventory(Root);
+
+    private static IEnumerable<string> Inventory(string directory) =>
+        Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(directory, file).Replace('\\', '/'))
             .Order(StringComparer.Ordinal);
+
+    private static string FindSourceRoot()
+    {
+        // The source directory, not the copied one: a fixture the csproj glob fails to copy must still be seen.
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "All.slnx")))
+            {
+                return Path.Combine(directory.FullName, "vendor", "openehr-cnf-compositions");
+            }
+        }
+
+        throw new DirectoryNotFoundException("All.slnx was not found in any parent of " + AppContext.BaseDirectory);
+    }
 
     private static TheoryData<string> ToTheoryData(IEnumerable<string> paths) => [.. paths];
 }

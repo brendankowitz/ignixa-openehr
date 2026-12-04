@@ -4,8 +4,8 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Serialization.Tests;
@@ -27,38 +27,50 @@ namespace Ignixa.OpenEhr.Serialization.Tests;
 /// Arrays are ordered.
 /// </item>
 /// <item>
-/// <b>The output may add <c>_type</c> where the input omitted it.</b> Decision 2 is "always emit
-/// <c>_type</c>", and the reader treats a missing <c>_type</c> as the slot's static type, so the added value
-/// is the type the reader inferred. The comparer does not know slot types, so it accepts an added
-/// <c>_type</c> only when it names a registered, concrete RM type; the round-trip tests additionally
-/// check that the output is stable when read and written again. A <c>_type</c> that is present in both
-/// must be equal, and an added <c>_type</c> is the only property the output may add.
+/// <b>The output may add <c>_type</c> where the input has none, and only the inferred type.</b> Decision 2
+/// is "always emit <c>_type</c>", and the reader treats a missing <c>_type</c> (or <c>null</c>) as the slot's
+/// static type. The comparer follows the registry metadata down the tree: the static type of the root is the
+/// one the caller names; the static type of a nested object is the declared RM type of the attribute that
+/// holds it (the element type for a list, set or hash value). An added <c>_type</c> must equal the generic
+/// name of that static type, so a registered subtype such as <c>DV_CODED_TEXT</c> in a <c>DV_TEXT</c> slot is
+/// a difference. Where the input has a <c>_type</c>, it is resolved against the slot exactly as the reader
+/// does and selects the attributes of the next level; it must then be equal in the output. An input property
+/// the resolved type does not have is a difference.
 /// </item>
 /// <item>
-/// <b>Input properties whose value is <c>null</c>, <c>[]</c> or <c>{}</c> count as absent.</b> The writer
-/// omits null attributes and empty containers (C-JSON@1), and the reader treats a <c>null</c> property as
-/// absent, so the information they carry is not lost. This applies to input only: an output property is
-/// never ignored, and an empty object that is nested inside another value is not collapsed.
+/// <b>Input properties whose value is <c>null</c> or <c>[]</c> count as absent.</b> The writer omits null
+/// attributes and empty containers (C-JSON@1), and the reader treats a <c>null</c> property as absent, so
+/// nothing is lost. This applies to input only; an empty input object <c>{}</c> is an object like any other
+/// (the output may add only its inferred <c>_type</c>), and an output property is never ignored.
 /// </item>
 /// <item>
-/// <b>Numbers compare by value, not text</b> (<c>120</c> equals <c>120.0</c>, <c>1E2</c> and <c>1.50</c>
-/// equals <c>1.5</c>): openEHR defines a Real by value and the writer emits the shortest round-tripping
-/// form. They are compared as <see cref="decimal"/>; a value that does not fit a decimal (for example
-/// <c>1E+30</c>) is compared as <see cref="double"/>. A number never equals a string.
+/// <b>Numbers compare by exact decimal value, not text</b> (<c>120</c> equals <c>120.0</c> and <c>1.2e2</c>;
+/// <c>-0.0</c> equals <c>0</c>). The sign, mantissa digits and exponent of the raw token are normalised with
+/// string and <see cref="BigInteger"/> arithmetic, so no floating-point or decimal rounding can make two
+/// different numbers equal. A number never equals a string.
 /// </item>
 /// </list>
 /// <para>
 /// Strings are compared by their decoded value, ordinally, so a different escape sequence for the same text
 /// is not a difference here. <see cref="TemporalTextComparer"/> covers that for temporal values, where the
-/// exact bytes matter. Booleans and <c>null</c> inside arrays compare exactly.
+/// exact bytes matter. Booleans compare exactly. Hash keys are not attributes: each hash value is compared
+/// against the hash's value type.
 /// </para>
 /// </remarks>
-internal static partial class SemanticJsonComparer
+internal static class SemanticJsonComparer
 {
-    /// <summary>Returns the first difference as <c>"$.path: reason"</c>, or null when the documents are equivalent.</summary>
-    public static string? FirstDifference(JsonElement input, JsonElement output) => Compare(input, output, "$");
+    private const string TypeProperty = "_type";
 
-    private static string? Compare(JsonElement input, JsonElement output, string path)
+    /// <summary>
+    /// Returns the first difference as <c>"$.path: reason"</c>, or null when the documents are equivalent.
+    /// </summary>
+    /// <param name="input">The fixture.</param>
+    /// <param name="output">What the serializer wrote from it.</param>
+    /// <param name="rmTypeName">The registered static RM type the fixture was read as (<c>COMPOSITION</c>).</param>
+    public static string? FirstDifference(JsonElement input, JsonElement output, string rmTypeName) =>
+        CompareValue(input, output, "$", Slot.Root(RmTypeRegistry.Get(rmTypeName)));
+
+    private static string? CompareValue(JsonElement input, JsonElement output, string path, Slot slot)
     {
         if (input.ValueKind != output.ValueKind)
         {
@@ -67,66 +79,131 @@ internal static partial class SemanticJsonComparer
 
         return input.ValueKind switch
         {
-            JsonValueKind.Object => CompareObjects(input, output, path),
-            JsonValueKind.Array => CompareArrays(input, output, path),
+            JsonValueKind.Object => CompareObjects(input, output, path, slot),
+            JsonValueKind.Array => CompareArrays(input, output, path, slot),
             JsonValueKind.String => input.GetString() == output.GetString()
                 ? null
                 : $"{path}: expected {Describe(input)} but the output has {Describe(output)}",
             JsonValueKind.Number => NumbersEqual(input, output)
                 ? null
-                : $"{path}: expected number {input.GetRawText()} but the output has {output.GetRawText()}",
+                : $"{path}: expected {Describe(input)} but the output has {Describe(output)}",
             _ => null,
         };
     }
 
-    private static string? CompareObjects(JsonElement input, JsonElement output, string path)
+    private static string? CompareObjects(JsonElement input, JsonElement output, string path, Slot slot)
     {
+        var (logical, typeProblem) = ResolveLogicalType(input, path, slot);
+        if (logical is null)
+        {
+            return typeProblem;
+        }
+
         foreach (var property in input.EnumerateObject())
         {
-            if (IsAbsentEquivalent(property.Value))
+            if (IsAbsent(property.Value))
             {
                 continue;
             }
 
-            var propertyPath = Property(path, property.Name);
+            var propertyPath = $"{path}.{property.Name}";
             if (!output.TryGetProperty(property.Name, out var outputValue))
             {
                 return $"{propertyPath}: expected {Describe(property.Value)} but the output omits it";
             }
 
-            var difference = Compare(property.Value, outputValue, propertyPath);
+            var difference = property.Name == TypeProperty
+                ? CompareValue(property.Value, outputValue, propertyPath, slot)
+                : CompareAttribute(property, outputValue, propertyPath, logical);
             if (difference is not null)
             {
                 return difference;
             }
         }
 
+        return CompareOutputOnlyProperties(input, output, path, logical);
+    }
+
+    private static string? CompareAttribute(JsonProperty input, JsonElement output, string path, RmTypeInfo owner)
+    {
+        var attribute = owner.FindAttribute(input.Name);
+        if (attribute is null)
+        {
+            return $"{path}: the input has a property that RM type {owner.RmName} does not have";
+        }
+
+        var slot = Slot.For(attribute);
+        if (!attribute.IsContainer || attribute.ClrType == typeof(byte[]))
+        {
+            return CompareValue(input.Value, output, path, slot);
+        }
+
+        if (input.Value.ValueKind != output.ValueKind)
+        {
+            return $"{path}: expected {Describe(input.Value)} but the output has {Describe(output)}";
+        }
+
+        return attribute.ContainerType == "Hash"
+            ? CompareHash(input.Value, output, path, slot)
+            : CompareArrays(input.Value, output, path, slot);
+    }
+
+    /// <summary>An output property is either the input's null/empty echo, or must be the inferred <c>_type</c>.</summary>
+    private static string? CompareOutputOnlyProperties(JsonElement input, JsonElement output, string path, RmTypeInfo logical)
+    {
         foreach (var property in output.EnumerateObject())
         {
-            if (input.TryGetProperty(property.Name, out var inputValue))
+            var propertyPath = $"{path}.{property.Name}";
+            if (input.TryGetProperty(property.Name, out var inputValue) && !IsAbsent(inputValue))
             {
-                // A retained input value was compared above; a null or empty one may only be echoed unchanged.
-                var echoDifference = IsAbsentEquivalent(inputValue)
-                    ? Compare(inputValue, property.Value, Property(path, property.Name))
-                    : null;
-                if (echoDifference is not null)
+                continue;
+            }
+
+            if (property.Name == TypeProperty)
+            {
+                if (property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() != logical.RmGenericName)
                 {
-                    return echoDifference;
+                    return $"{propertyPath}: the output adds {Describe(property.Value)} but the inferred type is \"{logical.RmGenericName}\"";
                 }
 
                 continue;
             }
 
-            if (!IsInferredType(property))
+            var echoed = input.TryGetProperty(property.Name, out inputValue)
+                && inputValue.ValueKind == property.Value.ValueKind
+                && IsAbsent(property.Value);
+            if (!echoed)
             {
-                return $"{Property(path, property.Name)}: the output adds {Describe(property.Value)} that the input does not have";
+                return $"{propertyPath}: the output adds {Describe(property.Value)} that the input does not have";
             }
         }
 
         return null;
     }
 
-    private static string? CompareArrays(JsonElement input, JsonElement output, string path)
+    /// <summary>The RM type of the object: the input <c>_type</c> resolved in the slot, else the slot's static type.</summary>
+    private static (RmTypeInfo? Logical, string? Problem) ResolveLogicalType(JsonElement input, string path, Slot slot)
+    {
+        var typePath = $"{path}.{TypeProperty}";
+        if (!input.TryGetProperty(TypeProperty, out var type) || type.ValueKind == JsonValueKind.Null)
+        {
+            return slot.Declared is { IsAbstract: false } declared
+                ? (declared, null)
+                : (null, $"{path}: the input has no _type and the static type {slot.Declared?.RmName ?? "(not an RM type)"} is not concrete");
+        }
+
+        if (type.ValueKind != JsonValueKind.String)
+        {
+            return (null, $"{typePath}: expected a string but the input has {Describe(type)}");
+        }
+
+        var logical = slot.Resolve(type.GetString()!);
+        return logical is null
+            ? (null, $"{typePath}: {Describe(type)} does not fit the static type {slot.Declared?.RmName ?? "(not an RM type)"}")
+            : (logical, null);
+    }
+
+    private static string? CompareArrays(JsonElement input, JsonElement output, string path, Slot slot)
     {
         var inputLength = input.GetArrayLength();
         var outputLength = output.GetArrayLength();
@@ -137,7 +214,7 @@ internal static partial class SemanticJsonComparer
 
         for (var index = 0; index < inputLength; index++)
         {
-            var difference = Compare(input[index], output[index], $"{path}[{index}]");
+            var difference = CompareValue(input[index], output[index], $"{path}[{index}]", slot);
             if (difference is not null)
             {
                 return difference;
@@ -147,28 +224,82 @@ internal static partial class SemanticJsonComparer
         return null;
     }
 
-    // Only reached for an output property the input does not have at all, so a _type here was omitted.
-    private static bool IsInferredType(JsonProperty outputProperty) =>
-        outputProperty.Name == "_type"
-        && outputProperty.Value.ValueKind == JsonValueKind.String
-        && RmTypeRegistry.TryGet(outputProperty.Value.GetString()!, out var type)
-        && !type.IsAbstract;
+    private static string? CompareHash(JsonElement input, JsonElement output, string path, Slot slot)
+    {
+        foreach (var entry in input.EnumerateObject())
+        {
+            var entryPath = $"{path}['{entry.Name}']";
+            if (!output.TryGetProperty(entry.Name, out var outputValue))
+            {
+                return $"{entryPath}: expected {Describe(entry.Value)} but the output omits it";
+            }
 
-    private static bool IsAbsentEquivalent(JsonElement value) => value.ValueKind switch
+            var difference = CompareValue(entry.Value, outputValue, entryPath, slot);
+            if (difference is not null)
+            {
+                return difference;
+            }
+        }
+
+        foreach (var entry in output.EnumerateObject())
+        {
+            if (!input.TryGetProperty(entry.Name, out _))
+            {
+                return $"{path}['{entry.Name}']: the output adds {Describe(entry.Value)} that the input does not have";
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsAbsent(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.Null => true,
         JsonValueKind.Array => value.GetArrayLength() == 0,
-        JsonValueKind.Object => !value.EnumerateObject().MoveNext(),
         _ => false,
     };
 
     private static bool NumbersEqual(JsonElement input, JsonElement output) =>
-        input.TryGetDecimal(out var inputDecimal) && output.TryGetDecimal(out var outputDecimal)
-            ? inputDecimal == outputDecimal
-            : input.GetDouble() == output.GetDouble();
+        Normalise(input.GetRawText()) == Normalise(output.GetRawText());
 
-    private static string Property(string path, string name) =>
-        SimpleName().IsMatch(name) ? $"{path}.{name}" : $"{path}['{name}']";
+    /// <summary>
+    /// Reduces a JSON number token to sign, significant digits without leading or trailing zeros, and the
+    /// power of ten of the last digit, so equal values have equal results. Zero has no sign or digits.
+    /// </summary>
+    private static NormalisedNumber Normalise(string token)
+    {
+        var rest = token.AsSpan();
+        var negative = rest.StartsWith("-");
+        if (negative)
+        {
+            rest = rest[1..];
+        }
+
+        BigInteger exponent = 0;
+        var exponentAt = rest.IndexOfAny('e', 'E');
+        if (exponentAt >= 0)
+        {
+            exponent = BigInteger.Parse(rest[(exponentAt + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+            rest = rest[..exponentAt];
+        }
+
+        var pointAt = rest.IndexOf('.');
+        string digits;
+        if (pointAt >= 0)
+        {
+            exponent -= rest.Length - pointAt - 1;
+            digits = string.Concat(rest[..pointAt], rest[(pointAt + 1)..]);
+        }
+        else
+        {
+            digits = rest.ToString();
+        }
+
+        var significant = digits.TrimStart('0');
+        var trimmed = significant.TrimEnd('0');
+        exponent += significant.Length - trimmed.Length;
+        return trimmed.Length == 0 ? new NormalisedNumber(false, string.Empty, 0) : new NormalisedNumber(negative, trimmed, exponent);
+    }
 
     private static string Describe(JsonElement value) => value.ValueKind switch
     {
@@ -181,6 +312,19 @@ internal static partial class SemanticJsonComparer
         _ => value.ValueKind.ToString(),
     };
 
-    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
-    private static partial Regex SimpleName();
+    private readonly record struct NormalisedNumber(bool Negative, string Digits, BigInteger Exponent);
+
+    /// <summary>Where a value sits: its static RM type, and the attribute that declares it (null at the root).</summary>
+    private sealed record Slot(RmTypeInfo? Declared, RmAttributeInfo? Attribute)
+    {
+        public static Slot Root(RmTypeInfo declared) => new(declared, null);
+
+        public static Slot For(RmAttributeInfo attribute) =>
+            new(RmTypeRegistry.TryGet(attribute.RmTypeName, out var declared) ? declared : null, attribute);
+
+        /// <summary>Resolves a <c>_type</c> in this slot by the reader's rules; null when it does not fit.</summary>
+        public RmTypeInfo? Resolve(string typeName) => Attribute is null
+            ? Declared!.TryResolveValueType(typeName, out var rootResolution) ? rootResolution.Logical : null
+            : Attribute.TryResolveValueType(typeName, out var resolution) ? resolution.Logical : null;
+    }
 }

@@ -32,6 +32,12 @@ public class CnfCanonicalJsonRoundTripTests
         CnfFixtures.Uncovered().ShouldBeEmpty();
     }
 
+    [Fact]
+    public void GivenTheVendoredFixtures_WhenTheTestsAreBuilt_ThenEveryFileIsCopiedToTheOutput()
+    {
+        CnfFixtures.NotCopied().ShouldBeEmpty();
+    }
+
     [Theory]
     [MemberData(nameof(InvalidRmPayloads))]
     public void GivenFixtureThatIsNotAValidRmPayload_WhenAVersionIsDeserialized_ThenTheErrorNamesThePathAndTypes(string path)
@@ -130,7 +136,7 @@ public class CnfCanonicalJsonRoundTripTests
     {
         using var output = RoundTrip(input, rmTypeName);
 
-        SemanticJsonComparer.FirstDifference(input, output.RootElement).ShouldBeNull();
+        SemanticJsonComparer.FirstDifference(input, output.RootElement, rmTypeName).ShouldBeNull();
         TemporalTextComparer.Compare(input, output.RootElement).Difference.ShouldBeNull();
     }
 
