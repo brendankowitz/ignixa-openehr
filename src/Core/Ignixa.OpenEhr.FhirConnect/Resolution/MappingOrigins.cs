@@ -17,7 +17,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Resolution;
 /// </summary>
 internal sealed class MappingOrigins
 {
-    private readonly ConditionalWeakTable<Mapping, Origin> _origins = [];
+    private readonly ConditionalWeakTable<Mapping, MappingOrigin> _origins = [];
 
     /// <summary>Records the origin of every mapping in a document's tree.</summary>
     public void Register(SourceFile file, IReadOnlyList<Mapping> mappings) => Register(file, mappings, "/mappings");
@@ -35,7 +35,7 @@ internal sealed class MappingOrigins
         return origin.File.Fatal(code, key is null ? origin.Pointer : JsonPointerText.Append(origin.Pointer, key), message);
     }
 
-    private Origin Find(Mapping mapping) =>
+    private MappingOrigin Find(Mapping mapping) =>
         _origins.TryGetValue(mapping, out var origin)
             ? origin
             : throw new InvalidOperationException($"mapping '{mapping.Name}' has no recorded origin; every merged mapping must be derived from a registered one");
@@ -46,7 +46,7 @@ internal sealed class MappingOrigins
         {
             var mapping = mappings[i];
             var itemPointer = JsonPointerText.Append(pointer, i);
-            _origins.AddOrUpdate(mapping, new Origin(file, itemPointer));
+            _origins.AddOrUpdate(mapping, new MappingOrigin(file, itemPointer));
             Register(file, mapping.FollowedBy, $"{itemPointer}/followedBy/mappings");
             if (mapping.Reference is { } reference)
             {
@@ -54,6 +54,4 @@ internal sealed class MappingOrigins
             }
         }
     }
-
-    private sealed record Origin(SourceFile File, string Pointer);
 }

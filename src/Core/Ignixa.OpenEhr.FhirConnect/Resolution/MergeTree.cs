@@ -210,22 +210,4 @@ internal sealed class MergeTree
 
         return nodes;
     }
-
-    private sealed class TreeKeyComparer : IComparer<List<int>>
-    {
-        public static TreeKeyComparer Instance { get; } = new();
-
-        public int Compare(List<int>? x, List<int>? y)
-        {
-            for (var i = 0; i < Math.Min(x!.Count, y!.Count); i++)
-            {
-                if (x[i] != y[i])
-                {
-                    return x[i].CompareTo(y[i]);
-                }
-            }
-
-            return x.Count.CompareTo(y.Count);
-        }
-    }
 }
