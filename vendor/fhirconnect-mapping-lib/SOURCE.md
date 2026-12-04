@@ -5,7 +5,7 @@
 - Licence: Apache-2.0 (see `LICENSE`, verbatim from upstream; upstream has no root `NOTICE` at this commit)
 - Retrieved: 2026-12-03
 
-`projects/**/resources` is not vendored (it holds third-party FHIR packages and examples that must not be redistributed here).
+`projects/**/resources` is not vendored (it holds third-party FHIR packages and examples that must not be redistributed here). No operational template (`.opt`) is vendored from this source.
 
 ## Unmodified files
 
