@@ -376,13 +376,13 @@ internal sealed class ContextResolver
         }
 
         var origins = _registry.Origins;
-        WalkForComposition(start, effective, skipsStartCompositionSlots: false, (mapping, key, reach) =>
+        WalkForComposition(start, effective, skipsStartCompositionSlots: false, (mapping, key, finding) =>
         {
             problems.Add(origins.Fatal(
                 mapping,
                 key,
                 FhirConnectIssueCodes.ContextRule,
-                $"{prefix}: {Rule}, but it reaches the COMPOSITION model '{MessageText.Excerpt(reach.Composition)}' through {reach.Render()}"));
+                $"{prefix}: {Rule}, but it reaches the COMPOSITION model '{MessageText.Excerpt(finding.Composition)}' through {PathText.Render(finding)}"));
             return true;
         });
     }
@@ -402,7 +402,7 @@ internal sealed class ContextResolver
             var start = context.Start;
             reach = IsCompositionArchetype(start.Spec.OpenEhrArchetype)
                 ? new CompositionReach(new PathWitness(start.Name, null), [start.Name])
-                : WalkForComposition(start, context.Models, skipsStartCompositionSlots: true, onFound: (_, _, _) => false);
+                : WalkForComposition(start, context.Models, skipsStartCompositionSlots: true, onFound: (_, _, _) => false)?.ToReach();
         }
 
         _compositionReach[context.Name] = reach;
@@ -411,19 +411,20 @@ internal sealed class ContextResolver
     /// <summary>
     /// Walks the models of one context from <paramref name="start"/>, each (model, skip) pair once, so cycles end. A
     /// slotArchetype to a COMPOSITION model, or a slotContext into a context whose cached reach is not null, is passed to
-    /// <paramref name="onFound"/> with the path from the start; the walk stops when it returns false.
+    /// <paramref name="onFound"/>; the walk stops when it returns false. A finding links to the walk's own steps, so
+    /// reporting N findings costs O(N) whatever the path lengths (<see cref="PathText"/> reads a bounded part of each).
     /// </summary>
     /// <returns>The first composition reached, or null when none is.</returns>
-    private CompositionReach? WalkForComposition(
+    private SlotFinding? WalkForComposition(
         EffectiveModel start,
         IReadOnlyDictionary<string, EffectiveModel> models,
         bool skipsStartCompositionSlots,
-        Func<Mapping, string, CompositionReach, bool> onFound)
+        Func<Mapping, string, SlotFinding, bool> onFound)
     {
-        CompositionReach? first = null;
+        SlotFinding? first = null;
         var visited = new HashSet<(string Model, bool SkipsCompositionSlots)>();
         var pending = new Queue<SlotWalkStep>();
-        Visit(new SlotWalkStep(start, models, null, start.Name, skipsStartCompositionSlots));
+        Visit(SlotWalkStep.Start(start, models, skipsStartCompositionSlots));
         while (pending.TryDequeue(out var step))
         {
             foreach (var mapping in Mappings(step))
@@ -432,9 +433,9 @@ internal sealed class ContextResolver
                 {
                     if (!IsCompositionArchetype(slotted.Spec.OpenEhrArchetype))
                     {
-                        Visit(new SlotWalkStep(slotted, models, step, slotted.Name, SkipsCompositionSlots: false));
+                        Visit(step.Next(slotted, slotted.Name));
                     }
-                    else if (!Found(mapping, "slotArchetype", Reach(step, new PathWitness(archetype, null), [archetype])))
+                    else if (!Found(mapping, "slotArchetype", new SlotFinding(step, [archetype], null)))
                     {
                         return first;
                     }
@@ -443,7 +444,7 @@ internal sealed class ContextResolver
                 if (mapping.SlotContext is { } entered
                     && _compositionReach.TryGetValue(entered, out var nested)
                     && nested is not null
-                    && !Found(mapping, "slotContext", Reach(step, new PathWitness($"context '{entered}'", nested.Path), [$"context '{entered}'", .. nested.Tail])))
+                    && !Found(mapping, "slotContext", new SlotFinding(step, [$"context '{entered}'"], nested)))
                 {
                     return first;
                 }
@@ -452,10 +453,10 @@ internal sealed class ContextResolver
 
         return first;
 
-        bool Found(Mapping mapping, string key, CompositionReach reach)
+        bool Found(Mapping mapping, string key, SlotFinding finding)
         {
-            first ??= reach;
-            return onFound(mapping, key, reach);
+            first ??= finding;
+            return onFound(mapping, key, finding);
         }
 
         void Visit(SlotWalkStep step)
@@ -466,30 +467,6 @@ internal sealed class ContextResolver
                 pending.Enqueue(step);
             }
         }
-    }
-
-    /// <summary>
-    /// Builds a reach whose path runs from the walk's start through <paramref name="step"/> to <paramref name="end"/>. The
-    /// context-local steps are linked in front of <paramref name="end"/>, which may be an entered context's cached path:
-    /// it is shared, never copied, so a chain of contexts retains each step once.
-    /// </summary>
-    /// <param name="step">The step whose mapping reached the composition.</param>
-    /// <param name="end">The rest of the path after <paramref name="step"/>.</param>
-    /// <param name="endLabels">The labels of <paramref name="end"/>'s last steps (all of them when it is short).</param>
-    private static CompositionReach Reach(SlotWalkStep step, PathWitness end, IReadOnlyList<string> endLabels)
-    {
-        var path = end;
-        var tail = endLabels.TakeLast(CompositionReach.TailSteps).ToList();
-        for (var current = step; current is not null; current = current.Previous)
-        {
-            path = new PathWitness(current.Label, path);
-            if (tail.Count < CompositionReach.TailSteps)
-            {
-                tail.Insert(0, current.Label);
-            }
-        }
-
-        return new CompositionReach(path, tail);
     }
 
     private static long RetainedChars(IEnumerable<CompositionReach> reaches)

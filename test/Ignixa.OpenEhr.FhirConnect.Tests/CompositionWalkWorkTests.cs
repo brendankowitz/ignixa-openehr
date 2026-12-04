@@ -78,6 +78,43 @@ public class CompositionWalkWorkTests
         issue.Message.ShouldEndWith("CLUSTER.deep -> COMPOSITION.k");
     }
 
+    [Fact]
+    public void GivenAChainOfModelsEachWithAForbiddenCompositionSlot_WhenResolving_ThenEveryViolationIsReportedCappedAndPathWorkIsLinear()
+    {
+        // One sub-context S whose start begins a chain m1 -> m2 -> ... -> m2000; every model also slots a COMPOSITION.
+        const int Models = 2_000;
+        var chain = Enumerable.Range(1, Models).Select(i => $"CLUSTER.m{i}").ToArray();
+        var sources = new List<FhirConnectSource>
+        {
+            ModelFile("OBSERVATION.c", "- name: s\n  slotContext: S\n"),
+            ModelFile("COMPOSITION.k", string.Empty),
+            ContextFile("C", "OBSERVATION.c", ["OBSERVATION.c"], contexts: ["S"]),
+            ContextFile("S", chain[0], [.. chain, "COMPOSITION.k"], sub: true),
+        };
+        sources.AddRange(chain.Select((name, i) => ModelFile(
+            name,
+            (i + 1 < Models ? $"- name: next\n  slotArchetype: {chain[i + 1]}\n" : string.Empty) + "- name: comp\n  slotArchetype: COMPOSITION.k\n")));
+        var options = new FhirConnectLoadOptions();
+        var reads = sources.Select(source => (source.Path, FhirConnectDocumentReader.Read(source, options))).ToList();
+        var issues = new List<FhirConnectIssue>();
+        var registry = DocumentRegistry.Build(reads, issues);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        new ContextResolver(registry, options).ResolveAll(issues);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        var violations = issues.Where(issue => issue.Code == FhirConnectIssueCodes.ContextRule).ToList();
+        violations.Count.ShouldBe(Models);
+        violations.ShouldAllBe(issue => issue.Message.Length <= 4_096);
+        violations[^1].Message.ShouldContain("...");
+        violations[^1].Message.ShouldContain("through CLUSTER.m1 -> CLUSTER.m2 -> CLUSTER.m3 -> ");
+        violations[^1].Message.ShouldEndWith("CLUSTER.m1998 -> CLUSTER.m1999 -> CLUSTER.m2000 -> COMPOSITION.k");
+
+        // Linear work allocates about 6 KB per violation (mostly the issue and its bounded message); rebuilding the path
+        // prefix for each violation needs about Models^2 / 2 (two million) path nodes here, over 90 MB.
+        allocated.ShouldBeLessThan(Models * 12_288L);
+    }
+
     private static (ContextResolver Resolver, List<FhirConnectIssue> Issues, IReadOnlyDictionary<string, ResolvedContext> Contexts) Resolve(IEnumerable<FhirConnectSource> sources)
     {
         var options = new FhirConnectLoadOptions();
