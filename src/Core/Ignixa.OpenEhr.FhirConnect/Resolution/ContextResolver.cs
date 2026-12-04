@@ -363,12 +363,12 @@ internal sealed class ContextResolver
         }
 
         var origins = _registry.Origins;
-        var visited = new HashSet<(string Context, string Model)>();
+        var visited = new HashSet<(string Context, string Model, bool SkipsCompositionSlots)>();
         var pending = new Queue<SlotWalkStep>();
         Visit(new SlotWalkStep(document.Metadata.Name, start, effective, subContexts, null, start.Name));
         while (pending.TryDequeue(out var step))
         {
-            foreach (var mapping in MappingTree.All(step.Model.Mappings))
+            foreach (var mapping in Mappings(step))
             {
                 if (mapping.SlotArchetype is { } archetype && step.Models.TryGetValue(archetype, out var slotted))
                 {
@@ -382,7 +382,7 @@ internal sealed class ContextResolver
                     }
                     else
                     {
-                        Visit(step with { Model = slotted, Previous = step, Label = slotted.Name });
+                        Visit(step with { Model = slotted, Previous = step, Label = slotted.Name, SkipsCompositionSlots = false });
                     }
                 }
 
@@ -399,7 +399,8 @@ internal sealed class ContextResolver
                     }
                     else
                     {
-                        Visit(new SlotWalkStep(entered, context.Start, context.Models, context.SubContexts, step, label));
+                        var nestedRoot = context.Document.Scope == ContextScope.Root;
+                        Visit(new SlotWalkStep(entered, context.Start, context.Models, context.SubContexts, step, label, nestedRoot));
                     }
                 }
             }
@@ -407,9 +408,36 @@ internal sealed class ContextResolver
 
         void Visit(SlotWalkStep step)
         {
-            if (visited.Add((step.Context, step.Model.Name)))
+            if (visited.Add((step.Context, step.Model.Name, step.SkipsCompositionSlots)))
             {
                 pending.Enqueue(step);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The mappings of a walked model, parents before children. In the start model of a root context entered nested, a
+    /// mapping slotting a COMPOSITION model is that context's composition slot, which is skipped there with everything
+    /// below it (sub-contexts.adoc): it creates no composition on this path.
+    /// </summary>
+    private static IEnumerable<Mapping> Mappings(SlotWalkStep step)
+    {
+        var pending = new Stack<Mapping>(step.Model.Mappings.Reverse());
+        while (pending.TryPop(out var mapping))
+        {
+            if (step.SkipsCompositionSlots
+                && mapping.SlotArchetype is { } archetype
+                && step.Models.TryGetValue(archetype, out var slotted)
+                && IsCompositionArchetype(slotted.Spec.OpenEhrArchetype))
+            {
+                continue;
+            }
+
+            yield return mapping;
+            var children = mapping.Reference is { } reference ? mapping.FollowedBy.Concat(reference.Mappings) : mapping.FollowedBy;
+            foreach (var child in children.Reverse())
+            {
+                pending.Push(child);
             }
         }
     }

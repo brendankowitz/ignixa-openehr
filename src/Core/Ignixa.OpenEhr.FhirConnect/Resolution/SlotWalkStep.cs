@@ -15,13 +15,15 @@ namespace Ignixa.OpenEhr.FhirConnect.Resolution;
 /// <param name="SubContexts">The sub-contexts of <paramref name="Context"/>, for its slotContext names.</param>
 /// <param name="Previous">The step before this one; null for the sub-context's start.</param>
 /// <param name="Label">How this step reads in a path: the model name, preceded by the context entered if any.</param>
+/// <param name="SkipsCompositionSlots">True for the start model of a root context entered via slotContext: its composition slot is skipped there (sub-contexts.adoc).</param>
 internal sealed record SlotWalkStep(
     string Context,
     EffectiveModel Model,
     IReadOnlyDictionary<string, EffectiveModel> Models,
     IReadOnlyDictionary<string, ResolvedContext> SubContexts,
     SlotWalkStep? Previous,
-    string Label)
+    string Label,
+    bool SkipsCompositionSlots = false)
 {
     private const int MaxRenderedSteps = 16;
 

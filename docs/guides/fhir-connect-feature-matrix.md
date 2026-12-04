@@ -136,7 +136,7 @@ Examples:
 | `slotContext` whose `with.openehr` starts with `$reference` | `context-rule` |
 | A cycle of `contexts` references | `context-rule` on every context on the cycle |
 | A `scope: sub` context listed under no context's `contexts` | `context-rule` |
-| A `scope: sub` context's start model is a COMPOSITION model, or reaches one through `slotArchetype` (in any `followedBy` or `reference` mapping) or through `slotContext` into a context it lists (whose models are walked the same way, with that context's extensions) | `context-rule`, naming the path of slots; each model is walked once per context, so cycles end |
+| A `scope: sub` context's start model is a COMPOSITION model, or reaches one through `slotArchetype` (in any `followedBy` or `reference` mapping) or through `slotContext` into a context it lists (whose models are walked the same way, with that context's extensions) | `context-rule`, naming the path of slots; each model is walked once per context, so cycles end. When the walk enters a root context, a mapping in that context's start model that slots a COMPOSITION model is its composition slot, which is skipped nested (sub-contexts.adoc): it and everything below it are not walked. A COMPOSITION reached any other way is still rejected. |
 | A listed sub-context that fails | `dependency-rejected` |
 
 A `scope: sub` context is never found by template id. A root context may also be listed under `contexts`.

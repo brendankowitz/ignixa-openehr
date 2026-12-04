@@ -237,24 +237,58 @@ public class ContextRuleTests
     }
 
     [Fact]
-    public void GivenSubContextEnteringAContextThatReachesAComposition_WhenLoading_ThenFatalContextRuleAtTheSlotContext()
+    public void GivenSubContextEnteringARootContextWhoseStartSlotsAComposition_WhenLoading_ThenThatSkippedSlotIsAccepted()
     {
+        // sub-contexts.adoc: a root context entered via slotContext works nested, and its composition slot is skipped.
         const string Inner = "CLUSTER.inner";
         var result = Load(
             ModelFile(Obs, "- name: slot\n  slotContext: S\n"),
             ModelFile(Cluster, "- name: enter\n  slotContext: T\n"),
-            ModelFile(Inner, $"- name: comp\n  slotArchetype: {Composition}\n"),
+            ModelFile(Inner, $"- name: comp\n  slotArchetype: {Composition}\n  followedBy:\n    mappings:\n      - name: under\n"),
             ModelFile(Composition, string.Empty),
             ContextFile("C", Obs, [Obs], contexts: ["S"]),
             ContextFile("S", Cluster, [Cluster], contexts: ["T"], sub: true),
             ContextFile("T", Inner, [Inner, Composition]));
 
+        result.Issues.ShouldBeEmpty();
+        result.Repository.Contexts.Keys.ShouldBe(["C", "S", "T"]);
+    }
+
+    [Fact]
+    public void GivenSubContextEnteringARootContextThatReachesACompositionDeeper_WhenLoading_ThenFatalContextRule()
+    {
+        const string Inner = "CLUSTER.inner";
+        const string Deep = "CLUSTER.deep";
+        var result = Load(
+            ModelFile(Obs, "- name: slot\n  slotContext: S\n"),
+            ModelFile(Cluster, "- name: enter\n  slotContext: T\n"),
+            ModelFile(Inner, $"- name: toDeep\n  slotArchetype: {Deep}\n"),
+            ModelFile(Deep, $"- name: comp\n  slotArchetype: {Composition}\n"),
+            ModelFile(Composition, string.Empty),
+            ContextFile("C", Obs, [Obs], contexts: ["S"]),
+            ContextFile("S", Cluster, [Cluster], contexts: ["T"], sub: true),
+            ContextFile("T", Inner, [Inner, Deep, Composition]));
+
+        result.Fatals().Select(f => f.Code).ShouldBe([FhirConnectIssueCodes.DependencyRejected, FhirConnectIssueCodes.ContextRule]);
+        result.Issues[1].Message.ShouldContain($"{Cluster} -> context 'T' -> {Inner} -> {Deep} -> {Composition}");
+        result.Repository.Contexts.Keys.ShouldBe(["T"]);
+    }
+
+    [Fact]
+    public void GivenSubContextEnteringARootContextWhoseStartIsAComposition_WhenLoading_ThenFatalContextRule()
+    {
+        var result = Load(
+            ModelFile(Obs, "- name: slot\n  slotContext: S\n"),
+            ModelFile(Cluster, "- name: enter\n  slotContext: T\n"),
+            ModelFile(Composition, string.Empty),
+            ContextFile("C", Obs, [Obs], contexts: ["S"]),
+            ContextFile("S", Cluster, [Cluster], contexts: ["T"], sub: true),
+            ContextFile("T", Composition, [Composition]));
+
         result.Fatals().ShouldBe([
             (FhirConnectIssueCodes.DependencyRejected, PathOf("C"), "/context/contexts/0"),
-            (FhirConnectIssueCodes.ContextRule, PathOf(Inner), "/mappings/0/slotArchetype"),
+            (FhirConnectIssueCodes.ContextRule, PathOf(Cluster), "/mappings/0/slotContext"),
         ]);
-        result.Issues[1].Message.ShouldContain($"{Cluster} -> context 'T' -> {Inner} -> {Composition}");
-        result.Repository.Contexts.Keys.ShouldBe(["T"]);
     }
 
     [Fact]
