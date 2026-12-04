@@ -30,6 +30,16 @@ internal static class ExtensionRules
             issues.Fatal(FhirConnectIssueCodes.MissingKey, "/spec", "an extension must name the model it extends ('spec.extends')");
         }
 
+        // The merge applies an extension's mappings, not its header, and an overwrite would already have dropped the
+        // model's own mapping; a file-wide direction on an extension would therefore be silently lost.
+        if (root["spec"] is JsonObject extensionSpec && extensionSpec.ContainsKey("unidirectional"))
+        {
+            issues.Fatal(
+                FhirConnectIssueCodes.InvalidValue,
+                "/spec/unidirectional",
+                "spec.unidirectional is not supported on extensions in v0.1; put unidirectional on the mappings");
+        }
+
         if (root.ContainsKey("preprocessor"))
         {
             issues.Fatal(FhirConnectIssueCodes.ExtensionMerge, "/preprocessor", "an extension cannot carry a preprocessor; the extended model's preprocessor applies");

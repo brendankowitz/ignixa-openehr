@@ -19,6 +19,26 @@ public class ExtensionKeyPlacementTests
         + "spec:\n  system: FHIR\n  version: R4\n  extends: OBSERVATION.test.v1\nmappings:\n";
 
     [Fact]
+    public void GivenExtensionWithSpecUnidirectional_WhenReading_ThenFatalInvalidValueAtTheKey()
+    {
+        var yaml = ExtensionHeader.Replace("mappings:\n", "  unidirectional: openehr->fhir\nmappings:\n", StringComparison.Ordinal) + "- name: m\n  extension: add\n";
+
+        var issue = DocumentReading.Read(yaml).SingleIssue();
+
+        (issue.Code, issue.Pointer, issue.Line, issue.Column).ShouldBe((FhirConnectIssueCodes.InvalidValue, "/spec/unidirectional", 10, 3));
+        issue.Message.ShouldContain("put unidirectional on the mappings");
+    }
+
+    [Fact]
+    public void GivenModelWithSpecUnidirectional_WhenReading_ThenStillSupported()
+    {
+        var result = DocumentReading.Read(DocumentReading.ModelHeaderWithSpec("  unidirectional: fhir->openehr"));
+
+        result.Issues.ShouldBeEmpty();
+        result.Document.ShouldNotBeNull().Spec.Unidirectional.ShouldBe(MappingDirection.FhirToOpenEhr);
+    }
+
+    [Fact]
     public void GivenModelWithSpecExtends_WhenReading_ThenFatalInvalidValueAtExtends()
     {
         var issue = DocumentReading.Read(DocumentReading.ModelHeaderWithSpec("  extends: OBSERVATION.other.v1")).SingleIssue();

@@ -49,14 +49,15 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | Construct | Feature id | v0.1 status | Notes |
 | --- | --- | --- | --- |
 | `type: model` | | Supported | |
-| `type: extension` | | Supported | Needs `spec.extends`. Cannot carry a `preprocessor`. Every top-level mapping declares `extension`. |
+| `type: extension` | | Supported | Needs `spec.extends`. Cannot carry a `preprocessor` or `spec.unidirectional`. Every top-level mapping declares `extension`. |
 | `type: context` | | Supported | |
 | `grammar: FHIRConnect/v1.0.0` | | Supported | |
 | Any other grammar (for example `v0.0.1`) | `grammar` | Rejected at load | |
 | `metadata.name`, `metadata.version` | | Supported | The name is how other files refer to this one. |
 | `spec.system: FHIR`, `spec.version: R4` | | Supported | |
 | `spec.extends` | | Supported | Extensions only: the model it extends. In a model or context it is rejected (`invalid-value`). |
-| `spec.unidirectional` | | Supported | `fhir->openehr` or `openehr->fhir`, any case. |
+| `spec.unidirectional` | | Supported | On a model: `fhir->openehr` or `openehr->fhir`, any case, for the whole file. On a context it is read and has no effect. |
+| `spec.unidirectional` on an extension | | Rejected at load (`invalid-value`) | Not supported on extensions in v0.1: the merge applies an extension's mappings, not its header. Put `unidirectional` on the mappings. |
 | `spec.openEhrConfig.archetype`, `.revision` | | Supported | The revision is recorded, not checked. |
 | `spec.fhirConfig.structureDefinition` | | Supported | |
 | `spec.conceptmap` | `conceptmap` | Rejected at load | |
