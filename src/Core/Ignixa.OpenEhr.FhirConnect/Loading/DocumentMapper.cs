@@ -99,9 +99,9 @@ internal sealed class DocumentMapper
         var system = _fields.String(spec, pointer, "system", required: true);
         var version = _fields.String(spec, pointer, "version", required: true);
         var extends = _fields.String(spec, pointer, "extends");
-        if (extends is not null && kind != FhirConnectDocumentKind.Extension)
+        if (kind != FhirConnectDocumentKind.Extension && spec.ContainsKey("extends"))
         {
-            // Only an extension extends a model; elsewhere the key would be kept and silently ignored.
+            // Only an extension extends a model; elsewhere the key (even 'extends: null') would be kept and silently ignored.
             _issues.Fatal(FhirConnectIssueCodes.InvalidValue, "/spec/extends", "'extends' is only valid in an extension file");
         }
         var unidirectional = _mappings.Direction(spec, pointer, "unidirectional");

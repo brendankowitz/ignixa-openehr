@@ -37,6 +37,28 @@ public class ExtensionKeyPlacementTests
         (issue.Code, issue.Pointer).ShouldBe((FhirConnectIssueCodes.InvalidValue, "/spec/extends"));
     }
 
+    [Theory]
+    [InlineData("  extends: null\n")]
+    [InlineData("  extends:\n")]
+    public void GivenContextWithNullSpecExtends_WhenReading_ThenFatalInvalidValueAtExtends(string extendsLine)
+    {
+        var context = MappingFiles.ContextFile("C", "OBSERVATION.o", ["OBSERVATION.o"]).Content
+            .Replace("  version: R4\n", "  version: R4\n" + extendsLine, StringComparison.Ordinal);
+
+        var issue = DocumentReading.Read(context).SingleIssue();
+
+        (issue.Code, issue.Pointer, issue.Line).ShouldBe((FhirConnectIssueCodes.InvalidValue, "/spec/extends", 9));
+    }
+
+    [Fact]
+    public void GivenModelWithNullSpecExtends_WhenReading_ThenRejectedAtExtends()
+    {
+        var result = DocumentReading.Read(DocumentReading.ModelHeaderWithSpec("  extends: null"));
+
+        result.Document.ShouldBeNull();
+        result.Issues.ShouldContain(issue => issue.Severity == FhirConnectIssueSeverity.Fatal && issue.Pointer == "/spec/extends");
+    }
+
     [Fact]
     public void GivenNestedAppendToInAModel_WhenReading_ThenFatalInvalidValueAtTheKey()
     {
