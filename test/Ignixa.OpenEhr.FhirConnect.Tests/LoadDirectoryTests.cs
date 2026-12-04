@@ -125,6 +125,48 @@ public sealed class LoadDirectoryTests : IDisposable
     }
 
     [Fact]
+    public void GivenChildDirectoryWhoseListingFailsPartWay_WhenLoadingTheDirectory_ThenListedEntriesAreKeptAndTheDirectoryIsReportedAsPartlyListed()
+    {
+        Write("a.yml", MappingFiles.ModelFile("OBSERVATION.a", string.Empty).Content);
+        Write("partial/b.yml", MappingFiles.ModelFile("OBSERVATION.b", string.Empty).Content);
+        Write("partial/c.yml", MappingFiles.ModelFile("OBSERVATION.c", string.Empty).Content);
+        FailingListing? listing = null;
+
+        var result = FhirConnectRepository.LoadDirectory(_root, null, directory =>
+        {
+            if (directory.Name != "partial")
+            {
+                return directory.EnumerateFileSystemInfos();
+            }
+
+            listing = new FailingListing([new FileInfo(Path.Combine(directory.FullName, "b.yml"))], new IOException("the network share went away"));
+            return listing;
+        });
+
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.File).ShouldBe((FhirConnectIssueCodes.FileUnreadable, "partial"));
+        issue.Message.ShouldContain("partly listed");
+        issue.Message.ShouldContain("1 entry");
+        result.Repository.Models.Keys.ShouldBe(["OBSERVATION.a", "OBSERVATION.b"]);
+        listing.ShouldNotBeNull().Disposed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenChildDirectoryWhoseFirstListingStepFails_WhenLoadingTheDirectory_ThenTheListingIsDisposed()
+    {
+        Write("locked/b.yml", MappingFiles.ModelFile("OBSERVATION.b", string.Empty).Content);
+        FailingListing? listing = null;
+
+        var result = FhirConnectRepository.LoadDirectory(_root, null, directory =>
+            directory.Name == "locked"
+                ? listing = new FailingListing([], new UnauthorizedAccessException("denied"))
+                : directory.EnumerateFileSystemInfos());
+
+        result.Issues.ShouldHaveSingleItem().Message.ShouldContain("could not be listed");
+        listing.ShouldNotBeNull().Disposed.ShouldBeTrue();
+    }
+
+    [Fact]
     public void GivenRootThatCannotBeListed_WhenLoadingTheDirectory_ThenTheFailurePropagates()
     {
         Should.Throw<UnauthorizedAccessException>(() => FhirConnectRepository.LoadDirectory(_root, null, DenyDirectoriesNamed(Path.GetFileName(_root))));

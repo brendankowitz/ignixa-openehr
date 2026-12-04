@@ -38,7 +38,7 @@ Every issue is `Fatal` (the file or context is rejected) or `Warning` (accepted;
 | Code | Meaning |
 | --- | --- |
 | `yaml-syntax`, `yaml-limit`, `yaml-unsupported` | The YAML cannot be read safely. |
-| `file-unreadable` | A file listed by `LoadDirectory` could not be read (removed, locked or inaccessible), or a child directory could not be listed; the rest still loads. If the directory itself cannot be listed, `LoadDirectory` throws. |
+| `file-unreadable` | A file listed by `LoadDirectory` could not be read (removed, locked or inaccessible), or listing a child directory failed; the rest still loads. If listing fails part-way, the entries listed before the failure are kept and the directory is reported as partly listed. If the directory itself cannot be listed, `LoadDirectory` throws. |
 | `unsupported-path` | `LoadDirectory` met a link below the directory, or a path outside it; it is not followed. |
 | `schema`, `unknown-key`, `missing-key`, `invalid-value` | The document is malformed. |
 | `unsupported-feature` | A construct rejected in v0.1; `FeatureId` names it. |

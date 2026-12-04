@@ -48,29 +48,14 @@ internal static class DirectoryReader
         var pending = new Stack<DirectoryInfo>([root]);
         while (pending.TryPop(out var directory))
         {
-            IEnumerator<FileSystemInfo> children;
-            bool more;
+            var listed = 0;
+            IEnumerator<FileSystemInfo>? children = null;
             try
             {
-                // Access is checked when listing starts; a child directory that cannot be listed is reported, not fatal to the load.
                 children = listChildren(directory).GetEnumerator();
-                more = children.MoveNext();
-            }
-            catch (Exception ex) when (directory != root && ex is IOException or UnauthorizedAccessException)
-            {
-                if (++reported > maxFiles)
+                while (children.MoveNext())
                 {
-                    return (root, null, reportedOverflow);
-                }
-
-                entries.Add(new DirectoryEntry(Relative(root, directory), directory, $"{ex.GetType().Name}: {MessageText.Excerpt(ex.Message)}"));
-                continue;
-            }
-
-            using (children)
-            {
-                for (; more; more = children.MoveNext())
-                {
+                    listed++;
                     var entry = children.Current;
 
                     // Configuration hygiene, not a security boundary: a concurrent change to the folder can race this check.
@@ -101,10 +86,34 @@ internal static class DirectoryReader
                     entries.Add(new DirectoryEntry(Relative(root, entry), entry));
                 }
             }
+            catch (Exception ex) when (directory != root && ex is IOException or UnauthorizedAccessException)
+            {
+                // A child directory that cannot be listed, at the start or part-way, is reported rather than fatal to the
+                // load. Entries listed before the failure are kept: each was listed correctly and is read on its own.
+                if (++reported > maxFiles)
+                {
+                    return (root, null, reportedOverflow);
+                }
+
+                entries.Add(new DirectoryEntry(Relative(root, directory), directory, ListingFailure(listed, ex)));
+            }
+            finally
+            {
+                children?.Dispose();
+            }
         }
 
         entries.Sort((left, right) => string.CompareOrdinal(left.Path, right.Path));
         return (root, entries, null);
+    }
+
+    private static string ListingFailure(int listed, Exception failure)
+    {
+        var cause = $"{failure.GetType().Name}: {MessageText.Excerpt(failure.Message)}";
+        return listed == 0
+            ? $"the directory could not be listed, so nothing below it was loaded: {cause}"
+            : $"the directory was only partly listed: the {listed} {(listed == 1 ? "entry" : "entries")} listed before the failure "
+                + $"{(listed == 1 ? "was" : "were")} kept and the rest was not loaded: {cause}";
     }
 
     private static string Relative(DirectoryInfo root, FileSystemInfo entry) =>
@@ -124,7 +133,7 @@ internal static class DirectoryReader
             return new DocumentReadResult(null, [new FhirConnectIssue(
                 FhirConnectIssueSeverity.Fatal,
                 FhirConnectIssueCodes.FileUnreadable,
-                $"the directory could not be listed, so nothing below it was loaded: {failure}",
+                failure,
                 path,
                 1,
                 1,
