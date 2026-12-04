@@ -140,6 +140,15 @@ public class OpenEhrJsonReaderTests
     }
 
     [Fact]
+    public void GivenUnknownPropertyWithNullValue_WhenDeserialized_ThenItIsStillUnknown()
+    {
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<DvText>("""{"_type":"DV_TEXT","value":"x","typo":null}"""));
+
+        error.JsonPath.ShouldBe("$.typo");
+        error.Message.ShouldContain("'typo'");
+    }
+
+    [Fact]
     public void GivenUnknownPropertyInsideAHash_WhenDeserialized_ThenThePathUsesTheBracketedKey()
     {
         var json = """{"_type":"RESOURCE_DESCRIPTION","details":{"en":{"_type":"RESOURCE_DESCRIPTION_ITEM","bogus":1}}}""";

@@ -43,7 +43,7 @@ internal static class RmJsonReader
         var instance = storage.Create();
         foreach (var (name, value) in properties)
         {
-            if (name == RmJson.TypeProperty || value.ValueKind == JsonValueKind.Null)
+            if (name == RmJson.TypeProperty)
             {
                 continue;
             }
@@ -56,7 +56,11 @@ internal static class RmJsonReader
                 throw new OpenEhrJsonException($"Unknown property '{name}' for RM type {logical.RmName}", propertyPath.ToString());
             }
 
-            storageAttribute.Set(instance, ReadAttribute(value, logicalAttribute, storageAttribute, propertyPath));
+            // A known attribute set to null is absent; an unknown one is an error either way (above).
+            if (value.ValueKind != JsonValueKind.Null)
+            {
+                storageAttribute.Set(instance, ReadAttribute(value, logicalAttribute, storageAttribute, propertyPath));
+            }
         }
 
         return instance;
