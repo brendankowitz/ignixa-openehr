@@ -38,8 +38,9 @@ namespace Ignixa.OpenEhr.Serialization.Tests;
 /// the resolved type does not have is a difference.
 /// </item>
 /// <item>
-/// <b>Input properties whose value is <c>null</c>, or an empty container of an optional attribute (<c>[]</c>, or
-/// <c>{}</c> for a <c>Hash</c>), count as absent.</b> The writer omits null attributes and empty optional
+/// <b>Input properties whose value is <c>null</c>, or an empty container of an optional attribute of that shape
+/// (<c>[]</c> for a List, Set or Array other than <c>Array&lt;Octet&gt;</c>; <c>{}</c> for a <c>Hash</c>), count as absent,
+/// and only for attributes the resolved RM type has: an unknown property is a difference whatever its value.</b> The writer omits null attributes and empty optional
 /// containers (C-JSON@1), and the reader treats a <c>null</c> property as absent, so nothing is lost. An empty
 /// <em>mandatory</em> container is written as <c>[]</c> or <c>{}</c> (omitting it would turn a valid value into a
 /// missing attribute), so it is compared like any value. This applies to input only: the output never contains a
@@ -250,20 +251,31 @@ internal static class SemanticJsonComparer
     }
 
     /// <summary>
-    /// Whether an input property counts as absent: <c>null</c>, or an empty container (<c>[]</c>, or <c>{}</c> for an
-    /// attribute the registry declares a <c>Hash</c>) that is not mandatory. The writer keeps empty mandatory
-    /// containers, and an empty RM object is a value, not absence.
+    /// Whether an input property counts as absent. The attribute is resolved first, so an unknown property never is:
+    /// <c>null</c> is absent for a known attribute (and for <c>_type</c>); <c>[]</c> only for an optional List, Set or
+    /// Array attribute (not <c>Array&lt;Octet&gt;</c>, which is a base64 string); <c>{}</c> only for an optional Hash.
+    /// The writer keeps empty mandatory containers, and an empty RM object is a value, not absence.
     /// </summary>
-    private static bool IsAbsent(JsonProperty property, RmTypeInfo owner) => property.Value.ValueKind switch
+    private static bool IsAbsent(JsonProperty property, RmTypeInfo owner)
     {
-        JsonValueKind.Null => true,
-        JsonValueKind.Array => property.Value.GetArrayLength() == 0
-            && owner.FindAttribute(property.Name) is not { IsMandatory: true },
-        JsonValueKind.Object => property.Name != TypeProperty
-            && owner.FindAttribute(property.Name) is { ContainerType: "Hash", IsMandatory: false }
-            && !property.Value.EnumerateObject().Any(),
-        _ => false,
-    };
+        if (property.Name == TypeProperty)
+        {
+            return property.Value.ValueKind == JsonValueKind.Null;
+        }
+
+        var attribute = owner.FindAttribute(property.Name);
+        return attribute is not null && property.Value.ValueKind switch
+        {
+            JsonValueKind.Null => true,
+            JsonValueKind.Array => property.Value.GetArrayLength() == 0
+                && attribute is { IsContainer: true, IsMandatory: false }
+                && attribute.ContainerType != "Hash"
+                && attribute.ClrType != typeof(byte[]),
+            JsonValueKind.Object => !property.Value.EnumerateObject().Any()
+                && attribute is { ContainerType: "Hash", IsMandatory: false },
+            _ => false,
+        };
+    }
 
     private static bool NumbersEqual(JsonElement input, JsonElement output) =>
         Normalise(input.GetRawText()) == Normalise(output.GetRawText());

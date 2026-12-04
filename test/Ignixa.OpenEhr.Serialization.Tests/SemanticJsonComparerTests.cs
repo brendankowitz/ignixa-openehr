@@ -170,6 +170,27 @@ public class SemanticJsonComparerTests
     }
 
     [Theory]
+    [InlineData("DV_TEXT", """{"value":"x","typo":null}""", """{"value":"x"}""", "$.typo:")]
+    [InlineData("DV_TEXT", """{"value":"x","typo":[]}""", """{"value":"x"}""", "$.typo:")]
+    [InlineData("DV_TEXT", """{"value":"x","typo":{}}""", """{"value":"x"}""", "$.typo:")]
+    public void GivenUnknownInputProperty_WhenItsValueIsNullOrEmpty_ThenItIsStillADifference(string rmTypeName, string input, string output, string path)
+    {
+        // Absence equivalence needs a known attribute: an unknown property is never normalised away.
+        Compare(rmTypeName, input, output).ShouldNotBeNull().ShouldStartWith(path);
+    }
+
+    [Theory]
+    [InlineData("DV_TEXT", """{"value":[]}""", """{}""", "$.value:")]
+    [InlineData("DV_TEXT", """{"value":"x","formatting":[]}""", """{"value":"x"}""", "$.formatting:")]
+    [InlineData("RESOURCE_DESCRIPTION", """{"other_details":[]}""", """{}""", "$.other_details:")]
+    [InlineData("DV_MULTIMEDIA", """{"data":[],"size":0}""", """{"size":0}""", "$.data:")]
+    [InlineData("DV_TEXT", """{"value":"x","mappings":{}}""", """{"value":"x"}""", "$.mappings:")]
+    public void GivenEmptyContainerOfTheWrongShapeForTheAttribute_WhenOutputOmitsIt_ThenItIsADifference(string rmTypeName, string input, string output, string path)
+    {
+        // [] is absent only for an optional List/Set/Array, {} only for an optional Hash; Array<Octet> is a base64 string.
+        Compare(rmTypeName, input, output).ShouldNotBeNull().ShouldStartWith(path);
+    }
+    [Theory]
     [InlineData("RESOURCE_DESCRIPTION", """{"original_author":{}}""", """{"original_author":{}}""")]
     [InlineData("TRANSLATION_DETAILS", """{"author":{}}""", """{"author":{}}""")]
     [InlineData("CLUSTER", """{"items":[]}""", """{"items":[]}""")]
