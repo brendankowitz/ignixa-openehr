@@ -34,13 +34,15 @@ internal sealed class DocumentMapper
     private static readonly HashSet<string> SplitSideKeys = Keys("create", "path", "unique");
 
     private readonly IssueCollector _issues;
+    private readonly FhirConnectLoadOptions _options;
     private readonly JsonFieldReader _fields;
     private readonly ConditionMapper _conditions;
     private readonly MappingMapper _mappings;
 
-    public DocumentMapper(IssueCollector issues)
+    public DocumentMapper(IssueCollector issues, FhirConnectLoadOptions options)
     {
         _issues = issues;
+        _options = options;
         _fields = new JsonFieldReader(issues);
         _conditions = new ConditionMapper(issues, _fields);
         _mappings = new MappingMapper(issues, _fields, _conditions);
@@ -61,7 +63,7 @@ internal sealed class DocumentMapper
     {
         if (kind == FhirConnectDocumentKind.Extension)
         {
-            ExtensionRules.Check(root, _issues);
+            ExtensionRules.Check(root, _issues, _options.MaxDepth);
         }
 
         var preprocessor = MapPreprocessor(root);

@@ -15,9 +15,15 @@ namespace Ignixa.OpenEhr.FhirConnect.Loading;
 /// </summary>
 internal static class ExtensionRules
 {
+    /// <summary>The longest target selector (an appendTo, or an overwrite name) accepted, in characters.</summary>
+    public const int MaxSelectorLength = 1024;
+
     private static readonly HashSet<string> AppendKeys = new(StringComparer.Ordinal) { "name", "extension", "appendTo", "followedBy" };
 
-    public static void Check(JsonObject root, IssueCollector issues)
+    /// <param name="root">The schema-valid extension document.</param>
+    /// <param name="issues">Receives the issues.</param>
+    /// <param name="maxSegments">The most dot-separated segments a target selector may have (<see cref="FhirConnectLoadOptions.MaxDepth"/>).</param>
+    public static void Check(JsonObject root, IssueCollector issues, int maxSegments)
     {
         if (root["spec"] is JsonObject spec && !spec.ContainsKey("extends"))
         {
@@ -38,12 +44,12 @@ internal static class ExtensionRules
         {
             if (mappings[i] is JsonObject mapping)
             {
-                CheckMapping(mapping, JsonPointerText.Append("/mappings", i), issues);
+                CheckMapping(mapping, JsonPointerText.Append("/mappings", i), issues, maxSegments);
             }
         }
     }
 
-    private static void CheckMapping(JsonObject mapping, string pointer, IssueCollector issues)
+    private static void CheckMapping(JsonObject mapping, string pointer, IssueCollector issues, int maxSegments)
     {
         var name = MessageText.Excerpt(Text(mapping, "name") ?? string.Empty);
         if (!mapping.ContainsKey("extension"))
@@ -52,7 +58,13 @@ internal static class ExtensionRules
             return;
         }
 
-        if (Text(mapping, "extension") != "append")
+        var method = Text(mapping, "extension");
+        if (method is "append" or "overwrite")
+        {
+            CheckSelector(mapping, pointer, method == "append" ? "appendTo" : "name", issues, maxSegments);
+        }
+
+        if (method != "append")
         {
             if (mapping.ContainsKey("appendTo"))
             {
@@ -78,6 +90,32 @@ internal static class ExtensionRules
                 FhirConnectIssueCodes.ExtensionMerge,
                 JsonPointerText.Append(pointer, key),
                 $"append mapping '{name}' may only have name, extension, appendTo and followedBy; use overwrite to change '{MessageText.Excerpt(key)}'");
+        }
+    }
+
+    /// <summary>
+    /// Caps a target selector before it is ever looked up: the lookup tries the selector at each dot, so its work grows
+    /// with length times segments. Both are bounded here (a path deeper than MaxDepth could match nothing anyway).
+    /// </summary>
+    private static void CheckSelector(JsonObject mapping, string pointer, string key, IssueCollector issues, int maxSegments)
+    {
+        if (Text(mapping, key) is not { } selector)
+        {
+            return;
+        }
+
+        var keyPointer = JsonPointerText.Append(pointer, key);
+        var segments = selector.AsSpan().Count('.') + 1;
+        if (selector.Length > MaxSelectorLength)
+        {
+            issues.Fatal(FhirConnectIssueCodes.InvalidValue, keyPointer, $"the target selector '{MessageText.Excerpt(selector)}' is {selector.Length} characters, over the limit of {MaxSelectorLength}");
+        }
+        else if (segments > maxSegments)
+        {
+            issues.Fatal(
+                FhirConnectIssueCodes.InvalidValue,
+                keyPointer,
+                $"the target selector '{MessageText.Excerpt(selector)}' has {segments} dot-separated segments, over the MaxDepth limit of {maxSegments}");
         }
     }
 

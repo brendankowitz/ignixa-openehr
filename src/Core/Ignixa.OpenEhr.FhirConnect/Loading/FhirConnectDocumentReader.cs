@@ -58,7 +58,7 @@ internal static class FhirConnectDocumentReader
 
         // The typed model relies on the schema-checked shape, so it is only built from a schema-valid tree
         // of the supported grammar. Feature issues do not change the shape, so typed checks still run then.
-        var document = grammarSupported && reportedViolations == 0 ? new DocumentMapper(issues).Map(root, kind.Value) : null;
+        var document = grammarSupported && reportedViolations == 0 ? new DocumentMapper(issues, options).Map(root, kind.Value) : null;
         return new DocumentReadResult(issues.HasFatal ? null : document, issues.ToList())
         {
             Positions = yaml.Document.Positions,
