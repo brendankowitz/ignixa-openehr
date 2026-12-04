@@ -90,6 +90,22 @@ public sealed class LoadDirectoryTests : IDisposable
     }
 
     [Fact]
+    public void GivenFileThatCannotBeOpened_WhenLoadingTheDirectory_ThenItIsReportedAndTheOtherFilesLoad()
+    {
+        Write("a.yml", MappingFiles.ModelFile("OBSERVATION.a", string.Empty).Content);
+        Write("locked.yml", MappingFiles.ModelFile("OBSERVATION.locked", string.Empty).Content);
+
+        using (new FileStream(Path.Combine(_root, "locked.yml"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var result = FhirConnectRepository.LoadDirectory(_root);
+
+            var issue = result.Issues.ShouldHaveSingleItem();
+            (issue.Severity, issue.Code, issue.File, issue.Line, issue.Column).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FileUnreadable, "locked.yml", 1, 1));
+            result.Repository.Models.Keys.ShouldBe(["OBSERVATION.a"]);
+        }
+    }
+
+    [Fact]
     public void GivenMissingDirectory_WhenLoading_ThenDirectoryNotFound()
     {
         Should.Throw<DirectoryNotFoundException>(() => FhirConnectRepository.LoadDirectory(Path.Combine(_root, "missing")));

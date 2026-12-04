@@ -53,6 +53,9 @@ public static class FhirConnectIssueCodes
     /// <summary>A path below a loaded directory is a link (symbolic link, junction or other reparse point) or leads outside the directory; it is not followed.</summary>
     public const string UnsupportedPath = "unsupported-path";
 
+    /// <summary>A file of a loaded directory could not be opened or read (removed, locked or inaccessible after listing).</summary>
+    public const string FileUnreadable = "file-unreadable";
+
     /// <summary>A template id is mapped by more than one root context, so none is chosen.</summary>
     public const string AmbiguousTemplate = "ambiguous-template";
 }

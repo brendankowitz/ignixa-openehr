@@ -30,6 +30,7 @@ Every issue is `Fatal` (the file or context is rejected) or `Warning` (accepted;
 | Code | Meaning |
 | --- | --- |
 | `yaml-syntax`, `yaml-limit`, `yaml-unsupported` | The YAML cannot be read safely. |
+| `file-unreadable` | A file listed by `LoadDirectory` could not be read (removed, locked or inaccessible); the other files still load. |
 | `unsupported-path` | `LoadDirectory` met a link below the directory, or a path outside it; it is not followed. |
 | `schema`, `unknown-key`, `missing-key`, `invalid-value` | The document is malformed. |
 | `unsupported-feature` | A construct rejected in v0.1; `FeatureId` names it. |

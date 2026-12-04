@@ -69,7 +69,8 @@ internal static class DirectoryReader
     /// <summary>
     /// Reads one listed entry. A link, or an entry outside <paramref name="root"/>, is rejected without being opened. The
     /// listed size is checked before the file is opened, and the read itself stops once it passes the limit (a file can
-    /// grow after listing). A UTF-8 byte order mark is removed, as <see cref="File.ReadAllText(string)"/> does.
+    /// grow after listing). A UTF-8 byte order mark is removed, as <see cref="File.ReadAllText(string)"/> does. A file that
+    /// cannot be read (removed, locked or inaccessible since listing) is reported, so the other files still load.
     /// </summary>
     public static DocumentReadResult Read(DirectoryInfo root, DirectoryEntry entry, FhirConnectLoadOptions options)
     {
@@ -84,20 +85,30 @@ internal static class DirectoryReader
             return Rejected(path, "it is outside the loaded directory");
         }
 
-        // Read fresh, just before opening: also catches an entry replaced by a link after it was listed.
-        if (IsLink(File.GetAttributes(file.FullName)))
+        string? content;
+        try
         {
-            return Rejected(path, LinkReason);
+            // Read fresh, just before opening: also catches an entry replaced by a link after it was listed.
+            if (IsLink(File.GetAttributes(file.FullName)))
+            {
+                return Rejected(path, LinkReason);
+            }
+
+            if (file.Length > options.MaxFileBytes)
+            {
+                return new DocumentReadResult(null, [SafeYamlReader.FileTooLarge(path, file.Length, options)]);
+            }
+
+            content = ReadBounded(file.FullName, options.MaxFileBytes);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new DocumentReadResult(null, [Unreadable(path, ex)]);
         }
 
-        if (file.Length > options.MaxFileBytes)
-        {
-            return new DocumentReadResult(null, [SafeYamlReader.FileTooLarge(path, file.Length, options)]);
-        }
-
-        return ReadBounded(file.FullName, options.MaxFileBytes) is { } content
-            ? FhirConnectDocumentReader.Read(new FhirConnectSource(path, content), options)
-            : new DocumentReadResult(null, [ReadPastLimit(path, options)]);
+        return content is null
+            ? new DocumentReadResult(null, [ReadPastLimit(path, options)])
+            : FhirConnectDocumentReader.Read(new FhirConnectSource(path, content), options);
     }
 
     private static DirectoryInfo ResolveRoot(string path)
@@ -143,6 +154,15 @@ internal static class DirectoryReader
 
     private static DocumentReadResult Rejected(string path, string reason) =>
         new(null, [new FhirConnectIssue(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.UnsupportedPath, $"'{path}' is not read: {reason}", path, 1, 1, string.Empty)]);
+
+    private static FhirConnectIssue Unreadable(string path, Exception failure) => new(
+        FhirConnectIssueSeverity.Fatal,
+        FhirConnectIssueCodes.FileUnreadable,
+        $"the file could not be read: {failure.GetType().Name}: {MessageText.Excerpt(failure.Message)}",
+        path,
+        1,
+        1,
+        string.Empty);
 
     private static FhirConnectIssue ReadPastLimit(string path, FhirConnectLoadOptions options) => new(
         FhirConnectIssueSeverity.Fatal,

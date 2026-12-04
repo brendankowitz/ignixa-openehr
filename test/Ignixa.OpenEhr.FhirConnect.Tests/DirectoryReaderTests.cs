@@ -36,6 +36,20 @@ public sealed class DirectoryReaderTests : IDisposable
     }
 
     [Fact]
+    public void GivenFileRemovedAfterListing_WhenReading_ThenFatalFileUnreadableWithItsRelativePath()
+    {
+        var path = Path.Combine(_root, "gone.yml");
+        File.WriteAllText(path, "# soon gone\n");
+        var listed = new FileInfo(path);
+        listed.Length.ShouldBe(12);
+        File.Delete(path);
+
+        var issue = DirectoryReader.Read(new DirectoryInfo(_root), new DirectoryEntry("gone.yml", listed), new FhirConnectLoadOptions()).SingleIssue();
+
+        (issue.Code, issue.File).ShouldBe((FhirConnectIssueCodes.FileUnreadable, "gone.yml"));
+    }
+
+    [Fact]
     public void GivenFileWithUtf8ByteOrderMark_WhenReading_ThenTheMarkIsNotPartOfTheText()
     {
         var path = Path.Combine(_root, "bom.yml");
