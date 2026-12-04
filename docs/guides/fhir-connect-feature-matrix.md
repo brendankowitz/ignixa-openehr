@@ -99,6 +99,8 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 
 A context applies its extensions, in the order it lists them, to the model each one extends. Within an extension, mappings apply in file order. Each change sees the result of the earlier ones. The merge is local to the context: two contexts can extend one model differently. The model file is never changed, and a model with no extension in the context is shared as-is. Each merged mapping keeps the location of the file that contributed it.
 
+The merged tree stays within the limits its files were read under: at most `MaxDepth` levels of mappings (a top-level mapping is level 1) and at most `MaxNodes` mappings per model. A change that would pass either limit is fatal (`extension-merge`) at that extension mapping, and nothing more is merged into the model.
+
 An `appendTo` or `overwrite` name selects its target in two steps:
 
 1. **Exact name.** The name is matched against mapping names. Names may contain dots, so `eventParent.code` first matches a mapping named exactly that. If exactly one top-level mapping has the name, it is the target. Otherwise the name must match exactly one mapping anywhere in the tree.

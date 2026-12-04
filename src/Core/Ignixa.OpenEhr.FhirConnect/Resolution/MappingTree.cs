@@ -83,6 +83,38 @@ internal static class MappingTree
         }
     }
 
+    /// <summary>Returns the number of mappings in the subtree rooted at <paramref name="mapping"/>, itself included.</summary>
+    public static int Size(Mapping mapping) => All([mapping]).Count();
+
+    /// <summary>Returns the number of mapping levels in the subtree rooted at <paramref name="mapping"/> (1 without children).</summary>
+    public static int Depth(Mapping mapping)
+    {
+        var deepest = 0;
+        var pending = new Stack<(Mapping Mapping, int Level)>([(mapping, 1)]);
+        while (pending.TryPop(out var item))
+        {
+            deepest = Math.Max(deepest, item.Level);
+            foreach (var child in ChildrenOf(item.Mapping))
+            {
+                pending.Push((child, item.Level + 1));
+            }
+        }
+
+        return deepest;
+    }
+
+    /// <summary>Returns the mapping at <paramref name="path"/>.</summary>
+    public static Mapping At(IReadOnlyList<Mapping> mappings, ImmutableArray<TreeStep> path)
+    {
+        var mapping = mappings[path[0].Index];
+        foreach (var step in path.AsSpan()[1..])
+        {
+            mapping = (step.InReference ? mapping.Reference!.Mappings : mapping.FollowedBy)[step.Index];
+        }
+
+        return mapping;
+    }
+
     private static IReadOnlyList<Mapping> Replace(IReadOnlyList<Mapping> mappings, ImmutableArray<TreeStep> path, int depth, Func<Mapping, Mapping> update, MappingOrigins origins)
     {
         var current = mappings[path[depth].Index];

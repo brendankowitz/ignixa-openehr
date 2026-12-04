@@ -27,10 +27,10 @@ internal sealed class ContextResolver
     private readonly Dictionary<string, EffectiveModel> _unextended = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ResolvedContext?> _resolved = new(StringComparer.Ordinal);
 
-    public ContextResolver(DocumentRegistry registry)
+    public ContextResolver(DocumentRegistry registry, FhirConnectLoadOptions options)
     {
         _registry = registry;
-        _merger = new ExtensionMerger(registry.Origins);
+        _merger = new ExtensionMerger(registry.Origins, options);
     }
 
     /// <summary>Resolves every context, adding the issues of each context, in name order, to <paramref name="issues"/>.</summary>

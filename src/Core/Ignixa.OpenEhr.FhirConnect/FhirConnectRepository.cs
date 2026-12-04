@@ -54,7 +54,7 @@ public sealed class FhirConnectRepository
         {
             ArgumentNullException.ThrowIfNull(source, nameof(sources));
             return (source.Path, FhirConnectDocumentReader.Read(source, limits));
-        }));
+        }), limits);
     }
 
     /// <summary>
@@ -81,10 +81,10 @@ public sealed class FhirConnectRepository
                 1,
                 1,
                 string.Empty);
-            return Resolve([]) with { Issues = [tooMany] };
+            return Resolve([], limits) with { Issues = [tooMany] };
         }
 
-        return Resolve(files.Select(entry => (entry.Path, DirectoryReader.Read(root, entry, limits))));
+        return Resolve(files.Select(entry => (entry.Path, DirectoryReader.Read(root, entry, limits))), limits);
     }
 
     /// <summary>Gets a resolved context by <c>metadata.name</c>.</summary>
@@ -120,11 +120,11 @@ public sealed class FhirConnectRepository
         return context is not null;
     }
 
-    private static FhirConnectLoadResult Resolve(IEnumerable<(string Path, DocumentReadResult Read)> reads)
+    private static FhirConnectLoadResult Resolve(IEnumerable<(string Path, DocumentReadResult Read)> reads, FhirConnectLoadOptions limits)
     {
         var issues = new List<FhirConnectIssue>();
         var registry = DocumentRegistry.Build(reads, issues);
-        var contexts = new ContextResolver(registry).ResolveAll(issues);
+        var contexts = new ContextResolver(registry, limits).ResolveAll(issues);
         var documents = registry.Models.Values.Select(registered => registered.Document).ToList();
         var repository = new FhirConnectRepository(
             documents.Where(d => d.Kind == FhirConnectDocumentKind.Model).ToImmutableSortedDictionary(d => d.Metadata.Name, d => d, StringComparer.Ordinal),
