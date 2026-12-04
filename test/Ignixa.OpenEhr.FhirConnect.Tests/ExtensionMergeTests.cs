@@ -296,6 +296,21 @@ public class ExtensionMergeTests
     }
 
     [Fact]
+    public void GivenOverwriteThatBringsNewChildren_WhenALaterExtensionTargetsThem_ThenTheNewChildrenAreFoundAndTheReplacedOnesAreGone()
+    {
+        var overwrite = ExtensionFile("E1", ModelName, "- name: parent\n  extension: overwrite\n  followedBy:\n    mappings:\n      - name: fresh\n");
+        var appendToFresh = ExtensionFile("E2", ModelName, "- name: a\n  extension: append\n  appendTo: fresh\n  followedBy:\n    mappings:\n      - name: more\n");
+        var appendToReplaced = ExtensionFile("E3", ModelName, "- name: b\n  extension: append\n  appendTo: unique\n  followedBy:\n    mappings:\n      - name: more\n");
+
+        var found = Load(ModelFile(ModelName, BaseMappings), overwrite, appendToFresh, ContextFile(ContextName, ModelName, [ModelName], ["E1", "E2"]));
+        var gone = Load(ModelFile(ModelName, BaseMappings), overwrite, appendToReplaced, ContextFile(ContextName, ModelName, [ModelName], ["E1", "E3"]));
+
+        found.Issues.ShouldBeEmpty();
+        Names(Effective(found).Mappings[1].FollowedBy.ShouldHaveSingleItem().FollowedBy).ShouldBe(["more"]);
+        gone.Fatals().ShouldBe([(FhirConnectIssueCodes.ExtensionMerge, PathOf("E3"), "/mappings/0/appendTo")]);
+    }
+
+    [Fact]
     public void GivenExtendedModel_WhenLoading_ThenTheModelDocumentIsNotChanged()
     {
         var standalone = FhirConnectRepository.Load([ModelFile(ModelName, BaseMappings)]).Repository.Models[ModelName];

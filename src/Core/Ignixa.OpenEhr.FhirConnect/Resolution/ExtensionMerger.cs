@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Collections.Immutable;
 using System.Diagnostics;
 using Ignixa.OpenEhr.FhirConnect.Loading;
 using Ignixa.OpenEhr.FhirConnect.Model;
@@ -12,8 +11,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Resolution;
 
 /// <summary>
 /// Merges extensions into a model's mappings for one context. Extensions apply in the given order and each
-/// extension mapping in file order, every change seeing the result of the earlier ones. The model's own tree
-/// is never changed: changed mappings and their ancestors are copied.
+/// extension mapping in file order, every change seeing the result of the earlier ones. The work happens on a
+/// merge-local <see cref="MergeTree"/>, so each change costs in proportion to what it touches; the model's own
+/// records are never changed and unchanged subtrees are reused.
 /// </summary>
 /// <remarks>
 /// The shape of every extension mapping (method present, appendTo and followedBy for append) was checked when
@@ -29,61 +29,78 @@ internal sealed class ExtensionMerger(MappingOrigins origins, FhirConnectLoadOpt
     /// </summary>
     public IReadOnlyList<Mapping>? Merge(string contextName, ModelDocument model, IReadOnlyList<ModelDocument> extensions, List<FhirConnectIssue> issues)
     {
-        var mappings = model.Mappings;
-        var count = MappingTree.All(mappings).Count();
+        var tree = new MergeTree(model.Mappings);
         var failed = false;
         foreach (var extension in extensions)
         {
             foreach (var change in extension.Mappings)
             {
                 var method = change.Extension ?? throw new UnreachableException($"extension mapping '{change.Name}' has no method; extension files are checked when read");
-                ImmutableArray<TreeStep> target = [];
+                MergeNode? target = null;
                 if (method != ExtensionMethod.Add)
                 {
                     var (key, targetName) = method == ExtensionMethod.Append ? ("appendTo", change.AppendTo!) : ("name", change.Name);
-                    var targets = MappingTree.FindTargets(mappings, targetName);
+                    var targets = tree.FindTargets(targetName);
                     if (targets.Count != 1)
                     {
                         failed = true;
-                        issues.Add(TargetIssue(contextName, model, extension, change, key, targetName, targets, mappings));
+                        issues.Add(TargetIssue(contextName, model, extension, change, key, targetName, targets));
                         continue;
                     }
 
                     target = targets[0];
                 }
 
-                var (depth, newCount) = Growth(mappings, count, method, change, target);
-                if (depth > options.MaxDepth || newCount > options.MaxNodes)
+                var (depth, count) = Growth(tree, method, change, target);
+                if (depth > options.MaxDepth || count > options.MaxNodes)
                 {
-                    issues.Add(LimitIssue(contextName, model, extension, change, depth, newCount));
+                    issues.Add(LimitIssue(contextName, model, extension, change, depth, count));
                     return null;
                 }
 
-                mappings = method == ExtensionMethod.Add
-                    ? Add(mappings, change)
-                    : MappingTree.Replace(mappings, target, existing => method == ExtensionMethod.Append ? Append(existing, change) : Overwrite(existing, change), origins);
-                count = newCount;
+                Apply(tree, method, change, target);
             }
         }
 
-        return failed ? null : mappings;
+        return failed ? null : tree.Freeze(origins);
     }
 
     /// <summary>
-    /// The depth of the deepest mapping the change places (top level is 1) and the mapping count after it. The rest of
+    /// The level of the deepest mapping the change places (top level is 1) and the mapping count after it. The rest of
     /// the tree is unchanged and already within the limits.
     /// </summary>
-    private static (int Depth, int Count) Growth(IReadOnlyList<Mapping> mappings, int count, ExtensionMethod method, Mapping change, ImmutableArray<TreeStep> target) =>
+    private static (int Depth, int Count) Growth(MergeTree tree, ExtensionMethod method, Mapping change, MergeNode? target) =>
         method switch
         {
-            ExtensionMethod.Add => (MappingTree.Depth(change), count + MappingTree.Size(change)),
+            ExtensionMethod.Add => (MappingTree.Depth(change), tree.Count + MappingTree.Size(change)),
             ExtensionMethod.Append => (
-                target.Length + change.FollowedBy.Max(MappingTree.Depth),
-                count + change.FollowedBy.Sum(MappingTree.Size)),
+                target!.Level + change.FollowedBy.Max(MappingTree.Depth),
+                tree.Count + change.FollowedBy.Sum(MappingTree.Size)),
             _ => (
-                target.Length - 1 + MappingTree.Depth(change),
-                count - MappingTree.Size(MappingTree.At(mappings, target)) + MappingTree.Size(change)),
+                target!.Level - 1 + MappingTree.Depth(change),
+                tree.Count - MergeTree.SizeOf(target) + MappingTree.Size(change)),
         };
+
+    private void Apply(MergeTree tree, ExtensionMethod method, Mapping change, MergeNode? target)
+    {
+        switch (method)
+        {
+            case ExtensionMethod.Add:
+                var added = change with { Extension = null };
+                origins.Derive(change, added);
+                tree.Add(added);
+                break;
+            case ExtensionMethod.Append:
+                tree.Append(target!, change.FollowedBy);
+                break;
+            default:
+                // The replacement keeps the target's own name, so a dotted overwrite name does not rename the mapping.
+                var replacement = change with { Name = target!.Name, Extension = null };
+                origins.Derive(change, replacement);
+                tree.Replace(target, replacement);
+                break;
+        }
+    }
 
     private FhirConnectIssue LimitIssue(string contextName, ModelDocument model, ModelDocument extension, Mapping change, int depth, int count)
     {
@@ -94,28 +111,6 @@ internal sealed class ExtensionMerger(MappingOrigins origins, FhirConnectLoadOpt
         return origins.Fatal(change, null, FhirConnectIssueCodes.ExtensionMerge, message + "; nothing more is merged into this model");
     }
 
-    private IReadOnlyList<Mapping> Add(IReadOnlyList<Mapping> mappings, Mapping change)
-    {
-        var added = change with { Extension = null };
-        origins.Derive(change, added);
-        return [.. mappings, added];
-    }
-
-    private Mapping Append(Mapping target, Mapping change)
-    {
-        var appended = target with { FollowedBy = [.. target.FollowedBy, .. change.FollowedBy] };
-        origins.Derive(target, appended);
-        return appended;
-    }
-
-    /// <summary>The replacement keeps the target's own name, so a dotted overwrite name does not rename the mapping.</summary>
-    private Mapping Overwrite(Mapping target, Mapping change)
-    {
-        var replacement = change with { Name = target.Name, Extension = null };
-        origins.Derive(change, replacement);
-        return replacement;
-    }
-
     private FhirConnectIssue TargetIssue(
         string contextName,
         ModelDocument model,
@@ -123,14 +118,13 @@ internal sealed class ExtensionMerger(MappingOrigins origins, FhirConnectLoadOpt
         Mapping change,
         string key,
         string targetName,
-        IReadOnlyList<ImmutableArray<TreeStep>> targets,
-        IReadOnlyList<Mapping> mappings)
+        IReadOnlyList<MergeNode> targets)
     {
         var subject = $"context '{contextName}': {key} '{MessageText.Excerpt(targetName)}' of extension '{extension.Metadata.Name}'";
         var message = targets.Count == 0
             ? $"{subject} matches no mapping of model '{model.Metadata.Name}'"
             : $"{subject} is ambiguous in model '{model.Metadata.Name}': it matches "
-                + string.Join(", ", targets.Select(path => MappingTree.DottedName(mappings, path)))
+                + string.Join(", ", targets.Select(MergeTree.DottedName))
                 + "; name the target by its dotted path";
         return origins.Fatal(change, key, FhirConnectIssueCodes.ExtensionMerge, message);
     }
