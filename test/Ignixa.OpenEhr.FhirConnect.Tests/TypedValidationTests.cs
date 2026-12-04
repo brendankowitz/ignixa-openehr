@@ -76,6 +76,23 @@ public class TypedValidationTests
         condition.Criteria.ShouldBe(["room"]);
     }
 
+    [Theory]
+    [InlineData("one of")]
+    [InlineData("not of")]
+    [InlineData("type")]
+    public void GivenOperatorNeedingCriteriaWithAnEmptyList_WhenReading_ThenFatalInvalidValueAtTheList(string op)
+    {
+        var issue = DocumentReading.ReadModel($"""
+              - name: m
+                fhirCondition:
+                  targetRoot: $resource.code
+                  operator: {op}
+                  criterias: []
+            """).SingleIssue();
+
+        (issue.Code, issue.Pointer, issue.Line, issue.Column).ShouldBe((FhirConnectIssueCodes.InvalidValue, "/mappings/0/fhirCondition/criterias", 14, 7));
+    }
+
     [Fact]
     public void GivenConditionWithListsAndScalarCriteria_WhenReading_ThenCriteriaAreText()
     {

@@ -73,11 +73,11 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | `unidirectional` on a mapping or manual item | | Supported | |
 | `manual` items | | Supported | `name`, `fhir`/`openehr` path-value entries, `fhirCondition`, `openehrCondition`, `value`, `unidirectional`. |
 | `fhirCondition`, `openehrCondition` | | Supported | `targetRoot`, `targetAttribute` or `targetAttributes`, `criteria` or `criterias`, `identifying`. |
-| Operator `one of` | | Supported | Needs criteria. |
-| Operator `not of` | | Supported | Needs criteria. |
+| Operator `one of` | | Supported | Needs at least one criterion (`criterias: []` is rejected). |
+| Operator `not of` | | Supported | Needs at least one criterion. |
 | Operator `empty` | | Supported | Takes no criteria. |
 | Operator `not empty` | | Supported | Takes no criteria. |
-| Operator `type` | | Supported | Criteria are type names. |
+| Operator `type` | | Supported | Needs at least one criterion; criteria are type names. |
 | `followedBy` | | Supported | |
 | `reference` (`resourceType`, `mappings`) | | Supported | Both forms are typed: an inline Bundle entry resource and a FHIR `Reference`. Slots inside `reference.mappings` are resolved. The engine resolves references inside the input Bundle only; it never fetches over the network. |
 | `slotArchetype` | | Supported | Must name a model listed in the context's `archetypes`. |

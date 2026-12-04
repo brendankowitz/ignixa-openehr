@@ -53,6 +53,14 @@ internal sealed class ConditionMapper(IssueCollector issues, JsonFieldReader fie
         {
             issues.Fatal(FhirConnectIssueCodes.MissingKey, conditionPointer, $"the '{operatorText}' operator requires 'criteria' or 'criterias'");
         }
+        else if (op is ConditionOperator.OneOf or ConditionOperator.NotOf or ConditionOperator.Type && condition[criteriaKey!] is JsonArray { Count: 0 })
+        {
+            // An empty list satisfies key presence but leaves the operator without operands.
+            issues.Fatal(
+                FhirConnectIssueCodes.InvalidValue,
+                JsonPointerText.Append(conditionPointer, criteriaKey!),
+                $"the '{operatorText}' operator requires at least one criterion");
+        }
 
         return targetRoot is null || op is null
             ? null
