@@ -24,7 +24,7 @@ Reading is strict, so a server can turn every error into a 400 or 422:
 - `_type` may appear anywhere in an object. It must be a registered RM type that conforms to the slot, including nested generic constraints (a `DV_INTERVAL` under `DV_QUANTITY.normal_range` must have `DV_QUANTITY` bounds).
 - A missing `_type` means the slot's static type, and is an error when that type is abstract.
 - Unknown or duplicate properties, wrong JSON kinds, out-of-range integers, null container elements and unknown enumeration values are errors. A `null` property is treated as absent.
-- Mandatory attributes are **not** checked; run `RmValidator.CheckMandatory` on the result.
+- Mandatory attributes are **not** checked; run `RmValidator.CheckMandatory` on the result. The one exception: an attribute held in a non-nullable value type (`DV_QUANTITY.magnitude`, `DV_BOOLEAN.value`, `DV_INTERVAL.lower_unbounded`) must be present and non-null, since its CLR default (0, `false`) could not be told apart from a real value afterwards. The error is at the attribute's path (`$.value.magnitude`).
 
 Every input error is an `OpenEhrJsonException` whose `JsonPath` locates the value: `$.content[0].data.events[1].time`, `$.details['en']`. Malformed JSON text is one too, at `$`, with the parser's `LineNumber` and `BytePositionInLine` (0-based) in the exception and its message and the original System.Text.Json error as the inner exception, so an endpoint handles `OpenEhrJsonException` only. Nesting is limited to 256 levels.
 

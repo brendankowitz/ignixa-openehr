@@ -181,12 +181,40 @@ public class OpenEhrJsonReaderTests
     [Fact]
     public void GivenNullProperties_WhenDeserialized_ThenTheyAreTreatedAsAbsent()
     {
-        var quantity = OpenEhrJson.Deserialize<DvQuantity>("""{"_type":null,"magnitude":null,"normal_range":null,"other_reference_ranges":null,"units":"kg"}""");
+        var quantity = OpenEhrJson.Deserialize<DvQuantity>("""{"_type":null,"magnitude":2.5,"precision":null,"normal_range":null,"other_reference_ranges":null,"units":"kg"}""");
 
-        quantity.Magnitude.ShouldBe(0d);
+        quantity.Magnitude.ShouldBe(2.5);
+        quantity.Precision.ShouldBeNull();
         quantity.NormalRange.ShouldBeNull();
         quantity.OtherReferenceRanges.ShouldBeNull();
         quantity.Units.ShouldBe("kg");
+    }
+
+    [Theory]
+    [InlineData("""{"_type":"DV_QUANTITY","units":"kg"}""", "DV_QUANTITY", "$.magnitude")]
+    [InlineData("""{"_type":"DV_QUANTITY","magnitude":null,"units":"kg"}""", "DV_QUANTITY", "$.magnitude")]
+    [InlineData("""{"_type":"DV_BOOLEAN"}""", "DV_BOOLEAN", "$.value")]
+    [InlineData("""{"_type":"DV_BOOLEAN","value":null}""", "DV_BOOLEAN", "$.value")]
+    [InlineData("""{"_type":"DV_COUNT"}""", "DV_COUNT", "$.magnitude")]
+    [InlineData("""{"_type":"ELEMENT","value":{"_type":"DV_QUANTITY","units":"kg"}}""", "ELEMENT", "$.value.magnitude")]
+    public void GivenMissingOrNullNonNullablePrimitive_WhenDeserialized_ThenItIsRejectedInsteadOfDefaulted(string json, string rootType, string path)
+    {
+        // The one mandatory rule the reader enforces: the CLR property cannot represent absence, so reading on
+        // would invent a value (magnitude 0, value false) that RmValidator could no longer tell apart.
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize(json, rootType));
+
+        error.JsonPath.ShouldBe(path);
+        error.Message.ShouldContain("mandatory");
+    }
+
+    [Fact]
+    public void GivenMissingMandatoryReferenceAttribute_WhenDeserialized_ThenItIsLeftForTheValidator()
+    {
+        // DV_QUANTITY.units is mandatory but a string, which can hold absence: RmValidator reports it.
+        var quantity = OpenEhrJson.Deserialize<DvQuantity>("""{"_type":"DV_QUANTITY","magnitude":1}""");
+
+        quantity.Units.ShouldBeNull();
+        RmValidator.CheckMandatory(quantity).ShouldContain(issue => issue.Path == "/units");
     }
 
     [Fact]

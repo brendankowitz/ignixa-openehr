@@ -64,7 +64,27 @@ internal static class RmJsonReader
             }
         }
 
+        RequireNonNullableAttributes(properties, logical, storage, path);
         return instance;
+    }
+
+    /// <summary>
+    /// The one mandatory rule the reader enforces. An attribute whose CLR property cannot represent absence
+    /// (a non-nullable value type, <see cref="RmAttributeInfo.AcceptsNull"/> false: <c>DV_QUANTITY.magnitude</c>,
+    /// <c>DV_BOOLEAN.value</c>) would otherwise keep the CLR default (0, false), which neither the caller nor
+    /// <c>RmValidator</c> could tell from a real value. Every other mandatory attribute is left to the validator.
+    /// </summary>
+    private static void RequireNonNullableAttributes(List<(string Name, JsonElement Value)> properties, RmTypeInfo logical, RmTypeInfo storage, RmJsonPath path)
+    {
+        foreach (var attribute in storage.Attributes)
+        {
+            if (!attribute.AcceptsNull && !properties.Exists(p => p.Name == attribute.Name && p.Value.ValueKind != JsonValueKind.Null))
+            {
+                throw new OpenEhrJsonException(
+                    $"The mandatory attribute '{attribute.Name}' of RM type {logical.RmName} is missing or null, and its value type cannot represent absence",
+                    path.Property(attribute.Name).ToString());
+            }
+        }
     }
 
     /// <summary>

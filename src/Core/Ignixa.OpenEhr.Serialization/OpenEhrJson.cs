@@ -42,8 +42,10 @@ namespace Ignixa.OpenEhr.Serialization;
 /// <c>_type</c> means the slot's static type, and is an error when that type is abstract. Unknown properties,
 /// duplicate properties, wrong JSON kinds, out-of-range numbers, null container elements and unknown
 /// enumeration values are errors.
-/// JSON <c>null</c> for a property means absent. Mandatory attributes are not enforced; use
-/// <c>RmValidator.CheckMandatory</c> on the result. Every input error, malformed JSON text included, is an
+/// JSON <c>null</c> for a property means absent. Mandatory attributes are not enforced (use
+/// <c>RmValidator.CheckMandatory</c> on the result), with one exception: an attribute whose CLR property cannot
+/// represent absence (a non-nullable value type such as <c>DV_QUANTITY.magnitude</c> or <c>DV_BOOLEAN.value</c>) must be
+/// present and non-null, because the CLR default (0, false) would be indistinguishable from a real value. Every input error, malformed JSON text included, is an
 /// <see cref="OpenEhrJsonException"/> whose <see cref="OpenEhrJsonException.JsonPath"/> locates the value
 /// (<c>$</c> for a syntax error, which also carries its line and byte position), so callers such as REST
 /// endpoints handle that one type. Nesting is limited to 256 levels on read and write.

@@ -36,7 +36,7 @@ public class OpenEhrJsonOptionsTests
     [Fact]
     public void GivenDtoWithAbstractAndGenericRmProperties_WhenDeserialized_ThenTypeSelectsTheRuntimeType()
     {
-        var json = """{"Values":[{"_type":"DV_COUNT","magnitude":2},{"value":"x","_type":"DV_TEXT"}],"Range":{"_type":"DV_INTERVAL","lower":{"_type":"DV_COUNT","magnitude":1}},"Status":"inactive"}""";
+        var json = """{"Values":[{"_type":"DV_COUNT","magnitude":2},{"value":"x","_type":"DV_TEXT"}],"Range":{"_type":"DV_INTERVAL","lower":{"_type":"DV_COUNT","magnitude":1},"lower_unbounded":false,"upper_unbounded":false,"lower_included":false,"upper_included":false},"Status":"inactive"}""";
 
         var read = JsonSerializer.Deserialize<ValuesEnvelope>(json, OpenEhrJson.Options)!;
 
