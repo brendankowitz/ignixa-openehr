@@ -1,0 +1,251 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text;
+using System.Text.Json;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Serialization.Tests;
+
+public class OpenEhrJsonWriterTests
+{
+    [Fact]
+    public void GivenNestedRmObjects_WhenSerialized_ThenEveryObjectStartsWithTypeAndAttributesFollowRmOrder()
+    {
+        // Name is set after DefiningCode in C# and Value last, so CLR declaration or assignment order cannot produce RM order.
+        var codedText = new DvCodedText
+        {
+            DefiningCode = new CodePhrase { CodeString = "at0004", TerminologyId = new TerminologyId { Value = "local" } },
+            Value = "Systolic",
+        };
+
+        var json = OpenEhrJson.Serialize(codedText);
+
+        json.ShouldBe(
+            """{"_type":"DV_CODED_TEXT","value":"Systolic","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"at0004"}}""");
+    }
+
+    [Fact]
+    public void GivenInheritedAttributes_WhenSerialized_ThenRootMostAncestorAttributesComeFirst()
+    {
+        var element = new Element
+        {
+            Value = new DvBoolean { Value = true },
+            ArchetypeNodeId = "at0001",
+            Name = new DvText { Value = "Flag" },
+        };
+
+        var json = OpenEhrJson.Serialize(element);
+
+        json.ShouldBe("""{"_type":"ELEMENT","name":{"_type":"DV_TEXT","value":"Flag"},"archetype_node_id":"at0001","value":{"_type":"DV_BOOLEAN","value":true}}""");
+    }
+
+    [Fact]
+    public void GivenNullAttributesAndEmptyContainers_WhenSerialized_ThenTheyAreOmitted()
+    {
+        var text = new DvText { Value = "x", Mappings = [], Hyperlink = null };
+        var details = new TranslationDetails { Author = [], OtherDetails = [] };
+        var multimedia = new DvMultimedia { Data = [], Size = 0 };
+
+        OpenEhrJson.Serialize(text).ShouldBe("""{"_type":"DV_TEXT","value":"x"}""");
+        OpenEhrJson.Serialize(details).ShouldBe("""{"_type":"TRANSLATION_DETAILS"}""");
+        OpenEhrJson.Serialize(multimedia).ShouldBe("""{"_type":"DV_MULTIMEDIA","size":0}""");
+    }
+
+    [Theory]
+    [InlineData("2020-01")]
+    [InlineData("2021-07-01T10:00:00.123456789+05:30")]
+    [InlineData("20210701T100000,5Z")]
+    public void GivenTemporalValue_WhenSerialized_ThenTheLexicalStringIsWrittenByteForByte(string value)
+    {
+        var json = OpenEhrJson.Serialize(new DvDateTime { Value = value });
+
+        json.ShouldBe($$"""{"_type":"DV_DATE_TIME","value":"{{value}}"}""");
+    }
+
+    [Fact]
+    public void GivenNonAsciiAndHtmlSensitiveText_WhenSerialized_ThenOnlyJsonRequiredCharactersAreEscaped()
+    {
+        var text = new DvText { Value = "Blutdruck é <b> & 'x' \"q\" \\ \n" };
+
+        var json = OpenEhrJson.Serialize(text);
+
+        json.ShouldBe("""{"_type":"DV_TEXT","value":"Blutdruck é <b> & 'x' \"q\" \\ \n"}""");
+    }
+
+    [Theory]
+    [InlineData(120d, "120")]
+    [InlineData(0.1d, "0.1")]
+    [InlineData(-2.5d, "-2.5")]
+    [InlineData(1e21d, "1E+21")]
+    public void GivenRealMagnitude_WhenSerialized_ThenTheShortestRoundTripNumberIsWritten(double magnitude, string expected)
+    {
+        var quantity = new DvQuantity { Magnitude = magnitude, Units = "mm[Hg]", Precision = 0 };
+
+        var json = OpenEhrJson.Serialize(quantity);
+
+        json.ShouldBe($$"""{"_type":"DV_QUANTITY","magnitude":{{expected}},"precision":0,"units":"mm[Hg]"}""");
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void GivenNonFiniteReal_WhenSerialized_ThenTheErrorNamesThePath(double magnitude)
+    {
+        var element = new Element { Value = new DvQuantity { Magnitude = magnitude, Units = "1" } };
+
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Serialize(element));
+
+        error.JsonPath.ShouldBe("$.value.magnitude");
+        error.Message.ShouldContain("$.value.magnitude");
+    }
+
+    [Fact]
+    public void GivenIntegerAttributes_WhenSerialized_ThenTheyAreJsonIntegers()
+    {
+        var count = new DvCount { Magnitude = 9_007_199_254_740_993L };
+        var proportion = new DvProportion { Numerator = 1, Denominator = 4, Type = 2 };
+
+        OpenEhrJson.Serialize(count).ShouldBe("""{"_type":"DV_COUNT","magnitude":9007199254740993}""");
+        OpenEhrJson.Serialize(proportion).ShouldBe("""{"_type":"DV_PROPORTION","numerator":1,"denominator":4,"type":2}""");
+    }
+
+    [Fact]
+    public void GivenEnumerationValues_WhenSerialized_ThenTheirRmValuesAreWritten()
+    {
+        OpenEhrJson.Serialize(ProportionKind.PkPercent).ShouldBe("2");
+        OpenEhrJson.Serialize(ViewStatus.Inactive).ShouldBe("\"inactive\"");
+    }
+
+    [Fact]
+    public void GivenOctetArray_WhenSerialized_ThenItIsBase64()
+    {
+        var multimedia = new DvMultimedia { Data = [0x00, 0xFF, 0x10], Size = 3 };
+
+        var json = OpenEhrJson.Serialize(multimedia);
+
+        json.ShouldBe("""{"_type":"DV_MULTIMEDIA","data":"AP8Q","size":3}""");
+    }
+
+    [Fact]
+    public void GivenHash_WhenSerialized_ThenItIsAJsonObjectInInsertionOrder()
+    {
+        var details = new TranslationDetails
+        {
+            Author = new Dictionary<string, string> { ["name"] = "A. Author", ["email"] = "a@example.org" },
+        };
+
+        var json = OpenEhrJson.Serialize(details);
+
+        json.ShouldBe("""{"_type":"TRANSLATION_DETAILS","author":{"name":"A. Author","email":"a@example.org"}}""");
+    }
+
+    [Fact]
+    public void GivenHashOfRmObjects_WhenSerialized_ThenValuesAreTypedObjects()
+    {
+        var description = new ResourceDescription
+        {
+            Details = new Dictionary<string, ResourceDescriptionItem> { ["en"] = new() { Purpose = "Test" } },
+        };
+
+        var json = OpenEhrJson.Serialize(description);
+
+        json.ShouldBe("""{"_type":"RESOURCE_DESCRIPTION","details":{"en":{"_type":"RESOURCE_DESCRIPTION_ITEM","purpose":"Test"}}}""");
+    }
+
+    [Fact]
+    public void GivenObjectTypedAttributes_WhenSerialized_ThenEachValueIsWrittenByItsRuntimeType()
+    {
+        var count = new DvCount { Accuracy = 0.5, Magnitude = 3 };
+        var date = new DvDate { Value = "2020-01", Accuracy = new DvDuration { Value = "P1D" } };
+
+        OpenEhrJson.Serialize(count).ShouldBe("""{"_type":"DV_COUNT","accuracy":0.5,"magnitude":3}""");
+        OpenEhrJson.Serialize(date).ShouldBe("""{"_type":"DV_DATE","accuracy":{"_type":"DV_DURATION","value":"P1D"},"value":"2020-01"}""");
+    }
+
+    [Fact]
+    public void GivenGenericClosures_WhenSerialized_ThenTheBareGenericNameIsWritten()
+    {
+        var observation = new Observation
+        {
+            Data = new History<ItemStructure>
+            {
+                Origin = new DvDateTime { Value = "2020-01-01T00:00:00Z" },
+                Events = [new PointEvent<ItemStructure> { Time = new DvDateTime { Value = "2020-01-01T00:00:00Z" }, Data = new ItemTree() }],
+            },
+        };
+
+        var json = OpenEhrJson.Serialize(observation);
+
+        json.ShouldBe(
+            """{"_type":"OBSERVATION","data":{"_type":"HISTORY","origin":{"_type":"DV_DATE_TIME","value":"2020-01-01T00:00:00Z"},"events":[{"_type":"POINT_EVENT","time":{"_type":"DV_DATE_TIME","value":"2020-01-01T00:00:00Z"},"data":{"_type":"ITEM_TREE"}}]}}""");
+    }
+
+    [Fact]
+    public void GivenListWithNullElement_WhenSerialized_ThenTheErrorNamesTheElementPath()
+    {
+        var cluster = new Cluster { Items = [new Element(), null!] };
+
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Serialize(cluster));
+
+        error.JsonPath.ShouldBe("$.items[1]");
+    }
+
+    [Fact]
+    public void GivenHashWithNullValue_WhenSerialized_ThenTheErrorNamesTheKeyPath()
+    {
+        var description = new ResourceDescription { Details = new Dictionary<string, ResourceDescriptionItem> { ["en"] = null! } };
+
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Serialize(description));
+
+        error.JsonPath.ShouldBe("$.details['en']");
+    }
+
+    [Fact]
+    public void GivenUnregisteredValueInObjectTypedAttribute_WhenSerialized_ThenTheErrorNamesThePath()
+    {
+        var count = new DvCount { Accuracy = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) };
+
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Serialize(count));
+
+        error.JsonPath.ShouldBe("$.accuracy");
+        error.Message.ShouldContain("System.DateTime");
+    }
+
+    [Fact]
+    public void GivenUnregisteredRoot_WhenSerialized_ThenArgumentExceptionIsThrown()
+    {
+        Should.Throw<ArgumentException>(() => OpenEhrJson.Serialize("not an RM object"));
+    }
+
+    [Fact]
+    public void GivenCyclicGraph_WhenSerialized_ThenTheDepthLimitStopsItWithAPath()
+    {
+        var cluster = new Cluster();
+        cluster.Items = [cluster];
+
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Serialize(cluster));
+
+        error.JsonPath.ShouldStartWith("$.items[0].items[0].items[0]");
+    }
+
+    [Fact]
+    public void GivenAnRmObject_WhenSerializedToUtf8BytesOrAWriter_ThenTheBytesMatchTheString()
+    {
+        var text = new DvText { Value = "é" };
+        var expected = """{"_type":"DV_TEXT","value":"é"}""";
+
+        Encoding.UTF8.GetString(OpenEhrJson.SerializeToUtf8Bytes(text)).ShouldBe(expected);
+
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = OpenEhrJson.Options.Encoder }))
+        {
+            OpenEhrJson.Serialize(writer, text);
+        }
+
+        Encoding.UTF8.GetString(buffer.ToArray()).ShouldBe(expected);
+    }
+}
