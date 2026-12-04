@@ -4,7 +4,10 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Text;
 
 namespace Ignixa.OpenEhr.Paths;
 
@@ -67,4 +70,39 @@ public sealed class ArchetypePath
     }
 
     public override string ToString() => Text;
+
+    /// <summary>The root path <c>/</c>, from which <see cref="PathReader"/> builds occurrence paths.</summary>
+    internal static ArchetypePath Root { get; } = new("/", isAbsolute: true, []);
+
+    /// <summary>
+    /// Returns this absolute path extended by one step, building text and spans directly (no re-parse, so the
+    /// result is not limited to <see cref="MaxLength"/>). <paramref name="nodeId"/> must satisfy the node-id grammar.
+    /// </summary>
+    internal ArchetypePath Append(string attribute, string? nodeId, int? position)
+    {
+        Debug.Assert(IsAbsolute, "Occurrence paths are always absolute.");
+        Debug.Assert(nodeId is null || ArchetypePathSyntax.IsNodeId(nodeId), "Node ids are validated by the caller.");
+
+        var text = new StringBuilder(IsRoot ? string.Empty : Text).Append('/');
+        var start = text.Length;
+        text.Append(attribute);
+        var predicates = ImmutableArray.CreateBuilder<ArchetypePathPredicate>(2);
+        if (nodeId is not null)
+        {
+            text.Append('[');
+            predicates.Add(new NodeIdPredicate(nodeId, new ArchetypePathSpan(text.Length, nodeId.Length)));
+            text.Append(nodeId).Append(']');
+        }
+
+        if (position is { } value)
+        {
+            var digits = value.ToString(CultureInfo.InvariantCulture);
+            text.Append('[');
+            predicates.Add(new PositionPredicate(value, new ArchetypePathSpan(text.Length, digits.Length)));
+            text.Append(digits).Append(']');
+        }
+
+        var segment = new ArchetypePathSegment(attribute, predicates.DrainToImmutable(), new ArchetypePathSpan(start, text.Length - start));
+        return new ArchetypePath(text.ToString(), isAbsolute: true, Segments.Add(segment));
+    }
 }
