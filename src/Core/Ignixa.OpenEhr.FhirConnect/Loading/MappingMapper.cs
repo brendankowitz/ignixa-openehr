@@ -22,8 +22,8 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
 
     private static readonly HashSet<string> ManualEntryKeys = new(StringComparer.Ordinal) { "path", "value" };
 
-    /// <summary>Types a mappings list. <paramref name="nested"/> is true inside <c>followedBy</c> and <c>reference</c>.</summary>
-    public IReadOnlyList<Mapping> MapList(JsonArray? array, string pointer, bool nested)
+    /// <summary>Types a mappings list whose items all sit at <paramref name="placement"/>.</summary>
+    public IReadOnlyList<Mapping> MapList(JsonArray? array, string pointer, MappingPlacement placement)
     {
         if (array is null)
         {
@@ -38,7 +38,7 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
             {
                 issues.Fatal(FhirConnectIssueCodes.InvalidValue, itemPointer, "a mapping must be a YAML mapping");
             }
-            else if (Map(obj, itemPointer, nested) is { } mapping)
+            else if (Map(obj, itemPointer, placement) is { } mapping)
             {
                 mappings.Add(mapping);
             }
@@ -72,14 +72,14 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
         return null;
     }
 
-    private Mapping? Map(JsonObject obj, string pointer, bool nested)
+    private Mapping? Map(JsonObject obj, string pointer, MappingPlacement placement)
     {
         var name = fields.String(obj, pointer, "name", required: true);
         var withPointer = JsonPointerText.Append(pointer, "with");
         var with = fields.Object(obj, pointer, "with");
         var type = MapType(obj, pointer, with, withPointer);
-        var extension = MapExtension(obj, pointer, nested);
-        var appendTo = fields.String(obj, pointer, "appendTo");
+        var extension = MapExtension(obj, pointer, placement);
+        var appendTo = MapAppendTo(obj, pointer, placement);
         var unidirectional = Direction(obj, pointer, "unidirectional");
         var manual = MapManualItems(fields.Array(obj, pointer, "manual"), JsonPointerText.Append(pointer, "manual"));
         var fhirCondition = conditions.Map(obj, pointer, "fhirCondition");
@@ -144,10 +144,11 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
     }
 
     /// <summary>
-    /// Extension methods act on top-level mappings. Inside a nested subtree an <c>add</c> marker is
-    /// tolerated (mapping-lib models carry it) and dropped; <c>append</c>/<c>overwrite</c> cannot apply there.
+    /// Extension methods act on top-level mappings of an extension file. Elsewhere an <c>add</c> marker is a tolerated
+    /// legacy of mapping-lib models: kept on a model's top-level mapping (where it has no effect) and dropped with a
+    /// warning when nested. <c>append</c>/<c>overwrite</c> cannot act there and are rejected.
     /// </summary>
-    private ExtensionMethod? MapExtension(JsonObject obj, string pointer, bool nested)
+    private ExtensionMethod? MapExtension(JsonObject obj, string pointer, MappingPlacement placement)
     {
         var text = fields.String(obj, pointer, "extension");
         if (text is null)
@@ -162,7 +163,7 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
             return null;
         }
 
-        if (!nested)
+        if (placement == MappingPlacement.ExtensionTopLevel || (placement == MappingPlacement.ModelTopLevel && method == ExtensionMethod.Add))
         {
             return method;
         }
@@ -173,10 +174,27 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
         }
         else
         {
-            issues.Fatal(FhirConnectIssueCodes.InvalidValue, extensionPointer, $"the '{text}' extension method is only valid on a top-level mapping");
+            var where = placement == MappingPlacement.Nested ? "a top-level mapping" : "a mapping of an extension file";
+            issues.Fatal(FhirConnectIssueCodes.InvalidValue, extensionPointer, $"the '{text}' extension method is only valid on {where}");
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// <c>appendTo</c> acts only on a top-level mapping of an extension file (whose method the extension rules check);
+    /// anywhere else no append can run, so it is rejected rather than kept and ignored.
+    /// </summary>
+    private string? MapAppendTo(JsonObject obj, string pointer, MappingPlacement placement)
+    {
+        var appendTo = fields.String(obj, pointer, "appendTo");
+        if (appendTo is not null && placement != MappingPlacement.ExtensionTopLevel)
+        {
+            issues.Fatal(FhirConnectIssueCodes.InvalidValue, JsonPointerText.Append(pointer, "appendTo"), "'appendTo' is only valid on a top-level mapping of an extension file");
+            return null;
+        }
+
+        return appendTo;
     }
 
     private IReadOnlyList<Mapping> MapNested(JsonObject obj, string pointer, string key)
@@ -188,7 +206,7 @@ internal sealed class MappingMapper(IssueCollector issues, JsonFieldReader field
         }
 
         var containerPointer = JsonPointerText.Append(pointer, key);
-        return MapList(fields.Array(container, containerPointer, "mappings", required: true), JsonPointerText.Append(containerPointer, "mappings"), nested: true);
+        return MapList(fields.Array(container, containerPointer, "mappings", required: true), JsonPointerText.Append(containerPointer, "mappings"), MappingPlacement.Nested);
     }
 
     private ReferenceMapping? MapReference(JsonObject obj, string pointer)

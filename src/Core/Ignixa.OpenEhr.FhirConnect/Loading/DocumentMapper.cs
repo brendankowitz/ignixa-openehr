@@ -51,7 +51,7 @@ internal sealed class DocumentMapper
         _fields.RejectUnknownKeys(root, Root, kind == FhirConnectDocumentKind.Context ? ContextRootKeys : ModelRootKeys);
         var grammar = _fields.String(root, Root, "grammar", required: true);
         var metadata = MapMetadata(root);
-        var spec = MapSpec(root);
+        var spec = MapSpec(root, kind);
         return kind == FhirConnectDocumentKind.Context
             ? MapContext(root, grammar, metadata, spec)
             : MapModel(root, kind, grammar, metadata, spec);
@@ -65,7 +65,8 @@ internal sealed class DocumentMapper
         }
 
         var preprocessor = MapPreprocessor(root);
-        var mappings = _mappings.MapList(_fields.Array(root, Root, "mappings"), "/mappings", nested: false);
+        var placement = kind == FhirConnectDocumentKind.Extension ? MappingPlacement.ExtensionTopLevel : MappingPlacement.ModelTopLevel;
+        var mappings = _mappings.MapList(_fields.Array(root, Root, "mappings"), "/mappings", placement);
         return grammar is null || metadata is null || spec is null
             ? null
             : new ModelDocument(kind, grammar, metadata, spec, preprocessor, mappings, _issues.Locate(Root));
@@ -85,7 +86,7 @@ internal sealed class DocumentMapper
         return name is null || version is null ? null : new MappingMetadata(name, version);
     }
 
-    private MappingSpec? MapSpec(JsonObject root)
+    private MappingSpec? MapSpec(JsonObject root, FhirConnectDocumentKind kind)
     {
         const string pointer = "/spec";
         var spec = _fields.Object(root, Root, "spec", required: true);
@@ -98,6 +99,11 @@ internal sealed class DocumentMapper
         var system = _fields.String(spec, pointer, "system", required: true);
         var version = _fields.String(spec, pointer, "version", required: true);
         var extends = _fields.String(spec, pointer, "extends");
+        if (extends is not null && kind != FhirConnectDocumentKind.Extension)
+        {
+            // Only an extension extends a model; elsewhere the key would be kept and silently ignored.
+            _issues.Fatal(FhirConnectIssueCodes.InvalidValue, "/spec/extends", "'extends' is only valid in an extension file");
+        }
         var unidirectional = _mappings.Direction(spec, pointer, "unidirectional");
         var openEhr = _fields.Object(spec, pointer, "openEhrConfig");
         if (openEhr is not null)

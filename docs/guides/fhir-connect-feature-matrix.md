@@ -55,7 +55,7 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | Any other grammar (for example `v0.0.1`) | `grammar` | Rejected at load | |
 | `metadata.name`, `metadata.version` | | Supported | The name is how other files refer to this one. |
 | `spec.system: FHIR`, `spec.version: R4` | | Supported | |
-| `spec.extends` | | Supported | Extensions only: the model it extends. |
+| `spec.extends` | | Supported | Extensions only: the model it extends. In a model or context it is rejected (`invalid-value`). |
 | `spec.unidirectional` | | Supported | `fhir->openehr` or `openehr->fhir`, any case. |
 | `spec.openEhrConfig.archetype`, `.revision` | | Supported | The revision is recorded, not checked. |
 | `spec.fhirConfig.structureDefinition` | | Supported | |
@@ -81,10 +81,12 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | `reference` (`resourceType`, `mappings`) | | Supported | Both forms are typed: an inline Bundle entry resource and a FHIR `Reference`. Slots inside `reference.mappings` are resolved. The engine resolves references inside the input Bundle only; it never fetches over the network. |
 | `slotArchetype` | | Supported | Must name a model listed in the context's `archetypes`. |
 | `slotContext` | | Supported | Must name a context listed in the context's `contexts`. Exclusive with `slotArchetype`. |
-| `extension: add` | | Supported | Appended to the end of the top-level mappings. A nested `add` marker is ignored with a warning. |
+| `extension: add` | | Supported | In an extension file: appended to the end of the top-level mappings. |
 | `extension: append` with `appendTo` | | Supported | The extension mapping's `followedBy.mappings` (non-empty) are appended to the target's `followedBy`. Only `name`, `extension`, `appendTo` and `followedBy` are allowed. |
 | `extension: overwrite` | | Supported | The target, named by the mapping's `name`, is replaced in place. The replacement keeps the target's name. |
-| Nested `append` or `overwrite` | | Rejected at load (`invalid-value`) | Methods act on top-level extension mappings only. |
+| `append` or `overwrite` outside a top-level mapping of an extension file | | Rejected at load (`invalid-value`) | Methods act on top-level extension mappings only. |
+| `appendTo` outside a top-level mapping of an extension file | | Rejected at load (`invalid-value`) | No append can run there. In an extension, `appendTo` also needs `extension: append` (`extension-merge`). |
+| Legacy `extension: add` marker outside a top-level extension mapping | | Tolerated | mapping-lib files carry it. On a top-level model mapping it is kept and has no effect. On a nested mapping, in any file, it is dropped with a warning. |
 | `preprocessor.fhirCondition`, `preprocessor.openehrCondition` | | Supported | |
 | `preprocessor.hierarchy` (`with`, `split.fhir`/`split.openehr` with `create`, `path`, `unique`) | | Supported | |
 | `link` (mapping or manual item) | `link` | Rejected at load | |
