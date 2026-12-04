@@ -1,0 +1,170 @@
+# Ignixa.OpenEhr.Templates
+
+Parses openEHR operational templates (OPT 1.4, ITS-XML `Template.xsd`) into an immutable constraint
+model (ADR 2612, contract C-OPT@1). Template validation is not part of this library.
+
+```csharp
+using var stream = File.OpenRead("vital_signs.opt");
+OperationalTemplate template = OperationalTemplateParser.Parse(stream); // stream is left open
+
+IReadOnlyList<CObject> nodes = template.FindByPath(
+    "/content[openEHR-EHR-OBSERVATION.blood_pressure.v1]/data[at0001]/events[at0006]");
+string? text = template.TermText(bloodPressureRoot, "at0004", "en"); // "Systolic"
+```
+
+## Model
+
+The model mirrors AOM 1.4. Every type is immutable and safe to share across threads. Every collection the
+parser returns, nested ones included, is a `ReadOnlyCollection<T>` or a `FrozenDictionary`, so casting it
+back to a mutable interface and writing to it throws `NotSupportedException`.
+
+| Type | AOM 1.4 |
+|---|---|
+| `OperationalTemplate` | `OPERATIONAL_TEMPLATE`: `TemplateId`, `Concept`, `Language`, `Definition`, `Ontology`, `ComponentOntologies`; plus parser `Issues` and template-level `DefaultValues` |
+| `CObject` | `C_OBJECT`: `RmTypeName`, `NodeId` (`null` when empty), `Occurrences`, `Children` (its `CAttribute`s) |
+| `CComplexObject`, `CArchetypeRoot` | `C_COMPLEX_OBJECT`, `C_ARCHETYPE_ROOT` (adds `ArchetypeId`, `TemplateId`, `TermDefinitions`, `TermBindings`) |
+| `ArchetypeSlot`, `ArchetypeInternalRef`, `ConstraintRef` | `ARCHETYPE_SLOT` (with `Assertion`s), `ARCHETYPE_INTERNAL_REF`, `CONSTRAINT_REF` |
+| `CPrimitiveObject` | `C_PRIMITIVE_OBJECT` with a `CPrimitive` item: `CString`, `CInteger`, `CReal`, `CBoolean`, `CDate`, `CDateTime`, `CTime`, `CDuration` |
+| `CCodePhrase`, `CDvQuantity`, `CDvOrdinal` | `C_CODE_PHRASE` / `C_CODE_REFERENCE`, `C_DV_QUANTITY`, `C_DV_ORDINAL` |
+| `CAttribute` | `C_SINGLE_ATTRIBUTE` / `C_MULTIPLE_ATTRIBUTE` (`IsMultiple`, `Cardinality`), `Existence`, `Children` |
+| `Interval<T>`, `Iso8601Interval` | `IntervalOfInteger` / `IntervalOfReal`; date, time and duration ranges. A `null` bound is unbounded. |
+
+ISO 8601 bounds and assumed values are kept as the text written in the OPT, after a lexical check.
+Constraint patterns such as `yyyy-mm-??` are kept as written. Code strings are not reinterpreted: a
+legacy binding such as `[SNOMED-CT(2003)::364090009]` is returned exactly as written.
+
+## Paths
+
+`FindByPath` takes `/` or a sequence of `/name` and `/name[predicate]` segments, starting at
+`Definition`:
+
+- `name` selects the RM attributes with that name.
+- Without a predicate, every child object of that attribute matches.
+- A predicate is a single at-code (`at0001`, or a specialised `at0001.1`) or archetype id
+  (`openEHR-EHR-OBSERVATION.blood_pressure.v1`, optionally with a dotted version such as `.v1.0.2`),
+  written exactly, without spaces. It matches the `ArchetypeId` of a `CArchetypeRoot`, or the at-code
+  (`NodeId`) of any other node.
+- Comparisons are ordinal. Results are in document order, and alternatives sharing a path are all
+  returned.
+- `ArchetypeInternalRef` targets are not followed.
+
+A path that does not start with `/` throws `FormatException`. So does a path with an empty segment
+(including a trailing `/`), an empty name or predicate, or text after `]`. A well-formed path whose
+predicate has any other form throws `ArgumentException` rather than returning an empty list. These are
+not supported:
+
+- name predicates: `[at0001,'Systolic']`, `[at0001, 'Systolic']`, `[name/value='Systolic']`,
+  `[at0001 and name/value='Systolic']`, and an archetype id with a name
+- positional or other expressions, such as `[1]`, and bare words that are neither form
+
+The whole path is checked before matching, so an unsupported predicate throws even after a segment
+that matches nothing. A supported path that matches nothing returns an empty list.
+
+## Terms
+
+`TermText(root, code, language)` resolves a code in the scope of one archetype root. The same at-code
+means different things in different archetypes, so callers must pass the root that owns the node.
+
+1. If `language` is the template language, the code is looked up in the root's own `TermDefinitions`.
+2. Otherwise, the code is looked up in the `Ontology`, then the `ComponentOntologies`, whose
+   `ArchetypeId` equals the root's, for that language.
+3. Otherwise the result is `null`. Text is never invented and never borrowed from another language.
+
+## Template default values
+
+The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
+`OperationalTemplate.DefaultValues`, in document order, and is **not** applied to `Definition`. Each
+`TemplateDefaultValue` has:
+
+- `DifferentialPath`: verbatim from the OPT. It is prefixed by the root archetype-id predicate (for
+  example `[openEHR-EHR-COMPOSITION.encounter.v1]/content[...]/items[at0006]`), so it is not a
+  `FindByPath` path.
+- `RmAttributeName`: the RM attribute the default is for, such as `value`.
+- `RmTypeName`: the default value's `xsi:type`, such as `DV_PROPORTION`.
+- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on),
+  so the library takes no Reference Model dependency. Line breaks are written as character references
+  where needed, so text containing a carriage return (written in the OPT as `&#xD;`) reads back exactly.
+
+Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name
+`T_COMPLEX_OBJECT` (in an openEHR namespace); any other type, including the base `C_COMPLEX_OBJECT`, is
+a syntax error at the `children` element. Two forms are accepted:
+
+- **Schema form.** `Template.xsd` derives `T_COMPLEX_OBJECT` from `C_COMPLEX_OBJECT`: the header
+  (`rm_type_name`, `occurrences`, `node_id`), repeatable `attributes`, and an optional `default_value`.
+  The header and attributes are read with the same syntax checks as the definition, so malformed ones
+  throw. Only the default is kept. Each top-level `attributes` element is reported as an
+  `unapplied-template-constraint` warning (see below), because overrides are not merged into
+  `Definition`; header occurrences are checked but not reported. A header-only override (no
+  `attributes` and no `default_value`) has no effect: it yields no default and is reported as one
+  `unapplied-template-constraint` warning at its `children` element.
+- **Legacy form.** The CNF corpus (`ehrn_vital_signs.v2.opt`) writes only `default_value`. With no
+  header field or attribute, `default_value` is required.
+
+A `default_value` nested more than 64 elements deep (counting `default_value` as 1) is rejected before it
+is copied.
+
+## Parsing and errors
+
+Syntax errors throw `OperationalTemplateParseException` with a `Reason` and a 1-based `LineNumber` and
+`LinePosition`. Malformed XML is wrapped with its `XmlException` as the inner exception. The parser
+rejects:
+
+- a root other than `template` in the `http://schemas.openehr.org/v1` or `/v2` namespace
+- unknown elements, and stray text
+- a repeated single-valued element. It never picks the first.
+- missing required elements, and empty identifiers
+- unknown or non-openEHR `xsi:type`s, and malformed `xsi:type` QNames (an empty prefix or local name,
+  or more than one colon)
+- constraint objects or assertion expressions nested more than 64 levels deep (counted separately), and
+  template `default_value` data more than 64 elements deep. The CNF corpus reaches 12 and 2.
+- malformed numbers, booleans, interval bounds and ISO 8601 values. Both `lower_included` and
+  `upper_included`, when present, must be XML booleans even on an unbounded side (where they are then
+  ignored, since an unbounded side is never included).
+- non-finite reals: `INF`, `-INF`, `NaN`, and literals too large for a double such as `1e400`, in
+  `C_REAL` lists, ranges and assumed values and in `C_DV_QUANTITY` magnitudes. An unbounded side is
+  written with `*_unbounded`, not an infinite bound.
+- duplicate term codes, term items or ontology languages
+
+DTDs are prohibited, and no external resource is resolved. Input is capped at
+`OperationalTemplateParser.DefaultMaxCharactersInDocument` (50 Mi characters; the largest CNF template
+is about 0.3 Mi) so memory use is bounded for untrusted input. `Parse(stream, maxCharactersInDocument)`
+sets another positive cap; there is no unlimited setting. Input over the cap throws
+`OperationalTemplateParseException` wrapping the `XmlException`, with `LineNumber` and `LinePosition` 0.
+Semantic rules are left to template validation, for example a non-empty `concept` or occurrences within
+cardinality. Element order is not enforced.
+
+Non-fatal findings are listed in `OperationalTemplate.Issues`, a read-only list in document order that
+is empty for most templates. Each `OperationalTemplateIssue` has:
+
+- `Severity`: currently always `Warning`
+- a stable `Code`
+- a `Message`
+- the 1-based `LineNumber` and `LinePosition` of the affected element
+- the `NodeId` of the affected constraint object. For `unaddressable-children` this is the dropped
+  object; the object that contains it is named in the `Message`. For `unapplied-template-constraint`
+  this is the override's `node_id`, and the `Message` names the attribute (when the warning is for an
+  attribute), the override's RM type and its `DifferentialPath`.
+
+A warning means the parsed result is incomplete. Errors are never reported here; they are thrown. The
+codes are `unaddressable-children` and `unapplied-template-constraint`.
+
+Known tolerances and gaps:
+
+- **Malformed namespace.** `xsi:type` in the namespace `http //www.w3.org/2001/XMLSchema-instance`
+  (missing colon) is accepted, because CNF valid templates declare it.
+- **Malformed leaf type.** The same export defect writes `xsi:type="xs string"` (a space for the
+  colon) on assertion-expression leaf items in `valid_templates/cache/case*.opt`. A single space is
+  accepted as the prefix separator on `EXPR_LEAF` items only, and the value is kept as written in
+  `ItemTypeName`. Elsewhere such a type is a syntax error.
+- **Optional language.** `language` is optional, so `Language` may be `null`.
+- **Stray children.** A `children` element placed directly inside a `C_COMPLEX_OBJECT` or
+  `C_ARCHETYPE_ROOT`, without a `C_ATTRIBUTE`, names no RM attribute and so cannot be addressed by path.
+  It is still parsed, so its syntax errors are thrown, but it is dropped from `Definition` and reported
+  in `Issues` as a warning. One CNF valid template has this: `clinical_content_validation.opt`,
+  line 382.
+- **Skipped content.**
+  - Template metadata (`description`, `annotations`, `view` and similar) is skipped.
+  - Ontology `constraint_definitions`, `term_bindings` and `constraint_bindings` are skipped. Bindings
+    on each `CArchetypeRoot` are kept.
+- **Unsupported types.** `C_DV_SCALE` and `C_DV_STATE` are rejected as unsupported constraint types.
+- **XML attributes.** Unknown XML attributes are ignored.
