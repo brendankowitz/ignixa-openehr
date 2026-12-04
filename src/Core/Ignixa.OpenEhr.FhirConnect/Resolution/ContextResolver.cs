@@ -26,12 +26,16 @@ internal sealed class ContextResolver
     private readonly ExtensionMerger _merger;
     private readonly Dictionary<string, EffectiveModel> _unextended = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ResolvedContext?> _resolved = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CompositionReach?> _compositionReach = new(StringComparer.Ordinal);
 
     public ContextResolver(DocumentRegistry registry, FhirConnectLoadOptions options)
     {
         _registry = registry;
         _merger = new ExtensionMerger(registry.Origins, options);
     }
+
+    /// <summary>Gets the number of models the composition walk has visited; lets tests check that shared work is not repeated.</summary>
+    internal int SlotWalkVisits { get; private set; }
 
     /// <summary>Resolves every context, adding the issues of each context, in name order, to <paramref name="issues"/>.</summary>
     public ImmutableSortedDictionary<string, ResolvedContext> ResolveAll(List<FhirConnectIssue> issues)
@@ -48,7 +52,13 @@ internal sealed class ContextResolver
         foreach (var name in ResolutionOrder(edges, cycleOf))
         {
             var problems = new List<FhirConnectIssue>();
-            _resolved[name] = Resolve(contexts[name], cycleOf, referenced.Contains(name), problems);
+            var resolved = Resolve(contexts[name], cycleOf, referenced.Contains(name), problems);
+            _resolved[name] = resolved;
+            if (resolved is not null)
+            {
+                RecordCompositionReach(resolved);
+            }
+
             issuesByContext[name] = problems;
         }
 
@@ -147,7 +157,7 @@ internal sealed class ContextResolver
         var subContexts = ResolveSubContexts(document, file, prefix, cycleOf, problems);
         var effective = BuildEffectiveModels(document, models, extensions, problems);
         CheckSlots(document, prefix, effective, problems);
-        CheckSubContextCreatesNoComposition(document, file, prefix, effective, subContexts, problems);
+        CheckSubContextCreatesNoComposition(document, file, prefix, effective, problems);
 
         return problems.Count == 0
             ? new ResolvedContext(document, effective.ToImmutableSortedDictionary(StringComparer.Ordinal), subContexts.ToImmutableSortedDictionary(StringComparer.Ordinal), file)
@@ -339,15 +349,15 @@ internal sealed class ContextResolver
     /// <summary>
     /// A sub-context maps into its parent's composition and must never create one. Its start model, and every model it
     /// can reach through slotArchetype (anywhere in a model's followedBy and reference mappings) or through slotContext
-    /// into the contexts it lists (they are entered from here, so the same rule applies), must not be a COMPOSITION model.
-    /// Each (context, model) pair is walked once, so cycles end and the walk is bounded by the models loaded.
+    /// into the contexts it lists, must not be a COMPOSITION model. Each fault found in the context's own models is
+    /// reported at its slot; a fault reached through an entered context is reported at the slotContext, from that
+    /// context's cached <see cref="CompositionReach"/>.
     /// </summary>
     private void CheckSubContextCreatesNoComposition(
         ContextDocument document,
         SourceFile file,
         string prefix,
         Dictionary<string, EffectiveModel> effective,
-        Dictionary<string, ResolvedContext> subContexts,
         List<FhirConnectIssue> problems)
     {
         if (document.Scope != ContextScope.Sub || !effective.TryGetValue(document.Start, out var start))
@@ -363,53 +373,93 @@ internal sealed class ContextResolver
         }
 
         var origins = _registry.Origins;
-        var visited = new HashSet<(string Context, string Model, bool SkipsCompositionSlots)>();
+        WalkForComposition(start, effective, skipsStartCompositionSlots: false, (mapping, key, reach) =>
+        {
+            problems.Add(origins.Fatal(
+                mapping,
+                key,
+                FhirConnectIssueCodes.ContextRule,
+                $"{prefix}: {Rule}, but it reaches the COMPOSITION model '{MessageText.Excerpt(reach.Composition)}' through {reach.Path}"));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Records what a resolved context reaches when another context enters it via slotContext, once, so every sub-context
+    /// entering it reuses the result instead of walking its models again. A resolved sub-context reaches no composition
+    /// (its own check passed). A root context is walked as nested: its start model's composition slot is skipped
+    /// (sub-contexts.adoc), anything else reachable counts. Contexts are resolved after the contexts they list, so every
+    /// entered context already has its result.
+    /// </summary>
+    private void RecordCompositionReach(ResolvedContext context)
+    {
+        CompositionReach? reach = null;
+        if (context.Document.Scope == ContextScope.Root)
+        {
+            var start = context.Start;
+            reach = IsCompositionArchetype(start.Spec.OpenEhrArchetype)
+                ? new CompositionReach(start.Name, start.Name)
+                : WalkForComposition(start, context.Models, skipsStartCompositionSlots: true, onFound: (_, _, _) => false);
+        }
+
+        _compositionReach[context.Name] = reach;
+    }
+
+    /// <summary>
+    /// Walks the models of one context from <paramref name="start"/>, each (model, skip) pair once, so cycles end. A
+    /// slotArchetype to a COMPOSITION model, or a slotContext into a context whose cached reach is not null, is passed to
+    /// <paramref name="onFound"/> with the path from the start; the walk stops when it returns false.
+    /// </summary>
+    /// <returns>The first composition reached, or null when none is.</returns>
+    private CompositionReach? WalkForComposition(
+        EffectiveModel start,
+        IReadOnlyDictionary<string, EffectiveModel> models,
+        bool skipsStartCompositionSlots,
+        Func<Mapping, string, CompositionReach, bool> onFound)
+    {
+        CompositionReach? first = null;
+        var visited = new HashSet<(string Model, bool SkipsCompositionSlots)>();
         var pending = new Queue<SlotWalkStep>();
-        Visit(new SlotWalkStep(document.Metadata.Name, start, effective, subContexts, null, start.Name));
+        Visit(new SlotWalkStep(start, models, null, start.Name, skipsStartCompositionSlots));
         while (pending.TryDequeue(out var step))
         {
             foreach (var mapping in Mappings(step))
             {
                 if (mapping.SlotArchetype is { } archetype && step.Models.TryGetValue(archetype, out var slotted))
                 {
-                    if (IsCompositionArchetype(slotted.Spec.OpenEhrArchetype))
+                    if (!IsCompositionArchetype(slotted.Spec.OpenEhrArchetype))
                     {
-                        problems.Add(origins.Fatal(
-                            mapping,
-                            "slotArchetype",
-                            FhirConnectIssueCodes.ContextRule,
-                            $"{prefix}: {Rule}, but it reaches the COMPOSITION model '{MessageText.Excerpt(archetype)}' through {step.Path(archetype)}"));
+                        Visit(new SlotWalkStep(slotted, models, step, slotted.Name, SkipsCompositionSlots: false));
                     }
-                    else
+                    else if (!Found(mapping, "slotArchetype", new CompositionReach(step.Path(archetype), archetype)))
                     {
-                        Visit(step with { Model = slotted, Previous = step, Label = slotted.Name, SkipsCompositionSlots = false });
+                        return first;
                     }
                 }
 
-                if (mapping.SlotContext is { } entered && step.SubContexts.TryGetValue(entered, out var context))
+                if (mapping.SlotContext is { } entered
+                    && _compositionReach.TryGetValue(entered, out var nested)
+                    && nested is not null
+                    && !Found(mapping, "slotContext", new CompositionReach($"{step.Path($"context '{entered}'")} -> {nested.Path}", nested.Composition)))
                 {
-                    var label = $"context '{entered}' -> {context.Start.Name}";
-                    if (IsCompositionArchetype(context.Start.Spec.OpenEhrArchetype))
-                    {
-                        problems.Add(origins.Fatal(
-                            mapping,
-                            "slotContext",
-                            FhirConnectIssueCodes.ContextRule,
-                            $"{prefix}: {Rule}, but it reaches the COMPOSITION model '{MessageText.Excerpt(context.Start.Name)}' through {step.Path(label)}"));
-                    }
-                    else
-                    {
-                        var nestedRoot = context.Document.Scope == ContextScope.Root;
-                        Visit(new SlotWalkStep(entered, context.Start, context.Models, context.SubContexts, step, label, nestedRoot));
-                    }
+                    return first;
                 }
             }
         }
 
+        return first;
+
+        bool Found(Mapping mapping, string key, CompositionReach reach)
+        {
+            first ??= reach;
+            return onFound(mapping, key, reach);
+        }
+
         void Visit(SlotWalkStep step)
         {
-            if (visited.Add((step.Context, step.Model.Name, step.SkipsCompositionSlots)))
+            if (visited.Add((step.Model.Name, step.SkipsCompositionSlots)))
             {
+                SlotWalkVisits++;
                 pending.Enqueue(step);
             }
         }

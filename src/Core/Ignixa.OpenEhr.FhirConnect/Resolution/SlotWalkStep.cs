@@ -6,28 +6,24 @@
 namespace Ignixa.OpenEhr.FhirConnect.Resolution;
 
 /// <summary>
-/// One model reached while walking the slots of a sub-context: the context it is resolved in (its models and
-/// sub-contexts), and the step that led here, so the path can be named in an issue.
+/// One model reached while walking the slots of a context for a COMPOSITION model, with the step that led here, so the
+/// path can be named in an issue.
 /// </summary>
-/// <param name="Context">The name of the context the model belongs to.</param>
 /// <param name="Model">The effective model reached.</param>
-/// <param name="Models">The effective models of <paramref name="Context"/>, for its slotArchetype names.</param>
-/// <param name="SubContexts">The sub-contexts of <paramref name="Context"/>, for its slotContext names.</param>
-/// <param name="Previous">The step before this one; null for the sub-context's start.</param>
-/// <param name="Label">How this step reads in a path: the model name, preceded by the context entered if any.</param>
+/// <param name="Models">The effective models of the context walked, for slotArchetype names.</param>
+/// <param name="Previous">The step before this one; null for the start.</param>
+/// <param name="Label">How this step reads in a path: the model name.</param>
 /// <param name="SkipsCompositionSlots">True for the start model of a root context entered via slotContext: its composition slot is skipped there (sub-contexts.adoc).</param>
 internal sealed record SlotWalkStep(
-    string Context,
     EffectiveModel Model,
     IReadOnlyDictionary<string, EffectiveModel> Models,
-    IReadOnlyDictionary<string, ResolvedContext> SubContexts,
     SlotWalkStep? Previous,
     string Label,
-    bool SkipsCompositionSlots = false)
+    bool SkipsCompositionSlots)
 {
     private const int MaxRenderedSteps = 16;
 
-    /// <summary>Returns the path from the start to this step, joined by arrows; long paths keep their last steps.</summary>
+    /// <summary>Returns the path from the start to this step and then <paramref name="next"/>, joined by arrows; long paths keep their last steps.</summary>
     public string Path(string next)
     {
         var labels = new List<string> { next };
