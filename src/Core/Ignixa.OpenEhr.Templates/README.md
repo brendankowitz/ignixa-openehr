@@ -42,8 +42,10 @@ legacy binding such as `[SNOMED-CT(2003)::364090009]` is returned exactly as wri
 - Without a predicate, every child object of that attribute matches.
 - A predicate is a single at-code (`at0001`, or a specialised `at0001.1`) or archetype id
   (`openEHR-EHR-OBSERVATION.blood_pressure.v1`, optionally with a dotted version such as `.v1.0.2`),
-  written exactly, without spaces. It matches the `ArchetypeId` of a `CArchetypeRoot`, or the at-code
-  (`NodeId`) of any other node.
+  written exactly, without spaces. An archetype id may carry a namespace, as in
+  `org.openehr::openEHR-EHR-OBSERVATION.blood_pressure.v1`. It matches the `ArchetypeId` of a
+  `CArchetypeRoot`, or the at-code (`NodeId`) of any other node. A namespaced predicate matches only an
+  `ArchetypeId` written with the same namespace, and an un-namespaced one only an un-namespaced id.
 - Comparisons are ordinal. Results are in document order, and alternatives sharing a path are all
   returned.
 - `ArchetypeInternalRef` targets are not followed.

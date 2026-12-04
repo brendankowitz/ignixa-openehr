@@ -37,6 +37,23 @@ public class FindByPathTests
         VitalSigns.FindByPath("/content[at0000.1]").ShouldBeEmpty();
     }
 
+    [Fact]
+    public void GivenNamespacedArchetypeId_WhenFinding_ThenTheArchetypeRootWithThatIdIsReturned()
+    {
+        const string id = "org.openehr::openEHR-EHR-OBSERVATION.namespaced.v1";
+        var history = SyntheticOpt.Attribute("data", SyntheticOpt.ComplexObject("HISTORY", "at0001"));
+        var root =
+            "<children xsi:type=\"C_ARCHETYPE_ROOT\"><rm_type_name>OBSERVATION</rm_type_name>" +
+            $"{SyntheticOpt.Occurrences("0", "1")}<node_id>at0000</node_id>{history}" +
+            $"<archetype_id><value>{id}</value></archetype_id></children>";
+        var template = Fixtures.ParseXml(SyntheticOpt.Template(SyntheticOpt.Attribute("content", root)));
+
+        template.FindByPath($"/content[{id}]").ShouldHaveSingleItem().ShouldBeOfType<CArchetypeRoot>().ArchetypeId.ShouldBe(id);
+        template.FindByPath($"/content[{id}]/data[at0001]").ShouldHaveSingleItem().RmTypeName.ShouldBe("HISTORY");
+        template.FindByPath("/content[openEHR-EHR-OBSERVATION.namespaced.v1]").ShouldBeEmpty();
+        template.FindByPath("/content[com.example::openEHR-EHR-OBSERVATION.namespaced.v1]").ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData("/content[at0001,'Vital signs']")]
     [InlineData("/content[at0001, 'Vital signs']")]
@@ -46,6 +63,11 @@ public class FindByPathTests
     [InlineData("/content[1]")]
     [InlineData("/content[vital_signs]")]
     [InlineData("/nonexistent/items[at0001,'Vital signs']")]
+    [InlineData("/content[org.openehr::at0001]")]
+    [InlineData("/content[::openEHR-EHR-SECTION.vital_signs.v1]")]
+    [InlineData("/content[org..openehr::openEHR-EHR-SECTION.vital_signs.v1]")]
+    [InlineData("/content[1org::openEHR-EHR-SECTION.vital_signs.v1]")]
+    [InlineData("/content[org.openehr:openEHR-EHR-SECTION.vital_signs.v1]")]
     public void GivenUnsupportedPredicate_WhenFinding_ThenArgumentExceptionIsThrown(string path)
     {
         var error = Should.Throw<ArgumentException>(() => VitalSigns.FindByPath(path));
