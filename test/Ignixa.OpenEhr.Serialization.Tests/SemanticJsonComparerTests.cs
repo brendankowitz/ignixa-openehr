@@ -190,6 +190,25 @@ public class SemanticJsonComparerTests
         // [] is absent only for an optional List/Set/Array, {} only for an optional Hash; Array<Octet> is a base64 string.
         Compare(rmTypeName, input, output).ShouldNotBeNull().ShouldStartWith(path);
     }
+    [Fact]
+    public void GivenEmptyBase64ForAnOptionalOctetArray_WhenOutputOmitsIt_ThenThereIsNoDifference()
+    {
+        // The reader decodes "" as an empty Array<Octet>, which the writer omits as an empty optional container.
+        const string input = """{"_type":"DV_MULTIMEDIA","data":"","size":0}""";
+
+        var output = OpenEhrJson.Serialize(OpenEhrJson.Deserialize(input, "DV_MULTIMEDIA"));
+
+        output.ShouldBe("""{"_type":"DV_MULTIMEDIA","size":0}""");
+        Compare("DV_MULTIMEDIA", input, output).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenEmptyStringForAnOptionalStringAttribute_WhenOutputOmitsIt_ThenItIsADifference()
+    {
+        // Only an Array<Octet> reads "" as an empty container; for a String, "" is a value.
+        Compare("DV_MULTIMEDIA", """{"alternate_text":"","size":0}""", """{"size":0}""").ShouldNotBeNull().ShouldStartWith("$.alternate_text:");
+    }
+
     [Theory]
     [InlineData("RESOURCE_DESCRIPTION", """{"original_author":{}}""", """{"original_author":{}}""")]
     [InlineData("TRANSLATION_DETAILS", """{"author":{}}""", """{"author":{}}""")]

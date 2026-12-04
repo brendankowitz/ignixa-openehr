@@ -39,7 +39,8 @@ namespace Ignixa.OpenEhr.Serialization.Tests;
 /// </item>
 /// <item>
 /// <b>Input properties whose value is <c>null</c>, or an empty container of an optional attribute of that shape
-/// (<c>[]</c> for a List, Set or Array other than <c>Array&lt;Octet&gt;</c>; <c>{}</c> for a <c>Hash</c>), count as absent,
+/// (<c>[]</c> for a List, Set or Array other than <c>Array&lt;Octet&gt;</c>; <c>{}</c> for a <c>Hash</c>; <c>""</c>, the
+/// empty base64 string, for an <c>Array&lt;Octet&gt;</c>), count as absent,
 /// and only for attributes the resolved RM type has: an unknown property is a difference whatever its value.</b> The writer omits null attributes and empty optional
 /// containers (C-JSON@1), and the reader treats a <c>null</c> property as absent, so nothing is lost. An empty
 /// <em>mandatory</em> container is written as <c>[]</c> or <c>{}</c> (omitting it would turn a valid value into a
@@ -253,7 +254,8 @@ internal static class SemanticJsonComparer
     /// <summary>
     /// Whether an input property counts as absent. The attribute is resolved first, so an unknown property never is:
     /// <c>null</c> is absent for a known attribute (and for <c>_type</c>); <c>[]</c> only for an optional List, Set or
-    /// Array attribute (not <c>Array&lt;Octet&gt;</c>, which is a base64 string); <c>{}</c> only for an optional Hash.
+    /// Array attribute (not <c>Array&lt;Octet&gt;</c>, which is a base64 string); <c>{}</c> only for an optional Hash;
+    /// <c>""</c> only for an optional <c>Array&lt;Octet&gt;</c>, where it decodes to an empty array.
     /// The writer keeps empty mandatory containers, and an empty RM object is a value, not absence.
     /// </summary>
     private static bool IsAbsent(JsonProperty property, RmTypeInfo owner)
@@ -273,6 +275,11 @@ internal static class SemanticJsonComparer
                 && attribute.ClrType != typeof(byte[]),
             JsonValueKind.Object => !property.Value.EnumerateObject().Any()
                 && attribute is { ContainerType: "Hash", IsMandatory: false },
+
+            // An Array<Octet> is a base64 string: "" decodes to an empty array, which the writer omits when optional.
+            JsonValueKind.String => property.Value.ValueEquals(string.Empty)
+                && attribute is { IsMandatory: false }
+                && attribute.ClrType == typeof(byte[]),
             _ => false,
         };
     }
