@@ -25,7 +25,7 @@ Reading is strict, so a server can turn every error into a 400 or 422:
 - Unknown or duplicate properties, wrong JSON kinds, out-of-range integers, null container elements and unknown enumeration values are errors. A `null` property is treated as absent.
 - Mandatory attributes are **not** checked; run `RmValidator.CheckMandatory` on the result.
 
-Errors are `OpenEhrJsonException`s whose `JsonPath` locates the value: `$.content[0].data.events[1].time`, `$.details['en']`. Malformed JSON text is reported by System.Text.Json's `JsonException`. Nesting is limited to 256 levels.
+Every input error is an `OpenEhrJsonException` whose `JsonPath` locates the value: `$.content[0].data.events[1].time`, `$.details['en']`. Malformed JSON text is one too, at `$`, with the parser's `LineNumber` and `BytePositionInLine` (0-based) in the exception and its message and the original System.Text.Json error as the inner exception, so an endpoint handles `OpenEhrJsonException` only. Nesting is limited to 256 levels.
 
 ## Embedding
 
@@ -41,6 +41,6 @@ var options = OpenEhrJson.CreateOptions(EnvelopeContext.Default);
 var json = JsonSerializer.Serialize(envelope, options);
 ```
 
-`OpenEhrJson.Options` is the same over System.Text.Json's reflection-based resolver, created on first use; it is annotated `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. The standalone `Serialize` and `Deserialize` methods never use it. `MaxDepth` counts the whole document, so the envelope's own levels count toward it. Errors in an embedded RM object keep their RM-relative `JsonPath`; `JsonException.Path` is their path in the document.
+`OpenEhrJson.Options` is the same over System.Text.Json's reflection-based resolver, created on first use; it is annotated `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. The standalone `Serialize` and `Deserialize` methods never use it. `MaxDepth` counts the whole document, so the envelope's own levels count toward it. Errors in an embedded RM object keep their RM-relative `JsonPath`; `JsonException.Path` is their path in the document. Syntax errors in the containing document are System.Text.Json's own, since `JsonSerializer` parses it.
 
 The library is marked `IsAotCompatible`, so the trimming and AOT analyzers run on every build.

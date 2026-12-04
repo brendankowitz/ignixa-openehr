@@ -98,15 +98,15 @@ public class CnfCanonicalJsonRoundTripTests
     {
         var bytes = CnfFixtures.ReadBytes(path);
 
-        var error = Record.Exception(() => OpenEhrJson.Deserialize<Composition>(bytes));
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<Composition>(bytes));
 
-        // The fixtures lack the opening brace, so this is a syntax error reported by System.Text.Json
-        // (OpenEhrJson documents that), not an OpenEhrJsonException; it locates the text by line and column.
-        var jsonError = error.ShouldBeAssignableTo<JsonException>().ShouldNotBeNull();
-        jsonError.ShouldNotBeOfType<OpenEhrJsonException>();
-        jsonError.LineNumber.ShouldNotBeNull();
-        jsonError.BytePositionInLine.ShouldNotBeNull();
-        jsonError.Message.ShouldContain("LineNumber:");
+        // The fixtures lack the opening brace: a syntax error, reported (like every standalone read error) as an
+        // OpenEhrJsonException at the root, located in the text by line and byte position.
+        error.JsonPath.ShouldBe("$");
+        error.LineNumber.ShouldNotBeNull();
+        error.BytePositionInLine.ShouldNotBeNull();
+        error.Message.ShouldContain($"LineNumber: {error.LineNumber} | BytePositionInLine: {error.BytePositionInLine}");
+        error.InnerException.ShouldBeAssignableTo<JsonException>();
     }
 
     [Fact]

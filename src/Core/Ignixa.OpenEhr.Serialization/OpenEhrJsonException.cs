@@ -4,19 +4,22 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
 
 namespace Ignixa.OpenEhr.Serialization;
 
 /// <summary>
-/// Canonical JSON does not describe a valid RM object (on read), or an RM object graph cannot be written
-/// as canonical JSON (on write). <see cref="JsonPath"/> locates the offending value.
+/// The input is not canonical JSON for the requested RM type (on read: malformed JSON text, or JSON that
+/// does not describe a valid RM object), or an RM object graph cannot be written as canonical JSON (on
+/// write). <see cref="JsonPath"/> locates the offending value; for malformed text,
+/// <see cref="JsonException.LineNumber"/> and <see cref="JsonException.BytePositionInLine"/> locate it too.
 /// </summary>
 /// <remarks>
-/// Malformed JSON text (a syntax error) is reported by System.Text.Json's own <see cref="JsonException"/>
-/// with line and byte position, not by this type. <see cref="JsonException.Path"/> is left unset, so when
-/// an RM object is read through <see cref="OpenEhrJson.Options"/> System.Text.Json fills it with the path in
-/// the containing document, while <see cref="JsonPath"/> stays relative to the RM object.
+/// The standalone <see cref="OpenEhrJson"/> methods report every input error as this type, so an endpoint
+/// needs to handle only it. <see cref="JsonException.Path"/> is left unset, so when an RM object is read
+/// through <see cref="OpenEhrJsonConverter"/> System.Text.Json fills it with the path in the containing
+/// document, while <see cref="JsonPath"/> stays relative to the RM object.
 /// </remarks>
 [SuppressMessage("Design", "CA1032:Implement standard exception constructors", Justification = "Every instance must carry the JSON path; the parameterless and message-only constructors would create one without it.")]
 public sealed class OpenEhrJsonException : JsonException
@@ -27,9 +30,18 @@ public sealed class OpenEhrJsonException : JsonException
     }
 
     public OpenEhrJsonException(string reason, string jsonPath, Exception? innerException)
-        : base($"{reason} at {jsonPath}.", innerException)
+        : this(reason, jsonPath, null, null, innerException)
     {
-        ArgumentNullException.ThrowIfNull(jsonPath);
+    }
+
+    /// <summary>
+    /// An error at a known place in the text. <paramref name="lineNumber"/> and
+    /// <paramref name="bytePositionInLine"/> are 0-based, as System.Text.Json reports them, and are appended
+    /// to the message when present.
+    /// </summary>
+    public OpenEhrJsonException(string reason, string jsonPath, long? lineNumber, long? bytePositionInLine, Exception? innerException)
+        : base(FormatMessage(reason, jsonPath, lineNumber, bytePositionInLine), null, lineNumber, bytePositionInLine, innerException)
+    {
         Reason = reason;
         JsonPath = jsonPath;
     }
@@ -42,4 +54,13 @@ public sealed class OpenEhrJsonException : JsonException
 
     /// <summary>The message without the path, e.g. <c>Unknown property 'foo'</c>.</summary>
     public string Reason { get; }
+
+    private static string FormatMessage(string reason, string jsonPath, long? lineNumber, long? bytePositionInLine)
+    {
+        ArgumentNullException.ThrowIfNull(reason);
+        ArgumentNullException.ThrowIfNull(jsonPath);
+        return lineNumber is null
+            ? $"{reason} at {jsonPath}."
+            : string.Create(CultureInfo.InvariantCulture, $"{reason} at {jsonPath} (LineNumber: {lineNumber} | BytePositionInLine: {bytePositionInLine}).");
+    }
 }

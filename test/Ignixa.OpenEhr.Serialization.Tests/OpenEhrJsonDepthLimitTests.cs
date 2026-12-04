@@ -34,7 +34,10 @@ public class OpenEhrJsonDepthLimitTests
     {
         var json = NestedClusters(128, ClusterLeaf);
 
-        Should.Throw<JsonException>(() => OpenEhrJson.Deserialize<Cluster>(json));
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<Cluster>(json));
+
+        error.JsonPath.ShouldBe("$");
+        error.LineNumber.ShouldBe(0);
     }
 
     [Fact]

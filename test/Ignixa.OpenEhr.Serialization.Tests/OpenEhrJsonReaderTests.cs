@@ -353,10 +353,51 @@ public class OpenEhrJsonReaderTests
     }
 
     [Fact]
-    public void GivenMalformedJsonOrTrailingContent_WhenDeserialized_ThenSystemTextJsonReportsIt()
+    public void GivenTruncatedJson_WhenDeserializedThroughEveryStandaloneOverload_ThenAnOpenEhrJsonExceptionCarriesTheLineAndPosition()
     {
-        Should.Throw<JsonException>(() => OpenEhrJson.Deserialize<DvText>("""{"_type":"DV_TEXT",""")).ShouldNotBeOfType<OpenEhrJsonException>();
-        Should.Throw<JsonException>(() => OpenEhrJson.Deserialize<DvText>(Encoding.UTF8.GetBytes("""{"_type":"DV_TEXT"} {}"""))).ShouldNotBeOfType<OpenEhrJsonException>();
+        const string json = """{"_type":"DV_TEXT",""";
+
+        var errors = new[]
+        {
+            Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<DvText>(json)),
+            Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<DvText>(Encoding.UTF8.GetBytes(json))),
+            Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize(json, "DV_TEXT")),
+        };
+
+        foreach (var error in errors)
+        {
+            error.JsonPath.ShouldBe("$");
+            error.LineNumber.ShouldBe(0);
+            error.BytePositionInLine.ShouldBe(18); // as System.Text.Json reports it
+            error.Message.ShouldContain("LineNumber: 0 | BytePositionInLine: 18");
+            error.InnerException.ShouldBeAssignableTo<JsonException>();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenInvalidTokenOnALaterLine_WhenDeserialized_ThenTheLineAndPositionLocateIt(bool utf8)
+    {
+        const string json = "{\n  \"_type\": x\n}";
+
+        var error = utf8
+            ? Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<DvText>(Encoding.UTF8.GetBytes(json)))
+            : Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<DvText>(json));
+
+        error.LineNumber.ShouldBe(1);
+        error.BytePositionInLine.ShouldBe(11);
+        error.JsonPath.ShouldBe("$");
+    }
+
+    [Fact]
+    public void GivenTrailingContentAfterTheValue_WhenDeserializedFromUtf8_ThenAnOpenEhrJsonExceptionLocatesIt()
+    {
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Deserialize<DvText>(Encoding.UTF8.GetBytes("""{"_type":"DV_TEXT"} {}""")));
+
+        error.JsonPath.ShouldBe("$");
+        error.LineNumber.ShouldBe(0);
+        error.BytePositionInLine.ShouldNotBeNull();
     }
 
     [Fact]

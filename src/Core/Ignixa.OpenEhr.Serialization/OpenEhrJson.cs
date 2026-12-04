@@ -43,9 +43,10 @@ namespace Ignixa.OpenEhr.Serialization;
 /// duplicate properties, wrong JSON kinds, out-of-range numbers, null container elements and unknown
 /// enumeration values are errors.
 /// JSON <c>null</c> for a property means absent. Mandatory attributes are not enforced; use
-/// <c>RmValidator.CheckMandatory</c> on the result. Every error is an <see cref="OpenEhrJsonException"/> whose
-/// <see cref="OpenEhrJsonException.JsonPath"/> locates the value; malformed JSON text is reported by
-/// System.Text.Json's <see cref="JsonException"/>. Nesting is limited to 256 levels on read and write.
+/// <c>RmValidator.CheckMandatory</c> on the result. Every input error, malformed JSON text included, is an
+/// <see cref="OpenEhrJsonException"/> whose <see cref="OpenEhrJsonException.JsonPath"/> locates the value
+/// (<c>$</c> for a syntax error, which also carries its line and byte position), so callers such as REST
+/// endpoints handle that one type. Nesting is limited to 256 levels on read and write.
 /// </para>
 /// <para>
 /// All members are thread-safe. Reading and writing use no reflection; only the <see cref="Options"/>
@@ -162,8 +163,11 @@ public static class OpenEhrJson
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="json"/> is null.</exception>
     /// <exception cref="ArgumentException"><typeparamref name="T"/> is not a registered RM type.</exception>
-    /// <exception cref="OpenEhrJsonException">The JSON does not describe a <typeparamref name="T"/>, or its text is not valid Unicode; the path locates the value (<c>$</c> for a raw unpaired surrogate in a .NET string).</exception>
-    /// <exception cref="JsonException">The text is not well-formed JSON, or nests deeper than 256 levels.</exception>
+    /// <exception cref="OpenEhrJsonException">
+    /// The input is not canonical JSON for a <typeparamref name="T"/>: the path locates the value. Malformed JSON text,
+    /// nesting deeper than 256 levels and text that is not valid Unicode are reported at <c>$</c> (or the parser's
+    /// path), with <see cref="JsonException.LineNumber"/> and <see cref="JsonException.BytePositionInLine"/> where known.
+    /// </exception>
     public static T Deserialize<T>(string json)
         where T : class
     {
@@ -178,15 +182,7 @@ public static class OpenEhrJson
         where T : class
     {
         var staticType = RegisteredType(typeof(T));
-        var reader = new Utf8JsonReader(utf8Json, new JsonReaderOptions { MaxDepth = RmJson.MaxDepth });
-        using var document = JsonDocument.ParseValue(ref reader);
-
-        // ParseValue stops after one value; reading on throws for trailing tokens and returns false at the end.
-        if (reader.Read())
-        {
-            throw new JsonException("Unexpected content after the JSON value.");
-        }
-
+        using var document = ParseDocument(utf8Json);
         return (T)RmJsonReader.Read(document.RootElement, staticType);
     }
 
@@ -197,8 +193,11 @@ public static class OpenEhrJson
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="json"/> or <paramref name="rmTypeName"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="rmTypeName"/> is not registered.</exception>
-    /// <exception cref="OpenEhrJsonException">The JSON does not describe a value of that type, or its text is not valid Unicode; the path locates the value (<c>$</c> for a raw unpaired surrogate in <paramref name="json"/>).</exception>
-    /// <exception cref="JsonException">The text is not well-formed JSON, or nests deeper than 256 levels.</exception>
+    /// <exception cref="OpenEhrJsonException">
+    /// The input is not canonical JSON for that type: the path locates the value. Malformed JSON text, nesting deeper
+    /// than 256 levels and text that is not valid Unicode are reported at <c>$</c> (or the parser's path), with
+    /// <see cref="JsonException.LineNumber"/> and <see cref="JsonException.BytePositionInLine"/> where known.
+    /// </exception>
     public static object Deserialize(string json, string rmTypeName)
     {
         ArgumentNullException.ThrowIfNull(json);
@@ -214,7 +213,8 @@ public static class OpenEhrJson
 
     /// <summary>
     /// Parses a .NET string. It is transcoded to UTF-8 first, which fails with <see cref="ArgumentException"/>
-    /// on a raw unpaired surrogate; that is reported like the reader's own text errors, at the root.
+    /// on a raw unpaired surrogate; that is reported like the reader's own text errors, at the root. Syntax
+    /// errors are reported by <see cref="Malformed"/>.
     /// </summary>
     private static JsonDocument ParseDocument(string json)
     {
@@ -226,6 +226,50 @@ public static class OpenEhrJson
         {
             throw new OpenEhrJsonException("The JSON text is not valid Unicode (an unpaired surrogate)", RmJsonPath.Root.ToString(), ex);
         }
+        catch (JsonException ex)
+        {
+            throw Malformed(ex);
+        }
+    }
+
+    /// <summary>Parses exactly one UTF-8 JSON value; trailing content and syntax errors are reported by <see cref="Malformed"/>.</summary>
+    private static JsonDocument ParseDocument(ReadOnlySpan<byte> utf8Json)
+    {
+        var reader = new Utf8JsonReader(utf8Json, new JsonReaderOptions { MaxDepth = RmJson.MaxDepth });
+        JsonDocument? document = null;
+        try
+        {
+            document = JsonDocument.ParseValue(ref reader);
+
+            // ParseValue stops after one value; reading on throws for trailing tokens and returns false at the end.
+            return !reader.Read()
+                ? document
+                : throw new OpenEhrJsonException("Unexpected content after the JSON value", RmJsonPath.Root.ToString());
+        }
+        catch (JsonException ex)
+        {
+            document?.Dispose();
+            throw ex as OpenEhrJsonException ?? Malformed(ex);
+        }
+    }
+
+    /// <summary>
+    /// A System.Text.Json syntax (or depth) error as an <see cref="OpenEhrJsonException"/>, so the standalone APIs
+    /// report every input error as one type: at the parser's path (<c>$</c> when it has none), keeping its line,
+    /// byte position and the original as the inner exception.
+    /// </summary>
+    private static OpenEhrJsonException Malformed(JsonException syntaxError)
+    {
+        // System.Text.Json appends " LineNumber: n | BytePositionInLine: m." itself; the new message re-appends it.
+        var detail = syntaxError.Message;
+        var location = detail.IndexOf(" LineNumber:", StringComparison.Ordinal);
+        detail = (location >= 0 ? detail[..location] : detail).TrimEnd(' ', '.');
+        return new OpenEhrJsonException(
+            $"Malformed JSON: {detail}",
+            syntaxError.Path ?? RmJsonPath.Root.ToString(),
+            syntaxError.LineNumber,
+            syntaxError.BytePositionInLine,
+            syntaxError);
     }
 
     private static RmTypeInfo RegisteredType(Type clrType) =>
