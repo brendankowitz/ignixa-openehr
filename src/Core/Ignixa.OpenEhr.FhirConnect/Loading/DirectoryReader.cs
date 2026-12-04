@@ -28,14 +28,16 @@ internal static class DirectoryReader
 
     /// <summary>
     /// Lists every <c>*.yml</c>/<c>*.yaml</c> file under the resolved root, and every link below it, by its
-    /// <c>/</c>-separated relative path in ordinal order. Stops, with null entries, as soon as there are more than
-    /// <paramref name="maxFiles"/>.
+    /// <c>/</c>-separated relative path in ordinal order. Files and links are counted separately, so a link never takes
+    /// a file's place; each count is bounded by <paramref name="maxFiles"/>. Past either bound listing stops, the entries
+    /// are null and <c>Overflow</c> says which bound was passed.
     /// </summary>
     /// <exception cref="DirectoryNotFoundException">The root (or the target of a linked root) does not exist.</exception>
-    public static (DirectoryInfo Root, IReadOnlyList<DirectoryEntry>? Entries) List(string path, int maxFiles)
+    public static (DirectoryInfo Root, IReadOnlyList<DirectoryEntry>? Entries, string? Overflow) List(string path, int maxFiles)
     {
         var root = ResolveRoot(path);
         var entries = new List<DirectoryEntry>();
+        var (files, links) = (0, 0);
         var pending = new Stack<DirectoryInfo>([root]);
         while (pending.TryPop(out var directory))
         {
@@ -50,14 +52,20 @@ internal static class DirectoryReader
                     continue;
                 }
 
-                if (!linked && !IsYaml(entry.Name))
+                if (linked)
+                {
+                    if (++links > maxFiles)
+                    {
+                        return (root, null, $"more than {maxFiles} links");
+                    }
+                }
+                else if (!IsYaml(entry.Name))
                 {
                     continue;
                 }
-
-                if (entries.Count == maxFiles)
+                else if (++files > maxFiles)
                 {
-                    return (root, null);
+                    return (root, null, $"more than {maxFiles} FHIR Connect files");
                 }
 
                 entries.Add(new DirectoryEntry(Path.GetRelativePath(root.FullName, entry.FullName).Replace(Path.DirectorySeparatorChar, '/'), entry));
@@ -65,7 +73,7 @@ internal static class DirectoryReader
         }
 
         entries.Sort((left, right) => string.CompareOrdinal(left.Path, right.Path));
-        return (root, entries);
+        return (root, entries, null);
     }
 
     /// <summary>

@@ -62,21 +62,22 @@ public sealed class FhirConnectRepository
     /// recursively, in ordinal order of their paths relative to <paramref name="path"/> written with <c>/</c>, which is
     /// also the path used in issues. A file larger than <see cref="FhirConnectLoadOptions.MaxFileBytes"/> on disk is reported
     /// without being read, and reading stops once a file passes that limit (a symlink or a growing file). The root may be
-    /// a link, resolved once; below it no link is followed, and each link is reported (<see cref="FhirConnectIssueCodes.UnsupportedPath"/>). More than <see cref="FhirConnectLoadOptions.MaxFiles"/> files loads nothing and returns one
-    /// fatal issue whose file is <paramref name="path"/>. Files are read sequentially.
+    /// a link, resolved once; below it no link is followed, and each link is reported (<see cref="FhirConnectIssueCodes.UnsupportedPath"/>).
+    /// More than <see cref="FhirConnectLoadOptions.MaxFiles"/> files, or more than that many links (counted separately),
+    /// loads nothing and returns one fatal issue whose file is <paramref name="path"/>. Files are read sequentially.
     /// </summary>
     /// <exception cref="DirectoryNotFoundException"><paramref name="path"/> does not exist.</exception>
     public static FhirConnectLoadResult LoadDirectory(string path, FhirConnectLoadOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         var limits = options ?? new FhirConnectLoadOptions();
-        var (root, files) = DirectoryReader.List(path, limits.MaxFiles);
+        var (root, files, overflow) = DirectoryReader.List(path, limits.MaxFiles);
         if (files is null)
         {
             var tooMany = new FhirConnectIssue(
                 FhirConnectIssueSeverity.Fatal,
                 FhirConnectIssueCodes.YamlLimit,
-                $"the directory holds more than {limits.MaxFiles} FHIR Connect files; nothing was loaded",
+                $"the directory holds {overflow}; nothing was loaded",
                 path,
                 1,
                 1,

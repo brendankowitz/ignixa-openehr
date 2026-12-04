@@ -78,6 +78,32 @@ public sealed class LinkedPathTests : IDisposable
         result.Repository.Models.Values.Select(m => m.Location.File).ShouldBe(["own.yml", "nested/n.yml"], ignoreOrder: true);
     }
 
+    [LinkFact]
+    public void GivenExactlyMaxFilesYamlFilesAndALink_WhenLoading_ThenAllFilesLoadAndTheLinkIsStillReported()
+    {
+        File.WriteAllText(Path.Combine(_root, "second.yml"), MappingFiles.ModelFile("OBSERVATION.second", string.Empty).Content);
+        FileSystemLinks.CreateDirectoryLink(Path.Combine(_root, "linked-notes"), _outside);
+
+        var result = FhirConnectRepository.LoadDirectory(_root, new FhirConnectLoadOptions { MaxFiles = 2 });
+
+        result.Issues.Select(i => (i.Code, i.File)).ShouldBe([(FhirConnectIssueCodes.UnsupportedPath, "linked-notes")]);
+        result.Repository.Models.Keys.ShouldBe(["OBSERVATION.own", "OBSERVATION.second"]);
+    }
+
+    [LinkFact]
+    public void GivenMoreLinksThanMaxFiles_WhenLoading_ThenNothingLoadedAndOneFatalLimitIssueAboutLinks()
+    {
+        FileSystemLinks.CreateDirectoryLink(Path.Combine(_root, "link-a"), _outside);
+        FileSystemLinks.CreateDirectoryLink(Path.Combine(_root, "link-b"), _outside);
+
+        var result = FhirConnectRepository.LoadDirectory(_root, new FhirConnectLoadOptions { MaxFiles = 1 });
+
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.File).ShouldBe((FhirConnectIssueCodes.YamlLimit, _root));
+        issue.Message.ShouldContain("links");
+        result.Repository.Models.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenListedEntryOutsideTheRoot_WhenReading_ThenRejectedAsUnsupportedPathWithoutReading()
     {
