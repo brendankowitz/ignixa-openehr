@@ -160,6 +160,45 @@ public class SemanticJsonComparerTests
     }
 
     [Theory]
+    [InlineData("RESOURCE_DESCRIPTION", """{"other_details":{}}""", """{}""")]
+    [InlineData("RESOURCE_DESCRIPTION", """{"details":{},"lifecycle_state":"draft"}""", """{"lifecycle_state":"draft"}""")]
+    [InlineData("TRANSLATION_DETAILS", """{"author":{},"other_details":{"k":"v"}}""", """{"other_details":{"k":"v"}}""")]
+    public void GivenEmptyInputHash_WhenOutputOmitsIt_ThenThereIsNoDifference(string rmTypeName, string input, string output)
+    {
+        // The writer omits empty containers, Hash included (C-JSON@1).
+        Compare(rmTypeName, input, output).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenEmptyInputHash_WhenReadAndWrittenBack_ThenTheComparerAcceptsTheOmission()
+    {
+        const string input = """{"_type":"RESOURCE_DESCRIPTION","other_details":{},"lifecycle_state":"draft"}""";
+
+        var output = OpenEhrJson.Serialize(OpenEhrJson.Deserialize(input, "RESOURCE_DESCRIPTION"));
+
+        output.ShouldBe("""{"_type":"RESOURCE_DESCRIPTION","lifecycle_state":"draft"}""");
+        Compare("RESOURCE_DESCRIPTION", input, output).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenEmptyHashInTheOutput_WhenCompared_ThenTheDifferenceNamesThePath()
+    {
+        // Like null and [], the writer never emits an empty hash, so one in the output is an added property.
+        var difference = Compare("RESOURCE_DESCRIPTION", """{"other_details":{}}""", """{"other_details":{}}""");
+
+        difference.ShouldNotBeNull().ShouldStartWith("$.other_details:");
+    }
+
+    [Theory]
+    [InlineData("PARTICIPATION", """{"function":{}}""", """{}""", "$.function:")]
+    [InlineData("CODE_PHRASE", """{"terminology_id":{},"code_string":"x"}""", """{"code_string":"x"}""", "$.terminology_id:")]
+    public void GivenEmptyInputRmObject_WhenOutputOmitsIt_ThenItIsStillADifference(string rmTypeName, string input, string output, string path)
+    {
+        // Only a Hash may be dropped when empty: an empty RM object is a value (its static type, all attributes absent).
+        Compare(rmTypeName, input, output).ShouldNotBeNull().ShouldStartWith(path);
+    }
+
+    [Theory]
     [InlineData("120", "120.0")]
     [InlineData("120", "1.2e2")]
     [InlineData("120.0", "1.2E+2")]
