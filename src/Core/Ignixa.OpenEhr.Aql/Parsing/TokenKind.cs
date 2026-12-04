@@ -1,0 +1,35 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.Aql.Parsing;
+
+internal enum TokenKind
+{
+    End,
+    Invalid,
+    Identifier,
+
+    /// <summary>A predicate head containing '.' or '-', such as an archetype id or <c>id3.1</c>.</summary>
+    NodeId,
+    Number,
+    String,
+    Parameter,
+    Slash,
+    LeftBracket,
+    RightBracket,
+    LeftParen,
+    RightParen,
+    LeftBrace,
+    RightBrace,
+    Comma,
+    Star,
+    Minus,
+    Equal,
+    NotEqual,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+}
