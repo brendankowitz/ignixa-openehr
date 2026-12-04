@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Ignixa.OpenEhr.Rm;
 
@@ -241,7 +242,7 @@ public class OpenEhrJsonWriterTests
         Encoding.UTF8.GetString(OpenEhrJson.SerializeToUtf8Bytes(text)).ShouldBe(expected);
 
         using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = OpenEhrJson.Options.Encoder }))
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
             OpenEhrJson.Serialize(writer, text);
         }

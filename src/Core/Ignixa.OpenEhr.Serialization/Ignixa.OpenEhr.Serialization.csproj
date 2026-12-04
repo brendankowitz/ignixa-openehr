@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
     <PackageId>Ignixa.OpenEhr.Serialization</PackageId>
     <RootNamespace>Ignixa.OpenEhr.Serialization</RootNamespace>
     <Description>openEHR canonical JSON for the Ignixa openEHR Reference Model: a reflection-free writer and strict reader driven by RmTypeRegistry, plus System.Text.Json options for embedding RM objects in other models.</Description>

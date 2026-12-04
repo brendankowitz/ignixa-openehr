@@ -4,9 +4,11 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Ignixa.OpenEhr.Rm;
 
@@ -45,31 +47,82 @@ namespace Ignixa.OpenEhr.Serialization;
 /// <see cref="OpenEhrJsonException.JsonPath"/> locates the value; malformed JSON text is reported by
 /// System.Text.Json's <see cref="JsonException"/>. Nesting is limited to 256 levels on read and write.
 /// </para>
-/// <para>All members are thread-safe; no reflection is used except as documented on <see cref="Options"/>.</para>
+/// <para>
+/// All members are thread-safe. Reading and writing use no reflection; only the <see cref="Options"/>
+/// convenience serializes the surrounding model by reflection, and is annotated accordingly.
+/// </para>
 /// </remarks>
 public static class OpenEhrJson
 {
+    private const string ReflectionOptionsMessage =
+        "OpenEhrJson.Options serializes the model around RM objects with the reflection-based DefaultJsonTypeInfoResolver. "
+        + "In trimmed or native AOT applications use OpenEhrJson.CreateOptions with a source-generated JsonSerializerContext, "
+        + "or add OpenEhrJson.Converter to your own options.";
+
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly JsonDocumentOptions DocumentOptions = new() { MaxDepth = RmJson.MaxDepth };
+    private static JsonSerializerOptions? _options;
 
     /// <summary>
-    /// Read-only <see cref="JsonSerializerOptions"/> for embedding RM objects in other models (a DTO with a
-    /// <c>Composition</c> property): every registered RM CLR type, enumerations included, is written and read
-    /// as canonical JSON by the same rules as <see cref="Serialize(object)"/> and <see cref="Deserialize{T}(string)"/>,
-    /// with the declared property or element type as the static type. Strings use the same relaxed encoder.
+    /// The converter that embeds RM objects in other models: add it to any <see cref="JsonSerializerOptions"/>,
+    /// including options over a source-generated <see cref="JsonSerializerContext"/>. See <see cref="OpenEhrJsonConverter"/>.
+    /// </summary>
+    public static OpenEhrJsonConverter Converter { get; } = new();
+
+    /// <summary>
+    /// Convenience read-only <see cref="JsonSerializerOptions"/> for embedding RM objects in models serialized by
+    /// reflection: <see cref="CreateOptions"/> over System.Text.Json's <see cref="DefaultJsonTypeInfoResolver"/>,
+    /// created on first use. Copy it (<c>new JsonSerializerOptions(OpenEhrJson.Options)</c>) to change the naming
+    /// policy; the copy keeps the RM converter.
     /// </summary>
     /// <remarks>
-    /// The RM objects themselves are handled without reflection. The surrounding model is handled by
-    /// System.Text.Json's default reflection-based <see cref="DefaultJsonTypeInfoResolver"/>; to use a source-generated
-    /// context or another naming policy, copy the options (<c>new JsonSerializerOptions(OpenEhrJson.Options)</c>)
-    /// and change the copy, which keeps the RM converter. Errors in an embedded RM object are
-    /// <see cref="OpenEhrJsonException"/>s whose <see cref="OpenEhrJsonException.JsonPath"/> is relative to that
-    /// object and whose <see cref="JsonException.Path"/> is the object's path in the containing document.
-    /// <see cref="JsonSerializerOptions.MaxDepth"/> is 256, the limit of the standalone methods, and applies to
-    /// the whole document: the levels of the containing model count toward it, so an RM object embedded
-    /// <c>n</c> levels deep may nest <c>256 - n</c> levels itself.
+    /// The RM objects themselves are handled without reflection; only the surrounding model is not, hence the
+    /// trimming and AOT annotations. The standalone <c>Serialize</c> and <c>Deserialize</c> methods never touch it.
     /// </remarks>
-    public static JsonSerializerOptions Options { get; } = CreateOptions();
+    public static JsonSerializerOptions Options
+    {
+        [RequiresUnreferencedCode(ReflectionOptionsMessage)]
+        [RequiresDynamicCode(ReflectionOptionsMessage)]
+        get
+        {
+            if (_options is null)
+            {
+                // Racing threads may each build one; CompareExchange publishes exactly one, so every caller sees the same instance.
+                Interlocked.CompareExchange(ref _options, CreateOptions(new DefaultJsonTypeInfoResolver()), null);
+            }
+
+            return _options;
+        }
+    }
+
+    /// <summary>
+    /// Creates read-only <see cref="JsonSerializerOptions"/> for embedding RM objects (a DTO with a <c>Composition</c>
+    /// property): <paramref name="typeInfoResolver"/> describes the surrounding model (a source-generated
+    /// <see cref="JsonSerializerContext"/> keeps the whole path trimming- and AOT-safe) and <see cref="Converter"/>
+    /// reads and writes every registered RM CLR type by the rules of <see cref="Serialize(object)"/> and
+    /// <see cref="Deserialize{T}(string)"/>, with the declared property or element type as the static type.
+    /// </summary>
+    /// <remarks>
+    /// Strings use the same relaxed encoder. <see cref="JsonSerializerOptions.MaxDepth"/> is 256, the limit of the
+    /// standalone methods, and applies to the whole document: the levels of the containing model count toward it,
+    /// so an RM object embedded <c>n</c> levels deep may nest <c>256 - n</c> levels itself. Errors in an embedded RM
+    /// object are <see cref="OpenEhrJsonException"/>s whose <see cref="OpenEhrJsonException.JsonPath"/> is relative to
+    /// that object and whose <see cref="JsonException.Path"/> is the object's path in the containing document.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="typeInfoResolver"/> is null.</exception>
+    public static JsonSerializerOptions CreateOptions(IJsonTypeInfoResolver typeInfoResolver)
+    {
+        ArgumentNullException.ThrowIfNull(typeInfoResolver);
+        var options = new JsonSerializerOptions
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            MaxDepth = RmJson.MaxDepth,
+            TypeInfoResolver = typeInfoResolver,
+            Converters = { Converter },
+        };
+        options.MakeReadOnly();
+        return options;
+    }
 
     /// <summary>Writes <paramref name="value"/>, a registered RM object or enumeration value, as canonical JSON.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is null.</exception>
@@ -92,7 +145,7 @@ public static class OpenEhrJson
 
     /// <summary>
     /// Writes <paramref name="value"/> to <paramref name="writer"/> as one JSON value. String escaping follows
-    /// the writer's own encoder; use <see cref="Options"/>' <see cref="JsonSerializerOptions.Encoder"/> to match
+    /// the writer's own encoder; use <see cref="JavaScriptEncoder.UnsafeRelaxedJsonEscaping"/> to match
     /// <see cref="Serialize(object)"/>. The 256-level limit counts from the writer's current depth.
     /// </summary>
     /// <inheritdoc cref="Serialize(object)"/>
@@ -175,20 +228,8 @@ public static class OpenEhrJson
         }
     }
 
-    private static RmTypeInfo RegisteredType(Type clrType) =>        RmTypeRegistry.TryGetByClrType(clrType, out var info)
+    private static RmTypeInfo RegisteredType(Type clrType) =>
+        RmTypeRegistry.TryGetByClrType(clrType, out var info)
             ? info
             : throw new ArgumentException($"{clrType} is not a registered RM type.", nameof(clrType));
-
-    private static JsonSerializerOptions CreateOptions()
-    {
-        var options = new JsonSerializerOptions
-        {
-            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            MaxDepth = RmJson.MaxDepth,
-            TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
-            Converters = { new RmJsonConverter() },
-        };
-        options.MakeReadOnly();
-        return options;
-    }
 }

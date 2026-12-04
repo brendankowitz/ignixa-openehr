@@ -1,6 +1,6 @@
 # Ignixa.OpenEhr.Rm
 
-The openEHR Reference Model (RM 1.1.0) as C# classes, with the BASE 1.2.0 identifier types it uses, plus a reflection-free type registry and a structural validator. Everything lives in the single namespace `Ignixa.OpenEhr.Rm`.
+The openEHR Reference Model (RM 1.1.0) as C# classes, with the BASE 1.2.0 identifier types it uses, plus a reflection-free type registry and a structural validator. Everything lives in the single namespace `Ignixa.OpenEhr.Rm`. The library is marked `IsAotCompatible`, so the trimming and AOT analyzers run on every build.
 
 ## What is generated
 

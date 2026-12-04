@@ -29,11 +29,18 @@ Errors are `OpenEhrJsonException`s whose `JsonPath` locates the value: `$.conten
 
 ## Embedding
 
-`OpenEhrJson.Options` is a read-only `JsonSerializerOptions` that serializes registered RM types inside other models with the same rules:
+`OpenEhrJson.Converter` (an `OpenEhrJsonConverter`) serializes registered RM types inside other models with the same rules. `OpenEhrJson.CreateOptions(resolver)` returns read-only options with the converter, the same encoder and a 256-level `MaxDepth`, around the resolver you give for the surrounding model. With a source-generated context the whole path is trimming- and native-AOT-safe:
 
 ```csharp
 record CompositionEnvelope(string Id, Composition Composition);
-var json = JsonSerializer.Serialize(envelope, OpenEhrJson.Options);
+
+[JsonSerializable(typeof(CompositionEnvelope))]
+partial class EnvelopeContext : JsonSerializerContext;
+
+var options = OpenEhrJson.CreateOptions(EnvelopeContext.Default);
+var json = JsonSerializer.Serialize(envelope, options);
 ```
 
-The surrounding model uses System.Text.Json's default reflection-based resolver. To change it or the naming policy, copy the options with `new JsonSerializerOptions(OpenEhrJson.Options)`. `MaxDepth` is 256, like the standalone methods, and counts the whole document, so the envelope's own levels count toward it.
+`OpenEhrJson.Options` is the same over System.Text.Json's reflection-based resolver, created on first use; it is annotated `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. The standalone `Serialize` and `Deserialize` methods never use it. `MaxDepth` counts the whole document, so the envelope's own levels count toward it. Errors in an embedded RM object keep their RM-relative `JsonPath`; `JsonException.Path` is their path in the document.
+
+The library is marked `IsAotCompatible`, so the trimming and AOT analyzers run on every build.
