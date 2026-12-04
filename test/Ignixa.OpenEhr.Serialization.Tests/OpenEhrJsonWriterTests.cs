@@ -348,6 +348,42 @@ public class OpenEhrJsonWriterTests
         OpenEhrJson.Serialize(OpenEhrJson.Deserialize(json, rmName)).ShouldBe(json, because);
     }
 
+    [Theory]
+    [InlineData(1.0d, "1.0")]
+    [InlineData(-0.0d, "-0.0")]
+    [InlineData(0.5d, "0.5")]
+    [InlineData(123456789012d, "123456789012.0")]
+    [InlineData(1e21d, "1E+21")]
+    public void GivenDoubleInAnAnySlot_WhenSerializedAndRead_ThenItIsWrittenAsARealAndReadBackAsADouble(double reference, string expected)
+    {
+        var json = OpenEhrJson.Serialize(new ResourceUsage { Reference = reference });
+
+        json.ShouldBe($$"""{"_type":"RESOURCE_USAGE","reference":{{expected}}}""");
+        var read = OpenEhrJson.Deserialize<ResourceUsage>(json).Reference.ShouldBeOfType<double>();
+        read.ShouldBe(reference);
+        double.IsNegative(read).ShouldBe(double.IsNegative(reference));
+    }
+
+    [Theory]
+    [InlineData(1, "1")]
+    [InlineData(3_000_000_000L, "3000000000")]
+    public void GivenIntegerInAnAnySlot_WhenSerializedAndRead_ThenItKeepsItsClrType(object reference, string expected)
+    {
+        var json = OpenEhrJson.Serialize(new ResourceUsage { Reference = reference });
+
+        json.ShouldBe($$"""{"_type":"RESOURCE_USAGE","reference":{{expected}}}""");
+        OpenEhrJson.Deserialize<ResourceUsage>(json).Reference.ShouldBe(reference);
+        OpenEhrJson.Deserialize<ResourceUsage>(json).Reference!.GetType().ShouldBe(reference.GetType());
+    }
+
+    [Fact]
+    public void GivenIntegerInAnObjectTypedRealSlot_WhenSerialized_ThenItIsWrittenAsTheRealTheReaderReturns()
+    {
+        var json = OpenEhrJson.Serialize(new DvCount { Magnitude = 1, Accuracy = 2 });
+
+        json.ShouldBe("""{"_type":"DV_COUNT","accuracy":2.0,"magnitude":1}""");
+        OpenEhrJson.Deserialize<DvCount>(json).Accuracy.ShouldBeOfType<double>().ShouldBe(2d);
+    }
     [Fact]
     public void GivenSurrogatePair_WhenSerializedAndRead_ThenTheTextIsUnchanged()
     {

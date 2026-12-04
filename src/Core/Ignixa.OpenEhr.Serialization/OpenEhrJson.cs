@@ -24,7 +24,8 @@ namespace Ignixa.OpenEhr.Serialization;
 /// (root-most ancestor first). Null attributes and empty optional containers are omitted; an empty mandatory
 /// container (<c>CLUSTER.items</c>, <c>RESOURCE_DESCRIPTION.original_author</c>) is written as <c>[]</c> or <c>{}</c>, since
 /// omitting it would turn a valid value into a missing mandatory attribute on read-back. Temporal values are the
-/// lexical strings the objects hold. Reals use the shortest form that round-trips; NaN and infinities are
+/// lexical strings the objects hold. Reals use the shortest form that round-trips (in an <c>object</c>-typed slot an
+/// integral Real keeps a fraction, <c>1.0</c>, so it reads back as a <see cref="double"/>); NaN and infinities are
 /// rejected. <c>Array&lt;Octet&gt;</c> is base64; <c>Hash</c> is a JSON object; enumerations are written as
 /// their RM value (<c>PROPORTION_KIND</c> as an integer, <c>VIEW_STATUS</c> as a string). An
 /// <c>Any</c>-typed attribute is written according to its runtime value. Every value must conform to the RM type its

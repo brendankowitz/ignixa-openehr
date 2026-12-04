@@ -57,9 +57,18 @@ internal static class RmJsonWriter
         if (value is string or bool or int or long or double or char or byte[])
         {
             // A typed CLR property can only hold its own primitive; an object-typed one (Any, Real, an RM type) can hold anything.
-            if (slot.ElementClrType == typeof(object) && !PrimitiveFits(value, slot.RmTypeName))
+            if (slot.ElementClrType == typeof(object))
             {
-                throw NotInSlot($"A {value.GetType().Name} value", slot, path);
+                if (!PrimitiveFits(value, slot.RmTypeName))
+                {
+                    throw NotInSlot($"A {value.GetType().Name} value", slot, path);
+                }
+
+                if (value is double || (value is int or long && slot.RmTypeName is "Real" or "Double"))
+                {
+                    WriteRealWithFraction(writer, Convert.ToDouble(value, CultureInfo.InvariantCulture), path);
+                    return;
+                }
             }
 
             WritePrimitive(writer, value, path);
@@ -143,13 +152,30 @@ internal static class RmJsonWriter
 
     private static void WriteReal(Utf8JsonWriter writer, double real, RmJsonPath path)
     {
+        RequireFinite(real, path);
+
+        // Utf8JsonWriter formats doubles in the shortest form that round-trips (120 -> 120, 0.1 -> 0.1).
+        writer.WriteNumberValue(real);
+    }
+
+    /// <summary>
+    /// A Real in an <c>object</c>-typed slot. There the JSON token alone decides the CLR type read back (an integer
+    /// token becomes an <see cref="int"/>), so an integral double keeps a fraction (<c>1.0</c>, <c>-0.0</c>); exponent
+    /// forms (<c>1E+21</c>) already read as a double. Typed Real attributes keep the shortest form.
+    /// </summary>
+    private static void WriteRealWithFraction(Utf8JsonWriter writer, double real, RmJsonPath path)
+    {
+        RequireFinite(real, path);
+        var text = real.ToString("R", CultureInfo.InvariantCulture);
+        writer.WriteRawValue(text.AsSpan().IndexOfAny('.', 'E', 'e') < 0 ? text + ".0" : text);
+    }
+
+    private static void RequireFinite(double real, RmJsonPath path)
+    {
         if (!double.IsFinite(real))
         {
             throw new OpenEhrJsonException($"The Real value {real.ToString(CultureInfo.InvariantCulture)} has no JSON representation", path.ToString());
         }
-
-        // Utf8JsonWriter formats doubles in the shortest form that round-trips (120 -> 120, 0.1 -> 0.1).
-        writer.WriteNumberValue(real);
     }
 
     private static void WriteEnumeration(Utf8JsonWriter writer, RmTypeInfo info, object value, RmJsonPath path)
