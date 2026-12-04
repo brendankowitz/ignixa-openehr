@@ -40,6 +40,22 @@ public class MergeAllocationTests
         (readAndMerge - readOnly).ShouldBeLessThan(Changes * BytesPerChange);
     }
 
+    [Fact]
+    public void GivenLongUnmatchedDottedSelector_WhenMerging_ThenTheLookupAllocatesLinearlyAndReportsTheMissingTarget()
+    {
+        // 10,000 dots: materializing the suffix at every dot would allocate about 200 MB.
+        var selector = string.Join('.', Enumerable.Repeat("a", 10_001));
+        var model = ModelFile(ModelName, "- name: m0\n");
+        var extension = ExtensionFile("E", ModelName, $"- name: x\n  extension: append\n  appendTo: {selector}\n  followedBy:\n    mappings:\n      - name: c\n");
+        var context = ContextFile("C", ModelName, [ModelName], ["E"]);
+        FhirConnectRepository.Load([model, extension, context]).Fatals().ShouldBe([(FhirConnectIssueCodes.ExtensionMerge, PathOf("E"), "/mappings/0/appendTo")]);
+
+        var readOnly = AllocatedBy(() => FhirConnectRepository.Load([model, extension]));
+        var readAndMerge = AllocatedBy(() => FhirConnectRepository.Load([model, extension, context]));
+
+        (readAndMerge - readOnly).ShouldBeLessThan(1_048_576);
+    }
+
     private static long AllocatedBy(Action action)
     {
         var before = GC.GetAllocatedBytesForCurrentThread();

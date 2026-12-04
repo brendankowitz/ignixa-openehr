@@ -65,9 +65,11 @@ internal sealed class MergeTree
         }
 
         var byPath = new List<MergeNode>();
+        var byNameSpan = _byName.GetAlternateLookup<ReadOnlySpan<char>>();
         for (var dot = name.IndexOf('.', StringComparison.Ordinal); dot >= 0; dot = name.IndexOf('.', dot + 1))
         {
-            if (_byName.TryGetValue(name[(dot + 1)..], out var candidates))
+            // Look the suffix up as a span: materializing every suffix would allocate quadratically in the selector length.
+            if (byNameSpan.TryGetValue(name.AsSpan(dot + 1), out var candidates))
             {
                 byPath.AddRange(candidates.Where(candidate => IsAtPath(candidate, name)));
             }
