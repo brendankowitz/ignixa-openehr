@@ -1,6 +1,6 @@
 # FHIR Connect feature matrix
 
-This guide lists what the FHIR Connect loader (`Ignixa.OpenEhr.FhirConnect`, contract C-FC@1) accepts in v0.1. It covers loading only. The engine (`$toopenehr`, `$tofhir`) is described separately.
+This guide lists what the FHIR Connect loader (`Ignixa.OpenEhr.FhirConnect`, contract C-FC@1) accepts in v0.1. It covers loading only; the engine (`$toopenehr`, `$tofhir`) is not covered here.
 
 ## Scope and pinned versions
 
@@ -13,17 +13,25 @@ This guide lists what the FHIR Connect loader (`Ignixa.OpenEhr.FhirConnect`, con
 
 ## How loading works
 
-`FhirConnectRepository.Load(sources)` and `FhirConnectRepository.LoadDirectory(path)` return the repository and every issue. Loading is sequential.
+`FhirConnectRepository.Load(sources)` and `FhirConnectRepository.LoadDirectory(path)` return the repository and every issue. One load reads its files sequentially; loads on several threads serialize schema evaluation.
 
-1. **Limits.** Each file is checked before it is parsed: at most `MaxFileBytes` (1 MiB), `MaxDepth` (64, capped at 1000) and `MaxNodes` (100,000). `LoadDirectory` checks the size on disk before opening a file, stops reading a file once it passes the limit, and loads at most `MaxFiles` (10,000) `*.yml`/`*.yaml` files. Links (see below) and child directories that cannot be listed are counted separately, also up to `MaxFiles`, so neither takes a file's place. Over a limit, the file (or the whole directory) is rejected with `yaml-limit`.
+1. **Limits.** A file's size is checked before it is parsed (at most `MaxFileBytes`, 1 MiB). Nesting (`MaxDepth`, 64, capped at 1000) and node count (`MaxNodes`, 100,000) are checked while it is parsed, before its tree is built. `LoadDirectory` checks the size on disk before opening a file, stops reading a file once it passes the limit, and loads at most `MaxFiles` (10,000) `*.yml`/`*.yaml` files. Links (see below) and child directories that cannot be listed are counted separately, also up to `MaxFiles`, so neither takes a file's place. Over a limit, the file (or the whole directory) is rejected with `yaml-limit`.
 2. **Links.** The directory given to `LoadDirectory` may itself be a link; it is resolved once. Below it, no link is followed: every symbolic link, junction or other reparse point (file or directory, whatever its name) is reported as a fatal `unsupported-path` issue with its relative path. A file is also rejected if its full path is outside the directory, or if it became a link after listing. This is a configuration-hygiene check, not a security boundary: it does not protect against the folder being changed while it is loaded. The mapping folder must be writable only by the operator.
-3. **YAML.** One document per file. Anchors, aliases, custom tags, duplicate keys and non-string keys are rejected. Plain scalars are typed with the YAML 1.2 core schema; quoted scalars stay strings; `.inf` and `.nan` are rejected.
+3. **YAML.** Exactly one document per file; an empty file is rejected. Anchors, aliases, tags other than the core tags (`!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!map`, `!!seq`), duplicate keys and non-string keys are rejected (`yaml-unsupported`).
+   - **Typing.** Untagged plain scalars are typed with the YAML 1.2 core schema (YAML 1.1 forms such as `yes` or `1_000` stay strings). Untagged quoted and block scalars stay strings. An explicit core tag wins over quoting, as YAML specifies: `!!int "7"` is the number 7, and `!!str 7` the string `"7"`. A scalar that is not a valid value of its tag is `invalid-value`.
+   - **Numbers.** Every number must be exactly representable as `System.Decimal`: at most 28 decimal places, and its digits without the decimal point (the unscaled value) at most 2^96 - 1 = 79,228,162,514,264,337,593,543,950,335, which is also the largest magnitude. `0x` and `0o` integers have the same bound. Any other number, including `.inf` and `.nan`, is a fatal `invalid-value`; nothing is rounded.
 4. **Schema.** The document is validated against the pinned model or context schema.
 5. **Feature scan.** Every use of a construct rejected in v0.1 is reported with its feature id.
 6. **Typed model.** The loader also checks what the schema leaves open: manual items, `with.type`, conditions, directions, extension shape and key allowlists.
 7. **Resolution.** Accepted documents are registered by `metadata.name`. Each context is resolved: references, extension merge and slot rules.
 
-Rejection is per file. A file with any fatal issue is not registered, and every problem in it is reported with file, line and column. A context that depends on a rejected, missing or duplicated file is rejected too. Unrelated contexts still load. Nothing is skipped silently.
+Rejection is per file. A file with any fatal issue is not registered. Diagnostics are reported with file, line and column, as follows:
+
+- A YAML problem (syntax, limit, unsupported construct, invalid scalar) stops reading the file; it is reported alone. So does a root that is not a mapping, or a `type` that is missing or not `model`, `extension` or `context` (an unsupported grammar is reported with it).
+- Otherwise every schema problem and every rejected-feature use is reported.
+- The typed checks run only once the schema passes (and the grammar is supported), so a file with schema errors gets no typed-check issues until those are fixed.
+
+A context that depends on a rejected, missing or duplicated file is rejected too. Unrelated contexts still load. Nothing is skipped silently.
 
 Every issue is `Fatal` (the file or context is rejected) or `Warning` (accepted; something was tolerated).
 
@@ -35,9 +43,9 @@ Every issue is `Fatal` (the file or context is rejected) or `Warning` (accepted;
 | `schema`, `unknown-key`, `missing-key`, `invalid-value` | The document is malformed. |
 | `unsupported-feature` | A construct rejected in v0.1; `FeatureId` names it. |
 | `normalized` | Warning: a tolerated irregularity was rewritten (see below). |
-| `extension-merge` | A malformed extension, or an append/overwrite target that is missing or ambiguous. |
-| `duplicate-name` | Two accepted files share a name. Models and extensions share one namespace, contexts another. Neither file is used. |
-| `unresolved-reference` | A context names a model, extension or context that no file declares. |
+| `extension-merge` | A malformed extension; an append/overwrite target that is missing or ambiguous; or a merge that would pass `MaxDepth` levels or `MaxNodes` mappings. |
+| `duplicate-name` | Two accepted files share a name. Models and extensions share one namespace, contexts another. Neither file is used. (A name shared with a rejected file is not a duplicate: the accepted file is used.) |
+| `unresolved-reference` | A context names a model, extension or context that no file declares, or names one of the wrong kind (an extension under `archetypes`, a model under `extensions`). |
 | `context-rule` | A context breaks a context or sub-context rule. |
 | `dependency-rejected` | A context depends on a rejected or duplicated file, or on a failed sub-context. |
 | `ambiguous-template` | Returned by `TryGetRootContextByTemplateId` when several root contexts map one template. |
@@ -67,16 +75,16 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | `context.operational` | `operational` | Rejected at load | |
 | `type: model` without `spec.openEhrConfig` (an operational model, such as Provenance) | `operational` | Rejected at load | The spec marks an operational model by the missing archetype. Reported at `spec`. |
 | Mapping `name` | | Supported | Names may contain dots. |
-| Mapping `type` and `with.type` | | Supported | `NONE`, `QUANTITY`, `DATETIME`, `CODEABLECONCEPT`, `CODING`, `STRING`, `ID`, `IDENTIFIER`, `PROPORTION`. When both are given they must agree. |
+| Mapping `type` and `with.type` | | Supported | `NONE`, `QUANTITY`, `DATETIME`, `CODEABLECONCEPT`, `CODING`, `STRING`, `ID`, `IDENTIFIER`, `PROPORTION`. The mapping `type` must be upper case (schema); `with.type` is read in any case. When both are given they must agree. |
 | Type `DOSAGE` | `type-dosage` | Rejected at load | No data-type IG equivalent. |
 | `with.fhir`, `with.openehr`, `with.value` | | Supported | |
 | `unidirectional` on a mapping or manual item | | Supported | |
 | `manual` items | | Supported | `name`, `fhir`/`openehr` path-value entries, `fhirCondition`, `openehrCondition`, `value`, `unidirectional`. |
-| `fhirCondition`, `openehrCondition` | | Supported | `targetRoot`, `targetAttribute` or `targetAttributes`, `criteria` or `criterias`, `identifying`. |
+| `fhirCondition`, `openehrCondition` | | Supported | `targetRoot`, `targetAttribute` or `targetAttributes` (not both), `criteria` or `criterias` (not both), `identifying`. |
 | Operator `one of` | | Supported | Needs at least one criterion (`criterias: []` is rejected). |
 | Operator `not of` | | Supported | Needs at least one criterion. |
-| Operator `empty` | | Supported | Takes no criteria. |
-| Operator `not empty` | | Supported | Takes no criteria. |
+| Operator `empty` | | Supported | Takes no criteria; given criteria are ignored with a warning. |
+| Operator `not empty` | | Supported | Takes no criteria; given criteria are ignored with a warning. |
 | Operator `type` | | Supported | Needs at least one criterion; criteria are type names. |
 | `followedBy` | | Supported | |
 | `reference` (`resourceType`, `mappings`) | | Supported | Both forms are typed: an inline Bundle entry resource and a FHIR `Reference`. Slots inside `reference.mappings` are resolved. The engine resolves references inside the input Bundle only; it never fetches over the network. |
@@ -93,7 +101,7 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | `link` (mapping or manual item) | `link` | Rejected at load | |
 | `mappingCode` | `mappingCode` | Rejected at load | |
 | `conceptmap` (mapping) | `conceptmap` | Rejected at load | |
-| `$context` variable in any path or expression | `operational` | Rejected at load | Any value starting with `$context`. |
+| `$context` variable in a path or expression | `operational` | Rejected at load | Any value starting with `$context` in `with`, a condition, a manual item or entry, or a hierarchy path. Other fields (such as `metadata.name`) are not expressions. |
 | Any other key | | Rejected at load (`unknown-key`) | Unknown keys are errors, not features. |
 
 ### Extension merge
@@ -104,7 +112,7 @@ The merged tree stays within the limits its files were read under: at most `MaxD
 
 An `appendTo` or `overwrite` name selects its target in two steps:
 
-1. **Exact name.** The name is matched against mapping names. Names may contain dots, so `eventParent.code` first matches a mapping named exactly that. If exactly one top-level mapping has the name, it is the target. Otherwise the name must match exactly one mapping anywhere in the tree.
+1. **Exact name.** The name is matched against mapping names. Names may contain dots, so `eventParent.code` first matches a mapping named exactly that. If exactly one top-level mapping has the name, it is the target. Otherwise the name must match exactly one mapping anywhere in the tree. This top-level preference (a coordinator ruling) amends the original rule that a bare name must match exactly one mapping anywhere in the tree.
 2. **Dotted path.** If nothing matched and the name has a dot, it is read as a path of names. The path starts at a top-level mapping and descends through `followedBy` and `reference.mappings`. Each step matches a whole mapping name, so `a.b.c` also works when a name contains a dot.
 
 The name must select exactly one mapping. A missing or ambiguous target is fatal (`extension-merge`), and the message lists the dotted paths of all candidates.
