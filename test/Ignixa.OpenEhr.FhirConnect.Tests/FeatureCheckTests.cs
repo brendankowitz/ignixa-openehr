@@ -67,7 +67,7 @@ public class FeatureCheckTests
     [Fact]
     public void GivenConceptMapInSpecHeader_WhenReading_ThenFeatureIssue()
     {
-        var yaml = DocumentReading.ModelHeader + "\n  conceptmap: http://example.org/ConceptMap/x\n";
+        var yaml = DocumentReading.ModelHeaderWithSpec("  conceptmap: http://example.org/ConceptMap/x");
 
         AssertFeature(DocumentReading.Read(yaml).SingleIssue(), FhirConnectFeatures.ConceptMap, "/spec/conceptmap", 9, 3);
     }
@@ -318,6 +318,53 @@ public class FeatureCheckTests
 
         result.Document.ShouldBeNull();
         result.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.UnknownKey && i.Pointer == "/mappings/0/with/link");
+    }
+
+    [Fact]
+    public void GivenModelWithoutOpenEhrConfig_WhenReading_ThenRejectedAsAnOperationalModelAtSpec()
+    {
+        // The spec's Provenance example: a type: model without openEhrConfig is an operational mapping.
+        const string Provenance = """
+            grammar: FHIRConnect/v1.0.0
+            type: model
+            metadata:
+              name: provenance
+              version: 1.0.0
+            spec:
+              system: FHIR
+              version: R4
+              fhirConfig:
+                structureDefinition: http://hl7.org/fhir/StructureDefinition/Provenance
+              unidirectional: openehr->fhir
+            mappings:
+              - name: activity
+                with:
+                  fhir: $resource.activity.coding
+            """;
+
+        AssertFeature(DocumentReading.Read(Provenance).SingleIssue(), FhirConnectFeatures.Operational, "/spec", 6, 1);
+        FhirConnectRepository.Load([new FhirConnectSource("provenance.yml", Provenance)]).Repository.Models.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenExtensionWithoutOpenEhrConfig_WhenReading_ThenNotAnOperationalModel()
+    {
+        var result = DocumentReading.Read("""
+            grammar: FHIRConnect/v1.0.0
+            type: extension
+            metadata:
+              name: e
+              version: 1.0.0
+            spec:
+              system: FHIR
+              version: R4
+              extends: OBSERVATION.test.v1
+            mappings:
+              - name: added
+                extension: add
+            """);
+
+        result.Issues.ShouldBeEmpty();
     }
 
     private static void AssertFeature(FhirConnectIssue issue, string featureId, string pointer, int line, int column)

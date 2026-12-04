@@ -31,7 +31,7 @@ public class TypedValidationTests
     [Fact]
     public void GivenSpecLevelUnidirectional_WhenReading_ThenSpecDirectionParsed()
     {
-        var yaml = DocumentReading.ModelHeader + "\n  unidirectional: openehr->fhir\n";
+        var yaml = DocumentReading.ModelHeaderWithSpec("  unidirectional: openehr->fhir");
 
         DocumentReading.Read(yaml).Document.ShouldNotBeNull().Spec.Unidirectional.ShouldBe(MappingDirection.OpenEhrToFhir);
     }

@@ -64,6 +64,7 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | `context.archetypes`, `context.extensions`, `context.start` | | Supported | `start` must be in `archetypes`. Each extension must extend a listed model. No entry may repeat. |
 | `context.contexts`, `context.scope` (`root`, `sub`) | | Supported | See sub-context rules below. |
 | `context.operational` | `operational` | Rejected at load | |
+| `type: model` without `spec.openEhrConfig` (an operational model, such as Provenance) | `operational` | Rejected at load | The spec marks an operational model by the missing archetype. Reported at `spec`. |
 | Mapping `name` | | Supported | Names may contain dots. |
 | Mapping `type` and `with.type` | | Supported | `NONE`, `QUANTITY`, `DATETIME`, `CODEABLECONCEPT`, `CODING`, `STRING`, `ID`, `IDENTIFIER`, `PROPORTION`. When both are given they must agree. |
 | Type `DOSAGE` | `type-dosage` | Rejected at load | No data-type IG equivalent. |

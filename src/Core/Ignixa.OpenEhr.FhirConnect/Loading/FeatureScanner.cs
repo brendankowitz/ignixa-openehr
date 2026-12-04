@@ -64,10 +64,19 @@ internal static class FeatureScanner
             ReportKey(issues, reportedKeys, FhirConnectFeatures.Operational, "/context", FhirConnectFeatures.Operational, "operational mappings ('operational') are not supported");
         }
 
+        // The spec marks an operational model by what is missing: a type: model whose spec has no openEhrConfig.
+        if (IsModel(root) && root["spec"] is JsonObject modelSpec && !modelSpec.ContainsKey("openEhrConfig"))
+        {
+            Report(issues, FhirConnectFeatures.Operational, "/spec", "a model without spec.openEhrConfig is an operational mapping, which is not supported");
+        }
+
         ScanPreprocessor(root["preprocessor"] as JsonObject, issues);
         ScanMappings(root["mappings"], "/mappings", issues, reportedKeys);
         return reportedKeys;
     }
+
+    private static bool IsModel(JsonObject root) =>
+        root["type"] is JsonValue type && type.GetValueKind() == JsonValueKind.String && type.GetValue<string>() == "model";
 
     private static void ScanPreprocessor(JsonObject? preprocessor, IssueCollector issues)
     {
