@@ -385,6 +385,29 @@ public class OpenEhrJsonWriterTests
         json.ShouldBe("""{"_type":"DV_COUNT","accuracy":2.0,"magnitude":1}""");
         OpenEhrJson.Deserialize<DvCount>(json).Accuracy.ShouldBeOfType<double>().ShouldBe(2d);
     }
+
+    [Theory]
+    [InlineData(9_007_199_254_740_993L)]
+    [InlineData(long.MaxValue)]
+    [InlineData(-9_007_199_254_740_993L)]
+    public void GivenLongThatNoDoubleRepresentsInAnObjectTypedRealSlot_WhenSerialized_ThenTheErrorNamesThePath(long accuracy)
+    {
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Serialize(new DvCount { Magnitude = 1, Accuracy = accuracy }));
+
+        error.JsonPath.ShouldBe("$.accuracy");
+    }
+
+    [Theory]
+    [InlineData(9_007_199_254_740_992L, "9007199254740992.0")]
+    [InlineData(1L << 60, "1.152921504606847E+18")]
+    [InlineData(long.MinValue, "-9.223372036854776E+18")]
+    public void GivenLongThatADoubleRepresentsExactlyInAnObjectTypedRealSlot_WhenSerialized_ThenItIsWrittenAsAReal(long accuracy, string expected)
+    {
+        var json = OpenEhrJson.Serialize(new DvCount { Magnitude = 1, Accuracy = accuracy });
+
+        json.ShouldBe($$"""{"_type":"DV_COUNT","accuracy":{{expected}},"magnitude":1}""");
+        OpenEhrJson.Deserialize<DvCount>(json).Accuracy.ShouldBe((double)accuracy);
+    }
     [Fact]
     public void GivenSurrogatePair_WhenSerializedAndRead_ThenTheTextIsUnchanged()
     {

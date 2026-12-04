@@ -66,6 +66,13 @@ internal static class RmJsonWriter
 
                 if (value is double || (value is int or long && slot.RmTypeName is "Real" or "Double"))
                 {
+                    if (value is long integer64 && !IsExactDouble(integer64))
+                    {
+                        throw new OpenEhrJsonException(
+                            $"The integer {integer64.ToString(CultureInfo.InvariantCulture)} has no exact Real representation for {slot.RmTypeName} '{slot.Name}'",
+                            path.ToString());
+                    }
+
                     WriteRealWithFraction(writer, Convert.ToDouble(value, CultureInfo.InvariantCulture), path);
                     return;
                 }
@@ -168,6 +175,16 @@ internal static class RmJsonWriter
         RequireFinite(real, path);
         var text = real.ToString("R", CultureInfo.InvariantCulture);
         writer.WriteRawValue(text.AsSpan().IndexOfAny('.', 'E', 'e') < 0 ? text + ".0" : text);
+    }
+
+    /// <summary>
+    /// Whether a long converts to a double without changing value (every int does). The conversion rounds, and
+    /// 2^63, the one possible result outside the long range, cannot convert back, so it is excluded first.
+    /// </summary>
+    private static bool IsExactDouble(long value)
+    {
+        var real = (double)value;
+        return real < 9223372036854775808.0 && (long)real == value;
     }
 
     private static void RequireFinite(double real, RmJsonPath path)
