@@ -24,6 +24,11 @@
     <None Include="..\..\vendor\openehr-cnf-compositions\**\*.json" LinkBase="cnf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The tests inventory the source fixtures; the build records where they are, so output outside the repo (artifacts path) still works. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="RepoRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="Shouldly" />

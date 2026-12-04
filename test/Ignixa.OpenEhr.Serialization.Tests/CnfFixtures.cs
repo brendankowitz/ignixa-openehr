@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Reflection;
+
 namespace Ignixa.OpenEhr.Serialization.Tests;
 
 /// <summary>
@@ -87,15 +89,28 @@ internal static class CnfFixtures
     private static string FindSourceRoot()
     {
         // The source directory, not the copied one: a fixture the csproj glob fails to copy must still be seen.
+        var repoRoot = RepoRootFromBuild() ?? WalkUpToSolution();
+        return Path.Combine(repoRoot, "vendor", "openehr-cnf-compositions");
+    }
+
+    /// <summary>The repository root the csproj recorded at build time; it survives output outside the repository (<c>--artifacts-path</c>).</summary>
+    private static string? RepoRootFromBuild() =>
+        typeof(CnfFixtures).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "RepoRoot")?.Value is { } root && File.Exists(Path.Combine(root, "All.slnx"))
+            ? root
+            : null;
+
+    private static string WalkUpToSolution()
+    {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
             if (File.Exists(Path.Combine(directory.FullName, "All.slnx")))
             {
-                return Path.Combine(directory.FullName, "vendor", "openehr-cnf-compositions");
+                return directory.FullName;
             }
         }
 
-        throw new DirectoryNotFoundException("All.slnx was not found in any parent of " + AppContext.BaseDirectory);
+        throw new DirectoryNotFoundException("All.slnx was not found in the RepoRoot assembly metadata or in any parent of " + AppContext.BaseDirectory);
     }
 
     private static TheoryData<string> ToTheoryData(IEnumerable<string> paths) => [.. paths];
