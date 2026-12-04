@@ -224,7 +224,8 @@ internal static class RmJsonWriter
                 case IEnumerable list and not byte[] and not string when attribute.IsContainer:
                     WriteList(writer, list, slot, attributePath, depth);
                     break;
-                case byte[] octets:
+                case byte[] octets when attribute.ClrType == typeof(byte[]):
+                    // A declared Array<Octet>; a byte[] boxed in an object-typed slot is checked against the slot below.
                     writer.WriteBase64StringValue(octets);
                     break;
                 default:

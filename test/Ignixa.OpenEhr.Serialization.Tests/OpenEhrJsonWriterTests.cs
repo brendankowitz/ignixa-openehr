@@ -293,6 +293,7 @@ public class OpenEhrJsonWriterTests
         { "Real where DV_TEMPORAL.accuracy is a DV_DURATION", new DvDateTime { Value = "2020", Accuracy = 5.0 }, "$.accuracy" },
         { "RM object where DV_AMOUNT.accuracy is a Real", new DvCount { Accuracy = new DvText { Value = "x" } }, "$.accuracy" },
         { "string where DV_AMOUNT.accuracy is a Real", new DvCount { Accuracy = "0.5" }, "$.accuracy" },
+        { "octets where DV_AMOUNT.accuracy is a Real", new DvCount { Accuracy = new byte[] { 1 } }, "$.accuracy" },
         {
             "DV_COUNT bound where DV_QUANTITY.normal_range is DV_INTERVAL<DV_QUANTITY>",
             new DvQuantity { Magnitude = 1, Units = "1", NormalRange = new DvInterval<DvOrdered> { Lower = new DvCount { Magnitude = 1 } } },
