@@ -272,12 +272,21 @@ internal static class RmJsonWriter
     {
         depth = Enter(depth, path);
         writer.WriteStartObject();
+
+        // The dictionary's own comparer may keep two keys of the same text apart (a reference-equality comparer);
+        // JSON property names are compared by text, and the reader rejects duplicates.
+        var written = new HashSet<string>(StringComparer.Ordinal);
         foreach (DictionaryEntry entry in hash)
         {
             var key = (string)entry.Key;
 
             // A bad key is reported at the hash, as the reader does: the key itself cannot be shown in a path.
             RequireValidUnicode(key, path);
+            if (!written.Add(key))
+            {
+                throw new OpenEhrJsonException($"Duplicate key '{key}': two keys of the same text would be one JSON property", path.ToString());
+            }
+
             var entryPath = path.Key(key);
             writer.WritePropertyName(key);
             WriteValue(writer, entry.Value ?? throw NullElement(entryPath), slot, entryPath, depth);

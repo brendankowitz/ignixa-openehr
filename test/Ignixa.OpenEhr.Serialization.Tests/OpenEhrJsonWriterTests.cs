@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -409,10 +410,29 @@ public class OpenEhrJsonWriterTests
         OpenEhrJson.Deserialize<DvCount>(json).Accuracy.ShouldBe((double)accuracy);
     }
     [Fact]
+    public void GivenHashWithTwoDistinctKeysOfTheSameText_WhenSerialized_ThenTheErrorNamesTheHashPath()
+    {
+        // A reference-equality comparer keeps two "k" strings apart; JSON property names are compared by text.
+        var author = new Dictionary<string, string>(new ReferenceStringComparer()) { ["k"] = "a", [new string('k', 1)] = "b" };
+
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Serialize(new TranslationDetails { Author = author }));
+
+        error.JsonPath.ShouldBe("$.author");
+        error.Message.ShouldContain("'k'");
+    }
+
+    [Fact]
     public void GivenSurrogatePair_WhenSerializedAndRead_ThenTheTextIsUnchanged()
     {
         var text = new DvText { Value = "smile \uD83D\uDE00" };
 
         OpenEhrJson.Deserialize<DvText>(OpenEhrJson.Serialize(text)).Value.ShouldBe("smile \uD83D\uDE00");
+    }
+
+    private sealed class ReferenceStringComparer : IEqualityComparer<string>
+    {
+        public bool Equals(string? x, string? y) => ReferenceEquals(x, y);
+
+        public int GetHashCode(string obj) => RuntimeHelpers.GetHashCode(obj);
     }
 }
