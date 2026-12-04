@@ -37,6 +37,9 @@ internal sealed class ContextResolver
     /// <summary>Gets the number of models the composition walk has visited; lets tests check that shared work is not repeated.</summary>
     internal int SlotWalkVisits { get; private set; }
 
+    /// <summary>Gets the characters of path text retained by the cached composition reaches; lets tests check it stays linear.</summary>
+    internal long RetainedReachPathChars => RetainedChars(_compositionReach.Values.OfType<CompositionReach>());
+
     /// <summary>Resolves every context, adding the issues of each context, in name order, to <paramref name="issues"/>.</summary>
     public ImmutableSortedDictionary<string, ResolvedContext> ResolveAll(List<FhirConnectIssue> issues)
     {
@@ -379,7 +382,7 @@ internal sealed class ContextResolver
                 mapping,
                 key,
                 FhirConnectIssueCodes.ContextRule,
-                $"{prefix}: {Rule}, but it reaches the COMPOSITION model '{MessageText.Excerpt(reach.Composition)}' through {reach.Path}"));
+                $"{prefix}: {Rule}, but it reaches the COMPOSITION model '{MessageText.Excerpt(reach.Composition)}' through {reach.Render()}"));
             return true;
         });
     }
@@ -398,7 +401,7 @@ internal sealed class ContextResolver
         {
             var start = context.Start;
             reach = IsCompositionArchetype(start.Spec.OpenEhrArchetype)
-                ? new CompositionReach(start.Name, start.Name)
+                ? new CompositionReach(new PathWitness(start.Name, null), [start.Name])
                 : WalkForComposition(start, context.Models, skipsStartCompositionSlots: true, onFound: (_, _, _) => false);
         }
 
@@ -431,7 +434,7 @@ internal sealed class ContextResolver
                     {
                         Visit(new SlotWalkStep(slotted, models, step, slotted.Name, SkipsCompositionSlots: false));
                     }
-                    else if (!Found(mapping, "slotArchetype", new CompositionReach(step.Path(archetype), archetype)))
+                    else if (!Found(mapping, "slotArchetype", Reach(step, new PathWitness(archetype, null), [archetype])))
                     {
                         return first;
                     }
@@ -440,7 +443,7 @@ internal sealed class ContextResolver
                 if (mapping.SlotContext is { } entered
                     && _compositionReach.TryGetValue(entered, out var nested)
                     && nested is not null
-                    && !Found(mapping, "slotContext", new CompositionReach($"{step.Path($"context '{entered}'")} -> {nested.Path}", nested.Composition)))
+                    && !Found(mapping, "slotContext", Reach(step, new PathWitness($"context '{entered}'", nested.Path), [$"context '{entered}'", .. nested.Tail])))
                 {
                     return first;
                 }
@@ -463,6 +466,46 @@ internal sealed class ContextResolver
                 pending.Enqueue(step);
             }
         }
+    }
+
+    /// <summary>
+    /// Builds a reach whose path runs from the walk's start through <paramref name="step"/> to <paramref name="end"/>. The
+    /// context-local steps are linked in front of <paramref name="end"/>, which may be an entered context's cached path:
+    /// it is shared, never copied, so a chain of contexts retains each step once.
+    /// </summary>
+    /// <param name="step">The step whose mapping reached the composition.</param>
+    /// <param name="end">The rest of the path after <paramref name="step"/>.</param>
+    /// <param name="endLabels">The labels of <paramref name="end"/>'s last steps (all of them when it is short).</param>
+    private static CompositionReach Reach(SlotWalkStep step, PathWitness end, IReadOnlyList<string> endLabels)
+    {
+        var path = end;
+        var tail = endLabels.TakeLast(CompositionReach.TailSteps).ToList();
+        for (var current = step; current is not null; current = current.Previous)
+        {
+            path = new PathWitness(current.Label, path);
+            if (tail.Count < CompositionReach.TailSteps)
+            {
+                tail.Insert(0, current.Label);
+            }
+        }
+
+        return new CompositionReach(path, tail);
+    }
+
+    private static long RetainedChars(IEnumerable<CompositionReach> reaches)
+    {
+        var seen = new HashSet<PathWitness>(ReferenceEqualityComparer.Instance);
+        long chars = 0;
+        foreach (var reach in reaches)
+        {
+            chars += reach.Tail.Sum(label => (long)label.Length);
+            for (var step = reach.Path; step is not null && seen.Add(step); step = step.Next)
+            {
+                chars += step.Label.Length;
+            }
+        }
+
+        return chars;
     }
 
     /// <summary>

@@ -19,26 +19,4 @@ internal sealed record SlotWalkStep(
     IReadOnlyDictionary<string, EffectiveModel> Models,
     SlotWalkStep? Previous,
     string Label,
-    bool SkipsCompositionSlots)
-{
-    private const int MaxRenderedSteps = 16;
-
-    /// <summary>Returns the path from the start to this step and then <paramref name="next"/>, joined by arrows; long paths keep their last steps.</summary>
-    public string Path(string next)
-    {
-        var labels = new List<string> { next };
-        var step = this;
-        for (; step is not null && labels.Count < MaxRenderedSteps; step = step.Previous)
-        {
-            labels.Add(step.Label);
-        }
-
-        if (step is not null)
-        {
-            labels.Add("...");
-        }
-
-        labels.Reverse();
-        return string.Join(" -> ", labels);
-    }
-}
+    bool SkipsCompositionSlots);
