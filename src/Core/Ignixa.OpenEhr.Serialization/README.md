@@ -11,7 +11,7 @@ object version = OpenEhrJson.Deserialize(json, "ORIGINAL_VERSION<COMPOSITION>");
 ## Writing
 
 - Every RM object starts with `"_type"`, the bare RM type name (`DV_INTERVAL`, `HISTORY`, `POINT_EVENT`), followed by its attributes in RM order (root-most ancestor first).
-- Null attributes and empty containers are omitted.
+- Null attributes and empty optional containers are omitted. The exception: an empty **mandatory** container (`CLUSTER.items`, `RESOURCE_DESCRIPTION.original_author`) is written as `[]` or `{}`, because omitting it would turn a valid empty value into a missing mandatory attribute when read back.
 - Temporal values are written exactly as held (`"2020-01"` stays `"2020-01"`).
 - Reals use the shortest form that round-trips (`120`, `0.1`); NaN and infinities are errors. `Array<Octet>` is base64, `Hash` is a JSON object, and enumerations are their RM value (`PROPORTION_KIND` an integer, `VIEW_STATUS` a string).
 - Every value must conform to the RM type its attribute declares, checked through the same logical types the reader uses: a `DV_INTERVAL` in `DV_QUANTITY.normal_range` must have `DV_QUANTITY` bounds even though the CLR property is a `DvInterval<DvOrdered>`, and a Real in `DV_DATE_TIME.accuracy` (a `DV_DURATION`) is an error at its path. So whatever the writer emits, the reader accepts.

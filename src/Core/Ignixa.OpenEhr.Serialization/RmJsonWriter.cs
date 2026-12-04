@@ -179,12 +179,15 @@ internal static class RmJsonWriter
         foreach (var attribute in runtime.Attributes)
         {
             var attributeValue = attribute.Get(value);
-            if (attributeValue is null || (attribute.IsContainer && attributeValue is ICollection { Count: 0 }))
+            var slot = ReferenceEquals(runtime, logical) ? attribute : logical.FindAttribute(attribute.Name)!;
+
+            // Empty optional containers are omitted (ADR 2612 decision 2). An empty mandatory one is written, as [] or
+            // {}: omitting it would turn a valid empty value into a missing mandatory attribute on read-back.
+            if (attributeValue is null || (attribute.IsContainer && !slot.IsMandatory && attributeValue is ICollection { Count: 0 }))
             {
                 continue;
             }
 
-            var slot = ReferenceEquals(runtime, logical) ? attribute : logical.FindAttribute(attribute.Name)!;
             var attributePath = path.Property(attribute.Name);
             writer.WritePropertyName(attribute.Name);
             switch (attributeValue)

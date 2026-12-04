@@ -47,12 +47,30 @@ public class OpenEhrJsonWriterTests
     public void GivenNullAttributesAndEmptyContainers_WhenSerialized_ThenTheyAreOmitted()
     {
         var text = new DvText { Value = "x", Mappings = [], Hyperlink = null };
-        var details = new TranslationDetails { Author = [], OtherDetails = [] };
+        var details = new TranslationDetails { OtherDetails = [] };
         var multimedia = new DvMultimedia { Data = [], Size = 0 };
 
         OpenEhrJson.Serialize(text).ShouldBe("""{"_type":"DV_TEXT","value":"x"}""");
         OpenEhrJson.Serialize(details).ShouldBe("""{"_type":"TRANSLATION_DETAILS"}""");
         OpenEhrJson.Serialize(multimedia).ShouldBe("""{"_type":"DV_MULTIMEDIA","size":0}""");
+    }
+
+    [Fact]
+    public void GivenEmptyMandatoryContainers_WhenSerialized_ThenTheyAreWrittenAndReadBackEmpty()
+    {
+        // Omitting them would turn a valid empty value into a missing mandatory attribute on read-back.
+        var description = new ResourceDescription { OriginalAuthor = [], Details = [], OtherDetails = [] };
+        var cluster = new Cluster { Items = [] };
+        var translation = new TranslationDetails { Author = [], OtherDetails = [] };
+
+        var descriptionJson = OpenEhrJson.Serialize(description);
+        var clusterJson = OpenEhrJson.Serialize(cluster);
+
+        descriptionJson.ShouldBe("""{"_type":"RESOURCE_DESCRIPTION","original_author":{},"details":{}}""");
+        clusterJson.ShouldBe("""{"_type":"CLUSTER","items":[]}""");
+        OpenEhrJson.Serialize(translation).ShouldBe("""{"_type":"TRANSLATION_DETAILS","author":{}}""");
+        OpenEhrJson.Deserialize<ResourceDescription>(descriptionJson).OriginalAuthor.ShouldNotBeNull().ShouldBeEmpty();
+        OpenEhrJson.Deserialize<Cluster>(clusterJson).Items.ShouldNotBeNull().ShouldBeEmpty();
     }
 
     [Theory]

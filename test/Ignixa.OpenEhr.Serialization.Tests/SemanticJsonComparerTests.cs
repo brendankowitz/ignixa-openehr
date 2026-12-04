@@ -161,12 +161,31 @@ public class SemanticJsonComparerTests
 
     [Theory]
     [InlineData("RESOURCE_DESCRIPTION", """{"other_details":{}}""", """{}""")]
-    [InlineData("RESOURCE_DESCRIPTION", """{"details":{},"lifecycle_state":"draft"}""", """{"lifecycle_state":"draft"}""")]
-    [InlineData("TRANSLATION_DETAILS", """{"author":{},"other_details":{"k":"v"}}""", """{"other_details":{"k":"v"}}""")]
-    public void GivenEmptyInputHash_WhenOutputOmitsIt_ThenThereIsNoDifference(string rmTypeName, string input, string output)
+    [InlineData("RESOURCE_DESCRIPTION", """{"other_details":{},"lifecycle_state":"draft"}""", """{"lifecycle_state":"draft"}""")]
+    [InlineData("TRANSLATION_DETAILS", """{"other_details":{},"accreditaton":"x"}""", """{"accreditaton":"x"}""")]
+    public void GivenEmptyInputOptionalHash_WhenOutputOmitsIt_ThenThereIsNoDifference(string rmTypeName, string input, string output)
     {
-        // The writer omits empty containers, Hash included (C-JSON@1).
+        // The writer omits empty optional containers, Hash included (C-JSON@1).
         Compare(rmTypeName, input, output).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("RESOURCE_DESCRIPTION", """{"original_author":{}}""", """{"original_author":{}}""")]
+    [InlineData("TRANSLATION_DETAILS", """{"author":{}}""", """{"author":{}}""")]
+    [InlineData("CLUSTER", """{"items":[]}""", """{"items":[]}""")]
+    public void GivenEmptyMandatoryContainer_WhenOutputKeepsIt_ThenThereIsNoDifference(string rmTypeName, string input, string output)
+    {
+        // The writer keeps empty mandatory containers: omitting one would turn a valid value into a missing attribute.
+        Compare(rmTypeName, input, output).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("RESOURCE_DESCRIPTION", """{"original_author":{}}""", """{}""", "$.original_author:")]
+    [InlineData("TRANSLATION_DETAILS", """{"author":{}}""", """{}""", "$.author:")]
+    [InlineData("CLUSTER", """{"items":[]}""", """{}""", "$.items:")]
+    public void GivenEmptyMandatoryContainer_WhenOutputOmitsIt_ThenTheDifferenceNamesThePath(string rmTypeName, string input, string output, string path)
+    {
+        Compare(rmTypeName, input, output).ShouldNotBeNull().ShouldStartWith(path);
     }
 
     [Fact]

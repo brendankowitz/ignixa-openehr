@@ -38,14 +38,15 @@ namespace Ignixa.OpenEhr.Serialization.Tests;
 /// the resolved type does not have is a difference.
 /// </item>
 /// <item>
-/// <b>Input properties whose value is <c>null</c> or <c>[]</c>, or <c>{}</c> for a <c>Hash</c> attribute,
-/// count as absent.</b> The writer omits null attributes and empty containers, Hash included (C-JSON@1), and
-/// the reader treats a <c>null</c> property as absent, so nothing is lost. This applies to input only: the
-/// output never contains a null, an empty array or an empty hash, so one there is an added property even
-/// where the input had the same value. Whether <c>{}</c> is a Hash is decided by the registry (the attribute's
-/// container type), never by the JSON: an empty input object in any other attribute is an RM object like any
-/// other (the output may add only its inferred <c>_type</c>), so omitting it is a difference. An output
-/// property is never ignored.
+/// <b>Input properties whose value is <c>null</c>, or an empty container of an optional attribute (<c>[]</c>, or
+/// <c>{}</c> for a <c>Hash</c>), count as absent.</b> The writer omits null attributes and empty optional
+/// containers (C-JSON@1), and the reader treats a <c>null</c> property as absent, so nothing is lost. An empty
+/// <em>mandatory</em> container is written as <c>[]</c> or <c>{}</c> (omitting it would turn a valid value into a
+/// missing attribute), so it is compared like any value. This applies to input only: the output never contains a
+/// null or an empty optional container, so one there is an added property even where the input had the same
+/// value. Whether <c>{}</c> is a Hash, and whether a container is mandatory, is decided by the registry, never by
+/// the JSON: an empty input object in any other attribute is an RM object like any other (the output may add only
+/// its inferred <c>_type</c>), so omitting it is a difference. An output property is never ignored.
 /// </item>
 /// <item>
 /// <b>Numbers compare by exact decimal value, not text</b> (<c>120</c> equals <c>120.0</c> and <c>1.2e2</c>;
@@ -249,15 +250,17 @@ internal static class SemanticJsonComparer
     }
 
     /// <summary>
-    /// Whether an input property counts as absent: <c>null</c>, <c>[]</c>, or <c>{}</c> for an attribute the
-    /// registry declares a <c>Hash</c> (an empty RM object is a value, not absence).
+    /// Whether an input property counts as absent: <c>null</c>, or an empty container (<c>[]</c>, or <c>{}</c> for an
+    /// attribute the registry declares a <c>Hash</c>) that is not mandatory. The writer keeps empty mandatory
+    /// containers, and an empty RM object is a value, not absence.
     /// </summary>
     private static bool IsAbsent(JsonProperty property, RmTypeInfo owner) => property.Value.ValueKind switch
     {
         JsonValueKind.Null => true,
-        JsonValueKind.Array => property.Value.GetArrayLength() == 0,
+        JsonValueKind.Array => property.Value.GetArrayLength() == 0
+            && owner.FindAttribute(property.Name) is not { IsMandatory: true },
         JsonValueKind.Object => property.Name != TypeProperty
-            && owner.FindAttribute(property.Name) is { ContainerType: "Hash" }
+            && owner.FindAttribute(property.Name) is { ContainerType: "Hash", IsMandatory: false }
             && !property.Value.EnumerateObject().Any(),
         _ => false,
     };

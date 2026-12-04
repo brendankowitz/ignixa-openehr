@@ -21,7 +21,9 @@ namespace Ignixa.OpenEhr.Serialization;
 /// <para>
 /// <b>Writing.</b> Every RM object is a JSON object whose first property is <c>_type</c>, the bare RM type
 /// name (<c>DV_INTERVAL</c>, <c>HISTORY</c>, <c>POINT_EVENT</c>), followed by its attributes in RM order
-/// (root-most ancestor first). Null attributes and empty containers are omitted. Temporal values are the
+/// (root-most ancestor first). Null attributes and empty optional containers are omitted; an empty mandatory
+/// container (<c>CLUSTER.items</c>, <c>RESOURCE_DESCRIPTION.original_author</c>) is written as <c>[]</c> or <c>{}</c>, since
+/// omitting it would turn a valid value into a missing mandatory attribute on read-back. Temporal values are the
 /// lexical strings the objects hold. Reals use the shortest form that round-trips; NaN and infinities are
 /// rejected. <c>Array&lt;Octet&gt;</c> is base64; <c>Hash</c> is a JSON object; enumerations are written as
 /// their RM value (<c>PROPORTION_KIND</c> as an integer, <c>VIEW_STATUS</c> as a string). An
