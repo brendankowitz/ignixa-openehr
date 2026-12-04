@@ -270,6 +270,66 @@ public class OpenEhrJsonWriterTests
         error.JsonPath.ShouldBe(path, caseName);
     }
 
+    public static TheoryData<string, object, string> ValuesOutsideTheirLogicalSlot() => new()
+    {
+        { "Real where DV_TEMPORAL.accuracy is a DV_DURATION", new DvDateTime { Value = "2020", Accuracy = 5.0 }, "$.accuracy" },
+        { "RM object where DV_AMOUNT.accuracy is a Real", new DvCount { Accuracy = new DvText { Value = "x" } }, "$.accuracy" },
+        { "string where DV_AMOUNT.accuracy is a Real", new DvCount { Accuracy = "0.5" }, "$.accuracy" },
+        {
+            "DV_COUNT bound where DV_QUANTITY.normal_range is DV_INTERVAL<DV_QUANTITY>",
+            new DvQuantity { Magnitude = 1, Units = "1", NormalRange = new DvInterval<DvOrdered> { Lower = new DvCount { Magnitude = 1 } } },
+            "$.normal_range.lower"
+        },
+        {
+            "DV_COUNT bound in a DV_QUANTITY reference range",
+            new DvQuantity { Magnitude = 1, Units = "1", OtherReferenceRanges = [new ReferenceRange<DvOrdered> { Range = new DvInterval<DvOrdered> { Upper = new DvCount() } }] },
+            "$.other_reference_ranges[0].range.upper"
+        },
+        { "DV_TEXT where GENERIC_CONTENT_ITEM.item is a LOCATABLE", new GenericContentItem { Item = new DvText { Value = "x" } }, "$.item" },
+        { "enumeration in an RM-object slot", new DvDate { Value = "2020", Accuracy = ViewStatus.Active }, "$.accuracy" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ValuesOutsideTheirLogicalSlot))]
+    public void GivenValueOutsideItsLogicalSlotType_WhenSerialized_ThenTheErrorNamesTheValuePath(string caseName, object value, string path)
+    {
+
+        // Each of these would be written, then rejected by the reader of the same library.
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Serialize(value), caseName);
+
+        error.JsonPath.ShouldBe(path, caseName);
+    }
+
+    public static TheoryData<string, object> ValuesWithinTheirLogicalSlot() => new()
+    {
+        { "DV_QUANTITY bounds in normal_range", new DvQuantity { Magnitude = 4, Units = "1", NormalRange = new DvInterval<DvOrdered> { Lower = new DvQuantity { Magnitude = 1, Units = "1" } } } },
+        { "DV_QUANTITY reference range", new DvQuantity { Magnitude = 4, Units = "1", OtherReferenceRanges = [new ReferenceRange<DvOrdered> { Range = new DvInterval<DvOrdered> { Upper = new DvQuantity { Magnitude = 9, Units = "1" } } }] } },
+        { "DV_COUNT bounds in DV_COUNT.normal_range", new DvCount { Magnitude = 4, NormalRange = new DvInterval<DvOrdered> { Upper = new DvCount { Magnitude = 9 } } } },
+        { "DV_DURATION accuracy of a DV_DATE_TIME", new DvDateTime { Value = "2020", Accuracy = new DvDuration { Value = "P1D" } } },
+        { "integer Real accuracy", new DvCount { Magnitude = 1, Accuracy = 2 } },
+        { "enumeration and RM object in Any slots", new OriginalVersion<object> { Data = new ResourceUsage { Reference = ViewStatus.Active } } },
+        {
+            "history of item structure with point events",
+            new Observation { Data = new History<ItemStructure> { Events = [new PointEvent<ItemStructure> { Data = new ItemTree { Items = [new Element { Value = new DvBoolean { Value = true } }] } }] } }
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(ValuesWithinTheirLogicalSlot))]
+    public void GivenValueWithinItsLogicalSlotType_WhenSerialized_ThenTheReaderAcceptsTheJsonAndWritesItBackUnchanged(string caseName, object value)
+    {
+        AssertReadsBack(value, caseName);
+    }
+
+    /// <summary>The writer's guarantee: whatever it emits, the reader of the same library accepts, and writing that again is a fixed point.</summary>
+    private static void AssertReadsBack(object value, string because)
+    {
+        var json = OpenEhrJson.Serialize(value);
+        var rmName = RmTypeRegistry.TryGetByClrType(value.GetType(), out var info) ? info.RmName : throw new ArgumentException("not an RM type", nameof(value));
+
+        OpenEhrJson.Serialize(OpenEhrJson.Deserialize(json, rmName)).ShouldBe(json, because);
+    }
+
     [Fact]
     public void GivenSurrogatePair_WhenSerializedAndRead_ThenTheTextIsUnchanged()
     {

@@ -14,15 +14,25 @@ namespace Ignixa.OpenEhr.Serialization;
 /// Writes RM object graphs as canonical JSON, driven only by <see cref="RmTypeRegistry"/> metadata and
 /// its generated accessors (no reflection).
 /// </summary>
+/// <remarks>
+/// The walk carries the same two views as <see cref="RmJsonReader"/>: the runtime closure of each object (whose
+/// accessors read it) and its <em>logical</em> type, which is what the reader will resolve from the <c>_type</c>
+/// written (the bare generic name) in that slot. Every value is checked against its slot's logical RM type
+/// (<c>DV_QUANTITY.normal_range</c> is a <c>DV_INTERVAL&lt;DV_QUANTITY&gt;</c> even though the CLR property holds a
+/// <c>DvInterval&lt;DvOrdered&gt;</c>, so its bounds must be <c>DV_QUANTITY</c>), so whatever is written, the reader
+/// accepts.
+/// </remarks>
 internal static class RmJsonWriter
 {
     private const string Hash = "Hash";
+    private const string Any = "Any";
 
     /// <exception cref="ArgumentException">The CLR type of <paramref name="value"/> is not registered.</exception>
     /// <exception cref="OpenEhrJsonException">A nested value cannot be written as canonical JSON.</exception>
     /// <remarks>
-    /// Depth is counted from the writer's current depth, so when an RM object is written inside a containing
-    /// document (through <see cref="OpenEhrJson.Options"/>) the enclosing levels count toward the limit.
+    /// The root's logical type is its runtime type. Depth is counted from the writer's current depth, so when an
+    /// RM object is written inside a containing document (through <see cref="OpenEhrJsonConverter"/>) the
+    /// enclosing levels count toward the limit.
     /// </remarks>
     public static void WriteRoot(Utf8JsonWriter writer, object value)
     {
@@ -31,10 +41,58 @@ internal static class RmJsonWriter
             throw new ArgumentException($"{value.GetType()} is not a registered RM type.", nameof(value));
         }
 
-        WriteRegistered(writer, info, value, RmJsonPath.Root, writer.CurrentDepth);
+        if (info.IsEnumeration)
+        {
+            WriteEnumeration(writer, info, value, RmJsonPath.Root);
+        }
+        else
+        {
+            WriteObject(writer, info, info, value, RmJsonPath.Root, writer.CurrentDepth);
+        }
     }
 
-    private static void WriteValue(Utf8JsonWriter writer, object value, RmJsonPath path, int depth)
+    /// <summary>Writes one value of an attribute (one element, for containers) whose logical slot is <paramref name="slot"/>.</summary>
+    private static void WriteValue(Utf8JsonWriter writer, object value, RmAttributeInfo slot, RmJsonPath path, int depth)
+    {
+        if (value is string or bool or int or long or double or char or byte[])
+        {
+            // A typed CLR property can only hold its own primitive; an object-typed one (Any, Real, an RM type) can hold anything.
+            if (slot.ElementClrType == typeof(object) && !PrimitiveFits(value, slot.RmTypeName))
+            {
+                throw NotInSlot($"A {value.GetType().Name} value", slot, path);
+            }
+
+            WritePrimitive(writer, value, path);
+            return;
+        }
+
+        if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info))
+        {
+            throw new OpenEhrJsonException($"A value of CLR type {value.GetType()} is neither an RM primitive nor a registered RM type", path.ToString());
+        }
+
+        if (info.IsEnumeration)
+        {
+            // Written as its RM value, which only an Any slot (or the enumeration itself) reads back.
+            if (slot.RmTypeName != Any && slot.RmTypeName != info.RmName)
+            {
+                throw NotInSlot($"The {info.RmName} value", slot, path);
+            }
+
+            WriteEnumeration(writer, info, value, path);
+            return;
+        }
+
+        // The reader resolves the bare generic name written as _type in this slot; do the same to get the logical type.
+        if (!slot.TryResolveValueType(info.RmGenericName, out var resolution))
+        {
+            throw NotInSlot($"RM type {info.RmName}", slot, path);
+        }
+
+        WriteObject(writer, info, resolution.Logical, value, path, depth);
+    }
+
+    private static void WritePrimitive(Utf8JsonWriter writer, object value, RmJsonPath path)
     {
         switch (value)
         {
@@ -58,31 +116,30 @@ internal static class RmJsonWriter
                 RequireValidUnicode(new ReadOnlySpan<char>(in character), path);
                 writer.WriteStringValue(new ReadOnlySpan<char>(in character));
                 break;
-            case byte[] octets:
-                writer.WriteBase64StringValue(octets);
-                break;
             default:
-                if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info))
-                {
-                    throw new OpenEhrJsonException($"A value of CLR type {value.GetType()} is neither an RM primitive nor a registered RM type", path.ToString());
-                }
-
-                WriteRegistered(writer, info, value, path, depth);
+                writer.WriteBase64StringValue((byte[])value);
                 break;
         }
     }
 
-    private static void WriteRegistered(Utf8JsonWriter writer, RmTypeInfo info, object value, RmJsonPath path, int depth)
+    /// <summary>
+    /// Whether a primitive in an <c>object</c>-typed slot is one the reader accepts for the slot's logical RM
+    /// type: anything for <c>Any</c>, a number for <c>Real</c>; never a primitive where an RM type is declared.
+    /// </summary>
+    private static bool PrimitiveFits(object value, string rmTypeName) => rmTypeName switch
     {
-        if (info.IsEnumeration)
-        {
-            WriteEnumeration(writer, info, value, path);
-        }
-        else
-        {
-            WriteObject(writer, info, value, path, depth);
-        }
-    }
+        Any => true,
+        "Real" or "Double" => value is double or int or long,
+        "Integer" => value is int,
+        "Integer64" => value is int or long,
+        "Boolean" => value is bool,
+        "Character" => value is char,
+        "String" => value is string,
+        _ => false,
+    };
+
+    private static OpenEhrJsonException NotInSlot(string what, RmAttributeInfo slot, RmJsonPath path) =>
+        new($"{what} does not conform to {slot.RmTypeName}, the declared type of '{slot.Name}'", path.ToString());
 
     private static void WriteReal(Utf8JsonWriter writer, double real, RmJsonPath path)
     {
@@ -109,12 +166,17 @@ internal static class RmJsonWriter
         }
     }
 
-    private static void WriteObject(Utf8JsonWriter writer, RmTypeInfo info, object value, RmJsonPath path, int depth)
+    /// <summary>
+    /// Writes an RM object: <paramref name="runtime"/> is its registered closure (whose getters read it) and
+    /// <paramref name="logical"/> the closure the reader will resolve, whose attributes declare the nested slots.
+    /// Both are closures of the same class, so they have the same attributes in the same order.
+    /// </summary>
+    private static void WriteObject(Utf8JsonWriter writer, RmTypeInfo runtime, RmTypeInfo logical, object value, RmJsonPath path, int depth)
     {
         depth = Enter(depth, path);
         writer.WriteStartObject();
-        writer.WriteString(RmJson.TypeProperty, info.RmGenericName);
-        foreach (var attribute in info.Attributes)
+        writer.WriteString(RmJson.TypeProperty, runtime.RmGenericName);
+        foreach (var attribute in runtime.Attributes)
         {
             var attributeValue = attribute.Get(value);
             if (attributeValue is null || (attribute.IsContainer && attributeValue is ICollection { Count: 0 }))
@@ -122,18 +184,22 @@ internal static class RmJsonWriter
                 continue;
             }
 
+            var slot = ReferenceEquals(runtime, logical) ? attribute : logical.FindAttribute(attribute.Name)!;
             var attributePath = path.Property(attribute.Name);
             writer.WritePropertyName(attribute.Name);
             switch (attributeValue)
             {
                 case IDictionary hash when attribute.ContainerType == Hash:
-                    WriteHash(writer, hash, attributePath, depth);
+                    WriteHash(writer, hash, slot, attributePath, depth);
                     break;
                 case IEnumerable list and not byte[] and not string when attribute.IsContainer:
-                    WriteList(writer, list, attributePath, depth);
+                    WriteList(writer, list, slot, attributePath, depth);
+                    break;
+                case byte[] octets:
+                    writer.WriteBase64StringValue(octets);
                     break;
                 default:
-                    WriteValue(writer, attributeValue, attributePath, depth);
+                    WriteValue(writer, attributeValue, slot, attributePath, depth);
                     break;
             }
         }
@@ -141,7 +207,7 @@ internal static class RmJsonWriter
         writer.WriteEndObject();
     }
 
-    private static void WriteList(Utf8JsonWriter writer, IEnumerable list, RmJsonPath path, int depth)
+    private static void WriteList(Utf8JsonWriter writer, IEnumerable list, RmAttributeInfo slot, RmJsonPath path, int depth)
     {
         depth = Enter(depth, path);
         writer.WriteStartArray();
@@ -149,13 +215,13 @@ internal static class RmJsonWriter
         foreach (var element in list)
         {
             var elementPath = path.Index(index++);
-            WriteValue(writer, element ?? throw NullElement(elementPath), elementPath, depth);
+            WriteValue(writer, element ?? throw NullElement(elementPath), slot, elementPath, depth);
         }
 
         writer.WriteEndArray();
     }
 
-    private static void WriteHash(Utf8JsonWriter writer, IDictionary hash, RmJsonPath path, int depth)
+    private static void WriteHash(Utf8JsonWriter writer, IDictionary hash, RmAttributeInfo slot, RmJsonPath path, int depth)
     {
         depth = Enter(depth, path);
         writer.WriteStartObject();
@@ -167,12 +233,11 @@ internal static class RmJsonWriter
             RequireValidUnicode(key, path);
             var entryPath = path.Key(key);
             writer.WritePropertyName(key);
-            WriteValue(writer, entry.Value ?? throw NullElement(entryPath), entryPath, depth);
+            WriteValue(writer, entry.Value ?? throw NullElement(entryPath), slot, entryPath, depth);
         }
 
         writer.WriteEndObject();
     }
-
     /// <summary>
     /// Rejects an unpaired UTF-16 surrogate. <see cref="Utf8JsonWriter"/> would silently write U+FFFD in its
     /// place, so the output would not read back as the value held.

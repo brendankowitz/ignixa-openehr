@@ -25,7 +25,10 @@ namespace Ignixa.OpenEhr.Serialization;
 /// lexical strings the objects hold. Reals use the shortest form that round-trips; NaN and infinities are
 /// rejected. <c>Array&lt;Octet&gt;</c> is base64; <c>Hash</c> is a JSON object; enumerations are written as
 /// their RM value (<c>PROPORTION_KIND</c> as an integer, <c>VIEW_STATUS</c> as a string). An
-/// <c>Any</c>-typed attribute is written according to its runtime value.
+/// <c>Any</c>-typed attribute is written according to its runtime value. Every value must conform to the RM type its
+/// attribute declares, read through the same logical types as the reader (the bounds of <c>DV_QUANTITY.normal_range</c>
+/// must be <c>DV_QUANTITY</c>, though the CLR property is a <c>DvInterval&lt;DvOrdered&gt;</c>), so whatever is written,
+/// the reader accepts.
 /// </para>
 /// <para>
 /// Strings are escaped with <see cref="JavaScriptEncoder.UnsafeRelaxedJsonEscaping"/>: only what JSON
@@ -130,7 +133,7 @@ public static class OpenEhrJson
     /// <summary>Writes <paramref name="value"/>, a registered RM object or enumeration value, as canonical JSON.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is null.</exception>
     /// <exception cref="ArgumentException">The CLR type of <paramref name="value"/> is not registered in <c>RmTypeRegistry</c>.</exception>
-    /// <exception cref="OpenEhrJsonException">A nested value cannot be written (a non-finite Real, a string, Character or hash key with an unpaired surrogate, a null container element, an unregistered type, or nesting beyond 256 levels).</exception>
+    /// <exception cref="OpenEhrJsonException">A nested value cannot be written (a value that does not conform to the RM type its attribute declares, a non-finite Real, a string, Character or hash key with an unpaired surrogate, a null container element, an unregistered type, or nesting beyond 256 levels).</exception>
     public static string Serialize(object value) => Encoding.UTF8.GetString(SerializeToUtf8Bytes(value));
 
     /// <inheritdoc cref="Serialize(object)"/>
