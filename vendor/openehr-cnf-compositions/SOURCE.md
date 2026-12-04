@@ -18,6 +18,7 @@ Canonical JSON compositions, EHR_STATUS documents and contribution payloads from
 
 - `compositions/CANONICAL_JSON/*__invalid_wrong_structure.json` are deliberately not valid JSON upstream; they are kept as negative fixtures.
 - `contributions/valid/**` are openEHR REST contribution payloads: their `versions` hold `ORIGINAL_VERSION` objects rather than the `OBJECT_REF`s of the RM `CONTRIBUTION` class.
+- `contributions/valid/minimal/minimal_admin.contribution.creation_modification.json` is not a valid RM payload despite its folder: each `versions[i].data` is a whole contribution payload (`_type` `CONTRIBUTION` whose `versions` hold `ORIGINAL_VERSION` objects, where the RM requires `OBJECT_REF`). It is kept unmodified and used as a negative fixture.
 - `contributions/valid/minimal_persistent/minimal_persistent.contribution.modification.json` contains a `{{...}}`-style placeholder that the upstream Robot suite substitutes at run time.
 
 ## Verification
