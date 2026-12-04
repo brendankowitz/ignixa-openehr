@@ -36,4 +36,4 @@ record CompositionEnvelope(string Id, Composition Composition);
 var json = JsonSerializer.Serialize(envelope, OpenEhrJson.Options);
 ```
 
-The surrounding model uses System.Text.Json's default reflection-based resolver. To change it or the naming policy, copy the options with `new JsonSerializerOptions(OpenEhrJson.Options)`.
+The surrounding model uses System.Text.Json's default reflection-based resolver. To change it or the naming policy, copy the options with `new JsonSerializerOptions(OpenEhrJson.Options)`. `MaxDepth` is 256, like the standalone methods, and counts the whole document, so the envelope's own levels count toward it.

@@ -65,6 +65,9 @@ public static class OpenEhrJson
     /// and change the copy, which keeps the RM converter. Errors in an embedded RM object are
     /// <see cref="OpenEhrJsonException"/>s whose <see cref="OpenEhrJsonException.JsonPath"/> is relative to that
     /// object and whose <see cref="JsonException.Path"/> is the object's path in the containing document.
+    /// <see cref="JsonSerializerOptions.MaxDepth"/> is 256, the limit of the standalone methods, and applies to
+    /// the whole document: the levels of the containing model count toward it, so an RM object embedded
+    /// <c>n</c> levels deep may nest <c>256 - n</c> levels itself.
     /// </remarks>
     public static JsonSerializerOptions Options { get; } = CreateOptions();
 
@@ -90,7 +93,7 @@ public static class OpenEhrJson
     /// <summary>
     /// Writes <paramref name="value"/> to <paramref name="writer"/> as one JSON value. String escaping follows
     /// the writer's own encoder; use <see cref="Options"/>' <see cref="JsonSerializerOptions.Encoder"/> to match
-    /// <see cref="Serialize(object)"/>.
+    /// <see cref="Serialize(object)"/>. The 256-level limit counts from the writer's current depth.
     /// </summary>
     /// <inheritdoc cref="Serialize(object)"/>
     public static void Serialize(Utf8JsonWriter writer, object value)
@@ -166,6 +169,7 @@ public static class OpenEhrJson
         var options = new JsonSerializerOptions
         {
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            MaxDepth = RmJson.MaxDepth,
             TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
             Converters = { new RmJsonConverter() },
         };

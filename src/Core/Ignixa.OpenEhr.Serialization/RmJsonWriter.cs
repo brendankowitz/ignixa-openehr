@@ -20,6 +20,10 @@ internal static class RmJsonWriter
 
     /// <exception cref="ArgumentException">The CLR type of <paramref name="value"/> is not registered.</exception>
     /// <exception cref="OpenEhrJsonException">A nested value cannot be written as canonical JSON.</exception>
+    /// <remarks>
+    /// Depth is counted from the writer's current depth, so when an RM object is written inside a containing
+    /// document (through <see cref="OpenEhrJson.Options"/>) the enclosing levels count toward the limit.
+    /// </remarks>
     public static void WriteRoot(Utf8JsonWriter writer, object value)
     {
         if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info))
@@ -27,7 +31,7 @@ internal static class RmJsonWriter
             throw new ArgumentException($"{value.GetType()} is not a registered RM type.", nameof(value));
         }
 
-        WriteRegistered(writer, info, value, RmJsonPath.Root, depth: 0);
+        WriteRegistered(writer, info, value, RmJsonPath.Root, writer.CurrentDepth);
     }
 
     private static void WriteValue(Utf8JsonWriter writer, object value, RmJsonPath path, int depth)
