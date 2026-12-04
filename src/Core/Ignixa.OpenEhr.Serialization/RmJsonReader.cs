@@ -238,7 +238,8 @@ internal static class RmJsonReader
     /// <summary>
     /// A JSON primitive in an <c>Any</c> slot. Numbers become the narrowest of <see cref="int"/>,
     /// <see cref="long"/> and <see cref="double"/> that holds them, because JSON does not say which RM
-    /// primitive was written.
+    /// primitive was written. An integer token (no fraction or exponent) beyond <see cref="long"/> is an
+    /// error rather than a rounded <see cref="double"/>; a token with a fraction or exponent is a Real.
     /// </summary>
     private static object ReadAnyPrimitive(JsonElement element, RmJsonPath path) => element.ValueKind switch
     {
@@ -247,6 +248,7 @@ internal static class RmJsonReader
         JsonValueKind.False => false,
         JsonValueKind.Number when element.TryGetInt32(out var integer) => integer,
         JsonValueKind.Number when element.TryGetInt64(out var integer64) => integer64,
+        JsonValueKind.Number when IsIntegerToken(element) => throw OutOfRange(element, "an Integer64", path),
         JsonValueKind.Number => ReadReal(element, path),
         _ => throw WrongKind(element, "a JSON object, string, number or boolean", path),
     };
@@ -295,6 +297,8 @@ internal static class RmJsonReader
 
         return true;
     }
+
+    private static bool IsIntegerToken(JsonElement number) => number.GetRawText().AsSpan().IndexOfAny('.', 'e', 'E') < 0;
 
     private static double ReadReal(JsonElement element, RmJsonPath path)
     {

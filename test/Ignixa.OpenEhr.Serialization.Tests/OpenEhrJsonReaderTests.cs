@@ -319,12 +319,28 @@ public class OpenEhrJsonReaderTests
     [InlineData("3", 3)]
     [InlineData("3000000000", 3_000_000_000L)]
     [InlineData("2.5", 2.5d)]
+    [InlineData("1e30", 1e30d)]
+    [InlineData("9223372036854775809.0", 9223372036854775809.0d)]
     public void GivenPrimitiveInAnAnyTypedAttribute_WhenDeserialized_ThenTheJsonPrimitiveIsKept(string value, object expected)
     {
         var usage = OpenEhrJson.Deserialize<ResourceUsage>($$"""{"_type":"RESOURCE_USAGE","reference":{{value}}}""");
 
         usage.Reference.ShouldBe(expected);
         usage.Reference!.GetType().ShouldBe(expected.GetType());
+    }
+
+    [Theory]
+    [InlineData("9223372036854775808")]
+    [InlineData("9223372036854775809")]
+    [InlineData("-9223372036854775809")]
+    [InlineData("100000000000000000000000000000")]
+    public void GivenIntegerBeyondInteger64InAnAnyTypedAttribute_WhenDeserialized_ThenItIsRejectedRatherThanRounded(string value)
+    {
+        var error = Should.Throw<OpenEhrJsonException>(
+            () => OpenEhrJson.Deserialize<ResourceUsage>($$"""{"_type":"RESOURCE_USAGE","reference":{{value}}}"""));
+
+        error.JsonPath.ShouldBe("$.reference");
+        error.Message.ShouldContain(value);
     }
 
     [Fact]
