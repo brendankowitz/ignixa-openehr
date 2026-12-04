@@ -15,7 +15,9 @@ public sealed class RmAttributeInfo
 {
     private readonly Func<object, object?> _getter;
     private readonly Action<object, object?> _setter;
+    private readonly Func<object>? _createContainer;
 
+    /// <param name="createContainer">Creates an empty container; non-null exactly for List, Set and Hash attributes.</param>
     internal RmAttributeInfo(
         string name,
         string rmTypeName,
@@ -27,8 +29,14 @@ public sealed class RmAttributeInfo
         int? cardinalityLower,
         int? cardinalityUpper,
         Func<object, object?> getter,
-        Action<object, object?> setter)
+        Action<object, object?> setter,
+        Func<object>? createContainer = null)
     {
+        if ((createContainer is null) == (containerType is not null && clrType != typeof(byte[])))
+        {
+            throw new ArgumentException($"RM attribute {name}: a container factory is required exactly for List, Set and Hash attributes.", nameof(createContainer));
+        }
+
         Name = name;
         RmTypeName = rmTypeName;
         ClrType = clrType;
@@ -40,6 +48,7 @@ public sealed class RmAttributeInfo
         CardinalityUpper = cardinalityUpper;
         _getter = getter;
         _setter = setter;
+        _createContainer = createContainer;
     }
 
     /// <summary>RM attribute name, e.g. <c>archetype_node_id</c>.</summary>
@@ -139,54 +148,22 @@ public sealed class RmAttributeInfo
     public bool TryResolveValueType(string rmTypeName, [NotNullWhen(true)] out RmValueTypeResolution? resolution)
     {
         ArgumentNullException.ThrowIfNull(rmTypeName);
-        resolution = null;
-        var logical = ResolveLogical(RmTypeNames.Normalize(rmTypeName));
-        if (logical is null || !RmConformance.ConformsTo(logical, RmTypeName))
-        {
-            return false;
-        }
-
-        var storage = ElementClrType.IsAssignableFrom(logical.ClrType) ? logical : UniqueStorableClosure(logical.RmGenericName);
-        if (storage is null)
-        {
-            return false;
-        }
-
-        resolution = new RmValueTypeResolution(logical, storage);
-        return true;
+        return RmValueTypeResolver.TryResolve(RmTypeName, ElementClrType, rmTypeName, out resolution);
     }
+
+    /// <summary>
+    /// Creates an empty instance of <see cref="ClrType"/> for a <c>List</c>, <c>Set</c> or <c>Hash</c>
+    /// attribute (a <c>List&lt;T&gt;</c> or <c>Dictionary&lt;string, V&gt;</c>), through a generated
+    /// delegate, so a reader can fill it through <see cref="System.Collections.IList"/> or
+    /// <see cref="System.Collections.IDictionary"/> without reflection.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The attribute is single-valued, or an <c>Array&lt;Octet&gt;</c> (a <c>byte[]</c>, which has no
+    /// meaningful empty instance to fill).
+    /// </exception>
+    public object CreateContainer() =>
+        _createContainer?.Invoke()
+        ?? throw new InvalidOperationException($"RM attribute '{Name}' ({ClrType}) is not a List, Set or Hash container.");
 
     public override string ToString() => $"{Name}: {RmTypeName}";
-
-    private RmTypeInfo? ResolveLogical(string rmTypeName)
-    {
-        var isBareGenericName = RmTypeNames.Arguments(rmTypeName).Count == 0
-            && RmTypeRegistry.TryGet(rmTypeName, out var defaultClosure)
-            && defaultClosure.RmName != rmTypeName;
-        if (!isBareGenericName)
-        {
-            return RmTypeRegistry.TryGet(rmTypeName, out var named) ? named : null;
-        }
-
-        if (RmTypeNames.GenericName(RmTypeName) == rmTypeName)
-        {
-            return RmTypeRegistry.TryGet(RmTypeName, out var declared) ? declared : null;
-        }
-
-        var declaredArguments = RmTypeNames.Arguments(RmTypeName);
-        if (declaredArguments.Count > 0
-            && RmTypeRegistry.TryGet($"{rmTypeName}<{string.Join(",", declaredArguments)}>", out var closedLikeDeclared)
-            && RmConformance.ConformsTo(closedLikeDeclared, RmTypeName))
-        {
-            return closedLikeDeclared;
-        }
-
-        return RmTypeRegistry.Get(rmTypeName);
-    }
-
-    private RmTypeInfo? UniqueStorableClosure(string rmGenericName)
-    {
-        var candidates = RmTypeRegistry.ClosuresOf(rmGenericName).Where(c => ElementClrType.IsAssignableFrom(c.ClrType)).Take(2).ToList();
-        return candidates.Count == 1 ? candidates[0] : null;
-    }
 }
