@@ -1,0 +1,39 @@
+# Ignixa.OpenEhr.Serialization
+
+openEHR canonical JSON for the RM types in `Ignixa.OpenEhr.Rm` (contract C-JSON@1). Reading and writing are driven by `RmTypeRegistry` metadata and its generated accessors; no reflection is involved.
+
+```csharp
+string json = OpenEhrJson.Serialize(composition);
+Composition read = OpenEhrJson.Deserialize<Composition>(json);
+object version = OpenEhrJson.Deserialize(json, "ORIGINAL_VERSION<COMPOSITION>");
+```
+
+## Writing
+
+- Every RM object starts with `"_type"`, the bare RM type name (`DV_INTERVAL`, `HISTORY`, `POINT_EVENT`), followed by its attributes in RM order (root-most ancestor first).
+- Null attributes and empty containers are omitted.
+- Temporal values are written exactly as held (`"2020-01"` stays `"2020-01"`).
+- Reals use the shortest form that round-trips (`120`, `0.1`); NaN and infinities are errors. `Array<Octet>` is base64, `Hash` is a JSON object, and enumerations are their RM value (`PROPORTION_KIND` an integer, `VIEW_STATUS` a string).
+- Strings are escaped with `JavaScriptEncoder.UnsafeRelaxedJsonEscaping`, so non-ASCII text and characters such as `+` and `<` are not turned into `\uXXXX`. The output is JSON, not HTML; encode it before embedding it in a page.
+
+## Reading
+
+Reading is strict, so a server can turn every error into a 400 or 422:
+
+- `_type` may appear anywhere in an object. It must be a registered RM type that conforms to the slot, including nested generic constraints (a `DV_INTERVAL` under `DV_QUANTITY.normal_range` must have `DV_QUANTITY` bounds).
+- A missing `_type` means the slot's static type, and is an error when that type is abstract.
+- Unknown or duplicate properties, wrong JSON kinds, out-of-range integers, null container elements and unknown enumeration values are errors. A `null` property is treated as absent.
+- Mandatory attributes are **not** checked; run `RmValidator.CheckMandatory` on the result.
+
+Errors are `OpenEhrJsonException`s whose `JsonPath` locates the value: `$.content[0].data.events[1].time`, `$.details['en']`. Malformed JSON text is reported by System.Text.Json's `JsonException`. Nesting is limited to 256 levels.
+
+## Embedding
+
+`OpenEhrJson.Options` is a read-only `JsonSerializerOptions` that serializes registered RM types inside other models with the same rules:
+
+```csharp
+record CompositionEnvelope(string Id, Composition Composition);
+var json = JsonSerializer.Serialize(envelope, OpenEhrJson.Options);
+```
+
+The surrounding model uses System.Text.Json's default reflection-based resolver. To change it or the naming policy, copy the options with `new JsonSerializerOptions(OpenEhrJson.Options)`.

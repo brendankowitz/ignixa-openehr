@@ -7,6 +7,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Serialization;
@@ -37,21 +38,35 @@ namespace Ignixa.OpenEhr.Serialization;
 /// type that conforms to the slot it fills; bare generic names are closed from the slot (a
 /// <c>DV_INTERVAL</c> under <c>DV_QUANTITY.normal_range</c> is <c>DV_INTERVAL&lt;DV_QUANTITY&gt;</c>). A missing
 /// <c>_type</c> means the slot's static type, and is an error when that type is abstract. Unknown properties,
-/// duplicate properties, wrong JSON kinds, out-of-range integers and unknown enumeration values are errors.
+/// duplicate properties, wrong JSON kinds, out-of-range numbers, null container elements and unknown
+/// enumeration values are errors.
 /// JSON <c>null</c> for a property means absent. Mandatory attributes are not enforced; use
 /// <c>RmValidator.CheckMandatory</c> on the result. Every error is an <see cref="OpenEhrJsonException"/> whose
 /// <see cref="OpenEhrJsonException.JsonPath"/> locates the value; malformed JSON text is reported by
 /// System.Text.Json's <see cref="JsonException"/>. Nesting is limited to 256 levels on read and write.
 /// </para>
-/// <para>All members are thread-safe and reflection-free.</para>
+/// <para>All members are thread-safe; no reflection is used except as documented on <see cref="Options"/>.</para>
 /// </remarks>
 public static class OpenEhrJson
 {
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly JsonDocumentOptions DocumentOptions = new() { MaxDepth = RmJson.MaxDepth };
 
-    /// <summary>Options whose <see cref="JsonSerializerOptions.Encoder"/> matches <see cref="Serialize(object)"/>.</summary>
-    public static JsonSerializerOptions Options { get; } = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    /// <summary>
+    /// Read-only <see cref="JsonSerializerOptions"/> for embedding RM objects in other models (a DTO with a
+    /// <c>Composition</c> property): every registered RM CLR type, enumerations included, is written and read
+    /// as canonical JSON by the same rules as <see cref="Serialize(object)"/> and <see cref="Deserialize{T}(string)"/>,
+    /// with the declared property or element type as the static type. Strings use the same relaxed encoder.
+    /// </summary>
+    /// <remarks>
+    /// The RM objects themselves are handled without reflection. The surrounding model is handled by
+    /// System.Text.Json's default reflection-based <see cref="DefaultJsonTypeInfoResolver"/>; to use a source-generated
+    /// context or another naming policy, copy the options (<c>new JsonSerializerOptions(OpenEhrJson.Options)</c>)
+    /// and change the copy, which keeps the RM converter. Errors in an embedded RM object are
+    /// <see cref="OpenEhrJsonException"/>s whose <see cref="OpenEhrJsonException.JsonPath"/> is relative to that
+    /// object and whose <see cref="JsonException.Path"/> is the object's path in the containing document.
+    /// </remarks>
+    public static JsonSerializerOptions Options { get; } = CreateOptions();
 
     /// <summary>Writes <paramref name="value"/>, a registered RM object or enumeration value, as canonical JSON.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is null.</exception>
@@ -145,4 +160,16 @@ public static class OpenEhrJson
         RmTypeRegistry.TryGetByClrType(clrType, out var info)
             ? info
             : throw new ArgumentException($"{clrType} is not a registered RM type.", nameof(clrType));
+
+    private static JsonSerializerOptions CreateOptions()
+    {
+        var options = new JsonSerializerOptions
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+            Converters = { new RmJsonConverter() },
+        };
+        options.MakeReadOnly();
+        return options;
+    }
 }
