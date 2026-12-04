@@ -19,6 +19,11 @@
     <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />
   </ItemGroup>
 
+  <!-- The CNF golden fixtures are copied unchanged to <output>/cnf/<upstream layout>; tests read them from there. -->
+  <ItemGroup>
+    <None Include="..\..\vendor\openehr-cnf-compositions\**\*.json" LinkBase="cnf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="Shouldly" />
