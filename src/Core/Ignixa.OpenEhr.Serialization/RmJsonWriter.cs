@@ -39,6 +39,7 @@ internal static class RmJsonWriter
         switch (value)
         {
             case string text:
+                RequireValidUnicode(text, path);
                 writer.WriteStringValue(text);
                 break;
             case bool flag:
@@ -54,6 +55,7 @@ internal static class RmJsonWriter
                 WriteReal(writer, real, path);
                 break;
             case char character:
+                RequireValidUnicode(new ReadOnlySpan<char>(in character), path);
                 writer.WriteStringValue(new ReadOnlySpan<char>(in character));
                 break;
             case byte[] octets:
@@ -160,12 +162,34 @@ internal static class RmJsonWriter
         foreach (DictionaryEntry entry in hash)
         {
             var key = (string)entry.Key;
+
+            // A bad key is reported at the hash, as the reader does: the key itself cannot be shown in a path.
+            RequireValidUnicode(key, path);
             var entryPath = path.Key(key);
             writer.WritePropertyName(key);
             WriteValue(writer, entry.Value ?? throw NullElement(entryPath), entryPath, depth);
         }
 
         writer.WriteEndObject();
+    }
+
+    /// <summary>
+    /// Rejects an unpaired UTF-16 surrogate. <see cref="Utf8JsonWriter"/> would silently write U+FFFD in its
+    /// place, so the output would not read back as the value held.
+    /// </summary>
+    private static void RequireValidUnicode(ReadOnlySpan<char> text, RmJsonPath path)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+            else if (char.IsSurrogate(text[i]))
+            {
+                throw new OpenEhrJsonException("The string is not valid Unicode (an unpaired surrogate)", path.ToString());
+            }
+        }
     }
 
     private static OpenEhrJsonException NullElement(RmJsonPath path) =>

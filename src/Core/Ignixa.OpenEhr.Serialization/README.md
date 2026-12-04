@@ -14,6 +14,7 @@ object version = OpenEhrJson.Deserialize(json, "ORIGINAL_VERSION<COMPOSITION>");
 - Null attributes and empty containers are omitted.
 - Temporal values are written exactly as held (`"2020-01"` stays `"2020-01"`).
 - Reals use the shortest form that round-trips (`120`, `0.1`); NaN and infinities are errors. `Array<Octet>` is base64, `Hash` is a JSON object, and enumerations are their RM value (`PROPORTION_KIND` an integer, `VIEW_STATUS` a string).
+- A string, `Character` or hash key holding an unpaired UTF-16 surrogate is an error at its path, rather than being written as U+FFFD.
 - Strings are escaped with `JavaScriptEncoder.UnsafeRelaxedJsonEscaping`, so non-ASCII text and characters such as `+` and `<` are not turned into `\uXXXX`. The output is JSON, not HTML; encode it before embedding it in a page.
 
 ## Reading

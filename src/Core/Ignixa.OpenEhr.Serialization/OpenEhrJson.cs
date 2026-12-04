@@ -128,7 +128,7 @@ public static class OpenEhrJson
     /// <summary>Writes <paramref name="value"/>, a registered RM object or enumeration value, as canonical JSON.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is null.</exception>
     /// <exception cref="ArgumentException">The CLR type of <paramref name="value"/> is not registered in <c>RmTypeRegistry</c>.</exception>
-    /// <exception cref="OpenEhrJsonException">A nested value cannot be written (a non-finite Real, a null container element, an unregistered type, or nesting beyond 256 levels).</exception>
+    /// <exception cref="OpenEhrJsonException">A nested value cannot be written (a non-finite Real, a string, Character or hash key with an unpaired surrogate, a null container element, an unregistered type, or nesting beyond 256 levels).</exception>
     public static string Serialize(object value) => Encoding.UTF8.GetString(SerializeToUtf8Bytes(value));
 
     /// <inheritdoc cref="Serialize(object)"/>

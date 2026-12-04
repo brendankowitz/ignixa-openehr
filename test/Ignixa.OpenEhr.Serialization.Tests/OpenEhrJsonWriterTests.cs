@@ -249,4 +249,32 @@ public class OpenEhrJsonWriterTests
 
         Encoding.UTF8.GetString(buffer.ToArray()).ShouldBe(expected);
     }
+
+    public static TheoryData<string, object, string> UnpairedSurrogates() => new()
+    {
+        { "string ending in a high surrogate", new DvText { Value = "a\uD800" }, "$.value" },
+        { "string starting with a low surrogate", new DvText { Value = "\uDC00b" }, "$.value" },
+        { "Character", new TermMapping { Match = '\uD800' }, "$.match" },
+        { "hash key", new TranslationDetails { Author = new Dictionary<string, string> { ["ok"] = "x", ["\uD800"] = "y" } }, "$.author" },
+        { "hash value", new TranslationDetails { Author = new Dictionary<string, string> { ["name"] = "\uDFFF" } }, "$.author['name']" },
+        { "list element", new ResourceDescription { OtherContributors = ["ok", "\uDBFF"] }, "$.other_contributors[1]" },
+        { "Any slot", new ResourceUsage { Reference = "\uD800" }, "$.reference" },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnpairedSurrogates))]
+    public void GivenUnpairedSurrogate_WhenSerialized_ThenTheErrorNamesThePathInsteadOfWritingAReplacementCharacter(string caseName, object value, string path)
+    {
+        var error = Should.Throw<OpenEhrJsonException>(() => OpenEhrJson.Serialize(value), caseName);
+
+        error.JsonPath.ShouldBe(path, caseName);
+    }
+
+    [Fact]
+    public void GivenSurrogatePair_WhenSerializedAndRead_ThenTheTextIsUnchanged()
+    {
+        var text = new DvText { Value = "smile \uD83D\uDE00" };
+
+        OpenEhrJson.Deserialize<DvText>(OpenEhrJson.Serialize(text)).Value.ShouldBe("smile \uD83D\uDE00");
+    }
 }
