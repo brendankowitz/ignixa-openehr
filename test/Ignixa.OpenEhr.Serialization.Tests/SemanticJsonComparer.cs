@@ -40,8 +40,10 @@ namespace Ignixa.OpenEhr.Serialization.Tests;
 /// <item>
 /// <b>Input properties whose value is <c>null</c> or <c>[]</c> count as absent.</b> The writer omits null
 /// attributes and empty containers (C-JSON@1), and the reader treats a <c>null</c> property as absent, so
-/// nothing is lost. This applies to input only; an empty input object <c>{}</c> is an object like any other
-/// (the output may add only its inferred <c>_type</c>), and an output property is never ignored.
+/// nothing is lost. This applies to input only: the output never contains a null or an empty array, so one
+/// there is an added property even where the input had the same value. An empty input object <c>{}</c> is an
+/// object like any other (the output may add only its inferred <c>_type</c>), and an output property is
+/// never ignored.
 /// </item>
 /// <item>
 /// <b>Numbers compare by exact decimal value, not text</b> (<c>120</c> equals <c>120.0</c> and <c>1.2e2</c>;
@@ -148,7 +150,7 @@ internal static class SemanticJsonComparer
             : CompareArrays(input.Value, output, path, slot);
     }
 
-    /// <summary>An output property is either the input's null/empty echo, or must be the inferred <c>_type</c>.</summary>
+    /// <summary>An output property the input does not carry as a value must be the inferred <c>_type</c>.</summary>
     private static string? CompareOutputOnlyProperties(JsonElement input, JsonElement output, string path, RmTypeInfo logical)
     {
         foreach (var property in output.EnumerateObject())
@@ -159,22 +161,14 @@ internal static class SemanticJsonComparer
                 continue;
             }
 
-            if (property.Name == TypeProperty)
-            {
-                if (property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() != logical.RmGenericName)
-                {
-                    return $"{propertyPath}: the output adds {Describe(property.Value)} but the inferred type is \"{logical.RmGenericName}\"";
-                }
-
-                continue;
-            }
-
-            var echoed = input.TryGetProperty(property.Name, out inputValue)
-                && inputValue.ValueKind == property.Value.ValueKind
-                && IsAbsent(property.Value);
-            if (!echoed)
+            if (property.Name != TypeProperty)
             {
                 return $"{propertyPath}: the output adds {Describe(property.Value)} that the input does not have";
+            }
+
+            if (property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() != logical.RmGenericName)
+            {
+                return $"{propertyPath}: the output adds {Describe(property.Value)} but the inferred type is \"{logical.RmGenericName}\"";
             }
         }
 

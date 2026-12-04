@@ -14,8 +14,8 @@ public class SemanticJsonComparerTests
     {
         Compare(
             "DV_TEXT",
-            """{"value":"x","mappings":[{"match":"="}],"language":{"code_string":"en"},"formatting":null}""",
-            """{"value":"x","mappings":[{"match":"="}],"language":{"code_string":"en"},"formatting":null}""")
+            """{"value":"x","mappings":[{"match":"="}],"language":{"code_string":"en"}}""",
+            """{"value":"x","mappings":[{"match":"="}],"language":{"code_string":"en"}}""")
             .ShouldBeNull();
     }
 
@@ -117,10 +117,24 @@ public class SemanticJsonComparerTests
     [Theory]
     [InlineData("""{"hyperlink":null}""", """{}""")]
     [InlineData("""{"mappings":[]}""", """{}""")]
-    [InlineData("""{"hyperlink":null}""", """{"hyperlink":null}""")]
     public void GivenInputPropertyThatIsNullOrAnEmptyArray_WhenOutputOmitsIt_ThenThereIsNoDifference(string input, string output)
     {
         Compare("DV_TEXT", input, output).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("""{"hyperlink":null}""", """{"hyperlink":null}""", "$.hyperlink:")]
+    [InlineData("""{"mappings":[]}""", """{"mappings":[]}""", "$.mappings:")]
+    [InlineData("""{"hyperlink":null}""", """{"mappings":[]}""", "$.mappings:")]
+    [InlineData("""{"value":"x"}""", """{"value":"x","formatting":null}""", "$.formatting:")]
+    [InlineData("""{"value":"x"}""", """{"value":"x","mappings":[]}""", "$.mappings:")]
+    public void GivenOutputPropertyThatIsNullOrAnEmptyArray_WhenCompared_ThenTheDifferenceNamesThePath(string input, string output, string path)
+    {
+        // The writer never emits null or an empty container, so one in the output is an added property
+        // even where the input had the same null or empty value.
+        var difference = Compare("DV_TEXT", input, output);
+
+        difference.ShouldNotBeNull().ShouldStartWith(path);
     }
 
     [Fact]
