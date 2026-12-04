@@ -106,10 +106,40 @@ public sealed class LoadDirectoryTests : IDisposable
     }
 
     [Fact]
+    public void GivenChildDirectoryThatCannotBeListed_WhenLoadingTheDirectory_ThenItIsReportedAndReadableSiblingsLoad()
+    {
+        Write("a.yml", MappingFiles.ModelFile("OBSERVATION.a", string.Empty).Content);
+        Write("locked/b.yml", MappingFiles.ModelFile("OBSERVATION.b", string.Empty).Content);
+        Write("open/nested/locked/d.yml", MappingFiles.ModelFile("OBSERVATION.d", string.Empty).Content);
+        Write("open/c.yml", MappingFiles.ModelFile("OBSERVATION.c", string.Empty).Content);
+
+        // The OS cannot deny listing deterministically for the test user everywhere, so enumeration is injected.
+        var result = FhirConnectRepository.LoadDirectory(_root, null, DenyDirectoriesNamed("locked"));
+
+        result.Issues.Select(i => (i.Severity, i.Code, i.File, i.Line, i.Column)).ShouldBe([
+            (FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FileUnreadable, "locked", 1, 1),
+            (FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FileUnreadable, "open/nested/locked", 1, 1),
+        ]);
+        result.Issues[0].Message.ShouldContain("could not be listed");
+        result.Repository.Models.Keys.ShouldBe(["OBSERVATION.a", "OBSERVATION.c"]);
+    }
+
+    [Fact]
+    public void GivenRootThatCannotBeListed_WhenLoadingTheDirectory_ThenTheFailurePropagates()
+    {
+        Should.Throw<UnauthorizedAccessException>(() => FhirConnectRepository.LoadDirectory(_root, null, DenyDirectoriesNamed(Path.GetFileName(_root))));
+    }
+
+    [Fact]
     public void GivenMissingDirectory_WhenLoading_ThenDirectoryNotFound()
     {
         Should.Throw<DirectoryNotFoundException>(() => FhirConnectRepository.LoadDirectory(Path.Combine(_root, "missing")));
     }
+
+    private static Func<DirectoryInfo, IEnumerable<FileSystemInfo>> DenyDirectoriesNamed(string name) =>
+        directory => directory.Name == name
+            ? throw new UnauthorizedAccessException($"Access to the path '{directory.FullName}' is denied.")
+            : directory.EnumerateFileSystemInfos();
 
     private void Write(string relativePath, string content)
     {

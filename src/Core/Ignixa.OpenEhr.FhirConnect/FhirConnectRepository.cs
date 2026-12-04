@@ -67,11 +67,15 @@ public sealed class FhirConnectRepository
     /// loads nothing and returns one fatal issue whose file is <paramref name="path"/>. Files are read sequentially.
     /// </summary>
     /// <exception cref="DirectoryNotFoundException"><paramref name="path"/> does not exist.</exception>
-    public static FhirConnectLoadResult LoadDirectory(string path, FhirConnectLoadOptions? options = null)
+    /// <exception cref="UnauthorizedAccessException"><paramref name="path"/> itself cannot be listed (a child directory that cannot be listed is reported instead).</exception>
+    public static FhirConnectLoadResult LoadDirectory(string path, FhirConnectLoadOptions? options = null) => LoadDirectory(path, options, enumerate: null);
+
+    /// <summary><see cref="LoadDirectory(string, FhirConnectLoadOptions?)"/> with the directory listing injectable, for failures the OS cannot be made to produce deterministically.</summary>
+    internal static FhirConnectLoadResult LoadDirectory(string path, FhirConnectLoadOptions? options, Func<DirectoryInfo, IEnumerable<FileSystemInfo>>? enumerate)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         var limits = options ?? new FhirConnectLoadOptions();
-        var (root, files, overflow) = DirectoryReader.List(path, limits.MaxFiles);
+        var (root, files, overflow) = DirectoryReader.List(path, limits.MaxFiles, enumerate);
         if (files is null)
         {
             var tooMany = new FhirConnectIssue(

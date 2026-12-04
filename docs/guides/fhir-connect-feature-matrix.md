@@ -15,7 +15,7 @@ This guide lists what the FHIR Connect loader (`Ignixa.OpenEhr.FhirConnect`, con
 
 `FhirConnectRepository.Load(sources)` and `FhirConnectRepository.LoadDirectory(path)` return the repository and every issue. Loading is sequential.
 
-1. **Limits.** Each file is checked before it is parsed: at most `MaxFileBytes` (1 MiB), `MaxDepth` (64, capped at 1000) and `MaxNodes` (100,000). `LoadDirectory` checks the size on disk before opening a file, stops reading a file once it passes the limit, and loads at most `MaxFiles` (10,000) `*.yml`/`*.yaml` files. Links (see below) are counted separately, also up to `MaxFiles`, so a link never takes a file's place. Over a limit, the file (or the whole directory) is rejected with `yaml-limit`.
+1. **Limits.** Each file is checked before it is parsed: at most `MaxFileBytes` (1 MiB), `MaxDepth` (64, capped at 1000) and `MaxNodes` (100,000). `LoadDirectory` checks the size on disk before opening a file, stops reading a file once it passes the limit, and loads at most `MaxFiles` (10,000) `*.yml`/`*.yaml` files. Links (see below) and child directories that cannot be listed are counted separately, also up to `MaxFiles`, so neither takes a file's place. Over a limit, the file (or the whole directory) is rejected with `yaml-limit`.
 2. **Links.** The directory given to `LoadDirectory` may itself be a link; it is resolved once. Below it, no link is followed: every symbolic link, junction or other reparse point (file or directory, whatever its name) is reported as a fatal `unsupported-path` issue with its relative path. A file is also rejected if its full path is outside the directory, or if it became a link after listing. This is a configuration-hygiene check, not a security boundary: it does not protect against the folder being changed while it is loaded. The mapping folder must be writable only by the operator.
 3. **YAML.** One document per file. Anchors, aliases, custom tags, duplicate keys and non-string keys are rejected. Plain scalars are typed with the YAML 1.2 core schema; quoted scalars stay strings; `.inf` and `.nan` are rejected.
 4. **Schema.** The document is validated against the pinned model or context schema.
@@ -30,7 +30,7 @@ Every issue is `Fatal` (the file or context is rejected) or `Warning` (accepted;
 | Code | Meaning |
 | --- | --- |
 | `yaml-syntax`, `yaml-limit`, `yaml-unsupported` | The YAML cannot be read safely. |
-| `file-unreadable` | A file listed by `LoadDirectory` could not be read (removed, locked or inaccessible); the other files still load. |
+| `file-unreadable` | A file listed by `LoadDirectory` could not be read (removed, locked or inaccessible), or a child directory could not be listed; the rest still loads. If the directory itself cannot be listed, `LoadDirectory` throws. |
 | `unsupported-path` | `LoadDirectory` met a link below the directory, or a path outside it; it is not followed. |
 | `schema`, `unknown-key`, `missing-key`, `invalid-value` | The document is malformed. |
 | `unsupported-feature` | A construct rejected in v0.1; `FeatureId` names it. |

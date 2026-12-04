@@ -27,54 +27,88 @@ internal static class DirectoryReader
     private static readonly StringComparison PathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>
-    /// Lists every <c>*.yml</c>/<c>*.yaml</c> file under the resolved root, and every link below it, by its
-    /// <c>/</c>-separated relative path in ordinal order. Files and links are counted separately, so a link never takes
-    /// a file's place; each count is bounded by <paramref name="maxFiles"/>. Past either bound listing stops, the entries
-    /// are null and <c>Overflow</c> says which bound was passed.
+    /// Lists every <c>*.yml</c>/<c>*.yaml</c> file under the resolved root, every link below it and every child directory
+    /// that cannot be listed, by its <c>/</c>-separated relative path in ordinal order. Files are counted separately from
+    /// links and unlistable directories, so neither takes a file's place; each count is bounded by
+    /// <paramref name="maxFiles"/>. Past either bound listing stops, the entries are null and <c>Overflow</c> says which
+    /// bound was passed. <paramref name="enumerate"/> replaces the one-level listing (tests inject listing failures).
     /// </summary>
     /// <exception cref="DirectoryNotFoundException">The root (or the target of a linked root) does not exist.</exception>
-    public static (DirectoryInfo Root, IReadOnlyList<DirectoryEntry>? Entries, string? Overflow) List(string path, int maxFiles)
+    /// <exception cref="UnauthorizedAccessException">The root itself cannot be listed.</exception>
+    public static (DirectoryInfo Root, IReadOnlyList<DirectoryEntry>? Entries, string? Overflow) List(
+        string path,
+        int maxFiles,
+        Func<DirectoryInfo, IEnumerable<FileSystemInfo>>? enumerate = null)
     {
+        var listChildren = enumerate ?? (directory => directory.EnumerateFileSystemInfos("*", OneLevel));
         var root = ResolveRoot(path);
         var entries = new List<DirectoryEntry>();
-        var (files, links) = (0, 0);
+        var (files, reported) = (0, 0);
+        var reportedOverflow = $"more than {maxFiles} links or unreadable directories";
         var pending = new Stack<DirectoryInfo>([root]);
         while (pending.TryPop(out var directory))
         {
-            foreach (var entry in directory.EnumerateFileSystemInfos("*", OneLevel))
+            IEnumerator<FileSystemInfo> children;
+            bool more;
+            try
             {
-                // Configuration hygiene, not a security boundary: a concurrent change to the folder can race this check.
-                // The mapping folder must be writable only by the operator.
-                var linked = IsLink(entry.Attributes);
-                if (!linked && entry is DirectoryInfo subdirectory)
+                // Access is checked when listing starts; a child directory that cannot be listed is reported, not fatal to the load.
+                children = listChildren(directory).GetEnumerator();
+                more = children.MoveNext();
+            }
+            catch (Exception ex) when (directory != root && ex is IOException or UnauthorizedAccessException)
+            {
+                if (++reported > maxFiles)
                 {
-                    pending.Push(subdirectory);
-                    continue;
+                    return (root, null, reportedOverflow);
                 }
 
-                if (linked)
+                entries.Add(new DirectoryEntry(Relative(root, directory), directory, $"{ex.GetType().Name}: {MessageText.Excerpt(ex.Message)}"));
+                continue;
+            }
+
+            using (children)
+            {
+                for (; more; more = children.MoveNext())
                 {
-                    if (++links > maxFiles)
+                    var entry = children.Current;
+
+                    // Configuration hygiene, not a security boundary: a concurrent change to the folder can race this check.
+                    // The mapping folder must be writable only by the operator.
+                    var linked = IsLink(entry.Attributes);
+                    if (!linked && entry is DirectoryInfo subdirectory)
                     {
-                        return (root, null, $"more than {maxFiles} links");
+                        pending.Push(subdirectory);
+                        continue;
                     }
-                }
-                else if (!IsYaml(entry.Name))
-                {
-                    continue;
-                }
-                else if (++files > maxFiles)
-                {
-                    return (root, null, $"more than {maxFiles} FHIR Connect files");
-                }
 
-                entries.Add(new DirectoryEntry(Path.GetRelativePath(root.FullName, entry.FullName).Replace(Path.DirectorySeparatorChar, '/'), entry));
+                    if (linked)
+                    {
+                        if (++reported > maxFiles)
+                        {
+                            return (root, null, reportedOverflow);
+                        }
+                    }
+                    else if (!IsYaml(entry.Name))
+                    {
+                        continue;
+                    }
+                    else if (++files > maxFiles)
+                    {
+                        return (root, null, $"more than {maxFiles} FHIR Connect files");
+                    }
+
+                    entries.Add(new DirectoryEntry(Relative(root, entry), entry));
+                }
             }
         }
 
         entries.Sort((left, right) => string.CompareOrdinal(left.Path, right.Path));
         return (root, entries, null);
     }
+
+    private static string Relative(DirectoryInfo root, FileSystemInfo entry) =>
+        Path.GetRelativePath(root.FullName, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
 
     /// <summary>
     /// Reads one listed entry. A link, or an entry outside <paramref name="root"/>, is rejected without being opened. The
@@ -85,6 +119,18 @@ internal static class DirectoryReader
     public static DocumentReadResult Read(DirectoryInfo root, DirectoryEntry entry, FhirConnectLoadOptions options)
     {
         var path = entry.Path;
+        if (entry.ListingFailure is { } failure)
+        {
+            return new DocumentReadResult(null, [new FhirConnectIssue(
+                FhirConnectIssueSeverity.Fatal,
+                FhirConnectIssueCodes.FileUnreadable,
+                $"the directory could not be listed, so nothing below it was loaded: {failure}",
+                path,
+                1,
+                1,
+                string.Empty)]);
+        }
+
         if (entry.Info is not FileInfo file)
         {
             return Rejected(path, LinkReason);
