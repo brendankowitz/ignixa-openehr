@@ -107,6 +107,14 @@ internal sealed class DocumentMapper
             _issues.Fatal(FhirConnectIssueCodes.InvalidValue, "/spec/extends", "'extends' is only valid in an extension file");
         }
         var unidirectional = _mappings.Direction(spec, pointer, "unidirectional");
+        if (kind == FhirConnectDocumentKind.Context && spec.ContainsKey("unidirectional"))
+        {
+            // A context has no mappings of its own, so a file-wide direction would be kept and silently ignored.
+            _issues.Fatal(
+                FhirConnectIssueCodes.InvalidValue,
+                "/spec/unidirectional",
+                "spec.unidirectional is not supported on contexts; put unidirectional on the model or its mappings");
+        }
         var openEhr = _fields.Object(spec, pointer, "openEhrConfig");
         if (openEhr is not null)
         {

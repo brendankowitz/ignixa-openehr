@@ -30,6 +30,18 @@ public class ExtensionKeyPlacementTests
     }
 
     [Fact]
+    public void GivenContextWithSpecUnidirectional_WhenReading_ThenFatalInvalidValueAtTheKey()
+    {
+        var context = MappingFiles.ContextFile("C", "OBSERVATION.o", ["OBSERVATION.o"]).Content
+            .Replace("  version: R4\n", "  version: R4\n  unidirectional: openehr->fhir\n", StringComparison.Ordinal);
+
+        var issue = DocumentReading.Read(context).SingleIssue();
+
+        (issue.Code, issue.Pointer, issue.Line, issue.Column).ShouldBe((FhirConnectIssueCodes.InvalidValue, "/spec/unidirectional", 9, 3));
+        issue.Message.ShouldContain("not supported on contexts");
+    }
+
+    [Fact]
     public void GivenModelWithSpecUnidirectional_WhenReading_ThenStillSupported()
     {
         var result = DocumentReading.Read(DocumentReading.ModelHeaderWithSpec("  unidirectional: fhir->openehr"));

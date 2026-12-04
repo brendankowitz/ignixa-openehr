@@ -64,7 +64,8 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | `metadata.name`, `metadata.version` | | Supported | The name is how other files refer to this one. |
 | `spec.system: FHIR`, `spec.version: R4` | | Supported | |
 | `spec.extends` | | Supported | Extensions only: the model it extends. In a model or context it is rejected (`invalid-value`). |
-| `spec.unidirectional` | | Supported | On a model: `fhir->openehr` or `openehr->fhir`, any case, for the whole file. On a context it is read and has no effect. |
+| `spec.unidirectional` | | Supported | Models only: `fhir->openehr` or `openehr->fhir`, any case, for the whole file. |
+| `spec.unidirectional` on a context | | Rejected at load (`invalid-value`) | A context has no mappings of its own, so the key would have no effect. Put `unidirectional` on the model or its mappings. |
 | `spec.unidirectional` on an extension | | Rejected at load (`invalid-value`) | Not supported on extensions in v0.1: the merge applies an extension's mappings, not its header. Put `unidirectional` on the mappings. |
 | `spec.openEhrConfig.archetype`, `.revision` | | Supported | The revision is recorded, not checked. |
 | `spec.fhirConfig.structureDefinition` | | Supported | |
