@@ -218,6 +218,75 @@ public class ContextRuleTests
     }
 
     [Fact]
+    public void GivenSubContextReachingACompositionThroughAnIntermediateCluster_WhenLoading_ThenFatalContextRuleNamingThePath()
+    {
+        const string Middle = "CLUSTER.mid";
+        var result = Load(
+            ModelFile(Obs, "- name: slot\n  slotContext: S\n"),
+            ModelFile(Cluster, $"- name: toMiddle\n  slotArchetype: {Middle}\n"),
+            ModelFile(Middle, $"- name: comp\n  slotArchetype: {Composition}\n"),
+            ModelFile(Composition, string.Empty),
+            ContextFile("C", Obs, [Obs], contexts: ["S"]),
+            ContextFile("S", Cluster, [Cluster, Middle, Composition], sub: true));
+
+        result.Fatals().ShouldBe([
+            (FhirConnectIssueCodes.DependencyRejected, PathOf("C"), "/context/contexts/0"),
+            (FhirConnectIssueCodes.ContextRule, PathOf(Middle), "/mappings/0/slotArchetype"),
+        ]);
+        result.Issues[1].Message.ShouldContain($"{Cluster} -> {Middle} -> {Composition}");
+    }
+
+    [Fact]
+    public void GivenSubContextEnteringAContextThatReachesAComposition_WhenLoading_ThenFatalContextRuleAtTheSlotContext()
+    {
+        const string Inner = "CLUSTER.inner";
+        var result = Load(
+            ModelFile(Obs, "- name: slot\n  slotContext: S\n"),
+            ModelFile(Cluster, "- name: enter\n  slotContext: T\n"),
+            ModelFile(Inner, $"- name: comp\n  slotArchetype: {Composition}\n"),
+            ModelFile(Composition, string.Empty),
+            ContextFile("C", Obs, [Obs], contexts: ["S"]),
+            ContextFile("S", Cluster, [Cluster], contexts: ["T"], sub: true),
+            ContextFile("T", Inner, [Inner, Composition]));
+
+        result.Fatals().ShouldBe([
+            (FhirConnectIssueCodes.DependencyRejected, PathOf("C"), "/context/contexts/0"),
+            (FhirConnectIssueCodes.ContextRule, PathOf(Inner), "/mappings/0/slotArchetype"),
+        ]);
+        result.Issues[1].Message.ShouldContain($"{Cluster} -> context 'T' -> {Inner} -> {Composition}");
+        result.Repository.Contexts.Keys.ShouldBe(["T"]);
+    }
+
+    [Fact]
+    public void GivenSubContextWhoseStartIsACompositionModel_WhenLoading_ThenFatalContextRuleAtStart()
+    {
+        var result = Load(
+            ModelFile(Obs, "- name: slot\n  slotContext: S\n"),
+            ModelFile(Composition, string.Empty),
+            ContextFile("C", Obs, [Obs], contexts: ["S"]),
+            ContextFile("S", Composition, [Composition], sub: true));
+
+        result.Fatals().ShouldBe([
+            (FhirConnectIssueCodes.DependencyRejected, PathOf("C"), "/context/contexts/0"),
+            (FhirConnectIssueCodes.ContextRule, PathOf("S"), "/context/start"),
+        ]);
+    }
+
+    [Fact]
+    public void GivenSubContextWhoseModelsSlotEachOtherInACycle_WhenLoading_ThenTheWalkEndsAndTheContextResolves()
+    {
+        const string Other = "CLUSTER.other";
+        var result = Load(
+            ModelFile(Obs, "- name: slot\n  slotContext: S\n"),
+            ModelFile(Cluster, $"- name: self\n  slotArchetype: {Cluster}\n- name: other\n  slotArchetype: {Other}\n"),
+            ModelFile(Other, $"- name: back\n  slotArchetype: {Cluster}\n"),
+            ContextFile("C", Obs, [Obs], contexts: ["S"]),
+            ContextFile("S", Cluster, [Cluster, Other], sub: true));
+
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenRootContextWhoseStartSlotsAComposition_WhenLoading_ThenResolved()
     {
         var result = Load(

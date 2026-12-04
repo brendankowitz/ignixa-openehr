@@ -146,7 +146,8 @@ internal sealed class ContextResolver
         var extensions = ResolveExtensions(document, file, prefix, problems);
         var subContexts = ResolveSubContexts(document, file, prefix, cycleOf, problems);
         var effective = BuildEffectiveModels(document, models, extensions, problems);
-        CheckSlots(document, prefix, models, effective, problems);
+        CheckSlots(document, prefix, effective, problems);
+        CheckSubContextCreatesNoComposition(document, file, prefix, effective, subContexts, problems);
 
         return problems.Count == 0
             ? new ResolvedContext(document, effective.ToImmutableSortedDictionary(StringComparer.Ordinal), subContexts.ToImmutableSortedDictionary(StringComparer.Ordinal), file)
@@ -303,7 +304,6 @@ internal sealed class ContextResolver
     private void CheckSlots(
         ContextDocument document,
         string prefix,
-        Dictionary<string, ModelDocument> models,
         Dictionary<string, EffectiveModel> effective,
         List<FhirConnectIssue> problems)
     {
@@ -334,19 +334,82 @@ internal sealed class ContextResolver
                     $"{prefix}: slotContext with openehr {ReferenceVariable} would create a separate composition, which is not supported"));
             }
         }
+    }
 
-        if (document.Scope == ContextScope.Sub && effective.TryGetValue(document.Start, out var start))
+    /// <summary>
+    /// A sub-context maps into its parent's composition and must never create one. Its start model, and every model it
+    /// can reach through slotArchetype (anywhere in a model's followedBy and reference mappings) or through slotContext
+    /// into the contexts it lists (they are entered from here, so the same rule applies), must not be a COMPOSITION model.
+    /// Each (context, model) pair is walked once, so cycles end and the walk is bounded by the models loaded.
+    /// </summary>
+    private void CheckSubContextCreatesNoComposition(
+        ContextDocument document,
+        SourceFile file,
+        string prefix,
+        Dictionary<string, EffectiveModel> effective,
+        Dictionary<string, ResolvedContext> subContexts,
+        List<FhirConnectIssue> problems)
+    {
+        if (document.Scope != ContextScope.Sub || !effective.TryGetValue(document.Start, out var start))
         {
-            foreach (var mapping in MappingTree.All(start.Mappings))
+            return;
+        }
+
+        const string Rule = "a sub-context must not create a composition";
+        if (IsCompositionArchetype(start.Spec.OpenEhrArchetype))
+        {
+            problems.Add(file.Fatal(FhirConnectIssueCodes.ContextRule, "/context/start", $"{prefix}: {Rule}, but its start '{MessageText.Excerpt(start.Name)}' is a COMPOSITION model"));
+            return;
+        }
+
+        var origins = _registry.Origins;
+        var visited = new HashSet<(string Context, string Model)>();
+        var pending = new Queue<SlotWalkStep>();
+        Visit(new SlotWalkStep(document.Metadata.Name, start, effective, subContexts, null, start.Name));
+        while (pending.TryDequeue(out var step))
+        {
+            foreach (var mapping in MappingTree.All(step.Model.Mappings))
             {
-                if (mapping.SlotArchetype is { } archetype && models.TryGetValue(archetype, out var slotted) && IsCompositionArchetype(slotted.Spec.OpenEhrArchetype))
+                if (mapping.SlotArchetype is { } archetype && step.Models.TryGetValue(archetype, out var slotted))
                 {
-                    problems.Add(origins.Fatal(
-                        mapping,
-                        "slotArchetype",
-                        FhirConnectIssueCodes.ContextRule,
-                        $"{prefix}: a sub-context must not create a composition, but its start slots the composition model '{MessageText.Excerpt(archetype)}'"));
+                    if (IsCompositionArchetype(slotted.Spec.OpenEhrArchetype))
+                    {
+                        problems.Add(origins.Fatal(
+                            mapping,
+                            "slotArchetype",
+                            FhirConnectIssueCodes.ContextRule,
+                            $"{prefix}: {Rule}, but it reaches the COMPOSITION model '{MessageText.Excerpt(archetype)}' through {step.Path(archetype)}"));
+                    }
+                    else
+                    {
+                        Visit(step with { Model = slotted, Previous = step, Label = slotted.Name });
+                    }
                 }
+
+                if (mapping.SlotContext is { } entered && step.SubContexts.TryGetValue(entered, out var context))
+                {
+                    var label = $"context '{entered}' -> {context.Start.Name}";
+                    if (IsCompositionArchetype(context.Start.Spec.OpenEhrArchetype))
+                    {
+                        problems.Add(origins.Fatal(
+                            mapping,
+                            "slotContext",
+                            FhirConnectIssueCodes.ContextRule,
+                            $"{prefix}: {Rule}, but it reaches the COMPOSITION model '{MessageText.Excerpt(context.Start.Name)}' through {step.Path(label)}"));
+                    }
+                    else
+                    {
+                        Visit(new SlotWalkStep(entered, context.Start, context.Models, context.SubContexts, step, label));
+                    }
+                }
+            }
+        }
+
+        void Visit(SlotWalkStep step)
+        {
+            if (visited.Add((step.Context, step.Model.Name)))
+            {
+                pending.Enqueue(step);
             }
         }
     }
