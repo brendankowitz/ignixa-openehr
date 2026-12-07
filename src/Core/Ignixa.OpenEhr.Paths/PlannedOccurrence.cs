@@ -13,6 +13,7 @@ internal sealed class PlannedOccurrence(
     TemplateNode? constraint,
     RmValueTypeResolution? type,
     RmAttributeInfo? attribute,
+    RmAttributeInfo? logicalAttribute,
     string? key,
     string? name)
 {
@@ -23,6 +24,8 @@ internal sealed class PlannedOccurrence(
     public RmValueTypeResolution? Type { get; } = type;
 
     public RmAttributeInfo? Attribute { get; } = attribute;
+
+    public RmAttributeInfo? LogicalAttribute { get; } = logicalAttribute;
 
     public string? Key { get; } = key;
 

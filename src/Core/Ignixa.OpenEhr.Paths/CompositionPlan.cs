@@ -42,7 +42,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             return Result(null);
         }
 
-        var root = new PlannedOccurrence("/", definition, new RmValueTypeResolution(type, type), null, null, DefaultName(definition));
+        var root = new PlannedOccurrence("/", definition, new RmValueTypeResolution(type, type), null, null, null, DefaultName(definition));
         var pending = new List<Route>();
         foreach (var request in requests)
         {
@@ -314,7 +314,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         }
 
         var childPath = OccurrencePath(route.Node, storage.Name, choice.Node, siblings, key);
-        var child = new PlannedOccurrence(childPath, choice.Node, choice.Type, storage, key, selectedName ?? DefaultName(choice.Node));
+        var child = new PlannedOccurrence(childPath, choice.Node, choice.Type, storage, logical, key, selectedName ?? DefaultName(choice.Node));
         siblings.Add(child);
         route.Node.Children[storage.Name] = siblings;
         route.Node = child;
@@ -341,9 +341,9 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         {
             Error(request.Path, "A whole value cannot replace a template-built node or overlap existing child writes.");
         }
-        else if (request.Value is null || (node.Type is null && !node.Attribute!.ElementClrType.IsInstanceOfType(request.Value)))
+        else if (request.Value is null || (node.Type is null && !FitsScalarSlot(node, request.Value)))
         {
-            Error(request.Path, $"Supply a non-null value of the selected type '{node.Type?.Logical.RmName ?? node.Attribute!.RmTypeName}'.");
+            Error(request.Path, $"Supply a non-null value of the selected type '{node.Type?.Logical.RmName ?? node.LogicalAttribute!.RmTypeName}'.");
         }
         else if (node.Type is { } type && (shape = new WholeValueShape()).Check(request.Value, type, node.Constraint, request.Path) is { } issue)
         {
@@ -355,6 +355,10 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             node.StorageTypes = shape?.StorageTypes;
         }
     }
+
+    private static bool FitsScalarSlot(PlannedOccurrence node, object value) =>
+        node.Attribute!.ElementClrType.IsInstanceOfType(value)
+        && (node.Attribute.ElementClrType != typeof(object) || RmInputCopy.FitsObjectSlot(node.LogicalAttribute!, value));
 
     private bool IsSelectable(TemplateNode node, ArchetypePathSegment segment, IReadOnlyList<CAttribute> declarations) =>
         IsAdmitted(node, declarations)

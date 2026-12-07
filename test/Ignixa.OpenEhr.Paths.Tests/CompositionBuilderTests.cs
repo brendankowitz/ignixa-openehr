@@ -23,8 +23,8 @@ public class CompositionBuilderTests
     private const string Position = "state[at0007]/items[at0008]/value";
     private const string MinimalInstructionPath = "/content[openEHR-EHR-INSTRUCTION.minimal.v1]";
     private static readonly string[] MinimalInstructionFixture = ["cnf", "valid_templates", "minimal", "minimal_instruction.opt"];
-    private static readonly OperationalTemplate Pinned = Load(
-        "cnf", "valid_templates", "all_types", "ehrn_vital_signs.v2.opt");
+    private static readonly string[] PinnedFixture = ["cnf", "valid_templates", "all_types", "ehrn_vital_signs.v2.opt"];
+    private static readonly OperationalTemplate Pinned = Load(PinnedFixture);
     private static readonly OperationalTemplate Original = Load("TestData", "BloodPressurePosition.opt");
     private const string ValidationSection = "/content[openEHR-EHR-SECTION.validation_section_test.v0";
     private static readonly string[] SectionFixture = ["cnf", "valid_templates", "validation", "cardinality_of_section.opt"];
@@ -114,6 +114,43 @@ public class CompositionBuilderTests
         result.Composition.ShouldBeNull();
         result.Issues.ShouldContain(issue => issue.Path == ValidationSection + "]/name"
             && issue.Message.Contains("name/value", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("not a real")]
+    [InlineData(0.5d)]
+    public void GivenPinnedSpo2WithRealAccuracy_WhenWritingDirectly_ThenOnlyDoubleIsAccepted(object accuracy)
+    {
+        const string observation = "/content[openEHR-EHR-SECTION.vital_signs.v1]/items[openEHR-EHR-OBSERVATION.pulse_oximetry.v1]";
+        const string eventPath = observation + History + "/events[at0002]";
+        const string valuePath = "data[at0003]/items[at0006]/value";
+        var template = ModifyFixture(PinnedFixture, (document, ns) =>
+        {
+            var numerator = document.Descendants(ns + "attributes").Single(attribute =>
+                (string?)attribute.Element(ns + "rm_attribute_name") == "numerator"
+                && (string?)attribute.Parent?.Element(ns + "rm_type_name") == "DV_PROPORTION"
+                && attribute.Ancestors(ns + "children").Any(node =>
+                    (string?)node.Element(ns + "archetype_id")?.Element(ns + "value") == "openEHR-EHR-OBSERVATION.pulse_oximetry.v1"));
+            numerator.AddAfterSelf(Member(ns, "accuracy", 1, new XElement(numerator.Element(ns + "children")!)));
+        });
+        var builder = new CompositionBuilder(template, Context(template));
+        SetOrigin(builder, observation);
+        var reading = builder.Bind(Parse(eventPath));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
+        builder.SetValue(reading, Parse(valuePath + "/numerator"), 98d);
+        builder.SetValue(reading, Parse(valuePath + "/denominator"), 100d);
+        builder.SetValue(reading, Parse(valuePath + "/type"), 2);
+        builder.SetValue(reading, Parse(valuePath + "/accuracy"), accuracy);
+
+        if (accuracy is double expected)
+        {
+            PathReader.Select(Successful(builder), Parse($"{eventPath}/{valuePath}")).ShouldHaveSingleItem()
+                .Node.ShouldBeOfType<DvProportion>().Accuracy.ShouldBeOfType<double>().ShouldBe(expected);
+        }
+        else
+        {
+            FailsAt(builder, $"{eventPath}/{valuePath}/accuracy");
+        }
     }
 
     [Theory]

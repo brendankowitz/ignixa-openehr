@@ -45,7 +45,7 @@ internal sealed class RmInputCopy(IReadOnlyDictionary<object, RmTypeInfo>? stora
         return Issue is null;
     }
 
-    private static bool FitsObjectSlot(RmAttributeInfo attribute, object value) => attribute.RmTypeName switch
+    internal static bool FitsObjectSlot(RmAttributeInfo attribute, object value) => attribute.RmTypeName switch
     {
         "Real" => value is double,
         "Any" when value is string or bool or char or byte or int or long or double => true,
