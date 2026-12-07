@@ -13,11 +13,19 @@ namespace Ignixa.OpenEhr.Rm;
 /// </summary>
 internal static partial class IdentifierSyntax
 {
+    // One label of a reverse domain name (RFC 1034/1123): alphanumeric at both ends, hyphens inside. Underscores are also
+    // tolerated inside, as real system ids use them (the CNF fixtures' EMR_APP).
+    private const string DomainLabel = "[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?";
+
+    // A reverse domain name, e.g. org.openehr or org.example-health.
+    private const string ReverseDomain = DomainLabel + "(?:\\." + DomainLabel + ")*";
+
     // [namespace::]publisher-package-class.concept{-specialisation}.vN[.minor.patch][-qualifier[.N]]
     // e.g. openEHR-EHR-OBSERVATION.blood_pressure.v2, openEHR-EHR-OBSERVATION.lab_test-blood_glucose.v1,
-    // org.openehr::openEHR-EHR-OBSERVATION.blood_pressure.v1.1.0-rc.1 (ADL 1.4 and ADL 2 forms).
+    // org.example-health::openEHR-EHR-OBSERVATION.blood_pressure.v1.1.0-rc.1 (ADL 1.4 and ADL 2 forms); the namespace
+    // is a reverse domain name.
     private const string ArchetypeIdPattern =
-        "^(?:[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*::)?"
+        "^(?:" + ReverseDomain + "::)?"
         + "[A-Za-z][A-Za-z0-9_]*-[A-Za-z][A-Za-z0-9_]*-[A-Za-z][A-Za-z0-9_]*"
         + "\\.[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*"
         + "\\.v[0-9]+(?:\\.[0-9]+\\.[0-9]+)?(?:-[A-Za-z]+(?:\\.[0-9]+)?)?\\z";

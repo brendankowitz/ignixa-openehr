@@ -149,6 +149,9 @@ public class RmValidatorIdentifierTests
     [InlineData("openEHR-EHR-OBSERVATION.blood_pressure.v1.1.0-rc.1")]
     [InlineData("openEHR-EHR-OBSERVATION.blood_pressure.v1.0.0-alpha")]
     [InlineData("org.openehr::openEHR-EHR-OBSERVATION.blood_pressure.v1")]
+    [InlineData("org.example-health::openEHR-EHR-OBSERVATION.blood_pressure.v1.0.0")]
+    [InlineData("uk.nhs.digital::openEHR-EHR-CLUSTER.address.v1")]
+    [InlineData("com.3m::openEHR-EHR-OBSERVATION.x.v1")]
     [InlineData("CEN-EN13606-ENTRY.problem.v1")]
     public void GivenValidArchetypeId_WhenValidate_ThenNoIssues(string value)
     {
@@ -167,6 +170,10 @@ public class RmValidatorIdentifierTests
     [InlineData("openEHR-EHR-OBSERVATION.blood pressure.v1")]
     [InlineData("openEHR-EHR-OBSERVATION.blood_pressure-.v1")]
     [InlineData("openEHR-EHR-OBSERVATION.blood_pressure.v1 ")]
+    [InlineData("org.-bad::openEHR-EHR-OBSERVATION.blood_pressure.v1")]
+    [InlineData("org.bad-::openEHR-EHR-OBSERVATION.blood_pressure.v1")]
+    [InlineData("org..bad::openEHR-EHR-OBSERVATION.blood_pressure.v1")]
+    [InlineData("::openEHR-EHR-OBSERVATION.blood_pressure.v1")]
     public void GivenInvalidArchetypeId_WhenValidate_ThenReportsAtValue(string value)
     {
         var issue = RmValidator.Validate(new ArchetypeId { Value = value }).ShouldHaveSingleItem();

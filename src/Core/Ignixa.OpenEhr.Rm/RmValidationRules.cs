@@ -78,10 +78,12 @@ public static class RmValidationRules
 
     /// <summary>
     /// <c>ARCHETYPE_ID.value</c> does not match
-    /// <c>[namespace::]publisher-package-class.concept{-specialisation}.vN[.minor.patch][-qualifier[.N]]</c>, as the regular
-    /// expression
-    /// <c>^(?:[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*::)?[A-Za-z][A-Za-z0-9_]*-[A-Za-z][A-Za-z0-9_]*-[A-Za-z][A-Za-z0-9_]*\.[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*\.v[0-9]+(?:\.[0-9]+\.[0-9]+)?(?:-[A-Za-z]+(?:\.[0-9]+)?)?\z</c>
-    /// (for example <c>openEHR-EHR-OBSERVATION.blood_pressure.v2</c> or <c>openEHR-EHR-OBSERVATION.lab_test-glucose.v1.0.0-rc.1</c>).
+    /// <c>[namespace::]publisher-package-class.concept{-specialisation}.vN[.minor.patch][-qualifier[.N]]</c>, where the
+    /// namespace is a reverse domain name whose labels start and end with a letter or digit (hyphens and underscores inside).
+    /// As a regular expression, with <c>L</c> = <c>[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?</c>:
+    /// <c>^(?:L(?:\.L)*::)?[A-Za-z][A-Za-z0-9_]*-[A-Za-z][A-Za-z0-9_]*-[A-Za-z][A-Za-z0-9_]*\.[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*\.v[0-9]+(?:\.[0-9]+\.[0-9]+)?(?:-[A-Za-z]+(?:\.[0-9]+)?)?\z</c>
+    /// (for example <c>openEHR-EHR-OBSERVATION.blood_pressure.v2</c> or
+    /// <c>org.example-health::openEHR-EHR-OBSERVATION.lab_test-glucose.v1.0.0-rc.1</c>).
     /// </summary>
     public const string ArchetypeIdValue = "archetype_id.value";
 
