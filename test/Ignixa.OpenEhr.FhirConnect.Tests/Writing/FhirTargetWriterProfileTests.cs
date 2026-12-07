@@ -56,6 +56,19 @@ public class FhirTargetWriterProfileTests
         writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
     }
 
+    [Theory]
+    [InlineData("referenceRange.where(low.comparator='<').text")]
+    [InlineData("value.ofType(Range).where(high.comparator='>').low.value")]
+    public void GivenWherePathThroughASimpleQuantity_WhenItComparesTheComparator_ThenSchemaIssueAndNothingWritten(string path)
+    {
+        var writer = _session.Create("Observation");
+
+        writer.Resolve(writer.Root, path, false, WriterSession.Origin).ShouldBeNull();
+
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+    }
+
     [Fact]
     public void GivenSimpleQuantityElement_WhenResolvingItsComparator_ThenSchemaIssue()
     {

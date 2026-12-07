@@ -176,9 +176,17 @@ internal static class PathResolver
         }
 
         var definitionPath = R4Schema.ChildDefinitionPath(ownerDefinitionPath, element, type);
+        var profile = element.TypeRef(type).Profile;
         List<FhirElement> path = [];
         foreach (var name in where.WherePath)
         {
+            // The same profile rules as dotted and object writes, at every step (SimpleQuantity has no comparator).
+            if (profile is not null && R4Schema.ProfileExcludes(profile, name))
+            {
+                failure = WriteFailure.Schema($"where({text}=...): '{name}' is not allowed by the {profile[(profile.LastIndexOf('/') + 1)..]} profile");
+                return false;
+            }
+
             if (path.Count > 0 && R4Schema.IsPrimitive(path[^1].Types[0]))
             {
                 failure = WriteFailure.Schema($"where({text}=...): '{path[^1].Name}' is a primitive, so '{name}' cannot follow it");
@@ -193,6 +201,7 @@ internal static class PathResolver
             }
 
             path.Add(step);
+            profile = step.TypeRefs[0].Profile;
             definitionPath = R4Schema.ChildDefinitionPath(definitionPath, step, step.Types[0]);
         }
 
