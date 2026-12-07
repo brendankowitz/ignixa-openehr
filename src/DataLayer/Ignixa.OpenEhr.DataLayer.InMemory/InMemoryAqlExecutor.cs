@@ -25,6 +25,8 @@ public sealed class InMemoryAqlExecutor : IAqlExecutor
             () =>
             {
                 TenantId.ThrowIfDefault(tenantId);
+                ArgumentNullException.ThrowIfNull(query);
+                ArgumentNullException.ThrowIfNull(parameters);
                 return new AqlExecutionResult.NotSupported("AQL is not supported by the in-memory store.");
             },
             cancellationToken);

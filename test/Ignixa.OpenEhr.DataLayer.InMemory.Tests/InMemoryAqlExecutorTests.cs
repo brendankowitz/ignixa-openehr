@@ -35,4 +35,25 @@ public sealed class InMemoryAqlExecutorTests
         await Should.ThrowAsync<ArgumentException>(
             () => executor.ExecuteAsync(default, query, NoParameters, null, null, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task GivenNullQuery_WhenExecuted_ThenTheTaskFaultsWithArgumentNullException()
+    {
+        var executor = new InMemoryAqlExecutor();
+
+        Task<AqlExecutionResult> execution = executor.ExecuteAsync(new TenantId(1), null!, NoParameters, null, null, CancellationToken.None);
+
+        (await Should.ThrowAsync<ArgumentNullException>(() => execution)).ParamName.ShouldBe("query");
+    }
+
+    [Fact]
+    public async Task GivenNullParameters_WhenExecuted_ThenTheTaskFaultsWithArgumentNullException()
+    {
+        var executor = new InMemoryAqlExecutor();
+        AqlQuery query = AqlParser.Parse("SELECT e/ehr_id/value FROM EHR e").Query.ShouldNotBeNull();
+
+        Task<AqlExecutionResult> execution = executor.ExecuteAsync(new TenantId(1), query, null!, null, null, CancellationToken.None);
+
+        (await Should.ThrowAsync<ArgumentNullException>(() => execution)).ParamName.ShouldBe("parameters");
+    }
 }
