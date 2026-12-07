@@ -91,11 +91,23 @@ public sealed class ConfiguredSystemIdProviderTests
         exception.Message.ShouldNotContain(systemId);
     }
 
+    // The rule is the BASE UID grammar: a UUID, an ISO OID or an INTERNET_ID. Every UUID and OID is also an INTERNET_ID,
+    // so "1.02" (a leading-zero OID arc) is still accepted as an internet id.
     [Theory]
     [InlineData("ignixa-openehr")]
     [InlineData("tenant-two.example")]
-    [InlineData("sys_01.example.org")]
-    public void GivenPrintableAsciiSystemIds_WhenConstructing_ThenTheyAreUsed(string systemId)
+    [InlineData("openehr.example.org")]
+    [InlineData("a1.b-2.c")]
+    [InlineData("a")]
+    [InlineData("7")]
+    [InlineData("a--b")]
+    [InlineData("2.16.840.1.113883")]
+    [InlineData("1.0.2")]
+    [InlineData("0.0")]
+    [InlineData("0f8fad5b-d9cb-469f-a165-70867728950e")]
+    [InlineData("0F8FAD5B-D9CB-469F-A165-70867728950E")]
+    [InlineData("1.02")]
+    public void GivenBaseUidShapedSystemIds_WhenConstructing_ThenTheyAreUsed(string systemId)
     {
         var options = new OpenEhrApplicationOptions { DefaultSystemId = systemId };
         options.TenantSystemIds[2] = systemId;
@@ -103,6 +115,65 @@ public sealed class ConfiguredSystemIdProviderTests
 
         provider.GetSystemId(new TenantId(1)).ShouldBe(systemId);
         provider.GetSystemId(new TenantId(2)).ShouldBe(systemId);
+    }
+
+    [Theory]
+    [InlineData("-leading")]
+    [InlineData("trailing-")]
+    [InlineData("a..b")]
+    [InlineData(".a")]
+    [InlineData("a.")]
+    [InlineData("a.-b")]
+    [InlineData("a-.b")]
+    [InlineData("under_score")]
+    [InlineData("has space")]
+    [InlineData("colon:x")]
+    [InlineData("with/slash")]
+    [InlineData("a@b")]
+    [InlineData("1.2.")]
+    public void GivenSystemIdOutsideTheBaseUidGrammar_WhenConstructing_ThenArgumentExceptionNamingTheOptionButNotTheValue(string systemId)
+    {
+        var options = new OpenEhrApplicationOptions { DefaultSystemId = systemId };
+
+        ArgumentException exception = Should.Throw<ArgumentException>(() => new ConfiguredSystemIdProvider(options));
+
+        exception.ParamName.ShouldBe("options");
+        exception.Message.ShouldContain(nameof(OpenEhrApplicationOptions.DefaultSystemId));
+        exception.Message.ShouldContain("UUID");
+        exception.Message.ShouldNotContain(systemId);
+    }
+
+    [Theory]
+    [InlineData("-leading")]
+    [InlineData("trailing-")]
+    [InlineData("a..b")]
+    [InlineData(".a")]
+    [InlineData("a.")]
+    [InlineData("under_score")]
+    [InlineData("has space")]
+    [InlineData("colon:x")]
+    [InlineData("quo\"te")]
+    [InlineData("caf\u00E9.example")]
+    [InlineData("bell\u0007")]
+    public void GivenTenantSystemIdOutsideTheBaseUidGrammar_WhenConstructing_ThenArgumentExceptionNamingTheTenantButNotTheValue(string systemId)
+    {
+        var options = new OpenEhrApplicationOptions();
+        options.TenantSystemIds[5] = systemId;
+
+        ArgumentException exception = Should.Throw<ArgumentException>(() => new ConfiguredSystemIdProvider(options));
+
+        exception.ParamName.ShouldBe("options");
+        exception.Message.ShouldContain("TenantSystemIds[5]");
+        exception.Message.ShouldNotContain(systemId);
+    }
+
+    [Fact]
+    public void GivenEmptyTenantSystemId_WhenConstructing_ThenArgumentExceptionNamingTheTenant()
+    {
+        var options = new OpenEhrApplicationOptions();
+        options.TenantSystemIds[6] = string.Empty;
+
+        Should.Throw<ArgumentException>(() => new ConfiguredSystemIdProvider(options)).Message.ShouldContain("TenantSystemIds[6]");
     }
 
     [Theory]
