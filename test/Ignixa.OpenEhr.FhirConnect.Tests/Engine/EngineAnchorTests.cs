@@ -90,6 +90,38 @@ public class EngineAnchorTests
     }
 
     [Fact]
+    public void GivenAnAnchorOnlyChildTarget_WhenTheWriterRefusesTheChildsWrite_ThenTheIssueNamesTheChildMappingAndItsOccurrence()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                    type: "NONE"
+                  followedBy:
+                    mappings:
+                      - name: "first"
+                        with:
+                          fhir: "$fhirRoot"
+                          openehr: "$openehrRoot"
+                      - name: "second"
+                        with:
+                          fhir: "$fhirRoot"
+                          openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0005]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("x")), Element("at0005", DvText("y"))))));
+
+        Text(SingleResource(result), "code", "text").ShouldBe("x");
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.Line).ShouldBe((FhirConnectIssueCodes.FhirConflict, "second", 25));
+        issue.Message.ShouldStartWith("mapping 'second'");
+        issue.OpenEhrPath.ShouldBe($"/content[{ObservationArchetype}][1]/data[at0001]/events[at0002][1]/data[at0003]/items[at0005][1]");
+    }
+
+    [Fact]
     public void GivenAReferenceAnchor_WhenTheReferenceMappingRuns_ThenItsMappingsSeeTheParentOccurrenceAsOpenEhrRoot()
     {
         var repository = Load(

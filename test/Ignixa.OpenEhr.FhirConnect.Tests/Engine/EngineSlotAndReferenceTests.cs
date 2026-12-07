@@ -206,6 +206,7 @@ public class EngineSlotAndReferenceTests
         result.Value.ShouldNotBeNull().ToJsonString().ShouldBe("""{"resourceType":"Bundle","type":"collection"}""");
         var issue = result.Issues.ShouldHaveSingleItem();
         (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.UnsupportedConstruct, "identifier", "$resource.identifier.value"));
+        issue.OpenEhrPath.ShouldBe("/context/start_time");
     }
 
     [Fact]

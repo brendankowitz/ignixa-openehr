@@ -102,6 +102,7 @@ public class EngineResultTests
         Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
         var issue = result.Issues.ShouldHaveSingleItem();
         (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirPath, "broken", fhirPath));
+        issue.OpenEhrPath.ShouldBe("/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][1]/data[at0003]/items[at0004][1]");
         issue.Message.ShouldContain("empty segment");
     }
 

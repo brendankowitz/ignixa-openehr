@@ -299,30 +299,34 @@ internal sealed partial class ToFhirRun
     /// Resolves a FHIR path of a mapping or manual entry. Every repeating element step gets a new occurrence, so each
     /// openEHR match writes its own list item, and singleton steps are shared, so sibling mappings write into one
     /// element. Within one manual item, <paramref name="cache"/> makes all entries share the occurrences they create.
+    /// The handle returned always carries this mapping's origin, also for an anchor-only path (<c>$fhirRoot</c>), so a
+    /// later refusal names this mapping and occurrence, not the parent's.
     /// </summary>
     private FhirPosition? ResolveTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, string openEhrPath, Dictionary<string, FhirWriteTarget>? cache)
     {
         if (FhirPathSpec.Parse(fhirPath, out var error) is not { } spec)
         {
-            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirPath, name, location, error!, fhirPath, null);
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirPath, name, location, error!, fhirPath, openEhrPath);
             return null;
         }
 
         var start = spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot;
-        if (spec.Chunks.Count == 0)
-        {
-            return start;
-        }
-
         if (start is BundlePosition bundle)
         {
-            return ResolveInBundle(bundle, spec.Chunks, fhirPath, name, location);
+            return ResolveInBundle(bundle, spec.Chunks, fhirPath, name, location, openEhrPath);
         }
 
         var position = (WriterPosition)start;
+        var origin = OriginOf(name, location, openEhrPath);
+        if (spec.Chunks.Count == 0)
+        {
+            return position.Writer.Resolve(position.Target, string.Empty, createNewOccurrence: false, origin) is { } reissued
+                ? new WriterPosition(position.Writer, reissued)
+                : null;
+        }
+
         var current = position.Target;
         var key = spec.Anchor.ToString();
-        var origin = OriginOf(name, location, openEhrPath);
         foreach (var chunk in spec.Chunks)
         {
             key += "." + chunk.Text;
@@ -345,7 +349,7 @@ internal sealed partial class ToFhirRun
         return new WriterPosition(position.Writer, current);
     }
 
-    private BundlePosition? ResolveInBundle(BundlePosition start, IReadOnlyList<FhirPathChunk> chunks, string? fhirPath, string name, SourceLocation location)
+    private BundlePosition? ResolveInBundle(BundlePosition start, IReadOnlyList<FhirPathChunk> chunks, string? fhirPath, string name, SourceLocation location, string openEhrPath)
     {
         var site = start.Site;
         foreach (var chunk in chunks)
@@ -358,7 +362,7 @@ internal sealed partial class ToFhirRun
             };
             if (next is null)
             {
-                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, name, location, "a Bundle start model can only address Bundle.entry.resource, through reference mappings", fhirPath, null);
+                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, name, location, "a Bundle start model can only address Bundle.entry.resource, through reference mappings", fhirPath, openEhrPath);
                 return null;
             }
 
