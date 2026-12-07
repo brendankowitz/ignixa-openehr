@@ -44,9 +44,18 @@ public sealed record ConversionOptions
     /// <summary>
     /// The terminology the target template binds a DV_CODED_TEXT to, if any. The first CodeableConcept coding
     /// whose system equals it (ordinally) becomes defining_code, ahead of a <c>userSelected</c> coding and the
-    /// first coding. Default: none.
+    /// first coding. A bare FHIR <c>code</c> primitive carries no system, so reading one as a CODE_PHRASE or
+    /// DV_CODED_TEXT uses this value, verbatim, as terminology_id; without it that conversion is unmapped.
+    /// Default: none.
     /// </summary>
     public string? TemplateTerminologyId { get; init; }
+
+    /// <summary>
+    /// The text a bare FHIR <c>code</c> primitive becomes as <c>DV_CODED_TEXT.value</c>, which the primitive
+    /// cannot carry itself. Used only for DV_CODED_TEXT; when null or empty the code is written as the text
+    /// and reported. Default: none.
+    /// </summary>
+    public string? PrimitiveCodeText { get; init; }
 
     /// <summary>The null flavour data-absent-reason <c>asked-declined</c> becomes. Default: masked (272).</summary>
     /// <exception cref="ArgumentOutOfRangeException">Set to an undefined value.</exception>
