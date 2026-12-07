@@ -36,17 +36,25 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   alternatives' occurrence bounds must admit the same assignment. A failed alternative does not
   contribute issues when another alternative validates the member.
 - Type, name, code, quantity, ordinal and primitive checks are scoped to the node selected by the
-  constraint tree, including applicable `ARCHETYPE_INTERNAL_REF` targets. Archetype slots enforce
-  RM type, archetype identity, and supported `archetype_id/value matches` inclusion and exclusion
-  assertions. Validation cannot check the filling archetype's own definition from a slot alone.
+  constraint tree, including applicable `ARCHETYPE_INTERNAL_REF` targets. Reference preflight reports
+  broken declarations even when the corresponding RM value is absent. Reference resolution is limited
+  to 32 hops and 4096 characters per target path; that length limit does not apply to `FindByPath`.
+  Non-locatable nodes such as `ISM_TRANSITION` match by RM type and nested constraints, not OPT node id.
+  Archetype slots also require the class encoded in the archetype id to match the actual RM class.
+  Slots enforce supported `archetype_id/value matches` inclusion and exclusion assertions, but cannot
+  check the filling archetype's own definition.
 - String patterns match the whole string with a bounded .NET regex. Temporal checks use the RM ISO
   8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
   values from the beginning of their stated precision and normalize explicit offsets; mixed zoned
   and unzoned times are not comparable. Duration ranges use nominal openEHR magnitudes.
 - Unsupported applicable forms produce `unsupported-constraint`, including external constraint or
   terminology-set references, negated attributes, unsupported assertion expressions, constrained
-  keyed containers, and semantic uniqueness of distinct RM objects. Validation reports cycles or
-  excessive depth in the constrained portion of the graph. It does not examine unrelated RM fields.
+  keyed containers, and uniqueness comparisons that cannot be completed. Unique collections compare
+  RM attributes structurally, including nested ordered lists and maps by ordinal string key regardless
+  of insertion order. Numbers use exact, same-type CLR value equality, with no tolerance or coercion.
+  Uniqueness comparison is local to the collection: it stops at depth 128, at 100,000 comparison work
+  units, or when separate cycles prevent establishing equality. Outside a uniqueness check, unrelated
+  RM fields are not visited; cycles or excessive depth in constrained data are reported.
 
 ### CNF evidence
 
@@ -57,6 +65,22 @@ two. Deliberate category mutations fail at `/category/defining_code`. The unchan
 `cardinality_of_section__full` fixture has ten sections against an OPT whose `content` cardinality
 allows one. The matching `clinical_content_validation` OPT drops an unaddressable constraint, so it
 is an incomplete-template case, not a positive.
+
+The matching query fixtures `minimal_evaluation_1`, `minimal_admin_1`, `minimal_action2_1`, and
+`minimal_observation_1` pass unchanged. Mutating each entry's `archetype_details.archetype_id` produces
+an `archetype-id` finding at that entry's path.
+
+All four `minimal_instruction` query fixtures fail only at the activity's `action_archetype_id`.
+The JSON stores literal backslashes (`openEHR-EHR-ACTION\.minimal\.v1`), while the OPT regex uses
+those backslashes to escape dots. Substituting the literal archetype id in memory makes each pair
+pass without relaxing the regex.
+
+The `all_types` query fixture against `Test_all_types.opt` accepts the count, quantity, and date-time
+interval bounds and the action's `ISM_TRANSITION`. The unchanged pair has three findings: an external
+SNOMED-CT reference set on the observation's `at0006` code, the instruction's escaped action id,
+and the instruction description's `at0003` date (`2021-10-18` includes a day prohibited by
+`yyyy-??-XX`). Correcting the two instruction values in memory leaves only the unsupported
+terminology check. No vendored fixtures are changed.
 
 The two `__invalid_wrong_structure` files in the canonical directory are malformed JSON and cannot
 be handed to a typed validator. Other CNF composition fixtures supplied only as XML (including the

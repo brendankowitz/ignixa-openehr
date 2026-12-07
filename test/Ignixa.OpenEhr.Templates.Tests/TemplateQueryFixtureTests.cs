@@ -14,6 +14,65 @@ public class TemplateQueryFixtureTests
     private const string SectionEntries = "/content[openEHR-EHR-SECTION.test_all_types.v1]/items[at0001]/items[at0002]/items";
 
     [Theory]
+    [InlineData("minimal_evaluation", "minimal_evaluation_1", "openEHR-EHR-EVALUATION.minimal.v1")]
+    [InlineData("minimal_admin", "minimal_admin_1", "openEHR-EHR-ADMIN_ENTRY.minimal.v1")]
+    [InlineData("minimal_action_2", "minimal_action2_1", "openEHR-EHR-ACTION.minimal_2.v1")]
+    [InlineData("minimal_observation", "minimal_observation_1", "openEHR-EHR-OBSERVATION.minimal.v1")]
+    public void GivenMatchingMinimalCnfQueryPair_WhenValidating_ThenOriginalPassesAndAnEntryIdentityMutationFails(
+        string opt, string fixture, string archetypeId)
+    {
+        var template = Fixtures.Parse($"valid_templates/minimal/{opt}.opt");
+        var composition = Load(fixture);
+        Findings(composition, template).ShouldBeEmpty();
+
+        composition.Content!.Single().ArchetypeDetails!.ArchetypeId!.Value = "not-the-entry-archetype";
+        Findings(composition, template).ShouldBe([($"/content[{archetypeId}]/archetype_details/archetype_id", "archetype-id")]);
+    }
+
+    [Theory]
+    [InlineData("minimal_instruction_1")]
+    [InlineData("minimal_instruction_2")]
+    [InlineData("minimal_instruction_3")]
+    [InlineData("minimal_instruction_4")]
+    public void GivenCnfInstructionWithRegexEscapesInTheData_WhenValidating_ThenOnlyTheLiteralActionIdPasses(string fixture)
+    {
+        var template = Fixtures.Parse("valid_templates/minimal/minimal_instruction.opt");
+        var composition = Load(fixture);
+        const string path = "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/activities[at0001]/action_archetype_id";
+        var activity = composition.Content!.OfType<Instruction>().Single().Activities!.Single();
+        activity.ActionArchetypeId.ShouldBe(@"openEHR-EHR-ACTION\.minimal\.v1");
+        Findings(composition, template).ShouldBe([(path, "primitive")]);
+
+        activity.ActionArchetypeId = "openEHR-EHR-ACTION.minimal.v1";
+        Findings(composition, template).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAllTypesCnfQueryPair_WhenValidating_ThenDataViolationsAndUnsupportedTerminologyAreDistinguished()
+    {
+        var template = Fixtures.Parse("valid_templates/all_types/Test_all_types.opt");
+        var composition = Load("all_types");
+        const string activityPath = SectionEntries + "[openEHR-EHR-INSTRUCTION.test_all_types.v1]/activities[at0001]";
+        const string terminologyPath = "/content[openEHR-EHR-OBSERVATION.test_all_types.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0006]/value/defining_code";
+        const string datePath = activityPath + "/description[at0002]/items[at0003]/value/value";
+        const string actionIdPath = activityPath + "/action_archetype_id";
+        var activity = SectionEntriesOf(composition).OfType<Instruction>().Single().Activities!.Single();
+        var date = activity.Description.ShouldBeOfType<ItemList>().Items!
+            .Single(item => item.ArchetypeNodeId == "at0003").Value.ShouldBeOfType<DvDate>();
+        activity.ActionArchetypeId.ShouldBe(@"openEHR-EHR-ACTION\.test_all_types\.v1");
+        date.Value.ShouldBe("2021-10-18");
+        Findings(composition, template).ShouldBe([
+            (terminologyPath, "unsupported-constraint"),
+            (actionIdPath, "primitive"),
+            (datePath, "temporal"),
+        ]);
+
+        activity.ActionArchetypeId = "openEHR-EHR-ACTION.test_all_types.v1";
+        date.Value = "2021-10";
+        Findings(composition, template).ShouldBe([(terminologyPath, "unsupported-constraint")]);
+    }
+
+    [Theory]
     [InlineData("at0003")]
     [InlineData("at0004")]
     [InlineData("at0005")]
@@ -57,4 +116,7 @@ public class TemplateQueryFixtureTests
 
     private static Composition Load(string name) =>
         OpenEhrJson.Deserialize<Composition>(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cnf-query-json", name + ".composition.json")));
+
+    private static IEnumerable<(string Path, string Code)> Findings(Composition composition, OperationalTemplate template) =>
+        TemplateValidator.Validate(composition, template).Select(issue => (issue.Path, issue.Code));
 }
