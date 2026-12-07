@@ -129,7 +129,14 @@ internal static partial class TemporalConstraint
             return null;
         }
 
-        return CheckBound(range.Lower, range.LowerIncluded, lower: true) ?? CheckBound(range.Upper, range.UpperIncluded, lower: false);
+        var lowerFailure = CheckBound(range.Lower, range.LowerIncluded, lower: true);
+        if (lowerFailure is not null && (constraint is not CTime || lowerFailure.Value.Code == "unsupported-constraint"))
+        {
+            return lowerFailure;
+        }
+
+        var upperFailure = CheckBound(range.Upper, range.UpperIncluded, lower: false);
+        return upperFailure?.Code == "unsupported-constraint" ? upperFailure : lowerFailure ?? upperFailure;
 
         (string Code, string Message)? CheckBound(string? lexical, bool included, bool lower)
         {
@@ -146,6 +153,11 @@ internal static partial class TemporalConstraint
             if ((point.Time?.Offset is null) != (bound.Time?.Offset is null))
             {
                 return Unsupported("A temporal range cannot be compared between zoned and unzoned times.");
+            }
+
+            if (constraint is CTime && (point.CrossesMidnight || bound.CrossesMidnight))
+            {
+                return Unsupported("A time-only range cannot be compared when offset normalization crosses midnight.");
             }
 
             var comparison = point.CompareTo(bound);
@@ -233,6 +245,10 @@ internal static partial class TemporalConstraint
 
     private readonly record struct Point(Iso8601Date? Date, Iso8601Time? Time)
     {
+        // Use the containing minute so 23:59:60Z stays on the same day as 23:59:59Z.
+        public bool CrossesMidnight =>
+            WholeSeconds - (Time?.Second ?? 0) is < 0 or >= (long)TimeSpan.SecondsPerDay;
+
         public int CompareTo(Point other)
         {
             var comparison = WholeSeconds.CompareTo(other.WholeSeconds);

@@ -171,6 +171,26 @@ public class TemplateValueValidationTests
     }
 
     [Theory]
+    [InlineData("00:30:00+01:00", "23:30:00Z", false)]
+    [InlineData("00:00:00Z", "23:00:00-01:00", false)]
+    [InlineData("12:30:00+01:00", "11:30:00Z", true)]
+    [InlineData("00:59:60+01:00", "23:59:60Z", false)]
+    public void GivenZonedTimeRange_WhenNormalizing_ThenNeitherOperandCanCrossMidnight(string value, string bound, bool valid)
+    {
+        var restriction = Range("range", bound, bound);
+        Check(new DvTime { Value = value }, ComplexObject("DV_TIME", "", Attribute("value",
+            Primitive("TIME", "C_TIME", restriction))), valid, ValuePath + "/value", "unsupported-constraint");
+    }
+
+    [Fact]
+    public void GivenTimeBelowLowerBound_WhenUpperBoundCrossesMidnight_ThenTheRangeIsStillUnsupported()
+    {
+        var restriction = Range("range", "01:00:00Z", "23:00:00-01:00");
+        Check(new DvTime { Value = "00:00:00Z" }, ComplexObject("DV_TIME", "", Attribute("value",
+            Primitive("TIME", "C_TIME", restriction))), false, ValuePath + "/value", "unsupported-constraint");
+    }
+
+    [Theory]
     [InlineData("2024-02-29", "2024-02-28T00:00:00Z", "2024-03-01T00:00:00Z")]
     [InlineData("2024-02-29T12:00:00Z", "2024-02-28", "2024-03-01")]
     public void GivenDateTimeRangeWithMixedZonePresence_WhenValidating_ThenNoZoneIsAssumed(string value, string lower, string upper) =>
