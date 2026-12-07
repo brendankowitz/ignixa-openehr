@@ -64,15 +64,7 @@ internal sealed class OpenEhrSelector
 
             if (next.Count == 0)
             {
-                if (segment.Attribute is { } attribute && !current.Exists(selection => HasAttribute(selection.Node, attribute)))
-                {
-                    unresolvedAttribute = attribute;
-                }
-                else
-                {
-                    WalkTypes(current, relative.Segments, index, out unresolvedAttribute);
-                }
-
+                WalkTypes(current, relative.Segments, index, out unresolvedAttribute);
                 return [];
             }
 
@@ -93,10 +85,6 @@ internal sealed class OpenEhrSelector
 
         return PathReader.Select(PathReader.Select(selection, ValueStep)[0], step);
     }
-
-    /// <summary>Whether the node's RM type has the attribute; an ELEMENT also answers for its value's attributes.</summary>
-    private static bool HasAttribute(object node, string attribute) =>
-        OwnsAttribute(node, attribute) || (node is Element { Value: { } value } && OwnsAttribute(value, attribute));
 
     private static bool OwnsAttribute(object node, string attribute) =>
         RmTypeRegistry.TryGetByClrType(node.GetType(), out var info) && info.FindAttribute(attribute) is not null;

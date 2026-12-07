@@ -394,6 +394,39 @@ public class EngineConditionTests
     }
 
     [Theory]
+    [InlineData("empty", "code_string", true)]
+    [InlineData("not of", "code_string", true)]
+    [InlineData("empty", "typo", false)]
+    public void GivenANullFlavouredElement_WhenReadingAnImplicitValueAttribute_ThenOnlyValidPathsCountAsAbsent(string op, string leaf, bool valid)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: status
+                  with: { fhir: "$resource.status", value: final, openehr: "$archetype/data/events/data/items[at0004]" }
+                  openehrCondition:
+                    targetRoot: "$archetype/data/events/data/items[at0004]"
+                    targetAttribute: "defining_code/{{leaf}}"
+                    operator: "{{op}}"
+                    {{(op == "not of" ? "criteria: absent" : string.Empty)}}
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", NullFlavourElement("at0004")))));
+
+        if (valid)
+        {
+            ((string?)SingleResource(result)["status"]).ShouldBe("final");
+            result.Issues.ShouldBeEmpty();
+        }
+        else
+        {
+            Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+            var issue = result.Issues.ShouldHaveSingleItem();
+            issue.Code.ShouldBe(FhirConnectIssueCodes.UnresolvedPath);
+            issue.Message.ShouldContain("'typo'");
+        }
+    }
+
+    [Theory]
     [InlineData("defining_code/../defining_code")]
     [InlineData("defining_code/../../null_flavour")]
     public void GivenAnAbsentCodedElement_WhenReturningThroughItsImplicitValue_ThenValidParentAttributesAreAbsentData(string attribute)

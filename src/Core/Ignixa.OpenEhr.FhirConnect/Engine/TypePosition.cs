@@ -43,8 +43,9 @@ internal sealed class TypePosition(RmTypeInfo? type, IReadOnlyList<TypePosition>
         }
         else if (type?.Conforms("ELEMENT") == true)
         {
-            var values = data?.Node is Element { Value: { } value } && RmTypeRegistry.TryGetByClrType(value.GetType(), out var actual)
-                ? [actual] : Conforming("DATA_VALUE");
+            var values = data?.Node is Element { Value: { } value }
+                ? (RmTypeRegistry.TryGetByClrType(value.GetType(), out var actual) ? [actual] : Enumerable.Empty<RmTypeInfo>())
+                : Conforming("DATA_VALUE");
             foreach (var valueType in values)
             {
                 if (valueType.FindAttribute(name) is { } attribute)
