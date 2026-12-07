@@ -238,7 +238,7 @@ public static class RmValidator
         }
 
         private void Report(InstancePath path, string rmTypeName, string attributeName, string message, string rule) =>
-            Issues.Add(new RmValidationIssue(path.ToString(), rmTypeName, attributeName, message, rule));
+            Issues.Add(new RmValidationIssue(path.ToString(), rmTypeName, attributeName, message) { Rule = rule });
     }
 
     private enum StepKind

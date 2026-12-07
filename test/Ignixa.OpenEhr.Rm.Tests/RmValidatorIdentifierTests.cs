@@ -34,8 +34,7 @@ public class RmValidatorIdentifierTests
             "/value",
             "OBJECT_VERSION_ID",
             "value",
-            "Attribute 'value' of OBJECT_VERSION_ID is not a valid OBJECT_VERSION_ID (object_id::creating_system_id::version_tree_id).",
-            "object_version_id.value"));
+            "Attribute 'value' of OBJECT_VERSION_ID is not a valid OBJECT_VERSION_ID (object_id::creating_system_id::version_tree_id).") { Rule = "object_version_id.value" });
     }
 
     [Theory]
@@ -176,8 +175,7 @@ public class RmValidatorIdentifierTests
             "/value",
             "ARCHETYPE_ID",
             "value",
-            "Attribute 'value' of ARCHETYPE_ID is not a valid ARCHETYPE_ID ([namespace::]publisher-package-class.concept{-specialisation}.vN[.minor.patch][-qualifier]).",
-            "archetype_id.value"));
+            "Attribute 'value' of ARCHETYPE_ID is not a valid ARCHETYPE_ID ([namespace::]publisher-package-class.concept{-specialisation}.vN[.minor.patch][-qualifier]).") { Rule = "archetype_id.value" });
     }
 
     [Fact]
@@ -311,8 +309,7 @@ public class RmValidatorIdentifierTests
             "/composer",
             "PARTY_IDENTIFIED",
             string.Empty,
-            "PARTY_IDENTIFIED must have a name, identifiers or an external_ref.",
-            "party_identified.basic_validity"));
+            "PARTY_IDENTIFIED must have a name, identifiers or an external_ref.") { Rule = "party_identified.basic_validity" });
     }
 
     [Fact]

@@ -60,7 +60,7 @@ public class RmValidatorDataValueTests
         var issue = RmValidator.Validate(new DvUri { Value = value }).ShouldHaveSingleItem();
 
         issue.ShouldBe(new RmValidationIssue(
-            "/value", "DV_URI", "value", "Attribute 'value' of DV_URI is not an absolute RFC 3986 URI.", "dv_uri.value"));
+            "/value", "DV_URI", "value", "Attribute 'value' of DV_URI is not an absolute RFC 3986 URI.") { Rule = "dv_uri.value" });
     }
 
     [Theory]
@@ -127,7 +127,7 @@ public class RmValidatorDataValueTests
         var issue = RmValidator.Validate(tree).ShouldHaveSingleItem();
 
         issue.ShouldBe(new RmValidationIssue(
-            "/items[0]/value", "DV_MULTIMEDIA", string.Empty, "DV_MULTIMEDIA must have data or a uri.", "dv_multimedia.not_empty"));
+            "/items[0]/value", "DV_MULTIMEDIA", string.Empty, "DV_MULTIMEDIA must have data or a uri.") { Rule = "dv_multimedia.not_empty" });
     }
 
     [Theory]
@@ -157,7 +157,7 @@ public class RmValidatorDataValueTests
         var issue = RmValidator.Validate(Proportion(0, 1, 0)).ShouldHaveSingleItem();
 
         issue.ShouldBe(new RmValidationIssue(
-            "/denominator", "DV_PROPORTION", "denominator", "Attribute 'denominator' of DV_PROPORTION must not be zero.", "dv_proportion.denominator"));
+            "/denominator", "DV_PROPORTION", "denominator", "Attribute 'denominator' of DV_PROPORTION must not be zero.") { Rule = "dv_proportion.denominator" });
     }
 
     [Fact]
@@ -263,8 +263,7 @@ public class RmValidatorDataValueTests
             "/value/formalism",
             "DV_PARSABLE",
             "formalism",
-            "Attribute 'formalism' of DV_PARSABLE must be HL7:PIVL or HL7:EIVL in a DV_PERIODIC_TIME_SPECIFICATION.",
-            "dv_periodic_time_specification.formalism"));
+            "Attribute 'formalism' of DV_PARSABLE must be HL7:PIVL or HL7:EIVL in a DV_PERIODIC_TIME_SPECIFICATION.") { Rule = "dv_periodic_time_specification.formalism" });
     }
 
     [Fact]

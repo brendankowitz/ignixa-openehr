@@ -12,8 +12,13 @@ namespace Ignixa.OpenEhr.Rm;
 /// RM attribute name, e.g. <c>language</c>; empty for an invariant of a whole object, which is reported at the object's path.
 /// </param>
 /// <param name="Message">Human-readable description of the violation. It never contains the offending value.</param>
-/// <param name="Rule">
-/// Stable id of the violated rule, one of the <see cref="RmValidationRules"/> constants, so callers can tell issue kinds
-/// apart without parsing <paramref name="Message"/>. Defaults to <see cref="RmValidationRules.Mandatory"/>.
-/// </param>
-public sealed record RmValidationIssue(string Path, string RmTypeName, string AttributeName, string Message, string Rule = RmValidationRules.Mandatory);
+public sealed record RmValidationIssue(string Path, string RmTypeName, string AttributeName, string Message)
+{
+    /// <summary>
+    /// Gets the stable id of the violated rule, one of the <see cref="RmValidationRules"/> constants, so callers can tell
+    /// issue kinds apart without parsing <see cref="Message"/>. Defaults to <see cref="RmValidationRules.Mandatory"/>.
+    /// It is not a positional member (construction and deconstruction take the four above), but it takes part in equality:
+    /// two issues that differ only in <see cref="Rule"/> are not equal.
+    /// </summary>
+    public string Rule { get; init; } = RmValidationRules.Mandatory;
+}

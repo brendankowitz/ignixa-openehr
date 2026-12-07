@@ -39,7 +39,7 @@ public class RmValidatorTemporalTests
     {
         var issue = RmValidator.Validate(new DvDate { Value = value }).ShouldHaveSingleItem();
 
-        issue.ShouldBe(new RmValidationIssue("/value", "DV_DATE", "value", "Attribute 'value' of DV_DATE is not a valid ISO 8601 date.", "iso8601_date"));
+        issue.ShouldBe(new RmValidationIssue("/value", "DV_DATE", "value", "Attribute 'value' of DV_DATE is not a valid ISO 8601 date.") { Rule = "iso8601_date" });
     }
 
     [Theory]
@@ -81,7 +81,7 @@ public class RmValidatorTemporalTests
     {
         var issue = RmValidator.Validate(new DvTime { Value = value }).ShouldHaveSingleItem();
 
-        issue.ShouldBe(new RmValidationIssue("/value", "DV_TIME", "value", "Attribute 'value' of DV_TIME is not a valid ISO 8601 time.", "iso8601_time"));
+        issue.ShouldBe(new RmValidationIssue("/value", "DV_TIME", "value", "Attribute 'value' of DV_TIME is not a valid ISO 8601 time.") { Rule = "iso8601_time" });
     }
 
     [Theory]
@@ -122,7 +122,7 @@ public class RmValidatorTemporalTests
     {
         var issue = RmValidator.Validate(RmSamples.DateTime(value)).ShouldHaveSingleItem();
 
-        issue.ShouldBe(new RmValidationIssue("/value", "DV_DATE_TIME", "value", "Attribute 'value' of DV_DATE_TIME is not a valid ISO 8601 date-time.", "iso8601_date_time"));
+        issue.ShouldBe(new RmValidationIssue("/value", "DV_DATE_TIME", "value", "Attribute 'value' of DV_DATE_TIME is not a valid ISO 8601 date-time.") { Rule = "iso8601_date_time" });
     }
 
     [Theory]
@@ -150,7 +150,7 @@ public class RmValidatorTemporalTests
     {
         var issue = RmValidator.Validate(new DvDuration { Value = value }).ShouldHaveSingleItem();
 
-        issue.ShouldBe(new RmValidationIssue("/value", "DV_DURATION", "value", "Attribute 'value' of DV_DURATION is not a valid ISO 8601 duration.", "iso8601_duration"));
+        issue.ShouldBe(new RmValidationIssue("/value", "DV_DURATION", "value", "Attribute 'value' of DV_DURATION is not a valid ISO 8601 duration.") { Rule = "iso8601_duration" });
     }
 
     [Fact]
@@ -165,8 +165,7 @@ public class RmValidatorTemporalTests
             "/content[0]/data/events[0]/time/value",
             "DV_DATE_TIME",
             "value",
-            "Attribute 'value' of DV_DATE_TIME is not a valid ISO 8601 date-time.",
-            "iso8601_date_time"));
+            "Attribute 'value' of DV_DATE_TIME is not a valid ISO 8601 date-time.") { Rule = "iso8601_date_time" });
     }
 
     [Fact]
@@ -194,7 +193,7 @@ public class RmValidatorTemporalTests
     {
         var issue = RmValidator.Validate(new DvDateTime { Value = null }).ShouldHaveSingleItem();
 
-        issue.ShouldBe(new RmValidationIssue("/value", "DV_DATE_TIME", "value", "Mandatory attribute 'value' of DV_DATE_TIME is missing.", "mandatory"));
+        issue.ShouldBe(new RmValidationIssue("/value", "DV_DATE_TIME", "value", "Mandatory attribute 'value' of DV_DATE_TIME is missing.") { Rule = "mandatory" });
     }
 
     [Fact]
@@ -227,8 +226,8 @@ public class RmValidatorTemporalTests
 
         issues.ShouldBe(
         [
-            new RmValidationIssue("/start_time", "SERVICE_USE", "start_time", "Attribute 'start_time' of SERVICE_USE is not a valid ISO 8601 date-time.", "iso8601_date_time"),
-            new RmValidationIssue("/duration", "SERVICE_USE", "duration", "Attribute 'duration' of SERVICE_USE is not a valid ISO 8601 duration.", "iso8601_duration"),
+            new RmValidationIssue("/start_time", "SERVICE_USE", "start_time", "Attribute 'start_time' of SERVICE_USE is not a valid ISO 8601 date-time.") { Rule = "iso8601_date_time" },
+            new RmValidationIssue("/duration", "SERVICE_USE", "duration", "Attribute 'duration' of SERVICE_USE is not a valid ISO 8601 duration.") { Rule = "iso8601_duration" },
         ]);
     }
 
