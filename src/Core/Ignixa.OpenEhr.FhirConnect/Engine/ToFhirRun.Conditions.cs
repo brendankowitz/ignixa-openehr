@@ -72,6 +72,12 @@ internal sealed partial class ToFhirRun
             return false;
         }
 
+        if (roots.Count == 0 && UnresolvedAttributeBelowAbsentRoot(spec, attributes, archetype, openEhrRoot, bindings) is { } unknown)
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetAttribute names the RM attribute '{unknown}', which no RM type its targetRoot can reach has, so the condition does not hold", fhirPath, match.Path.Text);
+            return false;
+        }
+
         // The match's own line is bound for the attribute reads, so a path from an aligned ancestor through a repeating
         // occurrence (history/events/...) reads the match's event, not its siblings.
         var reader = new ConditionReader(this, bindings.Bind(match), attributes, name, condition.Location, fhirPath, match);
@@ -94,6 +100,29 @@ internal sealed partial class ToFhirRun
     }
 
     private static bool IsEmpty(object node) => node is "" or Element { Value: null, NullFlavour: null };
+
+    /// <summary>
+    /// When the targetRoot finds no data, checks each targetAttribute against the RM statically, as the continuation of
+    /// the targetRoot path (the selector checks the steps past where the data ends): the first attribute name no RM type
+    /// reachable there has, so a misspelt attribute is an error rather than absent data.
+    /// </summary>
+    private string? UnresolvedAttributeBelowAbsentRoot(OpenEhrPathSpec spec, IReadOnlyList<ArchetypePath?> attributes, RmSelection archetype, RmSelection openEhrRoot, OccurrenceBindings bindings)
+    {
+        foreach (var attribute in attributes.OfType<ArchetypePath>())
+        {
+            var text = spec.Relative is { } relative ? relative.Text + "/" + attribute.Text : attribute.Text;
+            if (ArchetypePath.Parse(text) is { IsSuccess: true, Path: { } combined })
+            {
+                SelectFrom(spec with { Relative = combined }, archetype, openEhrRoot, bindings, out var unresolved);
+                if (unresolved is not null)
+                {
+                    return unresolved;
+                }
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Whether <paramref name="ancestor"/> is <paramref name="selection"/> or one of the occurrences it was reached through.</summary>
     private static bool OnLineOf(RmSelection ancestor, RmSelection selection)

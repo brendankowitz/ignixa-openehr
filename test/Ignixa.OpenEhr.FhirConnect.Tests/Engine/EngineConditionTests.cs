@@ -309,6 +309,33 @@ public class EngineConditionTests
     }
 
     [Theory]
+    [InlineData("empty")]
+    [InlineData("not of")]
+    public void GivenAConditionWhoseTargetRootFindsNoDataAndWhoseAttributeNoReachableTypeHas_WhenMapping_ThenItDoesNotHoldAndIsAnUnresolvedPathIssue(string op)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                  openehrCondition:
+                    targetRoot: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]"
+                    targetAttribute: "value/defining_code/code_strin"
+                    operator: "{{op}}"
+                    criteria: "anything"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("x"))))));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName).ShouldBe((FhirConnectIssueCodes.UnresolvedPath, "code"));
+        issue.Message.ShouldContain("'code_strin'");
+    }
+
+    [Theory]
     [InlineData("empty", true)]
     [InlineData("not of", true)]
     [InlineData("not empty", false)]
