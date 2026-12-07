@@ -35,7 +35,7 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         committed.Contribution.Uid.ShouldBe(contributionUid);
         committed.Contribution.EhrId.ShouldBe(ehrId);
         committed.Contribution.TimeCommitted.ShouldBe(time);
-        committed.Contribution.Versions.Select(v => v.Value).ShouldBe([VersionText(statusUid, 1)]);
+        committed.Contribution.Versions.Select(v => (v.Uid.Value, v.Kind)).ShouldBe([(VersionText(statusUid, 1), VersionedObjectKind.EhrStatus)]);
         (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None))
             .ShouldBe(new EhrRecord(ehrId, TestRm.SystemId, time, statusUid));
         VersionRecord status = (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehrId, statusUid, CancellationToken.None))
@@ -365,7 +365,8 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
 
         CommitResult.Committed committed = await CommitAsync(stores, Tenant1, write);
 
-        committed.Contribution.Versions.Select(v => v.Value).ShouldBe([VersionText(firstUid, 1), VersionText(secondUid, 1)]);
+        committed.Contribution.Versions.Select(v => (v.Uid.Value, v.Kind))
+            .ShouldBe([(VersionText(firstUid, 1), VersionedObjectKind.Composition), (VersionText(secondUid, 1), VersionedObjectKind.Composition)]);
         (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, firstUid, CancellationToken.None))!
             .ContributionUid.ShouldBe(write.Uid);
         (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, secondUid, CancellationToken.None))!
@@ -390,7 +391,7 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         contribution.Audit.SystemId.ShouldBe(TestRm.SystemId);
         contribution.Audit.Committer.ShouldBeOfType<PartyIdentified>().Name.ShouldBe("Test committer");
         contribution.Audit.ChangeType!.DefiningCode!.CodeString.ShouldBe("249");
-        contribution.Versions.Select(v => v.Value).ShouldBe([VersionText(compositionUid, 1)]);
+        contribution.Versions.Select(v => (v.Uid.Value, v.Kind)).ShouldBe([(VersionText(compositionUid, 1), VersionedObjectKind.Composition)]);
     }
 
     [Fact]

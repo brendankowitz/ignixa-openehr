@@ -7,10 +7,10 @@ using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Domain;
 
-/// <summary>A CONTRIBUTION as stored: the audit and the version uids it committed.</summary>
+/// <summary>A CONTRIBUTION as stored: the audit and the versions it committed, in commit order, with their kinds.</summary>
 public sealed record ContributionRecord(
     Guid Uid,
     Guid EhrId,
     AuditDetails Audit,
-    IReadOnlyList<ObjectVersionId> Versions,
+    IReadOnlyList<ContributionVersionRef> Versions,
     DateTimeOffset TimeCommitted);

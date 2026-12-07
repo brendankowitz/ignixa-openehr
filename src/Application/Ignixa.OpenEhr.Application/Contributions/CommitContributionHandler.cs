@@ -44,11 +44,7 @@ public sealed class CommitContributionHandler(
 
         OpenEhrResult<CommittedContribution> committed =
             await _committer.CommitAsync(request.TenantId, request.EhrId, audit.Value, plans, cancellationToken);
-        return committed.Map(c => new ContributionView(
-            c.Record.Uid,
-            c.Record.EhrId,
-            c.Record.Audit,
-            [.. c.Writes.Select(w => new ContributionVersionRef(w.Uid, w.Kind))]));
+        return committed.Map(c => ContributionView.From(c.Record));
     }
 
     private static List<VersionPlan> PlanVersions(IReadOnlyList<ContributionVersionInput> versions, List<string> errors)

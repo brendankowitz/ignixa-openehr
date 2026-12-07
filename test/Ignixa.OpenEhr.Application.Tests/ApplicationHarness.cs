@@ -46,7 +46,7 @@ public sealed class ApplicationHarness
         GetRevisionHistory = new GetRevisionHistoryHandler(Store, Store);
         GetVersion = new GetVersionHandler(Store, Store);
         CommitContribution = new CommitContributionHandler(Store, Store, Store, SystemIds, Options, Time);
-        GetContribution = new GetContributionHandler(Store, Store, Store);
+        GetContribution = new GetContributionHandler(Store, Store);
     }
 
     public OpenEhrApplicationOptions Options { get; }

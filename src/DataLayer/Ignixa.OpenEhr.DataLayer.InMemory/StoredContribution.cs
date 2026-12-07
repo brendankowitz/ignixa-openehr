@@ -10,12 +10,15 @@ using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.DataLayer.InMemory;
 
-/// <summary>A contribution as held in memory; the audit is canonical JSON (see <see cref="StoredVersion"/>).</summary>
+/// <summary>
+/// A contribution as held in memory; the audit is canonical JSON and the version uids text (see
+/// <see cref="StoredVersion"/>), each with the kind of its versioned object.
+/// </summary>
 internal sealed record StoredContribution(
     Guid Uid,
     Guid EhrId,
     string AuditJson,
-    IReadOnlyList<string> VersionUids,
+    IReadOnlyList<(string Uid, VersionedObjectKind Kind)> Versions,
     DateTimeOffset TimeCommitted)
 {
     public static StoredContribution From(ContributionWrite write, IReadOnlyList<StoredVersion> versions) =>
@@ -23,7 +26,7 @@ internal sealed record StoredContribution(
             write.Uid,
             write.EhrId,
             OpenEhrJson.Serialize(write.Audit),
-            versions.Select(v => v.Uid).ToArray(),
+            versions.Select(v => (v.Uid, v.Kind)).ToArray(),
             write.TimeCommitted);
 
     public ContributionRecord ToRecord() =>
@@ -31,6 +34,6 @@ internal sealed record StoredContribution(
             Uid,
             EhrId,
             OpenEhrJson.Deserialize<AuditDetails>(AuditJson),
-            VersionUids.Select(ObjectVersionId.Parse).ToArray(),
+            Versions.Select(v => new ContributionVersionRef(ObjectVersionId.Parse(v.Uid), v.Kind)).ToArray(),
             TimeCommitted);
 }
