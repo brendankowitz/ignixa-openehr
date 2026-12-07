@@ -47,4 +47,22 @@ public sealed class GetEhrHandlerTests
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
     }
+
+    [Fact]
+    public async Task GivenSubjectMovedAwayAfterTheLookup_WhenGettingBySubject_ThenNotFoundRatherThanAnEhrOfAnotherSubject()
+    {
+        var subject = new SubjectKey("patients", "p-1");
+        EhrView ehr = await _app.CreateEhrAsync(Tenant, OpenEhrTestRm.EhrStatus(subject));
+        var subjects = new InterleavingSubjectLinkStore(_app.Store);
+        subjects.AfterNextFind(async () =>
+            (await _app.UpdateEhrStatus.HandleAsync(
+                new UpdateEhrStatusCommand(
+                    Tenant, ehr.EhrId, ehr.EhrStatus.Uid, OpenEhrTestRm.EhrStatus(new SubjectKey("patients", "p-2")), AuditInput.Empty),
+                CancellationToken.None)).IsSuccess.ShouldBeTrue());
+        var handler = new GetEhrBySubjectHandler(subjects, _app.Store, _app.Store);
+
+        OpenEhrResult<EhrView> result = await handler.HandleAsync(new GetEhrBySubjectQuery(Tenant, subject), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+    }
 }

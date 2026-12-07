@@ -5,11 +5,15 @@
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
 using Medino;
 
 namespace Ignixa.OpenEhr.Application.Ehrs;
 
-/// <summary>Handles <see cref="GetEhrBySubjectQuery"/>.</summary>
+/// <summary>
+/// Handles <see cref="GetEhrBySubjectQuery"/>. The subject link and the EHR_STATUS are read separately, so a status
+/// update in between can move the subject away; the EHR is returned only when the status read names the subject.
+/// </summary>
 public sealed class GetEhrBySubjectHandler(ISubjectLinkStore subjectLinks, IEhrStore ehrs, IVersionedObjectStore versionedObjects)
     : IRequestHandler<GetEhrBySubjectQuery, OpenEhrResult<EhrView>>
 {
@@ -20,14 +24,21 @@ public sealed class GetEhrBySubjectHandler(ISubjectLinkStore subjectLinks, IEhrS
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Subject);
+        var notFound = new OpenEhrProblem.NotFound(
+            $"No EHR has subject '{request.Subject.Id}' in namespace '{request.Subject.Namespace}'.");
         Guid? ehrId = await _subjectLinks.FindEhrIdAsync(request.TenantId, request.Subject, cancellationToken);
         if (ehrId is null)
         {
-            return new OpenEhrProblem.NotFound(
-                $"No EHR has subject '{request.Subject.Id}' in namespace '{request.Subject.Namespace}'.");
+            return notFound;
         }
 
         OpenEhrResult<EhrRecord> ehr = await _reader.GetEhrAsync(request.TenantId, ehrId.Value, cancellationToken);
-        return ehr.IsSuccess ? await _reader.GetEhrViewAsync(request.TenantId, ehr.Value, cancellationToken) : ehr.Problem;
+        if (!ehr.IsSuccess)
+        {
+            return ehr.Problem;
+        }
+
+        EhrView view = await _reader.GetEhrViewAsync(request.TenantId, ehr.Value, cancellationToken);
+        return request.Subject.Equals(EhrStatusRules.SubjectOf((EhrStatus)view.EhrStatus.Data!)) ? view : notFound;
     }
 }

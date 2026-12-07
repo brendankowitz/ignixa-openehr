@@ -43,19 +43,26 @@ internal static class EhrStatusRules
         }
 
         status.Subject ??= new PartySelf();
-        PartyRef? externalRef = status.Subject.ExternalRef;
-        if (externalRef is null)
-        {
-            return null;
-        }
-
-        string? id = externalRef.Id?.Value;
-        if (string.IsNullOrEmpty(externalRef.Namespace) || string.IsNullOrEmpty(id))
+        SubjectKey? subject = SubjectOf(status);
+        if (subject is null && status.Subject.ExternalRef is not null)
         {
             errors.Add("EHR_STATUS.subject.external_ref needs both a namespace and an id value.");
-            return null;
         }
 
-        return new SubjectKey(externalRef.Namespace, id);
+        return subject;
+    }
+
+    /// <summary>
+    /// Gets the subject an EHR with this status is linked to: the subject's external reference namespace and id, or
+    /// null when it has no complete external reference.
+    /// </summary>
+    public static SubjectKey? SubjectOf(EhrStatus status)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        PartyRef? externalRef = status.Subject?.ExternalRef;
+        string? id = externalRef?.Id?.Value;
+        return externalRef is null || string.IsNullOrEmpty(externalRef.Namespace) || string.IsNullOrEmpty(id)
+            ? null
+            : new SubjectKey(externalRef.Namespace, id);
     }
 }
