@@ -14,9 +14,10 @@ using Ignixa.OpenEhr.Serialization;
 namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 
 /// <summary>
-/// A supplied committer and description are RM-validated and copied like content: an incomplete one, or one with no
-/// canonical JSON form, is invalid input reported by field and path (never by value) and never reaches the unit of
-/// work, for a version's audit and a contribution's own audit alike; the caller's objects are neither changed nor kept.
+/// A supplied committer and description are RM-validated (mandatory attributes and RM invariants) and copied like
+/// content: an incomplete or invalid one, or one with no canonical JSON form, is invalid input reported by field, path
+/// and rule (never by value) and never reaches the unit of work, for a version's audit and a contribution's own audit
+/// alike; the caller's objects are neither changed nor kept.
 /// </summary>
 public sealed class AuditValidationTests
 {
@@ -123,6 +124,46 @@ public sealed class AuditValidationTests
     }
 
     [Fact]
+    public async Task GivenDescriptionWithABlankValue_WhenCreatingAComposition_ThenInvalidByRuleAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await CreateCompositionAsync(ehr.EhrId, new AuditInput(Description: new DvText { Value = "  " }));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+            .ShouldBe("description/value: Attribute 'value' of DV_TEXT must not be empty or whitespace.");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenCommittersWhoseReferenceIdIsNotAHierObjectId_WhenCommittingAContribution_ThenEachIsInvalidByRuleWithoutTheValue()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await _app.CommitContribution.HandleAsync(
+            new CommitContributionCommand(
+                Tenant,
+                ehr.EhrId,
+                [
+                    new ContributionVersionInput(
+                        OpenEhrTestRm.Composition(), null, ApplicationHarness.ChangeType("249") with { Committer = MalformedReferenceCommitter() }),
+                ],
+                new AuditInput(Committer: MalformedReferenceCommitter())),
+            CancellationToken.None);
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.ShouldBe(
+        [
+            "audit: committer/external_ref/id/value: Attribute 'value' of HIER_OBJECT_ID is not a valid HIER_OBJECT_ID (root[::extension]).",
+            "versions[0]: committer/external_ref/id/value: Attribute 'value' of HIER_OBJECT_ID is not a valid HIER_OBJECT_ID (root[::extension]).",
+        ]);
+        errors.ShouldAllBe(error => !error.Contains("Zq7", StringComparison.Ordinal));
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
     public async Task GivenValidCommitterAndDescription_WhenCommitting_ThenTheCommittedAuditHoldsCopiesAndTheCallersObjectsAreUnchanged()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
@@ -154,6 +195,13 @@ public sealed class AuditValidationTests
         {
             Name = "Dr Zq7",
             ExternalRef = new PartyRef { Namespace = "zq7.ns", Type = "PERSON" },
+        };
+
+    private static PartyIdentified MalformedReferenceCommitter() =>
+        new()
+        {
+            Name = "Dr Committer",
+            ExternalRef = new PartyRef { Namespace = "staff", Type = "PERSON", Id = new HierObjectId { Value = "Zq7 not a uid" } },
         };
 
     private Task<OpenEhrResult<VersionView>> CreateCompositionAsync(Guid ehrId, AuditInput audit) =>

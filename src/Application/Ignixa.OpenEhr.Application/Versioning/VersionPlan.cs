@@ -184,10 +184,12 @@ internal sealed record VersionPlan(
             status.Subject ??= new PartySelf();
         }
 
-        List<string> missing = [.. RmValidator.CheckMandatory(copy).Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];
-        if (missing.Count > 0)
+        // Validate, not only CheckMandatory: the RM lexical forms and invariants hold whatever template constrains the
+        // content (template-level validation is separate). Its messages name the type, attribute and rule, never the value.
+        List<string> invalid = [.. RmValidator.Validate(copy).Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];
+        if (invalid.Count > 0)
         {
-            errors.AddRange(missing);
+            errors.AddRange(invalid);
             return null;
         }
 

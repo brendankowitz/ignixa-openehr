@@ -28,22 +28,12 @@ internal static class EhrStatusRules
     /// Checks the status without changing it (adding to <paramref name="errors"/>) and returns the subject the EHR is
     /// linked to: the external reference's namespace and id, or null without one (a status without a subject is given a
     /// PARTY_SELF one when it is committed). An external reference must have both, since a partial one could never be
-    /// found again by subject. Missing (null) RM-mandatory attributes are left to the RM mandatory check; this only
-    /// rejects present but empty ones.
+    /// found again by subject. RM rules (a missing mandatory attribute, a blank archetype_node_id or name) are left to
+    /// the RM validation of the committed copy.
     /// </summary>
     public static SubjectKey? Check(EhrStatus status, List<string> errors)
     {
         ArgumentNullException.ThrowIfNull(status);
-        if (status.ArchetypeNodeId is { Length: 0 })
-        {
-            errors.Add("EHR_STATUS.archetype_node_id must not be empty.");
-        }
-
-        if (status.Name?.Value is { Length: 0 })
-        {
-            errors.Add("EHR_STATUS.name must not be empty.");
-        }
-
         SubjectKey? subject = SubjectOf(status);
         if (subject is null && status.Subject?.ExternalRef is not null)
         {

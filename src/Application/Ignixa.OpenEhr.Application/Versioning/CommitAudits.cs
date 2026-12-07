@@ -101,8 +101,9 @@ internal static class CommitAudits
     }
 
     /// <summary>
-    /// Returns the audit's own copy of a supplied committer or description once it satisfies the RM, or null (with the
-    /// reasons in <paramref name="errors"/>, by field and path) when it is absent or invalid. As for content (see
+    /// Returns the audit's own copy of a supplied committer or description once it satisfies the RM (its mandatory
+    /// attributes and invariants, see <see cref="RmValidator.Validate"/>), or null (with the reasons in
+    /// <paramref name="errors"/>, by field and path) when it is absent or invalid. As for content (see
     /// <see cref="VersionPlan"/>), only the serializer reads the caller's object: one with no canonical JSON form is
     /// reported at the names-and-indices part of its JSON path, since the serializer's reason may quote the value, and
     /// the RM rules are checked on the copy, so the committed audit never shares an object with the caller.
@@ -133,11 +134,12 @@ internal static class CommitAudits
             return null;
         }
 
-        List<string> missing = [.. RmValidator.CheckMandatory(copy)
+        // As for content: the RM invariants as well as the mandatory attributes; messages never carry the value.
+        List<string> invalid = [.. RmValidator.Validate(copy)
             .Select(issue => $"{FieldPath(field, ContentSnapshot.SafeRmPath(issue.Path))}: {issue.Message}")];
-        if (missing.Count > 0)
+        if (invalid.Count > 0)
         {
-            errors.AddRange(missing);
+            errors.AddRange(invalid);
             return null;
         }
 

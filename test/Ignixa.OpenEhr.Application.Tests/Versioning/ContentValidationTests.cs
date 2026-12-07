@@ -13,8 +13,9 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 
 /// <summary>
-/// Content missing RM-mandatory attributes, and a missing contribution version, are invalid input: they are reported
-/// with their paths and never reach the unit of work.
+/// Content that breaks an RM rule (a missing mandatory attribute or a violated RM invariant), and a missing contribution
+/// version, are invalid input: they are reported with their paths and rules, never their values, and never reach the
+/// unit of work.
 /// </summary>
 public sealed class ContentValidationTests
 {
@@ -262,6 +263,52 @@ public sealed class ContentValidationTests
         string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
         error.ShouldBe("/other_details/items[0]/value/accuracy: " + CanonicalJsonError);
         error.ShouldNotContain(Inexact.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    // The RM invariants, not only the mandatory attributes: an identifier outside its BASE lexical form is reported by path
+    // and rule, and the message never quotes the submitted value.
+    [Theory]
+    [InlineData(false, "/composer/external_ref/id/value: ")]
+    [InlineData(true, "versions[0]: /composer/external_ref/id/value: ")]
+    public async Task GivenCompositionWhoseComposerReferenceIdIsNotAHierObjectId_WhenCreatingIt_ThenInvalidByRuleWithoutTheValueAndNothingIsCommitted(
+        bool viaContribution, string expectedPath)
+    {
+        const string Malformed = "Zq7 not a uid";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.Composer = new PartyIdentified
+        {
+            Name = "Test composer",
+            ExternalRef = new PartyRef { Namespace = "staff", Type = "PERSON", Id = new HierObjectId { Value = Malformed } },
+        };
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrProblem problem = await CreateProblemAsync(ehr.EhrId, composition, viaContribution);
+
+        string error = problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldBe(expectedPath + "Attribute 'value' of HIER_OBJECT_ID is not a valid HIER_OBJECT_ID (root[::extension]).");
+        error.ShouldNotContain("Zq7");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    // Blank or empty, the archetype node id breaks one RM rule, reported once (by the RM validator, not again by the
+    // EHR_STATUS rules).
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task GivenEhrStatusWithABlankArchetypeNodeId_WhenUpdatingIt_ThenOneInvalidAtItsPathAndNothingIsCommitted(string archetypeNodeId)
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.ArchetypeNodeId = archetypeNodeId;
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
+            new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+            .ShouldBe("/archetype_node_id: Attribute 'archetype_node_id' of EHR_STATUS must not be empty or whitespace.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
