@@ -14,7 +14,9 @@ namespace Ignixa.OpenEhr.Rm;
 /// or <c>±hhmm</c>). Instances come only from <see cref="Parse(string)"/> or <see cref="TryParse"/>.
 /// </summary>
 /// <remarks>
-/// Hour 24 and second 60 are rejected. Offsets beyond ±14:00 are rejected because <see cref="DateTimeOffset"/>
+/// Hour 24 (<c>24:00:00</c>) is rejected: BASE 1.2.0 narrows the generic <c>valid_hour</c> for ISO 8601 text
+/// (<c>Iso8601_time</c>: "the time <c>24:00:00</c> is not allowed"; <c>valid_iso8601_time</c>: <c>hh</c> is 00 to 23).
+/// Second 60 is rejected. Offsets beyond ±14:00 are rejected because <see cref="DateTimeOffset"/>
 /// cannot represent them. A missing zone is never assumed: <see cref="Offset"/> is null.
 /// </remarks>
 public readonly record struct Iso8601Time

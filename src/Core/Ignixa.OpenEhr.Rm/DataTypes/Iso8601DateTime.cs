@@ -15,7 +15,8 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>
 /// ISO 8601 requires a complete date when a time is present, so partial dates with a time (<c>2020-01T10</c>,
 /// <c>202001T10</c>) are rejected. Date and time must both use the extended or both the compact form. The date follows
-/// <see cref="Iso8601Date"/>, so year <c>0000</c> is valid.
+/// <see cref="Iso8601Date"/>, so year <c>0000</c> is valid. The time follows <see cref="Iso8601Time"/>, so
+/// <c>T24:00:00</c> is rejected (BASE 1.2.0 <c>Iso8601_date_time</c>: "it would mean the date was really on the next day").
 /// </remarks>
 public readonly record struct Iso8601DateTime
 {
