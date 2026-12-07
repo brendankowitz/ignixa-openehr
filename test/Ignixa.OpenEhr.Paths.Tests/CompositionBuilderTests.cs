@@ -28,26 +28,50 @@ public class CompositionBuilderTests
     private static readonly OperationalTemplate Original = Load("TestData", "BloodPressurePosition.opt");
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(2)]
-    public void GivenPinnedQuantity_WhenWritingWholeValue_ThenOnlyAdmittedMembersAreAccepted(int? precision)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenPinnedQuantity_WhenWritingDeclaredPrecision_ThenItIsPreservedInBothWriteForms(bool whole)
     {
-        var builder = new CompositionBuilder(Pinned, Context(Pinned));
-        SetOrigin(builder, PinnedObservation);
-        var reading = builder.Bind(Parse(PinnedEvent));
-        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
-        var pressure = Quantity(120);
-        pressure.Precision = precision;
-        builder.SetValue(reading, Parse($"{Systolic}/value"), pressure);
-
-        if (precision is null)
+        var builder = PinnedReading(out var reading);
+        const string path = $"{Systolic}/value";
+        if (whole)
         {
-            ReadQuantities(Successful(builder), Systolic).ShouldBe([120d]);
+            var pressure = Quantity(120);
+            pressure.Precision = 0;
+            builder.SetValue(reading, Parse(path), pressure);
         }
         else
         {
-            FailsAt(builder, $"{PinnedEvent}/{Systolic}/value/precision");
+            builder.SetValue(reading, Parse(path + "/magnitude"), 120d);
+            builder.SetValue(reading, Parse(path + "/units"), "mm[Hg]");
+            builder.SetValue(reading, Parse(path + "/precision"), 0);
         }
+
+        var pressureValue = PathReader.Select(Successful(builder), Parse($"{PinnedEvent}/{path}")).ShouldHaveSingleItem()
+            .Node.ShouldBeOfType<DvQuantity>();
+
+        pressureValue.Precision.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenPinnedQuantity_WhenWritingUndeclaredUnitsSystem_ThenItIsRejectedInBothWriteForms(bool whole)
+    {
+        var builder = PinnedReading(out var reading);
+        const string path = $"{Systolic}/value";
+        if (whole)
+        {
+            var pressure = Quantity(120);
+            pressure.UnitsSystem = "UCUM";
+            builder.SetValue(reading, Parse(path), pressure);
+        }
+        else
+        {
+            builder.SetValue(reading, Parse(path + "/units_system"), "UCUM");
+        }
+
+        FailsAt(builder, $"{PinnedEvent}/{path}/units_system");
     }
 
     [Theory]
@@ -74,8 +98,10 @@ public class CompositionBuilderTests
         }
     }
 
-    [Fact]
-    public void GivenExplicitlyForbiddenMandatoryMember_WhenWritingWholeValue_ThenProhibitionWins()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenExplicitlyForbiddenMandatoryMember_WhenWriting_ThenProhibitionWinsInBothWriteForms(bool whole)
     {
         var template = ModifyOriginal((document, ns) =>
         {
@@ -83,7 +109,14 @@ public class CompositionBuilderTests
             quantity.Add(Member(ns, "units", upper: 0));
         });
         var builder = OriginalReading(out var reading, template);
-        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+        if (whole)
+        {
+            builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+        }
+        else
+        {
+            builder.SetValue(reading, Parse($"{Systolic}/value/units"), "mm[Hg]");
+        }
 
         FailsAt(builder, $"{OriginalEvent}/{Systolic}/value/units");
     }
@@ -580,6 +613,15 @@ public class CompositionBuilderTests
         second.Language!.CodeString.ShouldBe("en");
         PathReader.Select(second, Parse($"{OriginalEvent}/{Systolic}/value"))
             .ShouldHaveSingleItem().Node.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(120d);
+    }
+
+    private static CompositionBuilder PinnedReading(out OccurrenceHandle reading)
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        SetOrigin(builder, PinnedObservation);
+        reading = builder.Bind(Parse(PinnedEvent));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
+        return builder;
     }
 
     private static CompositionBuilder OriginalReading(out OccurrenceHandle reading, OperationalTemplate? template = null)

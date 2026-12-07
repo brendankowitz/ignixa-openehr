@@ -214,11 +214,10 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         {
             return Error(route.Request.Path, "The path reaches an unfilled archetype slot. Supply a template with that slot filled.");
         }
-        var implicitTerminal = candidates.Count == 0 && terminalWrite && step.Predicates.IsEmpty
-            && declarations.Count == 0 && AllowsUndeclaredTerminal(parent.Type.Logical, logical);
-        var unconstrainedScalar = candidates.Count == 0 && terminalWrite && step.Predicates.IsEmpty && !logical.IsContainer
-            && AllowsUnconstrainedScalar(logical, declarations);
-        if (candidates.Count == 0 && !implicitTerminal && !unconstrainedScalar)
+
+        var implicitTerminal = terminalWrite && step.Predicates.IsEmpty
+            && AllowsTerminalWithoutChild(parent.Type.Logical, logical, parent.Constraint, declarations);
+        if (candidates.Count == 0 && !implicitTerminal)
         {
             return Error(route.Request.Path, $"No permitted template constraint matches '{name}' and its predicates.");
         }
@@ -348,9 +347,25 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
     internal static bool IsAdmitted(TemplateNode node, IReadOnlyList<CAttribute> declarations) =>
         Upper(node.Occurrences) > 0 && declarations.Any(a => Upper(a.Existence) > 0 && Owns(a, node));
 
-    internal static bool AllowsUnconstrainedScalar(RmAttributeInfo attribute, IReadOnlyList<CAttribute> declarations) =>
-        declarations.Any(a => Upper(a.Existence) > 0 && a.Children.Count == 0)
-        && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _);
+    internal static bool AllowsTerminalWithoutChild(
+        RmTypeInfo owner, RmAttributeInfo attribute, TemplateNode? parent, IReadOnlyList<CAttribute> declarations) =>
+        !attribute.IsContainer && (declarations.Count == 0
+            ? AllowsUndeclaredTerminal(owner, attribute) || HasQuantityMember(parent, attribute.Name)
+            : declarations.Any(a => Upper(a.Existence) > 0 && a.Children.Count == 0)
+                && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _));
+
+    // C_DV_QUANTITY encodes these scalar declarations in list records, not C_ATTRIBUTE children.
+    // Admission is about presence in the shape, not selecting a units row or interpreting a range.
+    private static bool HasQuantityMember(TemplateNode? parent, string name) =>
+        parent?.Effective is CDvQuantity quantity && name switch
+        {
+            "units" => quantity.List.Count > 0,
+            "magnitude" => quantity.List.Any(item => item.Magnitude is not null),
+            "precision" => quantity.List.Any(item => item.Precision is not null),
+            "units_system" => quantity.List.Any(item => item.UnitsSystem is not null),
+            "units_display_name" => quantity.List.Any(item => item.UnitsDisplayName is not null),
+            _ => false,
+        };
 
     private string? Term(TemplateNode? node)
     {
@@ -466,8 +481,8 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
     // Ask the selected logical owner, never the value or an attribute name shared by another owner.
     // A required scalar or atomic RM value can be supplied, but this cannot create an unplanned subtree.
-    internal static bool AllowsUndeclaredTerminal(RmTypeInfo type, RmAttributeInfo attribute) =>
-        attribute.IsMandatory && !attribute.IsContainer && !IsManaged(type, attribute.Name)
+    private static bool AllowsUndeclaredTerminal(RmTypeInfo type, RmAttributeInfo attribute) =>
+        attribute.IsMandatory && !IsManaged(type, attribute.Name)
         && (RmTypeRegistry.TryGet(attribute.RmTypeName, out var member)
             ? !member.Conforms("PATHABLE")
             : attribute.ElementClrType == typeof(string) || attribute.ElementClrType.IsValueType);

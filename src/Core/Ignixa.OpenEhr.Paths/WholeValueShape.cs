@@ -86,9 +86,7 @@ internal sealed class WholeValueShape
         }
 
         var candidate = candidates.SingleOrDefault();
-        if (candidate is null
-            && !(declarations.Count == 0 && CompositionPlan.AllowsUndeclaredTerminal(owner, attribute))
-            && !CompositionPlan.AllowsUnconstrainedScalar(attribute, declarations))
+        if (candidate is null && !CompositionPlan.AllowsTerminalWithoutChild(owner, attribute, constraint, declarations))
         {
             return new BuildIssue(path, "The template does not permit this populated member.");
         }
