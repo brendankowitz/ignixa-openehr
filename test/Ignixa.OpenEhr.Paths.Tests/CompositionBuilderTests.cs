@@ -29,6 +29,27 @@ public class CompositionBuilderTests
     private const string ValidationSection = "/content[openEHR-EHR-SECTION.validation_section_test.v0";
     private static readonly string[] SectionFixture = ["cnf", "valid_templates", "validation", "cardinality_of_section.opt"];
 
+    [Fact]
+    public void GivenContextAccuracyWithNonRmPayload_WhenFinalizing_ThenTheLogicalMemberPathIsReported()
+    {
+        var context = Context(Original);
+        context.StartTime!.Accuracy = new ArraySegment<byte>([1, 2, 3]);
+
+        FailsAt(new CompositionBuilder(Original, context), "/context/start_time/accuracy");
+    }
+
+    [Fact]
+    public void GivenContextAccuracyAsDuration_WhenFinalizing_ThenTheLogicalValueIsCopied()
+    {
+        var context = Context(Original);
+        var duration = new DvDuration { Value = "PT2S" };
+        context.StartTime!.Accuracy = duration;
+
+        var copied = Successful(new CompositionBuilder(Original, context)).Context!.StartTime!.Accuracy.ShouldBeOfType<DvDuration>();
+        duration.Value = "PT9S";
+        copied.Value.ShouldBe("PT2S");
+    }
+
     [Theory]
     [InlineData("Validation section test #2", true)]
     [InlineData("Validation section test #5", true)]

@@ -158,12 +158,12 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
         where T : class
     {
         var copy = new RmInputCopy(storageTypes);
-        if (copy.TryCopy(value, out var result))
+        if (copy.TryCopy(value, path, out var result))
         {
             return (T?)result;
         }
 
-        issues.Add(new BuildIssue(path, "Use registered RM values and their standard collections; unsupported objects cannot be copied."));
+        issues.Add(copy.Issue!);
         return null;
     }
 
