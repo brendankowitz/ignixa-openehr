@@ -14,11 +14,14 @@ public interface IOpenEhrUnitOfWork
     /// Validates and applies <paramref name="contribution"/> (the versions, the contribution record, any new EHR and
     /// subject link) together with the optional <paramref name="ingestion"/> bookkeeping, all or nothing. Stores that
     /// maintain a node index (SQL Server) derive the node rows from each <see cref="VersionWrite.Data"/> inside the same
-    /// transaction. A failed precondition is returned as a <see cref="CommitResult"/> and applies nothing.
+    /// transaction. A failed precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception
+    /// (including one from serialising the payloads) applies nothing either.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// <paramref name="tenantId"/> is the default value, a new version's trunk number is not the latest plus one (or
-    /// one for a create), or a versioned object's uid is inconsistent with its version uid.
+    /// <paramref name="tenantId"/> is the default value; <paramref name="contribution"/>'s uid was already used by a
+    /// contribution of the tenant; a new version's trunk number is not the latest plus one (or one for a create); a
+    /// versioned object's uid is inconsistent with its version uid; or the ingestion's association is for another EHR
+    /// than the contribution's, or targets a versioned object that is neither in the contribution nor already in that EHR.
     /// </exception>
     Task<CommitResult> CommitAsync(
         TenantId tenantId,

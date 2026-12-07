@@ -11,9 +11,10 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// <summary>
 /// One version to commit. The shape is validated on construction: a create has no expected preceding version and
 /// is trunk version 1, an update or delete names the version it follows, only a delete has no data (and exactly the
-/// delete carries the <see cref="OpenEhrTerms.LifecycleDeleted"/> lifecycle state), the data matches the kind, and
-/// the version uid belongs to the versioned object. Whether the expected preceding version is still the latest is
-/// decided by the store at commit time.
+/// delete carries the <see cref="OpenEhrTerms.LifecycleDeleted"/> lifecycle state), only a composition can be deleted
+/// (an EHR_STATUS lives as long as its EHR), the data matches the kind, and the version uid belongs to the versioned
+/// object. Both uids are trunk versions and are copied, so later changes to the caller's objects do not affect the
+/// write. Whether the expected preceding version is still the latest is decided by the store at commit time.
 /// </summary>
 public sealed record VersionWrite
 {
@@ -21,8 +22,8 @@ public sealed record VersionWrite
     /// <param name="kind">The kind of the versioned object.</param>
     /// <param name="versionedObjectUid">The versioned object's uid; it must be the object id part of <paramref name="uid"/>.</param>
     /// <param name="operation">What the version does.</param>
-    /// <param name="uid">The new version's uid; trunk version must be latest plus one (checked by the store).</param>
-    /// <param name="expectedPrecedingVersionUid">The version this one follows; null exactly for a create.</param>
+    /// <param name="uid">The new version's uid, a trunk version (not a branch); it must be latest plus one (checked by the store).</param>
+    /// <param name="expectedPrecedingVersionUid">The trunk version this one follows; null exactly for a create.</param>
     /// <param name="commitAudit">The version's commit audit.</param>
     /// <param name="lifecycleState">The version lifecycle state code.</param>
     /// <param name="timeCommitted">When the version is committed.</param>
@@ -44,20 +45,27 @@ public sealed record VersionWrite
         ArgumentNullException.ThrowIfNull(uid);
         ArgumentNullException.ThrowIfNull(commitAudit);
         ArgumentException.ThrowIfNullOrEmpty(lifecycleState);
-        ValidateOperationShape(operation, uid, expectedPrecedingVersionUid, lifecycleState, data);
-        ValidateKind(kind, data, subject);
-        if (!Guid.TryParse(uid.ObjectIdPart, out Guid uidObject) || uidObject != versionedObjectUid)
+
+        // The uids are mutable RM objects: validate and keep private copies, so changing the caller's objects later
+        // cannot turn a validated write into an invalid one.
+        ObjectVersionId versionUid = TrunkCopy(uid, nameof(uid));
+        ObjectVersionId? precedingUid = expectedPrecedingVersionUid is null
+            ? null
+            : TrunkCopy(expectedPrecedingVersionUid, nameof(expectedPrecedingVersionUid));
+        ValidateOperationShape(operation, versionUid, precedingUid, lifecycleState, data);
+        ValidateKind(kind, operation, data, subject);
+        if (!Guid.TryParse(versionUid.ObjectIdPart, out Guid uidObject) || uidObject != versionedObjectUid)
         {
             throw new ArgumentException(
-                $"The version uid '{uid}' does not belong to versioned object '{versionedObjectUid:D}'.",
+                $"The version uid '{versionUid}' does not belong to versioned object '{versionedObjectUid:D}'.",
                 nameof(uid));
         }
 
         Kind = kind;
         VersionedObjectUid = versionedObjectUid;
         Operation = operation;
-        Uid = uid;
-        ExpectedPrecedingVersionUid = expectedPrecedingVersionUid;
+        Uid = versionUid;
+        ExpectedPrecedingVersionUid = precedingUid;
         CommitAudit = commitAudit;
         LifecycleState = lifecycleState;
         TimeCommitted = timeCommitted;
@@ -95,20 +103,32 @@ public sealed record VersionWrite
     /// <summary>Gets the subject link to set for an EHR_STATUS write; null removes the link.</summary>
     public SubjectKey? Subject { get; }
 
+    private static ObjectVersionId TrunkCopy(ObjectVersionId id, string paramName)
+    {
+        if (!ObjectVersionId.TryParse(id.Value, out ObjectVersionId? copy))
+        {
+            throw new ArgumentException($"'{id.Value}' is not a valid OBJECT_VERSION_ID.", paramName);
+        }
+
+        return copy.IsBranch
+            ? throw new ArgumentException($"The version uid '{copy}' is a branch version; only trunk versions are stored.", paramName)
+            : copy;
+    }
+
     private static void ValidateOperationShape(
         VersionOperation operation,
         ObjectVersionId uid,
-        ObjectVersionId? expectedPreceding,
+        ObjectVersionId? expectedPrecedingVersionUid,
         string lifecycleState,
         Locatable? data)
     {
         bool isCreate = operation == VersionOperation.Create;
         bool isDelete = operation == VersionOperation.Delete;
-        if (isCreate == (expectedPreceding is not null))
+        if (isCreate == (expectedPrecedingVersionUid is not null))
         {
             throw new ArgumentException(
                 "A create must have no expected preceding version, and an update or delete must have one.",
-                nameof(expectedPreceding));
+                nameof(expectedPrecedingVersionUid));
         }
 
         if (isCreate && uid.TrunkVersion != 1)
@@ -130,7 +150,7 @@ public sealed record VersionWrite
         }
     }
 
-    private static void ValidateKind(VersionedObjectKind kind, Locatable? data, SubjectKey? subject)
+    private static void ValidateKind(VersionedObjectKind kind, VersionOperation operation, Locatable? data, SubjectKey? subject)
     {
         bool dataMatchesKind = kind switch
         {
@@ -141,6 +161,11 @@ public sealed record VersionWrite
         if (!dataMatchesKind)
         {
             throw new ArgumentException($"The data is a {data!.GetType().Name}, which is not a {kind}.", nameof(data));
+        }
+
+        if (kind == VersionedObjectKind.EhrStatus && operation == VersionOperation.Delete)
+        {
+            throw new ArgumentException("An EHR_STATUS cannot be deleted; it lives as long as its EHR.", nameof(operation));
         }
 
         if (subject is not null && kind != VersionedObjectKind.EhrStatus)

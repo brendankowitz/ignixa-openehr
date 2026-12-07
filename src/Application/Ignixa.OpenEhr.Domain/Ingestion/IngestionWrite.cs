@@ -8,7 +8,8 @@ namespace Ignixa.OpenEhr.Domain.Ingestion;
 /// <summary>
 /// The ingestion bookkeeping applied in the same transaction as a contribution: the receipt becomes
 /// <see cref="ReceiptState.Committed"/> with the contribution uid, the association is upserted, and the checkpoint
-/// (for the receipt's source endpoint) is set when provided.
+/// (for the receipt's source endpoint) is set when provided. The association must point into the contribution's EHR, at
+/// a versioned object the contribution writes or the EHR already has; the unit of work checks that at commit time.
 /// </summary>
 public sealed record IngestionWrite
 {

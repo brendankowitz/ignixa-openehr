@@ -103,6 +103,63 @@ public sealed class VersionWriteTests
         Should.Throw<ArgumentException>(() => Create(VersionOperation.Create, other, null, new Composition()));
     }
 
+    [Fact]
+    public void GivenBranchVersionUid_WhenConstructed_ThenThrows()
+    {
+        ObjectVersionId branch = ObjectVersionId.Parse($"{ObjectUid:D}::sys::1.1.1");
+
+        Should.Throw<ArgumentException>(() => Create(VersionOperation.Create, branch, null, new Composition()))
+            .ParamName.ShouldBe("uid");
+    }
+
+    [Fact]
+    public void GivenBranchExpectedPrecedingVersionUid_WhenConstructed_ThenThrows()
+    {
+        ObjectVersionId branch = ObjectVersionId.Parse($"{ObjectUid:D}::sys::1.1.1");
+
+        Should.Throw<ArgumentException>(() => Create(VersionOperation.Update, Version(2), branch, new Composition()))
+            .ParamName.ShouldBe("expectedPrecedingVersionUid");
+    }
+
+    [Fact]
+    public void GivenCallersUidsMutatedAfterConstruction_WhenTheWriteIsRead_ThenItKeepsTheValidatedUids()
+    {
+        ObjectVersionId uid = Version(2);
+        ObjectVersionId preceding = Version(1);
+        VersionWrite write = Create(VersionOperation.Update, uid, preceding, new Composition());
+
+        uid.Value = $"{Guid.NewGuid():D}::sys::7";
+        preceding.Value = "not a version id";
+
+        write.Uid.Value.ShouldBe($"{ObjectUid:D}::sys::2");
+        write.ExpectedPrecedingVersionUid!.Value.ShouldBe($"{ObjectUid:D}::sys::1");
+    }
+
+    [Fact]
+    public void GivenMalformedVersionUid_WhenConstructed_ThenThrowsArgumentException()
+    {
+        var malformed = new ObjectVersionId { Value = "nonsense" };
+
+        Should.Throw<ArgumentException>(() => Create(VersionOperation.Create, malformed, null, new Composition()))
+            .ParamName.ShouldBe("uid");
+    }
+
+    [Fact]
+    public void GivenUpdateWithoutExpectedPreceding_WhenConstructed_ThenTheParameterNameIsThePublicOne()
+    {
+        Should.Throw<ArgumentException>(() => Create(VersionOperation.Update, Version(2), null, new Composition()))
+            .ParamName.ShouldBe("expectedPrecedingVersionUid");
+    }
+
+    [Fact]
+    public void GivenDeleteOfAnEhrStatus_WhenConstructed_ThenThrows()
+    {
+        Should.Throw<ArgumentException>(
+                () => Create(
+                    VersionOperation.Delete, Version(2), Version(1), null, OpenEhrTerms.LifecycleDeleted, kind: VersionedObjectKind.EhrStatus))
+            .ParamName.ShouldBe("operation");
+    }
+
     private static ObjectVersionId Version(int trunk) => ObjectVersionId.Create(ObjectUid.ToString("D"), "sys", trunk);
 
     private static VersionWrite Create(

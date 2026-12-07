@@ -9,5 +9,6 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 public interface IEhrStore
 {
     /// <summary>Gets the EHR, or null if the tenant has no such EHR.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<EhrRecord?> GetAsync(TenantId tenantId, Guid ehrId, CancellationToken cancellationToken);
 }

@@ -9,6 +9,7 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 public interface IContributionStore
 {
     /// <summary>Gets the contribution, or null if the EHR has none with <paramref name="contributionUid"/>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<ContributionRecord?> GetAsync(
         TenantId tenantId, Guid ehrId, Guid contributionUid, CancellationToken cancellationToken);
 }

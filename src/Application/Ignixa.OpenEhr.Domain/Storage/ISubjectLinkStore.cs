@@ -9,5 +9,6 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 public interface ISubjectLinkStore
 {
     /// <summary>Gets the id of the tenant's EHR linked to <paramref name="subject"/>, or null if none is.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<Guid?> FindEhrIdAsync(TenantId tenantId, SubjectKey subject, CancellationToken cancellationToken);
 }

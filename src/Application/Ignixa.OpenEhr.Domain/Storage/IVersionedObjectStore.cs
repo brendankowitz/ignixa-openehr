@@ -14,10 +14,12 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 public interface IVersionedObjectStore
 {
     /// <summary>Gets the versioned object, or null if the EHR has none with <paramref name="uid"/>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<VersionedObjectRecord?> GetVersionedObjectAsync(
         TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
 
     /// <summary>Gets the latest version, or null if the versioned object does not exist.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<VersionRecord?> GetLatestVersionAsync(
         TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
 
@@ -25,6 +27,7 @@ public interface IVersionedObjectStore
     /// Gets the version whose uid equals <paramref name="versionUid"/> exactly (including the creating system id), or
     /// null if there is none in the EHR.
     /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<VersionRecord?> GetVersionAsync(
         TenantId tenantId, Guid ehrId, ObjectVersionId versionUid, CancellationToken cancellationToken);
 
@@ -32,10 +35,12 @@ public interface IVersionedObjectStore
     /// Gets the version with the greatest <see cref="VersionRecord.TimeCommitted"/> not after <paramref name="time"/>,
     /// or null if there is none.
     /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<VersionRecord?> GetVersionAtTimeAsync(
         TenantId tenantId, Guid ehrId, Guid uid, DateTimeOffset time, CancellationToken cancellationToken);
 
     /// <summary>Gets all versions ordered by <see cref="VersionRecord.Version"/> ascending; empty if the object is unknown.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<IReadOnlyList<VersionRecord>> GetVersionsAsync(
         TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
 }

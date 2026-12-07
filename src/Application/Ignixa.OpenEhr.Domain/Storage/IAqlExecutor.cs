@@ -16,6 +16,7 @@ public interface IAqlExecutor
     /// <paramref name="fetch"/> and <paramref name="offset"/>. A query the store cannot run is reported as
     /// <see cref="AqlExecutionResult.NotSupported"/>, not thrown.
     /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<AqlExecutionResult> ExecuteAsync(
         TenantId tenantId,
         AqlQuery query,

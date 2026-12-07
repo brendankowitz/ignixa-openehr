@@ -11,11 +11,14 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 public interface ITemplateStore
 {
     /// <summary>Adds <paramref name="templateRecord"/>; returns false, changing nothing, if its template id already exists.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken);
 
     /// <summary>Gets the template by ordinal template id, or null if there is none.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken);
 
     /// <summary>Lists the tenant's templates ordered by template id (ordinal).</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken);
 }
