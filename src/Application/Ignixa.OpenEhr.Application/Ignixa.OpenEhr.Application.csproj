@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Ignixa.OpenEhr.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Medino" />
+    <PackageReference Include="Autofac" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ignixa.OpenEhr.Domain\Ignixa.OpenEhr.Domain.csproj" />
+    <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
+  </ItemGroup>
+
+</Project>
