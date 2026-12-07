@@ -250,6 +250,33 @@ public class EngineConditionTests
     }
 
     [Fact]
+    public void GivenEventsWithDifferentNodeIdsAndAnUnqualifiedEventsStepInTheCondition_WhenMapping_ThenOnlyTheMatchesOwnEventIsRead()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "component"
+                  with:
+                    fhir: "$resource.component.code.text"
+                    openehr: "$archetype/data[at0001]/events/data[at0003]/items[at0004]"
+                  openehrCondition:
+                    targetRoot: "$archetype/data[at0001]"
+                    targetAttribute: "events/data[at0003]/items[at0006]/defining_code/code_string"
+                    operator: "one of"
+                    criteria: "at0018"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+        var otherEvent = Event("2024-02-15T11:00:00Z", Element("at0004", DvText("second")), Element("at0006", DvCoded("partial", "local", "at0016")))
+            .Replace("\"archetype_node_id\":\"at0002\"", "\"archetype_node_id\":\"at0009\"", StringComparison.Ordinal);
+
+        var result = Run(repository, TestComposition(Observation(
+            Event("2024-02-15T10:00:00Z", Element("at0004", DvText("first")), Element("at0006", DvCoded("final", "local", "at0018"))),
+            otherEvent)));
+
+        Items(SingleResource(result), "component").Select(component => Text(component, "code", "text")).ShouldBe(["first"]);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenAConditionOnASiblingField_WhenMapping_ThenItIsUnalignedSoEachMatchIsSkippedWithAPositionedIssue()
     {
         var repository = Load(

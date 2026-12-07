@@ -47,7 +47,7 @@ internal sealed class OpenEhrSelector
                 foreach (var child in Step(selection, steps[index], segment))
                 {
                     // Several current selections can reach one RM object (through '..'); primitives are values, not occurrences.
-                    if (bindings.Allows(child) && (child.Node is string || child.Node.GetType().IsValueType || seen.Add(child.Node)))
+                    if (bindings.Allows(child, segment.NodeId?.Value) && (child.Node is string || child.Node.GetType().IsValueType || seen.Add(child.Node)))
                     {
                         next.Add(child);
                     }

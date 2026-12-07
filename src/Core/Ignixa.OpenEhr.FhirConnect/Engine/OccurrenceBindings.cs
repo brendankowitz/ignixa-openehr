@@ -12,18 +12,25 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 
 /// <summary>
 /// The openEHR occurrences an iteration has selected and keeps bound below it: once a hierarchy split, a
-/// <c>followedBy</c> parent or a slot has selected one occurrence, every path evaluated below it (absolute ones
-/// included, such as the blood pressure slot's <c>$composition/content[...]</c>) sees only that occurrence among its
-/// siblings with the same node id. This is what keeps the event a resource was split on bound through slots, so a
-/// split under an iterated parent does not multiply (no N x N expansion). Immutable.
+/// <c>followedBy</c> parent, a slot or a condition's match has selected one occurrence, every path evaluated below it
+/// (absolute ones included, such as the blood pressure slot's <c>$composition/content[...]</c>) that crosses the RM
+/// container position it was selected from (the parent RM object and the attribute) takes the bound item. This is what
+/// keeps the event a resource was split on bound through slots, so a split under an iterated parent does not multiply
+/// (no N x N expansion), and what keeps a condition read through <c>events</c> on the match's own event. Immutable.
 /// </summary>
+/// <remarks>
+/// A step without a node id (<c>events/...</c>) crossing a bound position takes only the bound item, whatever node ids
+/// the other items have. A step naming a node id takes the bound item when that is the bound item's node id; a
+/// different node id names a different archetype node (a sibling field, <c>items[at0006]</c> next to a bound
+/// <c>items[at0004]</c>), which stays readable.
+/// </remarks>
 internal sealed class OccurrenceBindings
 {
-    public static readonly OccurrenceBindings None = new(ImmutableDictionary.Create<BindingKey, object>(BindingKeyComparer.Instance));
+    public static readonly OccurrenceBindings None = new(ImmutableDictionary.Create<Position, ImmutableList<object>>(PositionComparer.Instance));
 
-    private readonly ImmutableDictionary<BindingKey, object> _bound;
+    private readonly ImmutableDictionary<Position, ImmutableList<object>> _bound;
 
-    private OccurrenceBindings(ImmutableDictionary<BindingKey, object> bound) => _bound = bound;
+    private OccurrenceBindings(ImmutableDictionary<Position, ImmutableList<object>> bound) => _bound = bound;
 
     /// <summary>Returns these bindings plus every step from the root down to <paramref name="occurrence"/>.</summary>
     public OccurrenceBindings Bind(RmSelection occurrence)
@@ -33,36 +40,48 @@ internal sealed class OccurrenceBindings
         {
             if (NodeIdOf(step.Node) is { } nodeId && step.Path.Segments[^1].Attribute is { } attribute)
             {
-                bound = bound.SetItem(new BindingKey(parent.Node, attribute, nodeId), step.Node);
+                var position = new Position(parent.Node, attribute);
+                var items = bound.TryGetValue(position, out var existing) ? existing : [];
+                if (!items.Contains(step.Node, ReferenceEqualityComparer.Instance))
+                {
+                    // An item bound earlier at this position with the same node id is replaced: the deeper iteration wins.
+                    bound = bound.SetItem(position, items.RemoveAll(item => NodeIdOf(item) == nodeId).Add(step.Node));
+                }
             }
         }
 
         return ReferenceEquals(bound, _bound) ? this : new OccurrenceBindings(bound);
     }
 
-    /// <summary>Returns whether <paramref name="selection"/> is the bound occurrence among its siblings, or has no bound sibling.</summary>
-    public bool Allows(RmSelection selection)
+    /// <summary>
+    /// Returns whether <paramref name="selection"/>, reached by a path step naming <paramref name="stepNodeId"/> (null for
+    /// a step without a node id), may be selected: it is a bound item of its container position, or nothing is bound
+    /// there, or the step names a node id no bound item there has.
+    /// </summary>
+    public bool Allows(RmSelection selection, string? stepNodeId)
     {
-        if (selection.Parent is not { } parent || NodeIdOf(selection.Node) is not { } nodeId || selection.Path.Segments[^1].Attribute is not { } attribute)
+        if (selection.Parent is not { } parent || NodeIdOf(selection.Node) is null || selection.Path.Segments[^1].Attribute is not { } attribute
+            || !_bound.TryGetValue(new Position(parent.Node, attribute), out var items))
         {
             return true;
         }
 
-        return !_bound.TryGetValue(new BindingKey(parent.Node, attribute, nodeId), out var bound) || ReferenceEquals(bound, selection.Node);
+        return items.Contains(selection.Node, ReferenceEqualityComparer.Instance)
+            || (stepNodeId is not null && !items.Exists(item => NodeIdOf(item) == stepNodeId));
     }
 
     private static string? NodeIdOf(object node) => node is Locatable locatable ? locatable.ArchetypeNodeId : null;
 
-    /// <summary>A container position: the parent RM object (by reference), its attribute and the children's node id.</summary>
-    private readonly record struct BindingKey(object Parent, string Attribute, string NodeId);
+    /// <summary>A container position: the parent RM object (by reference) and its attribute.</summary>
+    private readonly record struct Position(object Parent, string Attribute);
 
-    private sealed class BindingKeyComparer : IEqualityComparer<BindingKey>
+    private sealed class PositionComparer : IEqualityComparer<Position>
     {
-        public static readonly BindingKeyComparer Instance = new();
+        public static readonly PositionComparer Instance = new();
 
-        public bool Equals(BindingKey x, BindingKey y) =>
-            ReferenceEquals(x.Parent, y.Parent) && string.Equals(x.Attribute, y.Attribute, StringComparison.Ordinal) && string.Equals(x.NodeId, y.NodeId, StringComparison.Ordinal);
+        public bool Equals(Position x, Position y) =>
+            ReferenceEquals(x.Parent, y.Parent) && string.Equals(x.Attribute, y.Attribute, StringComparison.Ordinal);
 
-        public int GetHashCode(BindingKey obj) => HashCode.Combine(RuntimeHelpers.GetHashCode(obj.Parent), StringComparer.Ordinal.GetHashCode(obj.Attribute), StringComparer.Ordinal.GetHashCode(obj.NodeId));
+        public int GetHashCode(Position obj) => HashCode.Combine(RuntimeHelpers.GetHashCode(obj.Parent), StringComparer.Ordinal.GetHashCode(obj.Attribute));
     }
 }
