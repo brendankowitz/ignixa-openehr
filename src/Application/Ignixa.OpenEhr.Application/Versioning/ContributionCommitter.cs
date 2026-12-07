@@ -158,8 +158,8 @@ internal sealed class ContributionCommitter
             $"Versioned object '{exists.VersionedObjectUid:D}' already exists."),
         CommitResult.EhrNotFound missing => new OpenEhrProblem.EhrNotFound(missing.EhrId),
         CommitResult.EhrAlreadyExists exists => new OpenEhrProblem.AlreadyExists($"EHR '{exists.EhrId:D}' already exists."),
-        CommitResult.SubjectAlreadyLinked linked => new OpenEhrProblem.AlreadyExists(
-            $"Subject '{linked.Subject.Id}' in namespace '{linked.Subject.Namespace}' already has an EHR."),
+        // The subject identifies a patient, so the message does not name it.
+        CommitResult.SubjectAlreadyLinked => new OpenEhrProblem.AlreadyExists("The EHR_STATUS subject already has an EHR."),
         CommitResult.KindMismatch mismatch => new OpenEhrProblem.Invalid(
             [$"Versioned object '{mismatch.VersionedObjectUid:D}' is of another kind than the version written to it."]),
         CommitResult.ReceiptAlreadyCommitted receipt => throw new InvalidOperationException(

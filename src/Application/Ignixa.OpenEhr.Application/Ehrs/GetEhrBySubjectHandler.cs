@@ -24,8 +24,8 @@ public sealed class GetEhrBySubjectHandler(ISubjectLinkStore subjectLinks, IEhrS
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Subject);
-        var notFound = new OpenEhrProblem.NotFound(
-            $"No EHR has subject '{request.Subject.Id}' in namespace '{request.Subject.Namespace}'.");
+        // The subject identifies a patient, so the message does not name it.
+        var notFound = new OpenEhrProblem.NotFound("No EHR has the given subject.");
         Guid? ehrId = await _subjectLinks.FindEhrIdAsync(request.TenantId, request.Subject, cancellationToken);
         if (ehrId is null)
         {
