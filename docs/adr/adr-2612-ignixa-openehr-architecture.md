@@ -314,7 +314,7 @@ The owning author may refine names and add members. A semantic change needs a ne
 
 **C-OPT@1 (`Ignixa.OpenEhr.Templates`)**
 - **Parsing.** `OperationalTemplateParser.Parse(Stream)` returns an `OperationalTemplate` with `TemplateId`, `Concept`, `Language` and `Definition` (a `CArchetypeRoot`).
-- **Node types.** `CComplexObject`, `CAttribute` (with existence and cardinality), `CArchetypeRoot`, `ArchetypeSlot`, `CPrimitiveObject`, `CCodePhrase`, `CDvQuantity` and `CDvOrdinal`. Every node has `RmTypeName`, `NodeId`, `Occurrences` and `Children`.
+- **Node types.** `CObject` constraints (`CComplexObject`, `CArchetypeRoot`, `ArchetypeSlot`, `CPrimitiveObject`, `CCodePhrase`, `CDvQuantity` and `CDvOrdinal`) have `RmTypeName`, `NodeId`, `Occurrences` and `Children` (the constrained attributes). `CAttribute` is a separate attribute constraint with `RmAttributeName`, `Existence`, `Cardinality` and its own `Children` (the allowed `CObject` constraints).
 - **Lookups.**
   - `TermText(root, atCode, language)` returns a term's text.
   - `FindByPath(string)` returns all alternatives at that path.
