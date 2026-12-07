@@ -21,6 +21,8 @@ public class CompositionBuilderTests
     private const string Systolic = "data[at0003]/items[at0004]";
     private const string Diastolic = "data[at0003]/items[at0005]";
     private const string Position = "state[at0007]/items[at0008]/value";
+    private const string MinimalInstructionPath = "/content[openEHR-EHR-INSTRUCTION.minimal.v1]";
+    private static readonly string[] MinimalInstructionFixture = ["cnf", "valid_templates", "minimal", "minimal_instruction.opt"];
     private static readonly OperationalTemplate Pinned = Load(
         "cnf", "valid_templates", "all_types", "ehrn_vital_signs.v2.opt");
     private static readonly OperationalTemplate Original = Load("TestData", "BloodPressurePosition.opt");
@@ -84,6 +86,39 @@ public class CompositionBuilderTests
         builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
 
         FailsAt(builder, $"{OriginalEvent}/{Systolic}/value/units");
+    }
+
+    [Fact]
+    public void GivenMinimalInstruction_WhenWritingRequiredNarrative_ThenItIsAcceptedAtItsExactOwner()
+    {
+        var template = Load(MinimalInstructionFixture);
+        var builder = new CompositionBuilder(template, Context(template));
+        builder.SetValue(builder.Bind(Parse(MinimalInstructionPath)), Parse("narrative"), new DvText { Value = "Record a reading" });
+
+        var instruction = PathReader.Select(Successful(builder), Parse(MinimalInstructionPath)).ShouldHaveSingleItem().Node.ShouldBeOfType<Instruction>();
+
+        instruction.Narrative!.Value.ShouldBe("Record a reading");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenInstruction_WhenWritingUndeclaredOptionalOrForbiddenMandatoryField_ThenTheWriteIsRejected(bool forbidNarrative)
+    {
+        var template = forbidNarrative
+            ? ModifyFixture(MinimalInstructionFixture, (document, ns) =>
+                document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "rm_type_name") == "INSTRUCTION")
+                    .Add(Member(ns, "narrative", upper: 0)))
+            : Load(MinimalInstructionFixture);
+        var builder = new CompositionBuilder(template, Context(template));
+        var handle = builder.Bind(Parse(MinimalInstructionPath));
+        builder.SetValue(handle, Parse("narrative"), new DvText { Value = "Record a reading" });
+        if (!forbidNarrative)
+        {
+            builder.SetValue(handle, Parse("expiry_time"), Time("2026-01-01T09:00:00Z"));
+        }
+
+        FailsAt(builder, $"{MinimalInstructionPath}/{(forbidNarrative ? "narrative" : "expiry_time")}");
     }
 
     [Fact]
@@ -576,9 +611,12 @@ public class CompositionBuilderTests
             }
         });
 
-    private static OperationalTemplate ModifyOriginal(Action<XDocument, XNamespace> modify)
+    private static OperationalTemplate ModifyOriginal(Action<XDocument, XNamespace> modify) =>
+        ModifyFixture(["TestData", "BloodPressurePosition.opt"], modify);
+
+    private static OperationalTemplate ModifyFixture(string[] path, Action<XDocument, XNamespace> modify)
     {
-        var document = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "TestData", "BloodPressurePosition.opt"));
+        var document = XDocument.Load(Path.Combine([AppContext.BaseDirectory, .. path]));
         XNamespace ns = "http://schemas.openehr.org/v1";
         modify(document, ns);
         using var stream = new MemoryStream();

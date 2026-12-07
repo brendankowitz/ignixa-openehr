@@ -467,15 +467,13 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         || (owner.Conforms("ENTRY") && name is "language" or "subject")
         || (owner.Conforms("EVENT_CONTEXT") && name is "start_time" or "setting");
 
+    // Ask the selected logical owner, never the value or an attribute name shared by another owner.
+    // A required scalar or atomic RM value can be supplied, but this cannot create an unplanned subtree.
     internal static bool AllowsUndeclaredTerminal(RmTypeInfo type, RmAttributeInfo attribute) =>
-        attribute.IsMandatory && !attribute.IsContainer
-        && ((type.Conforms("ENTRY") && attribute.Name == "encoding")
-            || (type.Conforms("HISTORY") && attribute.Name == "origin")
-            || (type.Conforms("EVENT") && attribute.Name == "time")
-            || (type.Conforms("ACTION") && attribute.Name == "time")
-            || (type.Conforms("INTERVAL_EVENT") && attribute.Name is "width" or "math_function")
-            || (!type.Conforms("PATHABLE") && (!RmTypeRegistry.TryGet(attribute.RmTypeName, out var member)
-                || !member.Conforms("PATHABLE"))));
+        attribute.IsMandatory && !attribute.IsContainer && !IsManaged(type, attribute.Name)
+        && (RmTypeRegistry.TryGet(attribute.RmTypeName, out var member)
+            ? !member.Conforms("PATHABLE")
+            : attribute.ElementClrType == typeof(string) || attribute.ElementClrType.IsValueType);
 
     private sealed record Choice(TemplateNode? Node, RmValueTypeResolution? Type, bool IsUsable);
 
