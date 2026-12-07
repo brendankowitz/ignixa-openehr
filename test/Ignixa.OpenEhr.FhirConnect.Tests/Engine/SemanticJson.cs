@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -11,7 +12,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 
 /// <summary>
 /// Strict semantic JSON comparison for the parity goldens, as openFHIR's JSONAssert strict mode compares them: object
-/// key order is ignored, arrays are ordered, numbers compare by value (17 equals 17.0), and every missing or extra member
+/// key order is ignored, arrays are ordered, numbers compare by exact value (17 equals 17.0, 1e-400 is not 0), nulls equal nulls, and every missing or extra member
 /// or item is a difference. Every difference is listed, each with its JSON Pointer.
 /// </summary>
 internal static class SemanticJson
@@ -88,10 +89,14 @@ internal static class SemanticJson
 
     private static bool ScalarEquals(JsonNode? expected, JsonNode? actual)
     {
-        if (expected?.GetValueKind() == JsonValueKind.Number && actual?.GetValueKind() == JsonValueKind.Number)
+        if (expected is null || actual is null)
         {
-            return decimal.Parse(expected.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture)
-                == decimal.Parse(actual.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture);
+            return expected is null && actual is null;
+        }
+
+        if (expected.GetValueKind() == JsonValueKind.Number && actual.GetValueKind() == JsonValueKind.Number)
+        {
+            return ExactNumber.Parse(expected.ToJsonString()) == ExactNumber.Parse(actual.ToJsonString());
         }
 
         return expected is JsonValue && actual is JsonValue && JsonNode.DeepEquals(expected, actual);
@@ -100,4 +105,27 @@ internal static class SemanticJson
     private static string Text(JsonNode? node) => node?.ToJsonString() ?? "null";
 
     private static string Escape(string key) => key.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The exact value of a JSON number, normalized from its text (no floating point): sign, significant digits without
+    /// leading or trailing zeros, and the power of ten they are scaled by. 17, 17.0 and 1.7e1 are equal; 1e-400 is not 0.
+    /// </summary>
+    private readonly record struct ExactNumber(bool Negative, string Digits, BigInteger Exponent)
+    {
+        public static ExactNumber Parse(string text)
+        {
+            var negative = text.StartsWith('-');
+            var unsigned = negative ? text[1..] : text;
+            var exponentAt = unsigned.IndexOfAny(['e', 'E']);
+            var mantissa = exponentAt < 0 ? unsigned : unsigned[..exponentAt];
+            var exponent = exponentAt < 0 ? BigInteger.Zero : BigInteger.Parse(unsigned[(exponentAt + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+            var point = mantissa.IndexOf('.', StringComparison.Ordinal);
+            var fraction = point < 0 ? string.Empty : mantissa[(point + 1)..];
+            var digits = ((point < 0 ? mantissa : mantissa[..point]) + fraction).TrimStart('0');
+            exponent -= fraction.Length;
+            var significant = digits.TrimEnd('0');
+            exponent += digits.Length - significant.Length;
+            return significant.Length == 0 ? new ExactNumber(false, string.Empty, BigInteger.Zero) : new ExactNumber(negative, significant, exponent);
+        }
+    }
 }

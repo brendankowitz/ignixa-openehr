@@ -58,4 +58,38 @@ public class SemanticJsonTests
     {
         SemanticJson.Compare(JsonNode.Parse("""{"a":"x"}"""), JsonNode.Parse("""{"a":{"b":1}}""")).ShouldHaveSingleItem().Pointer.ShouldBe("/a");
     }
+
+    [Theory]
+    [InlineData("17", "17.0")]
+    [InlineData("17", "1.7e1")]
+    [InlineData("1e-400", "10e-401")]
+    [InlineData("1e400", "10e399")]
+    [InlineData("-0.50", "-5E-1")]
+    [InlineData("0", "-0.0")]
+    [InlineData("123456789012345678901234567890.5", "1234567890123456789012345678905e-1")]
+    public void GivenNumbersOfEqualExactValue_WhenComparing_ThenThereIsNoDifference(string expected, string actual)
+    {
+        SemanticJson.Compare(JsonNode.Parse($$"""{"n":{{expected}}}"""), JsonNode.Parse($$"""{"n":{{actual}}}""")).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("1e-400", "0")]
+    [InlineData("1e-400", "2e-400")]
+    [InlineData("1e400", "1e401")]
+    [InlineData("0.3", "0.30000000000000004")]
+    [InlineData("9007199254740993", "9007199254740992")]
+    [InlineData("123456789012345678901234567890.5", "123456789012345678901234567890.6")]
+    [InlineData("1", "-1")]
+    public void GivenNumbersOfDifferentExactValue_WhenComparing_ThenTheDifferenceIsListed(string expected, string actual)
+    {
+        SemanticJson.Compare(JsonNode.Parse($$"""{"n":{{expected}}}"""), JsonNode.Parse($$"""{"n":{{actual}}}""")).ShouldHaveSingleItem().Pointer.ShouldBe("/n");
+    }
+
+    [Fact]
+    public void GivenNullsOnBothSides_WhenComparing_ThenTheyAreEqualAndNullAgainstAValueIsADifference()
+    {
+        SemanticJson.Compare(JsonNode.Parse("""{"a":null,"b":[null]}"""), JsonNode.Parse("""{"a":null,"b":[null]}""")).ShouldBeEmpty();
+        SemanticJson.Compare(JsonNode.Parse("""{"a":null}"""), JsonNode.Parse("""{"a":0}""")).ShouldHaveSingleItem().Pointer.ShouldBe("/a");
+        SemanticJson.Compare(JsonNode.Parse("""{"a":"null"}"""), JsonNode.Parse("""{"a":null}""")).ShouldHaveSingleItem().Pointer.ShouldBe("/a");
+    }
 }
