@@ -117,6 +117,26 @@ public class EngineResultTests
     }
 
     [Fact]
+    public void GivenACastToTheReferencedResourceTypeOnAReference_WhenMapping_ThenTheWritersRefusalIsSurfacedNotTreatedAsATargetCast()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "performer"
+                  with:
+                    fhir: "$resource.performer.as(Organization).display"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, Note("Lab Berlin"));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirSchema, "performer", "Observation.performer.as(Organization)"));
+        issue.Message.ShouldContain("'Organization' is not a type of 'performer'");
+    }
+
+    [Fact]
     public void GivenAResourceIdProvider_WhenMapping_ThenEachResourceGetsItsIdAndAUuidGetsAUrnFullUrl()
     {
         List<ResourceIdRequest> requests = [];
