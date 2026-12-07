@@ -6,6 +6,7 @@ using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Application.Versioning;
 
@@ -41,19 +42,17 @@ internal sealed record VersionPlan(
 {
     public static OpenEhrResult<VersionPlan> NewComposition(Composition composition, AuditInput audit)
     {
-        Composition data = ContentForCreate(composition);
         List<string> errors = [];
-        CheckMandatory(data, errors);
+        Composition? data = ValidatedCopy(composition, VersionOperation.Create, errors);
         return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
             VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, null, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> NewEhrStatus(EhrStatus status, AuditInput audit)
     {
-        EhrStatus data = ContentForCreate(status);
         List<string> errors = [];
-        SubjectKey? subject = EhrStatusRules.Prepare(data, errors);
-        CheckMandatory(data, errors);
+        SubjectKey? subject = EhrStatusRules.Check(status, errors);
+        EhrStatus? data = ValidatedCopy(status, VersionOperation.Create, errors);
         return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
             VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, data, subject, a, KindFromRoute: true));
     }
@@ -61,11 +60,11 @@ internal sealed record VersionPlan(
     public static OpenEhrResult<VersionPlan> CompositionUpdate(
         Guid targetUid, ObjectVersionId precedingVersionUid, Composition composition, AuditInput audit)
     {
-        Composition data = ContentSnapshot.Of(composition);
+        ArgumentNullException.ThrowIfNull(composition);
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
-        AddError(errors, CheckDeclaredUid(data, targetUid));
-        CheckMandatory(data, errors);
+        AddError(errors, CheckDeclaredUid(composition, targetUid));
+        Composition? data = ValidatedCopy(composition, VersionOperation.Update, errors);
         return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, data, null, a, KindFromRoute: true));
     }
@@ -80,11 +79,10 @@ internal sealed record VersionPlan(
 
     public static OpenEhrResult<VersionPlan> EhrStatusUpdate(ObjectVersionId precedingVersionUid, EhrStatus status, AuditInput audit)
     {
-        EhrStatus data = ContentSnapshot.Of(status);
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
-        SubjectKey? subject = EhrStatusRules.Prepare(data, errors);
-        CheckMandatory(data, errors);
+        SubjectKey? subject = EhrStatusRules.Check(status, errors);
+        EhrStatus? data = ValidatedCopy(status, VersionOperation.Update, errors);
         return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.EhrStatus, null, preceding!.Uid, data, subject, a, KindFromRoute: true));
     }
@@ -106,17 +104,12 @@ internal sealed record VersionPlan(
         VersionOperation operation = operationResult.Value;
         List<string> errors = [];
         Preceding? preceding = ReadContributionPreceding(operation, input.PrecedingVersionUid, errors);
+        if (operation == VersionOperation.Update && preceding is not null && input.Data is Composition or EhrStatus)
+        {
+            AddError(errors, CheckDeclaredUid(input.Data, preceding.ObjectUid));
+        }
+
         (VersionedObjectKind kind, Locatable? data, SubjectKey? subject) = ReadContributionData(operation, input.Data, errors);
-        if (operation == VersionOperation.Update && preceding is not null && data is not null)
-        {
-            AddError(errors, CheckDeclaredUid(data, preceding.ObjectUid));
-        }
-
-        if (data is not null)
-        {
-            CheckMandatory(data, errors);
-        }
-
         return Combine(errors, operation, input.Audit, a => new VersionPlan(
             operation, kind, preceding?.ObjectUid, preceding?.Uid, data, subject, a, KindFromRoute: false));
     }
@@ -154,20 +147,56 @@ internal sealed record VersionPlan(
         }
     }
 
-    // A create's uid is always set by the committer to the new version uid, so whatever the caller sent is dropped
-    // before validation: the content is then checked as it will be committed (LOCATABLE.uid being optional).
-    private static T ContentForCreate<T>(T content)
+    /// <summary>
+    /// Checks <paramref name="content"/> as the server will commit it, without changing the caller's object, and returns
+    /// the plan's own copy with the server's values in place; or null, with the reasons in <paramref name="errors"/>.
+    /// What the server fills in itself is not reported: a create's uid (always replaced by the new version uid, whatever
+    /// the caller sent; LOCATABLE.uid is optional otherwise) and an EHR_STATUS's missing subject (PARTY_SELF). Only
+    /// content that passes is copied, since the copy is a JSON round trip that content with, say, a null container
+    /// element cannot make; content that passes but still has no canonical JSON form is reported at its JSON path.
+    /// </summary>
+    private static T? ValidatedCopy<T>(T content, VersionOperation operation, List<string> errors)
         where T : Locatable
     {
-        T copy = ContentSnapshot.Of(content);
-        copy.Uid = null;
+        ArgumentNullException.ThrowIfNull(content);
+        bool replacesUid = operation == VersionOperation.Create;
+        bool defaultsSubject = content is EhrStatus { Subject: null };
+        List<string> missing = [.. RmValidator.CheckMandatory(content)
+            .Where(issue => !(replacesUid && IsAtOrBelow(issue.Path, "/uid")) && !(defaultsSubject && issue.Path == "/subject"))
+            .Select(issue => $"{issue.Path}: {issue.Message}")];
+        if (missing.Count > 0)
+        {
+            errors.AddRange(missing);
+            return null;
+        }
+
+        T copy;
+        try
+        {
+            copy = ContentSnapshot.Of(content);
+        }
+        catch (OpenEhrJsonException ex)
+        {
+            // The reason says what is wrong (an invalid string, a type the RM does not define), not what the data is.
+            errors.Add($"{ex.JsonPath}: {ex.Reason}");
+            return null;
+        }
+
+        if (replacesUid)
+        {
+            copy.Uid = null;
+        }
+
+        if (copy is EhrStatus status)
+        {
+            status.Subject ??= new PartySelf();
+        }
+
         return copy;
     }
 
-    // Runs on the plan's copy once the server's defaults are in place (a PARTY_SELF subject, a create's uid dropped), so
-    // only what the caller left out is reported, at its RM path.
-    private static void CheckMandatory(Locatable data, List<string> errors) =>
-        errors.AddRange(RmValidator.CheckMandatory(data).Select(issue => $"{issue.Path}: {issue.Message}"));
+    private static bool IsAtOrBelow(string path, string attributePath) =>
+        path == attributePath || path.StartsWith(attributePath + "/", StringComparison.Ordinal);
 
     private static Preceding? ReadContributionPreceding(VersionOperation operation, ObjectVersionId? uid, List<string> errors)
     {
@@ -198,13 +227,10 @@ internal sealed record VersionPlan(
             case (VersionOperation.Delete, _):
                 return (VersionedObjectKind.Composition, null, null);
             case (_, Composition composition):
-                return (
-                    VersionedObjectKind.Composition,
-                    operation == VersionOperation.Create ? ContentForCreate(composition) : ContentSnapshot.Of(composition),
-                    null);
+                return (VersionedObjectKind.Composition, ValidatedCopy(composition, operation, errors), null);
             case (VersionOperation.Update, EhrStatus status):
-                EhrStatus copy = ContentSnapshot.Of(status);
-                return (VersionedObjectKind.EhrStatus, copy, EhrStatusRules.Prepare(copy, errors));
+                SubjectKey? subject = EhrStatusRules.Check(status, errors);
+                return (VersionedObjectKind.EhrStatus, ValidatedCopy(status, operation, errors), subject);
             case (_, EhrStatus):
                 errors.Add("An EHR_STATUS is created only with its EHR; a contribution can only update it.");
                 break;

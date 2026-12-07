@@ -115,6 +115,73 @@ public sealed class ContentValidationTests
     }
 
     [Fact]
+    public async Task GivenCompositionWithANullContentItem_WhenCreatingIt_ThenInvalidAtTheItemPathAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.Content!.Add(null!);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
+            new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("/content[0]: ");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenCompositionWithANullContentItem_WhenUpdatingIt_ThenInvalidAtTheItemPathAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.Content!.Add(null!);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.UpdateComposition.HandleAsync(
+            new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, composition, AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("/content[0]: ");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenContributionVersionWithANullContentItem_WhenCommitting_ThenInvalidAtTheItemPathOfThatVersionAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.Content!.Add(null!);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new ContributionVersionInput(OpenEhrTestRm.Composition(), null, ApplicationHarness.ChangeType("249")),
+            new ContributionVersionInput(composition, null, ApplicationHarness.ChangeType("249")));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("versions[1]: /content[0]: ");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenCompositionWithTextThatHasNoJsonForm_WhenCreatingIt_ThenInvalidAtItsJsonPathAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+
+        // An unpaired surrogate satisfies every RM rule, but no JSON text can hold it.
+        composition.Name = new DvText { Value = "\uD800" };
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
+            new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+            .ShouldBe("$.name.value: The string is not valid Unicode (an unpaired surrogate)");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
     public async Task GivenNullContributionVersion_WhenCommitting_ThenInvalidForThatVersionAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
