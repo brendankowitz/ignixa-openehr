@@ -175,6 +175,35 @@ public class FhirTargetWriterPathTests
     }
 
     [Fact]
+    public void GivenWhereOccurrence_WhenItsDiscriminatorPathIsWrittenWithAnotherValue_ThenConflictAndNothingIsWritten()
+    {
+        var writer = _session.Create("Observation");
+        var identifier = _session.Resolve(writer, writer.Root, "identifier.where(system='urn:a')");
+
+        writer.SetPrimitive(_session.Resolve(writer, identifier, "system"), "urn:b").ShouldBeFalse();
+
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirConflict);
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+    }
+
+    [Fact]
+    public void GivenWhereOccurrence_WhenAWholeValueContradictsItsDiscriminator_ThenConflictAndTheOccurrenceStaysPending()
+    {
+        var writer = _session.Create("Observation");
+        var identifier = _session.Resolve(writer, writer.Root, "identifier.where(system='urn:a')");
+
+        writer.SetValue(identifier, "Identifier", JsonNode.Parse("""{"system":"urn:b","value":"B"}""")!, null).ShouldBeFalse();
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirConflict);
+        _session.Issues.Clear();
+        _session.Write(writer, identifier, "value", "A");
+        _session.Write(writer, identifier, "system", "urn:a");
+        writer.SetValue(identifier, "Identifier", JsonNode.Parse("""{"system":"urn:a","use":"official"}""")!, null).ShouldBeTrue();
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","identifier":[{"use":"official","system":"urn:a","value":"A"}]}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenUnknownElement_WhenResolving_ThenPositionedSchemaIssue()
     {
         var writer = _session.Create("Observation");

@@ -73,7 +73,7 @@ internal static class JsonValueImporter
                 return $"'{name}' expects a {type} object";
             }
 
-            var child = WriteNode.CreateDetached(into, element, type);
+            var child = into.CreateDetachedChild(element, type);
             if (Import(itemObject, child) is { } error)
             {
                 return error;
@@ -122,7 +122,7 @@ internal static class JsonValueImporter
                 return $"'_{name}' expects an object with only 'id' and 'extension'";
             }
 
-            var child = WriteNode.CreateDetached(into, element, type);
+            var child = into.CreateDetachedChild(element, type);
             child.Value = (JsonValue?)item?.DeepClone();
             child.PrimitiveElement = (JsonObject?)itemElement?.DeepClone();
             child.Populated = true;

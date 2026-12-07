@@ -25,6 +25,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 public sealed class FhirTargetWriter
 {
     private readonly ICollection<FhirConnectIssue> _issues;
+    private readonly WriteJournal _journal = new();
     private readonly WriteNode _root;
     private readonly List<ContainedRef> _contained = [];
     private bool _built;
@@ -32,7 +33,7 @@ public sealed class FhirTargetWriter
     private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
     {
         _issues = issues;
-        _root = WriteNode.CreateRoot(resourceType);
+        _root = WriteNode.CreateRoot(_journal, resourceType);
         ResourceType = resourceType;
         Root = new FhirWriteTarget(this, _root, resourceType, origin);
     }
@@ -100,6 +101,7 @@ public sealed class FhirTargetWriter
         }
 
         var node = PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure);
+        _journal.Commit();
         if (node is null)
         {
             Report(failure, origin, path);
@@ -132,14 +134,7 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(fhirType);
         ArgumentNullException.ThrowIfNull(value);
         EnsureWritable();
-        var node = target.Node;
-        IReadOnlyList<string> allowed = node.Type is { } current ? [current] : node.Element!.Types;
-        if (R4Schema.MatchType(allowed, fhirType) is not { } type)
-        {
-            return Refuse(WriteFailure.Schema($"a {fhirType} cannot be written here (allowed: {string.Join(", ", allowed)})"), target);
-        }
-
-        return R4Schema.IsPrimitive(type) ? SetPrimitiveValue(target, type, value, primitiveElement) : MergeComplexValue(target, type, value, primitiveElement);
+        return _journal.Complete(SetValueCore(target, fhirType, value, primitiveElement));
     }
 
     /// <summary>
@@ -152,20 +147,7 @@ public sealed class FhirTargetWriter
         EnsureOwned(target);
         ArgumentNullException.ThrowIfNull(text);
         EnsureWritable();
-        var type = target.Node.Type;
-        if (type is null)
-        {
-            return Refuse(WriteFailure.Schema($"'{target.Node.Element!.Name}' is a choice element; select its type with ofType() or as() to write a constant"), target);
-        }
-
-        if (!R4Schema.IsPrimitive(type))
-        {
-            return Refuse(WriteFailure.Schema($"a {type} is not a primitive, so a constant cannot be written to it"), target);
-        }
-
-        return PrimitiveText.TryConvert(type, text, out var value, out var reason)
-            ? WritePrimitive(target.Node, value, null, target)
-            : Refuse(WriteFailure.InvalidValue(reason), target);
+        return _journal.Complete(SetPrimitiveCore(target, text));
     }
 
     /// <summary>
@@ -184,7 +166,7 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        var node = WriteNode.CreateRoot(resourceType);
+        var node = WriteNode.CreateRoot(_journal, resourceType);
         var contained = new ContainedRef(this, node, new FhirWriteTarget(this, node, resourceType, origin), _contained.Count);
         _contained.Add(contained);
         return contained;
@@ -205,35 +187,7 @@ public sealed class FhirTargetWriter
         }
 
         EnsureWritable();
-        var node = target.Node;
-        IReadOnlyList<string> allowed = node.Type is { } current ? [current] : node.Element!.Types;
-        if (R4Schema.MatchType(allowed, "Reference") is null)
-        {
-            return Refuse(WriteFailure.Schema($"a Reference cannot be written here (allowed: {string.Join(", ", allowed)})"), target);
-        }
-
-        var slotElement = R4Schema.Element("Reference", "reference")!;
-        var existing = node.Type is null ? null : node.FirstChild(slotElement, _ => true);
-        if (existing?.Link == contained)
-        {
-            return true;
-        }
-
-        if (existing is { Populated: true })
-        {
-            return Refuse(WriteFailure.Conflict("already holds a reference, so it is not pointed at another contained resource"), target);
-        }
-
-        if (!TryPopulate(node, target))
-        {
-            return false;
-        }
-
-        node.Type ??= "Reference";
-        var slot = existing ?? node.AddChild(slotElement, slotElement.Types[0], []);
-        slot.Link = contained;
-        slot.Populated = true;
-        return true;
+        return _journal.Complete(SetReferenceCore(target, contained));
     }
 
     /// <summary>
@@ -302,6 +256,63 @@ public sealed class FhirTargetWriter
         return !JsonNode.DeepEquals(existingJson, incomingJson);
     }
 
+    private bool SetValueCore(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement)
+    {
+        var node = target.Node;
+        IReadOnlyList<string> allowed = node.Type is { } current ? [current] : node.Element!.Types;
+        if (R4Schema.MatchType(allowed, fhirType) is not { } type)
+        {
+            return Refuse(WriteFailure.Schema($"a {fhirType} cannot be written here (allowed: {string.Join(", ", allowed)})"), target);
+        }
+
+        return R4Schema.IsPrimitive(type) ? SetPrimitiveValue(target, type, value, primitiveElement) : MergeComplexValue(target, type, value, primitiveElement);
+    }
+
+    private bool SetPrimitiveCore(FhirWriteTarget target, string text)
+    {
+        var type = target.Node.Type;
+        if (type is null)
+        {
+            return Refuse(WriteFailure.Schema($"'{target.Node.Element!.Name}' is a choice element; select its type with ofType() or as() to write a constant"), target);
+        }
+
+        if (!R4Schema.IsPrimitive(type))
+        {
+            return Refuse(WriteFailure.Schema($"a {type} is not a primitive, so a constant cannot be written to it"), target);
+        }
+
+        return PrimitiveText.TryConvert(type, text, out var value, out var reason)
+            ? WritePrimitive(target.Node, value, null, target)
+            : Refuse(WriteFailure.InvalidValue(reason), target);
+    }
+
+    private bool SetReferenceCore(FhirWriteTarget target, ContainedRef contained)
+    {
+        var node = target.Node;
+        IReadOnlyList<string> allowed = node.Type is { } current ? [current] : node.Element!.Types;
+        if (R4Schema.MatchType(allowed, "Reference") is null)
+        {
+            return Refuse(WriteFailure.Schema($"a Reference cannot be written here (allowed: {string.Join(", ", allowed)})"), target);
+        }
+
+        var slotElement = R4Schema.Element("Reference", "reference")!;
+        var existing = node.Type is null ? null : node.FirstChild(slotElement, _ => true);
+        if (existing?.Link == contained)
+        {
+            return true;
+        }
+
+        if (existing is { Populated: true })
+        {
+            return Refuse(WriteFailure.Conflict("already holds a reference, so it is not pointed at another contained resource"), target);
+        }
+
+        node.Type ??= "Reference";
+        var slot = existing ?? node.AddChild(slotElement, slotElement.Types[0], []);
+        slot.Link = contained;
+        return TryPopulate(slot, target);
+    }
+
     private bool SetPrimitiveValue(FhirWriteTarget target, string type, JsonNode value, JsonObject? primitiveElement)
     {
         if (!PrimitiveText.HasJsonKind(type, value))
@@ -336,7 +347,7 @@ public sealed class FhirTargetWriter
         }
 
         var node = target.Node;
-        var incoming = WriteNode.CreateDetached(node.Parent, node.Element, type);
+        var incoming = WriteNode.CreateDetached(_journal, node.Parent, node.Element, type);
         if (JsonValueImporter.Import(json, incoming) is { } error)
         {
             return Refuse(WriteFailure.Schema($"the {type} value does not fit the schema: {error}"), target);
@@ -354,18 +365,13 @@ public sealed class FhirTargetWriter
             return true;
         }
 
-        if (!TryPopulate(node, target))
-        {
-            return false;
-        }
-
         node.Type ??= type;
         foreach (var child in added.SelectMany(incoming.ChildrenOf).ToList())
         {
             node.Attach(child);
         }
 
-        return true;
+        return TryPopulate(node, target);
     }
 
     private bool WritePrimitive(WriteNode node, JsonValue value, JsonObject? primitiveElement, FhirWriteTarget target)
@@ -385,23 +391,21 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Conflict("already holds a different '_' object"), target);
         }
 
-        if (!TryPopulate(node, target))
-        {
-            return false;
-        }
-
+        // The value is staged before population, so where() literals applied by TryPopulate see it and a
+        // contradiction refuses the whole write (the caller rolls the journal back).
         node.Value ??= (JsonValue)value.DeepClone();
         if (primitiveElement is not null)
         {
             node.PrimitiveElement ??= (JsonObject)primitiveElement.DeepClone();
         }
 
-        return true;
+        return TryPopulate(node, target);
     }
 
     /// <summary>
     /// Marks <paramref name="node"/> and its pending ancestors populated, unless one of them is a second occurrence of a
-    /// singleton that already has a value. Newly populated <c>where()</c> occurrences then receive their literals.
+    /// singleton that already has a value. Newly populated <c>where()</c> occurrences then receive their literals; a
+    /// literal that contradicts content already staged refuses the write.
     /// </summary>
     private bool TryPopulate(WriteNode node, FhirWriteTarget target)
     {
@@ -421,14 +425,17 @@ public sealed class FhirTargetWriter
         {
             foreach (var discriminator in pending[index].Discriminators)
             {
-                WriteDiscriminator(pending[index], discriminator, target);
+                if (!WriteDiscriminator(pending[index], discriminator, target))
+                {
+                    return false;
+                }
             }
         }
 
         return true;
     }
 
-    private void WriteDiscriminator(WriteNode occurrence, Discriminator discriminator, FhirWriteTarget target)
+    private bool WriteDiscriminator(WriteNode occurrence, Discriminator discriminator, FhirWriteTarget target)
     {
         var leaf = occurrence;
         foreach (var element in discriminator.Path)
@@ -436,7 +443,13 @@ public sealed class FhirTargetWriter
             leaf = leaf.FirstChild(element, _ => true) ?? leaf.AddChild(element, element.Types[0], []);
         }
 
-        WritePrimitive(leaf, discriminator.Value, null, target);
+        if (leaf.Link is not null || (leaf.Value is not null && !JsonNode.DeepEquals(leaf.Value, discriminator.Value)))
+        {
+            return Refuse(WriteFailure.Conflict($"the value contradicts the where({discriminator.PathText}=...) literal of '{occurrence.Element!.Name}', so it is not written"), target);
+        }
+
+        leaf.Value ??= (JsonValue)discriminator.Value.DeepClone();
+        return TryPopulate(leaf, target);
     }
 
     /// <summary>
