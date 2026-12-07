@@ -79,7 +79,7 @@ internal static class PrimitiveText
             return false;
         }
 
-        var kind = value.GetValueKind();
+        var kind = KindOf(value);
         return IsNumeric(R4Schema.PrimitiveOf(type)) ? kind == JsonValueKind.Number
             : R4Schema.PrimitiveOf(type) == FhirPrimitive.Boolean ? kind is JsonValueKind.True or JsonValueKind.False
             : kind == JsonValueKind.String;
@@ -95,8 +95,7 @@ internal static class PrimitiveText
         var primitive = R4Schema.PrimitiveOf(type);
         if (IsNumeric(primitive))
         {
-            // A CLR double or float may be NaN or infinite, which JSON cannot represent; check before writing it as text.
-            if ((value.TryGetValue<double>(out var number) && !double.IsFinite(number)) || (value.TryGetValue<float>(out var single) && !float.IsFinite(single)))
+            if (IsNonFiniteNumber(value))
             {
                 return false;
             }
@@ -106,7 +105,7 @@ internal static class PrimitiveText
         }
 
         // A JSON string may be backed by a CLR type other than string (DateTimeOffset, Guid); only string text is accepted.
-        return value.GetValueKind() != JsonValueKind.String || (value.TryGetValue<string>(out var stringText) && IsLexical(primitive, stringText));
+        return KindOf(value) != JsonValueKind.String || (value.TryGetValue<string>(out var stringText) && IsLexical(primitive, stringText));
     }
 
     /// <summary>Names the JSON kind primitive <paramref name="type"/> is written with, for messages.</summary>
@@ -118,7 +117,7 @@ internal static class PrimitiveText
     };
 
     /// <summary>Names the JSON kind of <paramref name="value"/>, for messages that must not echo the value itself.</summary>
-    public static string KindName(JsonNode value) => value.GetValueKind() switch
+    public static string KindName(JsonNode value) => KindOf(value) switch
     {
         JsonValueKind.Object => "object",
         JsonValueKind.Array => "array",
@@ -138,6 +137,20 @@ internal static class PrimitiveText
         return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)
             && (exponent < 0 || int.TryParse(text.AsSpan(exponent + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _));
     }
+
+    /// <summary>
+    /// Returns whether <paramref name="value"/> holds a CLR double, float or Half that is NaN or infinite. JSON cannot
+    /// represent those: serializing them throws, and so does GetValueKind for Half, which writes and re-reads them. A
+    /// CLR decimal is always finite.
+    /// </summary>
+    private static bool IsNonFiniteNumber(JsonValue value) =>
+        (value.TryGetValue<double>(out var number) && !double.IsFinite(number))
+        || (value.TryGetValue<float>(out var single) && !float.IsFinite(single))
+        || (value.TryGetValue<Half>(out var half) && !Half.IsFinite(half));
+
+    /// <summary>Returns the JSON kind of <paramref name="value"/> without serializing a non-finite CLR number (reported as a number).</summary>
+    private static JsonValueKind KindOf(JsonNode value) =>
+        value is JsonValue primitive && IsNonFiniteNumber(primitive) ? JsonValueKind.Number : value.GetValueKind();
 
     private static bool IsNumeric(FhirPrimitive primitive) =>
         primitive is FhirPrimitive.Integer or FhirPrimitive.UnsignedInt or FhirPrimitive.PositiveInt or FhirPrimitive.Integer64 or FhirPrimitive.Decimal;

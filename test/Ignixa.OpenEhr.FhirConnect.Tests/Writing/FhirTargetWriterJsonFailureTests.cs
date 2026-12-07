@@ -46,6 +46,43 @@ public class FhirTargetWriterJsonFailureTests
     }
 
     [Theory]
+    [MemberData(nameof(NonFiniteClrNumbers))]
+    public void GivenNonFiniteClrNumber_WhenSetDirectlyOrInsideAValue_ThenRefusedWithIssuesAndBuildAndSerializationSucceed(JsonValue number)
+    {
+        var writer = _session.Create("Observation");
+
+        writer.SetValue(_session.Resolve(writer, writer.Root, "value.ofType(Quantity).value"), "decimal", number, null).ShouldBeFalse();
+        writer.SetValue(_session.Resolve(writer, writer.Root, "referenceRange.low"), "Quantity", new JsonObject { ["value"] = number.DeepClone() }, null).ShouldBeFalse();
+
+        _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.InvalidValue, FhirConnectIssueCodes.FhirSchema]);
+        Ignixa.OpenEhr.FhirConnect.Writing.FhirJson.ToJson(writer.Build()).ShouldBe("""{"resourceType":"Observation"}""");
+    }
+
+    [Fact]
+    public void GivenFiniteClrDecimalHalfAndFloat_WhenSet_ThenTheyAreWritten()
+    {
+        var writer = _session.Create("Observation");
+
+        writer.SetValue(_session.Resolve(writer, writer.Root, "value.ofType(Quantity).value"), "decimal", JsonValue.Create(decimal.MaxValue), null).ShouldBeTrue();
+        writer.SetValue(_session.Resolve(writer, writer.Root, "referenceRange.low.value"), "decimal", JsonValue.Create((Half)1.5)!, null).ShouldBeTrue();
+        writer.SetValue(_session.Resolve(writer, writer.Root, "referenceRange.high.value"), "decimal", JsonValue.Create(2.5f), null).ShouldBeTrue();
+
+        Ignixa.OpenEhr.FhirConnect.Writing.FhirJson.ToJson(writer.Build())
+            .ShouldBe("""{"resourceType":"Observation","valueQuantity":{"value":79228162514264337593543950335},"referenceRange":[{"low":{"value":1.5},"high":{"value":2.5}}]}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    public static TheoryData<JsonValue> NonFiniteClrNumbers() => new()
+    {
+        JsonValue.Create(Half.PositiveInfinity)!,
+        JsonValue.Create(Half.NaN)!,
+        JsonValue.Create(float.NaN),
+        JsonValue.Create(float.PositiveInfinity),
+        JsonValue.Create(double.NegativeInfinity),
+        JsonValue.Create(double.NaN),
+    };
+
+    [Theory]
     [InlineData("code", "CodeableConcept", """{"text":"a","text":"b"}""", null)]
     [InlineData("code", "CodeableConcept", """{"coding":[{"code":"a","code":"b"}]}""", null)]
     [InlineData("status", "code", "\"final\"", """{"id":"a","id":"b"}""")]
