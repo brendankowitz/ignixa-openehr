@@ -315,14 +315,15 @@ public sealed partial class DataTypeConverter
             return;
         }
 
-        if (code != "%" && code != quantity.Units)
+        // Read before the unit is judged, so a number no reader accepts is fatal even in an accuracy not carried.
+        if (ReadDouble(number, $"{accuracyPath}.value", profile.Row("accuracy"), issues) is not { } value)
         {
-            AddWarning(issues, $"{accuracyPath}.code", profile.Row("accuracy"), $"An accuracy in '{code}' is neither a percentage nor in the quantity's unit and was not carried.");
             return;
         }
 
-        if (ReadDouble(number, $"{accuracyPath}.value", profile.Row("accuracy"), issues) is not { } value)
+        if (code != "%" && code != quantity.Units)
         {
+            AddWarning(issues, $"{accuracyPath}.code", profile.Row("accuracy"), $"An accuracy in '{code}' is neither a percentage nor in the quantity's unit and was not carried.");
             return;
         }
 

@@ -260,15 +260,22 @@ public sealed partial class DataTypeConverter
             || !TryReadString(accuracy["code"], out var code))
         {
             AddWarning(issues, path, ledgerRow: null, "The quantity-accuracy extension has no numeric value with a code and was not carried.");
+            return;
         }
-        else if (code != "%" && code != durationCode)
+
+        // Read before the unit is judged, so a number no reader accepts is fatal even in an accuracy not carried.
+        if (ReadDouble(number, $"{path}.value", ledgerRow: null, issues) is not { } value)
+        {
+            return;
+        }
+
+        if (code != "%" && code != durationCode)
         {
             AddWarning(issues, $"{path}.code", ledgerRow: null, $"An accuracy in '{code}' is neither a percentage nor in the duration's unit and was not carried.");
+            return;
         }
-        else if (ReadDouble(number, $"{path}.value", ledgerRow: null, issues) is { } value)
-        {
-            duration.Accuracy = value;
-            duration.AccuracyIsPercent = code == "%";
-        }
+
+        duration.Accuracy = value;
+        duration.AccuracyIsPercent = code == "%";
     }
 }

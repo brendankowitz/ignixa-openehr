@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json.Nodes;
+using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.Fhir.DataTypes.Tests.ConversionAssertions;
 
@@ -231,6 +233,149 @@ public class DataTypeConverterNumberFidelityTests
         result.ShouldBeUnmapped();
         result.ShouldHaveIssues(Fatal(DurationAccuracyPath + ".value[rounded]", null));
     }
+
+    // A JsonNode built in code can hold a NaN or an infinity, which has no JSON text: serializing it throws.
+    // Such a number is refused as fatal wherever one is read, without serializing it.
+    [Theory]
+    [InlineData("NaN")]
+    [InlineData("+Infinity")]
+    [InlineData("-Infinity")]
+    [InlineData("float NaN")]
+    [InlineData("Half -Infinity")]
+    public void GivenCodeBuiltNonFiniteQuantityValue_WhenToOpenEhr_ThenUnmapped(string kind)
+    {
+        var source = CodeBuilt("Quantity", $$"""{"value":0,"system":"{{Ucum}}","code":"mg"}""", json => json["value"] = NonFinite(kind));
+
+        var result = _converter.ToOpenEhr(source, "DV_QUANTITY", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Quantity.value", QuantityMagnitudeRow));
+    }
+
+    [Fact]
+    public void GivenCodeBuiltNonFiniteMoneyValue_WhenToOpenEhr_ThenUnmapped()
+    {
+        var source = CodeBuilt("Money", """{"value":0,"currency":"EUR"}""", json => json["value"] = NonFinite("+Infinity"));
+
+        var result = _converter.ToOpenEhr(source, "DV_QUANTITY", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Money.value", MoneyMagnitudeRow));
+    }
+
+    [Fact]
+    public void GivenCodeBuiltNonFiniteDurationValue_WhenToOpenEhr_ThenUnmapped()
+    {
+        var source = CodeBuilt("Duration", $$"""{"value":0,"system":"{{Ucum}}","code":"min"}""", json => json["value"] = NonFinite("NaN"));
+
+        var result = _converter.ToOpenEhr(source, "DV_DURATION", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Duration.value", DurationValueRow));
+    }
+
+    [Theory]
+    [InlineData("mg")]
+    [InlineData("g")]
+    public void GivenCodeBuiltNonFiniteQuantityAccuracy_WhenToOpenEhr_ThenUnmappedWhateverItsUnit(string code)
+    {
+        var source = CodeBuilt("Quantity", QuantityWithAccuracy("0"), json => AccuracyOf(json, code)["value"] = NonFinite("-Infinity"));
+
+        var result = _converter.ToOpenEhr(source, "DV_QUANTITY", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal(QuantityAccuracyPath + ".value", QuantityAccuracyRow));
+    }
+
+    [Theory]
+    [InlineData("min")]
+    [InlineData("h")]
+    public void GivenCodeBuiltNonFiniteDurationAccuracy_WhenToOpenEhr_ThenUnmappedWhateverItsUnit(string code)
+    {
+        var source = CodeBuilt(
+            "Duration",
+            $$$"""{"value":30,"system":"{{{Ucum}}}","code":"min","extension":[{"url":"{{{AccuracyUrl}}}","valueQuantity":{"value":0,"system":"{{{Ucum}}}","code":"min"}}]}""",
+            json => AccuracyOf(json, code)["value"] = NonFinite("NaN"));
+
+        var result = _converter.ToOpenEhr(source, "DV_DURATION", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal(DurationAccuracyPath + ".value", null));
+    }
+
+    [Fact]
+    public void GivenCodeBuiltNonFiniteCountValue_WhenToOpenEhr_ThenUnmapped()
+    {
+        var source = CodeBuilt("Count", """{"value":0}""", json => json["value"] = NonFinite("NaN"));
+
+        var result = _converter.ToOpenEhr(source, "DV_COUNT", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Count.value", "dv-count-to-count#dv-count.magnitude"));
+    }
+
+    [Fact]
+    public void GivenCodeBuiltNonFiniteInteger_WhenToOpenEhr_ThenUnmapped()
+    {
+        var source = new FhirValue("integer", FhirVersion.R4, NonFinite("+Infinity"), primitiveElement: null);
+
+        var result = _converter.ToOpenEhr(source, "Integer", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("integer", "integer-to-integer#integer.value"));
+    }
+
+    [Fact]
+    public void GivenCodeBuiltNonFinitePrecision_WhenToOpenEhr_ThenUnmapped()
+    {
+        var source = CodeBuilt(
+            "Quantity",
+            $$$"""{"value":5,"system":"{{{Ucum}}}","code":"mg","extension":[{"url":"{{{PrecisionUrl}}}","valueInteger":0}]}""",
+            json => json["extension"]![0]!["valueInteger"] = NonFinite("NaN"));
+
+        var result = _converter.ToOpenEhr(source, "DV_QUANTITY", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Quantity.extension[quantity-precision]", "dv-quantity-to-quantity#dv-quantity.precision"));
+    }
+
+    [Fact]
+    public void GivenCodeBuiltNonFiniteAttachmentSize_WhenToOpenEhr_ThenUnmapped()
+    {
+        var source = CodeBuilt(
+            "Attachment",
+            """{"contentType":"image/png","url":"https://example.org/images/chest-xray.png","size":0}""",
+            json => json["size"] = NonFinite("+Infinity"));
+
+        var result = _converter.ToOpenEhr(source, "DV_MULTIMEDIA", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Attachment.size", "dv-multimedia-to-attachment#dv-multimedia.size"));
+    }
+
+    private static FhirValue CodeBuilt(string fhirType, string json, Action<JsonObject> plant)
+    {
+        var node = JsonNode.Parse(json)!.AsObject();
+        plant(node);
+        return new FhirValue(fhirType, FhirVersion.R4, node, primitiveElement: null);
+    }
+
+    private static JsonObject AccuracyOf(JsonObject json, string code)
+    {
+        var accuracy = json["extension"]![0]!["valueQuantity"]!.AsObject();
+        accuracy["code"] = code;
+        return accuracy;
+    }
+
+    private static JsonValue NonFinite(string kind) => kind switch
+    {
+        "NaN" => JsonValue.Create(double.NaN),
+        "+Infinity" => JsonValue.Create(double.PositiveInfinity),
+        "-Infinity" => JsonValue.Create(double.NegativeInfinity),
+        "float NaN" => JsonValue.Create(float.NaN),
+        "Half -Infinity" => JsonValue.Create(Half.NegativeInfinity)!,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a non-finite kind."),
+    };
 
     private static string QuantityWithAccuracy(string number) =>
         $$$"""{"value":5,"system":"{{{Ucum}}}","code":"mg","extension":[{"url":"{{{AccuracyUrl}}}","valueQuantity":{"value":{{{number}}},"system":"{{{Ucum}}}","code":"mg"}}]}""";

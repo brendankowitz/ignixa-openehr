@@ -108,9 +108,29 @@ public sealed partial class DataTypeConverter
     private static JsonObject AccuracyExtension(JsonNode value, string system, string code) =>
         new() { ["url"] = AccuracyUrl, ["valueQuantity"] = new JsonObject { ["value"] = value, ["system"] = system, ["code"] = code } };
 
-    /// <summary>The lexical text of a JSON number, or <see langword="null"/> when the node is not one.</summary>
-    private static string? NumberText(JsonNode? node) =>
-        node is JsonValue value && value.GetValueKind() == JsonValueKind.Number ? value.ToJsonString() : null;
+    /// <summary>
+    /// The lexical text of a JSON number, or <see langword="null"/> when the node is not one. A node built in
+    /// code can hold a NaN or an infinity, which has no JSON text (serializing it throws); its .NET text
+    /// (<c>NaN</c>, <c>Infinity</c>, <c>-Infinity</c>) is returned instead, and every number reader refuses it.
+    /// </summary>
+    private static string? NumberText(JsonNode? node)
+    {
+        if (node is not JsonValue value || value.GetValueKind() != JsonValueKind.Number)
+        {
+            return null;
+        }
+
+        // A parsed number keeps its text, even 1e400, which would read as an infinite double.
+        if (value.TryGetValue<JsonElement>(out var element))
+        {
+            return element.GetRawText();
+        }
+
+        return value.TryGetValue<double>(out var real) && !double.IsFinite(real) ? real.ToString(CultureInfo.InvariantCulture)
+            : value.TryGetValue<float>(out var single) && !float.IsFinite(single) ? single.ToString(CultureInfo.InvariantCulture)
+            : value.TryGetValue<Half>(out var half) && !Half.IsFinite(half) ? half.ToString(CultureInfo.InvariantCulture)
+            : value.ToJsonString();
+    }
 
     /// <summary>
     /// The double nearest the JSON number <paramref name="text"/>, reporting at <paramref name="path"/> any change
@@ -119,10 +139,11 @@ public sealed partial class DataTypeConverter
     /// </summary>
     private static double? ReadDouble(string text, string path, string? ledgerRow, List<ConversionIssue> issues)
     {
-        // A JSON number always parses; one beyond the double range parses as an infinity.
+        // A JSON number always parses; one beyond the double range parses as an infinity, and a code-built
+        // non-finite number arrives as its .NET text (see NumberText).
         if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value))
         {
-            AddFatal(issues, path, ledgerRow, $"{text} is beyond the range of a double.");
+            AddFatal(issues, path, ledgerRow, $"{text} is not a finite number within the range of a double.");
             return null;
         }
 
@@ -138,7 +159,7 @@ public sealed partial class DataTypeConverter
     {
         if (!decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
         {
-            AddFatal(issues, path, ledgerRow, $"{text} is beyond the range of a decimal.");
+            AddFatal(issues, path, ledgerRow, $"{text} is not a finite number within the range of a decimal.");
             return null;
         }
 
