@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Domain.Storage;
@@ -36,14 +37,16 @@ public sealed record ContributionWrite
         ArgumentNullException.ThrowIfNull(versions);
 
         // The rules are checked on a private copy, which is what the write keeps: a caller changing its list later, or a
-        // list that answers differently on each read, cannot turn a validated write into an invalid one.
-        VersionWrite[] snapshot = [.. versions];
+        // list that answers differently on each read, cannot turn a validated write into an invalid one. The copy is an
+        // ImmutableArray because no cast of it reaches mutable storage (ReadOnlyCollection hands its backing array out
+        // as ICollection.SyncRoot), so RequiresModifiableEhr, derived below, cannot go stale.
+        ImmutableArray<VersionWrite> snapshot = [.. versions];
         if (snapshot.Length == 0)
         {
             throw new ArgumentException("A contribution needs at least one version.", nameof(versions));
         }
 
-        if (Array.Exists(snapshot, v => v is null))
+        if (snapshot.Any(v => v is null))
         {
             throw new ArgumentException("A contribution's versions must not be null.", nameof(versions));
         }
@@ -58,9 +61,9 @@ public sealed record ContributionWrite
         EhrId = ehrId;
         Audit = audit;
         TimeCommitted = timeCommitted;
-        Versions = Array.AsReadOnly(snapshot);
+        Versions = snapshot;
         NewEhr = newEhr;
-        RequiresModifiableEhr = Array.Exists(snapshot, v => v.Kind == VersionedObjectKind.Composition);
+        RequiresModifiableEhr = snapshot.Any(v => v.Kind == VersionedObjectKind.Composition);
     }
 
     /// <summary>Gets the contribution uid.</summary>
@@ -76,8 +79,8 @@ public sealed record ContributionWrite
     public DateTimeOffset TimeCommitted { get; }
 
     /// <summary>
-    /// Gets the versions, in commit order: a read-only copy of the list given on construction, so neither the caller's
-    /// list nor a cast of this one can change the write.
+    /// Gets the versions, in commit order: an immutable copy of the list given on construction, so neither the caller's
+    /// list nor a cast of this one (including its non-generic <c>ICollection.SyncRoot</c>) can change the write.
     /// </summary>
     public IReadOnlyList<VersionWrite> Versions { get; }
 

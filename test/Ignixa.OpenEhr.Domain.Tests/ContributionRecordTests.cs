@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Domain.Tests;
@@ -37,6 +38,17 @@ public sealed class ContributionRecordTests
 
         record.Versions.ShouldBe([First]);
         record.Versions.ShouldNotBeAssignableTo<ContributionVersionRef[]>();
+    }
+
+    [Fact]
+    public void GivenARecord_WhenItsVersionsAreReachedThroughTheNonGenericSyncRoot_ThenNoMutableStorageIsExposed()
+    {
+        ContributionRecord record = Record([First]);
+        var collection = (ICollection)record.Versions;
+
+        Should.Throw<NotSupportedException>(() => collection.SyncRoot);
+
+        record.Versions.ShouldBe([First]);
     }
 
     private static ContributionRecord Record(IReadOnlyList<ContributionVersionRef> versions) =>

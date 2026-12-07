@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 
@@ -52,6 +53,20 @@ public sealed class ContributionWriteTests
 
         write.Versions.ShouldBe([first]);
         write.Versions.ShouldNotBeAssignableTo<VersionWrite[]>();
+    }
+
+    [Fact]
+    public void GivenAStatusOnlyWrite_WhenItsVersionsAreReachedThroughTheNonGenericSyncRoot_ThenNoMutableStorageIsExposed()
+    {
+        // ReadOnlyCollection and Array.AsReadOnly hand back their backing array as ICollection.SyncRoot; through it a
+        // COMPOSITION could be slipped into a write whose RequiresModifiableEhr was derived without one.
+        ContributionWrite write = Contribution([EhrStatusUpdate(Guid.NewGuid())]);
+        var collection = (ICollection)write.Versions;
+
+        Should.Throw<NotSupportedException>(() => collection.SyncRoot);
+
+        write.RequiresModifiableEhr.ShouldBeFalse();
+        write.Versions.ShouldHaveSingleItem().Kind.ShouldBe(VersionedObjectKind.EhrStatus);
     }
 
     [Fact]
