@@ -159,6 +159,16 @@ internal sealed record VersionPlan(
         where T : Locatable
     {
         ArgumentNullException.ThrowIfNull(content);
+
+        // The validator and the serializer throw for an object whose own type is not a registered RM type, and an
+        // in-process caller can pass an unregistered CLR subtype; that is invalid input like any other. Objects of such
+        // types nested deeper are not walked by the validator and fail the copy below, at their path.
+        if (!RmTypeRegistry.TryGetByClrType(content.GetType(), out _))
+        {
+            errors.Add("/: the content is not of a registered RM type.");
+            return null;
+        }
+
         bool replacesUid = operation == VersionOperation.Create;
         bool defaultsSubject = content is EhrStatus { Subject: null };
         List<string> missing = [.. RmValidator.CheckMandatory(content)

@@ -11,9 +11,9 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <summary>
 /// The merge rules between a caller's <see cref="AuditInput"/> and the server defaults. A supplied change type or
 /// lifecycle state must be coded in the <c>openehr</c> terminology with a code the operation allows, and its rubric is
-/// replaced by the canonical one; a supplied committer or description must satisfy the RM and have a canonical JSON
-/// form, and the audit keeps its own copy; anything else is <see cref="OpenEhrProblem.Invalid"/>. Errors name the field
-/// and the rule (and a path within the field), never the submitted code, rubric, terminology or text.
+/// replaced by the canonical one; a supplied committer or description must be of a registered RM type, satisfy the RM
+/// and have a canonical JSON form, and the audit keeps its own copy; anything else is <see cref="OpenEhrProblem.Invalid"/>.
+/// Errors name the field and the rule (and a path within the field), never the submitted code, rubric, terminology or text.
 /// </summary>
 internal static class CommitAudits
 {
@@ -112,6 +112,13 @@ internal static class CommitAudits
     {
         if (value is null)
         {
+            return null;
+        }
+
+        // As for content (see VersionPlan): an unregistered CLR subtype would make the validator throw.
+        if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out _))
+        {
+            errors.Add($"{field}: the value is not of a registered RM type.");
             return null;
         }
 
