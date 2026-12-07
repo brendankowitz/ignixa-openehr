@@ -158,6 +158,30 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenSlotIdentity_WhenValidating_ThenEncodedClassMustMatchTheRuntimeType()
+    {
+        var slot = $"""
+            <children xsi:type="ARCHETYPE_SLOT"><rm_type_name>SECTION</rm_type_name>
+            {Occurrences("1", "1")}<node_id>at0001</node_id></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(slot)));
+        var composition = Root();
+        const string spoof = "example.org::openEHR-EHR-OBSERVATION.allowed.v1.2";
+        var section = new Section
+        {
+            ArchetypeNodeId = spoof,
+            ArchetypeDetails = new Archetyped { ArchetypeId = new ArchetypeId { Value = spoof }, RmVersion = "1.1.0" },
+        };
+        composition.Content = [section];
+        Validate(composition, template).ShouldBe([($"/content[{spoof}]", "slot")]);
+
+        const string correct = "example.org::openEHR-EHR-SECTION.allowed.v1.2";
+        section.ArchetypeNodeId = correct;
+        section.ArchetypeDetails.ArchetypeId.Value = correct;
+        Validate(composition, template).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenInternalReferenceWithOwnNodeId_WhenValidating_ThenItsTargetConstraintsApplyAtTheUseSite()
     {
         var text = Attribute("value", Primitive("STRING", "C_STRING", "<list>allowed</list>"));

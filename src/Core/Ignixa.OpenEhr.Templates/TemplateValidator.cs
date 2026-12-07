@@ -174,9 +174,15 @@ public static class TemplateValidator
 
         private static void CheckSlot(object value, ArchetypeSlot slot, string path, List<TemplateValidationIssue> issues)
         {
-            if (value is not Locatable locatable || NodeId(value) is not { } id || !OperationalTemplate.IsArchetypeId(id))
+            if (value is not Locatable locatable || NodeId(value) is not { } id || OperationalTemplate.ArchetypeClass(id) is not { } rmClass)
             {
                 issues.Add(new(path, "slot", "An archetype slot requires a locatable with an archetype id."));
+                return;
+            }
+
+            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var type) || rmClass != type.RmName)
+            {
+                issues.Add(new(path, "slot", "The archetype id RM class does not match the runtime RM type."));
                 return;
             }
 

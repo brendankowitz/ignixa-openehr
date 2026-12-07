@@ -203,13 +203,17 @@ public sealed partial class OperationalTemplate
     // namespace grammar (dot-separated labels, each a letter then letters, digits, '_', '-' or %xx escapes)
     // follows the ADL 2 lexer and matches Ignixa.OpenEhr.Paths.
     [GeneratedRegex(
-        @"^(at[0-9]+(\.[0-9]+)*|(?:[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*(?:\.[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*)*::)?[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_]+-[A-Za-z0-9_]+\.[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.v[0-9]+(\.[0-9]+)*)\z",
+        @"^(at[0-9]+(\.[0-9]+)*|(?:[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*(?:\.[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*)*::)?[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_]+-(?<rmClass>[A-Za-z0-9_]+)\.[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.v[0-9]+(\.[0-9]+)*)\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex SupportedPredicate();
 
     internal static bool IsNodeId(string value) => SupportedPredicate().IsMatch(value) || IdCode().IsMatch(value);
 
-    internal static bool IsArchetypeId(string value) => value.Contains('-', StringComparison.Ordinal) && SupportedPredicate().IsMatch(value);
+    internal static string? ArchetypeClass(string value)
+    {
+        var group = SupportedPredicate().Match(value).Groups["rmClass"];
+        return group.Success ? group.Value : null;
+    }
 
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex AttributeIdentifier();
