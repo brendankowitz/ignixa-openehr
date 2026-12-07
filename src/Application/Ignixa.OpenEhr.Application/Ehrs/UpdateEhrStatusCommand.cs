@@ -12,7 +12,9 @@ namespace Ignixa.OpenEhr.Application.Ehrs;
 /// <summary>
 /// Commits a new EHR_STATUS version (<c>PUT /ehr/{ehr_id}/ehr_status</c>, <c>If-Match</c> =
 /// <paramref name="PrecedingVersionUid"/>) and moves the EHR's subject link to the new subject. Allowed even when the
-/// current status is not modifiable. The handler takes ownership of <paramref name="EhrStatus"/> and sets its <c>uid</c>.
+/// current status is not modifiable. The handler commits its own copy of <paramref name="EhrStatus"/> with <c>uid</c>
+/// set to the version uid and a missing <c>subject</c> defaulted to PARTY_SELF. The caller's object is not changed; the
+/// committed content is <see cref="VersionView.Data"/>.
 /// </summary>
 public sealed record UpdateEhrStatusCommand(
     TenantId TenantId,
