@@ -244,6 +244,8 @@ internal sealed class ContributionCommitter
 
         // ITS-REST: a delete whose preceding version is not the latest is a conflict (409) even when the latest is
         // already a deletion; only a delete of the latest version that is itself a deletion is "already deleted" (400).
+        // The planned preceding version is canonical (see CanonicalVersionUid), so the ordinal comparison, the same one
+        // the store makes, ignores only how the client cased the object id.
         if (!string.Equals(plan.PrecedingVersionUid!.Value, latest.Uid.Value, StringComparison.Ordinal))
         {
             string message = $"'{plan.PrecedingVersionUid.Value}' is not the latest version of {kind} '{target:D}'; the latest is '{latest.Uid.Value}'.";

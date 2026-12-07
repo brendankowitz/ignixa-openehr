@@ -187,6 +187,27 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenExpectedPrecedingDifferingFromTheLatestOnlyInSystemIdCase_WhenUpdateIsCommitted_ThenVersionConflict()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        ObjectVersionId otherCase = TestRm.VersionId(compositionUid, 1, TestRm.SystemId.ToUpperInvariant());
+        ContributionWrite update = TestWrites.Contribution(
+            ehr.EhrId,
+            TestRm.At(2),
+            [TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(2), expectedPreceding: otherCase)]);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, update, null, CancellationToken.None);
+
+        CommitResult.VersionConflict conflict = result.ShouldBeOfType<CommitResult.VersionConflict>();
+        conflict.LatestVersionUid!.Value.ShouldBe(VersionText(compositionUid, 1));
+        (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))!
+            .Version.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task GivenUnknownVersionedObject_WhenUpdateIsCommitted_ThenVersionedObjectNotFound()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();

@@ -121,6 +121,16 @@ public sealed class GetCompositionHandlerTests
     }
 
     [Fact]
+    public async Task GivenUpperCaseObjectIdInVersionUid_WhenGetting_ThenThatVersionIsReturned()
+    {
+        (EhrView ehr, VersionView first, _) = await CreateTwoVersionsAsync();
+
+        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, ApplicationHarness.WithUpperCaseObjectId(first.Uid).Value!);
+
+        result.Value.Uid.Value.ShouldBe(first.Uid.Value);
+    }
+
+    [Fact]
     public async Task GivenUnknownIds_WhenGetting_ThenNotFound()
     {
         (EhrView ehr, VersionView first, _) = await CreateTwoVersionsAsync();
@@ -128,6 +138,7 @@ public sealed class GetCompositionHandlerTests
         (await GetAsync(ehr.EhrId, "a3c2f4e1-5b7d-4f6a-8e9c-0d1b2a3c4e5f")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
         (await GetAsync(ehr.EhrId, $"{first.Uid.ObjectIdPart}::ignixa-openehr::9")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
         (await GetAsync(ehr.EhrId, $"{first.Uid.ObjectIdPart}::other-system::1")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        (await GetAsync(ehr.EhrId, $"{first.Uid.ObjectIdPart}::IGNIXA-OPENEHR::1")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
     }
 
     [Fact]

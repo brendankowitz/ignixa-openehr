@@ -24,8 +24,10 @@ public interface IVersionedObjectStore
         TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Gets the version whose uid equals <paramref name="versionUid"/> exactly (including the creating system id), or
-    /// null if there is none in the EHR.
+    /// Gets the version whose uid equals <paramref name="versionUid"/> exactly, or null if there is none in the EHR.
+    /// Uids are compared ordinally, as whole strings: the object id and the creating system id must match the stored
+    /// uid character for character, so callers pass the object id in its canonical lower-case <c>D</c> form (as the
+    /// server assigns it), and a creating system id in another case names no version.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<VersionRecord?> GetVersionAsync(

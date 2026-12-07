@@ -15,7 +15,9 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// (an EHR_STATUS lives as long as its EHR), the data matches the kind, and the version uid belongs to the versioned
 /// object. Both uids are trunk versions and are copied on construction and on every read, so changing the caller's
 /// objects or the objects a reader gets does not affect the write. Whether the expected preceding version is still the
-/// latest is decided by the store at commit time.
+/// latest is decided by the store at commit time, comparing the uids ordinally, as whole strings: callers pass object ids
+/// in their canonical lower-case <c>D</c> form (as the server assigns them), and an expected preceding version that
+/// differs from the latest only in case (of the object id or the creating system id) is a conflict.
 /// </summary>
 public sealed record VersionWrite
 {

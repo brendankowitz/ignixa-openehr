@@ -119,6 +119,19 @@ public sealed class VersionedObjectQueryTests
     }
 
     [Fact]
+    public async Task GivenUpperCaseObjectIdInVersionUid_WhenGettingVersion_ThenThatVersionIsReturned()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        await _app.UpdateCompositionAsync(Tenant, ehr.EhrId, first.Uid);
+
+        OpenEhrResult<VersionView> result = await GetVersionAsync(
+            ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), ApplicationHarness.WithUpperCaseObjectId(first.Uid), null);
+
+        result.Value.Uid.Value.ShouldBe(first.Uid.Value);
+    }
+
+    [Fact]
     public async Task GivenVersionUidOfAnotherObject_WhenGettingVersion_ThenNotFound()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);

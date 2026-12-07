@@ -195,6 +195,54 @@ public sealed class CompositionCommitTests
     }
 
     [Fact]
+    public async Task GivenUpperCaseObjectIdInPrecedingVersion_WhenUpdating_ThenTheNextVersionFollowsTheLatest()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+
+        OpenEhrResult<VersionView> result = await _app.UpdateComposition.HandleAsync(
+            new UpdateCompositionCommand(
+                Tenant,
+                ehr.EhrId,
+                Guid.Parse(first.Uid.ObjectIdPart),
+                ApplicationHarness.WithUpperCaseObjectId(first.Uid),
+                OpenEhrTestRm.Composition(),
+                AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Value.Uid.Value.ShouldBe($"{first.Uid.ObjectIdPart}::ignixa-openehr::2");
+        result.Value.PrecedingVersionUid!.Value.ShouldBe(first.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenUpperCaseObjectIdInPrecedingVersion_WhenDeleting_ThenDeleted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+
+        OpenEhrResult<VersionView> result = await _app.DeleteComposition.HandleAsync(
+            new DeleteCompositionCommand(Tenant, ehr.EhrId, ApplicationHarness.WithUpperCaseObjectId(first.Uid), AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Value.IsDeleted.ShouldBeTrue();
+        result.Value.PrecedingVersionUid!.Value.ShouldBe(first.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenPrecedingVersionWithUpperCaseSystemId_WhenUpdating_ThenVersionConflict()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        ObjectVersionId otherCase = ObjectVersionId.Parse($"{first.Uid.ObjectIdPart}::IGNIXA-OPENEHR::1");
+
+        OpenEhrResult<VersionView> result = await _app.UpdateComposition.HandleAsync(
+            new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), otherCase, OpenEhrTestRm.Composition(), AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(first.Uid.Value);
+    }
+
+    [Fact]
     public async Task GivenPrecedingVersionWithAnotherSystemId_WhenUpdating_ThenVersionConflict()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);

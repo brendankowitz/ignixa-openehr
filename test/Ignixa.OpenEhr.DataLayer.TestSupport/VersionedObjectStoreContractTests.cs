@@ -70,6 +70,20 @@ public abstract class VersionedObjectStoreContractTests : OpenEhrStoreContractTe
     }
 
     [Fact]
+    public async Task GivenVersion_WhenGetVersionIsCalledWithTheSystemIdInAnotherCase_ThenNothingIsFound()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+
+        VersionRecord? otherCase = await stores.VersionedObjects.GetVersionAsync(
+            Tenant1, ehr.EhrId, TestRm.VersionId(compositionUid, 1, TestRm.SystemId.ToUpperInvariant()), CancellationToken.None);
+
+        otherCase.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenVersionChain_WhenGetVersionAtTimeIsCalled_ThenTheLatestVersionCommittedNotAfterTheTimeIsReturned()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();

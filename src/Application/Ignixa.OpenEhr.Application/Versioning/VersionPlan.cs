@@ -268,7 +268,8 @@ internal sealed partial record VersionPlan(
         return (VersionedObjectKind.Composition, null, null);
     }
 
-    // The uid is re-parsed into a private copy, so later changes to the caller's object cannot affect the plan.
+    // The uid is rebuilt into a private, canonical copy (see CanonicalVersionUid), so later changes to the caller's object
+    // cannot affect the plan and the store's ordinal comparison does not depend on how the caller cased the object id.
     private static Preceding? ReadPreceding(ObjectVersionId uid, List<string> errors)
     {
         ArgumentNullException.ThrowIfNull(uid);
@@ -290,7 +291,7 @@ internal sealed partial record VersionPlan(
             return null;
         }
 
-        return new Preceding(parsed, objectUid);
+        return new Preceding(CanonicalVersionUid.Of(objectUid, parsed), objectUid);
     }
 
     private static OpenEhrResult<VersionPlan> Combine(

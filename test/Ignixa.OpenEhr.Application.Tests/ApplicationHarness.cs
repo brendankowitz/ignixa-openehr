@@ -100,6 +100,10 @@ public sealed class ApplicationHarness
 
     public static AuditInput ChangeType(string code, string rubric = "any rubric") => new(ChangeType: OpenEhrCoded(code, rubric));
 
+    /// <summary>Returns <paramref name="uid"/> with its object id (a GUID) in upper case, as a client may send it.</summary>
+    public static ObjectVersionId WithUpperCaseObjectId(ObjectVersionId uid) =>
+        ObjectVersionId.Create(uid.ObjectIdPart.ToUpperInvariant(), uid.CreatingSystemId, uid.TrunkVersion);
+
     public async Task<EhrView> CreateEhrAsync(TenantId tenantId, EhrStatus? status = null)
     {
         OpenEhrResult<EhrView> result = await CreateEhr.HandleAsync(

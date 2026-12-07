@@ -126,17 +126,18 @@ internal sealed class VersionedObjectReader
         return VersionView.From(latest);
     }
 
+    // Only trunk versions of GUID objects exist here; the uid is looked up in its canonical form (see CanonicalVersionUid).
     private async Task<OpenEhrResult<VersionView>> GetExactVersionAsync(
         TenantId tenantId, VersionedObjectRecord target, ObjectVersionId versionUid, CancellationToken cancellationToken)
     {
         var notFound = new OpenEhrProblem.NotFound($"{Describe(target.Kind)} '{target.Uid:D}' has no version '{versionUid.Value}'.");
-        if (!Guid.TryParse(versionUid.ObjectIdPart, out Guid objectUid) || objectUid != target.Uid)
+        if (versionUid.IsBranch || !Guid.TryParse(versionUid.ObjectIdPart, out Guid objectUid) || objectUid != target.Uid)
         {
             return notFound;
         }
 
         VersionRecord? version = await _versionedObjects
-            .GetVersionAsync(tenantId, target.EhrId, versionUid, cancellationToken);
+            .GetVersionAsync(tenantId, target.EhrId, CanonicalVersionUid.Of(objectUid, versionUid), cancellationToken);
         return version is null ? notFound : VersionView.From(version);
     }
 }

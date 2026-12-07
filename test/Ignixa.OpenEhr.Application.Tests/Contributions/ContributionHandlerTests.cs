@@ -102,6 +102,26 @@ public sealed class ContributionHandlerTests
     }
 
     [Fact]
+    public async Task GivenUpperCaseObjectIdsInPrecedingVersions_WhenCommittingContribution_ThenEachVersionFollowsItsLatest()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView a = await _app.CreateCompositionAsync(Tenant, ehr.EhrId, "A");
+        VersionView b = await _app.CreateCompositionAsync(Tenant, ehr.EhrId, "B");
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new ContributionVersionInput(OpenEhrTestRm.Composition("A2"), ApplicationHarness.WithUpperCaseObjectId(a.Uid), Audit("251")),
+            new ContributionVersionInput(null, ApplicationHarness.WithUpperCaseObjectId(b.Uid), Audit("523")),
+            new ContributionVersionInput(OpenEhrTestRm.EhrStatus(), ApplicationHarness.WithUpperCaseObjectId(ehr.EhrStatus.Uid), Audit("251")));
+
+        result.Value.Versions.Select(v => v.Uid.Value).ShouldBe([
+            $"{a.Uid.ObjectIdPart}::ignixa-openehr::2",
+            $"{b.Uid.ObjectIdPart}::ignixa-openehr::2",
+            $"{ehr.EhrStatus.Uid.ObjectIdPart}::ignixa-openehr::2"]);
+        (await GetCompositionAsync(ehr.EhrId, a.Uid.ObjectIdPart)).Value.PrecedingVersionUid!.Value.ShouldBe(a.Uid.Value);
+    }
+
+    [Fact]
     public async Task GivenSecondVersionConflicting_WhenCommittingContribution_ThenNothingIsStored()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);

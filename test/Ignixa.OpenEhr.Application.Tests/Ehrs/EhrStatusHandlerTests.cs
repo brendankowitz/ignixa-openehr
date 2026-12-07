@@ -81,6 +81,28 @@ public sealed class EhrStatusHandlerTests
     }
 
     [Fact]
+    public async Task GivenUpperCaseObjectIdInPrecedingVersion_WhenUpdatingStatus_ThenVersionTwoFollowsVersionOne()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+
+        OpenEhrResult<VersionView> result = await UpdateAsync(
+            ehr.EhrId, ApplicationHarness.WithUpperCaseObjectId(ehr.EhrStatus.Uid), OpenEhrTestRm.EhrStatus());
+
+        result.Value.Uid.TrunkVersion.ShouldBe(2);
+        result.Value.PrecedingVersionUid!.Value.ShouldBe(ehr.EhrStatus.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenUpperCaseObjectIdInVersionUid_WhenGettingStatus_ThenThatVersionIsReturned()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+
+        OpenEhrResult<VersionView> result = await GetStatusAsync(ehr.EhrId, ApplicationHarness.WithUpperCaseObjectId(ehr.EhrStatus.Uid));
+
+        result.Value.Uid.Value.ShouldBe(ehr.EhrStatus.Uid.Value);
+    }
+
+    [Fact]
     public async Task GivenBranchPrecedingVersion_WhenUpdatingStatus_ThenInvalid()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
