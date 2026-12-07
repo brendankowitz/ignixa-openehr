@@ -32,7 +32,10 @@ namespace Ignixa.OpenEhr.Client;
 /// <param name="httpClient">The transport, typically from <c>IHttpClientFactory</c>.</param>
 /// <param name="address">The openEHR base path to call.</param>
 /// <param name="accessTokenProvider">
-/// Called before every request with the caller's cancellation token; a non-null result is sent as a bearer token.
+/// Called before every request with the caller's cancellation token; a non-null result is sent as a bearer token and
+/// takes precedence over <see cref="HttpClient.DefaultRequestHeaders"/>. A null result adds no <c>Authorization</c>
+/// header but does not suppress one either: an <c>Authorization</c> in the <see cref="HttpClient"/>'s
+/// <see cref="HttpClient.DefaultRequestHeaders"/>, or one added by a handler in its pipeline, is still sent.
 /// </param>
 public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress address, Func<CancellationToken, ValueTask<string?>>? accessTokenProvider = null)
 {

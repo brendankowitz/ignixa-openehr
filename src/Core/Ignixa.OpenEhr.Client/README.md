@@ -30,7 +30,7 @@ Every identifier is escaped as a single path segment. Empty, `.` and `..` segmen
 
 ## Authentication
 
-The token provider runs before every request and receives the caller's cancellation token, so it can refresh or cache tokens as it sees fit. A null token sends no `Authorization` header. A token that is not visible ASCII (empty, or containing spaces or control characters) throws `InvalidOperationException` before anything is sent, and the token is not included in the message.
+The token provider runs before every request and receives the caller's cancellation token, so it can refresh or cache tokens as it sees fit. A non-null token takes precedence over `HttpClient.DefaultRequestHeaders.Authorization`. A null token adds no `Authorization` header, but it does not remove one either: an `Authorization` in `HttpClient.DefaultRequestHeaders`, or one added by a handler, is still sent. A token that is not visible ASCII (empty, or containing spaces or control characters) throws `InvalidOperationException` before anything is sent, and the token is not included in the message.
 
 ## Writes, `Prefer` and versions
 
