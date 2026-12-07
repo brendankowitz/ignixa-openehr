@@ -1,0 +1,103 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>
+/// Strict semantic JSON comparison for the parity goldens, as openFHIR's JSONAssert strict mode compares them: object
+/// key order is ignored, arrays are ordered, numbers compare by value (17 equals 17.0), and every missing or extra member
+/// or item is a difference. Every difference is listed, each with its JSON Pointer.
+/// </summary>
+internal static class SemanticJson
+{
+    /// <summary>
+    /// Parses a golden file: lines whose first non-whitespace token is <c>//</c> are upstream comments and are removed;
+    /// <c>//</c> anywhere else (inside a URL) is content.
+    /// </summary>
+    public static JsonNode ParseGolden(string text)
+    {
+        var lines = text.Split('\n').Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal));
+        return JsonNode.Parse(string.Join('\n', lines))!;
+    }
+
+    public static IReadOnlyList<JsonDifference> Compare(JsonNode? expected, JsonNode? actual)
+    {
+        List<JsonDifference> differences = [];
+        Compare(expected, actual, string.Empty, differences);
+        return differences;
+    }
+
+    private static void Compare(JsonNode? expected, JsonNode? actual, string pointer, List<JsonDifference> differences)
+    {
+        switch (expected, actual)
+        {
+            case (JsonObject expectedObject, JsonObject actualObject):
+                foreach (var (key, value) in expectedObject)
+                {
+                    var child = pointer + "/" + Escape(key);
+                    if (actualObject.TryGetPropertyValue(key, out var actualValue))
+                    {
+                        Compare(value, actualValue, child, differences);
+                    }
+                    else
+                    {
+                        differences.Add(new JsonDifference(child, Text(value), null));
+                    }
+                }
+
+                foreach (var (key, value) in actualObject.Where(pair => !expectedObject.ContainsKey(pair.Key)))
+                {
+                    differences.Add(new JsonDifference(pointer + "/" + Escape(key), null, Text(value)));
+                }
+
+                break;
+            case (JsonArray expectedArray, JsonArray actualArray):
+                for (var index = 0; index < Math.Max(expectedArray.Count, actualArray.Count); index++)
+                {
+                    var child = pointer + "/" + index.ToString(CultureInfo.InvariantCulture);
+                    if (index >= actualArray.Count)
+                    {
+                        differences.Add(new JsonDifference(child, Text(expectedArray[index]), null));
+                    }
+                    else if (index >= expectedArray.Count)
+                    {
+                        differences.Add(new JsonDifference(child, null, Text(actualArray[index])));
+                    }
+                    else
+                    {
+                        Compare(expectedArray[index], actualArray[index], child, differences);
+                    }
+                }
+
+                break;
+            default:
+                if (!ScalarEquals(expected, actual))
+                {
+                    differences.Add(new JsonDifference(pointer, Text(expected), Text(actual)));
+                }
+
+                break;
+        }
+    }
+
+    private static bool ScalarEquals(JsonNode? expected, JsonNode? actual)
+    {
+        if (expected?.GetValueKind() == JsonValueKind.Number && actual?.GetValueKind() == JsonValueKind.Number)
+        {
+            return decimal.Parse(expected.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture)
+                == decimal.Parse(actual.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture);
+        }
+
+        return expected is JsonValue && actual is JsonValue && JsonNode.DeepEquals(expected, actual);
+    }
+
+    private static string Text(JsonNode? node) => node?.ToJsonString() ?? "null";
+
+    private static string Escape(string key) => key.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+}
