@@ -21,6 +21,28 @@ public class EngineResultTests
         """;
 
     [Fact]
+    public void GivenR5ConversionOptions_WhenMapping_ThenOneFatalIssueIsReturnedBeforeAnyProviderOrConverterCall()
+    {
+        var idCalls = 0;
+        var context = new ToFhirContext
+        {
+            ConversionOptions = new ConversionOptions { FhirVersion = Ignixa.Abstractions.FhirVersion.R5 },
+            ResourceIdProvider = _ => { idCalls++; return null; },
+        };
+        var converter = new StubConverter(new ConversionResult<FhirValue>(
+            new FhirValue("string", Ignixa.Abstractions.FhirVersion.R5, JsonValue.Create("converted"), null), Fidelity.Lossless, []));
+
+        var result = Run(SplitRepository(), TwoNotes(), context, converter);
+
+        result.Value.ShouldBeNull();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Severity, issue.Code).ShouldBe((FhirConnectIssueSeverity.Fatal, "unsupported-fhir-version"));
+        idCalls.ShouldBe(0);
+        converter.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenATemplateNoRootContextMaps_WhenMapping_ThenTheResultHasNoValueAndOneFatalIssue()
     {
         var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", NoteMapping), Context("OBSERVATION.a", ["OBSERVATION.a"]));

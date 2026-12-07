@@ -10,7 +10,7 @@ namespace Ignixa.OpenEhr.FhirConnect;
 /// <summary>The caller's settings for one <see cref="FhirConnectEngine.ToFhir"/> conversion. Immutable; derive variants with <c>with</c>.</summary>
 public sealed record ToFhirContext
 {
-    /// <summary>Gets the data-type conversion policy; <see cref="ConversionOptions.Default"/> unless set.</summary>
+    /// <summary>Gets the data-type conversion policy; <see cref="ConversionOptions.Default"/> unless set. ToFhir accepts only R4.</summary>
     public ConversionOptions ConversionOptions
     {
         get;

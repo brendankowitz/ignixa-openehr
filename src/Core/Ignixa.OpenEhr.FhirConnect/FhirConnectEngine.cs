@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text.Json.Nodes;
+using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Engine;
 using Ignixa.OpenEhr.FhirConnect.Loading;
@@ -28,7 +29,8 @@ public sealed class FhirConnectEngine(FhirConnectRepository repository, IDataTyp
     /// <summary>
     /// Maps <paramref name="composition"/> with the root context of <paramref name="templateId"/> to a collection Bundle
     /// (JSON). A template no root context maps, or several do, is fatal; so is a resource type the R4 schema does not
-    /// have. Anything else that cannot be carried is a warning, and the Bundle holds the rest.
+    /// have, or conversion options requesting a version other than R4. Anything else that cannot be carried is a
+    /// warning, and the Bundle holds the rest.
     /// </summary>
     /// <exception cref="OperationCanceledException"><see cref="ToFhirContext.CancellationToken"/> was cancelled.</exception>
     public FhirConnectResult<JsonObject> ToFhir(Composition composition, string templateId, ToFhirContext context)
@@ -37,6 +39,13 @@ public sealed class FhirConnectEngine(FhirConnectRepository repository, IDataTyp
         ArgumentNullException.ThrowIfNull(templateId);
         ArgumentNullException.ThrowIfNull(context);
         context.CancellationToken.ThrowIfCancellationRequested();
+
+        if (context.ConversionOptions.FhirVersion != FhirVersion.R4)
+        {
+            var issue = new FhirConnectIssue(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.UnsupportedFhirVersion,
+                "The openEHR to FHIR engine requires R4 conversion options.", string.Empty, 0, 0, string.Empty);
+            return new FhirConnectResult<JsonObject>(null, Fidelity.Unmapped, [issue]);
+        }
 
         var run = new ToFhirRun(composition, _converter, context, _repository.MaxDepth);
         JsonObject? bundle = null;

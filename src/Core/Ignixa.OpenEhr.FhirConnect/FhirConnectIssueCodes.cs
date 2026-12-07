@@ -71,6 +71,9 @@ public static class FhirConnectIssueCodes
     /// <summary>Fatal: no root context maps the template id given to the engine.</summary>
     public const string TemplateNotFound = "template-not-found";
 
+    /// <summary>Fatal: the conversion options request a FHIR version other than R4.</summary>
+    public const string UnsupportedFhirVersion = "unsupported-fhir-version";
+
     /// <summary>
     /// An openEHR path of a mapping or condition cannot be evaluated: it does not parse, uses an unknown variable, or names
     /// an RM attribute that none of the nodes it reached has (a path that only finds no data is not an issue).
