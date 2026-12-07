@@ -367,6 +367,8 @@ public class EngineConditionTests
     [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]", "../no_such_attribute", "not of", "'no_such_attribute'")]
     [InlineData("$composition", "../content", "empty", "cannot be validated")]
     [InlineData("$composition", "../content", "not of", "cannot be validated")]
+    [InlineData("$archetype/data/events/data/items[at0099]", "defining_code/../null_flavour", "empty", "'null_flavour'")]
+    [InlineData("$archetype/data/events/data/items[at0099]", "defining_code/../null_flavour", "not of", "'null_flavour'")]
     public void GivenAConditionAttributeWithAParentStep_WhenItsNamesCannotBeResolved_ThenTheConditionDoesNotHoldWithAnIssue(string targetRoot, string targetAttribute, string op, string message)
     {
         var repository = Load(
@@ -389,6 +391,30 @@ public class EngineConditionTests
         var issue = result.Issues.ShouldHaveSingleItem();
         (issue.Code, issue.MappingName).ShouldBe((FhirConnectIssueCodes.UnresolvedPath, "code"));
         issue.Message.ShouldContain(message);
+    }
+
+    [Theory]
+    [InlineData("defining_code/../defining_code")]
+    [InlineData("defining_code/../../null_flavour")]
+    public void GivenAnAbsentCodedElement_WhenReturningThroughItsImplicitValue_ThenValidParentAttributesAreAbsentData(string attribute)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: status
+                  with:
+                    fhir: "$resource.status"
+                    value: "final"
+                  openehrCondition:
+                    targetRoot: "$archetype/data/events/data/items[at0099]"
+                    targetAttribute: "{{attribute}}"
+                    operator: empty
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z"))));
+
+        ((string?)SingleResource(result)["status"]).ShouldBe("final");
+        result.Issues.ShouldBeEmpty();
     }
 
     [Theory]

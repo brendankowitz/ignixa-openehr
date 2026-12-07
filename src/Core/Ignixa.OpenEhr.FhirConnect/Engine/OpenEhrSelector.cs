@@ -105,53 +105,73 @@ internal sealed class OpenEhrSelector
     /// </summary>
     private static string? UnknownAttribute(IReadOnlyList<RmSelection> current, IReadOnlyList<ArchetypePathSegment> segments, int from)
     {
-        var types = TypesOf(current);
-        Stack<List<RmTypeInfo>> above = [];
-        IReadOnlyList<RmSelection> dataLevel = current;
+        var positions = current.Select(TypePosition.At).ToList();
         for (var index = from; index < segments.Count; index++)
         {
             if (segments[index].Attribute is not { } name)
             {
-                if (above.TryPop(out var parentTypes))
-                {
-                    types = parentTypes;
-                    continue;
-                }
-
-                dataLevel = [.. dataLevel.Select(selection => selection.Parent).OfType<RmSelection>()];
-                if (dataLevel.Count == 0)
+                positions = [.. positions.SelectMany(position => position.Parents).Distinct()];
+                if (positions.Count == 0)
                 {
                     return UnvalidatedStep;
                 }
 
-                types = TypesOf(dataLevel);
                 continue;
             }
 
-            var attributes = types.SelectMany(type => AttributesNamed(type, name)).ToList();
-            if (attributes.Count == 0)
+            positions = TypePosition.Descend(positions, name);
+            if (positions.Count == 0)
             {
                 return name;
             }
-
-            above.Push(types);
-            types = [.. attributes.Select(attribute => attribute.RmTypeName).Distinct(StringComparer.Ordinal).SelectMany(Conforming).Distinct()];
         }
 
         return null;
     }
 
-    private static List<RmTypeInfo> TypesOf(IEnumerable<RmSelection> selections) =>
-        [.. selections.Select(selection => RmTypeRegistry.TryGetByClrType(selection.Node.GetType(), out var info) ? info : null).OfType<RmTypeInfo>().Distinct()];
-
-    private static IEnumerable<RmAttributeInfo> AttributesNamed(RmTypeInfo type, string name)
+    // Keep parent edges, not just the set of types at the previous path segment: an implicit ELEMENT.value
+    // is an actual RM level, and only the types that supplied an attribute can be its parents.
+    private sealed class TypePosition(RmTypeInfo? type, IReadOnlyList<TypePosition> parents, RmSelection? data = null)
     {
-        if (type.FindAttribute(name) is { } own)
+        public IReadOnlyList<TypePosition> Parents => data?.Parent is { } parent ? [At(parent)] : parents;
+
+        public static TypePosition At(RmSelection selection) =>
+            new(RmTypeRegistry.TryGetByClrType(selection.Node.GetType(), out var info) ? info : null, [], selection);
+
+        public static List<TypePosition> Descend(List<TypePosition> positions, string name)
         {
-            return [own];
+            // Share the next level for parents with the same declared attribute type; don't enumerate
+            // every possible sequence of concrete subtypes. A primitive still has a parent but no attributes.
+            var edges = positions.SelectMany(position => position.Edges(name)).GroupBy(edge => edge.TypeName, StringComparer.Ordinal);
+            List<TypePosition> next = [];
+            foreach (var group in edges)
+            {
+                var owners = group.Select(edge => edge.Owner).ToArray();
+                next.AddRange(Conforming(group.Key).DefaultIfEmpty().Select(child => new TypePosition(child, owners)));
+            }
+
+            return next;
         }
 
-        return type.Conforms("ELEMENT") ? Conforming("DATA_VALUE").Select(value => value.FindAttribute(name)).OfType<RmAttributeInfo>() : [];
+        private IEnumerable<(string TypeName, TypePosition Owner)> Edges(string name)
+        {
+            if (type?.FindAttribute(name) is { } own)
+            {
+                yield return (own.RmTypeName, this);
+            }
+            else if (type?.Conforms("ELEMENT") == true)
+            {
+                var values = data?.Node is Element { Value: { } value } && RmTypeRegistry.TryGetByClrType(value.GetType(), out var actual)
+                    ? [actual] : Conforming("DATA_VALUE");
+                foreach (var valueType in values)
+                {
+                    if (valueType.FindAttribute(name) is { } attribute)
+                    {
+                        yield return (attribute.RmTypeName, new TypePosition(valueType, [this]));
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>The registered RM types conforming to a declared type (by its generic name, so <c>EVENT</c> covers every closure); none for a primitive.</summary>
