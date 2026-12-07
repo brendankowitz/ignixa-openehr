@@ -101,6 +101,33 @@ public class CompositionBuilderTests
     }
 
     [Fact]
+    public void GivenR6bCodedNameConstraint_WhenBindingByItsExplicitName_ThenTheCodedNameIsMaterialized()
+    {
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var observation = document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "rm_type_name") == "OBSERVATION");
+            var name = NameMember(ns, "DV_CODED_TEXT", "Pressure by cuff");
+            var code = ConstraintObject(ns, "C_CODE_PHRASE", "CODE_PHRASE");
+            code.Add(new XElement(ns + "terminology_id", new XElement(ns + "value", "local")),
+                new XElement(ns + "code_list", "at0042"));
+            name.Element(ns + "children")!.Add(Member(ns, "defining_code", 1, code));
+            observation.Add(name);
+        });
+        const string path = OriginalObservation + "[name/value='Pressure by cuff']";
+        var builder = new CompositionBuilder(template, Context(template));
+        SetOrigin(builder, path);
+        var reading = builder.Bind(Parse(path + History + "/events[at0002]"));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"));
+        builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+        var observation = PathReader.Select(Successful(builder), Parse(path)).ShouldHaveSingleItem().Node.ShouldBeOfType<Observation>();
+
+        var name = observation.Name.ShouldBeOfType<DvCodedText>();
+        name.Value.ShouldBe("Pressure by cuff");
+        name.DefiningCode!.CodeString.ShouldBe("at0042");
+        name.DefiningCode.TerminologyId!.Value.ShouldBe("local");
+    }
+
+    [Fact]
     public void GivenUnappliedPositionOverride_WhenFinalizing_ThenTheParserWarningPreventsConstruction()
     {
         var template = ModifyOriginal((document, _) => document.Root!.Add(

@@ -129,9 +129,19 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
     private void Describe(PlannedOccurrence node, Locatable locatable)
     {
         locatable.ArchetypeNodeId = node.Constraint?.NodeId;
-        if (node.Name is { Length: > 0 } name)
+        if (node.Name is { Text.Length: > 0 } name)
         {
-            locatable.Name = new DvText { Value = name };
+            locatable.Name = name.Code is null
+                ? new DvText { Value = name.Text }
+                : new DvCodedText
+                {
+                    Value = name.Text,
+                    DefiningCode = new Rm.CodePhrase
+                    {
+                        TerminologyId = new TerminologyId { Value = name.Terminology },
+                        CodeString = name.Code,
+                    },
+                };
         }
         else
         {

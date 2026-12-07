@@ -15,7 +15,7 @@ internal sealed class PlannedOccurrence(
     RmAttributeInfo? attribute,
     RmAttributeInfo? logicalAttribute,
     string? key,
-    string? name)
+    PlannedOccurrence.LocatableName? name)
 {
     public string Path { get; } = path;
 
@@ -29,11 +29,13 @@ internal sealed class PlannedOccurrence(
 
     public string? Key { get; } = key;
 
-    public string? Name { get; } = name;
+    public LocatableName? Name { get; } = name;
 
     public Dictionary<string, List<PlannedOccurrence>> Children { get; } = new(StringComparer.Ordinal);
 
     public ConstructionRequest? Assignment { get; set; }
 
     public IReadOnlyDictionary<object, RmTypeInfo>? StorageTypes { get; set; }
+
+    internal sealed record LocatableName(string Text, string? Terminology = null, string? Code = null);
 }
