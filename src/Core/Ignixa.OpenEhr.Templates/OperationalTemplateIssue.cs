@@ -25,4 +25,8 @@ public sealed record OperationalTemplateIssue(
     string Message,
     int LineNumber,
     int LinePosition,
-    string? NodeId);
+    string? NodeId)
+{
+    /// <summary>Identifies a template constraint override that was not applied to the definition.</summary>
+    public const string UnappliedTemplateConstraintCode = "unapplied-template-constraint";
+}
