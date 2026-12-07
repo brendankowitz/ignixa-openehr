@@ -123,6 +123,112 @@ public class DataTypeConverterMultimediaTests
         result.ShouldBeLossless("Attachment", """{"contentType":"text/plain; charset=UTF-8","size":20416}""");
     }
 
+    private static CodePhrase WithTerm(CodePhrase phrase, string term)
+    {
+        phrase.PreferredTerm = term;
+        return phrase;
+    }
+
+    [Fact]
+    public void GivenMediaTypePreferredTerm_WhenToFhir_ThenDroppedTermIsReported()
+    {
+        var dv = Media();
+        WithTerm(dv.MediaType!, "PNG image");
+
+        var result = _converter.ToFhir(dv, "Attachment", ConversionOptions.Default);
+
+        result.ShouldBeLossy("Attachment", """{"contentType":"image/png","size":20416}""");
+        result.ShouldHaveIssues(Warning("DV_MULTIMEDIA.media_type.preferred_term", Mapping + "dv-multimedia.media_type"));
+    }
+
+    [Fact]
+    public void GivenCharsetPreferredTerm_WhenToFhir_ThenDroppedTermIsReported()
+    {
+        var dv = Media("text/plain");
+        dv.Charset = WithTerm(Phrase("IANA_character-sets", "UTF-8"), "Unicode");
+
+        var result = _converter.ToFhir(dv, "Attachment", ConversionOptions.Default);
+
+        result.ShouldBeLossy("Attachment", """{"contentType":"text/plain; charset=UTF-8","size":20416}""");
+        result.ShouldHaveIssues(Warning("DV_MULTIMEDIA.charset.preferred_term", Mapping + "dv-multimedia.charset"));
+    }
+
+    [Fact]
+    public void GivenSha1AlgorithmPreferredTerm_WhenToFhir_ThenDroppedTermIsReported()
+    {
+        var dv = Media();
+        dv.IntegrityCheck = [1, 2, 3];
+        dv.IntegrityCheckAlgorithm = WithTerm(Phrase("openehr", "SHA-1"), "Secure Hash 1");
+
+        var result = _converter.ToFhir(dv, "Attachment", ConversionOptions.Default);
+
+        result.ShouldBeLossy("Attachment", """{"contentType":"image/png","size":20416,"hash":"AQID"}""");
+        result.ShouldHaveIssues(Warning("DV_MULTIMEDIA.integrity_check_algorithm.preferred_term", Mapping + "dv-multimedia.integrity_check_algorithm"));
+    }
+
+    [Fact]
+    public void GivenAlternateHashAlgorithmPreferredTerm_WhenToFhir_ThenDroppedTermIsReported()
+    {
+        var dv = Media();
+        dv.IntegrityCheck = [1, 2, 3];
+        dv.IntegrityCheckAlgorithm = WithTerm(Phrase("openehr", "SHA-256"), "Secure Hash 256");
+
+        var result = _converter.ToFhir(dv, "Attachment", ConversionOptions.Default);
+
+        result.ShouldHaveIssues(Warning("DV_MULTIMEDIA.integrity_check_algorithm.preferred_term", Mapping + "dv-multimedia.integrity_check_algorithm"));
+    }
+
+    [Fact]
+    public void GivenThumbnailMediaTypePreferredTerm_WhenToFhir_ThenReportedAtThumbnailPath()
+    {
+        var dv = Media();
+        dv.Thumbnail = Media("image/jpeg");
+        WithTerm(dv.Thumbnail.MediaType!, "JPEG image");
+
+        var result = _converter.ToFhir(dv, "Attachment", ConversionOptions.Default);
+
+        result.ShouldHaveIssues(Warning("DV_MULTIMEDIA.thumbnail.media_type.preferred_term", Mapping + "dv-multimedia.media_type"));
+    }
+
+    [Fact]
+    public void GivenPreferredTermsOnFieldsThatAreAlreadyDropped_WhenToFhir_ThenNoDuplicateTermIssues()
+    {
+        var dv = new DvMultimedia { MediaType = WithTerm(Phrase("IANA_media-types", "text/plain"), "Text"), Size = 1 };
+        dv.Charset = WithTerm(Phrase("IANA_character-sets", ""), "Unicode");
+        dv.IntegrityCheck = [1, 2, 3];
+        dv.IntegrityCheckAlgorithm = WithTerm(Phrase("openehr", "MD5"), "Message Digest 5");
+
+        var result = _converter.ToFhir(dv, "Attachment", ConversionOptions.Default);
+
+        result.ShouldHaveIssues(
+            Warning("DV_MULTIMEDIA.media_type.preferred_term", Mapping + "dv-multimedia.media_type"),
+            Warning("DV_MULTIMEDIA.charset", Mapping + "dv-multimedia.charset"),
+            Warning("DV_MULTIMEDIA.integrity_check_algorithm", Mapping + "dv-multimedia.integrity_check_algorithm"));
+    }
+
+    [Fact]
+    public void GivenPreferredTermsOnFailedOrDroppedAlgorithm_WhenToFhir_ThenNoDuplicateTermIssues()
+    {
+        var failed = new DvMultimedia { MediaType = WithTerm(Phrase("IANA_media-types", ""), "None"), Size = 1 };
+        var noCheck = Media();
+        noCheck.IntegrityCheckAlgorithm = WithTerm(Phrase("openehr", "SHA-1"), "Secure Hash 1");
+        var compressed = Media("text/plain", size: 11);
+        compressed.Data = Compress("hello world", s => new GZipStream(s, CompressionMode.Compress));
+        compressed.CompressionAlgorithm = Phrase("openehr", "gzip");
+        compressed.IntegrityCheck = [1, 2, 3];
+        compressed.IntegrityCheckAlgorithm = WithTerm(Phrase("openehr", "SHA-1"), "Secure Hash 1");
+
+        _converter.ToFhir(failed, "Attachment", ConversionOptions.Default)
+            .ShouldHaveIssues(Fatal("DV_MULTIMEDIA.media_type", Mapping + "dv-multimedia.media_type"));
+        _converter.ToFhir(noCheck, "Attachment", ConversionOptions.Default)
+            .ShouldHaveIssues(Warning("DV_MULTIMEDIA.integrity_check_algorithm", Mapping + "dv-multimedia.integrity_check_algorithm"));
+        _converter.ToFhir(compressed, "Attachment", ConversionOptions.Default)
+            .ShouldHaveIssues(
+                Warning("DV_MULTIMEDIA.data[compressed]", Mapping + "dv-multimedia.data.compressed"),
+                Warning("DV_MULTIMEDIA.integrity_check[decompressed]", Mapping + "dv-multimedia.integrity_check.decompressed"),
+                Warning("DV_MULTIMEDIA.integrity_check_algorithm[decompressed]", Mapping + "dv-multimedia.integrity_check_algorithm.decompressed"));
+    }
+
     [Fact]
     public void GivenPlainTextUri_WhenToFhir_ThenUrlIsPercentEncodedAndReported()
     {

@@ -238,6 +238,7 @@ public sealed partial class DataTypeConverter
             return null;
         }
 
+        WarnIfPreferredTermDropped(source.MediaType, $"{path}.media_type", MultimediaMediaTypeRow, issues);
         if (source.Charset is not { } charset)
         {
             return mediaType;
@@ -249,7 +250,20 @@ public sealed partial class DataTypeConverter
             return mediaType;
         }
 
+        WarnIfPreferredTermDropped(charset, $"{path}.charset", MultimediaCharsetRow, issues);
         return $"{mediaType}; charset={charset.CodeString}";
+    }
+
+    /// <summary>
+    /// A CODE_PHRASE carried as its <c>code_string</c> alone loses <c>preferred_term</c>. Call it only where the
+    /// code is carried: a field that failed or was dropped whole already has its own issue.
+    /// </summary>
+    private static void WarnIfPreferredTermDropped(CodePhrase? phrase, string path, string ledgerRow, List<ConversionIssue> issues)
+    {
+        if (!string.IsNullOrEmpty(phrase?.PreferredTerm))
+        {
+            AddWarning(issues, $"{path}.preferred_term", ledgerRow, $"{path} is carried as its code_string only; preferred_term was not carried.");
+        }
     }
 
     /// <summary>
@@ -281,6 +295,7 @@ public sealed partial class DataTypeConverter
             return null;
         }
 
+        WarnIfPreferredTermDropped(source.IntegrityCheckAlgorithm, $"{path}.integrity_check_algorithm", MultimediaIntegrityAlgorithmRow, issues);
         var encoded = Convert.ToBase64String(check);
         if (algorithm == Sha1)
         {
