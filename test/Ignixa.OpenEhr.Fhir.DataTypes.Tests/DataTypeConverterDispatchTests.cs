@@ -17,9 +17,9 @@ public class DataTypeConverterDispatchTests
     [Fact]
     public void GivenRmTypeWithNoImplementedMapping_WhenToFhir_ThenUnmappedWithFatalIssueNamingRmType()
     {
-        var result = _converter.ToFhir(new DvText { Value = "x" }, "string", ConversionOptions.Default);
+        var result = _converter.ToFhir(new DvText { Value = "x" }, "integer", ConversionOptions.Default);
 
-        AssertUnmapped(result, "DV_TEXT", "No mapping is implemented from DV_TEXT to FHIR 'string'.");
+        AssertUnmapped(result, "DV_TEXT", "No mapping is implemented from DV_TEXT to FHIR 'integer'.");
     }
 
     [Fact]
@@ -43,9 +43,9 @@ public class DataTypeConverterDispatchTests
     {
         var source = new FhirValue("string", FhirVersion.R4, JsonValue.Create("x"), primitiveElement: null);
 
-        var result = _converter.ToOpenEhr(source, "DV_TEXT", ConversionOptions.Default);
+        var result = _converter.ToOpenEhr(source, "DV_BOOLEAN", ConversionOptions.Default);
 
-        AssertUnmapped(result, "string", "No mapping is implemented from FHIR 'string' to DV_TEXT.");
+        AssertUnmapped(result, "string", "No mapping is implemented from FHIR 'string' to DV_BOOLEAN.");
     }
 
     [Fact]

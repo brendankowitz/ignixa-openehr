@@ -22,8 +22,10 @@ internal static class ConversionAssertions
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>
-    /// Every row of the quantity, temporal and numeric mappings these families cite, copied from the pinned
-    /// RI ledgers (<c>ledger/quantity.ts</c>, <c>temporal.ts</c>, <c>numeric.ts</c> at 048cb61). An issue
+    /// Every row of the quantity, temporal, numeric, coded and textual mappings these families cite, copied
+    /// from the pinned RI ledgers (<c>ledger/quantity.ts</c>, <c>temporal.ts</c>, <c>numeric.ts</c>,
+    /// <c>coded.ts</c>, <c>textual.ts</c> at 048cb61), plus the rows the newer IG source
+    /// (<c>agent-working/ig</c>) adds, such as <c>dv-coded-text.defining_code[with-mappings]</c>. An issue
     /// citing any other row of these mappings names a row the IG does not have.
     /// </summary>
     private static readonly HashSet<string> PinnedRows =
@@ -79,6 +81,31 @@ internal static class ConversionAssertions
         "dv-duration-to-duration#dv-duration.units",
         "dv-duration-to-duration#dv-duration.timing",
         "integer-to-integer#integer.value",
+        "code-phrase-to-coding#code-phrase.terminology_id",
+        "code-phrase-to-coding#code-phrase.code_string",
+        "code-phrase-to-coding#code-phrase.code_string.whitespace",
+        "code-phrase-to-coding#code-phrase.preferred_term",
+        "code-phrase-to-coding#fhir:coding.version",
+        "code-phrase-to-coding#fhir:coding.system.absent",
+        "dv-coded-text-to-codeable-concept#dv-coded-text.value",
+        "dv-coded-text-to-codeable-concept#dv-coded-text.defining_code",
+        "dv-coded-text-to-codeable-concept#dv-coded-text.defining_code.with-mappings",
+        "dv-coded-text-to-codeable-concept#dv-coded-text.mappings",
+        "term-mapping-to-coding#term-mapping.target",
+        "term-mapping-to-coding#term-mapping.match",
+        "term-mapping-to-coding#term-mapping.purpose",
+        "null-flavour-to-data-absent-reason#null-flavour.terminology_id",
+        "null-flavour-to-data-absent-reason#null-flavour.code_string",
+        "null-flavour-to-data-absent-reason#null-flavour.value",
+        "null-flavour-to-data-absent-reason#null-flavour.observation-data-absent-reason",
+        "null-flavour-to-data-absent-reason#fhir:iso21090-nullflavor",
+        "dv-text-to-string#dv-text.value",
+        "dv-text-to-string#dv-text.formatting",
+        "dv-text-to-string#dv-text.formatting.xhtml",
+        "dv-text-to-string#dv-text.language",
+        "dv-text-to-string#dv-text.encoding",
+        "dv-text-to-string#dv-text.hyperlink",
+        "dv-text-to-string#dv-text.mappings",
     ];
 
     public static FhirValue FhirOf(string fhirType, string json, FhirVersion version = FhirVersion.R4) =>

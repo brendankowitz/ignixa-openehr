@@ -25,6 +25,12 @@ public sealed partial class DataTypeConverter : IDataTypeConverter
         return (dv, targetFhirType) switch
         {
             (DvBoolean source, FhirBoolean) => BooleanToFhir(source, options),
+            (CodePhrase source, FhirCoding) => CodePhraseToFhir(source, options),
+            (DvCodedText source, FhirCodeableConcept) => CodedTextToCodeableConcept(source, options),
+            (DvCodedText source, FhirCoding) => CodedTextToCoding(source, options),
+            (TermMapping source, FhirCoding) => TermMappingToFhir(source, options),
+            (NullFlavour source, FhirCodeableConcept or FhirExtension) => NullFlavourToFhir(source, targetFhirType, options),
+            (DvText source, FhirString or FhirMarkdown) when source is not DvCodedText => TextToFhir(source, targetFhirType, options),
             (DvQuantity source, FhirQuantity) => QuantityToFhir(source, FullQuantity, options),
             (DvQuantity source, FhirSimpleQuantity) => QuantityToFhir(source, SimpleQuantity, options),
             (DvQuantity source, FhirMoney) => MoneyToFhir(source, options),
@@ -54,6 +60,15 @@ public sealed partial class DataTypeConverter : IDataTypeConverter
         return (value.FhirType, targetRmType) switch
         {
             (FhirBoolean, RmDvBoolean) => BooleanToOpenEhr(value),
+            (FhirCoding, RmCodePhrase) => CodingToCodePhrase(value, options),
+            (FhirCoding, RmDvCodedText) => CodingToCodedText(value, options),
+            (FhirCodeableConcept, RmDvCodedText) => CodeableConceptToCodedText(value, options),
+            (FhirCoding, RmTermMapping) => CodingToTermMapping(value, options),
+            (FhirCodeableConcept, RmNullFlavour) => CodeableConceptToNullFlavour(value, options),
+            (FhirExtension, RmNullFlavour) => ExtensionToNullFlavour(value, options),
+            (FhirCoding, RmDvText) => CodingToText(value),
+            (FhirCodeableConcept, RmDvText) => CodeableConceptToText(value),
+            (FhirString or FhirMarkdown, RmDvText) => TextToOpenEhr(value),
             (FhirQuantity, RmDvQuantity) => QuantityToOpenEhr(value, FullQuantity),
             (FhirSimpleQuantity, RmDvQuantity) => QuantityToOpenEhr(value, SimpleQuantity),
             (FhirMoney, RmDvQuantity) => MoneyToOpenEhr(value),
@@ -115,7 +130,9 @@ public sealed partial class DataTypeConverter : IDataTypeConverter
         var kind => kind.ToString(),
     };
 
-    /// <summary>The RM type name of a registered RM object, otherwise its CLR type name.</summary>
+    /// <summary>The RM type name of a registered RM object (NULL_FLAVOUR for <see cref="NullFlavour"/>), otherwise its CLR type name.</summary>
     private static string SourceName(object dv) =>
-        RmTypeRegistry.TryGetByClrType(dv.GetType(), out var info) ? info.RmName : dv.GetType().FullName ?? dv.GetType().Name;
+        dv is NullFlavour ? RmNullFlavour
+        : RmTypeRegistry.TryGetByClrType(dv.GetType(), out var info) ? info.RmName
+        : dv.GetType().FullName ?? dv.GetType().Name;
 }
