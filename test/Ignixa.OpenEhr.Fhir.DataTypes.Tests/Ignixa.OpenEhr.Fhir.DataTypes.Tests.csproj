@@ -17,6 +17,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Fhir.DataTypes\Ignixa.OpenEhr.Fhir.DataTypes.csproj" />
+    <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The vendored HL7 openEHR data-type-mapping RI fixtures, linked (not copied into the project) under ri-fixtures/ in the test output. -->
+    <None Include="..\..\vendor\hl7-openehr-datatype-ri\fixtures\**\*.json" LinkBase="ri-fixtures" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

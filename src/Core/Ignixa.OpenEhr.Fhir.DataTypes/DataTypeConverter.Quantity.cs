@@ -22,9 +22,13 @@ namespace Ignixa.OpenEhr.Fhir.DataTypes;
 /// otherwise the quantity's own unit.
 /// </para>
 /// <para>
-/// Money has no system element: a DV_QUANTITY becomes Money when its <c>units_system</c> is absent or ISO
-/// 4217 (the constant is then reported as not carried); any other system is refused. A currency display
-/// name has no Money element either and is reported rather than encoded.
+/// Money has no system element. IG f2e891a row <c>dv-quantity.money.units_system</c> is lossless/lossless:
+/// <c>currency</c>'s required binding entails ISO 4217, and reading Money supplies the same constant back,
+/// so an ISO 4217 <c>units_system</c> is carried without an issue (the RI at 048cb61 still reports it). Any
+/// other system is refused under <c>units_system[not-iso-4217]</c>. That row also refuses an <b>absent</b>
+/// <c>units_system</c>; this converter still accepts one as ISO 4217, a known divergence kept until the
+/// absent case is decided separately. <c>units_display_name</c> travels in the <c>rendered-value</c>
+/// extension on <c>_currency</c>, which <c>rendered-value</c>'s <c>code</c> context allows.
 /// </para>
 /// <para>
 /// DV_ORDINAL and DV_SCALE have no data-type converter. The IG maps them only inside an archetype-aware
@@ -41,6 +45,7 @@ public sealed partial class DataTypeConverter
     private const string FhirMoney = "Money";
     private const string RmDvQuantity = "DV_QUANTITY";
     private const string Iso4217 = "urn:iso:std:iso:4217";
+    private const string RenderedValueUrl = "http://hl7.org/fhir/StructureDefinition/rendered-value";
     private const string MoneyRow = "dv-quantity-to-money#dv-quantity.money.";
     private const string QuantityRow = "dv-quantity-to-quantity#dv-quantity.";
     private const string SimpleQuantityRow = "dv-quantity-to-simple-quantity#dv-quantity.simple.";
@@ -49,7 +54,7 @@ public sealed partial class DataTypeConverter
     private static readonly QuantityProfile SimpleQuantity = new(FhirSimpleQuantity, SimpleQuantityRow + "value", SimpleQuantityRow + "magnitude_status", CarriesComparator: false);
     private static readonly string[] QuantityMembers = ["value", "comparator", "unit", "system", "code", "extension"];
     private static readonly string[] QuantityExtensions = [PrecisionUrl, AccuracyUrl];
-    private static readonly string[] MoneyMembers = ["value", "_value", "currency"];
+    private static readonly string[] MoneyMembers = ["value", "_value", "currency", "_currency"];
 
     private static ConversionResult<FhirValue> QuantityToFhir(DvQuantity source, QuantityProfile profile, ConversionOptions options)
     {
@@ -339,15 +344,13 @@ public sealed partial class DataTypeConverter
             AddFatal(issues, $"{path}.magnitude", MoneyRow + "magnitude", $"magnitude {source.Magnitude} is not a finite number.");
         }
 
-        // Money has no system element: an absent units_system implies ISO 4217 and the constant itself is
-        // dropped (as the RI does); any other system names units that are not a currency.
-        if (source.UnitsSystem == Iso4217)
+        // IG row units_system is lossless/lossless: Money has no system element, but currency's required
+        // binding entails ISO 4217 and MoneyToOpenEhr supplies the same constant back, so nothing is lost. An
+        // absent units_system is still accepted as ISO 4217 here (see the type remarks); any other system names
+        // units that are not a currency.
+        if (!string.IsNullOrWhiteSpace(source.UnitsSystem) && source.UnitsSystem != Iso4217)
         {
-            AddWarning(issues, $"{path}.units_system", MoneyRow + "units_system", $"Money has no system element, so units_system {Iso4217} was not carried; Money.currency is ISO 4217 by definition.");
-        }
-        else if (!string.IsNullOrWhiteSpace(source.UnitsSystem))
-        {
-            AddFatal(issues, $"{path}.units_system", MoneyRow + "units_system", $"units_system '{source.UnitsSystem}' is not {Iso4217}, so the quantity is not an amount of money.");
+            AddFatal(issues, $"{path}.units_system", MoneyRow + "units_system.not-iso-4217", $"units_system '{source.UnitsSystem}' is not {Iso4217}, so the quantity is not an amount of money.");
         }
 
         if (source.Units is null || !CurrencyCode().IsMatch(source.Units))
@@ -357,30 +360,24 @@ public sealed partial class DataTypeConverter
 
         if (source.Precision < -1)
         {
-            AddFatal(issues, $"{path}.precision", MoneyRow + "magnitude", $"precision {source.Precision} is below -1, the RM's 'unlimited'.");
-        }
-
-        // The Money mapping has rows only for magnitude, units and units_system; the remaining drops cite none.
-        if (source.UnitsDisplayName is not null)
-        {
-            AddWarning(issues, $"{path}.units_display_name", ledgerRow: null, "Money has no element for a currency display name, so units_display_name was not carried.");
+            AddFatal(issues, $"{path}.precision", MoneyRow + "precision", $"precision {source.Precision} is below -1, the RM's 'unlimited'.");
         }
 
         if (!IsKnownStatus(source.MagnitudeStatus))
         {
-            AddFatal(issues, $"{path}.magnitude_status", ledgerRow: null, $"magnitude_status '{source.MagnitudeStatus}' is not one of =, <, <=, >, >=, ~.");
+            AddFatal(issues, $"{path}.magnitude_status", MoneyRow + "magnitude_status", $"magnitude_status '{source.MagnitudeStatus}' is not one of =, <, <=, >, >=, ~.");
         }
         else if (source.MagnitudeStatus is not (null or "="))
         {
-            AddWarning(issues, $"{path}.magnitude_status", ledgerRow: null, $"Money has no comparator, so magnitude_status '{source.MagnitudeStatus}' was not carried.");
+            AddWarning(issues, $"{path}.magnitude_status", MoneyRow + "magnitude_status", $"Money has no comparator, so magnitude_status '{source.MagnitudeStatus}' was not carried.");
         }
 
         if (source.Accuracy is not null || source.AccuracyIsPercent is not null)
         {
-            AddWarning(issues, $"{path}.accuracy", ledgerRow: null, "Money has no accuracy, so accuracy and accuracy_is_percent were not carried.");
+            AddWarning(issues, $"{path}.accuracy", MoneyRow + "accuracy", "Money has no accuracy, so accuracy and accuracy_is_percent were not carried.");
         }
 
-        ReportOrderedDrops(source, path, normalRangeRow: null, otherReferenceRangesRow: null, normalStatusRow: null, issues);
+        ReportOrderedDrops(source, path, MoneyRow + "normal_range", MoneyRow + "other_reference_ranges", MoneyRow + "normal_status", issues);
         return FhirOutcome(FhirMoney, options, issues, () =>
         {
             JsonObject json = new() { ["value"] = source.Magnitude };
@@ -390,6 +387,15 @@ public sealed partial class DataTypeConverter
             }
 
             json["currency"] = source.Units;
+            if (source.UnitsDisplayName is not null)
+            {
+                // IG row units_display_name: rendered-value declares code among its contexts, so it sits on _currency.
+                json["_currency"] = new JsonObject
+                {
+                    ["extension"] = new JsonArray(new JsonObject { ["url"] = RenderedValueUrl, ["valueString"] = source.UnitsDisplayName }),
+                };
+            }
+
             return json;
         });
     }
@@ -431,7 +437,19 @@ public sealed partial class DataTypeConverter
 
         foreach (var (url, extension) in ReadPrimitiveExtensions(json, "_value", PrecisionUrl, issues))
         {
-            quantity.Precision = ReadPrecisionExtension(extension, $"Money._value.extension[{ExtensionName(url)}]", MoneyRow + "magnitude", issues);
+            quantity.Precision = ReadPrecisionExtension(extension, $"Money._value.extension[{ExtensionName(url)}]", MoneyRow + "precision", issues);
+        }
+
+        foreach (var (_, extension) in ReadPrimitiveExtensions(json, "_currency", RenderedValueUrl, issues))
+        {
+            if (TryReadString(extension["valueString"], out var display))
+            {
+                quantity.UnitsDisplayName = display;
+            }
+            else
+            {
+                AddFatal(issues, "Money._currency.extension[rendered-value]", MoneyRow + "units_display_name", "The rendered-value extension must carry a valueString.");
+            }
         }
 
         ReportUnknownMembers(json, FhirMoney, MoneyMembers, issues);

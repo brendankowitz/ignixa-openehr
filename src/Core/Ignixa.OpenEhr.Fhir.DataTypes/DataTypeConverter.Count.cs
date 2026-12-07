@@ -13,6 +13,13 @@ namespace Ignixa.OpenEhr.Fhir.DataTypes;
 /// UCUM <c>1</c>) and <c>integer-to-integer</c> (the Foundation <c>Integer</c>, a CLR <see cref="int"/>, and
 /// FHIR <c>integer</c>, <c>unsignedInt</c> and <c>positiveInt</c>).
 /// </summary>
+/// <remarks>
+/// Fidelity choice: the IG rows <c>fhir-count-system</c> and <c>fhir-count-code</c> are unmapped in both
+/// directions, and a <c>Count.system</c>/<c>Count.code</c> holding the cnt-3 constants (UCUM, <c>1</c>) carries
+/// no information DV_COUNT lacks. This converter nonetheless follows the reference implementation (RI 048cb61),
+/// which reports each member whenever it is present, so reading a Count that states the constants is lossy.
+/// Writing a Count emits the constants and reports nothing for them, because nothing is lost in that direction.
+/// </remarks>
 public sealed partial class DataTypeConverter
 {
     private const string FhirCount = "Count";
@@ -145,14 +152,28 @@ public sealed partial class DataTypeConverter
             AddWarning(issues, $"{path}.unit", ledgerRow: null, "DV_COUNT has no unit, so Count.unit was not carried.");
         }
 
-        if (json.TryGetPropertyValue("system", out var system) && !(TryReadString(system, out var systemText) && systemText == Ucum))
+        // IG rows fhir:count.system and fhir:count.code are unmapped in both directions; the reference
+        // implementation reports them whenever present, even as the cnt-3 constants, which carry nothing.
+        if (json.TryGetPropertyValue("system", out var system))
         {
-            AddWarning(issues, $"{path}.system", CountRow + "fhir:count.system", $"A Count system other than {Ucum} has no DV_COUNT counterpart and was not carried.");
+            AddWarning(
+                issues,
+                $"{path}.system",
+                CountRow + "fhir:count.system",
+                TryReadString(system, out var systemText) && systemText == Ucum
+                    ? $"Count.system is the cnt-3 constant {Ucum}, which has no DV_COUNT counterpart."
+                    : $"A Count system other than {Ucum} has no DV_COUNT counterpart and was not carried.");
         }
 
-        if (json.TryGetPropertyValue("code", out var code) && !(TryReadString(code, out var codeText) && codeText == "1"))
+        if (json.TryGetPropertyValue("code", out var code))
         {
-            AddWarning(issues, $"{path}.code", CountRow + "fhir:count.code", "A Count code other than UCUM '1' has no DV_COUNT counterpart and was not carried.");
+            AddWarning(
+                issues,
+                $"{path}.code",
+                CountRow + "fhir:count.code",
+                TryReadString(code, out var codeText) && codeText == "1"
+                    ? "Count.code is the cnt-3 constant '1', which has no DV_COUNT counterpart."
+                    : "A Count code other than UCUM '1' has no DV_COUNT counterpart and was not carried.");
         }
 
         foreach (var (url, _) in ReadExtensions(json, path, QuantityExtensions, issues))

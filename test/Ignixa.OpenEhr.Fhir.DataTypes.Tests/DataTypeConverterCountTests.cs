@@ -76,10 +76,8 @@ public class DataTypeConverterCountTests
     }
 
     [Theory]
-    [InlineData("""{"value":3,"system":"http://unitsofmeasure.org","code":"1"}""", 3L, null)]
-    [InlineData("""{"value":10,"comparator":">=","system":"http://unitsofmeasure.org","code":"1"}""", 10L, ">=")]
     [InlineData("""{"value":7}""", 7L, null)]
-    [InlineData("""{"value":3.0,"code":"1"}""", 3L, null)]
+    [InlineData("""{"value":10,"comparator":">="}""", 10L, ">=")]
     [InlineData("""{"value":4294967296}""", 4294967296L, null)]
     [InlineData("""{"value":1e2}""", 100L, null)]
     [InlineData("""{"value":250E-1}""", 25L, null)]
@@ -93,6 +91,34 @@ public class DataTypeConverterCountTests
         var dv = result.Value.ShouldBeOfType<DvCount>();
         dv.Magnitude.ShouldBe(magnitude);
         dv.MagnitudeStatus.ShouldBe(status);
+    }
+
+    [Theory]
+    [InlineData("""{"value":3,"system":"http://unitsofmeasure.org","code":"1"}""", 3L, null, true, true)]
+    [InlineData("""{"value":10,"comparator":">=","system":"http://unitsofmeasure.org","code":"1"}""", 10L, ">=", true, true)]
+    [InlineData("""{"value":3.0,"code":"1"}""", 3L, null, false, true)]
+    public void GivenCountWithCnt3Constants_WhenToOpenEhr_ThenMagnitudeCarriedAndConstantsReported(string json, long magnitude, string? status, bool system, bool code)
+    {
+        // IG rows fhir:count.system / fhir:count.code are unmapped/unmapped: DV_COUNT has nowhere to hold them,
+        // even when they are the cnt-3 constants. The RI (dv-count-to-count/01 fhir-to-openehr) reports both.
+        var result = _converter.ToOpenEhr(FhirOf("Count", json), "DV_COUNT", ConversionOptions.Default);
+
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+        var dv = result.Value.ShouldBeOfType<DvCount>();
+        dv.Magnitude.ShouldBe(magnitude);
+        dv.MagnitudeStatus.ShouldBe(status);
+        var expected = new List<(string, ConversionIssueSeverity, string?)>();
+        if (system)
+        {
+            expected.Add(Warning("Count.system", CountRow + "fhir:count.system"));
+        }
+
+        if (code)
+        {
+            expected.Add(Warning("Count.code", CountRow + "fhir:count.code"));
+        }
+
+        result.ShouldHaveIssues([.. expected]);
     }
 
     [Fact]
@@ -119,7 +145,7 @@ public class DataTypeConverterCountTests
     }
 
     [Theory]
-    [InlineData("""{"code":"1"}""", "Count.value[absent]")]
+    [InlineData("""{}""", "Count.value[absent]")]
     [InlineData("""{"value":2.5}""", "Count.value")]
     [InlineData("""{"value":1e30}""", "Count.value")]
     [InlineData("""{"value":1e-30}""", "Count.value")]
@@ -134,6 +160,15 @@ public class DataTypeConverterCountTests
 
         result.ShouldBeUnmapped();
         result.ShouldHaveIssues(Fatal(path, CountRow + "dv-count.magnitude"));
+    }
+
+    [Fact]
+    public void GivenCountWithCodeButNoValue_WhenToOpenEhr_ThenUnmappedAndCodeStillReported()
+    {
+        var result = _converter.ToOpenEhr(FhirOf("Count", """{"code":"1"}"""), "DV_COUNT", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Count.value[absent]", CountRow + "dv-count.magnitude"), Warning("Count.code", CountRow + "fhir:count.code"));
     }
 
     [Fact]

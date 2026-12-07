@@ -14,7 +14,18 @@ namespace Ignixa.OpenEhr.Fhir.DataTypes;
 /// </summary>
 /// <remarks>
 /// An unbounded side is the absence of that FHIR bound, which round-trips exactly. FHIR cannot say a
-/// bound is exclusive, so an excluded bound is kept and reported, and every inbound bound is inclusive.
+/// bound is inclusive or exclusive, so the <c>_included</c> flag of every bounded side is reported (an
+/// excluded bound is kept, carried as inclusive), and every inbound bound is inclusive.
+/// <para>
+/// Fidelity choice: the IG rows <c>dv-interval-lower-included</c> and <c>dv-interval-upper-included</c> are
+/// unmapped in both directions, and their prose treats an inclusive bound as FHIR's convention, which could be
+/// read as nothing lost when the flag is <see langword="true"/>. This converter instead follows the reference
+/// implementation (RI 048cb61), which reports the flag whenever it is present, so an interval with a bounded
+/// side is lossy toward FHIR even when every bound is inclusive. The RM always carries the flag, so a caller
+/// cannot tell a stated inclusive bound from a defaulted one; reporting keeps that visible. Reading FHIR sets
+/// each present bound inclusive, as the lower-included row directs, and an absent bound not included, as the RM
+/// invariant requires for an unbounded side.
+/// </para>
 /// Each bound converts under its own mapping (Range bounds as <c>SimpleQuantity</c>) with its issues
 /// rooted at <c>DV_INTERVAL.lower</c> or <c>DV_INTERVAL.upper</c>.
 /// </remarks>
@@ -103,11 +114,27 @@ public sealed partial class DataTypeConverter
             return null;
         }
 
-        if (!included)
+        var node = BoundJson(bound, path, side, period, issues);
+
+        // The IG row is unmapped in both directions and the reference implementation reports the flag
+        // whenever it is present, whatever its value: FHIR has no element that states it. The RM always
+        // carries the flag for a bounded side, so it is reported for every bound that was carried.
+        if (node is not null)
         {
-            AddWarning(issues, $"{path}_included", IntervalRow + $"{side}_included", $"FHIR cannot state an exclusive bound, so the {side} bound is carried as inclusive.");
+            AddWarning(
+                issues,
+                $"{path}_included",
+                IntervalRow + $"{side}_included",
+                included
+                    ? $"FHIR has no element for {side}_included; the {side} bound is inclusive only by FHIR's convention."
+                    : $"FHIR cannot state an exclusive bound, so the {side} bound is carried as inclusive.");
         }
 
+        return node;
+    }
+
+    private static JsonNode? BoundJson(DvOrdered bound, string path, string side, bool period, List<ConversionIssue> issues)
+    {
         switch (bound, period)
         {
             case (DvQuantity quantity, false):

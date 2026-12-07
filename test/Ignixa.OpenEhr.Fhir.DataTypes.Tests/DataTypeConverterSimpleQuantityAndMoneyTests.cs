@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.Fhir.DataTypes.Tests.ConversionAssertions;
 
@@ -101,39 +102,58 @@ public class DataTypeConverterSimpleQuantityAndMoneyTests
     }
 
     [Fact]
-    public void GivenConsultationFeeFixture01_WhenToFhirMoney_ThenIso4217SystemDropReportedAtMoneyUnitsSystemRow()
+    public void GivenConsultationFeeFixture01_WhenToFhirMoney_ThenIso4217SystemCarriedByTheCurrencyBindingLosslessly()
     {
         var source = new DvQuantity { Magnitude = 125.0, Units = "EUR", UnitsSystem = Iso4217 };
 
-        var result = _converter.ToFhir(source, "Money", ConversionOptions.Default);
-
-        // Money has no element for the code system, so the constant ISO 4217 URN is dropped, as the RI warns.
-        result.ShouldBeLossy("Money", """{"value":125,"currency":"EUR"}""");
-        result.ShouldHaveIssues(Warning("DV_QUANTITY.units_system", MoneyRow + "units_system"));
+        // IG f2e891a row dv-quantity.money.units_system is lossless/lossless: the constant is entailed by
+        // currency's required binding and supplied back on read. The RI at 048cb61 still warns here.
+        _converter.ToFhir(source, "Money", ConversionOptions.Default).ShouldBeLossless("Money", """{"value":125,"currency":"EUR"}""");
     }
 
     [Fact]
-    public void GivenDisplayNameAndPrecision_WhenToFhirMoney_ThenPrecisionCarriedAndDisplayNameDropReported()
+    public void GivenDisplayNameAndPrecision_WhenToFhirMoney_ThenPrecisionAndRenderedCurrencyCarried()
     {
-        var source = new DvQuantity { Magnitude = 12.5, Units = "EUR", UnitsDisplayName = "€", Precision = 2 };
+        var source = new DvQuantity { Magnitude = 12.5, Units = "EUR", UnitsSystem = Iso4217, UnitsDisplayName = "€", Precision = 2 };
 
-        var result = _converter.ToFhir(source, "Money", ConversionOptions.Default);
-
-        result.ShouldBeLossy(
+        _converter.ToFhir(source, "Money", ConversionOptions.Default).ShouldBeLossless(
             "Money",
-            $$$"""{"value":12.5,"_value":{"extension":[{"url":"{{{PrecisionUrl}}}","valueInteger":2}]},"currency":"EUR"}""");
-        result.ShouldHaveIssues(Warning("DV_QUANTITY.units_display_name", null));
+            $$$"""{"value":12.5,"_value":{"extension":[{"url":"{{{PrecisionUrl}}}","valueInteger":2}]},"currency":"EUR","_currency":{"extension":[{"url":"{{{RenderedValueUrl}}}","valueString":"€"}]}}""");
+    }
+
+    [Theory]
+    [InlineData(FhirVersion.R4)]
+    [InlineData(FhirVersion.R5)]
+    public void GivenDisplayNameAndPrecision_WhenMoneyRoundTripsInEitherFhirVersion_ThenEveryFieldReturnsLosslessly(FhirVersion version)
+    {
+        var options = ConversionOptions.Default with { FhirVersion = version };
+        var source = new DvQuantity { Magnitude = 12.5, Units = "EUR", UnitsSystem = Iso4217, UnitsDisplayName = "€", Precision = 2 };
+
+        var fhir = _converter.ToFhir(source, "Money", options).ShouldBeLossless(
+            "Money",
+            $$$"""{"value":12.5,"_value":{"extension":[{"url":"{{{PrecisionUrl}}}","valueInteger":2}]},"currency":"EUR","_currency":{"extension":[{"url":"{{{RenderedValueUrl}}}","valueString":"€"}]}}""");
+        fhir.FhirVersion.ShouldBe(version);
+        var back = _converter.ToOpenEhr(fhir, "DV_QUANTITY", options);
+
+        back.Issues.ShouldBeEmpty();
+        back.Fidelity.ShouldBe(Fidelity.Lossless);
+        var dv = back.Value.ShouldBeOfType<DvQuantity>();
+        dv.Magnitude.ShouldBe(12.5);
+        dv.Units.ShouldBe("EUR");
+        dv.UnitsSystem.ShouldBe(Iso4217);
+        dv.UnitsDisplayName.ShouldBe("€");
+        dv.Precision.ShouldBe(2);
     }
 
     [Theory]
     [InlineData("http://unitsofmeasure.org")]
     [InlineData("urn:iso:std:iso:4217:2015")]
-    public void GivenIncompatibleUnitsSystem_WhenToFhirMoney_ThenUnmappedAtMoneyUnitsSystemRow(string system)
+    public void GivenIncompatibleUnitsSystem_WhenToFhirMoney_ThenUnmappedAtNotIso4217Row(string system)
     {
         var result = _converter.ToFhir(new DvQuantity { Magnitude = 1, Units = "EUR", UnitsSystem = system }, "Money", ConversionOptions.Default);
 
         result.ShouldBeUnmapped();
-        result.ShouldHaveIssues(Fatal("DV_QUANTITY.units_system", MoneyRow + "units_system"));
+        result.ShouldHaveIssues(Fatal("DV_QUANTITY.units_system", MoneyRow + "units_system.not-iso-4217"));
     }
 
     [Theory]
@@ -149,9 +169,10 @@ public class DataTypeConverterSimpleQuantityAndMoneyTests
     }
 
     [Fact]
-    public void GivenStatusAccuracyAndRanges_WhenToFhirMoney_ThenEachDropReportedWithoutLedgerRow()
+    public void GivenStatusAccuracyAndRanges_WhenToFhirMoney_ThenEachDropReportedAtItsUnmappedMoneyRow()
     {
-        // The Money mapping has rows only for magnitude, units and units_system; nothing cites another.
+        // IG f2e891a rows dv-quantity.money.magnitude_status, accuracy, normal_range, other_reference_ranges and
+        // normal_status: unmapped/unmapped, settled.
         var source = new DvQuantity
         {
             Magnitude = 10,
@@ -168,20 +189,20 @@ public class DataTypeConverterSimpleQuantityAndMoneyTests
 
         result.ShouldBeLossy("Money", """{"value":10,"currency":"USD"}""");
         result.ShouldHaveIssues(
-            Warning("DV_QUANTITY.magnitude_status", null),
-            Warning("DV_QUANTITY.accuracy", null),
-            Warning("DV_QUANTITY.normal_range", null),
-            Warning("DV_QUANTITY.other_reference_ranges", null),
-            Warning("DV_QUANTITY.normal_status", null));
+            Warning("DV_QUANTITY.magnitude_status", MoneyRow + "magnitude_status"),
+            Warning("DV_QUANTITY.accuracy", MoneyRow + "accuracy"),
+            Warning("DV_QUANTITY.normal_range", MoneyRow + "normal_range"),
+            Warning("DV_QUANTITY.other_reference_ranges", MoneyRow + "other_reference_ranges"),
+            Warning("DV_QUANTITY.normal_status", MoneyRow + "normal_status"));
     }
 
     [Fact]
-    public void GivenNegativePrecisionBelowMinusOne_WhenToFhirMoney_ThenUnmappedAtMoneyMagnitudeRow()
+    public void GivenNegativePrecisionBelowMinusOne_WhenToFhirMoney_ThenUnmappedAtMoneyPrecisionRow()
     {
         var result = _converter.ToFhir(new DvQuantity { Magnitude = 1, Units = "EUR", Precision = -2 }, "Money", ConversionOptions.Default);
 
         result.ShouldBeUnmapped();
-        result.ShouldHaveIssues(Fatal("DV_QUANTITY.precision", MoneyRow + "magnitude"));
+        result.ShouldHaveIssues(Fatal("DV_QUANTITY.precision", MoneyRow + "precision"));
     }
 
     [Fact]
@@ -210,27 +231,38 @@ public class DataTypeConverterSimpleQuantityAndMoneyTests
     }
 
     [Fact]
-    public void GivenMoneyWithInvalidPrecisionExtension_WhenToOpenEhr_ThenUnmappedAtMoneyMagnitudeRow()
+    public void GivenMoneyWithInvalidPrecisionExtension_WhenToOpenEhr_ThenUnmappedAtMoneyPrecisionRow()
     {
         var json = $$$"""{"value":12.5,"_value":{"extension":[{"url":"{{{PrecisionUrl}}}","valueInteger":-2}]},"currency":"EUR"}""";
 
         var result = _converter.ToOpenEhr(FhirOf("Money", json), "DV_QUANTITY", ConversionOptions.Default);
 
         result.ShouldBeUnmapped();
-        result.ShouldHaveIssues(Fatal("Money._value.extension[quantity-precision]", MoneyRow + "magnitude"));
+        result.ShouldHaveIssues(Fatal("Money._value.extension[quantity-precision]", MoneyRow + "precision"));
     }
 
     [Fact]
-    public void GivenRenderedCurrency_WhenMoneyToOpenEhr_ThenNotReadAsDisplayNameAndDropReported()
+    public void GivenRenderedCurrency_WhenMoneyToOpenEhr_ThenReadAsUnitsDisplayName()
     {
-        // No IG row maps the currency rendering to units_display_name, so it is not a round-trip carrier.
+        // IG f2e891a row dv-quantity.money.units_display_name ↔ Money.currency.extension[rendered-value], lossless/lossless.
         var json = $$$"""{"value":12.5,"currency":"EUR","_currency":{"extension":[{"url":"{{{RenderedValueUrl}}}","valueString":"€"}]}}""";
 
         var result = _converter.ToOpenEhr(FhirOf("Money", json), "DV_QUANTITY", ConversionOptions.Default);
 
-        result.Fidelity.ShouldBe(Fidelity.Lossy);
-        result.Value.ShouldBeOfType<DvQuantity>().UnitsDisplayName.ShouldBeNull();
-        result.ShouldHaveIssues(Warning("Money._currency", null));
+        result.Issues.ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Lossless);
+        result.Value.ShouldBeOfType<DvQuantity>().UnitsDisplayName.ShouldBe("€");
+    }
+
+    [Fact]
+    public void GivenRenderedCurrencyWithoutValueString_WhenMoneyToOpenEhr_ThenUnmappedAtDisplayNameRow()
+    {
+        var json = $$$"""{"value":12.5,"currency":"EUR","_currency":{"extension":[{"url":"{{{RenderedValueUrl}}}","valueCode":"€"}]}}""";
+
+        var result = _converter.ToOpenEhr(FhirOf("Money", json), "DV_QUANTITY", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Money._currency.extension[rendered-value]", MoneyRow + "units_display_name"));
     }
 
     [Theory]
@@ -255,8 +287,10 @@ public class DataTypeConverterSimpleQuantityAndMoneyTests
         var result = _converter.ToOpenEhr(FhirOf("Money", json), "DV_QUANTITY", ConversionOptions.Default);
 
         result.Fidelity.ShouldBe(Fidelity.Lossy);
+        result.Value.ShouldBeOfType<DvQuantity>().UnitsDisplayName.ShouldBeNull();
         result.ShouldHaveIssues(
             Warning("Money.id", null),
-            Warning("Money._currency", null));
+            Warning("Money._currency.id", null),
+            Warning("Money._currency.extension[http://example.org/x]", null));
     }
 }

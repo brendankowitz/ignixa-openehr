@@ -17,6 +17,12 @@ public class DataTypeConverterIntervalTests
     private const string Row = "dv-interval-to-range#dv-interval.";
     private const string SimpleRow = "dv-quantity-to-simple-quantity#dv-quantity.simple.";
     private const string QuantityRow = "dv-quantity-to-quantity#dv-quantity.";
+    private const string CountRow = "dv-count-to-count#";
+
+    // FHIR states no bound's inclusivity, so every carried bound reports its _included flag (IG rows
+    // dv-interval.lower_included / upper_included, unmapped/unmapped; RI fixture dv-interval-to-range/01).
+    private static readonly (string, ConversionIssueSeverity, string?) LowerIncluded = Warning("DV_INTERVAL.lower_included", Row + "lower_included");
+    private static readonly (string, ConversionIssueSeverity, string?) UpperIncluded = Warning("DV_INTERVAL.upper_included", Row + "upper_included");
 
     private readonly DataTypeConverter _converter = new();
 
@@ -26,21 +32,26 @@ public class DataTypeConverterIntervalTests
     private static string MmolJson(string value) => $$$"""{"value":{{{value}}},"unit":"mmol/L","system":"{{{Ucum}}}","code":"mmol/L"}""";
 
     [Fact]
-    public void GivenReferenceRangeFixture01_WhenToFhirRange_ThenLossless()
+    public void GivenReferenceRangeFixture01_WhenToFhirRange_ThenBoundsCarriedAndInclusiveFlagsReported()
     {
         var source = new DvInterval<DvQuantity> { Lower = Mmol(3.5), Upper = Mmol(5.0), LowerIncluded = true, UpperIncluded = true };
 
-        _converter.ToFhir(source, "Range", ConversionOptions.Default)
-            .ShouldBeLossless("Range", $$$"""{"low":{{{MmolJson("3.5")}}},"high":{{{MmolJson("5")}}}}""");
+        var result = _converter.ToFhir(source, "Range", ConversionOptions.Default);
+
+        result.ShouldBeLossy("Range", $$$"""{"low":{{{MmolJson("3.5")}}},"high":{{{MmolJson("5")}}}}""");
+        result.ShouldHaveIssues(LowerIncluded, UpperIncluded);
     }
 
     [Fact]
-    public void GivenUpperUnboundedFixture02_WhenToFhirRange_ThenHighOmitted()
+    public void GivenUpperUnboundedFixture02_WhenToFhirRange_ThenHighOmittedAndOnlyLowerFlagReported()
     {
+        // The RI fixture omits both flags and is lossless there; the RM always holds lower_included for a bound.
         var source = new DvInterval<DvOrdered> { Lower = Mmol(140), LowerIncluded = true, UpperUnbounded = true };
 
-        _converter.ToFhir(source, "Range", ConversionOptions.Default)
-            .ShouldBeLossless("Range", $$$"""{"low":{{{MmolJson("140")}}}}""");
+        var result = _converter.ToFhir(source, "Range", ConversionOptions.Default);
+
+        result.ShouldBeLossy("Range", $$$"""{"low":{{{MmolJson("140")}}}}""");
+        result.ShouldHaveIssues(LowerIncluded);
     }
 
     [Fact]
@@ -51,7 +62,7 @@ public class DataTypeConverterIntervalTests
         var result = _converter.ToFhir(source, "Range", ConversionOptions.Default);
 
         result.ShouldBeLossy("Range", $$$"""{"low":{{{MmolJson("3.5")}}},"high":{{{MmolJson("5")}}}}""");
-        result.ShouldHaveIssues(Warning("DV_INTERVAL.lower_included", Row + "lower_included"));
+        result.ShouldHaveIssues(LowerIncluded, UpperIncluded);
     }
 
     [Fact]
@@ -59,9 +70,12 @@ public class DataTypeConverterIntervalTests
     {
         var source = new DvInterval<DvCount> { Lower = new DvCount { Magnitude = 1 }, Upper = new DvCount { Magnitude = 4 }, LowerIncluded = true, UpperIncluded = true };
 
-        _converter.ToFhir(source, "Range", ConversionOptions.Default).ShouldBeLossless(
+        var result = _converter.ToFhir(source, "Range", ConversionOptions.Default);
+
+        result.ShouldBeLossy(
             "Range",
             $$$"""{"low":{"value":1,"system":"{{{Ucum}}}","code":"1"},"high":{"value":4,"system":"{{{Ucum}}}","code":"1"}}""");
+        result.ShouldHaveIssues(LowerIncluded, UpperIncluded);
     }
 
     [Fact]
@@ -77,7 +91,9 @@ public class DataTypeConverterIntervalTests
         result.ShouldBeLossy("Range", $$$"""{"low":{{{MmolJson("3.5")}}},"high":{{{MmolJson("5")}}}}""");
         result.ShouldHaveIssues(
             Warning("DV_INTERVAL.upper.magnitude_status", SimpleRow + "magnitude_status"),
-            Warning("DV_INTERVAL.upper.units_system", QuantityRow + "units_system"));
+            Warning("DV_INTERVAL.upper.units_system", QuantityRow + "units_system"),
+            LowerIncluded,
+            UpperIncluded);
     }
 
     [Theory]
@@ -99,16 +115,18 @@ public class DataTypeConverterIntervalTests
         result.ShouldBeLossy(
             "Range",
             $$$"""{"low":{"value":1,"system":"{{{Ucum}}}","code":"1"},"high":{"value":4,"system":"{{{Ucum}}}","code":"1"}}""");
-        result.ShouldHaveIssues(Warning("DV_INTERVAL.upper.magnitude_status", SimpleRow + "magnitude_status"));
+        result.ShouldHaveIssues(Warning("DV_INTERVAL.upper.magnitude_status", SimpleRow + "magnitude_status"), LowerIncluded, UpperIncluded);
     }
 
     [Fact]
-    public void GivenCountBoundWithEqualsStatus_WhenToFhirRange_ThenLossless()
+    public void GivenCountBoundWithEqualsStatus_WhenToFhirRange_ThenOnlyTheInclusiveFlagReported()
     {
         var source = new DvInterval<DvCount> { Lower = new DvCount { Magnitude = 1, MagnitudeStatus = "=" }, LowerIncluded = true, UpperUnbounded = true };
 
-        _converter.ToFhir(source, "Range", ConversionOptions.Default)
-            .ShouldBeLossless("Range", $$$"""{"low":{"value":1,"system":"{{{Ucum}}}","code":"1"}}""");
+        var result = _converter.ToFhir(source, "Range", ConversionOptions.Default);
+
+        result.ShouldBeLossy("Range", $$$"""{"low":{"value":1,"system":"{{{Ucum}}}","code":"1"}}""");
+        result.ShouldHaveIssues(LowerIncluded);
     }
 
     [Fact]
@@ -208,7 +226,7 @@ public class DataTypeConverterIntervalTests
     }
 
     [Fact]
-    public void GivenDateTimeBounds_WhenToFhirPeriod_ThenLosslessPeriod()
+    public void GivenDateTimeBounds_WhenToFhirPeriod_ThenPeriodAndInclusiveFlagsReported()
     {
         var source = new DvInterval<DvDateTime>
         {
@@ -218,8 +236,10 @@ public class DataTypeConverterIntervalTests
             UpperIncluded = true,
         };
 
-        _converter.ToFhir(source, "Period", ConversionOptions.Default)
-            .ShouldBeLossless("Period", """{"start":"2026-03-01T10:00:00Z","end":"2026-03-01T11:30:00+01:00"}""");
+        var result = _converter.ToFhir(source, "Period", ConversionOptions.Default);
+
+        result.ShouldBeLossy("Period", """{"start":"2026-03-01T10:00:00Z","end":"2026-03-01T11:30:00+01:00"}""");
+        result.ShouldHaveIssues(LowerIncluded, UpperIncluded);
     }
 
     [Fact]
@@ -227,7 +247,10 @@ public class DataTypeConverterIntervalTests
     {
         var source = new DvInterval<DvDate> { Lower = new DvDate { Value = "20260301" }, LowerIncluded = true, UpperUnbounded = true };
 
-        _converter.ToFhir(source, "Period", ConversionOptions.Default).ShouldBeLossless("Period", """{"start":"2026-03-01"}""");
+        var result = _converter.ToFhir(source, "Period", ConversionOptions.Default);
+
+        result.ShouldBeLossy("Period", """{"start":"2026-03-01"}""");
+        result.ShouldHaveIssues(LowerIncluded);
     }
 
     [Fact]
@@ -267,11 +290,12 @@ public class DataTypeConverterIntervalTests
     }
 
     [Fact]
-    public void GivenCountRange_WhenToOpenEhrCountInterval_ThenCountBounds()
+    public void GivenCountRange_WhenToOpenEhrCountInterval_ThenCountBoundsAndCnt3ConstantsReported()
     {
         var result = _converter.ToOpenEhr(FhirOf("Range", $$$"""{"low":{"value":1,"system":"{{{Ucum}}}","code":"1"}}"""), "DV_INTERVAL<DV_COUNT>", ConversionOptions.Default);
 
-        result.Fidelity.ShouldBe(Fidelity.Lossless);
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+        result.ShouldHaveIssues(Warning("Range.low.system", CountRow + "fhir:count.system"), Warning("Range.low.code", CountRow + "fhir:count.code"));
         result.Value.ShouldBeOfType<DvInterval<DvCount>>().Lower.ShouldNotBeNull().Magnitude.ShouldBe(1);
     }
 
@@ -294,7 +318,12 @@ public class DataTypeConverterIntervalTests
         var result = _converter.ToOpenEhr(FhirOf("Range", json), "DV_INTERVAL<DV_COUNT>", ConversionOptions.Default);
 
         result.ShouldBeUnmapped();
-        result.ShouldHaveIssues(Fatal("Range.high.comparator", SimpleRow + "magnitude_status"));
+        result.ShouldHaveIssues(
+            Fatal("Range.high.comparator", SimpleRow + "magnitude_status"),
+            Warning("Range.low.system", CountRow + "fhir:count.system"),
+            Warning("Range.low.code", CountRow + "fhir:count.code"),
+            Warning("Range.high.system", CountRow + "fhir:count.system"),
+            Warning("Range.high.code", CountRow + "fhir:count.code"));
     }
 
     [Theory]
@@ -323,8 +352,13 @@ public class DataTypeConverterIntervalTests
         var dates = new DvInterval<DvDate> { Lower = new DvDate { Value = "202603" }, LowerIncluded = true, UpperUnbounded = true };
         var dateTimes = new DvInterval<DvDateTime> { Lower = new DvDateTime { Value = "202603" }, Upper = new DvDateTime { Value = "202604" }, LowerIncluded = true, UpperIncluded = true };
 
-        _converter.ToFhir(dates, "Period", ConversionOptions.Default).ShouldBeLossless("Period", """{"start":"2026-03"}""");
-        _converter.ToFhir(dateTimes, "Period", ConversionOptions.Default).ShouldBeLossless("Period", """{"start":"2026-03","end":"2026-04"}""");
+        var dateResult = _converter.ToFhir(dates, "Period", ConversionOptions.Default);
+        var dateTimeResult = _converter.ToFhir(dateTimes, "Period", ConversionOptions.Default);
+
+        dateResult.ShouldBeLossy("Period", """{"start":"2026-03"}""");
+        dateResult.ShouldHaveIssues(LowerIncluded);
+        dateTimeResult.ShouldBeLossy("Period", """{"start":"2026-03","end":"2026-04"}""");
+        dateTimeResult.ShouldHaveIssues(LowerIncluded, UpperIncluded);
     }
 
     [Fact]
