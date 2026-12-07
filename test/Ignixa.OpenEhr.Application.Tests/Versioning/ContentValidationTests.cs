@@ -201,7 +201,7 @@ public sealed class ContentValidationTests
             new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
-            .ShouldBe("$.name.value: " + CanonicalJsonError);
+            .ShouldBe("/name/value: " + CanonicalJsonError);
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
@@ -233,7 +233,7 @@ public sealed class ContentValidationTests
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
 
         string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
-        error.ShouldBe("$.other_details.items[0].value.accuracy: " + CanonicalJsonError);
+        error.ShouldBe("/other_details/items[0]/value/accuracy: " + CanonicalJsonError);
         error.ShouldNotContain(Inexact.ToString(System.Globalization.CultureInfo.InvariantCulture));
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }

@@ -148,35 +148,26 @@ internal sealed record VersionPlan(
     }
 
     /// <summary>
-    /// Checks <paramref name="content"/> as the server will commit it, without changing the caller's object, and returns
-    /// the plan's own copy with the server's values in place; or null, with the reasons in <paramref name="errors"/>.
-    /// What the server fills in itself is not reported: a create's uid (always replaced by the new version uid, whatever
-    /// the caller sent; LOCATABLE.uid is optional otherwise) and an EHR_STATUS's missing subject (PARTY_SELF). Only
-    /// content that passes is copied, since the copy is a JSON round trip that content with, say, a null container
-    /// element cannot make; content that passes but still has no canonical JSON form is reported at its JSON path.
+    /// Returns the plan's own copy of <paramref name="content"/> with the server's values in place, once that copy
+    /// satisfies the RM; or null, with the reasons in <paramref name="errors"/>. The caller's object is only read, by the
+    /// serializer, which locates a failure by declared attribute names and list indices alone; the validator, whose paths
+    /// follow the runtime containers, sees only the copy, whose containers are the reader's own lists and dictionaries.
+    /// Content with no canonical JSON form (a null container element, a value JSON cannot hold, an object of an
+    /// unregistered type) is reported at its path. What the server fills in itself is not reported, since the copy is
+    /// checked with it in place: a create's uid (always replaced by the new version uid, whatever the caller sent;
+    /// LOCATABLE.uid is optional otherwise) and an EHR_STATUS's missing subject (PARTY_SELF).
     /// </summary>
     private static T? ValidatedCopy<T>(T content, VersionOperation operation, List<string> errors)
         where T : Locatable
     {
         ArgumentNullException.ThrowIfNull(content);
 
-        // The validator and the serializer throw for an object whose own type is not a registered RM type, and an
+        // The serializer and the validator throw for an object whose own type is not a registered RM type, and an
         // in-process caller can pass an unregistered CLR subtype; that is invalid input like any other. Objects of such
-        // types nested deeper are not walked by the validator and fail the copy below, at their path.
+        // types nested deeper fail the copy below, at their path.
         if (!RmTypeRegistry.TryGetByClrType(content.GetType(), out _))
         {
             errors.Add("/: the content is not of a registered RM type.");
-            return null;
-        }
-
-        bool replacesUid = operation == VersionOperation.Create;
-        bool defaultsSubject = content is EhrStatus { Subject: null };
-        List<string> missing = [.. RmValidator.CheckMandatory(content)
-            .Where(issue => !(replacesUid && IsAtOrBelow(issue.Path, "/uid")) && !(defaultsSubject && issue.Path == "/subject"))
-            .Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];
-        if (missing.Count > 0)
-        {
-            errors.AddRange(missing);
             return null;
         }
 
@@ -193,7 +184,7 @@ internal sealed record VersionPlan(
             return null;
         }
 
-        if (replacesUid)
+        if (operation == VersionOperation.Create)
         {
             copy.Uid = null;
         }
@@ -203,21 +194,17 @@ internal sealed record VersionPlan(
             status.Subject ??= new PartySelf();
         }
 
-        // The check above skips what the server fills in, by path; but the validator visits a shared instance once, at
-        // its first path, so an incomplete uid that is also used deeper in the graph is reported only under /uid and
-        // skipped. The copy is a tree with the server's values in place, so checking it with nothing skipped catches that.
-        List<string> incomplete = [.. RmValidator.CheckMandatory(copy).Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];
-        if (incomplete.Count > 0)
+        // The copy is a tree, so an object the caller used in two places (say an incomplete uid that is also a reference
+        // id deeper in) is checked at each of them, not only where the server replaces it.
+        List<string> missing = [.. RmValidator.CheckMandatory(copy).Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];
+        if (missing.Count > 0)
         {
-            errors.AddRange(incomplete);
+            errors.AddRange(missing);
             return null;
         }
 
         return copy;
     }
-
-    private static bool IsAtOrBelow(string path, string attributePath) =>
-        path == attributePath || path.StartsWith(attributePath + "/", StringComparison.Ordinal);
 
     private static Preceding? ReadContributionPreceding(VersionOperation operation, ObjectVersionId? uid, List<string> errors)
     {

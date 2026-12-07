@@ -2,6 +2,9 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Collections;
+using System.Collections.Specialized;
+using System.Globalization;
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.Ehrs;
@@ -20,11 +23,17 @@ namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 public sealed class ProblemRedactionTests
 {
     private const string Marker = "Zq7Secret";
+
+    // The keys under which a caller's list that is also a dictionary presents its elements: one that reads as an index.
+    private const long NumericKey = 4242424242;
+    private const string TextKey = Marker + "Key";
     private static readonly TenantId Tenant = ApplicationHarness.TenantA;
     private static readonly Guid Elsewhere = Guid.Parse("5d0c2a8e-2f61-4b55-9a1e-7f3b9c4d2e10");
-    // DV_DATE_TIME.accuracy is typed Any, so an in-process caller can hang any RM object there and the validator walks it;
-    // TRANSLATION_DETAILS.author is a Hash, whose null entries the validator reports under their keys. The keys are the
-    // caller's data: one with path punctuation, one indistinguishable from a list index.
+
+    // DV_DATE_TIME.accuracy is typed object in the CLR, so an in-process caller can hang any RM object there, here a
+    // TRANSLATION_DETAILS whose author Hash has null entries under the caller's keys; the serializer rejects it where it
+    // hangs (a DV_DURATION slot), before reaching a key. The keys are the caller's data: one with path punctuation, one
+    // indistinguishable from a list index.
     private static readonly string[] KeyedEntries = [Marker + "]/name[0", "4242424242"];
     private readonly ApplicationHarness _app = new();
 
@@ -366,7 +375,7 @@ public sealed class ProblemRedactionTests
 
         OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
         ShouldNotEcho(invalid, KeyedEntries);
-        invalid.Errors.ShouldContain(e => e.StartsWith("/context/start_time/accuracy/author: ", StringComparison.Ordinal));
+        invalid.Errors.ShouldHaveSingleItem().ShouldStartWith("/context/start_time/accuracy: ");
     }
 
     [Fact]
@@ -386,7 +395,56 @@ public sealed class ProblemRedactionTests
 
         OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
         ShouldNotEcho(invalid, KeyedEntries);
-        invalid.Errors.ShouldContain(e => e.StartsWith("/other_details/items[0]/value/accuracy/author: ", StringComparison.Ordinal));
+        invalid.Errors.ShouldHaveSingleItem().ShouldStartWith("/other_details/items[0]/value/accuracy: ");
+    }
+
+    [Fact]
+    public async Task GivenItemTreeItemsListThatIsAlsoADictionary_WhenUpdatingTheEhrStatus_ThenTheErrorsKeepTheIndicesButNotTheKeysAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.OtherDetails = new ItemTree
+        {
+            Name = new DvText { Value = "Tree" },
+            ArchetypeNodeId = "at0001",
+
+            // Elements without their mandatory name.
+            Items = new KeyedList<Item>((NumericKey, new Element { ArchetypeNodeId = "at0002" }), (TextKey, new Element { ArchetypeNodeId = "at0003" })),
+        };
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
+            new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
+
+        OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
+        ShouldNotEcho(invalid, NumericKey.ToString(CultureInfo.InvariantCulture), TextKey);
+        invalid.Errors.Count.ShouldBe(2);
+        invalid.Errors[0].ShouldStartWith("/other_details/items[0]/name: ");
+        invalid.Errors[1].ShouldStartWith("/other_details/items[1]/name: ");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenCommitterIdentifiersListThatIsAlsoADictionary_WhenCreatingAComposition_ThenTheErrorsKeepTheIndicesButNotTheKeysAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        var committer = new PartyIdentified
+        {
+            Name = "Dr Keyed",
+
+            // Identifiers without their mandatory id.
+            Identifiers = new KeyedList<DvIdentifier>((NumericKey, new DvIdentifier { Type = "MRN" }), (TextKey, new DvIdentifier { Type = "MRN" })),
+        };
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await CreateCompositionAsync(ehr.EhrId, new AuditInput(Committer: committer));
+
+        OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
+        ShouldNotEcho(invalid, NumericKey.ToString(CultureInfo.InvariantCulture), TextKey);
+        invalid.Errors.Count.ShouldBe(2);
+        invalid.Errors[0].ShouldStartWith("committer/identifiers[0]/id: ");
+        invalid.Errors[1].ShouldStartWith("committer/identifiers[1]/id: ");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
 
@@ -450,4 +508,44 @@ public sealed class ProblemRedactionTests
     private Task<OpenEhrResult<ContributionView>> CommitAsync(Guid ehrId, params ContributionVersionInput[] versions) =>
         _app.CommitContribution.HandleAsync(
             new CommitContributionCommand(Tenant, ehrId, versions, AuditInput.Empty), CancellationToken.None);
+
+    /// <summary>
+    /// A list that also presents its elements as a dictionary under caller-chosen keys: an in-process caller can put one
+    /// in any RM list attribute, and code that recognises a map by the runtime <see cref="IDictionary"/> sees the keys.
+    /// </summary>
+    private sealed class KeyedList<T> : List<T>, IDictionary
+    {
+        private readonly OrderedDictionary _entries = new();
+
+        public KeyedList(params (object Key, T Value)[] entries)
+        {
+            foreach ((object key, T value) in entries)
+            {
+                Add(value);
+                _entries.Add(key, value);
+            }
+        }
+
+        ICollection IDictionary.Keys => _entries.Keys;
+
+        ICollection IDictionary.Values => _entries.Values;
+
+        bool IDictionary.IsReadOnly => true;
+
+        bool IDictionary.IsFixedSize => true;
+
+        object? IDictionary.this[object key]
+        {
+            get => _entries[key];
+            set => throw new NotSupportedException();
+        }
+
+        void IDictionary.Add(object key, object? value) => throw new NotSupportedException();
+
+        bool IDictionary.Contains(object key) => _entries.Contains(key);
+
+        IDictionaryEnumerator IDictionary.GetEnumerator() => _entries.GetEnumerator();
+
+        void IDictionary.Remove(object key) => throw new NotSupportedException();
+    }
 }

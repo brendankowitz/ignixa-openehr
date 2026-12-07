@@ -134,8 +134,7 @@ public sealed class UnregisteredRmSubtypeTests
     [Fact]
     public async Task GivenCompositionWithAnUnregisteredSubtypeNestedInIt_WhenCreatingIt_ThenInvalidAtItsPathAndNothingIsCommitted()
     {
-        // The validator does not walk objects of unregistered types and the serializer reports them at their path, so a
-        // nested one needs no check of its own.
+        // The serializer reports an object of an unregistered type at its path, so a nested one needs no check of its own.
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         int commits = _app.UnitOfWork.Commits.Count;
         Composition composition = OpenEhrTestRm.Composition();
@@ -144,7 +143,7 @@ public sealed class UnregisteredRmSubtypeTests
         OpenEhrResult<VersionView> result = await CreateCompositionAsync(ehr.EhrId, composition, AuditInput.Empty);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
-            .ShouldBe("$.name: the content cannot be represented in canonical JSON.");
+            .ShouldBe("/name: the content cannot be represented in canonical JSON.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 

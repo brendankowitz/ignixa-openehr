@@ -101,11 +101,11 @@ internal static class CommitAudits
     }
 
     /// <summary>
-    /// Checks a supplied committer or description as the RM requires and returns the audit's own copy of it, or null
-    /// (with the reasons in <paramref name="errors"/>, by field and path) when it is absent or invalid. Like content, it
-    /// is copied only once it passes, through its canonical JSON form, so the committed audit never shares an object
-    /// with the caller; one that passes but has no canonical JSON form is reported at the names-and-indices part of its
-    /// JSON path, since the serializer's reason may quote the value.
+    /// Returns the audit's own copy of a supplied committer or description once it satisfies the RM, or null (with the
+    /// reasons in <paramref name="errors"/>, by field and path) when it is absent or invalid. As for content (see
+    /// <see cref="VersionPlan"/>), only the serializer reads the caller's object: one with no canonical JSON form is
+    /// reported at the names-and-indices part of its JSON path, since the serializer's reason may quote the value, and
+    /// the RM rules are checked on the copy, so the committed audit never shares an object with the caller.
     /// </summary>
     private static T? ValidatedCopy<T>(T? value, string field, List<string> errors)
         where T : class
@@ -115,38 +115,38 @@ internal static class CommitAudits
             return null;
         }
 
-        // As for content (see VersionPlan): an unregistered CLR subtype would make the validator throw.
+        // As for content: an unregistered CLR subtype would make the serializer and the validator throw.
         if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out _))
         {
             errors.Add($"{field}: the value is not of a registered RM type.");
             return null;
         }
 
-        List<string> missing = [.. RmValidator.CheckMandatory(value)
-            .Select(issue => $"{FieldPath(field, issue.Path)}: {issue.Message}")];
+        T copy;
+        try
+        {
+            copy = ContentSnapshot.Of(value);
+        }
+        catch (OpenEhrJsonException ex)
+        {
+            errors.Add($"{FieldPath(field, ContentSnapshot.SafeJsonPath(ex.JsonPath))}: the value cannot be represented in canonical JSON.");
+            return null;
+        }
+
+        List<string> missing = [.. RmValidator.CheckMandatory(copy)
+            .Select(issue => $"{FieldPath(field, ContentSnapshot.SafeRmPath(issue.Path))}: {issue.Message}")];
         if (missing.Count > 0)
         {
             errors.AddRange(missing);
             return null;
         }
 
-        try
-        {
-            return ContentSnapshot.Of(value);
-        }
-        catch (OpenEhrJsonException ex)
-        {
-            // "$.name.value" becomes "/name/value", the form the RM issues above use.
-            string path = ContentSnapshot.SafeJsonPath(ex.JsonPath)[1..].Replace('.', '/');
-            errors.Add($"{field}{path}: the value cannot be represented in canonical JSON.");
-            return null;
-        }
+        return copy;
     }
 
-    // The field is the validated object's root ("/"), so its path within the field is appended only below the root, and
-    // only as far as it is safe to report (no Hash keys).
-    private static string FieldPath(string field, string rmPath) =>
-        ContentSnapshot.SafeRmPath(rmPath) is var path && path == "/" ? field : field + path;
+    // The field is the validated object's root ("/"), so a safe path within it is appended only below the root.
+    private static string FieldPath(string field, string safePath) => safePath == "/" ? field : field + safePath;
+
     private static DvCodedText? ResolveChangeType(VersionOperation operation, DvCodedText? supplied, List<string> errors)
     {
         if (supplied is null)
