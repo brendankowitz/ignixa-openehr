@@ -41,7 +41,7 @@ public static class TemplateValidator
 
     private static string? PathId(object value) => NodeId(value) is { } id && OperationalTemplate.IsNodeId(id) ? id : null;
 
-    private static bool Conforms(object value, RmTypeInfo? type, string expected, CObject constraint, RmAttributeInfo? storage)
+    private static bool Conforms(object value, RmTypeInfo? type, string expected, CObject constraint)
     {
         if (type is null)
         {
@@ -49,19 +49,19 @@ public static class TemplateValidator
         }
 
         return RmTypeConformance.ConformsTo(type, expected) || (value is DvInterval<DvOrdered> interval
-            && storage?.TryResolveValueType(expected, out var closure) is true && type == closure.Storage
+            && RmTypeRegistry.TryGet(expected, out var closure) && closure.RmGenericName == "DV_INTERVAL"
             && (interval.Lower is not null || interval.Upper is not null)
-            && FitsIntervalBound(interval.Lower, closure.Logical.FindAttribute("lower")!)
-            && FitsIntervalBound(interval.Upper, closure.Logical.FindAttribute("upper")!));
+            && FitsIntervalBound(interval.Lower, closure.FindAttribute("lower")!)
+            && FitsIntervalBound(interval.Upper, closure.FindAttribute("upper")!));
     }
 
-    // DV_ORDERED.normal_range stores a broad CLR closure even when the bounds prove a narrower RM closure.
+    // The builder and canonical reader can both materialize the broad CLR interval closure.
     private static bool FitsIntervalBound(DvOrdered? bound, RmAttributeInfo expected) =>
         bound is null || (RmTypeRegistry.TryGetByClrType(bound.GetType(), out var type) && RmTypeConformance.ConformsTo(type, expected.RmTypeName));
 
-    private static bool MatchesType(object value, RmTypeInfo? type, TemplateNode node, RmAttributeInfo? storage) =>
-        Conforms(value, type, node.Effective.RmTypeName, node.Effective, storage)
-        && (ReferenceEquals(node.UseSite, node.Effective) || Conforms(value, type, node.UseSite.RmTypeName, node.Effective, storage));
+    private static bool MatchesType(object value, RmTypeInfo? type, TemplateNode node) =>
+        Conforms(value, type, node.Effective.RmTypeName, node.Effective)
+        && (ReferenceEquals(node.UseSite, node.Effective) || Conforms(value, type, node.UseSite.RmTypeName, node.Effective));
 
     private static bool MatchesId(object value, TemplateNode node) =>
         node.Effective is ArchetypeSlot || node.NodeId is null || NodeId(value) == node.NodeId;
@@ -71,10 +71,10 @@ public static class TemplateValidator
         private const int MaxDepth = 256;
         private readonly HashSet<object> _active = new(ReferenceEqualityComparer.Instance);
 
-        public void Visit(object value, TemplateNode node, string path, List<TemplateValidationIssue> issues, RmAttributeInfo? storage = null)
+        public void Visit(object value, TemplateNode node, string path, List<TemplateValidationIssue> issues)
         {
             RmTypeRegistry.TryGetByClrType(value.GetType(), out var type);
-            if (!MatchesType(value, type, node, storage))
+            if (!MatchesType(value, type, node))
             {
                 issues.Add(new(path, "rm-type", $"The value does not conform to {node.Effective.RmTypeName}."));
                 return;
@@ -229,7 +229,7 @@ public static class TemplateValidator
                 else if (descent.Nodes.Count != 0)
                 {
                     var valuePath = PathId(value) is { } id ? path + "[" + id + "]" : path;
-                    Match(value, member, descent.Nodes, valuePath, single: true, issues);
+                    Match(value, descent.Nodes, valuePath, single: true, issues);
                 }
 
                 return;
@@ -237,7 +237,7 @@ public static class TemplateValidator
 
             if (value is IList list)
             {
-                CheckCollection(list, member, attribute.Cardinality, descent.Nodes, path, issues);
+                CheckCollection(list, attribute.Cardinality, descent.Nodes, path, issues);
                 return;
             }
 
@@ -246,7 +246,6 @@ public static class TemplateValidator
 
         private void CheckCollection(
             IList list,
-            RmAttributeInfo member,
             Cardinality? cardinality,
             IReadOnlyList<TemplateNode> nodes,
             string path,
@@ -293,7 +292,7 @@ public static class TemplateValidator
 
                 if (nodes.Count != 0)
                 {
-                    candidates.Add(Match(item, member, nodes, itemPath, single: false, issues));
+                    candidates.Add(Match(item, nodes, itemPath, single: false, issues));
                 }
             }
 
@@ -309,7 +308,7 @@ public static class TemplateValidator
         }
 
         private List<int> Match(
-            object value, RmAttributeInfo member, IReadOnlyList<TemplateNode> nodes, string path, bool single, List<TemplateValidationIssue> issues)
+            object value, IReadOnlyList<TemplateNode> nodes, string path, bool single, List<TemplateValidationIssue> issues)
         {
             RmTypeRegistry.TryGetByClrType(value.GetType(), out var type);
             List<int> matches = [];
@@ -319,7 +318,7 @@ public static class TemplateValidator
             for (var i = 0; i < nodes.Count; i++)
             {
                 var node = nodes[i];
-                if (!MatchesType(value, type, node, member))
+                if (!MatchesType(value, type, node))
                 {
                     continue;
                 }
@@ -337,7 +336,7 @@ public static class TemplateValidator
                 }
 
                 var branch = new List<TemplateValidationIssue>();
-                Visit(value, node, path, branch, member);
+                Visit(value, node, path, branch);
                 if (branch.Count == 0)
                 {
                     matches.Add(i);

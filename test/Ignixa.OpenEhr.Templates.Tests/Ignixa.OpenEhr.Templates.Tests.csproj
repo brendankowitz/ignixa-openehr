@@ -29,6 +29,7 @@
   <ItemGroup>
     <None Include="../../vendor/openehr-cnf-templates/**/*.opt" LinkBase="cnf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../vendor/openehr-cnf-compositions/compositions/CANONICAL_JSON/*.json" LinkBase="cnf-json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openehr-cnf-compositions/query/data_load/compositions/*.composition.json" LinkBase="cnf-query-json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Original test content authored in this repository (MIT), copied under TestData/. -->
     <None Update="TestData/**/*.opt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
