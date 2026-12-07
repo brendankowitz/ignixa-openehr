@@ -51,9 +51,9 @@ internal sealed partial class ToFhirRun
         {
             using var attribution = Issues.Attribute(mapping.Name, null);
             var matches = Matches(mapping, scope, out var valid);
-            if (mapping.With.Value is not null && mapping.FollowedBy.Count == 0)
+            if (mapping.With.Value is not null && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null && mapping.Manual.Count == 0)
             {
-                ExecuteLeafConstant(mapping, scope, matches, valid);
+                ExecuteConstant(mapping, scope, matches, valid);
                 return;
             }
 
@@ -73,13 +73,15 @@ internal sealed partial class ToFhirRun
     }
 
     /// <summary>
-    /// A leaf mapping with a <c>with.value</c> constant writes it once per invocation, as openFHIR's
-    /// handleHardcodedIteration does (core ToFhirMappingEngine.java:243-246 and 412-415 at 554a83b5): at the first match
-    /// whose <c>openehrCondition</c> holds, or, when the path finds no data, once at the preceding occurrence if the
-    /// condition holds there. An invalid path (it does not parse, or names an RM attribute that does not exist) is
-    /// reported and writes nothing: it is not absent data.
+    /// A mapping with a <c>with.value</c> constant (and no reference, slot or manual) writes it once per invocation and
+    /// does not run its <c>followedBy</c>, as openFHIR's handleHardcodedIteration does (core
+    /// ToFhirMappingEngine.java:243-246 and 412-415 at 554a83b5: the hardcoded branch precedes the per-data-point one and
+    /// instantiates and populates one element without recursing into children): at the first match whose
+    /// <c>openehrCondition</c> holds, or, for a leaf whose path finds no data, once at the preceding occurrence if the
+    /// condition holds there. A mapping with <c>followedBy</c> and no data writes nothing. An invalid path (it does not
+    /// parse, or names an RM attribute that does not exist) is reported and writes nothing: it is not absent data.
     /// </summary>
-    private void ExecuteLeafConstant(Mapping mapping, MappingScope scope, IReadOnlyList<RmSelection> matches, bool valid)
+    private void ExecuteConstant(Mapping mapping, MappingScope scope, IReadOnlyList<RmSelection> matches, bool valid)
     {
         if (!valid)
         {
@@ -88,11 +90,11 @@ internal sealed partial class ToFhirRun
 
         var at = matches.Count > 0
             ? matches.FirstOrDefault(match => Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
-            : Holds(mapping.OpenEhrCondition, scope.OpenEhrRoot, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir) ? scope.OpenEhrRoot : null;
+            : mapping.FollowedBy.Count == 0 && Holds(mapping.OpenEhrCondition, scope.OpenEhrRoot, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir) ? scope.OpenEhrRoot : null;
         if (at is not null)
         {
             using var occurrence = Issues.Attribute(mapping.Name, at.Path.Text);
-            ExecuteOccurrence(mapping, at, scope);
+            ExecuteOccurrence(mapping, at, scope, runChildren: false);
         }
     }
 
@@ -116,7 +118,7 @@ internal sealed partial class ToFhirRun
         return matches;
     }
 
-    private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope)
+    private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope, bool runChildren = true)
     {
         if (TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType))
         {
@@ -163,7 +165,10 @@ internal sealed partial class ToFhirRun
             WriteValue(mapping, match, target, isLeaf: mapping.FollowedBy.Count == 0);
         }
 
-        ExecuteAll(mapping.FollowedBy, inner);
+        if (runChildren)
+        {
+            ExecuteAll(mapping.FollowedBy, inner);
+        }
     }
 
     /// <summary>

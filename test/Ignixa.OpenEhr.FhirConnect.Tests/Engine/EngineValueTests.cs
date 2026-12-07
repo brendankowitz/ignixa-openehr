@@ -206,6 +206,36 @@ public class EngineValueTests
     }
 
     [Fact]
+    public void GivenAWithValueConstantOnAMappingWithFollowedByAndData_WhenMapping_ThenItIsWrittenOnceAndTheChildrenDoNotRun()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "constant"
+                  with:
+                    fhir: "$resource.note.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.test.v1]"
+                    value: "seen"
+                  followedBy:
+                    mappings:
+                      - name: "child"
+                        with:
+                          fhir: "$resource.component.code.text"
+                          openehr: "items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event(
+            "2024-02-15T10:00:00Z",
+            Cluster(ClusterArchetype, Element("at0004", DvText("first"))),
+            Cluster(ClusterArchetype, Element("at0004", DvText("second")))))));
+
+        var observation = SingleResource(result);
+        Items(observation, "note").Select(note => (string?)note!["text"]).ShouldBe(["seen"]);
+        observation.ContainsKey("component").ShouldBeFalse();
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenAWithValueConstantOnAFhirToOpenEhrMapping_WhenMapping_ThenItDoesNotApply()
     {
         var repository = Load(
