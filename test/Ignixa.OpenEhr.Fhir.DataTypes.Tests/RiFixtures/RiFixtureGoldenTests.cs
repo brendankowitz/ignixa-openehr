@@ -79,6 +79,12 @@ public sealed class RiFixtureGoldenTests
             && stems.Any(s => k.StartsWith(s + "/", StringComparison.Ordinal)));
         RiCatalog.ExpectedDifferences.Keys.Intersect(RiCatalog.ReaderRejections.Keys).ShouldBeEmpty();
 
+        // No unclaimed direction is let off with "differs somehow": each that yields a value pins its exact expectation.
+        var unclaimed = UnclaimedValueDirections().ToList();
+        unclaimed.Count.ShouldBe(RiCatalog.UnclaimedValueDirections);
+        unclaimed.Where(k => RiCatalog.ExpectedDifferences.GetValueOrDefault(k) is not { Count: > 0 } && RiCatalog.IgSupersessions.GetValueOrDefault(k)?.ExpectedJson is null)
+            .ShouldBeEmpty("unclaimed directions that yield a value without an exact declared difference set or expected value");
+
         foreach (var stem in stems)
         {
             var (mapping, name) = Split(stem);
@@ -97,9 +103,7 @@ public sealed class RiFixtureGoldenTests
         var definition = RiCatalog.InScope[mapping];
         var key = RiCatalog.Key(mapping, stem, direction);
         var supersession = RiCatalog.IgSupersessions.GetValueOrDefault(key);
-        var claimed = RiFixtureFiles.Claimed(mapping, stem).Contains(direction);
-        var riFidelity = direction == RiDirection.ToFhir ? RiCatalog.RiFidelity[$"{mapping}/{stem}"].ToFhir : RiCatalog.RiFidelity[$"{mapping}/{stem}"].ToOpenEhr;
-        var expectedFidelity = supersession?.Fidelity ?? riFidelity;
+        var expectedFidelity = ExpectedFidelity(mapping, stem, direction);
 
         var openEhr = RiFixtureFiles.Read(mapping, stem, RiFixtureFiles.OpenEhrSuffix);
         var fhir = RiFixtureFiles.Read(mapping, stem, RiFixtureFiles.FhirSuffix);
@@ -112,9 +116,7 @@ public sealed class RiFixtureGoldenTests
         }
 
         var (fidelity, issues, produced) = Convert(definition, direction, openEhr, fhir);
-        var partner = supersession?.ExpectedJson is { } igJson
-            ? JsonNode.Parse(igJson)!
-            : direction == RiDirection.ToFhir ? fhir : openEhr;
+        var partner = ExpectedPartner(mapping, stem, direction);
 
         var report = $"{key}: fidelity {fidelity}, issues [{string.Join("; ", issues.Select(i => $"{i.Severity} {i.Path}: {i.Message}"))}], produced {RiJson.Show(produced)}";
 
@@ -148,10 +150,7 @@ public sealed class RiFixtureGoldenTests
             return;
         }
 
-        // A supersession that only changes fidelity leaves the RI pairing claim in force; one that states its own
-        // expected value is compared against that value.
-        var mustReproduce = claimed || supersession?.ExpectedJson is not null;
-        ValueFailures(direction, mustReproduce, partner, produced, issues, declared)
+        ValueFailures(direction, partner, produced, issues, declared)
             .ShouldBeEmpty($"{report}; partner {RiJson.Show(partner)}");
     }
 
@@ -160,11 +159,11 @@ public sealed class RiFixtureGoldenTests
     {
         var (_, issues, produced) = ConvertCase("code-phrase-to-coding", "01-snomed-concept", RiDirection.ToFhir);
         var partner = RiFixtureFiles.Read("code-phrase-to-coding", "01-snomed-concept", RiFixtureFiles.FhirSuffix);
-        ValueFailures(RiDirection.ToFhir, mustReproduce: true, partner, produced!, issues, []).ShouldBeEmpty();
+        ValueFailures(RiDirection.ToFhir, partner, produced!, issues, []).ShouldBeEmpty();
 
         produced!["userSelected"] = true;
 
-        ValueFailures(RiDirection.ToFhir, mustReproduce: true, partner, produced, issues, [])
+        ValueFailures(RiDirection.ToFhir, partner, produced, issues, [])
             .ShouldBe(["undeclared difference: $.userSelected added (true)"]);
     }
 
@@ -173,13 +172,31 @@ public sealed class RiFixtureGoldenTests
     {
         var (_, issues, produced) = ConvertCase("dv-quantity-to-quantity", "01-body-weight", RiDirection.ToOpenEhr);
         var partner = RiFixtureFiles.Read("dv-quantity-to-quantity", "01-body-weight", RiFixtureFiles.OpenEhrSuffix);
-        ValueFailures(RiDirection.ToOpenEhr, mustReproduce: true, partner, produced!, issues, []).ShouldBeEmpty();
+        ValueFailures(RiDirection.ToOpenEhr, partner, produced!, issues, []).ShouldBeEmpty();
         var original = produced!["magnitude"]!.DeepClone();
 
         produced["magnitude"] = 1234.5;
 
-        ValueFailures(RiDirection.ToOpenEhr, mustReproduce: true, partner, produced, issues, [])
+        ValueFailures(RiDirection.ToOpenEhr, partner, produced, issues, [])
             .ShouldBe([$"undeclared difference: $.magnitude changed (fixture {RiJson.Show(original)}, produced 1234.5)"]);
+    }
+
+    [Fact]
+    public void GivenUnclaimedDirectionOutputWithAWrongDesignator_WhenCompared_ThenTheChangeIsAFailure()
+    {
+        // 18 mo must read back as P18M (sidecar: "reads back as P18M rather than P1Y6M"); P18D still differs from
+        // the partner, so only an exact expectation for the unclaimed direction catches it.
+        const string mapping = "dv-duration-to-duration", stem = "02-multi-component";
+        var (_, issues, produced) = ConvertCase(mapping, stem, RiDirection.ToOpenEhr);
+        CaseValueFailures(mapping, stem, RiDirection.ToOpenEhr, produced!, issues).ShouldBeEmpty();
+
+        produced!["value"] = "P18D";
+
+        CaseValueFailures(mapping, stem, RiDirection.ToOpenEhr, produced, issues).ShouldBe(
+        [
+            $"declared difference did not occur: {RiCatalog.ExpectedDifferences[RiCatalog.Key(mapping, stem, RiDirection.ToOpenEhr)].ShouldHaveSingleItem()}",
+            "undeclared difference: $.value changed (fixture \"P1Y6M\", produced \"P18D\")",
+        ]);
     }
 
     [Fact]
@@ -189,7 +206,7 @@ public sealed class RiFixtureGoldenTests
         var partner = RiFixtureFiles.Read("code-phrase-to-coding", "01-snomed-concept", RiFixtureFiles.FhirSuffix);
         RiExpectedDifference stale = new("$.version", JsonDifferenceKind.Missing, "\"1\"", null, "Coding.version", "meta-test");
 
-        var failures = ValueFailures(RiDirection.ToFhir, mustReproduce: true, partner, produced!, issues, [stale]);
+        var failures = ValueFailures(RiDirection.ToFhir, partner, produced!, issues, [stale]);
 
         failures.ShouldContain($"declared difference did not occur: {stale}");
         failures.ShouldContain("declared difference $.version needs an issue at Coding.version");
@@ -216,16 +233,45 @@ public sealed class RiFixtureGoldenTests
         result.Issues.Select(i => (i.Path, i.Severity)).ShouldBe([("DV_DATE_TIME.accuracy", ConversionIssueSeverity.Warning)]);
         var produced = RiFixtureFiles.WriteFhir(result.Value!, RiCatalog.InScope[mapping].PrimitiveEnvelope);
         var partner = RiFixtureFiles.Read(mapping, stem, RiFixtureFiles.FhirSuffix);
-        ValueFailures(RiDirection.ToFhir, mustReproduce: true, partner, produced, result.Issues, []).ShouldBeEmpty();
+        ValueFailures(RiDirection.ToFhir, partner, produced, result.Issues, []).ShouldBeEmpty();
     }
+
+    private static List<string> CaseValueFailures(string mapping, string stem, RiDirection direction, JsonNode produced, IReadOnlyList<ConversionIssue> issues) =>
+        ValueFailures(direction, ExpectedPartner(mapping, stem, direction), produced, issues, RiCatalog.ExpectedDifferences.GetValueOrDefault(RiCatalog.Key(mapping, stem, direction)) ?? []);
+
+    /// <summary>The value a case is compared against: its supersession's value when it states one, else the partner fixture.</summary>
+    private static JsonNode ExpectedPartner(string mapping, string stem, RiDirection direction) =>
+        RiCatalog.IgSupersessions.GetValueOrDefault(RiCatalog.Key(mapping, stem, direction))?.ExpectedJson is { } igJson
+            ? JsonNode.Parse(igJson)!
+            : RiFixtureFiles.Read(mapping, stem, direction == RiDirection.ToFhir ? RiFixtureFiles.FhirSuffix : RiFixtureFiles.OpenEhrSuffix);
+
+    private static Fidelity ExpectedFidelity(string mapping, string stem, RiDirection direction) =>
+        RiCatalog.IgSupersessions.GetValueOrDefault(RiCatalog.Key(mapping, stem, direction))?.Fidelity
+        ?? (direction == RiDirection.ToFhir ? RiCatalog.RiFidelity[$"{mapping}/{stem}"].ToFhir : RiCatalog.RiFidelity[$"{mapping}/{stem}"].ToOpenEhr);
+
+    /// <summary>
+    /// The in-scope directions the pairing sidecar does not claim but that are expected to produce a value (not
+    /// unmapped, not a reader rejection), as <c>mapping/stem/direction</c> keys. Each is compared as exactly as a
+    /// claimed one, so each must pin its expected value through declared differences or a supersession's value.
+    /// </summary>
+    private static IEnumerable<string> UnclaimedValueDirections() =>
+        from mapping in RiCatalog.InScope.Keys.Order(StringComparer.Ordinal)
+        from stem in RiFixtureFiles.Stems(mapping)
+        from direction in new[] { RiDirection.ToFhir, RiDirection.ToOpenEhr }
+        let key = RiCatalog.Key(mapping, stem, direction)
+        where !RiFixtureFiles.Claimed(mapping, stem).Contains(direction)
+            && !RiCatalog.ReaderRejections.ContainsKey(key)
+            && ExpectedFidelity(mapping, stem, direction) != Fidelity.Unmapped
+        select key;
 
     /// <summary>
     /// The value half of a case: every difference between <paramref name="partner"/> and <paramref name="produced"/>
-    /// must match a declaration exactly (or, for an unclaimed direction, at least one must remain), and every
-    /// declaration must occur and have its issue reported.
+    /// must match a declaration exactly, and every declaration must occur and have its issue reported. A claimed
+    /// direction and an unclaimed one are held to the same rule; an unclaimed direction differs from its partner
+    /// only by the differences it declares, never by "some" difference.
     /// </summary>
     private static List<string> ValueFailures(
-        RiDirection direction, bool mustReproduce, JsonNode partner, JsonNode produced, IReadOnlyList<ConversionIssue> issues, IReadOnlyList<RiExpectedDifference> declared)
+        RiDirection direction, JsonNode partner, JsonNode produced, IReadOnlyList<ConversionIssue> issues, IReadOnlyList<RiExpectedDifference> declared)
     {
         var differences = RiJson.Differences(partner, produced).Where(d => !(direction == RiDirection.ToOpenEhr && IsImpliedTerminologyIdType(d))).ToList();
         List<string> failures = [];
@@ -242,17 +288,7 @@ public sealed class RiFixtureGoldenTests
             }
         }
 
-        var undeclared = differences.Where(d => !declared.Any(e => e.Matches(d))).ToList();
-        if (mustReproduce)
-        {
-            failures.AddRange(undeclared.Select(d => $"undeclared difference: {d}"));
-        }
-        else if (undeclared.Count == 0)
-        {
-            // The RI pair gate asserts an unclaimed direction does not reproduce its partner; so do we.
-            failures.Add("the pairing sidecar does not claim this direction, yet the output reproduces the partner");
-        }
-
+        failures.AddRange(differences.Where(d => !declared.Any(e => e.Matches(d))).Select(d => $"undeclared difference: {d}"));
         return failures;
     }
 

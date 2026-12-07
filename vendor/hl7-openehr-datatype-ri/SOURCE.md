@@ -28,7 +28,7 @@ only `directions` (the directions the RI claims reproduce the partner file), `re
 ## How the fixtures are used
 
 `test/Ignixa.OpenEhr.Fhir.DataTypes.Tests/RiFixtures/` runs every stem in both directions (openEHR to FHIR
-and FHIR to openEHR): 142 data-driven cases, one inventory fact, three meta-tests of the comparison itself,
+and FHIR to openEHR): 142 data-driven cases, one inventory fact, four meta-tests of the comparison itself,
 and one typed-construction test (see the reader rejections below). Nothing is skipped; every exception below
 is an explicit assertion. Each in-scope case asserts:
 
@@ -36,18 +36,24 @@ is an explicit assertion. Each in-scope case asserts:
   `048cb61`, since the sidecars do not state it), or the IG's where a supersession overrides it (below).
 - **Issue shape, not issue paths.** Lossless: no issues. Lossy: at least one issue, all warnings. Unmapped:
   no value and at least one fatal. Exact issue paths are asserted only where a supersession names the paths
-  the IG requires, and where a declared value difference names the issue its drop must report (the
-  `TERM_MAPPING.match` cases). The RI's own issue paths are otherwise not compared.
+  the IG requires, and where a declared value difference names the issue its drop must report
+  (`TERM_MAPPING.match`, `DV_CODED_TEXT.defining_code[with-mappings]` and
+  `Quantity.extension[quantity-accuracy][percent-unit]`). The RI's own issue paths are otherwise not compared.
 - **The whole value.** The produced JSON is compared with the whole partner file, or with the supersession's
   IG value. Comparison is JSON-semantic: numbers compare by decimal value and member order is ignored.
   Nothing is masked. A missing member, an added member and a changed value are all differences, and a
   difference is accepted only when `RiCatalog.ExpectedDifferences` declares it for that exact case: its path,
   kind, fixture value and produced value, together with its basis. A declaration that does not occur fails, as
   does one whose named issue is not reported. The meta-tests show that each of these fails: an unexpected
-  member, an altered value in a lossless case, and a stale declaration.
+  member, an altered value in a lossless case, a wrong value in an unclaimed direction, and a stale
+  declaration.
 - **Unclaimed directions.** When a sidecar's `directions` omits a direction, the RI does not claim that the
-  pair reproduces. The test asserts that direction's fidelity, and asserts that the output does *not*
-  reproduce the partner, as the RI pair gate does. Its value is not otherwise compared.
+  pair reproduces, but the direction is compared exactly like a claimed one: "differs from the partner" is
+  never enough. 27 unclaimed directions yield a value (`RiCatalog.UnclaimedValueDirections`; the rest are
+  Unmapped or reader rejections), and each declares its exact differences from the partner, derived from the
+  IG row and the sidecar's own account of the reading, not from captured output. For example, 18 `mo` must
+  read back as `P18M` (the sidecar's words), so `P18D` fails. The inventory fact fails if the count drifts or
+  any such direction has no declaration.
 - **One admitted equivalence.** From FHIR to openEHR, the writer states `"_type":"TERMINOLOGY_ID"` where the
   fixtures leave it implied; TERMINOLOGY_ID has no subtypes. Only that exact addition is accepted; a missing
   or different `_type` is a difference.

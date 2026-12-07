@@ -24,6 +24,12 @@ internal static class RiCatalog
 
     public const int FixtureFiles = 174;
 
+    /// <summary>
+    /// In-scope directions the pairing sidecar leaves unclaimed that still yield a value (expected fidelity not
+    /// unmapped, not a reader rejection). Each is pinned in <see cref="ExpectedDifferences"/>.
+    /// </summary>
+    public const int UnclaimedValueDirections = 27;
+
     /// <summary>The mapping folders the converter implements, keyed by RI mapping id.</summary>
     public static IReadOnlyDictionary<string, RiMapping> InScope { get; } = new RiMapping[]
     {
@@ -160,7 +166,7 @@ internal static class RiCatalog
             IssuePaths: []),
         ["dv-duration-to-duration/02-multi-component/ToOpenEhr"] = new(
             "row-dv-duration-to-duration--dv-duration-value-designator",
-            "As 01-six-months. The direction stays unclaimed by the pairing sidecar: the FHIR side does not reproduce the multi-component openEHR side.",
+            "As 01-six-months. The direction stays unclaimed by the pairing sidecar: 18 mo reads back as P18M, not the partner's multi-component P1Y6M, and that exact value is pinned in ExpectedDifferences.",
             Fidelity.Lossless,
             ExpectedJson: null,
             IssuePaths: []),
@@ -293,7 +299,186 @@ internal static class RiCatalog
                 PartnerOnly("$.purpose", """{"_type":"DV_CODED_TEXT","value":"reimbursement","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"value":"openehr"},"code_string":"670"}}""", "row-term-mapping-to-coding--term-mapping-purpose", "TERM_MAPPING.purpose"),
             ],
             ["term-mapping-to-coding/03-versioned-target/ToOpenEhr"] = [MatchUnknown],
+
+            // The directions the pairing sidecars leave unclaimed that still yield a value (UnclaimedValueDirections).
+            // Each output is the IG row applied to this direction's source, so every difference from the partner is
+            // pinned exactly; none is accepted merely for differing.
+            ["code-phrase-to-coding/03-no-system/ToFhir"] =
+            [
+                new("$.system", JsonDifferenceKind.Added, expected: null, actual: "\"unknown\"", issuePath: null,
+                    Unclaimed("row-code-phrase-to-coding--code-phrase-terminology-id", "terminology_id is carried verbatim, so terminology_id unknown becomes system unknown. Sidecar: terminology_id is mandatory, so no CODE_PHRASE can produce a Coding with no system.")),
+            ],
+            ["code-phrase-to-coding/04-whitespace-code/ToOpenEhr"] =
+            [
+                new("$.code_string", JsonDifferenceKind.Changed, "\" PROC  123 \"", "\"PROC 123\"", issuePath: null,
+                    Unclaimed("row-code-phrase-to-coding--code-phrase-code-string", "a FHIR code is carried verbatim, so the legal code PROC 123 is the code_string. Sidecar: the FHIR side is the nearest legal form, which reads back as a different code_string (row code-phrase-code-string-whitespace).")),
+            ],
+            ["dv-coded-text-to-codeable-concept/02-with-term-mappings/ToOpenEhr"] =
+            [
+                new("$.mappings[0].match", JsonDifferenceKind.Changed, "\"=\"", "\"?\"", issuePath: "TERM_MAPPING.match",
+                    Unclaimed("row-term-mapping-to-coding--term-mapping-match", "a Coding carries no degree of equivalence, so the additional coding's mapping is written ? and the drop reported.")),
+                new("$.mappings[0].purpose", JsonDifferenceKind.Missing, """{"_type":"DV_CODED_TEXT","value":"reimbursement","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"value":"openehr"},"code_string":"670"}}""", actual: null, issuePath: null,
+                    Unclaimed("row-term-mapping-to-coding--term-mapping-purpose", "nothing is emitted toward FHIR, so nothing arrives back. Sidecar: TERM_MAPPING.purpose has no FHIR representation, so a CodeableConcept cannot carry it back.")),
+            ],
+            ["dv-coded-text-to-codeable-concept/03-user-selected/ToFhir"] =
+            [
+                Reordered("$.coding[0].system", "\"http://snomed.info/sct\"", "\"http://hl7.org/fhir/sid/icd-10\""),
+                Reordered("$.coding[0].code", "\"271737000\"", "\"D64.9\""),
+                Reordered("$.coding[0].display", "\"Anemia\"", "\"Anaemia, unspecified\""),
+                Reordered("$.coding[1].system", "\"http://hl7.org/fhir/sid/icd-10\"", "\"http://snomed.info/sct\""),
+                Reordered("$.coding[1].code", "\"D64.9\"", "\"271737000\""),
+                Reordered("$.coding[1].display", "\"Anaemia, unspecified\"", "\"Anemia\""),
+                new("$.coding[1].userSelected", JsonDifferenceKind.Missing, "true", actual: null, issuePath: "DV_CODED_TEXT.defining_code[with-mappings]",
+                    Unclaimed("row-dv-coded-text-to-codeable-concept--dv-coded-text-defining-code-with-mappings", "setting userSelected would claim a user chose the code, so no coding carries it and the position-only marking is reported.")),
+            ],
+            ["dv-coded-text-to-codeable-concept/04-versioned-coding/ToFhir"] =
+            [
+                new("$.coding[0].version", JsonDifferenceKind.Missing, "\"2.77\"", actual: null, issuePath: null,
+                    Unclaimed("row-code-phrase-to-coding--fhir-coding-version", "nothing is emitted toward FHIR. Sidecar: no openEHR value produces a Coding.version.")),
+                new("$.coding[0].userSelected", JsonDifferenceKind.Missing, "true", actual: null, issuePath: null,
+                    Unclaimed("row-dv-coded-text-to-codeable-concept--dv-coded-text-defining-code", "openEHR has no field marking which coding a user chose, and the dv-coded-text-defining-code-with-mappings row never sets userSelected outbound. Sidecar: the inbound direction holds both drops, the version and the userSelected flag.")),
+            ],
+            ["dv-date-time-to-date-time/03-minute-precision/ToOpenEhr"] =
+            [
+                new("$.value", JsonDifferenceKind.Changed, "\"2026-03-01T14:30+01:00\"", "\"2026-03-01T14:30:00+01:00\"", issuePath: null,
+                    Unclaimed("row-dv-date-time-to-date-time--dv-date-time-value-minute-precision", "a completed T14:30:00 is indistinguishable from one stated in full, so the FHIR value reads back with its seconds. Sidecar: completing 14:30 to 14:30:00 is not reversible.")),
+            ],
+            ["dv-date-time-to-date-time/04-no-offset/ToOpenEhr"] =
+            [
+                new("$.value", JsonDifferenceKind.Changed, "\"2026-03-01T14:30:00\"", "\"2026-03-01T14:30:00+01:00\"", issuePath: null,
+                    Unclaimed("row-dv-date-time-to-date-time--dv-date-time-value", "a dateTime carries its UTC offset directly, so the offset is read back. Sidecar: the FHIR side carries the offset that the source does not, and reading it back gives a different DV_DATE_TIME.")),
+            ],
+            ["dv-date-time-to-date-time/05-hour-precision/ToOpenEhr"] =
+            [
+                new("$.value", JsonDifferenceKind.Changed, "\"2026-03-01T14\"", "\"2026-03-01T14:00:00+01:00\"", issuePath: null,
+                    Unclaimed("row-dv-date-time-to-date-time--dv-date-time-value-hour-precision", "a completed T14:00:00 is indistinguishable from one stated in full, and a dateTime carries its offset directly. Sidecar: the FHIR side carries the offset the source does not, and reading it back gives a different DV_DATE_TIME.")),
+            ],
+            ["dv-duration-to-duration/02-multi-component/ToOpenEhr"] =
+            [
+                new("$.value", JsonDifferenceKind.Changed, "\"P1Y6M\"", "\"P18M\"", issuePath: null,
+                    Unclaimed("row-dv-duration-to-duration--dv-duration-value", "mo maps to P{n}M, so 18 mo is P18M. Sidecar: the nearest single-unit approximation reads back as P18M rather than P1Y6M.")),
+            ],
+            ["dv-duration-to-duration/04-milliseconds/ToFhir"] =
+            [
+                new("$.value", JsonDifferenceKind.Changed, "5", "0.005", issuePath: null,
+                    Unclaimed("row-dv-duration-to-duration--fhir-duration-value-ms", "PT0.005S reads back as {value: 0.005, code: s}. Sidecar: no DV_DURATION produces a millisecond-coded Duration.")),
+                new("$.code", JsonDifferenceKind.Changed, "\"ms\"", "\"s\"", issuePath: null,
+                    Unclaimed("row-dv-duration-to-duration--fhir-duration-value-ms", "with no ms designator to parse, an ISO 8601 duration always reads back as seconds. Sidecar: PT0.005S reads back as 0.005 seconds rather than 5 milliseconds.")),
+            ],
+            ["dv-multimedia-to-attachment/03-oversize/ToFhir"] =
+            [
+                new("$.size", JsonDifferenceKind.Changed, "\"4294967296\"", "\"2147483647\"", issuePath: null,
+                    Unclaimed("row-dv-multimedia-to-attachment--dv-multimedia-size", "the size is carried exactly, as an integer64 string. Sidecar: the openEHR side carries the largest size openEHR can express, which is a different attachment.")),
+            ],
+            ["dv-multimedia-to-attachment/05-language-region-subtag/ToFhir"] =
+            [
+                new("$.language", JsonDifferenceKind.Changed, "\"pt-BR\"", "\"pt\"", issuePath: null,
+                    Unclaimed("row-dv-multimedia-to-attachment--dv-encapsulated-language", "the tag is carried alone. Sidecar: converting the openEHR side back gives Attachment.language pt, not pt-BR.")),
+            ],
+            ["dv-multimedia-to-attachment/06-language-outside-code-set/ToFhir"] =
+            [
+                new("$.language", JsonDifferenceKind.Missing, "\"gla\"", actual: null, issuePath: null,
+                    Unclaimed("row-dv-multimedia-to-attachment--dv-encapsulated-language", "the source states no language, so none is emitted. Sidecar: converting the openEHR side back therefore carries no Attachment.language.")),
+            ],
+            ["dv-proportion-to-ratio/02-with-units/ToFhir"] =
+            [
+                RatioUnit("$.numerator.system", "\"http://unitsofmeasure.org\""),
+                RatioUnit("$.numerator.code", "\"mg\""),
+                RatioUnit("$.denominator.system", "\"http://unitsofmeasure.org\""),
+                RatioUnit("$.denominator.code", "\"mL\""),
+            ],
+            ["dv-quantity-to-quantity/03-approximate-and-percent-accuracy/ToOpenEhr"] =
+            [
+                new("$.magnitude_status", JsonDifferenceKind.Missing, "\"~\"", actual: null, issuePath: null,
+                    Unclaimed("row-dv-quantity-to-quantity--dv-quantity-magnitude-status-approximate", "nothing in an R5 instance carries the approximate marker back, and an absent comparator is the point value. Sidecar: magnitude_status = ~ cannot be reconstructed on the way back.")),
+            ],
+            ["dv-quantity-to-quantity/04-comparator-ad/ToFhir"] =
+            [
+                new("$.comparator", JsonDifferenceKind.Missing, "\"ad\"", actual: null, issuePath: null,
+                    Unclaimed("row-dv-quantity-to-quantity--fhir-quantity-comparator-ad", "no openEHR value produces ad. Sidecar: no DV_QUANTITY can produce it.")),
+            ],
+            ["dv-quantity-to-quantity/05-percent-unit-accuracy/ToOpenEhr"] =
+            [
+                new("$.accuracy_is_percent", JsonDifferenceKind.Missing, "false", actual: null, issuePath: "Quantity.extension[quantity-accuracy][percent-unit]",
+                    Unclaimed("row-dv-quantity-to-quantity--dv-quantity-accuracy-is-percent-percent-unit", "the accuracy's unit is % whichever way the flag reads. Sidecar: accuracy_is_percent is therefore left absent rather than inverted.")),
+            ],
+            ["dv-text-to-string/03-encoded-and-linked/ToOpenEhr"] =
+            [
+                new("$.formatting", JsonDifferenceKind.Missing, "\"plain_no_newlines\"", actual: null, issuePath: null,
+                    Unclaimed("row-dv-text-to-string--dv-text-formatting", "FHIR has no element recording plain_no_newlines, and a plain string states no formatting. Sidecar: a plain string cannot carry them back.")),
+                new("$.encoding", JsonDifferenceKind.Missing, """{"_type":"CODE_PHRASE","terminology_id":{"value":"IANA_character-sets"},"code_string":"UTF-8"}""", actual: null, issuePath: null,
+                    Unclaimed("row-dv-text-to-string--dv-text-encoding", "nothing arrives; setting UTF-8 would be an inference, not a carried value. Sidecar: DV_TEXT.encoding has no FHIR home.")),
+                new("$.hyperlink", JsonDifferenceKind.Missing, """{"_type":"DV_URI","value":"https://example.org/guideline"}""", actual: null, issuePath: null,
+                    Unclaimed("row-dv-text-to-string--dv-text-hyperlink", "nothing arrives, and nothing should: the field is deprecated. Sidecar: the deprecated DV_TEXT.hyperlink has no FHIR home.")),
+                new("$.mappings", JsonDifferenceKind.Missing, """[{"_type":"TERM_MAPPING","match":"=","target":{"_type":"CODE_PHRASE","terminology_id":{"value":"http://snomed.info/sct"},"code_string":"25064002"}}]""", actual: null, issuePath: null,
+                    Unclaimed("row-dv-text-to-string--dv-text-mappings", "a plain string carries no codings, so nothing arrives.")),
+            ],
+            ["dv-text-to-string/04-language-region-subtag/ToFhir"] =
+            [
+                new("$.extension[0].valueCode", JsonDifferenceKind.Changed, "\"en-GB\"", "\"en\"", issuePath: null,
+                    Unclaimed("row-dv-text-to-string--dv-text-language", "the tag is carried alone. Sidecar: converting the openEHR side back gives the tag en, not en-GB.")),
+            ],
+            ["dv-text-to-string/05-language-outside-code-set/ToFhir"] =
+            [
+                new("$.extension", JsonDifferenceKind.Missing, """[{"url":"http://hl7.org/fhir/StructureDefinition/language","valueCode":"gla"}]""", actual: null, issuePath: null,
+                    Unclaimed("row-dv-text-to-string--dv-text-language", "the source states no language, so no extension is emitted. Sidecar: converting the openEHR side back therefore carries no language extension.")),
+            ],
+            ["dv-time-to-time/01-collection-time/ToOpenEhr"] =
+            [
+                new("$.value", JsonDifferenceKind.Changed, "\"14:30:00+01:00\"", "\"14:30:00\"", issuePath: null,
+                    Unclaimed("row-dv-time-to-time--dv-time-timezone", "an incoming FHIR time states no offset. Sidecar: reading the FHIR value back gives a DV_TIME with no offset.")),
+            ],
+            ["dv-time-to-time/02-high-precision/ToFhir"] =
+            [
+                new("$.value", JsonDifferenceKind.Changed, "\"14:30:00.123456789\"", "\"14:30:00.123\"", issuePath: null,
+                    Unclaimed("row-dv-time-to-time--dv-time-value", "the time is carried exactly toward FHIR, and openEHR holds at most three fractional digits. Sidecar: a DV_TIME cannot produce the nine-digit FHIR value.")),
+            ],
+            ["dv-time-to-time/03-minute-precision/ToOpenEhr"] =
+            [
+                new("$.value", JsonDifferenceKind.Changed, "\"14:30\"", "\"14:30:00\"", issuePath: null,
+                    Unclaimed("row-dv-time-to-time--dv-time-value-minute-precision", "a completed 14:30:00 is indistinguishable from one stated in full. Sidecar: reading it back gives 14:30:00, not 14:30.")),
+            ],
+            ["dv-time-to-time/04-hour-precision/ToOpenEhr"] =
+            [
+                new("$.value", JsonDifferenceKind.Changed, "\"14\"", "\"14:00:00\"", issuePath: null,
+                    Unclaimed("row-dv-time-to-time--dv-time-value-hour-precision", "a completed 14:00:00 is indistinguishable from one stated in full. Sidecar: reading it back gives 14:00:00, not 14.")),
+            ],
+            ["null-flavour-to-data-absent-reason/02-no-information/ToOpenEhr"] =
+            [
+                new("$.defining_code.code_string", JsonDifferenceKind.Changed, "\"271\"", "\"253\"", issuePath: null,
+                    Unclaimed("row-null-flavour-to-data-absent-reason--null-flavour-code-string", "unknown is the one data-absent-reason code that maps exactly, to 253. Sidecar: 271 falls back to unknown, which reads back as 253.")),
+            ],
+            ["null-flavour-to-data-absent-reason/03-asked-unknown/ToFhir"] =
+            [
+                new("$.coding[0].code", JsonDifferenceKind.Changed, "\"asked-unknown\"", "\"unknown\"", issuePath: null,
+                    Unclaimed("row-null-flavour-to-data-absent-reason--null-flavour-code-string", "253 maps to unknown. Sidecar: converting 253 back yields the L1 code unknown, not asked-unknown.")),
+            ],
+            ["term-mapping-to-coding/03-versioned-target/ToFhir"] =
+            [
+                new("$.version", JsonDifferenceKind.Missing, "\"2.77\"", actual: null, issuePath: null,
+                    Unclaimed("row-code-phrase-to-coding--fhir-coding-version", "nothing is emitted toward FHIR. Sidecar: no TERM_MAPPING produces a Coding.version.")),
+            ],
         };
+
+    /// <summary>
+    /// The basis of a declaration on a direction its pairing sidecar leaves unclaimed: the partner fixture was written
+    /// for the other direction, so the output is pinned from the IG row and the sidecar's own account of the reading.
+    /// </summary>
+    private static string Unclaimed(string igRow, string reading) =>
+        $"Unclaimed direction. IG f2e891a {igRow}: {reading}";
+
+    /// <summary>
+    /// A coding member of dv-coded-text 03 that differs only by position: the defining code is emitted first, where the
+    /// fixture (written for the inbound direction) lists the mapping target first.
+    /// </summary>
+    private static RiExpectedDifference Reordered(string path, string fixtureValue, string producedValue) => new(
+        path, JsonDifferenceKind.Changed, fixtureValue, producedValue, issuePath: null,
+        Unclaimed("row-dv-coded-text-to-codeable-concept--dv-coded-text-defining-code-with-mappings", "the defining code is emitted first. Sidecar: converting the openEHR side back reorders the coding array."));
+
+    /// <summary>A unit member of a dv-proportion 02 Ratio term, which no DV_PROPORTION produces.</summary>
+    private static RiExpectedDifference RatioUnit(string path, string fixtureValue) => new(
+        path, JsonDifferenceKind.Missing, fixtureValue, actual: null, issuePath: null,
+        Unclaimed("row-dv-proportion-to-ratio--fhir-ratio-units", "no DV_PROPORTION field produces a unit. Sidecar: DV_PROPORTION carries bare decimals and no units."));
 
     /// <summary>
     /// TERM_MAPPING.match is unmapped toward FHIR and lossy back (IG f2e891a row-term-mapping-to-coding--term-mapping-match):

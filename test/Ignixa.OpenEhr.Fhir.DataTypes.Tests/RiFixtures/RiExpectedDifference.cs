@@ -18,8 +18,10 @@ namespace Ignixa.OpenEhr.Fhir.DataTypes.Tests.RiFixtures;
 /// value, and the declaration names the <see cref="IssuePath"/> the conversion reports for it, which the runner
 /// requires; or the partner fixture holds a member the source fixture has no field for, because the RI wrote the
 /// pair for the other direction, and the <see cref="Basis"/> cites the IG row that leaves it unproduced and the
-/// RI pair-gate drop under which the RI's own output omits it too. Every declaration is keyed to one case and
-/// matched exactly, so neither kind hides the same member elsewhere.
+/// RI pair-gate drop under which the RI's own output omits it too. On a direction its pairing sidecar leaves
+/// unclaimed, the <see cref="Basis"/> instead cites the IG row and the sidecar's account of what the direction
+/// reads back. Every declaration is keyed to one case and matched exactly, so no kind hides the same member
+/// elsewhere.
 /// </remarks>
 internal sealed record RiExpectedDifference
 {
