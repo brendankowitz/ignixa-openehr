@@ -249,6 +249,11 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         var siblings = parent.Children.GetValueOrDefault(name) ?? [];
         var matching = siblings.Where(s => Matches(s, candidates)
             && (step.Name is null || string.Equals(s.Name, step.Name.Value, StringComparison.Ordinal))).ToList();
+        if (key is not null && siblings.Any(s => string.Equals(s.Key, key, StringComparison.Ordinal) && !matching.Contains(s)))
+        {
+            return Error(route.Request.Path, "The occurrence key is already bound to a sibling that does not match these predicates.");
+        }
+
         var previous = Existing(route, step, key, matching);
         if (previous is not null)
         {

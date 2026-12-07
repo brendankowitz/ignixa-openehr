@@ -62,6 +62,29 @@ public class CompositionBuilderTests
     }
 
     [Fact]
+    public void GivenR6bMultipleNamesOnOneEvent_WhenReusingAKeyWithAnotherName_ThenTheConflictIsReported()
+    {
+        var template = ModifyFixture(PinnedFixture, (document, ns) =>
+        {
+            var observation = document.Descendants(ns + "children").Single(node =>
+                (string?)node.Element(ns + "archetype_id")?.Element(ns + "value") == "openEHR-EHR-OBSERVATION.blood_pressure.v2");
+            var @event = observation.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "node_id") == "at0006");
+            @event.Add(NameMember(ns, "DV_TEXT", "Morning", "Evening"));
+        });
+        var builder = new CompositionBuilder(template, Context(template));
+        SetOrigin(builder, PinnedObservation);
+        const string secondPath = PinnedEvent + "[name/value='Evening']";
+        foreach (var path in new[] { PinnedEvent + "[name/value='Morning']", secondPath })
+        {
+            var reading = builder.Bind(Parse(path), new OccurrenceKey("same-reading"));
+            builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
+            builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+        }
+
+        FailsAt(builder, secondPath);
+    }
+
+    [Fact]
     public void GivenUnappliedPositionOverride_WhenFinalizing_ThenTheParserWarningPreventsConstruction()
     {
         var template = ModifyOriginal((document, _) => document.Root!.Add(
@@ -925,5 +948,27 @@ public class CompositionBuilderTests
                 new XElement(ns + "upper_unbounded", false),
                 new XElement(ns + "lower", 0),
                 new XElement(ns + "upper", upper)), children);
+    }
+
+    // Original MIT test constraints; the pinned OPT is only modified in memory.
+    private static XElement ConstraintObject(XNamespace ns, string kind, string type)
+    {
+        XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+        return new XElement(ns + "children", new XAttribute(xsi + "type", kind),
+            new XElement(ns + "rm_type_name", type),
+            new XElement(ns + "occurrences", new XElement(ns + "lower_unbounded", false),
+                new XElement(ns + "upper_unbounded", false), new XElement(ns + "lower", 1), new XElement(ns + "upper", 1)),
+            new XElement(ns + "node_id"));
+    }
+
+    private static XElement NameMember(XNamespace ns, string type, params string[] names)
+    {
+        XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+        var text = ConstraintObject(ns, "C_PRIMITIVE_OBJECT", "STRING");
+        text.Add(new XElement(ns + "item", new XAttribute(xsi + "type", "C_STRING"),
+            names.Select(name => new XElement(ns + "list", name))));
+        var name = ConstraintObject(ns, "C_COMPLEX_OBJECT", type);
+        name.Add(Member(ns, "value", 1, text));
+        return Member(ns, "name", 1, name);
     }
 }
