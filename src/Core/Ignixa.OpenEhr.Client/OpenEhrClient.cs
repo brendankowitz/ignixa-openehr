@@ -377,9 +377,29 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
             cancellationToken.ThrowIfCancellationRequested();
             await AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);
 
-            using HttpResponseMessage response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            byte[] body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            // HttpClient.Timeout covers only the headers under ResponseHeadersRead, so the same deadline, counted from the
+            // send, is applied to the body and reported the way HttpClient reports it.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(_httpClient.Timeout);
+
+            using HttpResponseMessage response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             var metadata = new OpenEhrResponse(response, request.RequestUri!);
+            byte[]? body;
+            try
+            {
+                body = await ReadBodyAsync(response.Content, _httpClient.MaxResponseContentBufferSize, deadline.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string timedOut = string.Create(CultureInfo.InvariantCulture, $"The request was canceled due to the configured HttpClient.Timeout of {_httpClient.Timeout.TotalSeconds} seconds elapsing.");
+                throw new TaskCanceledException(timedOut, new TimeoutException(timedOut));
+            }
+
+            if (body is null)
+            {
+                throw OpenEhrApiException.BodyTooLarge(request.Method, metadata);
+            }
 
             if (!response.IsSuccessStatusCode)
             {
@@ -399,6 +419,38 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
             {
                 // The parse failure is dropped on purpose: its message quotes server-controlled names and values.
                 throw OpenEhrApiException.UnreadableBody(request.Method, metadata);
+            }
+        }
+    }
+
+    // The body, or null when it is longer than limit. Status and headers are already in hand (ResponseHeadersRead), and at
+    // most limit + 1 bytes are read, so a body of unknown length cannot exhaust memory. HttpClient enforces the same limit
+    // only when it buffers, and then without the status.
+    private static async Task<byte[]?> ReadBodyAsync(HttpContent content, long limit, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength > limit)
+        {
+            return null;
+        }
+
+        Stream stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using (stream.ConfigureAwait(false))
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            while (true)
+            {
+                int wanted = (int)Math.Min(16 * 1024, limit + 1 - buffer.WrittenCount);
+                int read = await stream.ReadAsync(buffer.GetMemory(wanted)[..wanted], cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    return buffer.WrittenSpan.ToArray();
+                }
+
+                buffer.Advance(read);
+                if (buffer.WrittenCount > limit)
+                {
+                    return null;
+                }
             }
         }
     }

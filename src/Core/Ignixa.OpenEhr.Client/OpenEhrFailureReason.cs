@@ -16,4 +16,11 @@ public enum OpenEhrFailureReason
 
     /// <summary>The status was allowed but the body is not the representation the request expects.</summary>
     UnreadableBody,
+
+    /// <summary>
+    /// The body was longer than the <see cref="HttpClient"/>'s <see cref="HttpClient.MaxResponseContentBufferSize"/>, so it
+    /// was not read, whatever the status. <see cref="OpenEhrApiException.StatusCode"/> is the server's actual status; on a
+    /// non-2xx no error details are read. Raising the limit, not retrying, is the remedy.
+    /// </summary>
+    BodyTooLarge,
 }

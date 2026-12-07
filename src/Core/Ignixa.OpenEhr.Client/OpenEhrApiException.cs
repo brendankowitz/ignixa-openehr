@@ -10,8 +10,8 @@ using System.Text.Json;
 namespace Ignixa.OpenEhr.Client;
 
 /// <summary>
-/// The server rejected a request (a non-2xx status) or answered it in a way the openEHR REST API does not allow
-/// (an unexpected 2xx status or an unreadable body); <see cref="Reason"/> says which.
+/// The server rejected a request (a non-2xx status), answered it in a way the openEHR REST API does not allow
+/// (an unexpected 2xx status or an unreadable body), or sent a body too large to read; <see cref="Reason"/> says which.
 /// </summary>
 /// <remarks>
 /// <see cref="Exception.Message"/> names only the method, the status and the <see cref="Reason"/>: request URIs,
@@ -64,6 +64,9 @@ public sealed class OpenEhrApiException : Exception
 
     internal static OpenEhrApiException UnreadableBody(HttpMethod method, OpenEhrResponse metadata)
         => new(Describe(InvalidResponse, method, metadata.StatusCode, ": the body could not be read as the expected representation."), OpenEhrFailureReason.UnreadableBody, metadata);
+
+    internal static OpenEhrApiException BodyTooLarge(HttpMethod method, OpenEhrResponse metadata)
+        => new(Describe("sent a body larger than the HttpClient's MaxResponseContentBufferSize in answer to the", method, metadata.StatusCode, "."), OpenEhrFailureReason.BodyTooLarge, metadata);
 
     private const string InvalidResponse = "sent an invalid response to the";
 
