@@ -70,12 +70,28 @@ and `composition_evaluation_test` pairs pass, including the supplied no-links va
 two. Deliberate category mutations fail at `/category/defining_code`. The unchanged
 `nested.en.v1__invalid_opt_doesnt_exist` fixture fails template identity; the unchanged
 `cardinality_of_section__full` fixture has ten sections against an OPT whose `content` cardinality
-allows one. The matching `clinical_content_validation` OPT drops an unaddressable constraint, so it
-is an incomplete-template case, not a positive.
+allows one.
 
-The matching query fixtures `minimal_evaluation_1`, `minimal_admin_1`, `minimal_action2_1`, and
-`minimal_observation_1` pass unchanged. Mutating each entry's `archetype_details.archetype_id` produces
-an `archetype-id` finding at that entry's path.
+The matching `clinical_content_validation` pair produces one parser warning at `/`
+(`unaddressable-children`) and **eight additional findings**. Four are genuine `name/value` mismatches
+against the OPT's closed `C_STRING` lists on the top-level
+`openEHR-EHR-EVALUATION.validation_evaliation_test` entries:
+
+| Version | Composition name | Only allowed OPT name |
+|---|---|---|
+| `v0` | `Evaluation #2 with single element structure` | `Validation evaluation wth single` |
+| `v2` | `Evaluation #3 test with tree structure` | `Validation evaluation test with tree` |
+| `v1` | `Evaluation #4 with list structure` | `Validation evaliation test with list` |
+| `v3` | `Evaluation #5 test with table structure` | `Validation evaluation test with table` |
+
+The other four are not name mismatches: the `v3` OPT constrains `ITEM_TABLE.rotated`, which is not an
+RM attribute (`unknown-attribute`), and the top-level instruction, action and observation have
+archetype node ids that differ from their respective OPT archetype ids (`node-id`).
+
+The matching query fixtures `minimal_evaluation_1`–`4`, `minimal_admin_1`–`3`, `minimal_action2_1`–`3`,
+and `minimal_observation_1`–`4` pass unchanged. Each uses its corresponding minimal OPT
+(`minimal_action_2.opt` for `minimal_action2_*`). Mutating each entry's `archetype_details.archetype_id`
+produces an `archetype-id` finding at that entry's path.
 
 All four `minimal_instruction` query fixtures pass unchanged: the activity's `action_archetype_id`
 stores the exact escaped pattern (`openEHR-EHR-ACTION\.minimal\.v1`). The corresponding unescaped
@@ -85,8 +101,9 @@ The `all_types` query fixture against `Test_all_types.opt` accepts the count, qu
 interval bounds and the action's `ISM_TRANSITION`. The unchanged pair has two findings: an external
 SNOMED-CT reference set on the observation's `at0006` code and the instruction description's
 `at0003` date (`2021-10-18` includes a day prohibited by `yyyy-??-XX`). Correcting the date in
-memory leaves only the unsupported
-terminology check. No vendored fixtures are changed.
+memory leaves only the unsupported terminology check. `all_types_v2` against `Test_all_types_v2.opt`
+has exactly the same two findings, with the unsupported code at the `v2` observation path.
+No vendored fixtures are changed.
 
 The two `__invalid_wrong_structure` files in the canonical directory are malformed JSON and cannot
 be handed to a typed validator. Other CNF composition fixtures supplied only as XML (including the
@@ -102,6 +119,10 @@ the Templates fixture had one with property and rows; `BloodPressurePosition.opt
 This scan includes the OPT side of the paired CNF and pinned composition tests; there is no
 property-only declaration to pair or infer a units mapping from. On an applicable property-only
 constraint, the validator reports `unsupported-constraint` at the quantity path instead.
+
+R7 does not cover F26 (unconstrained lexical validation), F27 (server responses) or F28
+(`int[,]` uniqueness, generic slots and partial-vs-zoned temporal comparisons). F5 remains open:
+there is no Laborbericht artifact at the pinned baseline.
 
 ## Model
 

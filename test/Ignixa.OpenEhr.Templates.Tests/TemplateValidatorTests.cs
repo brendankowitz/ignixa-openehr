@@ -48,11 +48,21 @@ public class TemplateValidatorTests
     }
 
     [Fact]
-    public void GivenCnfOptWithDroppedConstraints_WhenValidating_ThenIncompleteTemplateIsReported()
+    public void GivenClinicalContentCnfPair_WhenValidating_ThenTheWarningAndEightMismatchesAreReported()
     {
         var template = Fixtures.Parse("valid_templates/validation/clinical_content_validation.opt");
 
-        Validate(CnfComposition("clinical_content_validation__full"), template).ShouldContain(("/", "unaddressable-children"));
+        Validate(CnfComposition("clinical_content_validation__full"), template).ShouldBe([
+            ("/", "unaddressable-children"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v0]/name/value", "primitive"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v2]/name/value", "primitive"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v1]/name/value", "primitive"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v3]/data[at0001]/rotated", "unknown-attribute"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v3]/name/value", "primitive"),
+            ("/content[openEHR-EHR-INSTRUCTION.instruction_test.v0]/archetype_node_id", "node-id"),
+            ("/content[openEHR-EHR-ACTION.action_test.v0]/archetype_node_id", "node-id"),
+            ("/content[openEHR-EHR-OBSERVATION.observation_test.v0]/archetype_node_id", "node-id"),
+        ]);
     }
 
     [Theory]

@@ -15,9 +15,19 @@ public class TemplateQueryFixtureTests
 
     [Theory]
     [InlineData("minimal_evaluation", "minimal_evaluation_1", "openEHR-EHR-EVALUATION.minimal.v1")]
+    [InlineData("minimal_evaluation", "minimal_evaluation_2", "openEHR-EHR-EVALUATION.minimal.v1")]
+    [InlineData("minimal_evaluation", "minimal_evaluation_3", "openEHR-EHR-EVALUATION.minimal.v1")]
+    [InlineData("minimal_evaluation", "minimal_evaluation_4", "openEHR-EHR-EVALUATION.minimal.v1")]
     [InlineData("minimal_admin", "minimal_admin_1", "openEHR-EHR-ADMIN_ENTRY.minimal.v1")]
+    [InlineData("minimal_admin", "minimal_admin_2", "openEHR-EHR-ADMIN_ENTRY.minimal.v1")]
+    [InlineData("minimal_admin", "minimal_admin_3", "openEHR-EHR-ADMIN_ENTRY.minimal.v1")]
     [InlineData("minimal_action_2", "minimal_action2_1", "openEHR-EHR-ACTION.minimal_2.v1")]
+    [InlineData("minimal_action_2", "minimal_action2_2", "openEHR-EHR-ACTION.minimal_2.v1")]
+    [InlineData("minimal_action_2", "minimal_action2_3", "openEHR-EHR-ACTION.minimal_2.v1")]
     [InlineData("minimal_observation", "minimal_observation_1", "openEHR-EHR-OBSERVATION.minimal.v1")]
+    [InlineData("minimal_observation", "minimal_observation_2", "openEHR-EHR-OBSERVATION.minimal.v1")]
+    [InlineData("minimal_observation", "minimal_observation_3", "openEHR-EHR-OBSERVATION.minimal.v1")]
+    [InlineData("minimal_observation", "minimal_observation_4", "openEHR-EHR-OBSERVATION.minimal.v1")]
     public void GivenMatchingMinimalCnfQueryPair_WhenValidating_ThenOriginalPassesAndAnEntryIdentityMutationFails(
         string opt, string fixture, string archetypeId)
     {
@@ -89,6 +99,19 @@ public class TemplateQueryFixtureTests
 
         interval.Lower = nodeId == "at0003" ? new DvQuantity { Units = "kg" } : new DvCount();
         TemplateValidator.Validate(composition, template).ShouldContain(issue => issue.Path == path && issue.Code == "rm-type");
+    }
+
+    [Fact]
+    public void GivenAllTypesV2CnfQueryPair_WhenValidating_ThenOnlyTheKnownIssuesAreReported()
+    {
+        var template = Fixtures.Parse("valid_templates/all_types/Test_all_types_v2.opt");
+
+        Findings(Load("all_types_v2"), template).ShouldBe([
+            ("/content[openEHR-EHR-OBSERVATION.test_all_types.v2]/data[at0001]/events[at0002]/data[at0003]/items[at0006]/value/defining_code",
+                "unsupported-constraint"),
+            (SectionEntries + "[openEHR-EHR-INSTRUCTION.test_all_types.v1]/activities[at0001]/description[at0002]/items[at0003]/value/value",
+                "temporal"),
+        ]);
     }
 
     [Fact]
