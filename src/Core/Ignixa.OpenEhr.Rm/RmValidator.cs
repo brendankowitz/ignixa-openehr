@@ -8,12 +8,14 @@ using System.Globalization;
 
 namespace Ignixa.OpenEhr.Rm;
 
-/// <summary>Structural validation of RM object graphs, driven only by <see cref="RmTypeRegistry"/> metadata.</summary>
+/// <summary>Validation of RM object graphs, driven only by <see cref="RmTypeRegistry"/> metadata.</summary>
 public static class RmValidator
 {
     /// <summary>
     /// Walks <paramref name="root"/> and reports every violated mandatory-attribute or container
     /// lower-bound rule, in traversal order (attributes in RM order, then list/dictionary order).
+    /// Issues carry the rule <see cref="RmValidationRules.Mandatory"/>, <see cref="RmValidationRules.Cardinality"/>
+    /// or <see cref="RmValidationRules.NullElement"/>; lexical and value invariants are checked by <see cref="Validate"/>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -44,7 +46,32 @@ public static class RmValidator
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="root"/> is null.</exception>
     /// <exception cref="ArgumentException">The CLR type of <paramref name="root"/> is not a registered RM type.</exception>
-    public static IReadOnlyList<RmValidationIssue> CheckMandatory(object root)
+    public static IReadOnlyList<RmValidationIssue> CheckMandatory(object root) => Run(root, checkInvariants: false);
+
+    /// <summary>
+    /// Reports everything <see cref="CheckMandatory"/> reports plus every violated RM lexical form and primitive invariant
+    /// that holds whatever template constrains the data: ISO 8601 temporal text with real calendar values, identifier
+    /// syntax, and BMM data-value invariants. <see cref="RmValidationRules"/> lists each rule id.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Traversal, path format, shared-subgraph and cycle handling, and skipped CLR types are those of
+    /// <see cref="CheckMandatory"/>, and all issues come in one traversal order. A rule on an attribute's value is reported
+    /// at the attribute's path (<c>/context/start_time/value</c>) and is checked only when the value is non-null, so a
+    /// missing mandatory value is reported once, as <see cref="RmValidationRules.Mandatory"/>. A rule on a whole object
+    /// (for example that a <c>PARTY_IDENTIFIED</c> has a name, identifiers or an external reference) is reported at the
+    /// object's path, with an empty <see cref="RmValidationIssue.AttributeName"/>, before the issues of its attributes.
+    /// </para>
+    /// <para>
+    /// Values are only read, never normalised or rewritten. Messages name the rule and attribute but never the offending
+    /// value, so they are safe to log.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="root"/> is null.</exception>
+    /// <exception cref="ArgumentException">The CLR type of <paramref name="root"/> is not a registered RM type.</exception>
+    public static IReadOnlyList<RmValidationIssue> Validate(object root) => Run(root, checkInvariants: true);
+
+    private static List<RmValidationIssue> Run(object root, bool checkInvariants)
     {
         ArgumentNullException.ThrowIfNull(root);
         if (!RmTypeRegistry.TryGetByClrType(root.GetType(), out _))
@@ -52,12 +79,12 @@ public static class RmValidator
             throw new ArgumentException($"{root.GetType()} is not a registered RM type.", nameof(root));
         }
 
-        var walk = new Walk();
+        var walk = new Walk(checkInvariants);
         walk.Run(root);
         return walk.Issues;
     }
 
-    private sealed class Walk
+    private sealed class Walk(bool checkInvariants)
     {
         private readonly HashSet<object> _visited = new(ReferenceEqualityComparer.Instance);
 
@@ -81,7 +108,7 @@ public static class RmValidator
                         VisitAttribute(step.Owner!, step.Attribute!, step.Value!, step.Path);
                         break;
                     case StepKind.NullElement:
-                        Report(step.Path, step.Owner!, step.Attribute!, $"Element of '{step.Attribute!.Name}' of {step.Owner!.RmName} is null.");
+                        Report(step.Path, step.Owner!.RmName, step.Attribute!.Name, $"Element of '{step.Attribute!.Name}' of {step.Owner!.RmName} is null.", RmValidationRules.NullElement);
                         break;
                 }
             }
@@ -94,6 +121,17 @@ public static class RmValidator
             if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info) || !_visited.Add(value))
             {
                 return;
+            }
+
+            if (checkInvariants)
+            {
+                foreach (var invariant in RmInvariants.Of(info))
+                {
+                    if (!invariant.Holds(value, null))
+                    {
+                        Report(path, info.RmName, string.Empty, $"{info.RmName} {invariant.Violation}.", invariant.Rule);
+                    }
+                }
             }
 
             for (var i = info.Attributes.Count - 1; i >= 0; i--)
@@ -111,10 +149,15 @@ public static class RmValidator
             {
                 if (attribute.IsMandatory)
                 {
-                    Report(attributePath, owner, attribute, $"Mandatory attribute '{attribute.Name}' of {owner.RmName} is missing.");
+                    Report(attributePath, owner.RmName, attribute.Name, $"Mandatory attribute '{attribute.Name}' of {owner.RmName} is missing.", RmValidationRules.Mandatory);
                 }
 
                 return;
+            }
+
+            if (checkInvariants)
+            {
+                CheckValue(owner, attribute, instance, value, attributePath);
             }
 
             if (!attribute.IsContainer)
@@ -131,7 +174,7 @@ public static class RmValidator
             var count = elements?.Count(e => e.Value is not null) ?? (value as ICollection)?.Count;
             if (attribute.CardinalityLower is { } lower && count < lower)
             {
-                Report(attributePath, owner, attribute, $"Attribute '{attribute.Name}' of {owner.RmName} has {count} elements; at least {lower} required.");
+                Report(attributePath, owner.RmName, attribute.Name, $"Attribute '{attribute.Name}' of {owner.RmName} has {count} elements; at least {lower} required.", RmValidationRules.Cardinality);
             }
 
             var holdsRmObjects = RmTypeRegistry.TryGet(attribute.RmTypeName, out _);
@@ -173,8 +216,29 @@ public static class RmValidator
             return elements;
         }
 
-        private void Report(InstancePath path, RmTypeInfo owner, RmAttributeInfo attribute, string message) =>
-            Issues.Add(new RmValidationIssue(path.ToString(), owner.RmName, attribute.Name, message));
+        private void CheckValue(RmTypeInfo owner, RmAttributeInfo attribute, object instance, object value, InstancePath attributePath)
+        {
+            foreach (var invariant in RmInvariants.Of(attribute))
+            {
+                if (invariant.Holds(instance, value))
+                {
+                    continue;
+                }
+
+                if (invariant.NestedAttribute is { } nested)
+                {
+                    var nestedOwner = invariant.NestedOwnerRmType!;
+                    Report(attributePath.Attribute(nested), nestedOwner, nested, $"Attribute '{nested}' of {nestedOwner} {invariant.Violation}.", invariant.Rule);
+                }
+                else
+                {
+                    Report(attributePath, owner.RmName, attribute.Name, $"Attribute '{attribute.Name}' of {owner.RmName} {invariant.Violation}.", invariant.Rule);
+                }
+            }
+        }
+
+        private void Report(InstancePath path, string rmTypeName, string attributeName, string message, string rule) =>
+            Issues.Add(new RmValidationIssue(path.ToString(), rmTypeName, attributeName, message, rule));
     }
 
     private enum StepKind
