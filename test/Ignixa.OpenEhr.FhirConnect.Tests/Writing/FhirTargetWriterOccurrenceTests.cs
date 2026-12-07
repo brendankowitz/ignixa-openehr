@@ -121,6 +121,49 @@ public class FhirTargetWriterOccurrenceTests
     }
 
     [Fact]
+    public void GivenPendingHandleBelowAnOccurrence_WhenAWholeValueIsMergedThere_ThenTheValueFillsThePendingOccurrence()
+    {
+        var writer = _session.Create("Observation");
+        var coding = _session.Resolve(writer, writer.Root, "code.coding");
+        var value = _session.Resolve(writer, writer.Root, "value");
+
+        writer.SetValue(_session.Resolve(writer, writer.Root, "code"), "CodeableConcept", JsonNode.Parse("""{"coding":[{"code":"85354-9"},{"code":"75367002"}]}""")!, null).ShouldBeTrue();
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"valueString":"x"}""")!, null).ShouldBeTrue();
+        _session.Write(writer, coding, "display", "Blood pressure panel");
+
+        writer.ElementTypes(value).ShouldBe(["string"]);
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"Observation","code":{"coding":[{"code":"85354-9","display":"Blood pressure panel"},{"code":"75367002"}]},"valueString":"x"}
+            """);
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenUntypedChoiceHandle_WhenAResolveThroughItFails_ThenTheHandleKeepsAllItsTypes()
+    {
+        var writer = _session.Create("Observation");
+        var value = _session.Resolve(writer, writer.Root, "value");
+
+        writer.Resolve(writer.Root, "value.ofType(Quantity).notAField", false, WriterSession.Origin).ShouldBeNull();
+        writer.Resolve(value, "as(Quantity).notAField", false, WriterSession.Origin).ShouldBeNull();
+
+        writer.ElementTypes(value).Count.ShouldBe(11);
+        writer.SetValue(value, "string", JsonValue.Create("x"), null).ShouldBeTrue();
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","valueString":"x"}""");
+    }
+
+    [Fact]
+    public void GivenFailedResolveThroughWhere_WhenTheElementIsResolvedAgain_ThenNoPendingOccurrenceWasLeftBehind()
+    {
+        var writer = _session.Create("Observation");
+
+        writer.Resolve(writer.Root, "component.where(code.coding.code='8480-6').notAField", false, WriterSession.Origin).ShouldBeNull();
+        _session.Write(writer, writer.Root, "component.interpretation.text", "high");
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","component":[{"interpretation":[{"text":"high"}]}]}""");
+    }
+
+    [Fact]
     public void GivenComplexValues_WhenMergedIntoOneOccurrence_ThenDisjointKeysCombineAndConflictsAreRefusedWhole()
     {
         var writer = _session.Create("Observation");

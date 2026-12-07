@@ -100,15 +100,15 @@ public sealed class FhirTargetWriter
             return null;
         }
 
+        // A failed resolve undoes the pending occurrences it created and any choice type it fixed.
         var node = PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure);
-        _journal.Commit();
-        if (node is null)
+        if (!_journal.Complete(node is not null))
         {
             Report(failure, origin, path);
             return null;
         }
 
-        return new FhirWriteTarget(this, node, path, origin);
+        return new FhirWriteTarget(this, node!, path, origin);
     }
 
     /// <summary>
@@ -241,6 +241,35 @@ public sealed class FhirTargetWriter
         new(severity, failure.Code, $"{origin.Label}: {failure.Message}", origin.Location.File, origin.Location.Line, origin.Location.Column, string.Empty, FhirPath: fhirPath);
 
     /// <summary>Returns whether element <paramref name="name"/> already has content that differs from the incoming value's.</summary>
+    /// <summary>
+    /// Moves the incoming occurrences of element <paramref name="name"/> into <paramref name="target"/>, filling its
+    /// pending occurrences first (in order, type permitting) so handles resolved before the merge address the merged
+    /// content. Pending <c>where()</c> occurrences are left alone; they are selected by content later.
+    /// </summary>
+    private static void Absorb(WriteNode target, WriteNode incoming, string name)
+    {
+        var pending = target.ChildrenOf(name).Where(child => !child.Populated && child.Discriminators.Count == 0).ToList();
+        foreach (var item in incoming.ChildrenOf(name).ToList())
+        {
+            var match = pending.Find(child => child.Type is null || child.Type == item.Type);
+            if (match is null)
+            {
+                target.Attach(item);
+                continue;
+            }
+
+            pending.Remove(match);
+            match.Type ??= item.Type;
+            match.Value = item.Value;
+            match.PrimitiveElement = item.PrimitiveElement;
+            match.Populated = true;
+            foreach (var childName in item.ChildNames.ToList())
+            {
+                Absorb(match, item, childName);
+            }
+        }
+    }
+
     private static bool Contradicts(WriteNode node, WriteNode incoming, string name)
     {
         if (!node.ChildrenOf(name).Any(child => child.Populated))
@@ -371,9 +400,9 @@ public sealed class FhirTargetWriter
         }
 
         node.Type ??= type;
-        foreach (var child in added.SelectMany(incoming.ChildrenOf).ToList())
+        foreach (var name in added)
         {
-            node.Attach(child);
+            Absorb(node, incoming, name);
         }
 
         return TryPopulate(node, target);
