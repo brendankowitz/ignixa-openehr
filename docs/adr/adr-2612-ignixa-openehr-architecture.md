@@ -136,6 +136,7 @@ docs/adr, docs/guides
   - `C_CODE_PHRASE`, `C_DV_QUANTITY` and `C_DV_ORDINAL`.
 
   It returns issues by path. Commit fails with 422 when it finds errors.
+- **Unsupported constraints (parent decision).** In v0.1, an `unsupported-constraint` issue from `TemplateValidator` must reject the composition commit with HTTP 422 and the validation issues.
 - **Deferred.** Web templates and the FLAT and STRUCTURED formats are deferred.
 
 **4. Archetype paths and composition construction.**
