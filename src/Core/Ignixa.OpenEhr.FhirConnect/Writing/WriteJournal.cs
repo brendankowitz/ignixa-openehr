@@ -28,19 +28,4 @@ internal sealed class WriteJournal
 
         _undo.Clear();
     }
-
-    /// <summary>Commits when <paramref name="succeeded"/>, otherwise rolls back; returns <paramref name="succeeded"/>.</summary>
-    public bool Complete(bool succeeded)
-    {
-        if (succeeded)
-        {
-            Commit();
-        }
-        else
-        {
-            Rollback();
-        }
-
-        return succeeded;
-    }
 }

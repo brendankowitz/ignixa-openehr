@@ -18,7 +18,18 @@ internal static class JsonValueImporter
     {
         var definitionPath = into.DefinitionPath!;
         HashSet<string> elements = new(StringComparer.Ordinal);
-        foreach (var (key, value) in json)
+        List<KeyValuePair<string, JsonNode?>> properties;
+        try
+        {
+            properties = [.. json];
+        }
+        catch (ArgumentException)
+        {
+            // A parsed JsonObject builds its member dictionary lazily and throws on a duplicate member name.
+            return "the object has duplicate members";
+        }
+
+        foreach (var (key, value) in properties)
         {
             var isElementKey = key.StartsWith('_');
             var name = isElementKey ? key[1..] : key;

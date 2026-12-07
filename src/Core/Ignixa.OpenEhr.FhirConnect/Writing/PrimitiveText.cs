@@ -25,7 +25,7 @@ internal static partial class PrimitiveText
     {
         var primitive = R4Schema.PrimitiveOf(type);
         value = null;
-        if (IsLexical(primitive, text) && InRange(primitive, text))
+        if (IsLexical(primitive, text) && InRange(primitive, text) && (primitive != FhirPrimitive.Decimal || IsComparableDecimal(text)))
         {
             value = primitive switch
             {
@@ -74,10 +74,11 @@ internal static partial class PrimitiveText
             }
 
             var text = value.ToJsonString();
-            return IsLexical(primitive, text) && InRange(primitive, text);
+            return IsLexical(primitive, text) && InRange(primitive, text) && (primitive != FhirPrimitive.Decimal || IsComparableDecimal(text));
         }
 
-        return value.GetValueKind() != JsonValueKind.String || IsLexical(primitive, value.GetValue<string>());
+        // A JSON string may be backed by a CLR type other than string (DateTimeOffset, Guid); only string text is accepted.
+        return value.GetValueKind() != JsonValueKind.String || (value.TryGetValue<string>(out var stringText) && IsLexical(primitive, stringText));
     }
 
     /// <summary>Names the JSON kind primitive <paramref name="type"/> is written with, for messages.</summary>
@@ -98,6 +99,17 @@ internal static partial class PrimitiveText
         JsonValueKind.True or JsonValueKind.False => "boolean",
         _ => "null",
     };
+
+    /// <summary>
+    /// Returns whether a decimal stays within what System.Text.Json can compare: a finite double magnitude and a 32-bit
+    /// exponent (JsonNode.DeepEquals throws for larger exponents).
+    /// </summary>
+    private static bool IsComparableDecimal(string text)
+    {
+        var exponent = text.IndexOfAny(['e', 'E']);
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)
+            && (exponent < 0 || int.TryParse(text.AsSpan(exponent + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _));
+    }
 
     private static bool IsNumeric(FhirPrimitive primitive) =>
         primitive is FhirPrimitive.Integer or FhirPrimitive.UnsignedInt or FhirPrimitive.PositiveInt or FhirPrimitive.Integer64 or FhirPrimitive.Decimal;

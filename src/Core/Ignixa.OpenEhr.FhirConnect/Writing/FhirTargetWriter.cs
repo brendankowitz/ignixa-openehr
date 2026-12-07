@@ -100,15 +100,25 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        // A failed resolve undoes the pending occurrences it created and any choice type it fixed.
-        var node = PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure);
-        if (!_journal.Complete(node is not null))
+        // A failed or throwing resolve undoes the pending occurrences it created and any choice type it fixed.
+        WriteNode? node = null;
+        WriteFailure failure;
+        try
+        {
+            node = PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out failure);
+        }
+        finally
+        {
+            Finish(node is not null);
+        }
+
+        if (node is null)
         {
             Report(failure, origin, path);
             return null;
         }
 
-        return new FhirWriteTarget(this, node!, path, origin);
+        return new FhirWriteTarget(this, node, path, origin);
     }
 
     /// <summary>
@@ -134,7 +144,7 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(fhirType);
         ArgumentNullException.ThrowIfNull(value);
         EnsureWritable();
-        return _journal.Complete(SetValueCore(target, fhirType, value, primitiveElement));
+        return Atomically(() => SetValueCore(target, fhirType, value, primitiveElement));
     }
 
     /// <summary>
@@ -147,7 +157,7 @@ public sealed class FhirTargetWriter
         EnsureOwned(target);
         ArgumentNullException.ThrowIfNull(text);
         EnsureWritable();
-        return _journal.Complete(SetPrimitiveCore(target, text));
+        return Atomically(() => SetPrimitiveCore(target, text));
     }
 
     /// <summary>
@@ -187,7 +197,7 @@ public sealed class FhirTargetWriter
         }
 
         EnsureWritable();
-        return _journal.Complete(SetReferenceCore(target, contained));
+        return Atomically(() => SetReferenceCore(target, contained));
     }
 
     /// <summary>
@@ -530,6 +540,36 @@ public sealed class FhirTargetWriter
                 WriteFailure.Schema($"the contained {contained.ResourceType} was never referenced from the resource; FHIR requires contained resources to be referenced (dom-3), so it is not written"),
                 contained.Root.Origin,
                 contained.Root.Path);
+        }
+    }
+
+    /// <summary>
+    /// Runs one write as a unit: its changes are committed only when it succeeds, and rolled back when it is refused or
+    /// throws (an unexpected exception still propagates, after the rollback).
+    /// </summary>
+    private bool Atomically(Func<bool> write)
+    {
+        var succeeded = false;
+        try
+        {
+            succeeded = write();
+            return succeeded;
+        }
+        finally
+        {
+            Finish(succeeded);
+        }
+    }
+
+    private void Finish(bool succeeded)
+    {
+        if (succeeded)
+        {
+            _journal.Commit();
+        }
+        else
+        {
+            _journal.Rollback();
         }
     }
 
