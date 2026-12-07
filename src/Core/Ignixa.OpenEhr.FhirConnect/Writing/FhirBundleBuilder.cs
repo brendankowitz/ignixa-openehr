@@ -49,7 +49,10 @@ public sealed partial class FhirBundleBuilder
         return "urn:uuid:" + uuid.ToString("D");
     }
 
-    /// <summary>Adds a built resource as the next entry; it is copied, so later changes by the caller do not show.</summary>
+    /// <summary>
+    /// Adds a built resource as the next entry; it is copied, so later changes by the caller do not show.
+    /// A resource with duplicate members at its root or malformed version metadata is omitted with an issue.
+    /// </summary>
     /// <param name="resource">The resource; it must carry <c>resourceType</c>.</param>
     /// <param name="origin">Positions issues about this entry.</param>
     /// <param name="logicalId">The resource id to set, matching <c>[A-Za-z0-9\-\.]{1,64}</c>; null for none.</param>
@@ -60,7 +63,19 @@ public sealed partial class FhirBundleBuilder
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(origin);
         EnsureOpen();
-        if (resource["resourceType"] is not JsonValue typeValue || !typeValue.TryGetValue<string>(out var resourceType))
+        JsonNode? type;
+        try
+        {
+            type = resource["resourceType"];
+        }
+        catch (ArgumentException)
+        {
+            // JsonObject materializes its member dictionary on first lookup and rejects duplicate names.
+            ReportInvalidEntry("the resource has duplicate members", "Bundle.entry.resource", origin);
+            return;
+        }
+
+        if (type is not JsonValue typeValue || !typeValue.TryGetValue<string>(out var resourceType))
         {
             throw new ArgumentException("The resource has no resourceType.", nameof(resource));
         }
@@ -105,6 +120,12 @@ public sealed partial class FhirBundleBuilder
                 continue;
             }
 
+            if (!TryReadVersionId(resource, out var versionId))
+            {
+                ReportInvalidEntry("the resource has malformed version metadata", "Bundle.entry.resource.meta", entry.Origin);
+                continue;
+            }
+
             var final = entry.LogicalId is null ? resource : WithId(resource, entry.LogicalId, entry.Origin);
             var fullUrl = entry.FullUrl;
             if (fullUrl is not null && !NamesResource(fullUrl, final))
@@ -114,7 +135,7 @@ public sealed partial class FhirBundleBuilder
             }
 
             // R4 bdl-7: fullUrl is unique per resource version, so entries with distinct meta.versionId may share it.
-            if (fullUrl is not null && !fullUrls.Add((fullUrl, VersionIdOf(final))))
+            if (fullUrl is not null && !fullUrls.Add((fullUrl, versionId)))
             {
                 ReportFullUrl(WriteFailure.Conflict("another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl"), entry.Origin);
                 fullUrl = null;
@@ -175,8 +196,38 @@ public sealed partial class FhirBundleBuilder
             && resource["id"] is JsonValue id && id.TryGetValue<string>(out var text) && text == tail.Groups["id"].Value;
     }
 
-    private static string? VersionIdOf(JsonObject resource) =>
-        resource["meta"] is JsonObject meta && meta["versionId"] is JsonValue versionId && versionId.TryGetValue<string>(out var text) ? text : null;
+    private static bool TryReadVersionId(JsonObject resource, out string? versionId)
+    {
+        versionId = null;
+        if (!resource.TryGetPropertyValue("meta", out var node))
+        {
+            return true;
+        }
+
+        if (node is not JsonObject meta)
+        {
+            return false;
+        }
+
+        JsonNode? version;
+        try
+        {
+            if (!meta.TryGetPropertyValue("versionId", out version))
+            {
+                return true;
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Duplicate members in lazy metadata are not the same as an absent version.
+            return false;
+        }
+
+        return version is JsonValue value && value.TryGetValue<string>(out versionId) && FhirIdPattern().IsMatch(versionId);
+    }
+
+    private void ReportInvalidEntry(string problem, string path, FhirWriteOrigin origin) =>
+        _issues.Add(WriteFailure.Schema($"{problem}, so this entry is omitted").ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
 
     /// <summary>Returns why <paramref name="fullUrl"/> cannot be an R4 Bundle fullUrl, or null when it can.</summary>
     private static string? FullUrlProblem(string fullUrl) =>

@@ -140,6 +140,40 @@ public class FhirBundleBuilderTests
     }
 
     [Theory]
+    [InlineData("""{"versionId":"private","versionId":"other"}""", true)]
+    [InlineData("""{"versionId":"private","versionId":"other"}""", false)]
+    [InlineData("""{"versionId":2}""", true)]
+    [InlineData("""{"versionId":"invalid id"}""", true)]
+    [InlineData("""{"versionId":null}""", true)]
+    [InlineData("[]", true)]
+    [InlineData("null", true)]
+    public void GivenMalformedEntryMetadata_WhenBuilding_ThenOnlyThatEntryIsRefusedWithAPositionedIssue(string meta, bool withUrl)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        const string url = "https://example.org/fhir/Patient/p1";
+        bundle.AddEntry(Resource($$"""{"resourceType":"Patient","id":"p1","meta":{{meta}}}"""), WriterSession.Origin, fullUrl: withUrl ? url : null);
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","id":"p1"}"""), WriterSession.Origin, fullUrl: url);
+
+        bundle.Build().ShouldBeJson("""
+            {"resourceType":"Bundle","type":"collection","entry":[{"fullUrl":"https://example.org/fhir/Patient/p1","resource":{"resourceType":"Patient","id":"p1"}}]}
+            """);
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath, issue.File, issue.Line).ShouldBe((FhirConnectIssueCodes.FhirSchema, "Bundle.entry.resource.meta", "test.yml", 3));
+        issue.Message.ShouldNotContain("private");
+    }
+
+    [Fact]
+    public void GivenDuplicateResourceMetadataKeys_WhenAdding_ThenTheMalformedEntryIsReported()
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","meta":{},"meta":{}}"""), WriterSession.Origin);
+
+        bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath, issue.File, issue.Line).ShouldBe((FhirConnectIssueCodes.FhirSchema, "Bundle.entry.resource", "test.yml", 3));
+    }
+
+    [Theory]
     [InlineData("""{"resourceType":"Patient","id":"p1"}""", null, "https://example.org/fhir/Patient/p2", 1)]
     [InlineData("""{"resourceType":"Patient","id":"p1"}""", null, "https://example.org/fhir/Observation/p1", 1)]
     [InlineData("""{"resourceType":"Patient"}""", null, "https://example.org/fhir/Patient/p1", 1)]
