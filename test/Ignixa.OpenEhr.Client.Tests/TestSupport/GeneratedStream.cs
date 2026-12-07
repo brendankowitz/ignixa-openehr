@@ -8,9 +8,11 @@ namespace Ignixa.OpenEhr.Client.Tests.TestSupport;
 /// <summary>
 /// A read-only, non-seekable response body of <c>length</c> copies of one byte, produced on demand so its size is
 /// unknown to the client. It counts what was read, so a test can prove a reader stopped early. With
-/// <c>hangAtEnd</c> it never ends: once the bytes are spent, a read waits until its token is cancelled.
+/// <c>hangAtEnd</c> it never ends: once the bytes are spent, a read waits until its token is cancelled. With <c>failAtEnd</c>
+/// the read after the last byte throws that exception, as a connection dropped mid-body would; with both, the hanging
+/// read throws it when cancelled, as a socket aborted on cancellation would.
 /// </summary>
-internal sealed class GeneratedStream(long length, byte fill = (byte)' ', bool hangAtEnd = false) : Stream
+internal sealed class GeneratedStream(long length, byte fill = (byte)' ', bool hangAtEnd = false, Exception? failAtEnd = null) : Stream
 {
     private readonly TaskCompletionSource _hanging = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -40,7 +42,19 @@ internal sealed class GeneratedStream(long length, byte fill = (byte)' ', bool h
         if (count == 0 && hangAtEnd)
         {
             _hanging.TrySetResult();
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException) when (failAtEnd is not null)
+            {
+                throw failAtEnd;
+            }
+        }
+
+        if (count == 0 && failAtEnd is not null)
+        {
+            throw failAtEnd;
         }
 
         buffer.Span[..count].Fill(fill);

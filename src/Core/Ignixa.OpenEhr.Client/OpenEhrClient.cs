@@ -443,7 +443,19 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
             while (true)
             {
                 int wanted = (int)Math.Min(16 * 1024, limit + 1 - buffer.WrittenCount);
-                int read = await stream.ReadAsync(buffer.GetMemory(wanted)[..wanted], cancellationToken).ConfigureAwait(false);
+                int read;
+                try
+                {
+                    read = await stream.ReadAsync(buffer.GetMemory(wanted)[..wanted], cancellationToken).ConfigureAwait(false);
+                }
+                catch (IOException exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // A body that fails mid-read is a transport failure, reported as HttpClient reports it when it buffers.
+                    // Cancellation and timeout keep their own paths.
+                    HttpRequestError error = exception is HttpIOException http ? http.HttpRequestError : HttpRequestError.Unknown;
+                    throw new HttpRequestException(error, "The response body could not be read.", exception);
+                }
+
                 if (read == 0)
                 {
                     return buffer.WrittenSpan.ToArray();

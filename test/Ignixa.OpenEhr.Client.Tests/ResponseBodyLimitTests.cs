@@ -115,6 +115,40 @@ public sealed class ResponseBodyLimitTests
         canceled.InnerException.ShouldNotBeOfType<TimeoutException>();
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.OK, HttpRequestError.ResponseEnded)]
+    [InlineData(HttpStatusCode.Conflict, HttpRequestError.ResponseEnded)]
+    [InlineData(HttpStatusCode.OK, null)]
+    public async Task GivenConnectionFailsPartwayThroughBody_WhenReading_ThenThrowsHttpRequestExceptionAsHttpClientDoes(HttpStatusCode status, HttpRequestError? transportError)
+    {
+        IOException failure = transportError is { } error ? new HttpIOException(error, "secret body fragment") : new IOException("secret body fragment");
+        var body = new GeneratedStream(100, (byte)'[', failAtEnd: failure);
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(Response(status, body)));
+
+        Exception? exception = await Record.ExceptionAsync(() => Client(handler).ListTemplatesAsync());
+
+        HttpRequestException transport = exception.ShouldBeOfType<HttpRequestException>();
+        transport.HttpRequestError.ShouldBe(transportError ?? HttpRequestError.Unknown);
+        transport.Message.ShouldBe("The response body could not be read.");
+        transport.InnerException.ShouldBeSameAs(failure);
+        transport.StatusCode.ShouldBeNull();
+        body.BytesRead.ShouldBe(100);
+    }
+    [Fact]
+    public async Task GivenBodyReadFailsBecauseCallerCancelled_WhenReading_ThenFailureIsNotReportedAsTransportError()
+    {
+        using var cts = new CancellationTokenSource();
+        var failure = new IOException("aborted on cancellation");
+        var body = new GeneratedStream(0, hangAtEnd: true, failAtEnd: failure);
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(Response(HttpStatusCode.OK, body)));
+
+        Task<OpenEhrResponse<IReadOnlyList<OpenEhrTemplateMetadata>>> call = Client(handler).ListTemplatesAsync(cts.Token);
+        await body.Hanging.WaitAsync(TimeSpan.FromSeconds(10));
+        await cts.CancelAsync();
+        Exception? exception = await Record.ExceptionAsync(() => call.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        exception.ShouldBeSameAs(failure);
+    }
     private static OpenEhrClient Client(FakeHttpMessageHandler handler)
         => new(new HttpClient(handler) { MaxResponseContentBufferSize = Limit }, OpenEhrServiceAddress.SingleTenant(new Uri("https://ehr.example.org")));
 
