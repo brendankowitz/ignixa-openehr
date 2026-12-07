@@ -139,6 +139,23 @@ public class FhirTargetWriterValueTests
         writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
     }
 
+    [Theory]
+    [InlineData("""{"valueString":"a","valueBoolean":true}""")]
+    [InlineData("""{"valueBoolean":true,"valueString":"a"}""")]
+    [InlineData("""{"valueQuantity":{"value":1},"valueString":"a"}""")]
+    [InlineData("""{"valueString":"a","valueQuantity":{"value":1}}""")]
+    public void GivenValueWithTwoBranchesOfOneChoice_WhenSet_ThenSchemaIssueNothingWrittenAndBuildSucceeds(string json)
+    {
+        var writer = _session.Create("Observation");
+        var component = _session.Resolve(writer, writer.Root, "component", createNew: true);
+
+        writer.SetValue(component, "BackboneElement", JsonNode.Parse(json)!, null).ShouldBeFalse();
+        _session.Write(writer, component, "code.text", "kept");
+
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","component":[{"code":{"text":"kept"}}]}""");
+    }
+
     [Fact]
     public void GivenValueOwnedByAnotherDocument_WhenSet_ThenItIsCopiedAndLaterCallerChangesDoNotLeak()
     {

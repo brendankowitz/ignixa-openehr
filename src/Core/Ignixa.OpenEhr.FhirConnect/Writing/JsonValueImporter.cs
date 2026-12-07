@@ -17,6 +17,7 @@ internal static class JsonValueImporter
     public static string? Import(JsonObject json, WriteNode into)
     {
         var definitionPath = into.DefinitionPath!;
+        HashSet<string> elements = new(StringComparer.Ordinal);
         foreach (var (key, value) in json)
         {
             var isElementKey = key.StartsWith('_');
@@ -42,6 +43,14 @@ internal static class JsonValueImporter
             }
 
             var (element, type) = match;
+
+            // Two keys of one element (valueString and valueBoolean) would put two branches of a singleton choice in
+            // one occurrence; refuse them before anything is attached.
+            if (!elements.Add(element.Name))
+            {
+                return $"'{element.Name}' has more than one key; a choice element takes a single type";
+            }
+
 
             var error = element.HoldsResources ? $"'{name}' holds resources, which a value cannot carry"
                 : R4Schema.IsPrimitive(type) ? ImportPrimitive(into, element, type, name, isElementKey ? null : value, json["_" + name])
