@@ -96,7 +96,7 @@ public sealed partial class FhirBundleBuilder
         EnsureOpen();
         _built = true;
         var entries = new JsonArray();
-        HashSet<string> fullUrls = new(StringComparer.Ordinal);
+        HashSet<(string FullUrl, string? VersionId)> fullUrls = [];
         foreach (var entry in _entries)
         {
             var resource = entry.Resource ?? entry.Inline!.Build();
@@ -113,9 +113,10 @@ public sealed partial class FhirBundleBuilder
                 fullUrl = null;
             }
 
-            if (fullUrl is not null && !fullUrls.Add(fullUrl))
+            // R4 bdl-7: fullUrl is unique per resource version, so entries with distinct meta.versionId may share it.
+            if (fullUrl is not null && !fullUrls.Add((fullUrl, VersionIdOf(final))))
             {
-                ReportFullUrl(WriteFailure.Conflict("another entry already has this fullUrl and fullUrls must be unique, so this entry gets no fullUrl"), entry.Origin);
+                ReportFullUrl(WriteFailure.Conflict("another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl"), entry.Origin);
                 fullUrl = null;
             }
 
@@ -147,19 +148,25 @@ public sealed partial class FhirBundleBuilder
     [GeneratedRegex(@"\Aurn:oid:[0-2](\.(0|[1-9][0-9]*))+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex OidUrnPattern();
 
-    /// <summary>The <c>{ResourceType}/{id}</c> tail of a RESTful URL.</summary>
+    /// <summary>The <c>{ResourceType}/{id}</c> tail of a RESTful URL's path.</summary>
     [GeneratedRegex(@"/(?<type>[A-Z][A-Za-z]+)/(?<id>[A-Za-z0-9\-\.]{1,64})\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex RestfulTailPattern();
 
     /// <summary>
     /// Returns whether a fullUrl fits the resource: an http(s) URL ending in <c>{ResourceType}/{id}</c> (a RESTful URL)
     /// must name the resource's final type and id; other URLs (urn:uuid, urn:oid, non-RESTful) name nothing to check.
+    /// The URL is parsed: the scheme is compared without case and only the path (not query or fragment) is read.
     /// </summary>
     private static bool NamesResource(string fullUrl, JsonObject resource)
     {
-        var isHttp = fullUrl.StartsWith("http://", StringComparison.Ordinal) || fullUrl.StartsWith("https://", StringComparison.Ordinal);
-        var tail = RestfulTailPattern().Match(fullUrl);
-        if (!isHttp || !tail.Success || !R4Schema.IsConcreteResource(tail.Groups["type"].Value))
+        if (!Uri.TryCreate(fullUrl, UriKind.Absolute, out var uri)
+            || !(string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var tail = RestfulTailPattern().Match(uri.AbsolutePath);
+        if (!tail.Success || !R4Schema.IsConcreteResource(tail.Groups["type"].Value))
         {
             return true;
         }
@@ -167,6 +174,9 @@ public sealed partial class FhirBundleBuilder
         return tail.Groups["type"].Value == resource["resourceType"]?.GetValue<string>()
             && resource["id"] is JsonValue id && id.TryGetValue<string>(out var text) && text == tail.Groups["id"].Value;
     }
+
+    private static string? VersionIdOf(JsonObject resource) =>
+        resource["meta"] is JsonObject meta && meta["versionId"] is JsonValue versionId && versionId.TryGetValue<string>(out var text) ? text : null;
 
     /// <summary>Returns why <paramref name="fullUrl"/> cannot be an R4 Bundle fullUrl, or null when it can.</summary>
     private static string? FullUrlProblem(string fullUrl) =>

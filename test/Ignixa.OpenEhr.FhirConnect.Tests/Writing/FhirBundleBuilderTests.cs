@@ -124,11 +124,28 @@ public class FhirBundleBuilderTests
         (issue.Code, issue.File, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirConflict, "second.yml", "Bundle.entry.fullUrl"));
     }
 
+    [Fact]
+    public void GivenSameFullUrlWithDistinctVersionIds_WhenBuilding_ThenBothKeepIt()
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        const string url = "https://example.org/fhir/Patient/p1";
+
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"1"}}"""), WriterSession.Origin, fullUrl: url);
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"2"}}"""), WriterSession.Origin, fullUrl: url);
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"2"}}"""), WriterSession.Origin, fullUrl: url);
+
+        var entries = bundle.Build()["entry"]!.AsArray();
+        entries.Select(entry => entry!.AsObject().ContainsKey("fullUrl")).ShouldBe([true, true, false]);
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirConflict);
+    }
+
     [Theory]
     [InlineData("""{"resourceType":"Patient","id":"p1"}""", null, "https://example.org/fhir/Patient/p2", 1)]
     [InlineData("""{"resourceType":"Patient","id":"p1"}""", null, "https://example.org/fhir/Observation/p1", 1)]
     [InlineData("""{"resourceType":"Patient"}""", null, "https://example.org/fhir/Patient/p1", 1)]
     [InlineData("""{"resourceType":"Patient","id":"old"}""", "new", "https://example.org/fhir/Patient/old", 2)]
+    [InlineData("""{"resourceType":"Patient","id":"old"}""", "new", "HTTPS://server.example/Patient/old", 2)]
+    [InlineData("""{"resourceType":"Patient","id":"p1"}""", null, "Http://server.example/fhir/Patient/p2?_format=json", 1)]
     public void GivenRestfulFullUrlThatDoesNotNameTheFinalResource_WhenBuilding_ThenTheFullUrlIsDroppedWithAConflict(string resource, string? logicalId, string fullUrl, int issues)
     {
         var bundle = new FhirBundleBuilder(_session.Issues);
