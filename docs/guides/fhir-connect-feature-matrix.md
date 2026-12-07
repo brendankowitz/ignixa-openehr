@@ -298,5 +298,6 @@ Differences per pair (each includes 1 awaiting C-DT): patient-1 29, patient-2 22
 - `split.fhir.unique` (reported; one resource per occurrence), a split whose `fhir` is not `$resource`, whose `create` is not `resource` or that has a `path` (reported; not split), and a split with several occurrences inside a slot (reported; not applied).
 - An INTERVAL_EVENT as a value (only a POINT_EVENT's `time` is mapped), and a party (PARTY_IDENTIFIED, PARTY_SELF, PARTICIPATION) as a value: reported as not a data value.
 - Writes into a Bundle start model other than `Bundle.entry.resource` through a `reference`.
+- `as(ResourceType)` on a Reference element (`performer.as(Organization)`), a cast to the referenced resource's type: it is not treated as a reference-target cast. The writer refuses the step (`fhir-schema`, the issue's FHIR path ends at the cast) and the engine surfaces that issue; nothing below it is written. Use `as(Reference)` or `reference` with `resourceType`.
 - Everything the loader rejects (`link`, `mappingCode`, `conceptmap`, operational mappings, `DOSAGE`).
 - Value shaping the data-type converter does not do: the engine builds no FHIR value itself, so openFHIR's cross-type population (a coded text into an Identifier, a display copied from the text, a unit copied from the units) does not happen.
