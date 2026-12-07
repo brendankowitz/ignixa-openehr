@@ -157,6 +157,13 @@ internal static class RegistryEmitter
             _ => $"({propertyType})v!",
         };
 
+        // List, Set and Hash attributes get a factory for their empty CLR container so readers can fill one
+        // without reflection; Array<Octet> is a byte[], built whole from its encoded form instead.
+        var containerClrType = renderer.TypeName(attribute.ClrType);
+        var createContainer = attribute.ClrType is BmmContainerType && containerClrType != "byte[]"
+            ? $", createContainer: static () => new {containerClrType}()"
+            : string.Empty;
+
         return $"new(\"{attribute.Name}\", \"{BmmTypes.ElementRmName(attribute.RmType)}\", "
             + $"typeof({renderer.RuntimeType(attribute.ClrType, attribute.DeclaredMandatory)}), "
             + $"elementClrType: typeof({elementType}), "
@@ -165,7 +172,7 @@ internal static class RegistryEmitter
             + $"acceptsNull: {Literal(propertyType.EndsWith('?'))}, "
             + $"cardinalityLower: {Literal(attribute.Cardinality?.Lower)}, cardinalityUpper: {Literal(attribute.Cardinality?.Upper)}, "
             + $"getter: static o => (({ownerClrType})o).{attribute.ClrName}, "
-            + $"setter: static (o, v) => (({ownerClrType})o).{attribute.ClrName} = {castValue})";
+            + $"setter: static (o, v) => (({ownerClrType})o).{attribute.ClrName} = {castValue}{createContainer})";
     }
 
     /// <summary>A C# identifier for a closure: <c>DvIntervalOfDvQuantity</c>, <c>VersionOfAny</c>.</summary>

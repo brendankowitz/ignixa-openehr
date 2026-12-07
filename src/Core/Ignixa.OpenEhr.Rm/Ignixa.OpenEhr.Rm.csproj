@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
     <PackageId>Ignixa.OpenEhr.Rm</PackageId>
     <RootNamespace>Ignixa.OpenEhr.Rm</RootNamespace>
     <Description>The openEHR Reference Model 1.1.0 (with the BASE 1.2.0 identifier types it uses) as C# classes generated from the openEHR BMM, plus a reflection-free RM type registry.</Description>
