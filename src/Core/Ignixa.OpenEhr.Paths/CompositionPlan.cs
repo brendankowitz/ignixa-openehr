@@ -215,10 +215,9 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             return Error(route.Request.Path, "The path reaches an unfilled archetype slot. Supply a template with that slot filled.");
         }
         var implicitTerminal = candidates.Count == 0 && terminalWrite && step.Predicates.IsEmpty
-            && declarations.Count == 0 && IsExplicitMetadata(parent, logical);
+            && declarations.Count == 0 && AllowsUndeclaredTerminal(parent.Type.Logical, logical);
         var unconstrainedScalar = candidates.Count == 0 && terminalWrite && step.Predicates.IsEmpty && !logical.IsContainer
-            && declarations.Any(a => Upper(a.Existence) > 0 && a.Children.Count == 0)
-            && !RmTypeRegistry.TryGet(logical.RmTypeName, out _);
+            && AllowsUnconstrainedScalar(logical, declarations);
         if (candidates.Count == 0 && !implicitTerminal && !unconstrainedScalar)
         {
             return Error(route.Request.Path, $"No permitted template constraint matches '{name}' and its predicates.");
@@ -330,6 +329,10 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         {
             Error(request.Path, $"Supply a non-null value of the selected type '{node.Type?.Logical.RmName ?? node.Attribute!.RmTypeName}'.");
         }
+        else if (node.Type is { } type && WholeValueShape.Check(request.Value!, type.Logical, node.Constraint, request.Path) is { } issue)
+        {
+            _issues.Add(issue);
+        }
         else if (node.Assignment is null || node.Assignment.Order < request.Order)
         {
             node.Assignment = request;
@@ -337,9 +340,15 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
     }
 
     private bool IsSelectable(TemplateNode node, ArchetypePathSegment segment, IReadOnlyList<CAttribute> declarations) =>
-        Upper(node.Occurrences) > 0
-        && declarations.Any(a => Upper(a.Existence) > 0 && Owns(a, node))
+        IsAdmitted(node, declarations)
         && (segment.Name is null || string.Equals(Term(node), segment.Name.Value, StringComparison.Ordinal));
+
+    internal static bool IsAdmitted(TemplateNode node, IReadOnlyList<CAttribute> declarations) =>
+        Upper(node.Occurrences) > 0 && declarations.Any(a => Upper(a.Existence) > 0 && Owns(a, node));
+
+    internal static bool AllowsUnconstrainedScalar(RmAttributeInfo attribute, IReadOnlyList<CAttribute> declarations) =>
+        declarations.Any(a => Upper(a.Existence) > 0 && a.Children.Count == 0)
+        && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _);
 
     private string? Term(TemplateNode? node)
     {
@@ -371,7 +380,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         return byKey.Length == 1 ? byKey[0] : null;
     }
 
-    private static IReadOnlyList<CAttribute> Declarations(TemplateNode? parent, string name) =>
+    internal static IReadOnlyList<CAttribute> Declarations(TemplateNode? parent, string name) =>
         parent?.Effective.Children.Where(a => a.RmAttributeName == name).ToArray() ?? [];
 
     private static bool Matches(PlannedOccurrence occurrence, List<TemplateNode> candidates) =>
@@ -394,7 +403,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
                 || siblings.Count(s => s.Constraint is { } constraint && Owns(a, constraint)) < Upper(c.Interval))));
     }
 
-    private static bool Owns(CAttribute declaration, TemplateNode node) =>
+    internal static bool Owns(CAttribute declaration, TemplateNode node) =>
         declaration.Children.Any(child => ReferenceEquals(child, node.UseSite));
 
     private static string OccurrencePath(
@@ -411,7 +420,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         return CompositionBuilder.Join(parent.Path, segment);
     }
 
-    private static int Upper(Interval<int> interval) =>
+    internal static int Upper(Interval<int> interval) =>
         interval.Upper is { } upper ? Math.Max(0, interval.UpperIncluded ? upper : upper - 1) : int.MaxValue;
 
     private static Choice Option(TemplateNode? node, string type, RmAttributeInfo logical, RmAttributeInfo storage)
@@ -423,9 +432,14 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         }
 
         // Primitive constraints use RM primitive names, which have no registered object factory.
-        return new Choice(node, null, string.Equals(type, logical.RmTypeName, StringComparison.Ordinal)
-            && !RmTypeRegistry.TryGet(type, out _) && storage.ElementClrType == logical.ElementClrType);
+        return new Choice(node, null, IsScalarType(logical, node, type) && storage.ElementClrType == logical.ElementClrType);
     }
+
+    internal static bool IsScalarType(RmAttributeInfo attribute, TemplateNode? node, string type) =>
+        (string.Equals(type, attribute.RmTypeName, StringComparison.Ordinal) && !RmTypeRegistry.TryGet(type, out _))
+        // The RM stores ISO temporal primitives in their lexical form.
+        || (attribute.ElementClrType == typeof(string)
+            && node?.Effective is CPrimitiveObject { Item: CDate or CDateTime or CTime or CDuration });
 
     private static Choice? WithHint(Choice choice, string? hint, RmAttributeInfo logical, RmAttributeInfo storage)
     {
@@ -453,14 +467,15 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         || (owner.Conforms("ENTRY") && name is "language" or "subject")
         || (owner.Conforms("EVENT_CONTEXT") && name is "start_time" or "setting");
 
-    private static bool IsExplicitMetadata(PlannedOccurrence owner, RmAttributeInfo attribute) =>
-        attribute.IsMandatory && !attribute.IsContainer && owner.Type is { Logical: var type }
+    internal static bool AllowsUndeclaredTerminal(RmTypeInfo type, RmAttributeInfo attribute) =>
+        attribute.IsMandatory && !attribute.IsContainer
         && ((type.Conforms("ENTRY") && attribute.Name == "encoding")
             || (type.Conforms("HISTORY") && attribute.Name == "origin")
             || (type.Conforms("EVENT") && attribute.Name == "time")
             || (type.Conforms("ACTION") && attribute.Name == "time")
             || (type.Conforms("INTERVAL_EVENT") && attribute.Name is "width" or "math_function")
-            || (type.Conforms("DATA_VALUE") && owner.Constraint is not null && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _)));
+            || (!type.Conforms("PATHABLE") && (!RmTypeRegistry.TryGet(attribute.RmTypeName, out var member)
+                || !member.Conforms("PATHABLE"))));
 
     private sealed record Choice(TemplateNode? Node, RmValueTypeResolution? Type, bool IsUsable);
 

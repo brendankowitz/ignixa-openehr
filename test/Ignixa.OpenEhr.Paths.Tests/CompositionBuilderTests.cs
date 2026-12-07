@@ -25,6 +25,67 @@ public class CompositionBuilderTests
         "cnf", "valid_templates", "all_types", "ehrn_vital_signs.v2.opt");
     private static readonly OperationalTemplate Original = Load("TestData", "BloodPressurePosition.opt");
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(2)]
+    public void GivenPinnedQuantity_WhenWritingWholeValue_ThenOnlyAdmittedMembersAreAccepted(int? precision)
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        SetOrigin(builder, PinnedObservation);
+        var reading = builder.Bind(Parse(PinnedEvent));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
+        var pressure = Quantity(120);
+        pressure.Precision = precision;
+        builder.SetValue(reading, Parse($"{Systolic}/value"), pressure);
+
+        if (precision is null)
+        {
+            ReadQuantities(Successful(builder), Systolic).ShouldBe([120d]);
+        }
+        else
+        {
+            FailsAt(builder, $"{PinnedEvent}/{Systolic}/value/precision");
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("undeclared")]
+    public void GivenWholeCodedText_WhenWritingNestedCode_ThenOnlyAdmittedMembersAreAccepted(string? preferredTerm)
+    {
+        var builder = OriginalReading(out var reading, WithValueAlternative("DV_CODED_TEXT"));
+        var coded = Coded("146", "mean");
+        coded.DefiningCode!.PreferredTerm = preferredTerm;
+        var relative = $"{Systolic}/value";
+        builder.SetValue(reading, Parse(relative), coded, "DV_CODED_TEXT");
+
+        if (preferredTerm is null)
+        {
+            var value = PathReader.Select(Successful(builder), Parse($"{OriginalEvent}/{relative}")).ShouldHaveSingleItem()
+                .Node.ShouldBeOfType<DvCodedText>();
+            value.DefiningCode!.CodeString.ShouldBe("146");
+            value.DefiningCode.TerminologyId!.Value.ShouldBe("openehr");
+        }
+        else
+        {
+            FailsAt(builder, $"{OriginalEvent}/{relative}/defining_code/preferred_term");
+        }
+    }
+
+    [Fact]
+    public void GivenExplicitlyForbiddenMandatoryMember_WhenWritingWholeValue_ThenProhibitionWins()
+    {
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var quantity = document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "rm_type_name") == "DV_QUANTITY");
+            quantity.Add(Member(ns, "units", upper: 0));
+        });
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+
+        FailsAt(builder, $"{OriginalEvent}/{Systolic}/value/units");
+    }
+
     [Fact]
     public void GivenOverlappingKeyedBindings_WhenBuildingPinnedPressures_ThenEachReadingUsesItsOwnEvent()
     {
@@ -524,5 +585,18 @@ public class CompositionBuilderTests
         document.Save(stream);
         stream.Position = 0;
         return OperationalTemplateParser.Parse(stream);
+    }
+
+    private static XElement Member(XNamespace ns, string name, int upper, params XElement[] children)
+    {
+        XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+        return new XElement(ns + "attributes",
+            new XAttribute(xsi + "type", "C_SINGLE_ATTRIBUTE"),
+            new XElement(ns + "rm_attribute_name", name),
+            new XElement(ns + "existence",
+                new XElement(ns + "lower_unbounded", false),
+                new XElement(ns + "upper_unbounded", false),
+                new XElement(ns + "lower", 0),
+                new XElement(ns + "upper", upper)), children);
     }
 }
