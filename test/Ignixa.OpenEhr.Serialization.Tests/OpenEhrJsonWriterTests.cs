@@ -370,7 +370,7 @@ public class OpenEhrJsonWriterTests
     [Theory]
     [InlineData(1, "1")]
     [InlineData(3_000_000_000L, "3000000000")]
-    public void GivenIntegerInAnAnySlot_WhenSerializedAndRead_ThenItKeepsItsClrType(object reference, string expected)
+    public void GivenIntegerInAnAnySlot_WhenSerializedAndRead_ThenItReadsBackAsTheNarrowestIntegerType(object reference, string expected)
     {
         var json = OpenEhrJson.Serialize(new ResourceUsage { Reference = reference });
 
