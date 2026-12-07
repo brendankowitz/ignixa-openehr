@@ -16,10 +16,11 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// Returns the <c>reference</c> text of a link to a contained resource, or null to leave the link out (the contained
 /// resource is empty). Called in output order, which the contained numbering relies on.
 /// </param>
-internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText)
+/// <param name="omitReservations">Exclude distinct source occurrences when comparing content with a whole-value import.</param>
+internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool omitReservations = false)
 {
     /// <summary>An emitter for comparing content before ids exist: each link is identified by its creation index.</summary>
-    public static readonly ResourceEmitter Provisional = new(contained => "#contained-" + contained.Index);
+    public static readonly ResourceEmitter Provisional = new(contained => "#contained-" + contained.Index, omitReservations: true);
 
     /// <summary>Emits a resource root, with <paramref name="id"/> in place of any written id and <paramref name="contained"/> at the <c>contained</c> position.</summary>
     public JsonObject EmitResource(WriteNode root, string? id, JsonArray? contained)
@@ -49,7 +50,7 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText)
     /// <summary>Emits the content of element <paramref name="element"/> of <paramref name="owner"/> into <paramref name="json"/>.</summary>
     public void EmitElement(JsonObject json, WriteNode owner, FhirElement element)
     {
-        var occurrences = owner.ChildrenOf(element.Name).Where(child => child.Populated).ToList();
+        var occurrences = owner.ChildrenOf(element.Name).Where(child => child.Populated && !(omitReservations && child.IsReserved)).ToList();
         if (occurrences.Count == 0)
         {
             return;

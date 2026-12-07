@@ -99,7 +99,7 @@ internal static class PathResolver
                 return null;
             }
 
-            return node.AddChild(element, type, []);
+            return node.AddChild(element, type, [], isReserved: true);
         }
 
         var existing = node.FirstChild(element, child => (type is null || child.Type is null || child.Type == type) && discriminators.TrueForAll(d => Matches(child, d)));

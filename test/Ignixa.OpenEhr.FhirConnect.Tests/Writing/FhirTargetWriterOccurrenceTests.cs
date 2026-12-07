@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
@@ -11,6 +12,132 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 public class FhirTargetWriterOccurrenceTests
 {
     private readonly WriterSession _session = new();
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenReservedComponent_WhenImportingAnotherComponent_ThenBothKeepTheirOwnContent(bool writeFirst)
+    {
+        var writer = _session.Create("Observation");
+        var reserved = _session.Resolve(writer, writer.Root, "component", createNew: true);
+        if (writeFirst)
+        {
+            _session.Write(writer, reserved, "value.ofType(string)", "manual");
+        }
+
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"component":[{"code":{"text":"imported"}}]}""")!, null).ShouldBeTrue();
+        _session.Write(writer, reserved, "value.ofType(string)", "manual");
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","component":[{"code":{"text":"imported"}},{"valueString":"manual"}]}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenReservedSingleton_WhenImportingItsAncestor_ThenConflictRollsBackOtherKeysAndPreservesTheHandle()
+    {
+        var writer = _session.Create("Observation");
+        var reserved = _session.Resolve(writer, writer.Root, "component.code", createNew: true);
+
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"status":"final","component":[{"code":{"text":"imported"}}]}""")!, null).ShouldBeFalse();
+
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirConflict);
+        _session.Write(writer, reserved, "text", "reserved");
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","component":[{"code":{"text":"reserved"}}]}""");
+    }
+
+    [Fact]
+    public void GivenTwoReservedCodings_WhenImportingThroughAPendingParent_ThenNeitherAliasesTheImportedCoding()
+    {
+        var writer = _session.Create("Observation");
+        var first = _session.Resolve(writer, writer.Root, "code.coding", createNew: true);
+        var second = _session.Resolve(writer, writer.Root, "code.coding", createNew: true);
+
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"code":{"coding":[{"code":"imported"}]}}""")!, null).ShouldBeTrue();
+        _session.Write(writer, first, "display", "first");
+        _session.Write(writer, second, "display", "second");
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","code":{"coding":[{"code":"imported"},{"display":"first"},{"display":"second"}]}}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("type.coding")]
+    [InlineData("type.coding.where(display='test')")]
+    public void GivenOverlappingIdentifiers_WhenImported_ThenTheirCompatiblePendingCodingsAreOneOccurrence(string childPath)
+    {
+        var writer = _session.Create("Observation");
+        var first = _session.Resolve(writer, writer.Root, $"identifier.where(system='urn:a').{childPath}");
+        var second = _session.Resolve(writer, writer.Root, $"identifier.where(value='A').{childPath}");
+
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"identifier":[{"system":"urn:a","value":"A","type":{"text":"kept"}}]}""")!, null).ShouldBeTrue();
+        _session.Write(writer, first, "system", "urn:codes");
+        _session.Write(writer, second, "code", "one");
+
+        var coding = writer.Build()["identifier"]![0]!["type"]!["coding"]!.AsArray().ShouldHaveSingleItem();
+        coding!["system"]!.GetValue<string>().ShouldBe("urn:codes");
+        coding["code"]!.GetValue<string>().ShouldBe("one");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenOverlappingParentsWithDifferentPendingCodingFilters_WhenImportDoesNotIdentifyACoding_ThenItIsRefusedAtomically()
+    {
+        var writer = _session.Create("Observation");
+        var first = _session.Resolve(writer, writer.Root, "identifier.where(system='urn:a').type.coding.where(system='urn:b')");
+        var second = _session.Resolve(writer, writer.Root, "identifier.where(value='A').type.coding.where(code='x')");
+
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"status":"final","identifier":[{"system":"urn:a","value":"A"}]}""")!, null).ShouldBeFalse();
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirConflict);
+
+        _session.Write(writer, first, "display", "first");
+        _session.Write(writer, second, "display", "second");
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"Observation","identifier":[
+              {"type":{"coding":[{"system":"urn:b","display":"first"}]},"system":"urn:a"},
+              {"type":{"coding":[{"code":"x","display":"second"}]},"value":"A"}]}
+            """);
+    }
+
+    [Fact]
+    [SuppressMessage("Security", "CA5394:Do not use insecure randomness", Justification = "Seeded schedules must be reproducible; they generate no secrets.")]
+    public void GivenInterleavedReservationsImportsAndWrites_WhenBuilt_ThenEverySourceHasExactlyItsOwnCoding()
+    {
+        // A schedule can resolve each source at any time, but must resolve it before writing it.
+        // Re-imports are idempotent even if a reservation has been populated between imports.
+        for (var seed = 0; seed < 100; seed++)
+        {
+            var random = new Random(seed);
+            var writer = _session.Create("Observation");
+            var concept = _session.Resolve(writer, writer.Root, "code");
+            string[] labels = ["one", "two", "three"];
+            List<Action> ready = [];
+            foreach (var label in labels)
+            {
+                ready.Add(() =>
+                {
+                    var handle = _session.Resolve(writer, concept, "coding", createNew: true);
+                    ready.Add(() => _session.Write(writer, handle, "display", label));
+                });
+            }
+
+            var imported = JsonNode.Parse("""{"coding":[{"code":"imported"}]}""")!;
+            ready.Add(() => writer.SetValue(concept, "CodeableConcept", imported, null).ShouldBeTrue($"seed {seed}"));
+            ready.Add(() => writer.SetValue(concept, "CodeableConcept", imported, null).ShouldBeTrue($"seed {seed}"));
+            while (ready.Count > 0)
+            {
+                var index = random.Next(ready.Count);
+                var action = ready[index];
+                ready.RemoveAt(index);
+                action();
+            }
+
+            var items = writer.Build()["code"]!["coding"]!.AsArray();
+            items[0]!.AsObject().ShouldBeJson("""{"code":"imported"}""");
+            items.Skip(1).Select(item => item!["display"]!.GetValue<string>()).Order(StringComparer.Ordinal)
+                .ShouldBe(labels.Order(StringComparer.Ordinal), $"seed {seed}");
+            _session.Issues.ShouldBeEmpty();
+        }
+    }
 
     [Fact]
     public void GivenSameParentHandle_WhenResolvingSiblingsWithoutNewOccurrence_ThenTheyShareOneElement()

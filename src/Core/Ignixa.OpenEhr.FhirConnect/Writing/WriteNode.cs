@@ -25,13 +25,14 @@ internal sealed class WriteNode
     private ContainedRef? _link;
     private WriteNode? _forward;
 
-    private WriteNode(WriteJournal journal, WriteNode? parent, FhirElement? element, string? type, IReadOnlyList<Discriminator> discriminators)
+    private WriteNode(WriteJournal journal, WriteNode? parent, FhirElement? element, string? type, IReadOnlyList<Discriminator> discriminators, bool isReserved = false)
     {
         _journal = journal;
         _parent = parent;
         Element = element;
         _type = type;
         Discriminators = discriminators;
+        IsReserved = isReserved;
     }
 
     /// <summary>Gets the occurrence that contains this one; null for a resource root.</summary>
@@ -54,6 +55,9 @@ internal sealed class WriteNode
 
     /// <summary>Gets the discriminators written when this occurrence becomes populated.</summary>
     public IReadOnlyList<Discriminator> Discriminators { get; }
+
+    /// <summary>Gets whether this occurrence was explicitly reserved for a distinct source match.</summary>
+    public bool IsReserved { get; }
 
     /// <summary>Gets or sets a value indicating whether a value was written at or below this occurrence.</summary>
     public bool Populated
@@ -159,9 +163,9 @@ internal sealed class WriteNode
     public IReadOnlyList<WriteNode> ChildrenOf(string name) => _children.TryGetValue(name, out var children) ? children : [];
 
     /// <summary>Appends a pending occurrence of <paramref name="element"/>.</summary>
-    public WriteNode AddChild(FhirElement element, string? type, IReadOnlyList<Discriminator> discriminators)
+    public WriteNode AddChild(FhirElement element, string? type, IReadOnlyList<Discriminator> discriminators, bool isReserved = false)
     {
-        var child = new WriteNode(_journal, this, element, type, discriminators);
+        var child = new WriteNode(_journal, this, element, type, discriminators, isReserved);
         Attach(child);
         return child;
     }

@@ -254,18 +254,10 @@ public sealed class FhirTargetWriter
         return output.EmitResource(_root, null, containedJson.Count > 0 ? new JsonArray([.. containedJson]) : null);
     }
 
-    /// <summary>Returns whether element <paramref name="name"/> already has content that differs from the incoming value's.</summary>
-    /// <summary>
-    /// Moves the incoming occurrences of element <paramref name="name"/> into <paramref name="target"/> (which has no
-    /// populated occurrence of it) and binds the pending occurrences that handles already address.
-    /// </summary>
-    /// <remarks>
-    /// Emit order rule: the imported items come first, in their imported order; pending occurrences that no item binds
-    /// stay after them, in the order they were created, and appear once they receive a write. A pending
-    /// <c>where()</c> occurrence binds to the first item that carries all its literals, so several filters can bind to
-    /// one item; plain pending occurrences bind to the items in order (the reuse-first rule of path resolution).
-    /// </remarks>
-    private static void Absorb(WriteNode target, WriteNode incoming, string name)
+    // Occurrence invariant: reservations never rebind. Imports precede separate collection reservations;
+    // competing singleton identities conflict. Reusable handles bind to the first compatible imported item
+    // satisfying their literals, recursively sharing equivalent pending descendants. Ambiguity refuses the whole merge.
+    private static WriteFailure? Absorb(WriteNode target, WriteNode incoming, string name)
     {
         var pending = target.ChildrenOf(name).ToList();
         var items = incoming.ChildrenOf(name).ToList();
@@ -274,61 +266,79 @@ public sealed class FhirTargetWriter
             target.AttachAt(items[index], index);
         }
 
-        var nextPlain = 0;
         foreach (var occurrence in pending)
         {
-            WriteNode? item;
-            if (occurrence.Discriminators.Count > 0)
+            if (Reconcile(occurrence, target, items) is { } conflict)
             {
-                item = items.Find(candidate => Fits(occurrence, candidate) && occurrence.Discriminators.All(d => PathResolver.MatchesContent(candidate, d)));
-            }
-            else
-            {
-                var plain = items.FindIndex(nextPlain, candidate => Fits(occurrence, candidate));
-                item = plain < 0 ? null : items[plain];
-                nextPlain = plain < 0 ? items.Count : plain + 1;
-            }
-
-            if (item is not null)
-            {
-                target.Detach(occurrence);
-                Bind(occurrence, item);
+                return conflict;
             }
         }
+
+        return null;
     }
 
-    /// <summary>
-    /// Makes the detached pending <paramref name="pending"/> stand for the populated <paramref name="occurrence"/>, and
-    /// does the same for its pending children: each binds to a populated occurrence of its element that fits (and carries
-    /// its literals), else moves under <paramref name="occurrence"/> as a pending occurrence.
-    /// </summary>
-    private static void Bind(WriteNode pending, WriteNode occurrence)
+    private static WriteFailure? Reconcile(WriteNode held, WriteNode owner, IReadOnlyList<WriteNode> candidates)
     {
-        pending.ForwardTo(occurrence);
-        foreach (var child in pending.ChildNames.SelectMany(pending.ChildrenOf).ToList())
+        var element = held.Element!;
+        WriteNode? match = null;
+        if (!held.IsReserved)
         {
-            pending.Detach(child);
-            var match = occurrence.ChildrenOf(child.Element!.Name).FirstOrDefault(candidate =>
-                candidate.Populated && Fits(child, candidate) && child.Discriminators.All(d => PathResolver.MatchesContent(candidate, d)));
+            var reusable = candidates.Where(candidate => !candidate.IsReserved && (held.Type is null || candidate.Type is null || held.Type == candidate.Type));
+            match = reusable.FirstOrDefault(candidate => candidate.Populated && held.Discriminators.All(d => PathResolver.MatchesContent(candidate, d)));
             if (match is null)
             {
-                occurrence.Attach(child);
-            }
-            else
-            {
-                Bind(child, match);
+                var pending = reusable.Where(candidate => !candidate.Populated).ToList();
+                if (pending.Count == 1 && SameSelector(held, pending[0]))
+                {
+                    match = pending[0];
+                }
+                else if (pending.Count != 0)
+                {
+                    return WriteFailure.Conflict($"pending selectors of '{element.Name}' cannot be bound unambiguously");
+                }
             }
         }
+
+        if (match is null)
+        {
+            if (!element.IsCollection && candidates.Count != 0)
+            {
+                return WriteFailure.Conflict($"'{element.Name}' does not repeat and the merge requires a separate occurrence");
+            }
+
+            if (held.Parent != owner)
+            {
+                held.Parent!.Detach(held);
+                owner.Attach(held);
+            }
+
+            return null;
+        }
+
+        held.Parent!.Detach(held);
+        held.ForwardTo(match);
+        match.Type ??= held.Type;
+        foreach (var name in held.ChildNames.ToList())
+        {
+            // Only compare across the two parents, never rebind siblings moved from the same parent.
+            var peers = match.ChildrenOf(name).ToList();
+            foreach (var child in held.ChildrenOf(name).ToList())
+            {
+                if (Reconcile(child, match, peers) is { } conflict)
+                {
+                    return conflict;
+                }
+            }
+        }
+
+        return null;
     }
 
-    private static bool Fits(WriteNode pending, WriteNode candidate) => pending.Type is null || pending.Type == candidate.Type;
+    private static bool SameSelector(WriteNode left, WriteNode right) =>
+        left.Discriminators.All(d => PathResolver.Matches(right, d)) && right.Discriminators.All(d => PathResolver.Matches(left, d));
+
     private static bool Contradicts(WriteNode node, WriteNode incoming, string name)
     {
-        if (!node.ChildrenOf(name).Any(child => child.Populated))
-        {
-            return false;
-        }
-
         var element = incoming.ChildrenOf(name)[0].Element!;
         var existingJson = new JsonObject();
         var incomingJson = new JsonObject();
@@ -455,25 +465,29 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Schema($"the {type} value does not fit the schema: {error}"), target);
         }
 
-        var conflicts = incoming.ChildNames.Where(name => Contradicts(node, incoming, name)).ToList();
-        if (conflicts.Count > 0)
+        var added = false;
+        foreach (var name in incoming.ChildNames)
         {
-            return Refuse(WriteFailure.Conflict($"{string.Join(", ", conflicts.Select(name => $"'{name}'"))} already hold different content, so the {type} value is not written"), target);
+            if (node.ChildrenOf(name).Any(child => child.Populated && !child.IsReserved))
+            {
+                if (Contradicts(node, incoming, name))
+                {
+                    return Refuse(WriteFailure.Conflict($"'{name}' already holds different content, so the {type} value is not written"), target);
+                }
+
+                continue;
+            }
+
+            node.Type ??= type;
+            if (Absorb(node, incoming, name) is { } conflict)
+            {
+                return Refuse(conflict, target);
+            }
+
+            added = true;
         }
 
-        var added = incoming.ChildNames.Where(name => !node.ChildrenOf(name).Any(child => child.Populated)).ToList();
-        if (added.Count == 0)
-        {
-            return true;
-        }
-
-        node.Type ??= type;
-        foreach (var name in added)
-        {
-            Absorb(node, incoming, name);
-        }
-
-        return TryPopulate(node, target);
+        return !added || TryPopulate(node, target);
     }
 
     private bool WritePrimitive(WriteNode node, JsonValue value, JsonObject? primitiveElement, FhirWriteTarget target)
