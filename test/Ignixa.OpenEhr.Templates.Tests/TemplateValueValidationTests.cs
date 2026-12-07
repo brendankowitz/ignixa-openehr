@@ -80,6 +80,13 @@ public class TemplateValueValidationTests
         Check(new DvQuantity { Magnitude = value }, ComplexObject("DV_QUANTITY", "", Attribute("magnitude",
             Primitive("REAL", "C_REAL", Range("range", "0", "5", false)))), valid, ValuePath + "/magnitude", "primitive");
 
+    [Theory]
+    [InlineData(4.5d, true)]
+    [InlineData(4.5f, false)]
+    public void GivenRealAccuracyConstraint_WhenValidatingBoxedNumber_ThenOnlyDoubleIsAccepted(object value, bool valid) =>
+        Check(new DvQuantity { Accuracy = value }, ComplexObject("DV_QUANTITY", "", Attribute("accuracy",
+            Primitive("REAL", "C_REAL", Range("range", "0", "5", false)))), valid, ValuePath + "/accuracy", "rm-type");
+
     [Fact]
     public void GivenBoxedFloat_WhenCheckingRealType_ThenItDoesNotConform()
     {
@@ -201,7 +208,6 @@ public class TemplateValueValidationTests
     private static string Specialized(string kind, string type, string body) =>
         $"<children xsi:type=\"{kind}\"><rm_type_name>{type}</rm_type_name>{Occurrences("1", "1")}<node_id />{body}</children>";
 
-    // RM REAL properties store doubles, so the scalar validator is the boundary that takes a boxed float.
     private static CPrimitiveObject RealConstraint() =>
         new("REAL", null, new(1, true, 1, true), new CReal([], new(0, true, 5, false), null));
 }
