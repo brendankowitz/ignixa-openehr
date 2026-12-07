@@ -1,0 +1,481 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Globalization;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Templates;
+
+namespace Ignixa.OpenEhr.Paths;
+
+/// <summary>Resolves occurrence identity and constraints without creating or mutating RM instances.</summary>
+internal sealed class CompositionPlan(OperationalTemplate template, ConstructionContext context, List<BuildIssue> inputIssues)
+{
+    private readonly List<BuildIssue> _issues = [.. inputIssues];
+    private readonly Dictionary<OccurrenceHandle, PlannedOccurrence> _bindings = [];
+    private readonly Dictionary<OccurrenceHandle, Dictionary<int, string>> _keys = [];
+    private int _revision;
+
+    public BuildResult Build(List<ConstructionRequest> requests)
+    {
+        var inputs = new CompositionMaterializer(template, context, _issues);
+        inputs.CheckContext();
+        var definition = TemplateNode.Root(template);
+        if (!RmTypeRegistry.TryGet(definition.Effective.RmTypeName, out var type) || type.ClrType != typeof(Composition))
+        {
+            _issues.Add(new BuildIssue("/", "The template definition must be a COMPOSITION."));
+            return Result(null);
+        }
+
+        var root = new PlannedOccurrence("/", definition, new RmValueTypeResolution(type, type), null, null, Term(definition));
+        var pending = new List<Route>();
+        foreach (var request in requests)
+        {
+            if (!Prepare(request.Handle, definition))
+            {
+                continue;
+            }
+
+            var route = new Route(request, root);
+            if (!Advance(route))
+            {
+                pending.Add(route);
+            }
+        }
+
+        // A write can resolve a choice that stopped an earlier binding or write. Replay only blocked
+        // cursors, never completed assignments, and stop when a pass adds no structural decisions.
+        while (pending.Count > 0)
+        {
+            var revision = _revision;
+            pending.RemoveAll(Advance);
+            if (revision == _revision)
+            {
+                _issues.AddRange(pending.Select(p => p.Pending!));
+                break;
+            }
+        }
+
+        return Result(_issues.Count == 0 ? inputs.Materialize(root) : null);
+    }
+
+    private BuildResult Result(Composition? composition) =>
+        new(_issues.Count == 0 ? composition : null, [.. _issues.Distinct()]);
+
+    private bool Prepare(OccurrenceHandle handle, TemplateNode root)
+    {
+        if (!handle.Path.IsAbsolute || handle.Path.Segments.Any(s => s.IsParent))
+        {
+            return Error(handle.Path.Text, "A binding must be absolute and cannot contain a parent step.");
+        }
+
+        if (_keys.ContainsKey(handle))
+        {
+            return true;
+        }
+
+        var keys = new Dictionary<int, string>();
+        if (handle.Key is not null)
+        {
+            var repeatable = RepeatableSteps(handle.Path, root);
+            var index = repeatable.Count - 1;
+            for (var key = handle.Key; key is not null; key = key.Parent)
+            {
+                if (index < 0 || string.IsNullOrWhiteSpace(key.Value))
+                {
+                    return Error(handle.Path.Text, "Occurrence keys must be nonblank and target repeatable steps on the binding path.");
+                }
+
+                keys.Add(repeatable[index--], key.Value);
+            }
+        }
+
+        _keys.Add(handle, keys);
+        return true;
+    }
+
+    private List<int> RepeatableSteps(ArchetypePath path, TemplateNode root)
+    {
+        var steps = new List<int>();
+        List<TemplateNode> frontier = [root];
+        for (var i = 0; i < path.Segments.Length && frontier.Count > 0; i++)
+        {
+            var segment = path.Segments[i];
+            var next = new List<TemplateNode>();
+            var repeatable = false;
+            foreach (var parent in frontier)
+            {
+                var nodes = TemplateConstraintResolver.Children(parent, segment.Attribute!, segment.NodeId?.Value).Nodes;
+                var declarations = Declarations(parent, segment.Attribute!);
+                var matching = nodes.Where(n => n.Effective is not ArchetypeSlot && IsSelectable(n, segment, declarations)).ToList();
+                repeatable |= matching.Any(n => IsRepeatable(n, declarations));
+                next.AddRange(matching);
+            }
+
+            if (repeatable)
+            {
+                steps.Add(i);
+            }
+
+            // This is only a key-placement scan. It must never commit to one of the branches.
+            frontier = next.DistinctBy(n => n.UseSite).ToList();
+        }
+
+        return steps;
+    }
+
+    private bool Advance(Route route)
+    {
+        var request = route.Request;
+        var path = request.Handle.Path;
+        if (route.BindIndex < path.Segments.Length && _bindings.TryGetValue(request.Handle, out var bound))
+        {
+            route.Node = bound;
+            route.BindIndex = path.Segments.Length;
+        }
+
+        while (route.BindIndex < path.Segments.Length)
+        {
+            var step = path.Segments[route.BindIndex];
+            var key = _keys[request.Handle].GetValueOrDefault(route.BindIndex);
+            if (!Step(route, step, key, path.Text[..(step.Span.Start + step.Span.Length)], terminalWrite: false))
+            {
+                return route.Pending is null;
+            }
+
+            route.BindIndex++;
+        }
+
+        if (route.RelativeIndex == 0)
+        {
+            _bindings.TryAdd(request.Handle, route.Node);
+        }
+
+        if (request.RelativePath is not { } relative)
+        {
+            return true;
+        }
+
+        while (route.RelativeIndex < relative.Segments.Length)
+        {
+            var step = relative.Segments[route.RelativeIndex];
+            var stepPath = CompositionBuilder.Join(path.Text, relative.Text[..(step.Span.Start + step.Span.Length)]);
+            if (!Step(route, step, null, stepPath, route.RelativeIndex == relative.Segments.Length - 1))
+            {
+                return route.Pending is null;
+            }
+
+            route.RelativeIndex++;
+        }
+
+        Assign(route);
+        return true;
+    }
+
+    private bool Step(Route route, ArchetypePathSegment step, string? key, string path, bool terminalWrite)
+    {
+        route.Pending = null;
+        var parent = route.Node;
+        var name = step.Attribute!;
+        if (parent.Assignment is not null)
+        {
+            return Error(route.Request.Path, "A write cannot descend into a whole value already supplied by the caller.");
+        }
+
+        var logical = parent.Type?.Logical.FindAttribute(name);
+        var storage = parent.Type?.Storage.FindAttribute(name);
+        if (logical is null || storage is null || IsManaged(parent.Type!.Logical, name))
+        {
+            return Error(route.Request.Path, $"Attribute '{name}' is not a writable attribute on this RM owner.");
+        }
+
+        if (logical.IsContainer && (storage.ContainerType is not "List" || !terminalWrite && !RmTypeRegistry.TryGet(logical.RmTypeName, out _)))
+        {
+            return Error(route.Request.Path, $"Attribute '{name}' is not a supported list of RM occurrences.");
+        }
+
+        var declarations = Declarations(parent.Constraint, name);
+        if (declarations.Count != 0 && declarations.All(a => Upper(a.Existence) == 0))
+        {
+            return Error(route.Request.Path, $"The template prohibits attribute '{name}'.");
+        }
+
+        var descent = parent.Constraint is { } constraint
+            ? TemplateConstraintResolver.Children(constraint, name, step.NodeId?.Value)
+            : TemplateDescent.Success([]);
+        if (descent.Issue is { } issue)
+        {
+            return Error(route.Request.Path, issue.Message);
+        }
+
+        var candidates = descent.Nodes.Where(n => IsSelectable(n, step, declarations)).ToList();
+        if (candidates.RemoveAll(n => n.Effective is ArchetypeSlot) != 0 && candidates.Count == 0)
+        {
+            return Error(route.Request.Path, "The path reaches an unfilled archetype slot. Supply a template with that slot filled.");
+        }
+        var implicitTerminal = candidates.Count == 0 && terminalWrite && step.Predicates.IsEmpty
+            && declarations.Count == 0 && IsExplicitMetadata(parent, logical);
+        var unconstrainedScalar = candidates.Count == 0 && terminalWrite && step.Predicates.IsEmpty && !logical.IsContainer
+            && declarations.Any(a => Upper(a.Existence) > 0 && a.Children.Count == 0)
+            && !RmTypeRegistry.TryGet(logical.RmTypeName, out _);
+        if (candidates.Count == 0 && !implicitTerminal && !unconstrainedScalar)
+        {
+            return Error(route.Request.Path, $"No permitted template constraint matches '{name}' and its predicates.");
+        }
+
+        if (key is not null && (step.Position is not null || !candidates.Any(n => IsRepeatable(n, declarations))))
+        {
+            return Error(route.Request.Path, "A key requires a repeatable step without a position predicate.");
+        }
+
+        if (!storage.IsContainer && step.Position is { Value: > 1 })
+        {
+            return Error(route.Request.Path, "A single-valued attribute can only match position [1].");
+        }
+
+        var siblings = parent.Children.GetValueOrDefault(name) ?? [];
+        var matching = siblings.Where(s => Matches(s, candidates)).ToList();
+        var previous = Existing(route, step, key, matching);
+        if (previous is not null)
+        {
+            route.Node = previous;
+            return true;
+        }
+
+        if (route.Pending is not null)
+        {
+            return false;
+        }
+
+        if (step.Position is { } position && position.Value != matching.Count + 1)
+        {
+            return Error(route.Request.Path, "The position would leave a gap among matching siblings.");
+        }
+
+        return AddOccurrence(route, path, key, logical, storage, candidates, siblings, declarations);
+    }
+
+    private bool AddOccurrence(
+        Route route,
+        string path,
+        string? key,
+        RmAttributeInfo logical,
+        RmAttributeInfo storage,
+        List<TemplateNode> candidates,
+        List<PlannedOccurrence> siblings,
+        IReadOnlyList<CAttribute> declarations)
+    {
+        var options = candidates.Count == 0
+            ? [Option(null, logical.RmTypeName, logical, storage)]
+            : candidates.Select(n => Option(n, n.Effective.RmTypeName, logical, storage)).ToArray();
+        if (options.Any(o => !o.IsUsable))
+        {
+            return Error(route.Request.Path, $"A template type for '{logical.Name}' cannot be stored on this RM owner.");
+        }
+
+        var choice = options[0];
+        if (options.Length > 1 || choice.Type?.Logical.IsAbstract == true)
+        {
+            var hinted = options.Select(o => WithHint(o, route.Hint, logical, storage)).OfType<Choice>().ToArray();
+            if (hinted.Length != 1)
+            {
+                var types = string.Join(", ", options.Select(o => o.Type?.Logical.RmName ?? logical.RmTypeName));
+                route.Pending = new BuildIssue(path, $"Supply a concrete RM type hint selecting exactly one of these template alternatives: {types}.");
+                return false;
+            }
+
+            choice = hinted[0];
+            route.Hint = null;
+        }
+
+        if (key is not null && !IsRepeatable(choice.Node, declarations))
+        {
+            return Error(route.Request.Path, "The selected template alternative is not repeatable.");
+        }
+
+        if (!HasRoom(storage, choice.Node, siblings, declarations))
+        {
+            return Error(route.Request.Path, $"The requested occurrence would exceed the allowed count for '{logical.Name}'.");
+        }
+
+        var childPath = OccurrencePath(route.Node, storage.Name, choice.Node, siblings, key);
+        var child = new PlannedOccurrence(childPath, choice.Node, choice.Type, storage, key, Term(choice.Node));
+        siblings.Add(child);
+        route.Node.Children[storage.Name] = siblings;
+        route.Node = child;
+        _revision++;
+        return true;
+    }
+
+    private bool Error(string path, string message)
+    {
+        _issues.Add(new BuildIssue(path, message));
+        return false;
+    }
+
+    private void Assign(Route route)
+    {
+        var request = route.Request;
+        var node = route.Node;
+        if (route.Hint is not null)
+        {
+            Error(request.Path, "The hint does not resolve any pending choice on this path (or conflicts with one already selected).");
+        }
+        else if (node.Children.Count != 0 || node.Type?.Logical.Conforms("PATHABLE") == true)
+        {
+            Error(request.Path, "A whole value cannot replace a template-built node or overlap existing child writes.");
+        }
+        else if (!AcceptsValue(node, request.Value))
+        {
+            Error(request.Path, $"Supply a non-null value of the selected type '{node.Type?.Logical.RmName ?? node.Attribute!.RmTypeName}'.");
+        }
+        else if (node.Assignment is null || node.Assignment.Order < request.Order)
+        {
+            node.Assignment = request;
+        }
+    }
+
+    private bool IsSelectable(TemplateNode node, ArchetypePathSegment segment, IReadOnlyList<CAttribute> declarations) =>
+        Upper(node.Occurrences) > 0
+        && declarations.Any(a => Upper(a.Existence) > 0 && Owns(a, node))
+        && (segment.Name is null || string.Equals(Term(node), segment.Name.Value, StringComparison.Ordinal));
+
+    private string? Term(TemplateNode? node)
+    {
+        var code = node?.UseSite is CArchetypeRoot root ? root.NodeId : node?.NodeId;
+        return node is not null && code is not null && context.Language?.CodeString is { } language
+            ? template.TermText(node.Archetype, code, language)
+            : null;
+    }
+
+    private static bool AcceptsValue(PlannedOccurrence node, object? value) =>
+        value is not null && node.Attribute!.ElementClrType.IsInstanceOfType(value)
+        && (node.Type is null || RmTypeRegistry.TryGetByClrType(value.GetType(), out var rm)
+            && rm == node.Type.Logical);
+
+    private static PlannedOccurrence? Existing(Route route, ArchetypePathSegment step, string? key, List<PlannedOccurrence> matching)
+    {
+        if (step.Position is { } position)
+        {
+            return position.Value <= matching.Count ? matching[position.Value - 1] : null;
+        }
+
+        var byKey = matching.Where(s => string.Equals(s.Key, key, StringComparison.Ordinal)).Take(2).ToArray();
+        if (byKey.Length > 1)
+        {
+            route.Pending = new BuildIssue(route.Request.Path, "Multiple existing occurrences match. Specify an occurrence key, node ID, name or position.");
+            return null;
+        }
+
+        return byKey.Length == 1 ? byKey[0] : null;
+    }
+
+    private static IReadOnlyList<CAttribute> Declarations(TemplateNode? parent, string name) =>
+        parent?.Effective.Children.Where(a => a.RmAttributeName == name).ToArray() ?? [];
+
+    private static bool Matches(PlannedOccurrence occurrence, List<TemplateNode> candidates) =>
+        occurrence.Constraint is null ? candidates.Count == 0 : candidates.Any(n => ReferenceEquals(n.UseSite, occurrence.Constraint.UseSite));
+
+    private static bool IsRepeatable(TemplateNode? node, IReadOnlyList<CAttribute> declarations) =>
+        node is not null && Upper(node.Occurrences) > 1
+        && declarations.Any(a => Owns(a, node) && a.Cardinality is { } c && Upper(c.Interval) > 1);
+
+    private static bool HasRoom(RmAttributeInfo attribute, TemplateNode? node, List<PlannedOccurrence> siblings, IReadOnlyList<CAttribute> declarations)
+    {
+        var rmCapacity = attribute.IsContainer ? attribute.CardinalityUpper ?? int.MaxValue : 1;
+        if (siblings.Count >= rmCapacity)
+        {
+            return false;
+        }
+
+        return node is null || (siblings.Count(s => ReferenceEquals(s.Constraint?.UseSite, node.UseSite)) < Upper(node.Occurrences)
+            && declarations.Any(a => Owns(a, node) && (a.Cardinality is not { } c
+                || siblings.Count(s => s.Constraint is { } constraint && Owns(a, constraint)) < Upper(c.Interval))));
+    }
+
+    private static bool Owns(CAttribute declaration, TemplateNode node) =>
+        declaration.Children.Any(child => ReferenceEquals(child, node.UseSite));
+
+    private static string OccurrencePath(
+        PlannedOccurrence parent, string attribute, TemplateNode? node, List<PlannedOccurrence> siblings, string? key)
+    {
+        var nodeId = node?.NodeId;
+        var segment = nodeId is null ? attribute : $"{attribute}[{nodeId}]";
+        var position = (nodeId is null ? siblings.Count : siblings.Count(s => s.Constraint?.NodeId == nodeId)) + 1;
+        if (position > 1 || key is not null)
+        {
+            segment += $"[{position.ToString(CultureInfo.InvariantCulture)}]";
+        }
+
+        return CompositionBuilder.Join(parent.Path, segment);
+    }
+
+    private static int Upper(Interval<int> interval) =>
+        interval.Upper is { } upper ? Math.Max(0, interval.UpperIncluded ? upper : upper - 1) : int.MaxValue;
+
+    private static Choice Option(TemplateNode? node, string type, RmAttributeInfo logical, RmAttributeInfo storage)
+    {
+        if (logical.TryResolveValueType(type, out var logicalValue)
+            && storage.TryResolveValueType(logicalValue.Logical.RmName, out var storageValue))
+        {
+            return new Choice(node, new RmValueTypeResolution(logicalValue.Logical, storageValue.Storage), true);
+        }
+
+        // Primitive constraints use RM primitive names, which have no registered object factory.
+        return new Choice(node, null, string.Equals(type, logical.RmTypeName, StringComparison.Ordinal)
+            && !RmTypeRegistry.TryGet(type, out _) && storage.ElementClrType == logical.ElementClrType);
+    }
+
+    private static Choice? WithHint(Choice choice, string? hint, RmAttributeInfo logical, RmAttributeInfo storage)
+    {
+        if (hint is null || choice.Type is not { } allowed)
+        {
+            return null;
+        }
+
+        var hinted = Option(choice.Node, hint, logical, storage);
+        if (hinted.Type is not { Logical.IsAbstract: false, Logical.IsEnumeration: false } type)
+        {
+            return null;
+        }
+
+        // A fixed concrete constraint is not extensible; an abstract constraint permits a conforming subtype.
+        var constraintName = choice.Node?.Effective.RmTypeName ?? allowed.Logical.RmName;
+        return (allowed.Logical.IsAbstract ? RmTypeConformance.ConformsTo(type.Logical, constraintName) : type.Logical == allowed.Logical)
+            ? hinted
+            : null;
+    }
+
+    private static bool IsManaged(RmTypeInfo owner, string name) =>
+        (owner.Conforms("LOCATABLE") && name is "name" or "archetype_node_id" or "archetype_details")
+        || (owner.Conforms("COMPOSITION") && name is "language" or "territory" or "category" or "composer")
+        || (owner.Conforms("ENTRY") && name is "language" or "subject")
+        || (owner.Conforms("EVENT_CONTEXT") && name is "start_time" or "setting");
+
+    private static bool IsExplicitMetadata(PlannedOccurrence owner, RmAttributeInfo attribute) =>
+        attribute.IsMandatory && !attribute.IsContainer && owner.Type is { Logical: var type }
+        && ((type.Conforms("ENTRY") && attribute.Name == "encoding")
+            || (type.Conforms("HISTORY") && attribute.Name == "origin")
+            || (type.Conforms("EVENT") && attribute.Name == "time")
+            || (type.Conforms("ACTION") && attribute.Name == "time")
+            || (type.Conforms("INTERVAL_EVENT") && attribute.Name is "width" or "math_function")
+            || (type.Conforms("DATA_VALUE") && owner.Constraint is not null && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _)));
+
+    private sealed record Choice(TemplateNode? Node, RmValueTypeResolution? Type, bool IsUsable);
+
+    private sealed class Route(ConstructionRequest request, PlannedOccurrence root)
+    {
+        public ConstructionRequest Request { get; } = request;
+
+        public PlannedOccurrence Node { get; set; } = root;
+
+        public int BindIndex { get; set; }
+
+        public int RelativeIndex { get; set; }
+
+        public string? Hint { get; set; } = request.Hint;
+
+        public BuildIssue? Pending { get; set; }
+    }
+}

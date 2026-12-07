@@ -1,6 +1,6 @@
 # Ignixa.OpenEhr.Paths
 
-Positioned openEHR archetype paths (ADR 2612, contract C-PATH@1): a parser that produces an immutable AST, and a reader that selects the values a path names in a typed RM object graph through the generated `RmTypeRegistry` getters (no reflection). It does not yet build compositions or validate against templates. For the composition builder, an internal resolver (`TemplateConstraintResolver`) descends operational-template constraints and follows `ARCHETYPE_INTERNAL_REF` within the enclosing archetype instance; `OperationalTemplate.FindByPath` still stops at a reference.
+Positioned openEHR archetype paths (ADR 2612, contract C-PATH@1): a parser that produces an immutable AST, a reader over typed RM graphs, and a builder that constructs typed compositions from operational templates and caller-supplied values.
 
 ## Parsing
 
@@ -64,3 +64,27 @@ IReadOnlyList<RmSelection> items = PathReader.Select(events[0], ArchetypePath.Pa
   - A non-match returns an empty list. Non-matches include an unknown attribute, an absent value, an unregistered or primitive value, and `..` above the root.
   - Only invalid arguments throw: a null argument, or a root whose type is not registered.
 - `PathReader` is static. It reads the graph without modifying it, so concurrent use over an unchanging graph is safe.
+
+## Building
+
+For the CNF vital-signs OPT, for example, supply the composition and entry metadata in `context`, then map a blood-pressure reading:
+
+```csharp
+var builder = new CompositionBuilder(template, context);
+const string history = "/content[openEHR-EHR-SECTION.vital_signs.v1]/items[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]";
+var historyHandle = builder.Bind(ArchetypePath.Parse(history).Path!);
+builder.SetValue(historyHandle, ArchetypePath.Parse("origin").Path!, origin);
+
+var reading = builder.Bind(ArchetypePath.Parse(history + "/events[at0006]").Path!, new OccurrenceKey("reading-1"));
+builder.SetValue(reading, ArchetypePath.Parse("time").Path!, eventTime, rmTypeHint: "POINT_EVENT");
+builder.SetValue(reading, ArchetypePath.Parse("data[at0003]/items[at0004]/value").Path!, systolic);
+builder.SetValue(reading, ArchetypePath.Parse("data[at0003]/items[at0005]/value").Path!, diastolic);
+
+BuildResult result = builder.Finalize(); // Composition on success; otherwise Issues with Path and Message
+```
+
+- **Paths and choices.** Bind absolute paths (including `/`) and write relative downward paths. Writes cannot leave their builder-local handle. Names match the scoped OPT term in the context language, not a runtime label. `ARCHETYPE_INTERNAL_REF` follows the target constraint within its archetype while preserving the reference site's identity and occurrences. `OperationalTemplate.FindByPath` is unchanged. If a route is ambiguous, one concrete RM hint can resolve one pending choice, including a choice above the handle. Neither the value nor the rest of the path chooses a branch. A hint that does not resolve a choice is an error.
+- **Occurrences.** A key targets the innermost repeatable step on the bound path. `new OccurrenceKey("reading-1", new OccurrenceKey("observation-2"))` additionally keys its nearest repeatable ancestor. Keys are ordinal and scoped to the parent occurrence and attribute; binding across different children of one keyed event reuses that event. A step without a key or position uses its unkeyed occurrence. A one-based position selects among existing siblings after filtering by ID and name, or appends the next matching occurrence; gaps and combining a key and position at the same step are errors. New siblings are ordered as their structural choices resolve.
+- **Sources.** The OPT supplies locatable IDs, scoped names, and archetype details. `ARCHETYPED.rm_version` is stamped from `RmRelease.Version` (`1.1.0`). Composer, subject, language, territory, category, start time, setting and the matching template ID come from `ConstructionContext`. `DefaultEncoding` is null unless opted into; pass `CODE_PHRASE` with terminology `IANA_character-sets` and code `UTF-8` for that default. An explicit entry encoding takes precedence. The builder does not infer origin, event time, or other clinical values.
+- **Writes and validation.** Unlisted paths are rejected. The narrow exceptions are exact terminal writes for required RM metadata on its own type (such as `ENTRY.encoding`, `HISTORY.origin`, `EVENT.time`) and required scalar fields of an admitted data value (such as `DV_QUANTITY.magnitude`). Numeric zero must be written explicitly when assembling a value from its fields. A whole typed value cannot replace a structural node or be mixed with component writes to that value. Repeated writes to the same terminal use the last staged value. The builder constructs only requested nodes and checks RM mandatory fields; it is not a full OPT validator for unrequested nodes, terminology, or clinical value domains.
+- **Ownership.** No composition is returned if any error is found. Each successful finalization produces a fresh RM graph and copies caller-supplied values. The builder is not thread-safe; keep mutable input objects unchanged during finalization.

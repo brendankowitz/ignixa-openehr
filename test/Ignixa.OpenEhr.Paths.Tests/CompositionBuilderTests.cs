@@ -1,0 +1,528 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Xml.Linq;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Templates;
+using CodePhrase = Ignixa.OpenEhr.Rm.CodePhrase;
+
+namespace Ignixa.OpenEhr.Paths.Tests;
+
+public class CompositionBuilderTests
+{
+    private const string PinnedObservation =
+        "/content[openEHR-EHR-SECTION.vital_signs.v1]/items[openEHR-EHR-OBSERVATION.blood_pressure.v2]";
+    private const string OriginalObservation = "/content[openEHR-EHR-OBSERVATION.ignixa_bp_position.v1]";
+    private const string History = "/data[at0001]";
+    private const string PinnedEvent = PinnedObservation + History + "/events[at0006]";
+    private const string OriginalEvent = OriginalObservation + History + "/events[at0002]";
+    private const string Systolic = "data[at0003]/items[at0004]";
+    private const string Diastolic = "data[at0003]/items[at0005]";
+    private const string Position = "state[at0007]/items[at0008]/value";
+    private static readonly OperationalTemplate Pinned = Load(
+        "cnf", "valid_templates", "all_types", "ehrn_vital_signs.v2.opt");
+    private static readonly OperationalTemplate Original = Load("TestData", "BloodPressurePosition.opt");
+
+    [Fact]
+    public void GivenOverlappingKeyedBindings_WhenBuildingPinnedPressures_ThenEachReadingUsesItsOwnEvent()
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        SetOrigin(builder, PinnedObservation);
+        var first = new OccurrenceKey("first");
+        var second = new OccurrenceKey("second");
+        foreach (var (key, time, systolic, diastolic) in new[]
+        {
+            (first, "2026-01-01T09:01:00Z", 120d, 80d),
+            (second, "2026-01-01T09:02:00Z", 135d, 84d),
+        })
+        {
+            var pressure = builder.Bind(Parse($"{PinnedEvent}/{Systolic}"), key);
+            builder.SetValue(pressure, Parse("value"), Quantity(systolic), "POINT_EVENT");
+            var reading = builder.Bind(Parse(PinnedEvent), key);
+            builder.SetValue(reading, Parse("time"), Time(time));
+            builder.SetValue(builder.Bind(Parse($"{PinnedEvent}/{Diastolic}"), key), Parse("value"), Quantity(diastolic));
+        }
+
+        var composition = Successful(builder);
+
+        var events = PathReader.Select(composition, Parse(PinnedEvent));
+        events.Select(e => e.RmTypeName).ShouldBe(["POINT_EVENT<ITEM_STRUCTURE>", "POINT_EVENT<ITEM_STRUCTURE>"]);
+        events.Select(e => ((PointEvent<ItemStructure>)e.Node).Time!.Value).ShouldBe(
+            ["2026-01-01T09:01:00Z", "2026-01-01T09:02:00Z"]);
+        ReadQuantities(composition, Systolic).ShouldBe([120d, 135d]);
+        ReadQuantities(composition, Diastolic).ShouldBe([80d, 84d]);
+        var observation = PathReader.Select(composition, Parse(PinnedObservation)).ShouldHaveSingleItem().Node.ShouldBeOfType<Observation>();
+        observation.Data!.Origin!.Value.ShouldBe("2026-01-01T09:00:00Z");
+        observation.Encoding!.CodeString.ShouldBe("UTF-8");
+        composition.ArchetypeDetails!.RmVersion.ShouldBe("1.1.0");
+        observation.ArchetypeDetails!.RmVersion.ShouldBe("1.1.0");
+    }
+
+    [Fact]
+    public void GivenPinnedEvent_WhenWritingPosition_ThenTheForbiddenNodeIsReported()
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        builder.SetValue(builder.Bind(Parse(PinnedEvent)), Parse(Position), new DvText { Value = "Sitting" }, "POINT_EVENT");
+
+        FailsAt(builder, $"{PinnedEvent}/{Position}");
+    }
+
+    [Fact]
+    public void GivenOriginalFixture_WhenWritingPosition_ThenTheScopedTypedValueCanBeRead()
+    {
+        var builder = OriginalReading(out var reading);
+        builder.SetValue(reading, Parse(Position), new DvText { Value = "Sitting" });
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+
+        var composition = Successful(builder);
+
+        var result = PathReader.Select(composition, Parse($"{OriginalEvent}/{Position}")).ShouldHaveSingleItem();
+        result.Node.ShouldBeOfType<DvText>().Value.ShouldBe("Sitting");
+        PathReader.Select(composition, Parse($"{OriginalEvent}/state/items[at0008,'Body position'][1]"))
+            .ShouldHaveSingleItem().Node.ShouldBeOfType<Element>().Name!.Value.ShouldBe("Body position");
+    }
+
+    [Theory]
+    [InlineData("..", OriginalEvent + "/..")]
+    [InlineData("/context/start_time", "/context/start_time")]
+    [InlineData("data/unknown", OriginalEvent + "/data/unknown")]
+    [InlineData("data/items[at9999]/value", OriginalEvent + "/data/items[at9999]/value")]
+    [InlineData("data/items[at0004]/value/precision", OriginalEvent + "/data/items[at0004]/value/precision")]
+    [InlineData("data/items[at0004]/name", OriginalEvent + "/data/items[at0004]/name")]
+    public void GivenScopedHandle_WhenWritingOutsideItsPermittedTemplateShape_ThenBuildFails(string relative, string issuePath)
+    {
+        var builder = OriginalReading(out var reading);
+        builder.SetValue(reading, Parse(relative), 1);
+
+        FailsAt(builder, issuePath);
+    }
+
+    [Fact]
+    public void GivenForeignHandle_WhenWriting_ThenNoCompositionIsReturned()
+    {
+        var other = OriginalReading(out var reading);
+        other.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+        var builder = new CompositionBuilder(Original, Context(Original));
+        builder.SetValue(reading, Parse(Position), new DvText { Value = "Sitting" });
+
+        FailsAt(builder, $"{OriginalEvent}/{Position}");
+        Successful(other);
+    }
+
+    [Theory]
+    [InlineData(OriginalObservation + "/data[at9999]")]
+    [InlineData("content")]
+    [InlineData("/../content")]
+    public void GivenInvalidBindPath_WhenFinalizing_ThenBuildFailsAtTheBinding(string path)
+    {
+        var builder = new CompositionBuilder(Original, Context(Original));
+        builder.Bind(Parse(path));
+
+        FailsAt(builder, path);
+    }
+
+    [Fact]
+    public void GivenNoCallerMetadata_WhenBindingAnEvent_ThenOriginTimeAndEncodingAreNotInvented()
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned) with { DefaultEncoding = null });
+        builder.SetValue(builder.Bind(Parse(PinnedEvent)), Parse($"{Systolic}/value"), Quantity(120), "POINT_EVENT");
+
+        var result = builder.Finalize();
+
+        result.Composition.ShouldBeNull();
+        result.Issues.Select(i => i.Path).ShouldContain(PinnedObservation + "/encoding");
+        result.Issues.Select(i => i.Path).ShouldContain(PinnedObservation + History + "/origin");
+        result.Issues.Select(i => i.Path).ShouldContain(PinnedEvent + "/time");
+    }
+
+    [Fact]
+    public void GivenExplicitEncodingAndNoDefault_WhenBuilding_ThenTheCallerSuppliedEncodingIsUsed()
+    {
+        var builder = new CompositionBuilder(Original, Context(Original) with { DefaultEncoding = null });
+        var entry = builder.Bind(Parse(OriginalObservation));
+        builder.SetValue(entry, Parse("encoding"), Code("IANA_character-sets", "ISO-8859-1"));
+        SetOrigin(builder, OriginalObservation);
+        builder.SetValue(builder.Bind(Parse(OriginalEvent)), Parse("time"), Time("2026-01-01T09:01:00Z"));
+        builder.SetValue(builder.Bind(Parse(OriginalEvent)), Parse($"{Systolic}/value"), Quantity(120));
+
+        var composition = Successful(builder);
+
+        composition.Content!.ShouldHaveSingleItem().ShouldBeOfType<Observation>().Encoding!.CodeString.ShouldBe("ISO-8859-1");
+    }
+
+    [Theory]
+    [InlineData("language", "/language")]
+    [InlineData("template", "/archetype_details/template_id")]
+    [InlineData("setting", "/context/setting")]
+    public void GivenInvalidConstructionContext_WhenFinalizing_ThenTheSourcePathIsReported(string invalid, string expected)
+    {
+        var context = Context(Original);
+        context = invalid switch
+        {
+            "language" => context with { Language = null },
+            "template" => context with { TemplateId = "foreign" },
+            _ => context with { Setting = null },
+        };
+
+        FailsAt(new CompositionBuilder(Original, context), expected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAStagedQuantity_WhenFinalizing_ThenZeroMustHaveBeenWrittenExplicitly(bool writeZero)
+    {
+        var builder = OriginalReading(out var reading);
+        builder.SetValue(reading, Parse($"{Systolic}/value/units"), "mm[Hg]");
+        if (writeZero)
+        {
+            builder.SetValue(reading, Parse($"{Systolic}/value/magnitude"), 0d);
+            var result = PathReader.Select(Successful(builder), Parse($"{OriginalEvent}/{Systolic}/value")).ShouldHaveSingleItem();
+            result.Node.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(0d);
+        }
+        else
+        {
+            FailsAt(builder, $"{OriginalEvent}/{Systolic}/value/magnitude");
+        }
+    }
+
+    [Fact]
+    public void GivenWholeValue_WhenALaterWriteOverlaps_ThenTheCallerInstanceIsUnchanged()
+    {
+        var builder = OriginalReading(out var reading);
+        var quantity = Quantity(120);
+        builder.SetValue(reading, Parse($"{Systolic}/value"), quantity);
+        builder.SetValue(reading, Parse($"{Systolic}/value/magnitude"), 135d);
+
+        FailsAt(builder, $"{OriginalEvent}/{Systolic}/value/magnitude");
+        quantity.Magnitude.ShouldBe(120d);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("DV_QUANTITY")]
+    public void GivenAbstractEvent_WhenHintDoesNotResolveIt_ThenTheValueDoesNotChooseItsType(string? hint)
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        builder.SetValue(builder.Bind(Parse(PinnedEvent)), Parse($"{Systolic}/value"), Quantity(120), hint);
+
+        FailsAt(builder, PinnedEvent);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("DV_QUANTITY")]
+    public void GivenTwoConcreteValueAlternatives_WhenWriting_ThenAnExplicitUniqueHintIsRequired(string? hint)
+    {
+        var template = WithValueAlternative("DV_TEXT");
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(55), hint);
+
+        if (hint is null)
+        {
+            FailsAt(builder, $"{OriginalEvent}/{Systolic}/value");
+        }
+        else
+        {
+            PathReader.Select(Successful(builder), Parse($"{OriginalEvent}/{Systolic}/value"))
+                .ShouldHaveSingleItem().Node.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(55d);
+        }
+    }
+
+    [Fact]
+    public void GivenIndistinguishableTemplateAlternatives_WhenHintMatchesBoth_ThenNeitherConstraintIsChosen()
+    {
+        var builder = OriginalReading(out var reading, WithValueAlternative("DV_QUANTITY"));
+        builder.SetValue(reading, Parse($"{Systolic}/value/magnitude"), 55d, "DV_QUANTITY");
+
+        FailsAt(builder, $"{OriginalEvent}/{Systolic}/value");
+    }
+
+    [Fact]
+    public void GivenConcreteAlternatives_WhenHintSelectsText_ThenQuantityAttributesCannotBeUsed()
+    {
+        var builder = OriginalReading(out var reading, WithValueAlternative("DV_TEXT"));
+        builder.SetValue(reading, Parse($"{Systolic}/value/magnitude"), 55d, "DV_TEXT");
+
+        FailsAt(builder, $"{OriginalEvent}/{Systolic}/value/magnitude");
+    }
+
+    [Fact]
+    public void GivenTwoPendingChoices_WhenSeparateAssignmentsHintEachChoice_ThenBothResolve()
+    {
+        var template = WithValueAlternative("DV_TEXT", eventType: "EVENT");
+        var builder = new CompositionBuilder(template, Context(template));
+        SetOrigin(builder, OriginalObservation);
+        var reading = builder.Bind(Parse(OriginalEvent));
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(55), "DV_QUANTITY");
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
+
+        var composition = Successful(builder);
+
+        PathReader.Select(composition, Parse(OriginalEvent)).ShouldHaveSingleItem().Node.ShouldBeOfType<PointEvent<ItemStructure>>();
+        PathReader.Select(composition, Parse($"{OriginalEvent}/{Systolic}/value"))
+            .ShouldHaveSingleItem().Node.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(55d);
+    }
+
+    [Fact]
+    public void GivenCovariantEventHint_WhenBuilding_ThenTheLogicalChoiceUsesItsStorableClosure()
+    {
+        var template = ModifyOriginal((document, ns) =>
+            document.Descendants(ns + "rm_type_name").Single(node => node.Value == "POINT_EVENT").Value = "EVENT<ITEM_STRUCTURE>");
+        var builder = new CompositionBuilder(template, Context(template));
+        SetOrigin(builder, OriginalObservation);
+        var reading = builder.Bind(Parse(OriginalEvent));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT<ITEM_TREE>");
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(55));
+
+        var result = PathReader.Select(Successful(builder), Parse(OriginalEvent)).ShouldHaveSingleItem();
+
+        result.Node.ShouldBeOfType<PointEvent<ItemStructure>>().Data.ShouldBeOfType<ItemTree>();
+    }
+
+    [Fact]
+    public void GivenAnAlreadySelectedEvent_WhenAConflictingHintArrives_ThenTheEventCannotChangeTypes()
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        var reading = builder.Bind(Parse(PinnedEvent));
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120), "POINT_EVENT");
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "INTERVAL_EVENT");
+
+        FailsAt(builder, PinnedEvent + "/time");
+    }
+
+    [Fact]
+    public void GivenAWholeStructuralObject_WhenWritingIt_ThenItsUnplannedSubtreeIsRejected()
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        builder.SetValue(builder.Bind(Parse("/")), Parse("context"), new EventContext { Location = "unconstrained" });
+
+        FailsAt(builder, "/context");
+    }
+
+    [Fact]
+    public void GivenNestedRepeatKeys_WhenBuilding_ThenTheSameChildKeyDoesNotAliasAcrossParents()
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        foreach (var (key, pressure) in new[] { ("left", 110d), ("right", 125d) })
+        {
+            var observationKey = new OccurrenceKey(key);
+            var observation = builder.Bind(Parse(PinnedObservation + History), observationKey);
+            builder.SetValue(observation, Parse("origin"), Time("2026-01-01T09:00:00Z"));
+            var reading = builder.Bind(Parse(PinnedEvent), new OccurrenceKey("reading", observationKey));
+            builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
+            builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(pressure));
+        }
+
+        var composition = Successful(builder);
+
+        var observations = PathReader.Select(composition, Parse(PinnedObservation));
+        observations.Count.ShouldBe(2);
+        ReadQuantities(composition, Systolic).ShouldBe([110d, 125d]);
+        foreach (var observation in observations)
+        {
+            PathReader.Select(observation, Parse("data/events")).ShouldHaveSingleItem();
+        }
+    }
+
+    [Fact]
+    public void GivenKeyedEvents_WhenWritingByNameAndPosition_ThenOnlyTheSelectedEventIsUpdated()
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        SetOrigin(builder, PinnedObservation);
+        foreach (var (key, pressure) in new[] { ("first", 120d), ("second", 135d) })
+        {
+            var reading = builder.Bind(Parse(PinnedEvent), new OccurrenceKey(key));
+            builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
+            builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(pressure));
+        }
+
+        var second = builder.Bind(Parse(PinnedEvent + "[2]"));
+        builder.SetValue(second, Parse("data/items[at0004,'Systolic'][1]/value"), Quantity(145));
+
+        ReadQuantities(Successful(builder), Systolic).ShouldBe([120d, 145d]);
+    }
+
+    [Fact]
+    public void GivenASingleAttribute_WhenSelectingItsFirstPosition_ThenItMatchesLikePathReader()
+    {
+        var builder = OriginalReading(out var reading);
+        builder.SetValue(reading, Parse("data[at0003][1]/items[at0004]/value"), Quantity(120));
+
+        var result = PathReader.Select(Successful(builder), Parse($"{OriginalEvent}/data[at0003][1]/items[at0004]/value"));
+
+        result.ShouldHaveSingleItem().Node.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(120d);
+    }
+
+    [Fact]
+    public void GivenAnUnfilledArchetypeSlot_WhenBinding_ThenItCannotBeBuiltAsAnOrdinaryNode()
+    {
+        const string slotPath = "state[at0007]/items[at0008]";
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var slot = document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "node_id") == "at0008");
+            XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+            slot.SetAttributeValue(xsi + "type", "ARCHETYPE_SLOT");
+            slot.Element(ns + "attributes")!.Remove();
+        });
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+        builder.Bind(Parse($"{OriginalEvent}/{slotPath}"));
+
+        FailsAt(builder, $"{OriginalEvent}/{slotPath}");
+    }
+
+    [Fact]
+    public void GivenInternalReference_WhenBuildingIt_ThenTheUseSiteSuppliesIdentityAndTheTargetSuppliesChildren()
+    {
+        const string useSite = "data[at0003]/items[at0009]";
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var item = document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "node_id") == "at0004");
+            XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+            item.AddAfterSelf(new XElement(ns + "children",
+                new XAttribute(xsi + "type", "ARCHETYPE_INTERNAL_REF"),
+                new XElement(ns + "rm_type_name", "ELEMENT"),
+                new XElement(item.Element(ns + "occurrences")!),
+                new XElement(ns + "node_id", "at0009"),
+                new XElement(ns + "target_path", "/data[at0001]/events[at0002]/state[at0007]/items[at0008]")));
+            item.Parent!.Element(ns + "cardinality")!.Element(ns + "interval")!.Element(ns + "upper")!.Value = "2";
+            var term = document.Descendants(ns + "term_definitions").Single(node => (string?)node.Attribute("code") == "at0008");
+            term.AddAfterSelf(new XElement(ns + "term_definitions", new XAttribute("code", "at0009"),
+                new XElement(ns + "items", new XAttribute("id", "text"), "Position reference")));
+        });
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+        builder.SetValue(reading, Parse(useSite + "/value"), new DvText { Value = "Sitting" });
+
+        var position = PathReader.Select(Successful(builder), Parse($"{OriginalEvent}/{useSite}")).ShouldHaveSingleItem()
+            .Node.ShouldBeOfType<Element>();
+
+        position.ArchetypeNodeId.ShouldBe("at0009");
+        position.Name!.Value.ShouldBe("Position reference");
+        position.Value.ShouldBeOfType<DvText>().Value.ShouldBe("Sitting");
+    }
+
+    [Fact]
+    public void GivenAnEarlierDeferredWrite_WhenALaterWriteResolvesTheChoice_ThenCallOrderDeterminesTheValue()
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        SetOrigin(builder, PinnedObservation);
+        var eventHandle = builder.Bind(Parse(PinnedEvent));
+        builder.SetValue(eventHandle, Parse($"{Systolic}/value"), Quantity(120));
+        builder.SetValue(eventHandle, Parse($"{Systolic}/value"), Quantity(135), "POINT_EVENT");
+        builder.SetValue(eventHandle, Parse("time"), Time("2026-01-01T09:01:00Z"));
+
+        ReadQuantities(Successful(builder), Systolic).ShouldBe([135d]);
+    }
+
+    [Fact]
+    public void GivenCallerOwnedValues_WhenFinalizingTwice_ThenOutputsShareNoMutableInput()
+    {
+        var builder = OriginalReading(out var reading);
+        var input = Quantity(120);
+        builder.SetValue(reading, Parse($"{Systolic}/value"), input);
+        var first = Successful(builder);
+        var firstPressure = PathReader.Select(first, Parse($"{OriginalEvent}/{Systolic}/value")).ShouldHaveSingleItem().Node.ShouldBeOfType<DvQuantity>();
+        firstPressure.Magnitude = 160;
+        first.Language!.CodeString = "changed";
+
+        var second = Successful(builder);
+
+        input.Magnitude.ShouldBe(120d);
+        second.Language!.CodeString.ShouldBe("en");
+        PathReader.Select(second, Parse($"{OriginalEvent}/{Systolic}/value"))
+            .ShouldHaveSingleItem().Node.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(120d);
+    }
+
+    private static CompositionBuilder OriginalReading(out OccurrenceHandle reading, OperationalTemplate? template = null)
+    {
+        template ??= Original;
+        var builder = new CompositionBuilder(template, Context(template));
+        SetOrigin(builder, OriginalObservation);
+        reading = builder.Bind(Parse(OriginalEvent));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"));
+        return builder;
+    }
+
+    private static void SetOrigin(CompositionBuilder builder, string observation) =>
+        builder.SetValue(builder.Bind(Parse(observation + History)), Parse("origin"), Time("2026-01-01T09:00:00Z"));
+
+    private static IEnumerable<double> ReadQuantities(Composition composition, string pressure) =>
+        PathReader.Select(composition, Parse($"{PinnedEvent}/{pressure}/value")).Select(r => r.Node.ShouldBeOfType<DvQuantity>().Magnitude);
+
+    private static Composition Successful(CompositionBuilder builder)
+    {
+        var result = builder.Finalize();
+        result.Issues.ShouldBeEmpty(string.Join(Environment.NewLine, result.Issues.Select(i => $"{i.Path}: {i.Message}")));
+        return result.Composition.ShouldNotBeNull();
+    }
+
+    private static void FailsAt(CompositionBuilder builder, string path)
+    {
+        var result = builder.Finalize();
+        result.Composition.ShouldBeNull();
+        result.Issues.Select(i => i.Path).ShouldContain(path);
+        result.Issues.ShouldAllBe(i => !string.IsNullOrWhiteSpace(i.Path));
+    }
+
+    private static ConstructionContext Context(OperationalTemplate template) => new(
+        new PartyIdentified { Name = "Recorder" },
+        new PartySelf(),
+        Code("ISO_639-1", "en"),
+        Code("ISO_3166-1", "NZ"),
+        Coded("433", "event"),
+        Time("2026-01-01T08:55:00Z"),
+        Coded("238", "other care"),
+        template.TemplateId)
+    {
+        DefaultEncoding = Code("IANA_character-sets", "UTF-8"),
+    };
+
+    private static ArchetypePath Parse(string path) => ArchetypePath.Parse(path).Path.ShouldNotBeNull();
+
+    private static DvQuantity Quantity(double magnitude) => new() { Magnitude = magnitude, Units = "mm[Hg]" };
+
+    private static DvDateTime Time(string value) => new() { Value = value };
+
+    private static DvCodedText Coded(string code, string value) => new() { Value = value, DefiningCode = Code("openehr", code) };
+
+    private static CodePhrase Code(string system, string code) => new()
+    {
+        CodeString = code,
+        TerminologyId = new TerminologyId { Value = system },
+    };
+
+    private static OperationalTemplate Load(params string[] path)
+    {
+        using var stream = File.OpenRead(Path.Combine([AppContext.BaseDirectory, .. path]));
+        return OperationalTemplateParser.Parse(stream);
+    }
+
+    private static OperationalTemplate WithValueAlternative(string type, string? eventType = null) =>
+        ModifyOriginal((document, ns) =>
+        {
+            var quantity = document.Descendants(ns + "children")
+                .Single(node => (string?)node.Element(ns + "rm_type_name") == "DV_QUANTITY");
+            var other = new XElement(quantity);
+            other.Element(ns + "rm_type_name")!.Value = type;
+            quantity.AddAfterSelf(other);
+            if (eventType is not null)
+            {
+                document.Descendants(ns + "rm_type_name").Single(node => node.Value == "POINT_EVENT").Value = eventType;
+            }
+        });
+
+    private static OperationalTemplate ModifyOriginal(Action<XDocument, XNamespace> modify)
+    {
+        var document = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "TestData", "BloodPressurePosition.opt"));
+        XNamespace ns = "http://schemas.openehr.org/v1";
+        modify(document, ns);
+        using var stream = new MemoryStream();
+        document.Save(stream);
+        stream.Position = 0;
+        return OperationalTemplateParser.Parse(stream);
+    }
+}
