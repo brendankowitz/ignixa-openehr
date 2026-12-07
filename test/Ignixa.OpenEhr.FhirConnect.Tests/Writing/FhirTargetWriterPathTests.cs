@@ -145,6 +145,25 @@ public class FhirTargetWriterPathTests
     }
 
     [Fact]
+    public void GivenTwoWhereHandlesResolvedBeforeAnyWrite_WhenBothAreWritten_ThenTheyShareTheOccurrence()
+    {
+        var writer = _session.Create("Observation");
+        var first = _session.Resolve(writer, writer.Root, "component.where(code.coding.code='8480-6')");
+        var second = _session.Resolve(writer, writer.Root, "component.where(code.coding.code='8480-6')");
+        var other = _session.Resolve(writer, writer.Root, "component.where(code.coding.code='8462-4')");
+
+        _session.Write(writer, first, "value.ofType(Quantity).value", "120");
+        _session.Write(writer, other, "value.ofType(Quantity).value", "80");
+        _session.Write(writer, second, "interpretation.text", "high");
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"Observation","component":[
+              {"code":{"coding":[{"code":"8480-6"}]},"valueQuantity":{"value":120},"interpretation":[{"text":"high"}]},
+              {"code":{"coding":[{"code":"8462-4"}]},"valueQuantity":{"value":80}}]}
+            """);
+    }
+
+    [Fact]
     public void GivenTrailingWhere_WhenResolvingWithNewOccurrence_ThenWhereStillSelectsBeforeCreating()
     {
         var writer = _session.Create("Observation");
