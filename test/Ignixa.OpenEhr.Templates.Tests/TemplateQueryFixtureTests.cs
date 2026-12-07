@@ -56,8 +56,11 @@ public class TemplateQueryFixtureTests
         activity.ActionArchetypeId = "openEHR-EHR-ACTION.minimal.v1";
         Findings(composition, template).ShouldBeEmpty();
 
-        activity.ActionArchetypeId = "openEHR-EHR-ACTION.other.v1";
+        activity.ActionArchetypeId = "prefix-openEHR-EHR-ACTION.minimal.v1";
         Findings(composition, template).ShouldBe([(path, "primitive")]);
+
+        activity.ActionArchetypeId = "openEHR-EHR-ACTION.minimal.v1";
+        Findings(composition, template).ShouldBeEmpty();
     }
 
     [Theory]

@@ -47,7 +47,8 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
   specific include list but does not override it; a specific exclusion still denies a match,
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
-- String patterns match the whole string with a bounded .NET regex. Only `ACTIVITY.action_archetype_id`
+- String patterns must be valid standalone .NET regexes. The validator caches the compiled whole-string
+  matcher for the lifetime of each constraint, with a 100 ms match timeout. Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
   Temporal checks use the RM ISO
