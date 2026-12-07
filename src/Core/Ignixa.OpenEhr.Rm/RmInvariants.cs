@@ -82,7 +82,7 @@ internal static class RmInvariants
             "is not a valid HIER_OBJECT_ID (root[::extension])", Text(s => HierObjectId.TryParse(s, out _)));
         yield return RmInvariant.OnValue(
             RmValidationRules.VersionTreeIdValue, "VERSION_TREE_ID", "value",
-            "is not a valid VERSION_TREE_ID (trunk[.branch.version] of positive integers)", Text(ObjectVersionId.IsValidVersionTreeId));
+            "is not a valid VERSION_TREE_ID (trunk[.branch.version] of positive integers)", Text(IdentifierSyntax.IsVersionTreeId));
         yield return RmInvariant.OnValue(
             RmValidationRules.UuidValue, "UUID", "value", "is not a valid UUID (8-4-4-4-12 hexadecimal digits)", Text(IdentifierSyntax.IsUuid));
         yield return RmInvariant.OnValue(

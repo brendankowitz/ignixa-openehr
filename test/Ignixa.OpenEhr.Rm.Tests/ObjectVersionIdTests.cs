@@ -150,6 +150,8 @@ public class ObjectVersionIdTests
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys::1.1.0")]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys::1.1.1.1")]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys::99999999999")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys::2.01.1")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys::2.2147483648.1")]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys::1::2")]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys:::1")]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::sys:::::1")]

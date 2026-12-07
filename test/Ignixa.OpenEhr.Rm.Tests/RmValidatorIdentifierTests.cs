@@ -61,7 +61,11 @@ public class RmValidatorIdentifierTests
     [InlineData("1")]
     [InlineData("12")]
     [InlineData("1.2.3")]
-    public void GivenValidVersionTreeId_WhenValidate_ThenNoIssues(string value)
+    [InlineData("01")]
+    [InlineData("2.01.1")]
+    [InlineData("2.2147483648.1")]
+    [InlineData("99999999999999999999")]
+    public void GivenBaseLexicalVersionTreeId_WhenValidate_ThenNoIssuesEvenWhereObjectVersionIdParseIsStricter(string value)
     {
         RmValidator.Validate(new VersionTreeId { Value = value }).ShouldBeEmpty();
     }
@@ -69,10 +73,15 @@ public class RmValidatorIdentifierTests
     [Theory]
     [InlineData("")]
     [InlineData("0")]
-    [InlineData("01")]
     [InlineData("1.2")]
     [InlineData("1.0.1")]
     [InlineData("1.2.3.4")]
+    [InlineData("00")]
+    [InlineData("1.00.1")]
+    [InlineData("1..1")]
+    [InlineData("-1")]
+    [InlineData("+1")]
+    [InlineData(" 1")]
     [InlineData("a")]
     public void GivenInvalidVersionTreeId_WhenValidate_ThenReportsAtValue(string value)
     {

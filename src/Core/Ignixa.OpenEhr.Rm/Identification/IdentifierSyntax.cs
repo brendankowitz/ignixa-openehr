@@ -33,6 +33,14 @@ internal static partial class IdentifierSyntax
     /// <summary>Whether <paramref name="text"/> is a UUID in the 8-4-4-4-12 hexadecimal form (either case).</summary>
     internal static bool IsUuid(string text) => UuidRegex().IsMatch(text);
 
+    /// <summary>
+    /// Whether <paramref name="text"/> is a BASE <c>VERSION_TREE_ID</c>: <c>trunk</c> or <c>trunk.branch.version</c>, each a
+    /// run of ASCII digits whose value is at least 1 (numbering starts at 1). This is the lexical rule only: leading zeros and
+    /// values beyond <see cref="int"/> are allowed, unlike the canonical form <see cref="ObjectVersionId.Parse"/> requires.
+    /// </summary>
+    internal static bool IsVersionTreeId(string text) =>
+        VersionTreeIdRegex().IsMatch(text) && text.Split('.').All(component => component.Any(digit => digit != '0'));
+
     /// <summary>Whether <paramref name="text"/> is an ISO OID: at least two dot-separated runs of digits.</summary>
     internal static bool IsIsoOid(string text) => IsoOidRegex().IsMatch(text);
 
@@ -41,6 +49,9 @@ internal static partial class IdentifierSyntax
 
     [GeneratedRegex("^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\z", RegexOptions.CultureInvariant)]
     private static partial Regex UuidRegex();
+
+    [GeneratedRegex("^[0-9]+(?:\\.[0-9]+\\.[0-9]+)?\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex VersionTreeIdRegex();
 
     [GeneratedRegex("^[0-9]+(?:\\.[0-9]+)+\\z", RegexOptions.CultureInvariant)]
     private static partial Regex IsoOidRegex();

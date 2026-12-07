@@ -36,6 +36,12 @@ public partial class ObjectVersionId
     /// or ends with <c>:</c>, and the version tree id <c>trunk</c> or <c>trunk.branch.version</c> of positive integers
     /// without leading zeros. A valid id is not necessarily safe to place raw in a URI or header; encode it for that context.
     /// </summary>
+    /// <remarks>
+    /// This is the canonical form a server issues, stricter than the BASE lexical form <see cref="RmValidator.Validate"/>
+    /// checks for a <c>VERSION_TREE_ID</c> (<see cref="RmValidationRules.VersionTreeIdValue"/>): version tree components here
+    /// have no leading zeros and fit an <see cref="int"/>, so <c>2.01.1</c> or <c>2.2147483648.1</c> pass validation but not
+    /// this parser.
+    /// </remarks>
     /// <exception cref="FormatException"><paramref name="s"/> is malformed; the message names the input and failing part.</exception>
     public static ObjectVersionId Parse(string s)
     {
@@ -129,12 +135,6 @@ public partial class ObjectVersionId
             ? $"creating_system_id '{system}' must be non-empty, without whitespace, control characters, '/', '?', '#' or '::', "
                 + "and must not start or end with ':'"
             : null;
-
-    /// <summary>
-    /// Whether <paramref name="tree"/> is a <c>VERSION_TREE_ID</c>: <c>trunk</c> or <c>trunk.branch.version</c> of positive
-    /// integers without leading zeros.
-    /// </summary>
-    internal static bool IsValidVersionTreeId(string tree) => TryReadVersionTree(tree, out _, out _);
 
     private static bool TryReadVersionTree(string tree, out int trunk, out bool isBranch)
     {

@@ -61,7 +61,11 @@ public static class RmValidationRules
     /// <summary><c>HIER_OBJECT_ID.value</c> is not <c>root[::extension]</c> with a UID root; see <see cref="HierObjectId.Parse"/>.</summary>
     public const string HierObjectIdValue = "hier_object_id.value";
 
-    /// <summary><c>VERSION_TREE_ID.value</c> is not <c>trunk</c> or <c>trunk.branch.version</c> of positive integers without leading zeros.</summary>
+    /// <summary>
+    /// <c>VERSION_TREE_ID.value</c> is not the BASE lexical form <c>trunk</c> or <c>trunk.branch.version</c>: runs of ASCII
+    /// digits, each with a value of at least 1. Leading zeros and values beyond <see cref="int"/> are lexically valid here,
+    /// although <see cref="ObjectVersionId.Parse"/>, which reads server-issued ids, rejects them.
+    /// </summary>
     public const string VersionTreeIdValue = "version_tree_id.value";
 
     /// <summary><c>UUID.value</c> is not 8-4-4-4-12 hexadecimal digits.</summary>
