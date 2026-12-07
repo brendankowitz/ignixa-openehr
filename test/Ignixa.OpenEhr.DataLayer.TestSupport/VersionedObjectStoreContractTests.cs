@@ -102,6 +102,31 @@ public abstract class VersionedObjectStoreContractTests : OpenEhrStoreContractTe
     }
 
     [Fact]
+    public async Task GivenVersionsCommittedOneMillisecondApart_WhenGetVersionAtTimeIsCalledAtEachInstant_ThenThatVersionIsReturned()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+
+        // Millisecond instants a store keeping less than millisecond precision would round together or apart
+        // (SQL Server datetime, for one, stores .123, .124 and .125 as .123, .123 and .127).
+        DateTimeOffset first = TestRm.At(10).AddMilliseconds(123);
+        DateTimeOffset second = first.AddMilliseconds(1);
+        DateTimeOffset third = first.AddMilliseconds(2);
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, compositionUid, first));
+        await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehr.EhrId, compositionUid, 2, second));
+        await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehr.EhrId, compositionUid, 3, third));
+
+        (await AtAsync(stores, ehr.EhrId, compositionUid, first.AddMilliseconds(-1))).ShouldBeNull();
+        (await AtAsync(stores, ehr.EhrId, compositionUid, first)).ShouldNotBeNull().ShouldSatisfyAllConditions(
+            v => v.Version.ShouldBe(1), v => v.TimeCommitted.ShouldBe(first));
+        (await AtAsync(stores, ehr.EhrId, compositionUid, second)).ShouldNotBeNull().ShouldSatisfyAllConditions(
+            v => v.Version.ShouldBe(2), v => v.TimeCommitted.ShouldBe(second));
+        (await AtAsync(stores, ehr.EhrId, compositionUid, third)).ShouldNotBeNull().ShouldSatisfyAllConditions(
+            v => v.Version.ShouldBe(3), v => v.TimeCommitted.ShouldBe(third));
+    }
+
+    [Fact]
     public async Task GivenTwoVersionsCommittedAtTheSameTime_WhenGetVersionAtTimeIsCalled_ThenTheHigherVersionIsReturned()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();
@@ -210,5 +235,8 @@ public abstract class VersionedObjectStoreContractTests : OpenEhrStoreContractTe
     }
 
     private Task<VersionRecord?> AtAsync(OpenEhrStoreSet stores, Guid ehrId, Guid uid, int minutes) =>
-        stores.VersionedObjects.GetVersionAtTimeAsync(Tenant1, ehrId, uid, TestRm.At(minutes), CancellationToken.None);
+        AtAsync(stores, ehrId, uid, TestRm.At(minutes));
+
+    private Task<VersionRecord?> AtAsync(OpenEhrStoreSet stores, Guid ehrId, Guid uid, DateTimeOffset time) =>
+        stores.VersionedObjects.GetVersionAtTimeAsync(Tenant1, ehrId, uid, time, CancellationToken.None);
 }
