@@ -26,6 +26,18 @@ public class RmTypeConformanceTests
     public void GivenClosureThatDoesNotConform_WhenChecked_ThenItDoesNot(string type, string target) =>
         RmTypeConformance.ConformsTo(RmTypeRegistry.Get(type), target).ShouldBeFalse();
 
+    [Theory]
+    [InlineData("EVENT<bogus")]
+    [InlineData("EVENT<ITEM_TREE>>")]
+    [InlineData("EVENT<ITEM_TREE>trailing")]
+    [InlineData("EVENT<>")]
+    [InlineData("EVENT<,ITEM_TREE>")]
+    [InlineData("EVENT<ITEM_TREE,>")]
+    [InlineData("EVENT<ITEM_TREE<ITEM_TREE>")]
+    [InlineData("Any<")]
+    public void GivenMalformedTypeName_WhenChecked_ThenItDoesNotConform(string target) =>
+        RmTypeConformance.ConformsTo(RmTypeRegistry.Get("POINT_EVENT<ITEM_TREE>"), target).ShouldBeFalse();
+
     [Fact]
     public void GivenCovariantClosure_WhenComparedWithTheNameBasedRule_ThenOnlyTheGenericAwareRuleAcceptsIt()
     {
