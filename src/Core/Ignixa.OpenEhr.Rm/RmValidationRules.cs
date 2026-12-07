@@ -217,8 +217,10 @@ public static class RmValidationRules
 
     /// <summary>
     /// A non-null <c>DV_AMOUNT.accuracy</c> (of every amount: <c>DV_QUANTITY</c>, <c>DV_COUNT</c>, <c>DV_PROPORTION</c>,
-    /// <c>DV_DURATION</c>) is not a number (a CLR <see cref="double"/>, <see cref="float"/>, <see cref="decimal"/>,
-    /// <see cref="int"/> or <see cref="long"/>), or is outside 0 to 100 although <c>accuracy_is_percent</c> is true.
+    /// <c>DV_DURATION</c>) is not a Real the canonical JSON writer can emit (a finite <see cref="double"/>, an
+    /// <see cref="int"/>, or a <see cref="long"/> a double holds exactly; never <see cref="float"/>, <see cref="decimal"/>,
+    /// NaN or an infinity), whatever <c>accuracy_is_percent</c> says; or it is outside 0 to 100 although
+    /// <c>accuracy_is_percent</c> is true.
     /// </summary>
     public const string DvAmountAccuracy = "dv_amount.accuracy";
 

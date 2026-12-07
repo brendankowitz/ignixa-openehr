@@ -152,9 +152,11 @@ internal static class RmInvariants
             RmValidationRules.DvQuantityPrecision, "DV_QUANTITY", "precision", "must be -1 or greater", value => value is not int precision || precision >= -1);
 
         // DV_AMOUNT.accuracy is declared Any in the CLR (DV_TEMPORAL redefines it as DV_DURATION); for amounts it is a Real, so
-        // any other non-null representation (a string, an RM object) is as invalid as an out-of-range percentage.
+        // a non-null value the canonical writer cannot emit as a Real (see Real) is as invalid as an out-of-range percentage,
+        // whatever accuracy_is_percent says. Real values are exact, so the range is checked on the value as held.
         yield return RmInvariant.OnValue<DvAmount>(
-            RmValidationRules.DvAmountAccuracy, "DV_AMOUNT", "accuracy", "must be a Real, between 0 and 100 when accuracy_is_percent is true",
+            RmValidationRules.DvAmountAccuracy, "DV_AMOUNT", "accuracy",
+            "must be a finite Real (a double, an int, or a long a double holds exactly), between 0 and 100 when accuracy_is_percent is true",
             (amount, value) => Real(value) is { } accuracy && (amount.AccuracyIsPercent != true || accuracy is >= 0 and <= 100));
         yield return RmInvariant.OnValue<DvAmount>(
             RmValidationRules.DvAmountAccuracyIsPercent, "DV_AMOUNT", "accuracy_is_percent", "must not be true when accuracy is 0",
@@ -199,16 +201,23 @@ internal static class RmInvariants
 
     private static bool IsIntegral(object value) => value is not double real || double.IsInteger(real);
 
-    // A Real held in an Any-typed CLR property: the JSON reader stores a double; integral numbers may arrive as int or long.
+    // A Real held in an Any-typed CLR property, read exactly as the canonical JSON writer accepts one there (RmJsonWriter):
+    // a finite double, an int, or a long that a double holds exactly. float and decimal are not Real representations the
+    // writer emits, and NaN and the infinities have no JSON form. Every accepted value converts to double without rounding.
     private static double? Real(object? value) => value switch
     {
-        double real => real,
-        float real => real,
-        decimal real => (double)real,
+        double real when double.IsFinite(real) => real,
         int integer => integer,
-        long integer => integer,
+        long integer when IsExactDouble(integer) => integer,
         _ => null,
     };
+
+    // The same test the writer applies: 2^63 itself is not a long, and below it the round trip must be exact.
+    private static bool IsExactDouble(long value)
+    {
+        var real = (double)value;
+        return real < 9223372036854775808.0 && (long)real == value;
+    }
 
     private static RmInvariant NotEmpty(string rule, string ownerRmType, string attribute) =>
         RmInvariant.OnValue(rule, ownerRmType, attribute, "must not be empty or whitespace", Text(s => !string.IsNullOrWhiteSpace(s)));

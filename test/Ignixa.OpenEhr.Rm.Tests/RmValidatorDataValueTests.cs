@@ -272,26 +272,57 @@ public class RmValidatorDataValueTests
         Issues(Quantity(accuracy: accuracy, accuracyIsPercent: true)).ShouldBe(["/accuracy|DV_QUANTITY|accuracy|dv_amount.accuracy"]);
     }
 
-    public static TheoryData<object> NumericAccuracies => [5, 5L, 5.0, 5.0f, 5.0m];
+    // Exactly what the canonical JSON writer accepts for a Real in an object-typed slot.
+    public static TheoryData<object, bool> WritableAccuracies => new()
+    {
+        { 5, true },
+        { 5L, true },
+        { 5.0, true },
+        { 100, true },
+        { 100L, true },
+        { 100.0, true },
+        { 0.0, false },
+        { 150.0, false },
+        { 9_007_199_254_740_992L, false },
+        { long.MinValue, false },
+        { double.MaxValue, false },
+    };
 
     [Theory]
-    [MemberData(nameof(NumericAccuracies))]
-    public void GivenPercentAccuracyHeldAsAnyNumericClrType_WhenValidate_ThenNoIssues(object accuracy)
+    [MemberData(nameof(WritableAccuracies))]
+    public void GivenAccuracyTheCanonicalWriterAccepts_WhenValidate_ThenNoIssues(object accuracy, bool isPercent)
     {
         var quantity = Quantity();
         quantity.Accuracy = accuracy;
-        quantity.AccuracyIsPercent = true;
+        quantity.AccuracyIsPercent = isPercent;
 
         RmValidator.Validate(quantity).ShouldBeEmpty();
     }
 
+    // Rejected whatever the percent flag says: no JSON Real (NaN, infinities), not exactly a double (2^53 + 1), or a CLR
+    // type the writer refuses in a Real slot (decimal, float, string).
+    public static TheoryData<object, bool> UnwritableAccuracies => new()
+    {
+        { double.NaN, false },
+        { double.NaN, true },
+        { double.PositiveInfinity, false },
+        { double.NegativeInfinity, false },
+        { 9_007_199_254_740_993L, false },
+        { long.MaxValue, false },
+        { 5.0m, false },
+        { 5.0m, true },
+        { 100.0000000000000000000000001m, true },
+        { 5.0f, false },
+        { "5", false },
+        { "101", true },
+    };
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void GivenAccuracyHeldAsAString_WhenValidate_ThenReportsDvAmountAccuracyWhateverThePercentFlag(bool isPercent)
+    [MemberData(nameof(UnwritableAccuracies))]
+    public void GivenAccuracyTheCanonicalWriterRejects_WhenValidate_ThenReportsDvAmountAccuracy(object accuracy, bool isPercent)
     {
         var quantity = Quantity();
-        quantity.Accuracy = isPercent ? "101" : "5";
+        quantity.Accuracy = accuracy;
         quantity.AccuracyIsPercent = isPercent;
 
         var issue = RmValidator.Validate(quantity).ShouldHaveSingleItem();
@@ -300,9 +331,29 @@ public class RmValidatorDataValueTests
             "/accuracy",
             "DV_QUANTITY",
             "accuracy",
-            "Attribute 'accuracy' of DV_QUANTITY must be a Real, between 0 and 100 when accuracy_is_percent is true.") { Rule = "dv_amount.accuracy" });
+            "Attribute 'accuracy' of DV_QUANTITY must be a finite Real (a double, an int, or a long a double holds exactly), between 0 and 100 when accuracy_is_percent is true.")
+        { Rule = "dv_amount.accuracy" });
     }
 
+    [Theory]
+    [InlineData(100.00000000000001)]
+    [InlineData(-0.000000000000001)]
+    public void GivenPercentAccuracyJustOutsideTheRange_WhenValidate_ThenReportsDvAmountAccuracy(double accuracy)
+    {
+        Issues(Quantity(accuracy: accuracy, accuracyIsPercent: true)).ShouldBe(["/accuracy|DV_QUANTITY|accuracy|dv_amount.accuracy"]);
+    }
+
+    [Theory]
+    [InlineData(101)]
+    [InlineData(-1)]
+    public void GivenPercentAccuracyHeldAsAnIntegerOutsideTheRange_WhenValidate_ThenReportsDvAmountAccuracy(int accuracy)
+    {
+        var quantity = Quantity();
+        quantity.Accuracy = accuracy;
+        quantity.AccuracyIsPercent = true;
+
+        Issues(quantity).ShouldBe(["/accuracy|DV_QUANTITY|accuracy|dv_amount.accuracy"]);
+    }
     [Fact]
     public void GivenZeroAccuracyMarkedAsPercent_WhenValidate_ThenReportsDvAmountAccuracyIsPercent()
     {
