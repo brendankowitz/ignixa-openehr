@@ -52,6 +52,7 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   keyed containers, and uniqueness comparisons that cannot be completed. Unique collections compare
   RM attributes structurally, including nested ordered lists and maps by ordinal string key regardless
   of insertion order. Numbers use exact, same-type CLR value equality, with no tolerance or coercion.
+  Compatible interval storage closures compare by their actual bounds and flags when a bound is present.
   Uniqueness comparison is local to the collection: it stops at depth 128, at 100,000 comparison work
   units, or when separate cycles prevent establishing equality. Outside a uniqueness check, unrelated
   RM fields are not visited; cycles or excessive depth in constrained data are reported.

@@ -47,9 +47,19 @@ internal sealed class RmUniqueness
             return true;
         }
 
-        if (left is null || right is null || left.GetType() != right.GetType())
+        if (left is null || right is null)
         {
             return false;
+        }
+
+        (RmTypeInfo Left, RmTypeInfo Right)? intervalTypes = null;
+        if (left.GetType() != right.GetType())
+        {
+            intervalTypes = CompatibleIntervalTypes(left, right);
+            if (intervalTypes is null)
+            {
+                return false;
+            }
         }
 
         if (left is string or Uri or bool or char or byte or int or long or float or double or decimal or Enum)
@@ -66,6 +76,11 @@ internal sealed class RmUniqueness
         _rightActive.Add(right);
         try
         {
+            if (intervalTypes is { } closures)
+            {
+                return EqualAttributes(left, right, closures.Left, closures.Right, depth);
+            }
+
             if (left is IList leftList)
             {
                 var rightList = (IList)right;
@@ -96,22 +111,47 @@ internal sealed class RmUniqueness
                 return null;
             }
 
-            foreach (var attribute in type.Attributes)
-            {
-                var equal = Equal(attribute.Get(left), attribute.Get(right), depth + 1);
-                if (equal != true)
-                {
-                    return equal;
-                }
-            }
-
-            return true;
+            return EqualAttributes(left, right, type, type, depth);
         }
         finally
         {
             _leftActive.Remove(left);
             _rightActive.Remove(right);
         }
+    }
+
+    private static (RmTypeInfo Left, RmTypeInfo Right)? CompatibleIntervalTypes(object left, object right)
+    {
+        if (!RmTypeRegistry.TryGetByClrType(left.GetType(), out var leftType) || leftType.RmGenericName != "DV_INTERVAL"
+            || !RmTypeRegistry.TryGetByClrType(right.GetType(), out var rightType) || rightType.RmGenericName != "DV_INTERVAL"
+            || (!RmTypeConformance.ConformsTo(leftType, rightType.RmName) && !RmTypeConformance.ConformsTo(rightType, leftType.RmName)))
+        {
+            return null;
+        }
+
+        // A populated bound supplies the runtime type that the broader storage closure omits.
+        // With no bound, preserve the distinction between declared closures.
+        if (leftType.FindAttribute("lower")!.Get(left) is null && leftType.FindAttribute("upper")!.Get(left) is null)
+        {
+            return null;
+        }
+
+        return (leftType, rightType);
+    }
+
+    private bool? EqualAttributes(object left, object right, RmTypeInfo leftType, RmTypeInfo rightType, int depth)
+    {
+        foreach (var attribute in leftType.Attributes)
+        {
+            var rightAttribute = leftType == rightType ? attribute : rightType.FindAttribute(attribute.Name)!;
+            var equal = Equal(attribute.Get(left), rightAttribute.Get(right), depth + 1);
+            if (equal != true)
+            {
+                return equal;
+            }
+        }
+
+        return true;
     }
 
     private bool? EqualMaps(IDictionary left, IDictionary right, int depth)

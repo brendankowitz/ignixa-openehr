@@ -263,6 +263,52 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenUniqueContentWithEquivalentIntervalClosures_WhenValidating_ThenBothStorageFormsAreDuplicates()
+    {
+        var broad = new DvInterval<DvOrdered> { Lower = new DvCount { Magnitude = 1 }, Upper = new DvCount { Magnitude = 2 } };
+        var narrow = new DvInterval<DvCount> { Lower = new DvCount { Magnitude = 1 }, Upper = new DvCount { Magnitude = 2 } };
+        OpenEhrJson.Serialize(broad).ShouldBe(OpenEhrJson.Serialize(narrow));
+
+        var template = UniqueContent();
+        var composition = Root();
+        composition.Content = [IntervalEntry(narrow), IntervalEntry(new DvInterval<DvCount>
+        {
+            Lower = new DvCount { Magnitude = 1 },
+            Upper = new DvCount { Magnitude = 2 },
+        })];
+        Validate(composition, template).ShouldBe([("/content[at0001][2]", "cardinality")]);
+
+        composition.Content = [IntervalEntry(broad), IntervalEntry(narrow)];
+        Validate(composition, template).ShouldBe([("/content[at0001][2]", "cardinality")]);
+        composition.Content.Reverse();
+        Validate(composition, template).ShouldBe([("/content[at0001][2]", "cardinality")]);
+    }
+
+    [Fact]
+    public void GivenUniqueContentWithDifferentIntervalBounds_WhenValidating_ThenMembersRemainDistinct()
+    {
+        var broad = new DvInterval<DvOrdered> { Lower = new DvCount { Magnitude = 1 }, Upper = new DvCount { Magnitude = 3 } };
+        var narrow = new DvInterval<DvCount> { Lower = new DvCount { Magnitude = 1 }, Upper = new DvCount { Magnitude = 2 } };
+        var composition = Root();
+        composition.Content = [IntervalEntry(broad), IntervalEntry(narrow)];
+        var template = UniqueContent();
+        Validate(composition, template).ShouldBeEmpty();
+
+        broad.Upper = new DvQuantity { Magnitude = 2, Units = "kg" };
+        Validate(composition, template).ShouldBeEmpty();
+
+        broad.Upper = new DvCount { Magnitude = 2 };
+        broad.UpperIncluded = true;
+        Validate(composition, template).ShouldBeEmpty();
+    }
+
+    private static Evaluation IntervalEntry(DataValue interval) => new()
+    {
+        ArchetypeNodeId = "at0001",
+        Data = new ItemSingle { Item = new Element { Value = interval } },
+    };
+
+    [Fact]
     public void GivenDeepUniqueContent_WhenValidating_ThenComparisonStopsWithAnExplicitFinding()
     {
         static Section DeepSection()
