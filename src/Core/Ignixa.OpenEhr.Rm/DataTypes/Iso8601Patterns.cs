@@ -14,10 +14,10 @@ namespace Ignixa.OpenEhr.Rm;
 /// </summary>
 internal static partial class Iso8601Patterns
 {
-    // Extended (YYYY, YYYY-MM, YYYY-MM-DD) or basic (YYYYMMDD only; YYYYMM is ambiguous and not accepted).
-    // m and d are shared names across the alternatives so one group holds the value in either form.
+    // Extended (YYYY, YYYY-MM, YYYY-MM-DD) or compact (YYYYMM, YYYYMMDD), as BASE 1.2.0 valid_iso8601_date allows (strict
+    // ISO 8601 has no compact YYYYMM). m and d are shared names across the alternatives so one group holds the value in either form.
     private const string DateFragment =
-        "(?<y>[0-9]{4})(?:-(?<m>[0-9]{2})(?:-(?<d>[0-9]{2}))?|(?<m>[0-9]{2})(?<d>[0-9]{2}))?";
+        "(?<y>[0-9]{4})(?:-(?<m>[0-9]{2})(?:-(?<d>[0-9]{2}))?|(?<m>[0-9]{2})(?<d>[0-9]{2})?)?";
 
     // Extended (hh[:mm[:ss[.f+]]]) or basic (hh[mm[ss[.f+]]]), then an optional zone.
     private const string TimeFragment =
@@ -50,13 +50,14 @@ internal static partial class Iso8601Patterns
         int? month = ReadOptionalNumber(match.Groups["m"]);
         int? day = ReadOptionalNumber(match.Groups["d"]);
 
-        if (year < 1 || month is < 1 or > 12 || day is < 1)
+        // BASE valid_year is y >= 0, so 0000 is a year (the four-digit pattern cannot go below it).
+        if (month is < 1 or > 12 || day is < 1)
         {
             return false;
         }
 
         // A day is only ever captured together with its month.
-        if (day.HasValue && day > DateTime.DaysInMonth(year, month!.Value))
+        if (day.HasValue && day > DaysInMonth(year, month!.Value))
         {
             return false;
         }
@@ -73,7 +74,8 @@ internal static partial class Iso8601Patterns
         int? second = ReadOptionalNumber(match.Groups["s"]);
         string? fraction = match.Groups["f"].Success ? match.Groups["f"].Value[1..] : null;
 
-        if (hour > 23 || minute > 59 || second > 59)
+        // BASE 1.2.0 valid_iso8601_time: ss is 00 to 60 (a leap second); hh is 00 to 23, so 24:00:00 is rejected.
+        if (hour > 23 || minute > 59 || second > 60)
         {
             return false;
         }
@@ -146,6 +148,14 @@ internal static partial class Iso8601Patterns
             match.Groups["neg"].Success, years, months, weeks, days, hours, minutes, secondsValue);
         return true;
     }
+
+    // Proleptic Gregorian, so year 0000 (which DateTime.DaysInMonth rejects) is a leap year like every multiple of 400.
+    private static int DaysInMonth(int year, int month) => month switch
+    {
+        2 => year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28,
+        4 or 6 or 9 or 11 => 30,
+        _ => 31,
+    };
 
     // A date and time of mixed form (for example 20200101T10:30) is not ISO 8601. Hour-only times have no form of their own.
     private static bool IsMixedForm(Match match)
