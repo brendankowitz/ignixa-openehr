@@ -53,6 +53,35 @@ public abstract class ScopingContractTests : OpenEhrStoreContractTestBase
         result.ShouldBe(new CommitResult.EhrNotFound(ehr.EhrId));
     }
 
+    // A store keyed by EHR id and object uid alone would find the other tenant's object when the EHR ids coincide.
+    [Theory]
+    [InlineData(VersionOperation.Update)]
+    [InlineData(VersionOperation.Delete)]
+    public async Task GivenObjectInOneTenantAndTheSameEhrIdInAnother_WhenChangedThroughTheOtherTenant_ThenVersionedObjectNotFoundAndTheObjectIsUnchanged(
+        VersionOperation operation)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CreateEhrAsync(stores, Tenant1, ehrId: ehrId);
+        await CreateEhrAsync(stores, Tenant2, ehrId: ehrId);
+        await CreateCompositionAsync(stores, Tenant1, ehrId, compositionUid);
+        await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehrId, compositionUid, 2, TestRm.At(2)));
+        ContributionWrite change = operation == VersionOperation.Update
+            ? TestWrites.UpdateComposition(ehrId, compositionUid, 3, TestRm.At(3))
+            : TestWrites.DeleteComposition(ehrId, compositionUid, 3, TestRm.At(3));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant2, change, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.VersionedObjectNotFound(compositionUid));
+        IReadOnlyList<VersionRecord> versions =
+            await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehrId, compositionUid, CancellationToken.None);
+        versions.Select(v => v.Uid.Value).ShouldBe([VersionText(compositionUid, 1), VersionText(compositionUid, 2)]);
+        versions[^1].IsDeleted.ShouldBeFalse();
+        (await stores.Contributions.ExistsAsync(Tenant2, change.Uid, CancellationToken.None)).ShouldBeFalse();
+        await AssertNoVersionedObjectVisibleAsync(stores, Tenant2, ehrId, compositionUid);
+    }
+
     [Fact]
     public async Task GivenEhrAndSubjectInOneTenant_WhenReadAsAnotherTenant_ThenNothingIsFound()
     {
