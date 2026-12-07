@@ -145,11 +145,12 @@ internal static class ConstraintValue
 
     private static (string Code, string Message)? CheckString(string value, CString constraint, bool acceptPatternText = false)
     {
-        if (constraint.Pattern is { } pattern && !(acceptPatternText && value == pattern))
+        if (constraint.Pattern is { } pattern)
         {
             try
             {
-                if (!Regex.IsMatch(value, @"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+                var regex = new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                if (!(acceptPatternText && value == pattern) && !regex.IsMatch(value))
                 {
                     return ("primitive", "The text does not match the required pattern.");
                 }

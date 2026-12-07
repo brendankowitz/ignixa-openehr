@@ -61,6 +61,20 @@ public class TemplateQueryFixtureTests
     }
 
     [Fact]
+    public void GivenMalformedActionIdPattern_WhenActivityContainsItsText_ThenThePatternIsStillRejected()
+    {
+        var xml = File.ReadAllText(Fixtures.FullPath("valid_templates/minimal/minimal_instruction.opt"));
+        var template = Fixtures.ParseXml(xml.Replace(
+            @"<pattern>openEHR-EHR-ACTION\.minimal\.v1</pattern>", "<pattern>[</pattern>", StringComparison.Ordinal));
+        var composition = Load("minimal_instruction_1");
+        composition.Content!.OfType<Instruction>().Single().Activities!.Single().ActionArchetypeId = "[";
+
+        Findings(composition, template).ShouldBe([
+            ("/content[openEHR-EHR-INSTRUCTION.minimal.v1]/activities[at0001]/action_archetype_id", "unsupported-constraint"),
+        ]);
+    }
+
+    [Fact]
     public void GivenAllTypesCnfQueryPair_WhenValidating_ThenDataViolationsAndUnsupportedTerminologyAreDistinguished()
     {
         var template = Fixtures.Parse("valid_templates/all_types/Test_all_types.opt");
