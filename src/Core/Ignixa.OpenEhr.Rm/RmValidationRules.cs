@@ -134,4 +134,83 @@ public static class RmValidationRules
 
     /// <summary><c>INSTRUCTION_DETAILS.activity_id</c> is empty or whitespace.</summary>
     public const string InstructionDetailsActivityId = "instruction_details.activity_id";
+
+    /// <summary><c>DV_TEXT.value</c> (also of <c>DV_CODED_TEXT</c>) is empty or whitespace.</summary>
+    public const string DvTextValue = "dv_text.value";
+
+    /// <summary><c>CODE_PHRASE.code_string</c> is empty or whitespace.</summary>
+    public const string CodePhraseCodeString = "code_phrase.code_string";
+
+    /// <summary>
+    /// <c>DV_URI.value</c> (also of <c>DV_EHR_URI</c>) is not an absolute RFC 3986 URI: a scheme, <c>:</c>, then only URI
+    /// characters with well-formed percent-escapes (a lexical check; non-ASCII must be percent-encoded).
+    /// </summary>
+    public const string DvUriValue = "dv_uri.value";
+
+    /// <summary>
+    /// The scheme of an absolute <c>DV_EHR_URI.value</c> is not <c>ehr</c> (compared case-insensitively, as RFC 3986
+    /// schemes are). A value that is not an absolute URI is reported as <see cref="DvUriValue"/> only.
+    /// </summary>
+    public const string DvEhrUriScheme = "dv_ehr_uri.scheme";
+
+    /// <summary><c>DV_IDENTIFIER.id</c> is empty or whitespace.</summary>
+    public const string DvIdentifierId = "dv_identifier.id";
+
+    /// <summary>
+    /// <c>DV_PARSABLE.formalism</c> is empty or whitespace. (<c>DV_PARSABLE.size</c> is derived from <c>value</c> in RM
+    /// 1.1.0, so it cannot be negative and has no rule.)
+    /// </summary>
+    public const string DvParsableFormalism = "dv_parsable.formalism";
+
+    /// <summary><c>DV_MULTIMEDIA.size</c> is negative.</summary>
+    public const string DvMultimediaSize = "dv_multimedia.size";
+
+    /// <summary>
+    /// A <c>DV_MULTIMEDIA</c> has neither <c>data</c> nor <c>uri</c>. Reported at the object's path with an empty attribute
+    /// name.
+    /// </summary>
+    public const string DvMultimediaNotEmpty = "dv_multimedia.not_empty";
+
+    /// <summary><c>DV_PROPORTION.type</c> is not a <see cref="ProportionKind"/> value (0 to 4).</summary>
+    public const string DvProportionType = "dv_proportion.type";
+
+    /// <summary><c>DV_PROPORTION.denominator</c> is zero.</summary>
+    public const string DvProportionDenominator = "dv_proportion.denominator";
+
+    /// <summary><c>DV_PROPORTION.denominator</c> is not 1 although <c>type</c> is <c>pk_unitary</c>.</summary>
+    public const string DvProportionUnitary = "dv_proportion.unitary";
+
+    /// <summary><c>DV_PROPORTION.denominator</c> is not 100 although <c>type</c> is <c>pk_percent</c>.</summary>
+    public const string DvProportionPercent = "dv_proportion.percent";
+
+    /// <summary>
+    /// <c>DV_PROPORTION.numerator</c> or <c>denominator</c> (each reported at its own path) is not integral although
+    /// <c>type</c> is <c>pk_fraction</c> or <c>pk_integer_fraction</c>.
+    /// </summary>
+    public const string DvProportionFractionIntegral = "dv_proportion.fraction_integral";
+
+    /// <summary>
+    /// <c>DV_PROPORTION.numerator</c> or <c>denominator</c> (each reported at its own path) is not integral although
+    /// <c>precision</c> is 0.
+    /// </summary>
+    public const string DvProportionPrecisionIntegral = "dv_proportion.precision_integral";
+
+    /// <summary><c>DV_QUANTITY.precision</c> is less than -1.</summary>
+    public const string DvQuantityPrecision = "dv_quantity.precision";
+
+    /// <summary>
+    /// <c>DV_AMOUNT.accuracy</c> (of every amount: <c>DV_QUANTITY</c>, <c>DV_COUNT</c>, <c>DV_PROPORTION</c>,
+    /// <c>DV_DURATION</c>) is outside 0 to 100 although <c>accuracy_is_percent</c> is true.
+    /// </summary>
+    public const string DvAmountAccuracy = "dv_amount.accuracy";
+
+    /// <summary><c>DV_AMOUNT.accuracy_is_percent</c> is true although <c>accuracy</c> is 0.</summary>
+    public const string DvAmountAccuracyIsPercent = "dv_amount.accuracy_is_percent";
+
+    /// <summary>
+    /// The <c>formalism</c> of a <c>DV_PERIODIC_TIME_SPECIFICATION.value</c> is not <c>HL7:PIVL</c> or <c>HL7:EIVL</c>;
+    /// reported at <c>.../value/formalism</c>, owned by <c>DV_PARSABLE</c>. A blank formalism is reported as
+    /// <see cref="DvParsableFormalism"/> only.
+    /// </summary>
+    public const string DvPeriodicTimeSpecificationFormalism = "dv_periodic_time_specification.formalism";
 }

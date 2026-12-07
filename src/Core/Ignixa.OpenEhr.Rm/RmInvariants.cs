@@ -22,7 +22,7 @@ internal static class RmInvariants
 
     // Field initializers run in textual order: the catalogue first, then the indexes built from it. Both key types are sealed
     // and keep reference equality, and every registered type and attribute is a distinct instance.
-    private static readonly RmInvariant[] Catalogue = [.. Temporal(), .. Identifiers()];
+    private static readonly RmInvariant[] Catalogue = [.. Temporal(), .. Identifiers(), .. DataValues()];
 
     private static readonly FrozenDictionary<RmTypeInfo, RmInvariant[]> ByType = RmTypeRegistry.All
         .Select(type => (type, rules: Catalogue.Where(rule => rule.IsObjectInvariant && rule.AppliesTo(type, null)).ToArray()))
@@ -109,6 +109,91 @@ internal static class RmInvariants
         yield return NotEmpty(RmValidationRules.ActivityActionArchetypeId, "ACTIVITY", "action_archetype_id");
         yield return NotEmpty(RmValidationRules.InstructionDetailsActivityId, "INSTRUCTION_DETAILS", "activity_id");
     }
+
+    private static IEnumerable<RmInvariant> DataValues()
+    {
+        yield return NotEmpty(RmValidationRules.DvTextValue, "DV_TEXT", "value");
+        yield return NotEmpty(RmValidationRules.CodePhraseCodeString, "CODE_PHRASE", "code_string");
+
+        yield return RmInvariant.OnValue(
+            RmValidationRules.DvUriValue, "DV_URI", "value", "is not an absolute RFC 3986 URI", Text(UriSyntax.IsAbsoluteUri));
+        yield return RmInvariant.OnValue(
+            RmValidationRules.DvEhrUriScheme, "DV_EHR_URI", "value", "must use the ehr scheme",
+            Text(s => !UriSyntax.IsAbsoluteUri(s) || UriSyntax.Scheme(s).Equals("ehr", StringComparison.OrdinalIgnoreCase)));
+
+        yield return NotEmpty(RmValidationRules.DvIdentifierId, "DV_IDENTIFIER", "id");
+        yield return NotEmpty(RmValidationRules.DvParsableFormalism, "DV_PARSABLE", "formalism");
+
+        yield return RmInvariant.OnValue(
+            RmValidationRules.DvMultimediaSize, "DV_MULTIMEDIA", "size", "must not be negative", value => value is not int size || size >= 0);
+        yield return RmInvariant.OnObject<DvMultimedia>(
+            RmValidationRules.DvMultimediaNotEmpty, "DV_MULTIMEDIA", "must have data or a uri", media => media.Data is not null || media.Uri is not null);
+
+        foreach (var rule in Proportion())
+        {
+            yield return rule;
+        }
+
+        yield return RmInvariant.OnValue(
+            RmValidationRules.DvQuantityPrecision, "DV_QUANTITY", "precision", "must be -1 or greater", value => value is not int precision || precision >= -1);
+
+        // DV_AMOUNT.accuracy is declared Any in the CLR (DV_TEMPORAL redefines it as DV_DURATION); for amounts it is a Real.
+        yield return RmInvariant.OnValue<DvAmount>(
+            RmValidationRules.DvAmountAccuracy, "DV_AMOUNT", "accuracy", "must be between 0 and 100 when accuracy_is_percent is true",
+            (amount, value) => amount.AccuracyIsPercent != true || Real(value) is not { } accuracy || accuracy is >= 0 and <= 100);
+        yield return RmInvariant.OnValue<DvAmount>(
+            RmValidationRules.DvAmountAccuracyIsPercent, "DV_AMOUNT", "accuracy_is_percent", "must not be true when accuracy is 0",
+            (amount, value) => value is not true || Real(amount.Accuracy) != 0);
+
+        // A blank formalism already violates dv_parsable.formalism, reported when the DV_PARSABLE itself is visited.
+        yield return RmInvariant.OnNestedValue<DvParsable>(
+            RmValidationRules.DvPeriodicTimeSpecificationFormalism, "DV_PERIODIC_TIME_SPECIFICATION", "value", "DV_PARSABLE", "formalism",
+            "must be HL7:PIVL or HL7:EIVL in a DV_PERIODIC_TIME_SPECIFICATION",
+            parsable => string.IsNullOrWhiteSpace(parsable.Formalism) || parsable.Formalism is "HL7:PIVL" or "HL7:EIVL");
+    }
+
+    // BMM DV_PROPORTION invariants. Within one attribute, issues come in this order.
+    private static IEnumerable<RmInvariant> Proportion()
+    {
+        yield return RmInvariant.OnValue<DvProportion>(
+            RmValidationRules.DvProportionType, "DV_PROPORTION", "type", "must be a PROPORTION_KIND (0 to 4)",
+            (proportion, _) => proportion.Type is >= (int)ProportionKind.PkRatio and <= (int)ProportionKind.PkIntegerFraction);
+        yield return RmInvariant.OnValue<DvProportion>(
+            RmValidationRules.DvProportionDenominator, "DV_PROPORTION", "denominator", "must not be zero", (proportion, _) => proportion.Denominator != 0);
+        yield return RmInvariant.OnValue<DvProportion>(
+            RmValidationRules.DvProportionUnitary, "DV_PROPORTION", "denominator", "must be 1 when type is pk_unitary",
+            (proportion, _) => proportion.Type != (int)ProportionKind.PkUnitary || proportion.Denominator == 1);
+        yield return RmInvariant.OnValue<DvProportion>(
+            RmValidationRules.DvProportionPercent, "DV_PROPORTION", "denominator", "must be 100 when type is pk_percent",
+            (proportion, _) => proportion.Type != (int)ProportionKind.PkPercent || proportion.Denominator == 100);
+
+        foreach (var part in (string[])["numerator", "denominator"])
+        {
+            yield return RmInvariant.OnValue<DvProportion>(
+                RmValidationRules.DvProportionFractionIntegral, "DV_PROPORTION", part, "must be integral when type is pk_fraction or pk_integer_fraction",
+                (proportion, value) => proportion.Type is not ((int)ProportionKind.PkFraction or (int)ProportionKind.PkIntegerFraction) || IsIntegral(value));
+        }
+
+        foreach (var part in (string[])["numerator", "denominator"])
+        {
+            yield return RmInvariant.OnValue<DvProportion>(
+                RmValidationRules.DvProportionPrecisionIntegral, "DV_PROPORTION", part, "must be integral when precision is 0",
+                (proportion, value) => proportion.Precision != 0 || IsIntegral(value));
+        }
+    }
+
+    private static bool IsIntegral(object value) => value is not double real || double.IsInteger(real);
+
+    // A Real held in an Any-typed CLR property: the JSON reader stores a double; integral numbers may arrive as int or long.
+    private static double? Real(object? value) => value switch
+    {
+        double real => real,
+        float real => real,
+        decimal real => (double)real,
+        int integer => integer,
+        long integer => integer,
+        _ => null,
+    };
 
     private static RmInvariant NotEmpty(string rule, string ownerRmType, string attribute) =>
         RmInvariant.OnValue(rule, ownerRmType, attribute, "must not be empty or whitespace", Text(s => !string.IsNullOrWhiteSpace(s)));

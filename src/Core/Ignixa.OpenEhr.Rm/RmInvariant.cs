@@ -32,9 +32,17 @@ internal sealed record RmInvariant(
     public static RmInvariant OnValue(string rule, string ownerRmType, string attribute, string violation, Func<object, bool> holds) =>
         new(rule, violation, false, (type, a) => a?.Name == attribute && type.Conforms(ownerRmType), (_, value) => holds(value!));
 
-    /// <summary>A rule on a non-null string attribute that also needs its owner (for invariants that relate attributes).</summary>
+    /// <summary>A rule on a non-null attribute value that also needs its owner (for invariants that relate attributes).</summary>
     public static RmInvariant OnValue<TOwner>(string rule, string ownerRmType, string attribute, string violation, Func<TOwner, object, bool> holds) =>
-        new(rule, violation, false, (type, a) => a?.Name == attribute && type.Conforms(ownerRmType), (owner, value) => holds((TOwner)owner, value!));
+        new(rule, violation, false, (type, a) => a?.Name == attribute && type.Conforms(ownerRmType) && IsStorable<TOwner>(type), (owner, value) => holds((TOwner)owner, value!));
+
+    /// <summary>
+    /// A rule on attribute <paramref name="nestedAttribute"/> of the non-null value of <paramref name="attribute"/>, which only
+    /// holds in the context of <paramref name="ownerRmType"/>; reported at the nested attribute's path.
+    /// </summary>
+    public static RmInvariant OnNestedValue<TValue>(
+        string rule, string ownerRmType, string attribute, string nestedOwnerRmType, string nestedAttribute, string violation, Func<TValue, bool> holds) =>
+        new(rule, violation, false, (type, a) => a?.Name == attribute && type.Conforms(ownerRmType), (_, value) => value is not TValue nested || holds(nested), nestedAttribute, nestedOwnerRmType);
 
     /// <summary>A rule on the non-null value of every attribute declared with the BMM type <paramref name="attributeRmType"/>.</summary>
     public static RmInvariant OnValueOfType(string rule, string attributeRmType, string violation, Func<object, bool> holds) =>
@@ -42,5 +50,12 @@ internal sealed record RmInvariant(
 
     /// <summary>A rule on a whole object of <paramref name="ownerRmType"/> or a descendant.</summary>
     public static RmInvariant OnObject<TOwner>(string rule, string ownerRmType, string violation, Func<TOwner, bool> holds) =>
-        new(rule, violation, true, (type, a) => a is null && type.Conforms(ownerRmType), (owner, _) => holds((TOwner)owner));
+        new(rule, violation, true, (type, a) => a is null && type.Conforms(ownerRmType) && IsStorable<TOwner>(type), (owner, _) => holds((TOwner)owner));
+
+    // The generated classes mirror RM single inheritance, so an RM-conforming type is a TOwner. Should the generator ever
+    // break that, fail when the index is built rather than with an InvalidCastException in the middle of a validation.
+    private static bool IsStorable<TOwner>(RmTypeInfo type) =>
+        typeof(TOwner).IsAssignableFrom(type.ClrType)
+            ? true
+            : throw new InvalidOperationException($"RM type {type.RmName} ({type.ClrType}) conforms to a rule owner but is not a {typeof(TOwner)}.");
 }

@@ -1,0 +1,306 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.Rm.Tests;
+
+public class RmValidatorDataValueTests
+{
+    [Fact]
+    public void GivenTextsWithContent_WhenValidate_ThenNoIssues()
+    {
+        RmValidator.Validate(RmSamples.Text("x")).ShouldBeEmpty();
+        RmValidator.Validate(new DvCodedText { Value = "event", DefiningCode = RmSamples.Code("openehr", "433") }).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("\u00A0\t")]
+    public void GivenBlankTextValue_WhenValidate_ThenReportsDvTextValue(string blank)
+    {
+        Issues(RmSamples.Text(blank)).ShouldBe(["/value|DV_TEXT|value|dv_text.value"]);
+        Issues(new DvCodedText { Value = blank, DefiningCode = RmSamples.Code("openehr", "433") }).ShouldBe(["/value|DV_CODED_TEXT|value|dv_text.value"]);
+    }
+
+    [Fact]
+    public void GivenBlankCodeString_WhenValidate_ThenReportsCodePhraseCodeString()
+    {
+        RmValidator.Validate(RmSamples.Code("openehr", "433")).ShouldBeEmpty();
+        Issues(RmSamples.Code("openehr", "")).ShouldBe(["/code_string|CODE_PHRASE|code_string|code_phrase.code_string"]);
+    }
+
+    [Theory]
+    [InlineData("https://cabolabs.com")]
+    [InlineData("http://example.com/a%20b?q=1#frag")]
+    [InlineData("urn:oid:1.2.840.113549")]
+    [InlineData("mailto:someone@example.org")]
+    [InlineData("file:///tmp/report.pdf")]
+    [InlineData("ehr:/target1")]
+    public void GivenAbsoluteUri_WhenValidate_ThenNoIssues(string value)
+    {
+        RmValidator.Validate(new DvUri { Value = value }).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("relative")]
+    [InlineData("/relative/path")]
+    [InlineData("//example.com/path")]
+    [InlineData("not a uri")]
+    [InlineData("http://exa mple.com")]
+    [InlineData("C:\\temp\\report.pdf")]
+    [InlineData("1http://example.com")]
+    [InlineData("http://example.com/%zz")]
+    [InlineData("http://例え.jp")]
+    public void GivenValueThatIsNotAnAbsoluteUri_WhenValidate_ThenReportsDvUriValue(string value)
+    {
+        var issue = RmValidator.Validate(new DvUri { Value = value }).ShouldHaveSingleItem();
+
+        issue.ShouldBe(new RmValidationIssue(
+            "/value", "DV_URI", "value", "Attribute 'value' of DV_URI is not an absolute RFC 3986 URI.", "dv_uri.value"));
+    }
+
+    [Theory]
+    [InlineData("ehr:/target1")]
+    [InlineData("ehr://target2")]
+    [InlineData("EHR://7d44b88c-4199-4bad-97dc-d78268e01398/compositions")]
+    public void GivenEhrUri_WhenValidate_ThenNoIssues(string value)
+    {
+        RmValidator.Validate(new DvEhrUri { Value = value }).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenEhrUriWithAnotherScheme_WhenValidate_ThenReportsDvEhrUriScheme()
+    {
+        Issues(new DvEhrUri { Value = "https://example.com/ehr" }).ShouldBe(["/value|DV_EHR_URI|value|dv_ehr_uri.scheme"]);
+    }
+
+    [Fact]
+    public void GivenEhrUriThatIsNotAUri_WhenValidate_ThenReportsOnlyTheUriRule()
+    {
+        Issues(new DvEhrUri { Value = "not a uri" }).ShouldBe(["/value|DV_EHR_URI|value|dv_uri.value"]);
+    }
+
+    [Fact]
+    public void GivenBlankIdentifierId_WhenValidate_ThenReportsDvIdentifierId()
+    {
+        RmValidator.Validate(new DvIdentifier { Id = "1234" }).ShouldBeEmpty();
+        Issues(new DvIdentifier { Id = "" }).ShouldBe(["/id|DV_IDENTIFIER|id|dv_identifier.id"]);
+    }
+
+    [Fact]
+    public void GivenBlankParsableFormalism_WhenValidate_ThenReportsDvParsableFormalism()
+    {
+        RmValidator.Validate(new DvParsable { Value = "x", Formalism = "text/plain" }).ShouldBeEmpty();
+        Issues(new DvParsable { Value = "x", Formalism = " " }).ShouldBe(["/formalism|DV_PARSABLE|formalism|dv_parsable.formalism"]);
+    }
+
+    [Fact]
+    public void GivenRegistry_WhenLookingForDvParsableSize_ThenItIsNotAnAttributeInRm110()
+    {
+        // RM 1.1.0 moved DV_ENCAPSULATED.size to DV_MULTIMEDIA; DV_PARSABLE.size is a function of value, so it has no
+        // stored value that could be negative.
+        RmTypeRegistry.Get("DV_PARSABLE").FindAttribute("size").ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenMultimediaWithNegativeSize_WhenValidate_ThenReportsDvMultimediaSize()
+    {
+        RmValidator.Validate(Multimedia(size: 0, data: [1])).ShouldBeEmpty();
+        Issues(Multimedia(size: -1, data: [1])).ShouldBe(["/size|DV_MULTIMEDIA|size|dv_multimedia.size"]);
+    }
+
+    [Fact]
+    public void GivenMultimediaWithOnlyAUri_WhenValidate_ThenNoIssues()
+    {
+        RmValidator.Validate(Multimedia(size: 10, uri: new DvUri { Value = "https://example.com/x.png" })).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenMultimediaWithNeitherDataNorUri_WhenValidate_ThenReportsAtTheObjectPath()
+    {
+        var tree = new ItemTree { Name = RmSamples.Text("t"), ArchetypeNodeId = "at0001", Items = [RmSamples.Element(Multimedia(size: 0))] };
+
+        var issue = RmValidator.Validate(tree).ShouldHaveSingleItem();
+
+        issue.ShouldBe(new RmValidationIssue(
+            "/items[0]/value", "DV_MULTIMEDIA", string.Empty, "DV_MULTIMEDIA must have data or a uri.", "dv_multimedia.not_empty"));
+    }
+
+    [Theory]
+    [InlineData(0, 1.5, 2.5, null)]
+    [InlineData(1, 7, 1, null)]
+    [InlineData(2, 37.5, 100, null)]
+    [InlineData(3, 3, 4, null)]
+    [InlineData(4, 7, 3, null)]
+    [InlineData(0, 1, 3, 0)]
+    [InlineData(0, 1.25, 3, 2)]
+    public void GivenValidProportion_WhenValidate_ThenNoIssues(int type, double numerator, double denominator, int? precision)
+    {
+        RmValidator.Validate(Proportion(type, numerator, denominator, precision)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(5)]
+    public void GivenProportionWithUnknownKind_WhenValidate_ThenReportsType(int type)
+    {
+        Issues(Proportion(type, 1, 2)).ShouldBe(["/type|DV_PROPORTION|type|dv_proportion.type"]);
+    }
+
+    [Fact]
+    public void GivenProportionWithZeroDenominator_WhenValidate_ThenReportsDenominator()
+    {
+        var issue = RmValidator.Validate(Proportion(0, 1, 0)).ShouldHaveSingleItem();
+
+        issue.ShouldBe(new RmValidationIssue(
+            "/denominator", "DV_PROPORTION", "denominator", "Attribute 'denominator' of DV_PROPORTION must not be zero.", "dv_proportion.denominator"));
+    }
+
+    [Fact]
+    public void GivenUnitaryProportionWithDenominatorTwo_WhenValidate_ThenReportsUnitary()
+    {
+        Issues(Proportion(1, 1, 2)).ShouldBe(["/denominator|DV_PROPORTION|denominator|dv_proportion.unitary"]);
+    }
+
+    [Fact]
+    public void GivenPercentProportionWithDenominatorTen_WhenValidate_ThenReportsPercent()
+    {
+        Issues(Proportion(2, 1, 10)).ShouldBe(["/denominator|DV_PROPORTION|denominator|dv_proportion.percent"]);
+    }
+
+    [Theory]
+    [InlineData(3, 1.5, 2, "/numerator")]
+    [InlineData(4, 1, 2.5, "/denominator")]
+    public void GivenFractionProportionWithNonIntegralPart_WhenValidate_ThenReportsThatPart(int type, double numerator, double denominator, string path)
+    {
+        Issues(Proportion(type, numerator, denominator)).ShouldBe([$"{path}|DV_PROPORTION|{path[1..]}|dv_proportion.fraction_integral"]);
+    }
+
+    [Fact]
+    public void GivenPrecisionZeroProportionWithNonIntegralParts_WhenValidate_ThenReportsBothParts()
+    {
+        Issues(Proportion(0, 1.5, 2.5, precision: 0)).ShouldBe(
+        [
+            "/numerator|DV_PROPORTION|numerator|dv_proportion.precision_integral",
+            "/denominator|DV_PROPORTION|denominator|dv_proportion.precision_integral",
+        ]);
+    }
+
+    [Fact]
+    public void GivenUnitaryProportionWithZeroDenominator_WhenValidate_ThenReportsEachViolatedRuleInCatalogueOrder()
+    {
+        Issues(Proportion(1, 1, 0)).ShouldBe(
+        [
+            "/denominator|DV_PROPORTION|denominator|dv_proportion.denominator",
+            "/denominator|DV_PROPORTION|denominator|dv_proportion.unitary",
+        ]);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(3)]
+    public void GivenQuantityPrecisionOfAtLeastMinusOne_WhenValidate_ThenNoIssues(int precision)
+    {
+        RmValidator.Validate(Quantity(precision: precision)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenQuantityPrecisionBelowMinusOne_WhenValidate_ThenReportsDvQuantityPrecision()
+    {
+        Issues(Quantity(precision: -2)).ShouldBe(["/precision|DV_QUANTITY|precision|dv_quantity.precision"]);
+    }
+
+    [Theory]
+    [InlineData(5.0, true)]
+    [InlineData(100.0, true)]
+    [InlineData(150.0, false)]
+    [InlineData(0.0, false)]
+    public void GivenAmountWithValidAccuracy_WhenValidate_ThenNoIssues(double accuracy, bool isPercent)
+    {
+        RmValidator.Validate(Quantity(accuracy: accuracy, accuracyIsPercent: isPercent)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(150.0)]
+    [InlineData(-1.0)]
+    public void GivenPercentAccuracyOutsideZeroToHundred_WhenValidate_ThenReportsDvAmountAccuracy(double accuracy)
+    {
+        Issues(Quantity(accuracy: accuracy, accuracyIsPercent: true)).ShouldBe(["/accuracy|DV_QUANTITY|accuracy|dv_amount.accuracy"]);
+    }
+
+    [Fact]
+    public void GivenZeroAccuracyMarkedAsPercent_WhenValidate_ThenReportsDvAmountAccuracyIsPercent()
+    {
+        Issues(Quantity(accuracy: 0.0, accuracyIsPercent: true)).ShouldBe(
+            ["/accuracy_is_percent|DV_QUANTITY|accuracy_is_percent|dv_amount.accuracy_is_percent"]);
+    }
+
+    [Fact]
+    public void GivenCountWithPercentAccuracyOverHundred_WhenValidate_ThenTheAmountRuleAppliesToEveryAmount()
+    {
+        Issues(new DvCount { Magnitude = 3, Accuracy = 101.0, AccuracyIsPercent = true }).ShouldBe(["/accuracy|DV_COUNT|accuracy|dv_amount.accuracy"]);
+    }
+
+    [Theory]
+    [InlineData("HL7:PIVL")]
+    [InlineData("HL7:EIVL")]
+    public void GivenPeriodicTimeSpecificationWithAnHl7Formalism_WhenValidate_ThenNoIssues(string formalism)
+    {
+        RmValidator.Validate(Periodic(formalism)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenPeriodicTimeSpecificationWithGtsFormalism_WhenValidate_ThenReportsTheNestedFormalism()
+    {
+        var issue = RmValidator.Validate(Periodic("HL7:GTS")).ShouldHaveSingleItem();
+
+        issue.ShouldBe(new RmValidationIssue(
+            "/value/formalism",
+            "DV_PARSABLE",
+            "formalism",
+            "Attribute 'formalism' of DV_PARSABLE must be HL7:PIVL or HL7:EIVL in a DV_PERIODIC_TIME_SPECIFICATION.",
+            "dv_periodic_time_specification.formalism"));
+    }
+
+    [Fact]
+    public void GivenPeriodicTimeSpecificationWithBlankFormalism_WhenValidate_ThenReportsOnlyTheNotEmptyRule()
+    {
+        Issues(Periodic(" ")).ShouldBe(["/value/formalism|DV_PARSABLE|formalism|dv_parsable.formalism"]);
+    }
+
+    [Fact]
+    public void GivenInvalidValuesDeepInAComposition_WhenValidate_ThenEachIsReportedAtItsInstancePath()
+    {
+        var composition = RmSamples.Composition();
+        var observation = RmSamples.Observation();
+        var tree = (ItemTree)observation.Data!.Events![0].Data!;
+        tree.Items = [RmSamples.Element(Proportion(1, 1, 2)), RmSamples.Element(Quantity(precision: -5))];
+        composition.Content = [observation];
+
+        Issues(composition).ShouldBe(
+        [
+            "/content[0]/data/events[0]/data/items[0]/value/denominator|DV_PROPORTION|denominator|dv_proportion.unitary",
+            "/content[0]/data/events[0]/data/items[1]/value/precision|DV_QUANTITY|precision|dv_quantity.precision",
+        ]);
+    }
+
+    private static IEnumerable<string> Issues(object root) =>
+        RmValidator.Validate(root).Select(i => $"{i.Path}|{i.RmTypeName}|{i.AttributeName}|{i.Rule}");
+
+    private static DvMultimedia Multimedia(int size, byte[]? data = null, DvUri? uri = null) =>
+        new() { MediaType = RmSamples.Code("IANA_media-types", "image/png"), Size = size, Data = data, Uri = uri };
+
+    private static DvProportion Proportion(int type, double numerator, double denominator, int? precision = null) =>
+        new() { Type = type, Numerator = numerator, Denominator = denominator, Precision = precision };
+
+    private static DvQuantity Quantity(int? precision = null, double? accuracy = null, bool? accuracyIsPercent = null) =>
+        new() { Magnitude = 1.5, Units = "mg", Precision = precision, Accuracy = accuracy, AccuracyIsPercent = accuracyIsPercent };
+
+    private static DvPeriodicTimeSpecification Periodic(string formalism) =>
+        new() { Value = new DvParsable { Value = "[200004181100;200004181110]/(7 d)@DAY", Formalism = formalism } };
+}
