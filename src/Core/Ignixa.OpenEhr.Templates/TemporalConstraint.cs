@@ -143,7 +143,7 @@ internal static partial class TemporalConstraint
                 return Unsupported("The OPT has an invalid ISO 8601 range bound.");
             }
 
-            if (point.Time.HasValue && bound.Time.HasValue && (point.Time?.Offset is null) != (bound.Time?.Offset is null))
+            if ((point.Time?.Offset is null) != (bound.Time?.Offset is null))
             {
                 return Unsupported("A temporal range cannot be compared between zoned and unzoned times.");
             }

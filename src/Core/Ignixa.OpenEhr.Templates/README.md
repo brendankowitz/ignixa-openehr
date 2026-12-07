@@ -53,8 +53,10 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
   Temporal checks use the RM ISO
   8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
-  values from the beginning of their stated precision and normalize explicit offsets; mixed zoned
-  and unzoned times are not comparable. Duration ranges use nominal openEHR magnitudes.
+  values from the beginning of their stated precision and normalize explicit offsets. If only one
+  operand has an offset, the comparison reports `unsupported-constraint`: a date-time without a time
+  component has no offset, and the validator does not assume UTC or a local zone for it. This applies
+  whether the value or the bound is partial. Duration ranges use nominal openEHR magnitudes.
 - Unsupported applicable forms produce `unsupported-constraint`, including external constraint or
   terminology-set references, negated attributes, unsupported assertion expressions, constrained
   keyed containers, and uniqueness comparisons that cannot be completed. Unique collections compare

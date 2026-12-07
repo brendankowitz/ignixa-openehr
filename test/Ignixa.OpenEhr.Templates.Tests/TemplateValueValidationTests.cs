@@ -131,6 +131,13 @@ public class TemplateValueValidationTests
     }
 
     [Theory]
+    [InlineData("2024-02-29", "2024-02-28T00:00:00Z", "2024-03-01T00:00:00Z")]
+    [InlineData("2024-02-29T12:00:00Z", "2024-02-28", "2024-03-01")]
+    public void GivenDateTimeRangeWithMixedZonePresence_WhenValidating_ThenNoZoneIsAssumed(string value, string lower, string upper) =>
+        Check(new DvDateTime { Value = value }, ComplexObject("DV_DATE_TIME", "", Attribute("value",
+            Primitive("DATE_TIME", "C_DATE_TIME", Range("range", lower, upper)))), false, ValuePath + "/value", "unsupported-constraint");
+
+    [Theory]
     [InlineData("2024", true)]
     [InlineData("2024-02", true)]
     [InlineData("2024-02-29", false)]
