@@ -81,6 +81,31 @@ public sealed class GetCompositionHandlerTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
     }
 
+    [Theory]
+    [InlineData("{0}::ignixa-openehr::bogus")]
+    [InlineData("{0}::ignixa-openehr::")]
+    [InlineData("{0}::::1")]
+    [InlineData("{0}::ignixa-openehr::1::extra")]
+    public async Task GivenTwoSeparatorsThatDoNotFormAVersionUid_WhenGetting_ThenInvalidRatherThanTheLatestVersion(string format)
+    {
+        (EhrView ehr, VersionView first, _) = await CreateTwoVersionsAsync();
+        string uidBasedId = string.Format(System.Globalization.CultureInfo.InvariantCulture, format, first.Uid.ObjectIdPart);
+
+        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, uidBasedId);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
+    }
+
+    [Fact]
+    public async Task GivenVersionedObjectIdWithOneExtension_WhenGetting_ThenTheLatestVersionIsReturned()
+    {
+        (EhrView ehr, _, VersionView second) = await CreateTwoVersionsAsync();
+
+        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, $"{second.Uid.ObjectIdPart}::some-extension");
+
+        result.Value.Uid.Value.ShouldBe(second.Uid.Value);
+    }
+
     [Fact]
     public async Task GivenDeletedComposition_WhenGettingLatest_ThenSuccessIsDeletedWithoutData()
     {

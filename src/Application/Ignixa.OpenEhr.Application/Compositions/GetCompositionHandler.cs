@@ -49,14 +49,18 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
             : composition.Problem;
     }
 
-    // An OBJECT_VERSION_ID names one version; a GUID, or a HIER_OBJECT_ID whose root is one, names the versioned object.
-    // A version uid whose object id is not a GUID is well formed but can never exist here, so its object uid is null.
+    // A value with two (or more) '::' separators can only be an OBJECT_VERSION_ID (uuid::system_id::version) and names
+    // one version; if it does not parse as one it is invalid, never a HIER_OBJECT_ID read of the latest version. A GUID,
+    // or a HIER_OBJECT_ID with at most one separator whose root is a GUID, names the versioned object. A version uid
+    // whose object id is not a GUID is well formed but can never exist here, so its object uid is null.
     private static OpenEhrResult<CompositionId> Parse(string uidBasedId)
     {
         ArgumentNullException.ThrowIfNull(uidBasedId);
-        if (ObjectVersionId.TryParse(uidBasedId, out ObjectVersionId? versionUid))
+        if (uidBasedId.Split("::").Length > 2)
         {
-            return new CompositionId(Guid.TryParse(versionUid.ObjectIdPart, out Guid uid) ? uid : null, versionUid);
+            return ObjectVersionId.TryParse(uidBasedId, out ObjectVersionId? versionUid)
+                ? new CompositionId(Guid.TryParse(versionUid.ObjectIdPart, out Guid uid) ? uid : null, versionUid)
+                : new OpenEhrProblem.Invalid([$"'{uidBasedId}' is not a valid version uid (uuid::system_id::version)."]);
         }
 
         if (Guid.TryParse(uidBasedId, out Guid objectUid)
