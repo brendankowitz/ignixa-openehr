@@ -29,6 +29,38 @@ public class CompositionBuilderTests
     private const string ValidationSection = "/content[openEHR-EHR-SECTION.validation_section_test.v0";
     private static readonly string[] SectionFixture = ["cnf", "valid_templates", "validation", "cardinality_of_section.opt"];
 
+    [Theory]
+    [InlineData("whole")]
+    [InlineData("component")]
+    [InlineData("boxed int")]
+    public void GivenR6bPinnedCount_WhenWritingMagnitude_ThenOnlyLongStorageIsAccepted(string form)
+    {
+        const string owner = "/context/other_context[at0001]/items[openEHR-EHR-CLUSTER.ehrn_metadata.v0]/items[at0001]";
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        var handle = builder.Bind(Parse(owner));
+        if (form == "whole")
+        {
+            builder.SetValue(handle, Parse("value"), new DvCount { Magnitude = 5L });
+        }
+        else
+        {
+            builder.SetValue(handle, Parse("value/magnitude"), form == "boxed int" ? (object)5 : 5L);
+        }
+
+        if (form == "boxed int")
+        {
+            var result = builder.Finalize();
+            result.Composition.ShouldBeNull();
+            result.Issues.ShouldContain(issue => issue.Path == owner + "/value/magnitude"
+                && issue.Message.Contains("Integer64", StringComparison.Ordinal));
+        }
+        else
+        {
+            PathReader.Select(Successful(builder), Parse(owner + "/value")).ShouldHaveSingleItem()
+                .Node.ShouldBeOfType<DvCount>().Magnitude.ShouldBe(5L);
+        }
+    }
+
     [Fact]
     public void GivenUnappliedPositionOverride_WhenFinalizing_ThenTheParserWarningPreventsConstruction()
     {

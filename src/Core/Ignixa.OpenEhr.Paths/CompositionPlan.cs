@@ -495,7 +495,8 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
     }
 
     internal static bool IsScalarType(RmAttributeInfo attribute, TemplateNode? node, string type) =>
-        (string.Equals(PrimitiveStorageName(type), attribute.RmTypeName, StringComparison.Ordinal)
+        ((string.Equals(PrimitiveStorageName(type), attribute.RmTypeName, StringComparison.Ordinal)
+            || (type, attribute.RmTypeName) is ("INTEGER", "Integer64") or ("REAL", "Double"))
             && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _))
         // The RM stores ISO temporal primitives in their lexical form.
         || (attribute.ElementClrType == typeof(string)
@@ -511,6 +512,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         "STRING" or "DATE" or "DATE_TIME" or "TIME" or "DURATION" => "String",
         "CHARACTER" => "Character",
         "OCTET" => "Octet",
+        "URI" => "Uri",
         _ => name,
     };
 
