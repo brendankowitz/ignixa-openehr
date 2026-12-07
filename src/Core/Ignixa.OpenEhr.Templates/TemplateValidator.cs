@@ -230,7 +230,8 @@ public static class TemplateValidator
                 return;
             }
 
-            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var type) || rmClass != type.RmName)
+            // Slot type matching already checks RM conformance; the id names the concrete class without generic arguments.
+            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var type) || rmClass != type.RmGenericName)
             {
                 issues.Add(new(path, "slot", "The archetype id RM class does not match the runtime RM type."));
                 return;

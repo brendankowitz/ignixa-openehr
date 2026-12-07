@@ -344,6 +344,38 @@ public class TemplateValidatorTests
         Validate(composition, template).ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("POINT_EVENT", true)]
+    [InlineData("INTERVAL_EVENT", false)]
+    [InlineData("EVENT", false)]
+    public void GivenClosedGenericEvent_WhenFillingSlot_ThenTheIdMustNameItsConcreteRmClass(string rmClass, bool valid)
+    {
+        var slot = $"""
+            <children xsi:type="ARCHETYPE_SLOT"><rm_type_name>EVENT</rm_type_name>
+              {Occurrences("1", "1")}<node_id>at0001</node_id>
+            </children>
+            """;
+        var history = ComplexObject("HISTORY", "at0002", Attribute("events", slot));
+        var template = Fixtures.ParseXml(Template(Content(ComplexObject("OBSERVATION", "at0003", Attribute("data", history)))));
+        var id = $"openEHR-EHR-{rmClass}.synthetic.v1";
+        var composition = Root();
+        composition.Content = [new Observation
+        {
+            ArchetypeNodeId = "at0003",
+            Data = new History<ItemStructure>
+            {
+                ArchetypeNodeId = "at0002",
+                Events = [new PointEvent<ItemStructure>
+                {
+                    ArchetypeNodeId = id,
+                    ArchetypeDetails = new Archetyped { ArchetypeId = new ArchetypeId { Value = id }, RmVersion = "1.1.0" },
+                }],
+            },
+        }];
+
+        Validate(composition, template).ShouldBe(valid ? [] : [($"/content[at0003]/data[at0002]/events[{id}]", "slot")]);
+    }
+
     private static Evaluation IntervalEntry(DataValue interval) => new()
     {
         ArchetypeNodeId = "at0001",
