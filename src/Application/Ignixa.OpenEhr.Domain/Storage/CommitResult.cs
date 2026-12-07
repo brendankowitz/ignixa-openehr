@@ -53,6 +53,12 @@ public abstract record CommitResult
     public sealed record ReceiptAlreadyCommitted(SourceVersionKey Key) : CommitResult;
 
     /// <summary>
+    /// The contribution uid is already used by a contribution of the tenant (to any EHR). Contribution uids are unique
+    /// per tenant; the same uid in another tenant is unrelated.
+    /// </summary>
+    public sealed record ContributionAlreadyExists(Guid ContributionUid) : CommitResult;
+
+    /// <summary>
     /// The contribution requires a modifiable EHR (<see cref="ContributionWrite.RequiresModifiableEhr"/>), but the
     /// EHR's latest EHR_STATUS before the contribution has <c>is_modifiable</c> false.
     /// </summary>

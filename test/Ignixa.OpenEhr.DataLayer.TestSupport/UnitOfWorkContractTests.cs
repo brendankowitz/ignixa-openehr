@@ -611,4 +611,61 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
             .ShouldNotBeNull().Version.ShouldBe(1);
     }
+
+    [Fact]
+    public async Task GivenContributionUidUsedInTheTenant_WhenReusedInAnyEhrOfIt_ThenContributionAlreadyExistsAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        EhrIds otherEhr = await CreateEhrAsync(stores, Tenant1, SubjectB);
+        ContributionWrite first = TestWrites.CreateComposition(ehr.EhrId, Guid.NewGuid(), TestRm.At(1));
+        await CommitAsync(stores, Tenant1, first);
+        var sameEhrUid = Guid.NewGuid();
+        var otherEhrUid = Guid.NewGuid();
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+
+        CommitResult sameEhr = await stores.UnitOfWork.CommitAsync(
+            Tenant1,
+            TestWrites.Contribution(
+                ehr.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(sameEhrUid, TestRm.At(2))], uid: first.Uid),
+            TestWrites.Ingestion(receipt, ehr.EhrId, sameEhrUid, TestRm.At(2)),
+            CancellationToken.None);
+        CommitResult otherEhrResult = await stores.UnitOfWork.CommitAsync(
+            Tenant1,
+            TestWrites.Contribution(
+                otherEhr.EhrId,
+                TestRm.At(2),
+                [TestWrites.UpdateEhrStatusVersion(otherEhr.StatusUid, 2, SubjectA, TestRm.At(2)), TestWrites.CreateCompositionVersion(otherEhrUid, TestRm.At(2))],
+                uid: first.Uid),
+            null,
+            CancellationToken.None);
+
+        sameEhr.ShouldBe(new CommitResult.ContributionAlreadyExists(first.Uid));
+        otherEhrResult.ShouldBe(new CommitResult.ContributionAlreadyExists(first.Uid));
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, sameEhrUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, otherEhr.EhrId, otherEhrUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, otherEhr.EhrId, otherEhr.StatusUid, CancellationToken.None))!
+            .Version.ShouldBe(1);
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, receipt, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.GetAsync(Tenant1, otherEhr.EhrId, first.Uid, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenContributionUidUsedInOneTenant_WhenUsedInAnotherTenant_ThenItCommits()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr1 = await CreateEhrAsync(stores, Tenant1);
+        EhrIds ehr2 = await CreateEhrAsync(stores, Tenant2);
+        ContributionWrite first = TestWrites.CreateComposition(ehr1.EhrId, Guid.NewGuid(), TestRm.At(1));
+        await CommitAsync(stores, Tenant1, first);
+
+        CommitResult.Committed committed = await CommitAsync(
+            stores,
+            Tenant2,
+            TestWrites.Contribution(
+                ehr2.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(Guid.NewGuid(), TestRm.At(2))], uid: first.Uid));
+
+        committed.Contribution.Uid.ShouldBe(first.Uid);
+    }
 }

@@ -14,7 +14,7 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 
 /// <summary>
 /// Contract of the trust-boundary guards every store must enforce, so a caller bug cannot reach another tenant's data:
-/// the default <see cref="TenantId"/> is rejected by every port method, and a contribution uid is used only once.
+/// the default <see cref="TenantId"/> is rejected by every port method.
 /// </summary>
 public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
 {
@@ -52,22 +52,5 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
         {
             await Should.ThrowAsync<ArgumentException>(call, name);
         }
-    }
-
-    [Fact]
-    public async Task GivenReusedContributionUid_WhenCommitted_ThenThrowsAndNothingChanges()
-    {
-        OpenEhrStoreSet stores = await CreateStoresAsync();
-        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
-        ContributionWrite first = TestWrites.CreateComposition(ehr.EhrId, Guid.NewGuid(), TestRm.At(1));
-        await CommitAsync(stores, Tenant1, first);
-        var compositionUid = Guid.NewGuid();
-        ContributionWrite reused = TestWrites.Contribution(
-            ehr.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2))], uid: first.Uid);
-
-        await Should.ThrowAsync<ArgumentException>(
-            () => stores.UnitOfWork.CommitAsync(Tenant1, reused, null, CancellationToken.None));
-
-        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
     }
 }

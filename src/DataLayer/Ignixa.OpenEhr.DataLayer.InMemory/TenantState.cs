@@ -36,14 +36,8 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            if (_contributions.ContainsKey(contribution.Uid))
-            {
-                throw new ArgumentException(
-                    $"Contribution uid '{contribution.Uid:D}' is already used in this tenant.", nameof(contribution));
-            }
-
             ValidateAssociation(contribution, ingestion);
-            CommitResult? failure = CheckEhr(contribution) ?? CheckModifiable(contribution);
+            CommitResult? failure = CheckContributionUid(contribution) ?? CheckEhr(contribution) ?? CheckModifiable(contribution);
             if (failure is not null)
             {
                 return failure;
@@ -248,6 +242,9 @@ internal sealed class TenantState
                 nameof(ingestion));
         }
     }
+
+    private CommitResult? CheckContributionUid(ContributionWrite contribution) =>
+        _contributions.ContainsKey(contribution.Uid) ? new CommitResult.ContributionAlreadyExists(contribution.Uid) : null;
 
     private CommitResult? CheckEhr(ContributionWrite contribution)
     {

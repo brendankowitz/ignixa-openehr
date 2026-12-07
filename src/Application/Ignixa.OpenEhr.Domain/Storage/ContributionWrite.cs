@@ -15,7 +15,7 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 public sealed record ContributionWrite
 {
     /// <summary>Initializes a new instance of the <see cref="ContributionWrite"/> class.</summary>
-    /// <param name="uid">The contribution uid; unique within the tenant.</param>
+    /// <param name="uid">The contribution uid; unique within the tenant (a reused one is <see cref="CommitResult.ContributionAlreadyExists"/>).</param>
     /// <param name="ehrId">The EHR the contribution is committed to.</param>
     /// <param name="audit">The contribution audit.</param>
     /// <param name="timeCommitted">When the contribution is committed.</param>

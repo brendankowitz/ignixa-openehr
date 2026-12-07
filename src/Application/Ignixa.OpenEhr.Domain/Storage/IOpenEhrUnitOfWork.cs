@@ -22,10 +22,11 @@ public interface IOpenEhrUnitOfWork
     /// serialising the payloads) applies nothing either.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// <paramref name="tenantId"/> is the default value; <paramref name="contribution"/>'s uid was already used by a
-    /// contribution of the tenant; a new version's trunk number is not the latest plus one (or one for a create); a
-    /// versioned object's uid is inconsistent with its version uid; or the ingestion's association is for another EHR
-    /// than the contribution's, or targets a versioned object that is neither in the contribution nor already in that EHR.
+    /// <paramref name="tenantId"/> is the default value; a new version's trunk number is not the latest plus one (or one
+    /// for a create); a versioned object's uid is inconsistent with its version uid; or the ingestion's association is
+    /// for another EHR than the contribution's, or targets a versioned object that is neither in the contribution nor
+    /// already in that EHR. (A contribution uid already used in the tenant is the typed
+    /// <see cref="CommitResult.ContributionAlreadyExists"/>, since a client may supply it.)
     /// </exception>
     Task<CommitResult> CommitAsync(
         TenantId tenantId,
