@@ -565,14 +565,78 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
-    public async Task GivenNotModifiableEhr_WhenAContributionRequiringAModifiableEhrIsCommitted_ThenEhrNotModifiableAndNothingIsApplied()
+    public async Task GivenNotModifiableEhr_WhenACompositionIsWrittenWithoutOptingIntoTheCheck_ThenEhrNotModifiableAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, isModifiable: false);
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite write = new(
+            Guid.NewGuid(),
+            ehr.EhrId,
+            TestRm.Audit(TestRm.At(2)),
+            TestRm.At(2),
+            [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2))]);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.EhrNotModifiable(ehr.EhrId));
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.GetAsync(Tenant1, ehr.EhrId, write.Uid, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenNewEhrCreatedNotModifiable_WhenACompositionIsWrittenWithIt_ThenEhrNotModifiableAndNoEhrExists()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite write = TestWrites.Contribution(
+            ehrId,
+            TestRm.At(1),
+            [
+                TestWrites.CreateEhrStatusVersion(Guid.NewGuid(), SubjectA, TestRm.At(1), isModifiable: false),
+                TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(1)),
+            ],
+            new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(1)));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.EhrNotModifiable(ehrId));
+        (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBeNull();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehrId, compositionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.ExistsAsync(Tenant1, write.Uid, CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenNewEhrCreatedModifiable_WhenACompositionIsWrittenWithIt_ThenBothAreCommitted()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+
+        await CommitAsync(
+            stores,
+            Tenant1,
+            TestWrites.Contribution(
+                ehrId,
+                TestRm.At(1),
+                [TestWrites.CreateEhrStatusVersion(Guid.NewGuid(), null, TestRm.At(1)), TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(1))],
+                new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(1))));
+
+        (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehrId, compositionUid, CancellationToken.None))
+            .ShouldNotBeNull().Version.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenNotModifiableEhr_WhenACompositionIsCommittedWithAnIngestionWrite_ThenEhrNotModifiableAndNeitherIsApplied()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();
         EhrIds ehr = await CreateEhrAsync(stores, Tenant1, isModifiable: false);
         var compositionUid = Guid.NewGuid();
         SourceVersionKey receipt = TestWrites.SourceVersion();
         ContributionWrite write = TestWrites.Contribution(
-            ehr.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2))], requiresModifiableEhr: true);
+            ehr.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2))]);
 
         CommitResult result = await stores.UnitOfWork.CommitAsync(
             Tenant1, write, TestWrites.Ingestion(receipt, ehr.EhrId, compositionUid, TestRm.At(2)), CancellationToken.None);
@@ -595,8 +659,7 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
             [
                 TestWrites.UpdateEhrStatusVersion(ehr.StatusUid, 2, SubjectB, TestRm.At(2), isModifiable: true),
                 TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2)),
-            ],
-            requiresModifiableEhr: true);
+            ]);
 
         CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
 
@@ -627,7 +690,7 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
             stores,
             Tenant1,
             TestWrites.Contribution(
-                ehr.EhrId, TestRm.At(3), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(3))], requiresModifiableEhr: true));
+                ehr.EhrId, TestRm.At(3), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(3))]));
 
         (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectB, CancellationToken.None)).ShouldBe(ehr.EhrId);
         (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))

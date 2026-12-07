@@ -145,14 +145,14 @@ internal sealed class ContributionCommitter
         // Only now, with every version planned, are the new uids assigned to the plans' copies of the content.
         writes.ForEach(AssignUid);
 
-        // The check above answers early; the store repeats it atomically, so a status change since then is still caught.
+        // The check above answers early; the store repeats it atomically (a contribution with a composition always
+        // requires a modifiable EHR), so a status change since then is still caught.
         var contribution = new ContributionWrite(
             contributionUid ?? Guid.NewGuid(),
             ehrId,
             ToAuditDetails(contributionAudit, stamp),
             stamp.Time,
-            writes,
-            requiresModifiableEhr: writesCompositions);
+            writes);
         OpenEhrResult<ContributionRecord> committed = await CommitAsync(tenantId, contribution, cancellationToken);
         return committed.Map(record => new CommittedContribution(record, writes));
     }

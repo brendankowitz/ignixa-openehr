@@ -21,9 +21,6 @@ public sealed record ContributionWrite
     /// <param name="timeCommitted">When the contribution is committed.</param>
     /// <param name="versions">The versions, in commit order.</param>
     /// <param name="newEhr">The EHR to create with this contribution, or null for an existing EHR.</param>
-    /// <param name="requiresModifiableEhr">
-    /// Whether the existing EHR must be modifiable (see <see cref="RequiresModifiableEhr"/>); not allowed with a new EHR.
-    /// </param>
     /// <exception cref="ArgumentException">The versions are empty or repeat a versioned object, or the new-EHR rules are broken.</exception>
     public ContributionWrite(
         Guid uid,
@@ -31,8 +28,7 @@ public sealed record ContributionWrite
         AuditDetails audit,
         DateTimeOffset timeCommitted,
         IReadOnlyList<VersionWrite> versions,
-        NewEhrWrite? newEhr = null,
-        bool requiresModifiableEhr = false)
+        NewEhrWrite? newEhr = null)
     {
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(versions);
@@ -47,20 +43,13 @@ public sealed record ContributionWrite
         }
 
         ValidateNewEhr(ehrId, versions, newEhr);
-        if (requiresModifiableEhr && newEhr is not null)
-        {
-            throw new ArgumentException(
-                "A new EHR has no EHR_STATUS before the contribution, so it cannot be required to be modifiable.",
-                nameof(requiresModifiableEhr));
-        }
-
         Uid = uid;
         EhrId = ehrId;
         Audit = audit;
         TimeCommitted = timeCommitted;
         Versions = versions.ToArray();
         NewEhr = newEhr;
-        RequiresModifiableEhr = requiresModifiableEhr;
+        RequiresModifiableEhr = Versions.Any(v => v.Kind == VersionedObjectKind.Composition);
     }
 
     /// <summary>Gets the contribution uid.</summary>
@@ -82,13 +71,16 @@ public sealed record ContributionWrite
     public NewEhrWrite? NewEhr { get; }
 
     /// <summary>
-    /// Gets a value indicating whether the EHR must be modifiable for the contribution to apply: the EHR's latest
-    /// EHR_STATUS before this contribution must have <c>is_modifiable</c> true, else the commit returns
-    /// <see cref="CommitResult.EhrNotModifiable"/> and applies nothing. A writer sets it when the contribution writes
-    /// anything other than the EHR_STATUS (a COMPOSITION version), since <c>is_modifiable</c> governs everything in
-    /// the EHR but its status; the store checks it in the same lock or transaction that applies the contribution, so a
-    /// concurrent status change cannot slip in between the check and the write. An EHR_STATUS version in the same
-    /// contribution does not count: the status before the contribution decides.
+    /// Gets a value indicating whether the EHR must be modifiable for the contribution to apply: true exactly when the
+    /// contribution writes a COMPOSITION version, since <c>is_modifiable</c> governs everything in the EHR but its
+    /// EHR_STATUS (a status-only contribution is allowed on an EHR that is not modifiable, and is how it is made
+    /// modifiable again). It is derived from <see cref="Versions"/>, so no writer can leave it out. The store checks it
+    /// in the same lock or transaction that applies the contribution, so a concurrent status change cannot slip in
+    /// between the check and the write; when the EHR is not modifiable the commit returns
+    /// <see cref="CommitResult.EhrNotModifiable"/> and applies nothing. The status in effect before the contribution's
+    /// compositions decides: for an existing EHR that is its latest EHR_STATUS before this contribution (an EHR_STATUS
+    /// version in the same contribution does not count); for a <see cref="NewEhr"/>, which has no earlier status, it is
+    /// the EHR_STATUS the contribution creates it with.
     /// </summary>
     public bool RequiresModifiableEhr { get; }
 

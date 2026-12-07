@@ -16,8 +16,9 @@ public interface IOpenEhrUnitOfWork
     /// maintain a node index (SQL Server) derive the node rows from each <see cref="VersionWrite.Data"/> inside the same
     /// transaction. Every precondition is checked inside the same lock or transaction that applies the contribution, so
     /// a concurrent writer cannot invalidate a check before the write: the EHR exists (or not, for a new EHR); when
-    /// <see cref="ContributionWrite.RequiresModifiableEhr"/> is set, the EHR's latest EHR_STATUS before the contribution
-    /// is modifiable; each expected preceding version is the latest; and the subject links stay unique. A failed
+    /// <see cref="ContributionWrite.RequiresModifiableEhr"/> is set (the contribution writes a composition), the EHR's
+    /// latest EHR_STATUS before the contribution, or for a new EHR the EHR_STATUS it is created with, is modifiable;
+    /// each expected preceding version is the latest; and the subject links stay unique. A failed
     /// precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception (including one from
     /// serialising the payloads) applies nothing either.
     /// </summary>

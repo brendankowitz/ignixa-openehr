@@ -65,31 +65,29 @@ public sealed class ContributionWriteTests
         ContributionWrite write = Contribution([EhrStatusCreate(Guid.NewGuid())], new NewEhrWrite(EhrId, "sys", Time));
 
         write.NewEhr.ShouldNotBeNull().EhrId.ShouldBe(EhrId);
-        write.RequiresModifiableEhr.ShouldBeFalse();
     }
 
     [Fact]
-    public void GivenExistingEhrContributionRequiringAModifiableEhr_WhenConstructed_ThenTheRequirementIsKept()
+    public void GivenStatusOnlyContribution_WhenConstructed_ThenItDoesNotRequireAModifiableEhr()
     {
-        var write = new ContributionWrite(
-            Guid.NewGuid(), EhrId, new AuditDetails(), Time, [CompositionCreate(Guid.NewGuid())], requiresModifiableEhr: true);
+        ContributionWrite existing = Contribution([EhrStatusUpdate(Guid.NewGuid())]);
+        ContributionWrite created = Contribution([EhrStatusCreate(Guid.NewGuid())], new NewEhrWrite(EhrId, "sys", Time));
 
-        write.RequiresModifiableEhr.ShouldBeTrue();
+        existing.RequiresModifiableEhr.ShouldBeFalse();
+        created.RequiresModifiableEhr.ShouldBeFalse();
     }
 
     [Fact]
-    public void GivenNewEhrRequiringAModifiableEhr_WhenConstructed_ThenThrowsBecauseANewEhrHasNoPriorStatus()
+    public void GivenContributionWithACompositionVersion_WhenConstructed_ThenItRequiresAModifiableEhrWhateverElseItHolds()
     {
-        Should.Throw<ArgumentException>(
-                () => new ContributionWrite(
-                    Guid.NewGuid(),
-                    EhrId,
-                    new AuditDetails(),
-                    Time,
-                    [EhrStatusCreate(Guid.NewGuid())],
-                    new NewEhrWrite(EhrId, "sys", Time),
-                    requiresModifiableEhr: true))
-            .ParamName.ShouldBe("requiresModifiableEhr");
+        ContributionWrite compositionOnly = Contribution([CompositionCreate(Guid.NewGuid())]);
+        ContributionWrite withStatus = Contribution([EhrStatusUpdate(Guid.NewGuid()), CompositionUpdate(Guid.NewGuid())]);
+        ContributionWrite withNewEhr = Contribution(
+            [EhrStatusCreate(Guid.NewGuid()), CompositionCreate(Guid.NewGuid())], new NewEhrWrite(EhrId, "sys", Time));
+
+        compositionOnly.RequiresModifiableEhr.ShouldBeTrue();
+        withStatus.RequiresModifiableEhr.ShouldBeTrue();
+        withNewEhr.RequiresModifiableEhr.ShouldBeTrue();
     }
 
     private static ContributionWrite Contribution(IReadOnlyList<VersionWrite> versions, NewEhrWrite? newEhr = null) =>
@@ -126,6 +124,18 @@ public sealed class ContributionWriteTests
             VersionOperation.Create,
             ObjectVersionId.Create(objectUid.ToString("D"), "sys", 1),
             null,
+            new AuditDetails(),
+            OpenEhrTerms.Complete,
+            Time,
+            new EhrStatus());
+
+    private static VersionWrite EhrStatusUpdate(Guid objectUid) =>
+        new(
+            VersionedObjectKind.EhrStatus,
+            objectUid,
+            VersionOperation.Update,
+            ObjectVersionId.Create(objectUid.ToString("D"), "sys", 2),
+            ObjectVersionId.Create(objectUid.ToString("D"), "sys", 1),
             new AuditDetails(),
             OpenEhrTerms.Complete,
             Time,

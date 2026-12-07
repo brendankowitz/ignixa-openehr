@@ -267,7 +267,8 @@ internal sealed class TenantState
     }
 
     // Runs before any version of the contribution is looked at, so the status the EHR had before this contribution
-    // decides, even when the contribution itself changes the status.
+    // decides, even when the contribution itself changes the status. A new EHR has no earlier status: the one it is
+    // created with decides, read from the write as StoredVersion.From reads it.
     private CommitResult? CheckModifiable(ContributionWrite contribution)
     {
         if (!contribution.RequiresModifiableEhr)
@@ -275,8 +276,12 @@ internal sealed class TenantState
             return null;
         }
 
-        Guid statusUid = _ehrs[contribution.EhrId].EhrStatusUid;
-        return _objects[statusUid].Latest.EhrIsModifiable ? null : new CommitResult.EhrNotModifiable(contribution.EhrId);
+        bool modifiable = contribution.NewEhr is null
+            ? _objects[_ehrs[contribution.EhrId].EhrStatusUid].Latest.EhrIsModifiable
+            : contribution.Versions
+                .Single(v => v.Kind == VersionedObjectKind.EhrStatus && v.Operation == VersionOperation.Create)
+                .Data is EhrStatus { IsModifiable: true };
+        return modifiable ? null : new CommitResult.EhrNotModifiable(contribution.EhrId);
     }
 
     private CommitResult? CheckVersion(ContributionWrite contribution, VersionWrite write)

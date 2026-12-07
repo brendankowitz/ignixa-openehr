@@ -62,8 +62,9 @@ public abstract record CommitResult
     public sealed record ContributionAlreadyExists(Guid ContributionUid) : CommitResult;
 
     /// <summary>
-    /// The contribution requires a modifiable EHR (<see cref="ContributionWrite.RequiresModifiableEhr"/>), but the
-    /// EHR's latest EHR_STATUS before the contribution has <c>is_modifiable</c> false.
+    /// The contribution writes a composition, so it requires a modifiable EHR
+    /// (<see cref="ContributionWrite.RequiresModifiableEhr"/>), but the EHR's latest EHR_STATUS before the contribution
+    /// (for a new EHR, the EHR_STATUS it is created with) has <c>is_modifiable</c> false.
     /// </summary>
     public sealed record EhrNotModifiable(Guid EhrId) : CommitResult;
 }

@@ -120,9 +120,8 @@ public static class OpenEhrTestWrites
         DateTimeOffset time,
         IReadOnlyList<VersionWrite> versions,
         NewEhrWrite? newEhr = null,
-        Guid? uid = null,
-        bool requiresModifiableEhr = false) =>
-        new(uid ?? Guid.NewGuid(), ehrId, OpenEhrTestRm.Audit(time), time, versions, newEhr, requiresModifiableEhr);
+        Guid? uid = null) =>
+        new(uid ?? Guid.NewGuid(), ehrId, OpenEhrTestRm.Audit(time), time, versions, newEhr);
 
     /// <summary>Creates an EHR with its EHR_STATUS version 1 and the first contribution.</summary>
     public static ContributionWrite NewEhr(
