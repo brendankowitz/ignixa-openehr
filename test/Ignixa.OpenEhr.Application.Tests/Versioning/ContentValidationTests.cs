@@ -18,6 +18,7 @@ namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 /// </summary>
 public sealed class ContentValidationTests
 {
+    private const string CanonicalJsonError = "the content cannot be represented in canonical JSON.";
     private static readonly TenantId Tenant = ApplicationHarness.TenantA;
     private readonly ApplicationHarness _app = new();
 
@@ -177,7 +178,40 @@ public sealed class ContentValidationTests
             new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
-            .ShouldBe("$.name.value: The string is not valid Unicode (an unpaired surrogate)");
+            .ShouldBe("$.name.value: " + CanonicalJsonError);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenEhrStatusWithAValueTheSerializerCannotWrite_WhenUpdatingIt_ThenInvalidAtItsJsonPathWithoutTheValue()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+
+        // 2^53 + 1 satisfies every RM rule, but a Real cannot hold it exactly; the serializer's reason quotes it.
+        const long Inexact = 9_007_199_254_740_993;
+        status.OtherDetails = new ItemTree
+        {
+            Name = new DvText { Value = "details" },
+            ArchetypeNodeId = "at0001",
+            Items =
+            [
+                new Element
+                {
+                    Name = new DvText { Value = "measure" },
+                    ArchetypeNodeId = "at0002",
+                    Value = new DvQuantity { Magnitude = 1, Units = "kg", Accuracy = Inexact },
+                },
+            ],
+        };
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
+            new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldBe("$.other_details.items[0].value.accuracy: " + CanonicalJsonError);
+        error.ShouldNotContain(Inexact.ToString(System.Globalization.CultureInfo.InvariantCulture));
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
