@@ -84,14 +84,14 @@ internal sealed partial class ToFhirRun
 
     private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope)
     {
-        if (ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, cache: null) is not { } target)
+        if (TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType))
         {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: its targetRoot holds a {guardType}, not one of its criteria", guardPath, match.Path.Text);
             return;
         }
 
-        if (TypeGuardExcludes(mapping, target, out var targetType))
+        if (ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, cache: null) is not { } target)
         {
-            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: the target is a {targetType}, not one of its criteria", target.PathText, match.Path.Text);
             return;
         }
 
@@ -222,22 +222,27 @@ internal sealed partial class ToFhirRun
     }
 
     /// <summary>
-    /// openFHIR's limited fhirCondition type guard (core BidirectionalMappingEngine.java:74-87 at 554a83b5): a mapping
-    /// without non-manual children is skipped when its condition has operator <c>type</c> and the type already fixed at
-    /// its target is not among the criteria. An undetermined type (an unresolved choice) passes, as in openFHIR.
+    /// openFHIR's limited fhirCondition type guard (core BidirectionalMappingEngine.java:74-82 and 99-128 at 554a83b5): a
+    /// mapping without non-manual children is skipped when its condition has operator <c>type</c> and the first populated
+    /// occurrence at the condition's <c>targetRoot</c>, in the output written so far, has a type that is not among the
+    /// criteria (FHIRPath <c>targetRoot[0].type().name</c>). A path that reaches nothing, or does not resolve, passes, as
+    /// in openFHIR. The targetRoot is read, never created.
     /// </summary>
-    private static bool TypeGuardExcludes(Mapping mapping, FhirPosition target, out string? targetType)
+    private static bool TypeGuardExcludes(Mapping mapping, MappingScope scope, out string? guardPath, out string? guardType)
     {
-        targetType = null;
+        guardPath = guardType = null;
         if (mapping.FhirCondition is not { Operator: ConditionOperator.Type } condition || mapping.Reference is not null
             || mapping.SlotArchetype is not null || mapping.SlotContext is not null
-            || !mapping.FollowedBy.All(child => child.Manual.Count > 0 && child.Manual.All(item => item.Fhir.Count == 0)))
+            || !mapping.FollowedBy.All(child => child.Manual.Count > 0 && child.Manual.All(item => item.Fhir.Count == 0))
+            || FhirPathSpec.Parse(condition.TargetRoot, out _) is not { } spec
+            || (spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot) is not WriterPosition start)
         {
             return false;
         }
 
-        targetType = target is WriterPosition position && position.Writer.ElementTypes(position.Target) is [var only] ? only.Code : null;
-        var type = targetType;
+        var relative = string.Join(".", spec.Chunks.Select(chunk => chunk.Text));
+        guardPath = relative.Length == 0 ? start.PathText : start.PathText + "." + relative;
+        var type = guardType = start.Writer.PopulatedTypeAt(start.Target, relative);
         return type is not null && !condition.Criteria.Any(criterion => string.Equals(criterion, type, StringComparison.OrdinalIgnoreCase));
     }
 

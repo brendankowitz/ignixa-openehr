@@ -146,9 +146,9 @@ public class EngineConditionTests
     }
 
     [Theory]
-    [InlineData("CodeableConcept", true)]
-    [InlineData("Quantity", false)]
-    public void GivenAFhirTypeConditionOnALeafMapping_WhenTheTargetTypeIsFixed_ThenOpenFhirsTypeGuardDecidesWhetherItRuns(string criterion, bool runs)
+    [InlineData("Observation", true)]
+    [InlineData("CodeableConcept", false)]
+    public void GivenAFhirTypeConditionOnTheResource_WhenMapping_ThenOpenFhirsTypeGuardComparesTheResourceType(string criterion, bool runs)
     {
         var repository = Load(
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
@@ -168,6 +168,37 @@ public class EngineConditionTests
 
         Resources(result.Value.ShouldNotBeNull()).Count.ShouldBe(runs ? 1 : 0);
         result.Issues.Select(issue => issue.Code).ShouldBe(runs ? [] : [FhirConnectIssueCodes.MappingSkipped]);
+    }
+
+    [Theory]
+    [InlineData(true, "Quantity", false)]
+    [InlineData(true, "string", true)]
+    [InlineData(false, "Quantity", true)]
+    public void GivenAFhirTypeConditionOnAnotherPathThanTheWrite_WhenMapping_ThenTheGuardReadsThatPathInTheOutputBuiltSoFar(bool valueWritten, string criterion, bool runs)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "value"
+                  with:
+                    fhir: "$resource.value"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0005]"
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                  fhirCondition:
+                    targetRoot: "$resource.value"
+                    operator: "type"
+                    criteria: "{{criterion}}"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+        string[] items = valueWritten ? [Element("at0004", DvText("code")), Element("at0005", DvText("a string value"))] : [Element("at0004", DvText("code"))];
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", items))));
+
+        ((string?)SingleResource(result)["code"]?["text"]).ShouldBe(runs ? "code" : null);
+        var issues = result.Issues.Select(issue => (issue.Code, issue.MappingName, issue.FhirPath)).ToList();
+        issues.ShouldBe(runs ? [] : [(FhirConnectIssueCodes.MappingSkipped, "code", "Observation.value")]);
     }
 
     [Fact]

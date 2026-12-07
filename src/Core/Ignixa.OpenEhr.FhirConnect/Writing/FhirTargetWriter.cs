@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
@@ -225,6 +226,47 @@ public sealed class FhirTargetWriter
         EnsureOwned(parent);
         ArgumentNullException.ThrowIfNull(elementName);
         return parent.Node.DefinitionPath is { } definitionPath && R4Schema.Element(definitionPath, elementName) is { IsCollection: true };
+    }
+
+    /// <summary>
+    /// Reads, without creating anything, the FHIR type name of the first populated occurrence <paramref name="fhirPath"/>
+    /// reaches from <paramref name="parent"/> (an empty path names <paramref name="parent"/> itself, a root its resource
+    /// type); null when the path does not parse or reaches no populated occurrence. This is FHIRPath
+    /// <c>path[0].type().name</c> on the content written so far, which openFHIR's fhirCondition type guard evaluates.
+    /// </summary>
+    internal string? PopulatedTypeAt(FhirWriteTarget parent, string fhirPath)
+    {
+        EnsureOwned(parent);
+        ArgumentNullException.ThrowIfNull(fhirPath);
+        if (!FhirPathParser.TryParse(fhirPath, out var steps, out _))
+        {
+            return null;
+        }
+
+        IEnumerable<WriteNode> nodes = [parent.Node];
+        foreach (var step in steps)
+        {
+            nodes = step.Kind switch
+            {
+                PathStepKind.Element => nodes.SelectMany(node => node.ChildrenOf(step.Name)).Where(child => child.Populated),
+                PathStepKind.Type => nodes.Where(node => string.Equals(node.Type, step.Name, StringComparison.Ordinal)),
+                _ => nodes.Where(node => HoldsLiteral(node, step.WherePath, step.Literal!)),
+            };
+        }
+
+        return nodes.FirstOrDefault()?.Type;
+    }
+
+    private static bool HoldsLiteral(WriteNode node, IReadOnlyList<string> path, string literal)
+    {
+        IEnumerable<WriteNode> leaves = [node];
+        foreach (var name in path)
+        {
+            leaves = leaves.SelectMany(leaf => leaf.ChildrenOf(name)).Where(child => child.Populated);
+        }
+
+        return leaves.Any(leaf => leaf.Value is { } value
+            && (value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : value.ToJsonString()) == literal);
     }
 
     /// <summary>
