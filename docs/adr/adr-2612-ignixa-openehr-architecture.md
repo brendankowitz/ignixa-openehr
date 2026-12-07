@@ -77,7 +77,7 @@ flowchart LR
 
 ```text
 src/Core/                         reusable libraries (NuGet-packable)
-  Ignixa.OpenEhr.Rm               RM 1.1.0 and BASE 1.1.0, generated from BMM, plus the RM metadata registry and validator
+  Ignixa.OpenEhr.Rm               RM 1.1.0 and BASE 1.2.0, generated from BMM, plus the RM metadata registry and validator
   Ignixa.OpenEhr.Serialization    canonical JSON
   Ignixa.OpenEhr.Templates        OPT 1.4 parser, template model, composition-vs-template validator
   Ignixa.OpenEhr.Paths            archetype path parser and reader, composition builder
@@ -113,7 +113,7 @@ docs/adr, docs/guides
 ### Key technical decisions
 
 **1. RM generated from BMM.**
-- **Generator.** A generator reads the vendored `openehr_rm_1.1.0.bmm.json` and `openehr_base_1.1.0.bmm.json`. It emits C# into the committed `Generated/` folder, covering every non-demographic RM package. Generic types map to C# generics: `HISTORY<T>`, `EVENT<T>`, `ORIGINAL_VERSION<T>` and `DV_INTERVAL<T>`.
+- **Generator.** A generator reads the vendored `openehr_rm_1.1.0.bmm.json` and follows its declared include of `openehr_base_1.2.0.bmm.json` (see the [vendored BMM source notes](../../vendor/openehr-bmm/SOURCE.md)). It emits C# into the committed `Generated/` folder, covering every non-demographic RM package. Generic types map to C# generics: `HISTORY<T>`, `EVENT<T>`, `ORIGINAL_VERSION<T>` and `DV_INTERVAL<T>`.
 - **Naming.** Classes and properties use PascalCase.
 - **Mutability.** RM objects are mutable classes, but they are mutated only inside builders and deserializers. Callers receive finalized objects.
 - **Collections.** Lists are `List<T>?` and are null when absent.
@@ -136,6 +136,7 @@ docs/adr, docs/guides
   - `C_CODE_PHRASE`, `C_DV_QUANTITY` and `C_DV_ORDINAL`.
 
   It returns issues by path. Commit fails with 422 when it finds errors.
+- **Unsupported constraints (parent decision).** In v0.1, an `unsupported-constraint` issue from `TemplateValidator` must reject the composition commit with HTTP 422 and the validation issues.
 - **Deferred.** Web templates and the FLAT and STRUCTURED formats are deferred.
 
 **4. Archetype paths and composition construction.**
@@ -146,6 +147,7 @@ docs/adr, docs/guides
   - **Skeleton.** The OPT supplies each node's RM type, `archetype_node_id`, `name` and `archetype_details`. Where the OPT allows more than one type, the builder needs a type hint and raises an error without one.
   - **Occurrence handles.** These bind repeated nodes, so values for the same repetition land in one node.
   - **Finalization.** `Finalize()` completes mandatory attributes from the context and validates them. A missing source for a mandatory attribute is an error that names the path.
+- **Commit validation (parent decision).** Success from `CompositionBuilder` does not establish template validity. Every composition commit must run `RmValidator` for RM checks and `TemplateValidator` against the applicable OPT before storing the composition.
 
 **5. Versioning and the openEHR REST API.**
 - **Path prefix.** Routes live under `/tenant/{tenantId}/openehr/v1`. In single-tenant mode, `/openehr/v1` is also accepted. Tenant 0 is reserved and never exposed.
@@ -244,7 +246,8 @@ docs/adr, docs/guides
   - **Failures.** Poison receipts are marked `Failed` after N attempts and surfaced through metrics and an admin endpoint.
   - **Prerequisite.** Ignixa's `_since`/`_until` support is verified before relying on it.
 - **Auth.**
-  - Inbound requests need a JWT bearer, except in an explicit `LocalDemo` profile. Admin and reload endpoints are never anonymous outside `LocalDemo`.
+  - `OPTIONS /`, the system information endpoint, is anonymous per the openEHR REST spec (`security: []`). Protected inbound endpoints, including admin and reload endpoints, require JWT bearer authentication unless `LocalDemo` is enabled. `LocalDemo` is Development-only and supplies a fixed `local-demo` principal.
+  - In `MultiTenant` mode with JWT bearer authentication, an authenticated caller's token must name the route tenant in the claim configured by `OpenEhr:Authentication:TenantClaim` (default `tenant_id`). A missing claim or no exact match returns 403 before tenant existence is checked. `SingleTenant` and `LocalDemo` skip the tenant claim check; `SingleTenant` does not exempt protected endpoints from authentication.
   - Outbound credentials to Ignixa FHIR come from configuration and are never logged.
 
 ### Licensing
@@ -313,7 +316,7 @@ The owning author may refine names and add members. A semantic change needs a ne
 
 **C-OPT@1 (`Ignixa.OpenEhr.Templates`)**
 - **Parsing.** `OperationalTemplateParser.Parse(Stream)` returns an `OperationalTemplate` with `TemplateId`, `Concept`, `Language` and `Definition` (a `CArchetypeRoot`).
-- **Node types.** `CComplexObject`, `CAttribute` (with existence and cardinality), `CArchetypeRoot`, `ArchetypeSlot`, `CPrimitiveObject`, `CCodePhrase`, `CDvQuantity` and `CDvOrdinal`. Every node has `RmTypeName`, `NodeId`, `Occurrences` and `Children`.
+- **Node types.** `CObject` constraints (`CComplexObject`, `CArchetypeRoot`, `ArchetypeSlot`, `CPrimitiveObject`, `CCodePhrase`, `CDvQuantity` and `CDvOrdinal`) have `RmTypeName`, `NodeId`, `Occurrences` and `Children` (the constrained attributes). `CAttribute` is a separate attribute constraint with `RmAttributeName`, `Existence`, `Cardinality` and its own `Children` (the allowed `CObject` constraints).
 - **Lookups.**
   - `TermText(root, atCode, language)` returns a term's text.
   - `FindByPath(string)` returns all alternatives at that path.
