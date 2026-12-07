@@ -146,6 +146,37 @@ public class DataTypeConverterCodedTests
     }
 
     [Theory]
+    [InlineData(TerminologyIdVersionFormat.Pipe, "http://loinc.org", "2|77")]
+    [InlineData(TerminologyIdVersionFormat.Parenthetical, "http://loinc.org (legacy)", "2.77")]
+    [InlineData(TerminologyIdVersionFormat.Hash, "http://loinc.org", "2#77")]
+    public void GivenVersionJoinThatDoesNotSplitBack_WhenToOpenEhrVersionedCoding_ThenUnmappedRatherThanCorruptingThePair(TerminologyIdVersionFormat format, string system, string version)
+    {
+        var options = ConversionOptions.Default with { TerminologyIdVersionFormat = format };
+        var source = FhirOf("Coding", $$"""{"system":"{{system}}","version":"{{version}}","code":"718-7"}""");
+
+        var result = _converter.ToOpenEhr(source, "CODE_PHRASE", options);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Coding.version", VersionRow));
+    }
+
+    [Theory]
+    [InlineData(TerminologyIdVersionFormat.Pipe, "http://loinc.org|legacy", "2.77", "http://loinc.org|legacy|2.77")]
+    [InlineData(TerminologyIdVersionFormat.Parenthetical, "http://loinc.org [legacy]", "2 (77)", "http://loinc.org [legacy] (2 (77))")]
+    [InlineData(TerminologyIdVersionFormat.Hash, "http://loinc.org#legacy", "2.77", "http://loinc.org#legacy#2.77")]
+    public void GivenDelimiterBearingPairThatSplitsBackExactly_WhenToOpenEhrVersionedCoding_ThenVersionIsStillJoinedLosslessly(TerminologyIdVersionFormat format, string system, string version, string terminologyId)
+    {
+        var options = ConversionOptions.Default with { TerminologyIdVersionFormat = format };
+        var source = FhirOf("Coding", $$"""{"system":"{{system}}","version":"{{version}}","code":"718-7"}""");
+
+        var result = _converter.ToOpenEhr(source, "CODE_PHRASE", options);
+
+        result.Fidelity.ShouldBe(Fidelity.Lossless);
+        result.Issues.ShouldBeEmpty();
+        ShouldBePhrase(result.Value.ShouldBeOfType<CodePhrase>(), terminologyId, "718-7", preferredTerm: null);
+    }
+
+    [Theory]
     [InlineData(TerminologyIdVersionFormat.Pipe, "http://loinc.org|2.77")]
     [InlineData(TerminologyIdVersionFormat.Parenthetical, "http://loinc.org (2.77)")]
     [InlineData(TerminologyIdVersionFormat.Hash, "http://loinc.org#2.77")]

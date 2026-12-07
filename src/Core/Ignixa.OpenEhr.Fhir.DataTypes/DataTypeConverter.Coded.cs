@@ -559,7 +559,13 @@ public sealed partial class DataTypeConverter
         {
             if (system is not null && options.TerminologyIdVersionFormat != TerminologyIdVersionFormat.None)
             {
-                terminologyId = JoinTerminologyId(system, version, options.TerminologyIdVersionFormat);
+                var format = options.TerminologyIdVersionFormat;
+                terminologyId = JoinTerminologyId(system, version, format);
+                if (SplitTerminologyId(terminologyId, format) != (system, version))
+                {
+                    AddFatal(issues, $"{path}.version", CodingVersionRow, $"The system and version cannot be joined as terminology_id '{terminologyId}': splitting it back would not give the original system and version.");
+                    return null;
+                }
             }
             else
             {
