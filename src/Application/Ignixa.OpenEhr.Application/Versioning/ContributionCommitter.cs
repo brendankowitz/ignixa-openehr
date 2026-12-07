@@ -113,20 +113,25 @@ internal sealed class ContributionCommitter
             return new OpenEhrProblem.NotModifiable(ehrId);
         }
 
-        Stamp stamp = NewStamp(tenantId);
-        List<VersionWrite> writes = new(plans.Count);
+        // Every version this contribution follows is read first, so the commit time can be placed after all of them.
+        List<VersionRecord?> latests = new(plans.Count);
         foreach (VersionPlan plan in plans)
         {
-            OpenEhrResult<VersionWrite> write = plan.Operation == VersionOperation.Create
-                ? NewVersion(plan, stamp)
-                : await NextVersionAsync(tenantId, ehr.Value, plan, stamp, cancellationToken);
-            if (!write.IsSuccess)
+            OpenEhrResult<VersionRecord>? latest = plan.Operation == VersionOperation.Create
+                ? null
+                : await GetPrecedingAsync(tenantId, ehr.Value, plan, cancellationToken);
+            if (latest is { IsSuccess: false })
             {
-                return write.Problem;
+                return latest.Problem;
             }
 
-            writes.Add(write.Value);
+            latests.Add(latest?.Value);
         }
+
+        Stamp stamp = NewStamp(tenantId, latests.Max(l => l?.TimeCommitted));
+        List<VersionWrite> writes = [.. plans.Select((plan, i) => latests[i] is { } latest
+            ? NextVersion(plan, latest, stamp)
+            : NewVersion(plan, stamp))];
 
         // Only now, with every version planned, are the new uids assigned to the plans' copies of the content.
         writes.ForEach(AssignUid);
@@ -205,11 +210,12 @@ internal sealed class ContributionCommitter
             plan.Subject);
     }
 
-    // The preceding version is compared here as well as by the store: the new uid is built from the latest version read
-    // here, so a write must only be built when the caller's preceding version is that latest one. A concurrent commit
-    // after this read makes the caller's preceding version stale, which the store reports as a typed conflict.
-    private async Task<OpenEhrResult<VersionWrite>> NextVersionAsync(
-        TenantId tenantId, EhrRecord ehr, VersionPlan plan, Stamp stamp, CancellationToken cancellationToken)
+    // The preceding version is compared here as well as by the store: the new uid and commit time are built from the
+    // latest version read here, so a write must only be built when the caller's preceding version is that latest one. A
+    // concurrent commit after this read makes the caller's preceding version stale, which the store reports as a typed
+    // conflict; so the latest returned here is still the latest when the write applies.
+    private async Task<OpenEhrResult<VersionRecord>> GetPrecedingAsync(
+        TenantId tenantId, EhrRecord ehr, VersionPlan plan, CancellationToken cancellationToken)
     {
         Guid target = plan.TargetUid ?? ehr.EhrStatusUid;
         string kind = VersionedObjectReader.Describe(plan.Kind);
@@ -247,30 +253,44 @@ internal sealed class ContributionCommitter
             return new OpenEhrProblem.Invalid([$"The {kind} '{target:D}' is already deleted."]);
         }
 
-        return new VersionWrite(
+        return latest;
+    }
+
+    private VersionWrite NextVersion(VersionPlan plan, VersionRecord latest, Stamp stamp) =>
+        new(
             plan.Kind,
-            target,
+            latest.VersionedObjectUid,
             plan.Operation,
-            ObjectVersionId.Create(target.ToString("D"), stamp.SystemId, latest.Version + 1),
+            ObjectVersionId.Create(latest.VersionedObjectUid.ToString("D"), stamp.SystemId, latest.Version + 1),
             plan.PrecedingVersionUid,
             ToAuditDetails(plan.Audit.Audit, stamp),
             plan.Audit.LifecycleState,
             stamp.Time,
             plan.Data,
             plan.Subject);
-    }
 
     private AuditDetails ToAuditDetails(ResolvedAudit audit, Stamp stamp) =>
         audit.ToAuditDetails(stamp.SystemId, stamp.Time, _defaultCommitterName);
 
-    // The time is cut to whole milliseconds, the precision of the audit's time_committed, so that the recorded
-    // TimeCommitted and the rendered audit name the same instant and a version_at_time read with the rendered time finds
-    // the version.
-    private Stamp NewStamp(TenantId tenantId)
+    // One time for the whole contribution: the clock cut to whole milliseconds (the precision of the audit's
+    // time_committed, so the recorded TimeCommitted and the rendered audit name the same instant and a version_at_time
+    // read with the rendered time finds the version), but never earlier than a millisecond after the latest of the
+    // versions the contribution follows, so each new version is strictly after its predecessor even when the clock
+    // repeats a reading or goes backwards. The store verifies every preceding version, so that bound still holds when
+    // the contribution applies.
+    private Stamp NewStamp(TenantId tenantId, DateTimeOffset? latestPreceding = null)
     {
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        return new Stamp(_systemIds.GetSystemId(tenantId), now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond)));
+        DateTimeOffset time = WholeMilliseconds(_timeProvider.GetUtcNow());
+        if (latestPreceding is { } preceding && time <= preceding)
+        {
+            time = WholeMilliseconds(preceding).AddMilliseconds(1);
+        }
+
+        return new Stamp(_systemIds.GetSystemId(tenantId), time);
     }
+
+    private static DateTimeOffset WholeMilliseconds(DateTimeOffset time) =>
+        time.AddTicks(-(time.Ticks % TimeSpan.TicksPerMillisecond));
 
     private sealed record Stamp(string SystemId, DateTimeOffset Time);
 }
