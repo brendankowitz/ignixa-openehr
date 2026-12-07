@@ -212,8 +212,44 @@ public class FhirTargetWriterPathTests
         writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"identifier":[{"system":"urn:b","value":"B"},{"system":"urn:a","value":"A"}]}""")!, null).ShouldBeTrue();
         _session.Write(writer, identifier, "use", "official");
 
-        // The pending occurrence keeps the position it was created at, ahead of the appended urn:b item.
-        writer.Build().ShouldBeJson("""{"resourceType":"Observation","identifier":[{"use":"official","system":"urn:a","value":"A"},{"system":"urn:b","value":"B"}]}""");
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","identifier":[{"system":"urn:b","value":"B"},{"use":"official","system":"urn:a","value":"A"}]}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenTwoPendingFiltersMatchingOneImportedItem_WhenBothAreWritten_ThenBothLandInThatItem()
+    {
+        var writer = _session.Create("Observation");
+        var bySystem = _session.Resolve(writer, writer.Root, "identifier.where(system='urn:a')");
+        var byValue = _session.Resolve(writer, writer.Root, "identifier.where(value='A')");
+        var byValueType = _session.Resolve(writer, byValue, "type");
+
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"identifier":[{"system":"urn:a","value":"A"}]}""")!, null).ShouldBeTrue();
+        _session.Write(writer, bySystem, "use", "official");
+        _session.Write(writer, byValueType, "text", "MRN");
+        _session.Write(writer, byValue, "system", "urn:a");
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","identifier":[{"use":"official","type":{"text":"MRN"},"system":"urn:a","value":"A"}]}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenPendingHandlesForImportedAndOtherItems_WhenMergedAndWritten_ThenImportedItemsKeepTheirOrderAndOtherPendingOnesFollow()
+    {
+        var writer = _session.Create("Questionnaire");
+        var third = _session.Resolve(writer, writer.Root, "item.where(linkId='3')");
+        var second = _session.Resolve(writer, writer.Root, "item.where(linkId='2')");
+
+        writer.SetValue(writer.Root, "Questionnaire", JsonNode.Parse("""{"item":[{"linkId":"1","type":"group"},{"linkId":"2","type":"string"}]}""")!, null).ShouldBeTrue();
+        _session.Write(writer, third, "type", "boolean");
+        _session.Write(writer, second, "text", "Second");
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"Questionnaire","item":[
+              {"linkId":"1","type":"group"},
+              {"linkId":"2","text":"Second","type":"string"},
+              {"linkId":"3","type":"boolean"}]}
+            """);
         _session.Issues.ShouldBeEmpty();
     }
 

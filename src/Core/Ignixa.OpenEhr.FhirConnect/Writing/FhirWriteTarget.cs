@@ -12,17 +12,20 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// </summary>
 public sealed class FhirWriteTarget
 {
+    private readonly WriteNode _node;
+
     internal FhirWriteTarget(FhirTargetWriter writer, WriteNode node, string path, FhirWriteOrigin origin)
     {
         Writer = writer;
-        Node = node;
+        _node = node;
         Path = path;
         Origin = origin;
     }
 
     internal FhirTargetWriter Writer { get; }
 
-    internal WriteNode Node { get; }
+    /// <summary>Gets the occurrence addressed, following a binding made by a merge (see <see cref="WriteNode.Resolved"/>).</summary>
+    internal WriteNode Node => _node.Resolved;
 
     /// <summary>Gets the FHIR path that reached the occurrence, from the resource root, as reported in issues.</summary>
     internal string Path { get; }

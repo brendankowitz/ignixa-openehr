@@ -23,6 +23,7 @@ internal sealed class WriteNode
     private JsonValue? _value;
     private JsonObject? _primitiveElement;
     private ContainedRef? _link;
+    private WriteNode? _forward;
 
     private WriteNode(WriteJournal journal, WriteNode? parent, FhirElement? element, string? type, IReadOnlyList<Discriminator> discriminators)
     {
@@ -122,6 +123,24 @@ internal sealed class WriteNode
         (var element, null) => element!.TypeRefs,
     };
 
+    /// <summary>
+    /// Gets the occurrence this one stands for: itself, or, once a merge bound this pending occurrence to an imported
+    /// one, that occurrence (following the chain). Handles always address the resolved occurrence.
+    /// </summary>
+    public WriteNode Resolved
+    {
+        get
+        {
+            var node = this;
+            while (node._forward is { } next)
+            {
+                node = next;
+            }
+
+            return node;
+        }
+    }
+
     /// <summary>Gets the names of the elements that have occurrences.</summary>
     public IEnumerable<string> ChildNames => _children.Where(pair => pair.Value.Count > 0).Select(pair => pair.Key);
 
@@ -148,7 +167,10 @@ internal sealed class WriteNode
     }
 
     /// <summary>Appends <paramref name="child"/> (re-parenting it) as the last occurrence of its element.</summary>
-    public void Attach(WriteNode child)
+    public void Attach(WriteNode child) => AttachAt(child, ChildrenOf(child.Element!.Name).Count);
+
+    /// <summary>Inserts <paramref name="child"/> (re-parenting it) at position <paramref name="index"/> among the occurrences of its element.</summary>
+    public void AttachAt(WriteNode child, int index)
     {
         var oldParent = child._parent;
         child._parent = this;
@@ -159,12 +181,29 @@ internal sealed class WriteNode
             _children.Add(name, children);
         }
 
-        children.Add(child);
+        children.Insert(index, child);
         _journal.Record(() =>
         {
             children.Remove(child);
             child._parent = oldParent;
         });
+    }
+
+    /// <summary>Removes <paramref name="child"/> from the occurrences of its element (it keeps its parent reference).</summary>
+    public void Detach(WriteNode child)
+    {
+        var children = _children[child.Element!.Name];
+        var index = children.IndexOf(child);
+        children.RemoveAt(index);
+        _journal.Record(() => children.Insert(index, child));
+    }
+
+    /// <summary>Makes this pending occurrence stand for <paramref name="occurrence"/> (see <see cref="Resolved"/>).</summary>
+    public void ForwardTo(WriteNode occurrence)
+    {
+        var old = _forward;
+        _journal.Record(() => _forward = old);
+        _forward = occurrence;
     }
 
     /// <summary>Returns the first populated occurrence of <paramref name="element"/> matching <paramref name="accept"/>, else the first pending one.</summary>

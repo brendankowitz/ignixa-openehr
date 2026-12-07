@@ -249,37 +249,72 @@ public sealed class FhirTargetWriter
 
     /// <summary>Returns whether element <paramref name="name"/> already has content that differs from the incoming value's.</summary>
     /// <summary>
-    /// Moves the incoming occurrences of element <paramref name="name"/> into <paramref name="target"/>, filling its
-    /// pending occurrences first (in order, type permitting) so handles resolved before the merge address the merged
-    /// content. An item goes to a pending <c>where()</c> occurrence whose literals it carries first, then to a plain
-    /// pending one; a <c>where()</c> occurrence never takes an item that lacks its literals.
+    /// Moves the incoming occurrences of element <paramref name="name"/> into <paramref name="target"/> (which has no
+    /// populated occurrence of it) and binds the pending occurrences that handles already address.
     /// </summary>
+    /// <remarks>
+    /// Emit order rule: the imported items come first, in their imported order; pending occurrences that no item binds
+    /// stay after them, in the order they were created, and appear once they receive a write. A pending
+    /// <c>where()</c> occurrence binds to the first item that carries all its literals, so several filters can bind to
+    /// one item; plain pending occurrences bind to the items in order (the reuse-first rule of path resolution).
+    /// </remarks>
     private static void Absorb(WriteNode target, WriteNode incoming, string name)
     {
-        var pending = target.ChildrenOf(name).Where(child => !child.Populated).ToList();
-        foreach (var item in incoming.ChildrenOf(name).ToList())
+        var pending = target.ChildrenOf(name).ToList();
+        var items = incoming.ChildrenOf(name).ToList();
+        for (var index = 0; index < items.Count; index++)
         {
-            bool Fits(WriteNode child) => child.Type is null || child.Type == item.Type;
-            var match = pending.Find(child => child.Discriminators.Count > 0 && Fits(child) && child.Discriminators.All(d => PathResolver.MatchesContent(item, d)))
-                ?? pending.Find(child => child.Discriminators.Count == 0 && Fits(child));
-            if (match is null)
+            target.AttachAt(items[index], index);
+        }
+
+        var nextPlain = 0;
+        foreach (var occurrence in pending)
+        {
+            WriteNode? item;
+            if (occurrence.Discriminators.Count > 0)
             {
-                target.Attach(item);
-                continue;
+                item = items.Find(candidate => Fits(occurrence, candidate) && occurrence.Discriminators.All(d => PathResolver.MatchesContent(candidate, d)));
+            }
+            else
+            {
+                var plain = items.FindIndex(nextPlain, candidate => Fits(occurrence, candidate));
+                item = plain < 0 ? null : items[plain];
+                nextPlain = plain < 0 ? items.Count : plain + 1;
             }
 
-            pending.Remove(match);
-            match.Type ??= item.Type;
-            match.Value = item.Value;
-            match.PrimitiveElement = item.PrimitiveElement;
-            match.Populated = true;
-            foreach (var childName in item.ChildNames.ToList())
+            if (item is not null)
             {
-                Absorb(match, item, childName);
+                target.Detach(occurrence);
+                Bind(occurrence, item);
             }
         }
     }
 
+    /// <summary>
+    /// Makes the detached pending <paramref name="pending"/> stand for the populated <paramref name="occurrence"/>, and
+    /// does the same for its pending children: each binds to a populated occurrence of its element that fits (and carries
+    /// its literals), else moves under <paramref name="occurrence"/> as a pending occurrence.
+    /// </summary>
+    private static void Bind(WriteNode pending, WriteNode occurrence)
+    {
+        pending.ForwardTo(occurrence);
+        foreach (var child in pending.ChildNames.SelectMany(pending.ChildrenOf).ToList())
+        {
+            pending.Detach(child);
+            var match = occurrence.ChildrenOf(child.Element!.Name).FirstOrDefault(candidate =>
+                candidate.Populated && Fits(child, candidate) && child.Discriminators.All(d => PathResolver.MatchesContent(candidate, d)));
+            if (match is null)
+            {
+                occurrence.Attach(child);
+            }
+            else
+            {
+                Bind(child, match);
+            }
+        }
+    }
+
+    private static bool Fits(WriteNode pending, WriteNode candidate) => pending.Type is null || pending.Type == candidate.Type;
     private static bool Contradicts(WriteNode node, WriteNode incoming, string name)
     {
         if (!node.ChildrenOf(name).Any(child => child.Populated))
