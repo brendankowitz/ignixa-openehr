@@ -246,11 +246,12 @@ public class RmValidatorTemporalTests
             Name = RmSamples.Text("item"),
             ArchetypeNodeId = "at0001",
             CreationTime = "2023-02-29",
-            AuthorisationTime = "2021-01-01T10:00:00Z",
+            AuthorisationTime = "2021-01-01T25:00:00Z",
         };
         var valid = new GenericContentItem { Name = RmSamples.Text("item"), ArchetypeNodeId = "at0001", CreationTime = "2024-02-29", AuthorisationTime = "2024-02-29T10:00" };
 
-        RmValidator.Validate(item).Select(i => $"{i.Path}|{i.RmTypeName}|{i.Rule}").ShouldBe(["/creation_time|GENERIC_CONTENT_ITEM|iso8601_date_time"]);
+        RmValidator.Validate(item).Select(i => $"{i.Path}|{i.RmTypeName}|{i.Rule}").ShouldBe(
+            ["/creation_time|GENERIC_CONTENT_ITEM|iso8601_date_time", "/authorisation_time|GENERIC_CONTENT_ITEM|iso8601_date_time"]);
         RmValidator.Validate(valid).ShouldBeEmpty();
     }
 
