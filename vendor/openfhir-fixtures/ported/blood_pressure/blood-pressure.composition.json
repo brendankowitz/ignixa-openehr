@@ -150,14 +150,16 @@
               "type": "PARTY",
               "id": {
                 "_type": "GENERIC_ID",
-                "value": "value0"
+                "value": "value0",
+                "scheme": "example"
               }
             },
             "name": "name0",
             "identifiers": [
               {
                 "_type": "DV_IDENTIFIER",
-                "assigner": "assigner0"
+                "assigner": "assigner0",
+                "id": "example-0001"
               }
             ]
           }
@@ -176,14 +178,16 @@
               "type": "PARTY",
               "id": {
                 "_type": "GENERIC_ID",
-                "value": "value1"
+                "value": "value1",
+                "scheme": "example"
               }
             },
             "name": "name1",
             "identifiers": [
               {
                 "_type": "DV_IDENTIFIER",
-                "assigner": "assigner1"
+                "assigner": "assigner1",
+                "id": "example-0002"
               }
             ]
           }

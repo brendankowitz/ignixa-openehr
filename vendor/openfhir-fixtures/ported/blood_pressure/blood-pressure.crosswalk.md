@@ -2,7 +2,7 @@
 
 `blood-pressure.composition.json` is a canonical openEHR JSON COMPOSITION written by Ignixa openEHR from the vendored openFHIR FLAT file `../../blood_pressure/blood-pressure_flat.json` (143 keys) and the vendored OPT `../../blood_pressure/Blood Pressure.opt` (template id `Blood Pressure`). It is a derivative; see `../../SOURCE.md` for its licence (Apache-2.0 for the FLAT-derived values and structure, CC BY-SA for the OPT-derived archetype ids and term texts it copies from the embedded CKM archetype).
 
-Every one of the 143 FLAT keys is carried exactly once (first table). Values that the canonical form needs but the FLAT omits are listed in the second table with their OPT source; nothing clinical was invented. Mandatory RM attributes with no source at all are left out and listed in the third table.
+Every one of the 143 FLAT keys is carried exactly once (first table). Values that the canonical form needs but the FLAT omits are listed in the second table with their OPT source; nothing clinical was invented. Four RM-mandatory values with no source at all were added as clearly synthetic example values (third table); they are not taken from the FLAT.
 
 Path notation: openEHR-style paths from the COMPOSITION root. `[at....]` is the archetype node id, `#n` is the 1-based position among siblings that share that node id, `[n]` is the 1-based position in a list. FLAT `any_event:i` is `events[at0006]#(i+1)`; `a24_hour_average` is `events[at1042]#1`. Paths are written in full.
 
@@ -170,6 +170,9 @@ Each row is a value the canonical form needs. `Count` is the number of places it
 | 1 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/archetype_details/rm_version` | `"1.0.4"` | as for the COMPOSITION |
 | 1 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/subject` | `{"_type": "PARTY_SELF"}` | mandatory ENTRY.subject; not in the FLAT and not constrained by the OPT. PARTY_SELF (the record owner) is the RM default and the EHRbase flat default; no patient data is implied |
 | 2 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[1]/performer/external_ref/type` | `"PARTY"` | mandatory OBJECT_REF.type; not in the FLAT. PARTY is the RM party-reference type and the value the vendored KDS canonical compositions carry in `external_ref.type`. Not a clinical value |
+| 2 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[1]/performer/external_ref/id/scheme` | `"example"` | GENERIC_ID.scheme: synthetic value added by Ignixa openEHR (parent decision): RM-mandatory, not in the FLAT, no OPT source. Not taken from the FLAT; no clinical meaning |
+| 1 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[1]/performer/identifiers[1]/id` | `"example-0001"` | DV_IDENTIFIER.id: synthetic value added by Ignixa openEHR (parent decision): RM-mandatory, not in the FLAT, no OPT source. Not taken from the FLAT; no clinical meaning |
+| 1 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[2]/performer/identifiers[1]/id` | `"example-0002"` | DV_IDENTIFIER.id: synthetic value added by Ignixa openEHR (parent decision): RM-mandatory, not in the FLAT, no OPT source. Not taken from the FLAT; no clinical meaning |
 | 1 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/name/value` | `"History"` | HISTORY name: OPT term at0001 text (OPT line 2212) |
 | 1 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/archetype_node_id` | `"at0001"` | OPT HISTORY node id (C_COMPLEX_OBJECT at0001) |
 | 3 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]#1/name/value` | `"Any event"` | event name: OPT term at0006 text (OPT line 2228) |
@@ -220,16 +223,16 @@ Each row is a value the canonical form needs. `Count` is the number of places it
 | 1 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/protocol[at0011]/items[at1010]/name/value` | `"Diastolic endpoint"` | ELEMENT name: FLAT has no name; OPT term at1010 text (OPT line 2321) |
 | 1 | `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/protocol[at0011]/items[at1010]/archetype_node_id` | `"at1010"` | OPT ELEMENT node id (the FLAT id maps to this node) |
 
-## Mandatory RM attributes with no source (left out)
+## Added synthetic values (RM-mandatory, not from the FLAT)
 
-`RmValidator.CheckMandatory` reports exactly these four gaps and nothing else; `TemplateValidator.Validate` against the OPT reports no issue.
+The FLAT has no `|id_scheme` and no `|identifiers_id:0` for the two other participations and the OPT has no source for them, yet `GENERIC_ID.scheme` and `DV_IDENTIFIER.id` are mandatory in the RM. These four values were added as clearly synthetic examples so the fixture is RM-valid (parent decision). They are not taken from the FLAT and carry no meaning. `RmValidator.CheckMandatory` and `TemplateValidator.Validate` report no issue.
 
-| Canonical path | Gap |
-| --- | --- |
-| `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[1]/performer/external_ref/id/scheme` | GENERIC_ID.scheme (mandatory in the RM) is not in the FLAT (`\|id_scheme` absent) and has no OPT source; left out |
-| `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[1]/performer/identifiers[1]/id` | DV_IDENTIFIER.id (mandatory in the RM) is not in the FLAT (`\|identifiers_id:0` absent) and has no OPT source; left out |
-| `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[2]/performer/external_ref/id/scheme` | GENERIC_ID.scheme (mandatory in the RM) is not in the FLAT (`\|id_scheme` absent) and has no OPT source; left out |
-| `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[2]/performer/identifiers[1]/id` | DV_IDENTIFIER.id (mandatory in the RM) is not in the FLAT (`\|identifiers_id:0` absent) and has no OPT source; left out |
+| Canonical path | Attribute | Added value |
+| --- | --- | --- |
+| `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[1]/performer/external_ref/id/scheme` | `GENERIC_ID.scheme` | `"example"` |
+| `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[1]/performer/identifiers[1]/id` | `DV_IDENTIFIER.id` | `"example-0001"` |
+| `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[2]/performer/external_ref/id/scheme` | `GENERIC_ID.scheme` | `"example"` |
+| `/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/other_participations[2]/performer/identifiers[1]/id` | `DV_IDENTIFIER.id` | `"example-0002"` |
 
 ## Other conversion decisions
 
