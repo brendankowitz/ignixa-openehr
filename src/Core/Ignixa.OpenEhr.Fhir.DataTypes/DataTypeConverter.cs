@@ -42,6 +42,11 @@ public sealed partial class DataTypeConverter : IDataTypeConverter
             (DvTime source, FhirTime) => TimeToFhir(source, options),
             (DvDateTime source, FhirDateTime or FhirInstant) => DateTimeToFhir(source, targetFhirType, options),
             (DvDuration source, FhirDuration) => DurationToFhir(source, options),
+            (DvIdentifier source, FhirIdentifier) => IdentifierToFhir(source, options),
+            (DvEhrUri source, FhirUri) => UriToFhir(source, targetFhirType, options),
+            (DvUri source, FhirUri or FhirUrl or FhirCanonical or FhirOid or FhirUuid) when source is not DvEhrUri => UriToFhir(source, targetFhirType, options),
+            (DvMultimedia source, FhirAttachment) => MultimediaToFhir(source, options),
+            (DvParsable source, FhirString) => ParsableToFhir(source, options),
             _ => Fatal<FhirValue>(SourceName(dv), ledgerRow: null, $"No mapping is implemented from {SourceName(dv)} to FHIR '{targetFhirType}'."),
         };
     }
@@ -81,6 +86,10 @@ public sealed partial class DataTypeConverter : IDataTypeConverter
             (FhirTime, RmDvTime) => TimeToOpenEhr(value),
             (FhirDate or FhirDateTime or FhirInstant, RmDvDateTime) => DateTimeToOpenEhr(value),
             (FhirDuration, RmDvDuration) => DurationToOpenEhr(value),
+            (FhirIdentifier, RmDvIdentifier) => IdentifierToOpenEhr(value),
+            (FhirUri or FhirUrl or FhirCanonical or FhirOid or FhirUuid, RmDvUri or RmDvEhrUri) => UriToOpenEhr(value, targetRmType),
+            (FhirAttachment, RmDvMultimedia) => AttachmentToOpenEhr(value),
+            (FhirString, RmDvParsable) => ParsableToOpenEhr(value),
             _ => Fatal<object>(value.FhirType, ledgerRow: null, $"No mapping is implemented from FHIR '{value.FhirType}' to {targetRmType}."),
         };
     }

@@ -22,10 +22,12 @@ internal static class ConversionAssertions
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>
-    /// Every row of the quantity, temporal, numeric, coded and textual mappings these families cite, copied
-    /// from the pinned RI ledgers (<c>ledger/quantity.ts</c>, <c>temporal.ts</c>, <c>numeric.ts</c>,
-    /// <c>coded.ts</c>, <c>textual.ts</c> at 048cb61), plus the rows the newer IG source
-    /// (<c>agent-working/ig</c>) adds, such as <c>dv-coded-text.defining_code[with-mappings]</c>. An issue
+    /// Every row of the quantity, temporal, numeric, coded, textual, reference and other mappings these
+    /// families cite, copied from the pinned RI ledgers (<c>ledger/quantity.ts</c>, <c>temporal.ts</c>,
+    /// <c>numeric.ts</c>, <c>coded.ts</c>, <c>textual.ts</c>, <c>reference-types.ts</c>, <c>other.ts</c> at
+    /// 048cb61), plus the rows the newer IG source (<c>agent-working/ig</c>) adds, such as
+    /// <c>dv-coded-text.defining_code[with-mappings]</c> and <c>dv-multimedia.integrity_check[no-algorithm]</c>
+    /// (spelled with a dot: <c>dv-multimedia.integrity_check.no-algorithm</c>). An issue
     /// citing any other row of these mappings names a row the IG does not have.
     /// </summary>
     private static readonly HashSet<string> PinnedRows =
@@ -106,6 +108,52 @@ internal static class ConversionAssertions
         "dv-text-to-string#dv-text.encoding",
         "dv-text-to-string#dv-text.hyperlink",
         "dv-text-to-string#dv-text.mappings",
+        "dv-identifier-to-identifier#dv-identifier.id",
+        "dv-identifier-to-identifier#dv-identifier.issuer",
+        "dv-identifier-to-identifier#dv-identifier.type",
+        "dv-identifier-to-identifier#dv-identifier.assigner",
+        "dv-identifier-to-identifier#fhir:identifier.use",
+        "dv-identifier-to-identifier#fhir:identifier.period",
+        "dv-uri-to-uri#dv-uri.value",
+        "dv-uri-to-uri#dv-uri.value.plain-text",
+        "dv-uri-to-uri#dv-uri.value.not-oid",
+        "dv-uri-to-uri#dv-uri.value.not-uuid",
+        "dv-uri-to-uri#dv-ehr-uri.value",
+        "dv-multimedia-to-attachment#dv-multimedia.data",
+        "dv-multimedia-to-attachment#dv-multimedia.uri",
+        "dv-multimedia-to-attachment#dv-multimedia.uri.plain-text",
+        "dv-multimedia-to-attachment#dv-multimedia.media_type",
+        "dv-multimedia-to-attachment#dv-multimedia.size",
+        "dv-multimedia-to-attachment#fhir:attachment.size.overflow",
+        "dv-multimedia-to-attachment#dv-multimedia.alternate_text",
+        "dv-multimedia-to-attachment#dv-multimedia.integrity_check",
+        "dv-multimedia-to-attachment#dv-multimedia.integrity_check.no-algorithm",
+        "dv-multimedia-to-attachment#dv-multimedia.integrity_check_algorithm",
+        "dv-multimedia-to-attachment#fhir:attachment.hash.with-alternate",
+        "dv-multimedia-to-attachment#dv-multimedia.compression_algorithm",
+        "dv-multimedia-to-attachment#dv-multimedia.compression_algorithm.not-decompressible",
+        "dv-multimedia-to-attachment#dv-multimedia.data.compressed",
+        "dv-multimedia-to-attachment#dv-multimedia.size.decompressed",
+        "dv-multimedia-to-attachment#dv-multimedia.integrity_check.decompressed",
+        "dv-multimedia-to-attachment#dv-multimedia.integrity_check_algorithm.decompressed",
+        "dv-multimedia-to-attachment#dv-multimedia.thumbnail",
+        "dv-multimedia-to-attachment#dv-multimedia.thumbnail.not-convertible",
+        "dv-multimedia-to-attachment#fhir:attachment.thumbnail.additional",
+        "dv-multimedia-to-attachment#fhir:attachment.thumbnail.not-convertible",
+        "dv-multimedia-to-attachment#fhir:attachment.isthumbnail",
+        "dv-multimedia-to-attachment#fhir:attachment.creation",
+        "dv-multimedia-to-attachment#fhir:attachment.height",
+        "dv-multimedia-to-attachment#fhir:attachment.width",
+        "dv-multimedia-to-attachment#fhir:attachment.frames",
+        "dv-multimedia-to-attachment#fhir:attachment.duration",
+        "dv-multimedia-to-attachment#fhir:attachment.pages",
+        "dv-multimedia-to-attachment#dv-encapsulated.language",
+        "dv-multimedia-to-attachment#dv-multimedia.charset",
+        "dv-parsable-to-string#dv-parsable.value",
+        "dv-parsable-to-string#dv-parsable.value.empty",
+        "dv-parsable-to-string#dv-parsable.formalism",
+        "dv-parsable-to-string#dv-parsable.language",
+        "dv-parsable-to-string#dv-parsable.charset",
     ];
 
     public static FhirValue FhirOf(string fhirType, string json, FhirVersion version = FhirVersion.R4) =>

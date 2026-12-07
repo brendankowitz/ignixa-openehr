@@ -147,17 +147,26 @@ public sealed partial class DataTypeConverter
             return null;
         }
 
+        return NarrowLanguage(tag, path, TextLanguageRow, issues);
+    }
+
+    /// <summary>
+    /// A BCP 47 tag as an ISO_639-1 CODE_PHRASE, narrowed to its alpha-2 primary subtag; null, with the reason
+    /// reported against <paramref name="ledgerRow"/>, when the code set has no code for it.
+    /// </summary>
+    private static CodePhrase? NarrowLanguage(string tag, string path, string ledgerRow, List<ConversionIssue> issues)
+    {
         var match = LanguageTagPattern().Match(tag);
         if (!match.Success)
         {
-            AddWarning(issues, $"{path}[outside-code-set]", TextLanguageRow, $"ISO_639-1 has no code for the language tag '{tag}'; no language was written.");
+            AddWarning(issues, $"{path}[outside-code-set]", ledgerRow, $"ISO_639-1 has no code for the language tag '{tag}'; no language was written.");
             return null;
         }
 
         var alpha2 = match.Groups[1].Value;
         if (alpha2.Length != tag.Length)
         {
-            AddWarning(issues, $"{path}[region-subtag]", TextLanguageRow, $"ISO_639-1 holds alpha-2 codes only; the tag '{tag}' was narrowed to '{alpha2}'.");
+            AddWarning(issues, $"{path}[region-subtag]", ledgerRow, $"ISO_639-1 holds alpha-2 codes only; the tag '{tag}' was narrowed to '{alpha2}'.");
         }
 
         return new CodePhrase { TerminologyId = new TerminologyId { Value = LanguageCodeSet }, CodeString = alpha2 };
