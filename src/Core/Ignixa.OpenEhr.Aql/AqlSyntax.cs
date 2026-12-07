@@ -5,6 +5,7 @@
 
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Aql.Ast;
@@ -70,7 +71,7 @@ internal static partial class AqlSyntax
     {
         if (DatePattern().IsMatch(text))
         {
-            return AqlTemporalKind.Date;
+            return IsCalendarDate(text) ? AqlTemporalKind.Date : AqlTemporalKind.None;
         }
 
         if (TimePattern().IsMatch(text))
@@ -78,7 +79,17 @@ internal static partial class AqlSyntax
             return AqlTemporalKind.Time;
         }
 
-        return DateTimePattern().IsMatch(text) ? AqlTemporalKind.DateTime : AqlTemporalKind.None;
+        return DateTimePattern().IsMatch(text) && IsCalendarDate(text) ? AqlTemporalKind.DateTime : AqlTemporalKind.None;
+    }
+
+    private static bool IsCalendarDate(ReadOnlySpan<char> text)
+    {
+        var year = int.Parse(text[..4], CultureInfo.InvariantCulture);
+        var month = int.Parse(text.Slice(5, 2), CultureInfo.InvariantCulture);
+        var day = int.Parse(text.Slice(8, 2), CultureInfo.InvariantCulture);
+
+        // openEHR allows year zero; .NET starts at year one and the Gregorian calendar repeats every 400 years.
+        return day <= DateTime.DaysInMonth(year == 0 ? 400 : year, month);
     }
 
     /// <summary>Single-quotes a string, escaping backslash and quote so the lexer reads back the same value.</summary>
@@ -138,11 +149,11 @@ internal static partial class AqlSyntax
     [GeneratedRegex("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$", RegexOptions.CultureInvariant)]
     private static partial Regex DatePattern();
 
-    [GeneratedRegex("^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^([01][0-9]|2[0-3]):[0-5][0-9](:(?:[0-5][0-9]|60)(\\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})?$", RegexOptions.CultureInvariant)]
     private static partial Regex TimePattern();
 
     [GeneratedRegex(
-        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})?$",
+        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9](:(?:[0-5][0-9]|60)(\\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})?$",
         RegexOptions.CultureInvariant)]
     private static partial Regex DateTimePattern();
 }
