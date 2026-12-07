@@ -96,6 +96,11 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(origin);
         EnsureWritable();
         var path = fhirPath.Length == 0 ? parent.Path : parent.Path + "." + fhirPath;
+        if (RefusedAsDiscarded(parent, origin, path))
+        {
+            return null;
+        }
+
         if (!FhirPathParser.TryParse(fhirPath, out var steps, out var error))
         {
             Report(WriteFailure.Path(error), origin, path);
@@ -152,7 +157,7 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(fhirType);
         ArgumentNullException.ThrowIfNull(value);
         EnsureWritable();
-        return Atomically(() => SetValueCore(target, fhirType, value, primitiveElement));
+        return !RefusedAsDiscarded(target, target.Origin, target.Path) && Atomically(() => SetValueCore(target, fhirType, value, primitiveElement));
     }
 
     /// <summary>
@@ -165,7 +170,7 @@ public sealed class FhirTargetWriter
         EnsureOwned(target);
         ArgumentNullException.ThrowIfNull(text);
         EnsureWritable();
-        return Atomically(() => SetPrimitiveCore(target, text));
+        return !RefusedAsDiscarded(target, target.Origin, target.Path) && Atomically(() => SetPrimitiveCore(target, text));
     }
 
     /// <summary>
@@ -200,8 +205,8 @@ public sealed class FhirTargetWriter
     /// <param name="replaceContent">
     /// True discards whatever the Reference already holds (an identifier, a display, another reference) before linking,
     /// as a FHIR Connect <c>reference</c> mapping supersedes an identifier-only Reference (openFHIR core
-    /// FhirInstanceCreator.java:275-301 at 554a83b5). Discarded content is reported with a warning. Handles to the
-    /// discarded occurrences must not be written through afterwards: their writes would not be emitted.
+    /// FhirInstanceCreator.java:275-301 at 554a83b5). Discarded content is reported with a warning. Writes through handles
+    /// to the discarded occurrences (or below them) are refused afterwards with a conflict, since they would not be emitted.
     /// </param>
     public bool SetReference(FhirWriteTarget target, ContainedRef contained, bool replaceContent = false)
     {
@@ -213,7 +218,7 @@ public sealed class FhirTargetWriter
         }
 
         EnsureWritable();
-        return Atomically(() => SetReferenceCore(target, contained, replaceContent));
+        return !RefusedAsDiscarded(target, target.Origin, target.Path) && Atomically(() => SetReferenceCore(target, contained, replaceContent));
     }
 
     /// <summary>
@@ -518,6 +523,7 @@ public sealed class FhirTargetWriter
             {
                 discarded |= child.Populated;
                 reference.Detach(child);
+                child.Discard();
             }
         }
 
@@ -763,6 +769,18 @@ public sealed class FhirTargetWriter
 
     private void Report(WriteFailure failure, FhirWriteOrigin origin, string fhirPath) =>
         _issues.Add(failure.ToIssue(FhirConnectIssueSeverity.Warning, origin, fhirPath));
+
+    /// <summary>Refuses, with an issue, a write through a handle to an occurrence a reference replacement discarded: it would never be emitted.</summary>
+    private bool RefusedAsDiscarded(FhirWriteTarget target, FhirWriteOrigin origin, string path)
+    {
+        if (!target.Node.IsDiscarded)
+        {
+            return false;
+        }
+
+        Report(WriteFailure.Conflict("the occurrence was discarded when a reference replaced the content of its Reference, so nothing is written through it"), origin, path);
+        return true;
+    }
 
     private void EnsureOwned(FhirWriteTarget target)
     {

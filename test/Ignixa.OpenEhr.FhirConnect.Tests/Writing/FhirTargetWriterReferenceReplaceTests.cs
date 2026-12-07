@@ -17,6 +17,55 @@ public class FhirTargetWriterReferenceReplaceTests
     private readonly WriterSession _session = new();
 
     [Fact]
+    public void GivenHandlesIntoContentAReplacementDiscarded_WhenWritingThroughThem_ThenEveryWriteIsRefusedWithAConflictAndNothingIsLost()
+    {
+        var writer = _session.Create("DiagnosticReport");
+        var encounter = _session.Resolve(writer, writer.Root, "encounter");
+        var populated = _session.Resolve(writer, encounter, "identifier.value");
+        writer.SetPrimitive(populated, "VN-1").ShouldBeTrue();
+        var identifier = _session.Resolve(writer, encounter, "identifier");
+        var pendingDisplay = _session.Resolve(writer, encounter, "display");
+        var contained = writer.CreateContained("Encounter", WriterSession.Origin).ShouldNotBeNull();
+        _session.Write(writer, contained.Root, "identifier.value", "MII_0000001");
+        writer.SetReference(encounter, contained, replaceContent: true).ShouldBeTrue();
+        _session.Issues.Clear();
+
+        writer.SetPrimitive(populated, "VN-1").ShouldBeFalse();
+        writer.SetPrimitive(pendingDisplay, "stale").ShouldBeFalse();
+        writer.Resolve(identifier, "system", createNewOccurrence: false, WriterSession.Origin).ShouldBeNull();
+        writer.SetValue(identifier, "Identifier", new System.Text.Json.Nodes.JsonObject { ["value"] = "stale" }, null).ShouldBeFalse();
+
+        _session.Issues.Select(issue => (issue.Code, issue.FhirPath)).ShouldBe(
+        [
+            (FhirConnectIssueCodes.FhirConflict, "DiagnosticReport.encounter.identifier.value"),
+            (FhirConnectIssueCodes.FhirConflict, "DiagnosticReport.encounter.display"),
+            (FhirConnectIssueCodes.FhirConflict, "DiagnosticReport.encounter.identifier.system"),
+            (FhirConnectIssueCodes.FhirConflict, "DiagnosticReport.encounter.identifier"),
+        ]);
+        _session.Issues.ShouldAllBe(issue => issue.Message.Contains("discarded"));
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"DiagnosticReport",
+             "contained":[{"resourceType":"Encounter","id":"1","identifier":[{"value":"MII_0000001"}]}],
+             "encounter":{"reference":"#1"}}
+            """);
+    }
+
+    [Fact]
+    public void GivenAReplacementTheWriterRefused_WhenWritingThroughTheHandlesItWouldHaveDiscarded_ThenTheyStillWork()
+    {
+        var writer = _session.Create("Observation");
+        var specimen = _session.Resolve(writer, writer.Root, "specimen");
+        var identifier = _session.Resolve(writer, specimen, "identifier.value");
+        writer.SetPrimitive(identifier, "BP-1").ShouldBeTrue();
+        var contained = writer.CreateContained("Encounter", WriterSession.Origin).ShouldNotBeNull();
+
+        writer.SetReference(specimen, contained, replaceContent: true).ShouldBeFalse();
+        writer.SetPrimitive(_session.Resolve(writer, specimen, "display"), "kept").ShouldBeTrue();
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","specimen":{"identifier":{"value":"BP-1"},"display":"kept"}}""");
+    }
+
+    [Fact]
     public void GivenAReferenceHoldingAnIdentifier_WhenReplacingItWithAContainedReference_ThenOnlyTheLocalReferenceRemainsAndTheDiscardIsReported()
     {
         var writer = _session.Create("DiagnosticReport");

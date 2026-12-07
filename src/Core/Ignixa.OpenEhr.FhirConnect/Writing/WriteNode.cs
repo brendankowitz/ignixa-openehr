@@ -20,6 +20,7 @@ internal sealed class WriteNode
     private WriteNode? _parent;
     private string? _type;
     private bool _populated;
+    private bool _discarded;
     private JsonValue? _value;
     private JsonObject? _primitiveElement;
     private ContainedRef? _link;
@@ -81,6 +82,34 @@ internal sealed class WriteNode
             _journal.Record(() => _value = old);
             _value = value;
         }
+    }
+
+    /// <summary>
+    /// Gets whether this occurrence, or one it lies below, was discarded (detached when a reference replaced the content of
+    /// its Reference). Nothing below it is emitted, so writes through handles to it are refused.
+    /// </summary>
+    public bool IsDiscarded
+    {
+        get
+        {
+            for (var node = this; node is not null; node = node._parent)
+            {
+                if (node._discarded)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>Marks this occurrence discarded (see <see cref="IsDiscarded"/>); undone with the write that discarded it.</summary>
+    public void Discard()
+    {
+        var old = _discarded;
+        _journal.Record(() => _discarded = old);
+        _discarded = true;
     }
 
     /// <summary>Gets or sets a primitive's <c>_name</c> object (its <c>id</c> and <c>extension</c>).</summary>
