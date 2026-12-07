@@ -1,0 +1,131 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+
+namespace Ignixa.OpenEhr.Client;
+
+/// <summary>
+/// The server rejected a request (a non-2xx status) or answered it in a way the openEHR REST API does not allow
+/// (an unexpected 2xx status or an unreadable body, with the parse failure as <see cref="Exception.InnerException"/>).
+/// </summary>
+/// <remarks>
+/// <see cref="Exception.Message"/> names only the method and status: request URIs, identifiers, tokens and the
+/// server's own text can carry patient data or secrets, so they never reach it or <see cref="Exception.ToString"/>.
+/// The server's text is available through <see cref="ServerMessage"/> and <see cref="Errors"/> for callers that
+/// decide where it may be logged.
+/// </remarks>
+[SuppressMessage("Design", "CA1032:Implement standard exception constructors", Justification = "Every instance must carry the HTTP status; only the client creates it.")]
+public sealed class OpenEhrApiException : Exception
+{
+    private OpenEhrApiException(string message, HttpStatusCode statusCode, string? etag, Exception? innerException)
+        : base(message, innerException)
+    {
+        StatusCode = statusCode;
+        ETag = etag;
+    }
+
+    public HttpStatusCode StatusCode { get; }
+
+    /// <summary>The <c>message</c> of an openEHR error body, or null when the body had none.</summary>
+    public string? ServerMessage { get; private init; }
+
+    /// <summary>The numeric <c>code</c> of an openEHR error body, or null when the body had none.</summary>
+    public int? Code { get; private init; }
+
+    /// <summary>The body's coded <c>errors</c> and plain <c>validationErrors</c>, in order.</summary>
+    public IReadOnlyList<OpenEhrErrorDetail> Errors { get; private init; } = [];
+
+    /// <summary>The unwrapped ETag of the error response: on 412 Precondition Failed, the current version uid.</summary>
+    public string? ETag { get; }
+
+    internal static OpenEhrApiException Rejected(HttpMethod method, OpenEhrResponse metadata, byte[] body)
+    {
+        ReadErrorBody(body, out string? message, out int? code, out IReadOnlyList<OpenEhrErrorDetail> errors);
+        return new OpenEhrApiException(Describe("rejected the", method, metadata.StatusCode), metadata.StatusCode, metadata.ETag, innerException: null)
+        {
+            ServerMessage = message,
+            Code = code,
+            Errors = errors,
+        };
+    }
+
+    internal static OpenEhrApiException InvalidResponse(HttpMethod method, OpenEhrResponse metadata, Exception? innerException)
+        => new(Describe("sent an invalid response to the", method, metadata.StatusCode), metadata.StatusCode, metadata.ETag, innerException);
+
+    private static string Describe(string what, HttpMethod method, HttpStatusCode status)
+        => string.Create(CultureInfo.InvariantCulture, $"The openEHR server {what} {method.Method} request with status {(int)status} ({status}).");
+
+    // Error bodies are best effort: a proxy's HTML page or a non-openEHR JSON shape yields no details, not a new failure.
+    private static void ReadErrorBody(byte[] body, out string? message, out int? code, out IReadOnlyList<OpenEhrErrorDetail> errors)
+    {
+        message = null;
+        code = null;
+        errors = [];
+        if (body.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(body);
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+
+            if (root.TryGetProperty("message", out JsonElement m) && m.ValueKind == JsonValueKind.String)
+            {
+                message = m.GetString();
+            }
+
+            if (root.TryGetProperty("code", out JsonElement c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out int number))
+            {
+                code = number;
+            }
+
+            var details = new List<OpenEhrErrorDetail>();
+            if (root.TryGetProperty("errors", out JsonElement coded) && coded.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in coded.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("value", out JsonElement value) && value.ValueKind == JsonValueKind.String)
+                    {
+                        details.Add(new OpenEhrErrorDetail(value.GetString()!, CodeString(item)));
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("validationErrors", out JsonElement plain) && plain.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in plain.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String)
+                    {
+                        details.Add(new OpenEhrErrorDetail(item.GetString()!, null));
+                    }
+                }
+            }
+
+            errors = details;
+        }
+        catch (JsonException)
+        {
+            // Not JSON: no details.
+        }
+    }
+
+    private static string? CodeString(JsonElement item)
+        => item.TryGetProperty("defining_code", out JsonElement definingCode)
+            && definingCode.ValueKind == JsonValueKind.Object
+            && definingCode.TryGetProperty("code_string", out JsonElement codeString)
+            && codeString.ValueKind == JsonValueKind.String
+                ? codeString.GetString()
+                : null;
+}
