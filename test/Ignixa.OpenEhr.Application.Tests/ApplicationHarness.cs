@@ -46,7 +46,7 @@ public sealed class ApplicationHarness
         GetVersionedObject = new GetVersionedObjectHandler(Store, Store);
         GetRevisionHistory = new GetRevisionHistoryHandler(Store, Store);
         GetVersion = new GetVersionHandler(Store, Store);
-        CommitContribution = new CommitContributionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
+        CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time);
         GetContribution = new GetContributionHandler(Store, Store);
     }
 

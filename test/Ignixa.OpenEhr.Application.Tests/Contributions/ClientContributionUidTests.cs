@@ -32,21 +32,41 @@ public sealed class ClientContributionUidTests
     }
 
     [Fact]
-    public async Task GivenContributionUidUsedInTheTenant_WhenReusedForThisOrAnotherEhr_ThenAlreadyExistsAndNothingIsStored()
+    public async Task GivenCommittedContribution_WhenTheSameCommandIsReplayed_ThenAlreadyExistsAndNothingNewIsStored()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView composition = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        var command = new CommitContributionCommand(
+            Tenant,
+            ehr.EhrId,
+            [NewComposition(), new ContributionVersionInput(OpenEhrTestRm.Composition("Updated"), composition.Uid, ApplicationHarness.ChangeType("251"))],
+            AuditInput.Empty,
+            ClientUid);
+        ContributionView committed = (await _app.CommitContribution.HandleAsync(command, CancellationToken.None)).Value;
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> replay = await _app.CommitContribution.HandleAsync(command, CancellationToken.None);
+
+        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+        (await GetCompositionAsync(ehr.EhrId, Guid.Parse(composition.Uid.ObjectIdPart))).Value.Uid.Value
+            .ShouldBe(committed.Versions[1].Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenContributionUidUsedForAnotherEhrOfTheTenant_WhenReused_ThenTheStoreReportsAlreadyExistsAndNothingIsStored()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         EhrView other = await _app.CreateEhrAsync(Tenant);
         (await CommitAsync(ehr.EhrId, ClientUid)).IsSuccess.ShouldBeTrue();
+        int commits = _app.UnitOfWork.Commits.Count;
 
-        OpenEhrResult<ContributionView> sameEhr = await CommitAsync(ehr.EhrId, ClientUid);
-        Guid sameEhrAttempt = _app.UnitOfWork.Commits[^1].Versions[0].VersionedObjectUid;
         OpenEhrResult<ContributionView> otherEhr = await CommitAsync(other.EhrId, ClientUid);
-        Guid otherEhrAttempt = _app.UnitOfWork.Commits[^1].Versions[0].VersionedObjectUid;
 
-        sameEhr.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
-        otherEhr.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>();
-        (await GetCompositionAsync(ehr.EhrId, sameEhrAttempt)).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
-        (await GetCompositionAsync(other.EhrId, otherEhrAttempt)).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        otherEhr.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits + 1);
+        Guid attempted = _app.UnitOfWork.Commits[^1].Versions[0].VersionedObjectUid;
+        (await GetCompositionAsync(other.EhrId, attempted)).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
     }
 
     [Fact]

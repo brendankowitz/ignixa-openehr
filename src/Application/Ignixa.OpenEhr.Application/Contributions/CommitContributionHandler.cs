@@ -11,17 +11,21 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 
 /// <summary>
 /// Handles <see cref="CommitContributionCommand"/>: every version and the contribution audit are validated first (all
-/// errors are reported together), then the versions are committed in one unit of work.
+/// errors are reported together), then the versions are committed in one unit of work. A client contribution uid the
+/// EHR already has is answered before the version preconditions, so a replayed command is
+/// <see cref="OpenEhrProblem.AlreadyExists"/> rather than a conflict with the versions it committed itself.
 /// </summary>
 public sealed class CommitContributionHandler(
     IEhrStore ehrs,
     IVersionedObjectStore versionedObjects,
+    IContributionStore contributions,
     IOpenEhrUnitOfWork unitOfWork,
     ISystemIdProvider systemIds,
     OpenEhrApplicationOptions options,
     TimeProvider timeProvider)
     : IRequestHandler<CommitContributionCommand, OpenEhrResult<ContributionView>>
 {
+    private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, systemIds, options, timeProvider);
 
     public async Task<OpenEhrResult<ContributionView>> HandleAsync(CommitContributionCommand request, CancellationToken cancellationToken)
@@ -45,6 +49,14 @@ public sealed class CommitContributionHandler(
         if (errors.Count > 0)
         {
             return new OpenEhrProblem.Invalid(errors);
+        }
+
+        // An early answer only: the unit of work checks the uid atomically and tenant-wide, so a concurrent commit with
+        // the same uid, or one in another EHR, is still AlreadyExists.
+        if (request.ContributionUid is { } contributionUid
+            && await _contributions.GetAsync(request.TenantId, request.EhrId, contributionUid, cancellationToken) is not null)
+        {
+            return new OpenEhrProblem.AlreadyExists($"Contribution '{contributionUid:D}' already exists.");
         }
 
         OpenEhrResult<CommittedContribution> committed = await _committer.CommitAsync(

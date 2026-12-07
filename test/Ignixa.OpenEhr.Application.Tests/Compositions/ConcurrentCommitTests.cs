@@ -88,7 +88,7 @@ public sealed class ConcurrentCommitTests
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
         LockAfterNextStatusRead(ehr);
-        var handler = new CommitContributionHandler(_app.Store, _interleaving, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+        var handler = new CommitContributionHandler(_app.Store, _interleaving, _app.Store, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
 
         OpenEhrResult<ContributionView> result = await handler.HandleAsync(
             new CommitContributionCommand(
@@ -112,7 +112,7 @@ public sealed class ConcurrentCommitTests
         _interleaving.AfterNextLatestRead(
             Guid.Parse(existing.Uid.ObjectIdPart),
             async () => concurrent = await _app.UpdateCompositionAsync(Tenant, ehr.EhrId, existing.Uid, "Concurrent"));
-        var handler = new CommitContributionHandler(_app.Store, _interleaving, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+        var handler = new CommitContributionHandler(_app.Store, _interleaving, _app.Store, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
         var contributionUid = Guid.Parse("3f2b8c1d-9e4a-4b7f-8d6c-5a1e2f3b4c5d");
 
         OpenEhrResult<ContributionView> result = await handler.HandleAsync(
