@@ -30,6 +30,25 @@ public class CompositionBuilderTests
     private static readonly string[] SectionFixture = ["cnf", "valid_templates", "validation", "cardinality_of_section.opt"];
 
     [Fact]
+    public void GivenUnappliedPositionOverride_WhenFinalizing_ThenTheParserWarningPreventsConstruction()
+    {
+        var template = ModifyOriginal((document, _) => document.Root!.Add(
+            XElement.Load(Path.Combine(AppContext.BaseDirectory, "TestData", "UnappliedPositionOverride.xml"))));
+        var warning = template.Issues.ShouldHaveSingleItem();
+        warning.Code.ShouldBe("unapplied-template-constraint");
+        warning.LineNumber.ShouldBeGreaterThan(0);
+        warning.LinePosition.ShouldBeGreaterThan(0);
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+        builder.SetValue(reading, Parse(Position), new DvText { Value = "Standing" });
+
+        var result = builder.Finalize();
+        result.Composition.ShouldBeNull();
+        result.Issues.ShouldContain(issue => issue.Path == "/"
+            && issue.Message.Contains($"{warning.LineNumber}:{warning.LinePosition}", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void GivenContextAccuracyWithNonRmPayload_WhenFinalizing_ThenTheLogicalMemberPathIsReported()
     {
         var context = Context(Original);

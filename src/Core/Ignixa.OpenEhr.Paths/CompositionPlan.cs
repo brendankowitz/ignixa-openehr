@@ -19,6 +19,20 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
     public BuildResult Build(List<ConstructionRequest> requests)
     {
+        foreach (var issue in template.Issues)
+        {
+            if (issue.Code == OperationalTemplateIssue.UnappliedTemplateConstraintCode)
+            {
+                _issues.Add(new BuildIssue("/", FormattableString.Invariant(
+                    $"Cannot build from a template with an unapplied constraint at {issue.LineNumber}:{issue.LinePosition}: {issue.Message}")));
+            }
+        }
+
+        if (_issues.Count > inputIssues.Count)
+        {
+            return Result(null);
+        }
+
         var inputs = new CompositionMaterializer(template, context, _issues);
         inputs.CheckContext();
         var definition = TemplateNode.Root(template);

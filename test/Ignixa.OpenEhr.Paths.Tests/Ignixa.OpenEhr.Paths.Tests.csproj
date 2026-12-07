@@ -29,6 +29,7 @@
   <ItemGroup>
     <None Include="../../vendor/openehr-cnf-templates/valid_templates/**/*.opt" LinkBase="cnf/valid_templates" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TestData/BloodPressurePosition.opt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/UnappliedPositionOverride.xml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
