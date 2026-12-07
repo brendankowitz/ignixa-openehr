@@ -19,7 +19,8 @@ namespace Ignixa.OpenEhr.Application;
 /// Each row lists every case its handler can return on a consistent store; a case not listed for an endpoint cannot occur
 /// there. Every write can also meet a collision of a server-generated uid (EHR id, versioned object uid, contribution uid)
 /// with an existing one, which is <see cref="AlreadyExists"/>: 409 like the collisions the rows name. No endpoint below
-/// returns <see cref="NotSupported"/>.
+/// returns <see cref="NotSupported"/>. The <c>versioned_composition</c> routes always carry the versioned object uid, so
+/// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
 /// <list type="table">
 /// <listheader><term>Endpoint</term><description>Case: status (headers)</description></listheader>
@@ -110,16 +111,55 @@ namespace Ignixa.OpenEhr.Application;
 /// <description><see cref="EhrNotFound"/>: 404. <see cref="NotFound"/>: 404.</description>
 /// </item>
 /// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}</c></term>
+/// <description>
+/// 200 with the VERSIONED_COMPOSITION, also when its latest version is a deletion. <see cref="EhrNotFound"/>: 404.
+/// <see cref="NotFound"/> (the EHR has no composition with the uid): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/revision_history</c></term>
+/// <description>
+/// 200 with the REVISION_HISTORY: every version, a deletion included, with its commit audit. <see cref="EhrNotFound"/>:
+/// 404. <see cref="NotFound"/> (the EHR has no composition with the uid): 404.
+/// </description>
+/// </item>
+/// <item>
 /// <term>
-/// <c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}[/revision_history | /version[?version_at_time=...] |
-/// /version/{version_uid}]</c>, <c>GET /ehr/{ehr_id}/versioned_ehr_status[/revision_history |
-/// /version[?version_at_time=...] | /version/{version_uid}]</c>
+/// <c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version[?version_at_time=...]</c>,
+/// <c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version/{version_uid}</c>
 /// </term>
 /// <description>
+/// 200 with the VERSION (the latest when no version is selected). A deleted version is not a problem: it is answered 200
+/// as the deleted VERSION (lifecycle state 523 and its commit audit), whether selected by uid, by time or as the latest.
 /// <see cref="Invalid"/> (a malformed version uid, or one together with <c>version_at_time</c>): 400.
-/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/>: 404. A deleted COMPOSITION version is not a problem: these
-/// reads answer 200 with the deleted VERSION (lifecycle state 523 and its commit audit). An EHR_STATUS cannot be deleted,
-/// so the versioned EHR_STATUS reads never meet one.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the uid, the composition has
+/// no version with the version uid, or none at the time): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_ehr_status</c></term>
+/// <description>
+/// 200 with the VERSIONED_EHR_STATUS. <see cref="EhrNotFound"/>: 404. Every EHR has its EHR_STATUS, so never
+/// <see cref="NotFound"/>.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_ehr_status/revision_history</c></term>
+/// <description>
+/// 200 with the REVISION_HISTORY: every version with its commit audit. <see cref="EhrNotFound"/>: 404. Never
+/// <see cref="NotFound"/>, as above.
+/// </description>
+/// </item>
+/// <item>
+/// <term>
+/// <c>GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=...]</c>,
+/// <c>GET /ehr/{ehr_id}/versioned_ehr_status/version/{version_uid}</c>
+/// </term>
+/// <description>
+/// 200 with the VERSION (the latest when no version is selected); an EHR_STATUS cannot be deleted, so it is never a
+/// deleted one. <see cref="Invalid"/> (a malformed version uid, or one together with <c>version_at_time</c>): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (no version with the version uid, or none at the time): 404.
 /// </description>
 /// </item>
 /// </list>
