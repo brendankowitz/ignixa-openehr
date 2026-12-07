@@ -61,7 +61,7 @@ internal sealed partial class ToFhirRun
         var roots = SelectFrom(spec, archetype, openEhrRoot, bindings, out var unresolved);
         if (unresolved is not null)
         {
-            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetRoot names the RM attribute '{unresolved}', which the nodes it reaches do not have, so the condition does not hold", fhirPath, match.Path.Text);
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetRoot {OpenEhrSelector.Describe(unresolved)}, so the condition does not hold", fhirPath, match.Path.Text);
             return false;
         }
 
@@ -74,7 +74,7 @@ internal sealed partial class ToFhirRun
 
         if (roots.Count == 0 && UnresolvedAttributeBelowAbsentRoot(spec, attributes, archetype, openEhrRoot, bindings) is { } unknown)
         {
-            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetAttribute names the RM attribute '{unknown}', which no RM type its targetRoot can reach has, so the condition does not hold", fhirPath, match.Path.Text);
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetAttribute, read below its targetRoot, {OpenEhrSelector.Describe(unknown)}, so the condition does not hold", fhirPath, match.Path.Text);
             return false;
         }
 
@@ -196,7 +196,7 @@ internal sealed partial class ToFhirRun
             if (unresolved is not null)
             {
                 Unresolved = true;
-                run.Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, location, $"the condition targetAttribute names the RM attribute '{unresolved}', which the nodes it reaches do not have, so the condition does not hold", fhirPath, match.Path.Text);
+                run.Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, location, $"the condition targetAttribute {OpenEhrSelector.Describe(unresolved)}, so the condition does not hold", fhirPath, match.Path.Text);
             }
 
             return values;

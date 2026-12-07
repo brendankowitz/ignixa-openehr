@@ -20,6 +20,14 @@ internal sealed class OpenEhrSelector
 {
     private static readonly ArchetypePath ValueStep = ArchetypePath.Parse("value").Path!;
 
+    /// <summary>The unresolved "attribute" <see cref="Select"/> reports for a path whose <c>..</c> step has no known parent where the data ends.</summary>
+    public const string UnvalidatedStep = "..";
+
+    /// <summary>Says what is wrong with a path, from the unresolved attribute <see cref="Select"/> reported, for an issue message.</summary>
+    public static string Describe(string unresolved) => unresolved == UnvalidatedStep
+        ? "has a '..' step whose parent RM type is not known where the data ends, so the rest of it cannot be validated"
+        : $"names the RM attribute '{unresolved}', which no RM type it can reach there has";
+
     private readonly ConditionalWeakTable<ArchetypePath, ArchetypePath[]> _steps = new();
 
     /// <summary>
@@ -90,17 +98,34 @@ internal sealed class OpenEhrSelector
     /// Where the data ends (no occurrence at step <paramref name="from"/>), checks the rest of the path against the RM
     /// statically: the first attribute name that no RM type the path can reach there has (the types of
     /// <paramref name="current"/>, then every type conforming to each attribute's declared type; an ELEMENT also through
-    /// any data value, as <see cref="Step"/> reads). Null when every name exists on some reachable type, or when a
-    /// <c>..</c> step makes the type unknown. At-codes cannot be checked without the template, so only names are.
+    /// any data value, as <see cref="Step"/> reads). A <c>..</c> step returns to the types of the level above: one the
+    /// static walk went through, or the RM parents of the last occurrences found. When no parent is known (above the
+    /// root) the rest cannot be validated and <see cref="UnvalidatedStep"/> is returned. Null when every name exists on
+    /// some reachable type. At-codes cannot be checked without the template, so only names are.
     /// </summary>
     private static string? UnknownAttribute(IReadOnlyList<RmSelection> current, IReadOnlyList<ArchetypePathSegment> segments, int from)
     {
-        var types = current.Select(selection => RmTypeRegistry.TryGetByClrType(selection.Node.GetType(), out var info) ? info : null).OfType<RmTypeInfo>().ToList();
+        var types = TypesOf(current);
+        Stack<List<RmTypeInfo>> above = [];
+        IReadOnlyList<RmSelection> dataLevel = current;
         for (var index = from; index < segments.Count; index++)
         {
             if (segments[index].Attribute is not { } name)
             {
-                return null;
+                if (above.TryPop(out var parentTypes))
+                {
+                    types = parentTypes;
+                    continue;
+                }
+
+                dataLevel = [.. dataLevel.Select(selection => selection.Parent).OfType<RmSelection>()];
+                if (dataLevel.Count == 0)
+                {
+                    return UnvalidatedStep;
+                }
+
+                types = TypesOf(dataLevel);
+                continue;
             }
 
             var attributes = types.SelectMany(type => AttributesNamed(type, name)).ToList();
@@ -109,11 +134,15 @@ internal sealed class OpenEhrSelector
                 return name;
             }
 
+            above.Push(types);
             types = [.. attributes.Select(attribute => attribute.RmTypeName).Distinct(StringComparer.Ordinal).SelectMany(Conforming).Distinct()];
         }
 
         return null;
     }
+
+    private static List<RmTypeInfo> TypesOf(IEnumerable<RmSelection> selections) =>
+        [.. selections.Select(selection => RmTypeRegistry.TryGetByClrType(selection.Node.GetType(), out var info) ? info : null).OfType<RmTypeInfo>().Distinct()];
 
     private static IEnumerable<RmAttributeInfo> AttributesNamed(RmTypeInfo type, string name)
     {

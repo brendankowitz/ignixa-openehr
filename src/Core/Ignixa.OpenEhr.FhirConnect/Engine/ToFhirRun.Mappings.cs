@@ -110,7 +110,7 @@ internal sealed partial class ToFhirRun
         var matches = SelectFrom(spec, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, out var unresolved);
         if (unresolved is not null)
         {
-            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, mapping.Name, mapping.Location, $"the openEHR path names the RM attribute '{unresolved}', which the nodes it reaches do not have", mapping.With.Fhir, mapping.With.OpenEhr);
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, mapping.Name, mapping.Location, $"the openEHR path {OpenEhrSelector.Describe(unresolved)}", mapping.With.Fhir, mapping.With.OpenEhr);
             return [];
         }
 

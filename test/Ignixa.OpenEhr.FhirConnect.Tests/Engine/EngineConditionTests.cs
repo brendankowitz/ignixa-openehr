@@ -363,6 +363,35 @@ public class EngineConditionTests
     }
 
     [Theory]
+    [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]", "../no_such_attribute", "empty", "'no_such_attribute'")]
+    [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]", "../no_such_attribute", "not of", "'no_such_attribute'")]
+    [InlineData("$composition", "../content", "empty", "cannot be validated")]
+    [InlineData("$composition", "../content", "not of", "cannot be validated")]
+    public void GivenAConditionAttributeWithAParentStep_WhenItsNamesCannotBeResolved_ThenTheConditionDoesNotHoldWithAnIssue(string targetRoot, string targetAttribute, string op, string message)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                  openehrCondition:
+                    targetRoot: "{{targetRoot}}"
+                    targetAttribute: "{{targetAttribute}}"
+                    operator: "{{op}}"
+                    criteria: "anything"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("x"))))));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName).ShouldBe((FhirConnectIssueCodes.UnresolvedPath, "code"));
+        issue.Message.ShouldContain(message);
+    }
+
+    [Theory]
     [InlineData("empty", true)]
     [InlineData("not of", true)]
     [InlineData("not empty", false)]
