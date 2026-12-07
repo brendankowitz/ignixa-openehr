@@ -124,6 +124,29 @@ public sealed class ClientContributionUidTests
     }
 
     [Fact]
+    public async Task GivenTheSameCommandCommittedAfterTheUidLookup_WhenItLockedTheEhrItWritesCompositionsTo_ThenAlreadyExistsRatherThanNotModifiable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        var command = new CommitContributionCommand(
+            Tenant,
+            ehr.EhrId,
+            [NewComposition(), new ContributionVersionInput(OpenEhrTestRm.EhrStatus(isModifiable: false), ehr.EhrStatus.Uid, ApplicationHarness.ChangeType("251"))],
+            AuditInput.Empty,
+            ClientUid);
+        var contributions = new InterleavingContributionStore(_app.Store);
+        contributions.AfterNextExistsCheck(async () => (await _app.CommitContribution.HandleAsync(command, CancellationToken.None)).IsSuccess.ShouldBeTrue());
+        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> replay = await handler.HandleAsync(command, CancellationToken.None);
+
+        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits + 1);
+        ((EhrStatus)(await _app.GetEhrStatus.HandleAsync(new GetEhrStatusQuery(Tenant, ehr.EhrId, null, null), CancellationToken.None)).Value.Data!)
+            .IsModifiable.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task GivenTheUidCommittedElsewhereAfterTheUidLookup_WhenTheTargetDoesNotExist_ThenAlreadyExistsRatherThanNotFound()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);

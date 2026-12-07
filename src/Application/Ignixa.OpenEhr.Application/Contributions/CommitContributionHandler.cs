@@ -12,9 +12,10 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// <summary>
 /// Handles <see cref="CommitContributionCommand"/>: every version and the contribution audit are validated first (all
 /// errors are reported together), then the versions are committed in one unit of work. A client contribution uid already
-/// used in the tenant is answered before the version preconditions, and again if one of them fails (a replay racing the
-/// command it replays), so a replayed command is <see cref="OpenEhrProblem.AlreadyExists"/> rather than a conflict with
-/// the versions it committed itself. The unit of work's own uid check stays authoritative for every other race.
+/// used in the tenant is answered before every state-dependent precondition, and again if the commit fails for any of
+/// them (a replay racing the command it replays), so a replayed command is <see cref="OpenEhrProblem.AlreadyExists"/>
+/// rather than a conflict with the versions, or the EHR lock, it committed itself. The unit of work's own uid check
+/// stays authoritative for every other race.
 /// </summary>
 public sealed class CommitContributionHandler(
     IEhrStore ehrs,
@@ -63,12 +64,13 @@ public sealed class CommitContributionHandler(
         OpenEhrResult<CommittedContribution> committed = await _committer.CommitAsync(
             request.TenantId, request.EhrId, request.ContributionUid, audit.Value, plans, cancellationToken);
 
-        // The committer checks the versions before the store sees the uid, so a replay that lost the race to the command
-        // it replays (committed after the lookup above, before the versions were read) finds them already moved on. If
-        // the uid exists now, that failure is the replay's own doing: answer it as the replay it is.
+        // The committer checks the EHR, its modifiability and the versions before the store sees the uid, so a replay
+        // that lost the race to the command it replays (committed after the lookup above) finds the state already moved
+        // on: its versions superseded, or the EHR locked by the very contribution it replays. The uid check precedes
+        // every state-dependent precondition, so whichever failure the commit reports, if the uid exists now the
+        // command is answered as the replay it is.
         if (request.ContributionUid is { } uid
             && !committed.IsSuccess
-            && committed.Problem is OpenEhrProblem.VersionConflict or OpenEhrProblem.NotLatest or OpenEhrProblem.NotFound
             && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken))
         {
             return AlreadyExists(uid);
