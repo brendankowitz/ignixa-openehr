@@ -358,9 +358,15 @@ internal static class ConstraintReader
             nodeId,
             occurrences,
             element.Optional("terminology_id") is { } terminology ? ReadObjectId(terminology) : null,
-            element.Many("code_list").Select(code => OptElement.Text(code).Trim()).ToReadOnlyList(),
+            element.Many("code_list").Select(ReadListedCode).ToReadOnlyList(),
             element.Optional("assumed_value") is { } assumed ? ReadCodePhrase(assumed) : null,
             referenceSet ? element.RequiredText("referenceSetUri").Trim() : null);
+    }
+
+    private static string ReadListedCode(XElement element)
+    {
+        var code = OptElement.Text(element).Trim();
+        return code.Length > 0 ? code : throw OptElement.Error(element, "empty code in 'code_list'");
     }
 
     private static CDvQuantity ReadQuantity(OptElement element)

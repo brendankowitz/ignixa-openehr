@@ -3,7 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-namespace Ignixa.OpenEhr.Paths;
+namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>Why an ARCHETYPE_INTERNAL_REF could not be followed.</summary>
 internal enum TemplateReferenceIssueKind

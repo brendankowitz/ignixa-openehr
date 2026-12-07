@@ -1,0 +1,435 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
+using static Ignixa.OpenEhr.Templates.Tests.SyntheticOpt;
+
+namespace Ignixa.OpenEhr.Templates.Tests;
+
+public class TemplateValidatorTests
+{
+    [Theory]
+    [InlineData("nested/nested.opt", "nested.en.v1__full")]
+    [InlineData("nested/nested.opt", "nested.en.v1__full_without_links")]
+    [InlineData("minimal_persistent/persistent_minimal.opt", "persistent_minimal.en.v1__full")]
+    [InlineData("minimal_persistent/persistent_minimal.opt", "persistent_minimal.en.v1__full_without_links")]
+    [InlineData("validation/composition_evaluation_test.opt", "composition_evaluation_test__full")]
+    public void GivenMatchingCnfPair_WhenValidating_ThenTheOriginalPassesAndWrongCategoryFails(string opt, string fixture)
+    {
+        var template = Fixtures.Parse("valid_templates/" + opt);
+        var composition = CnfComposition(fixture);
+
+        Validate(composition, template).ShouldBeEmpty();
+
+        composition.Category!.DefiningCode!.CodeString = "not-an-allowed-category";
+        Validate(composition, template).ShouldContain(("/category/defining_code", "code-phrase"));
+    }
+
+    [Fact]
+    public void GivenCnfCompositionForUnknownTemplate_WhenValidating_ThenTemplateIdentityIsReported()
+    {
+        var template = Fixtures.Parse("valid_templates/nested/nested.opt");
+
+        Validate(CnfComposition("nested.en.v1__invalid_opt_doesnt_exist"), template)
+            .ShouldContain(("/archetype_details/template_id", "template-id"));
+    }
+
+    [Fact]
+    public void GivenCnfCardinalityFixtureWithTenSections_WhenValidating_ThenTheContentLimitIsReported()
+    {
+        var template = Fixtures.Parse("valid_templates/validation/cardinality_of_section.opt");
+        var composition = CnfComposition("cardinality_of_section__full");
+
+        composition.Content!.Count.ShouldBe(10);
+        Validate(composition, template).ShouldBe([("/content", "cardinality")]);
+    }
+
+    [Fact]
+    public void GivenClinicalContentCnfPair_WhenValidating_ThenTheWarningAndEightMismatchesAreReported()
+    {
+        var template = Fixtures.Parse("valid_templates/validation/clinical_content_validation.opt");
+
+        Validate(CnfComposition("clinical_content_validation__full"), template).ShouldBe([
+            ("/", "unaddressable-children"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v0]/name/value", "primitive"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v2]/name/value", "primitive"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v1]/name/value", "primitive"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v3]/data[at0001]/rotated", "unknown-attribute"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v3]/name/value", "primitive"),
+            ("/content[openEHR-EHR-INSTRUCTION.instruction_test.v0]/archetype_node_id", "node-id"),
+            ("/content[openEHR-EHR-ACTION.action_test.v0]/archetype_node_id", "node-id"),
+            ("/content[openEHR-EHR-OBSERVATION.observation_test.v0]/archetype_node_id", "node-id"),
+        ]);
+    }
+
+    [Theory]
+    [InlineData("both", "first", null)]
+    [InlineData("first", "first", "occurrences")]
+    [InlineData("first", "neither", "primitive")]
+    public void GivenOverlappingAlternatives_WhenValidating_ThenOnlyFeasibleAssignmentsPass(string first, string second, string? issue)
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("both|first"), Branch("both"))));
+        var composition = Root();
+        composition.Content = [NamedSection(first), NamedSection(second)];
+
+        var issues = Validate(composition, template);
+
+        switch (issue)
+        {
+            case null:
+                issues.ShouldBeEmpty();
+                break;
+            case "occurrences":
+                issues.ShouldBe([("/content", "occurrences")]);
+                break;
+            default:
+                issues.ShouldContain(("/content[at0001][2]/name/value", issue));
+                break;
+        }
+    }
+
+    [Fact]
+    public void GivenAnExplicitlyClosedAttribute_WhenPopulated_ThenOnlyThatAttributeIsRejected()
+    {
+        var template = Fixtures.ParseXml(Template(
+            Attribute("content", "").Replace(Existence("0", "1"), Existence("0", "0"), StringComparison.Ordinal)));
+        var composition = Root();
+        composition.Context = new EventContext();
+
+        Validate(composition, template).ShouldBeEmpty();
+        composition.Content = [NamedSection("extra")];
+        Validate(composition, template).ShouldBe([("/content", "existence")]);
+    }
+
+    [Fact]
+    public void GivenPresentEmptyCollection_WhenBelowCardinality_ThenItIsNotTreatedAsAbsent()
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("first"))));
+        var composition = Root();
+
+        Validate(composition, template).ShouldBeEmpty();
+        composition.Content = [];
+        Validate(composition, template).ShouldContain(("/content", "cardinality"));
+    }
+
+    [Fact]
+    public void GivenCollectionWithNullMember_WhenValidating_ThenTheMemberIsReported()
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("first"))));
+        var composition = Root();
+        composition.Content = [NamedSection("first"), null!];
+
+        Validate(composition, template).ShouldContain(("/content[2]", "null-member"));
+    }
+
+    [Fact]
+    public void GivenWrongRmTypeAtAMatchingNodeId_WhenValidating_ThenTypeMismatchIsReported()
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("first"))));
+        var composition = Root();
+        composition.Content = [new Evaluation { ArchetypeNodeId = "at0001" }];
+
+        Validate(composition, template).ShouldBe([("/content[at0001]", "rm-type")]);
+    }
+
+    [Theory]
+    [InlineData(@"openEHR-EHR-SECTION\.(allowed|excluded)\.v1", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.allowed.v1", null)]
+    [InlineData(@"openEHR-EHR-SECTION\.(allowed|excluded)\.v1", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.excluded.v1", "slot")]
+    [InlineData(@"openEHR-EHR-SECTION\.(allowed|excluded)\.v1", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.other.v1", "slot")]
+    [InlineData(@"openEHR-EHR-SECTION\.(allowed|excluded)\.v1", @"openEHR-EHR-SECTION\.excluded\.v1", "at0001", "slot")]
+    [InlineData(@"openEHR-EHR-SECTION\.allowed\.v1", ".*", "openEHR-EHR-SECTION.allowed.v1", null)]
+    [InlineData(@"openEHR-EHR-SECTION\.allowed\.v1", ".*", "openEHR-EHR-SECTION.other.v1", "slot")]
+    [InlineData(".*", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.allowed.v1", null)]
+    [InlineData(".*", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.excluded.v1", "slot")]
+    [InlineData(null, ".*", "openEHR-EHR-SECTION.allowed.v1", "slot")]
+    public void GivenARestrictedArchetypeSlot_WhenValidating_ThenCatchAllAndSpecificAssertionsHaveTheCorrectPrecedence(
+        string? include, string exclude, string id, string? issue)
+    {
+        var slot = $"""
+            <children xsi:type="ARCHETYPE_SLOT"><rm_type_name>SECTION</rm_type_name>{Occurrences("1", "1")}<node_id>at0001</node_id>
+              {(include is null ? "" : SlotAssertion("includes", include))}
+              {SlotAssertion("excludes", exclude)}
+            </children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(slot)));
+        var composition = Root();
+        composition.Content = [new Section
+        {
+            ArchetypeNodeId = id,
+            ArchetypeDetails = new Archetyped { ArchetypeId = new ArchetypeId { Value = id }, RmVersion = "1.1.0" },
+        }];
+
+        var issues = Validate(composition, template);
+        if (issue is null)
+        {
+            issues.ShouldBeEmpty();
+        }
+        else
+        {
+            issues.ShouldBe([($"/content[{id}]", issue)]);
+        }
+    }
+
+    [Fact]
+    public void GivenSlotIdentity_WhenValidating_ThenEncodedClassMustMatchTheRuntimeType()
+    {
+        var slot = $"""
+            <children xsi:type="ARCHETYPE_SLOT"><rm_type_name>SECTION</rm_type_name>
+            {Occurrences("1", "1")}<node_id>at0001</node_id></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(slot)));
+        var composition = Root();
+        const string spoof = "example.org::openEHR-EHR-OBSERVATION.allowed.v1.2";
+        var section = new Section
+        {
+            ArchetypeNodeId = spoof,
+            ArchetypeDetails = new Archetyped { ArchetypeId = new ArchetypeId { Value = spoof }, RmVersion = "1.1.0" },
+        };
+        composition.Content = [section];
+        Validate(composition, template).ShouldBe([($"/content[{spoof}]", "slot")]);
+
+        const string correct = "example.org::openEHR-EHR-SECTION.allowed.v1.2";
+        section.ArchetypeNodeId = correct;
+        section.ArchetypeDetails.ArchetypeId.Value = correct;
+        Validate(composition, template).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenInternalReferenceWithOwnNodeId_WhenValidating_ThenItsTargetConstraintsApplyAtTheUseSite()
+    {
+        var text = Attribute("value", Primitive("STRING", "C_STRING", "<list>allowed</list>"));
+        var reference = $"""
+            <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>SECTION</rm_type_name>
+            {Occurrences("1", "1")}<node_id>at0002</node_id><target_path>/content[at0001]</target_path></children>
+            """;
+        var target = ComplexObject("SECTION", "at0001", Attribute("name", ComplexObject("DV_TEXT", "", text)));
+        var template = Fixtures.ParseXml(Template(Content(target, reference)));
+        var composition = Root();
+        var useSite = new Section { ArchetypeNodeId = "at0002", Name = new DvText { Value = "allowed" } };
+        composition.Content = [useSite];
+
+        Validate(composition, template).ShouldBeEmpty();
+        useSite.Name.Value = "not allowed";
+        Validate(composition, template).ShouldBe([("/content[at0002]/name/value", "primitive")]);
+    }
+
+    [Fact]
+    public void GivenBrokenReference_WhenOptionalContentIsAbsentOrPresent_ThenReportTheDeclaredReferenceOnce()
+    {
+        var reference = $"""
+            <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>SECTION</rm_type_name>
+            {Occurrences("0", "1")}<node_id>at0002</node_id><target_path>/content[at9999]</target_path></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(reference)));
+        var composition = Root();
+        composition.Content = null;
+        Validate(composition, template).ShouldBe([("/content[at0002]", "internal-reference")]);
+
+        composition.Content = [NamedSection("one")];
+        Validate(composition, template).ShouldBe([("/content[at0002]", "internal-reference")]);
+    }
+
+    [Fact]
+    public void GivenOverlongReferenceChainInAbsentContent_WhenValidating_ThenOnlyFailingStartsAreReported()
+    {
+        static string Chain(int length)
+        {
+            var references = Enumerable.Range(1, length).Select(i => FormattableString.Invariant($"""
+                <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>SECTION</rm_type_name>
+                {Occurrences("0", "1")}<node_id>at{i:0000}</node_id><target_path>/content[at{i + 1:0000}]</target_path></children>
+                """));
+            return Template(Content([.. references, ComplexObject("SECTION", FormattableString.Invariant($"at{length + 1:0000}"))]));
+        }
+
+        var composition = Root();
+        composition.Content = null;
+        Validate(composition, Fixtures.ParseXml(Chain(32))).ShouldBeEmpty();
+
+        var issue = TemplateValidator.Validate(composition, Fixtures.ParseXml(Chain(33))).ShouldHaveSingleItem();
+        (issue.Path, issue.Code).ShouldBe(("/content[at0001]", "internal-reference"));
+        issue.Message.ShouldContain("/content[at0033]");
+
+        Validate(composition, Fixtures.ParseXml(Chain(34))).ShouldBe([
+            ("/content[at0001]", "internal-reference"),
+            ("/content[at0002]", "internal-reference"),
+        ]);
+    }
+
+    [Fact]
+    public void GivenUniqueContent_WhenValidating_ThenSeparatelyAllocatedMembersAreComparedByRmValues()
+    {
+        var template = UniqueContent();
+        var composition = Root();
+        var first = NamedSection("same");
+        first.Items = [NamedSection("one"), NamedSection("two")];
+        var second = NamedSection("same");
+        second.Items = [NamedSection("two"), NamedSection("one")];
+        composition.Content = [first, second];
+
+        Validate(composition, template).ShouldBeEmpty();
+
+        second.Items.Reverse();
+        Validate(composition, template).ShouldBe([("/content[at0001][2]", "cardinality")]);
+    }
+
+    [Fact]
+    public void GivenUniqueContentWithSeparateCycles_WhenValidating_ThenUnprovenUniquenessIsReported()
+    {
+        var composition = Root();
+        var first = NamedSection("loop");
+        first.Items = [first];
+        var second = NamedSection("loop");
+        second.Items = [second];
+        composition.Content = [first, second];
+
+        Validate(composition, UniqueContent()).ShouldBe([("/content", "unsupported-constraint")]);
+    }
+
+    [Fact]
+    public void GivenUniqueContentWithQuantities_WhenValidating_ThenComparisonUsesExactNumericValues()
+    {
+        static Evaluation Entry(double magnitude) => new()
+        {
+            Data = new ItemSingle { Item = new Element { Value = new DvQuantity { Magnitude = magnitude, Units = "kg" } } },
+        };
+
+        var composition = Root();
+        composition.Content = [Entry(0), Entry(double.Epsilon)];
+        Validate(composition, UniqueContent()).ShouldBeEmpty();
+
+        composition.Content = [Entry(0), Entry(-0d)];
+        Validate(composition, UniqueContent()).ShouldBe([("/content[2]", "cardinality")]);
+    }
+
+    [Fact]
+    public void GivenUniqueContentWithEquivalentIntervalClosures_WhenValidating_ThenBothStorageFormsAreDuplicates()
+    {
+        var broad = new DvInterval<DvOrdered> { Lower = new DvCount { Magnitude = 1 }, Upper = new DvCount { Magnitude = 2 } };
+        var narrow = new DvInterval<DvCount> { Lower = new DvCount { Magnitude = 1 }, Upper = new DvCount { Magnitude = 2 } };
+        OpenEhrJson.Serialize(broad).ShouldBe(OpenEhrJson.Serialize(narrow));
+
+        var template = UniqueContent();
+        var composition = Root();
+        composition.Content = [IntervalEntry(narrow), IntervalEntry(new DvInterval<DvCount>
+        {
+            Lower = new DvCount { Magnitude = 1 },
+            Upper = new DvCount { Magnitude = 2 },
+        })];
+        Validate(composition, template).ShouldBe([("/content[at0001][2]", "cardinality")]);
+
+        composition.Content = [IntervalEntry(broad), IntervalEntry(narrow)];
+        Validate(composition, template).ShouldBe([("/content[at0001][2]", "cardinality")]);
+        composition.Content.Reverse();
+        Validate(composition, template).ShouldBe([("/content[at0001][2]", "cardinality")]);
+    }
+
+    [Fact]
+    public void GivenUniqueContentWithDifferentIntervalBounds_WhenValidating_ThenMembersRemainDistinct()
+    {
+        var broad = new DvInterval<DvOrdered> { Lower = new DvCount { Magnitude = 1 }, Upper = new DvCount { Magnitude = 3 } };
+        var narrow = new DvInterval<DvCount> { Lower = new DvCount { Magnitude = 1 }, Upper = new DvCount { Magnitude = 2 } };
+        var composition = Root();
+        composition.Content = [IntervalEntry(broad), IntervalEntry(narrow)];
+        var template = UniqueContent();
+        Validate(composition, template).ShouldBeEmpty();
+
+        broad.Upper = new DvQuantity { Magnitude = 2, Units = "kg" };
+        Validate(composition, template).ShouldBeEmpty();
+
+        broad.Upper = new DvCount { Magnitude = 2 };
+        broad.UpperIncluded = true;
+        Validate(composition, template).ShouldBeEmpty();
+    }
+
+    private static Evaluation IntervalEntry(DataValue interval) => new()
+    {
+        ArchetypeNodeId = "at0001",
+        Data = new ItemSingle { Item = new Element { Value = interval } },
+    };
+
+    [Fact]
+    public void GivenDeepUniqueContent_WhenValidating_ThenComparisonStopsWithAnExplicitFinding()
+    {
+        static Section DeepSection()
+        {
+            var root = NamedSection("root");
+            var location = root;
+            for (var i = 0; i < 256; i++)
+            {
+                var next = NamedSection("nested");
+                location.Items = [next];
+                location = next;
+            }
+
+            return root;
+        }
+
+        var composition = Root();
+        composition.Content = [DeepSection(), DeepSection()];
+        Validate(composition, UniqueContent()).ShouldBe([("/content", "unsupported-constraint")]);
+    }
+
+    private static OperationalTemplate UniqueContent() =>
+        Fixtures.ParseXml(Template(Content().Replace("<is_unique>false</is_unique>", "<is_unique>true</is_unique>", StringComparison.Ordinal)));
+
+    [Fact]
+    public void GivenCycleInConstrainedGraph_WhenValidating_ThenTheBackEdgeIsReported()
+    {
+        var items = Attribute("items", ComplexObject("SECTION", "at0001"));
+        var template = Fixtures.ParseXml(Template(Content(ComplexObject("SECTION", "at0001", items))));
+        var composition = Root();
+        var section = NamedSection("loop");
+        section.Items = [section];
+        composition.Content = [section];
+
+        Validate(composition, template).ShouldBe([("/content[at0001]/items[at0001]", "cycle")]);
+    }
+
+    private static string SlotAssertion(string tag, string pattern) =>
+        $"""
+        <{tag}><expression xsi:type="EXPR_BINARY_OPERATOR"><type>Boolean</type><operator>2007</operator>
+          <precedence_overridden>false</precedence_overridden>
+          <left_operand xsi:type="EXPR_LEAF"><type>String</type><item xsi:type="xs:string" xmlns:xs="http://www.w3.org/2001/XMLSchema">archetype_id/value</item>
+            <reference_type>attribute</reference_type></left_operand>
+          <right_operand xsi:type="EXPR_LEAF"><type>String</type><item xsi:type="C_STRING"><pattern>{pattern}</pattern></item>
+            <reference_type>constraint</reference_type></right_operand>
+        </expression></{tag}>
+        """;
+
+    private static string Content(params string[] children) =>
+        $"""
+        <attributes xsi:type="C_MULTIPLE_ATTRIBUTE"><rm_attribute_name>content</rm_attribute_name>
+          {Existence("0", "1")}
+          <cardinality><is_ordered>true</is_ordered><is_unique>false</is_unique>
+            {Occurrences("1", "2").Replace("occurrences>", "interval>", StringComparison.Ordinal)}
+          </cardinality>{string.Concat(children)}
+        </attributes>
+        """;
+
+    private static string Branch(string pattern) =>
+        ComplexObject("SECTION", "at0001", Attribute("name", ComplexObject("DV_TEXT", "", Attribute("value",
+            Primitive("STRING", "C_STRING", $"<pattern>{pattern}</pattern>")))))
+        .Replace(Occurrences("0", "1"), Occurrences("1", "1"), StringComparison.Ordinal);
+
+    private static Composition Root() => new()
+    {
+        ArchetypeNodeId = RootArchetypeId,
+        ArchetypeDetails = new Archetyped
+        {
+            ArchetypeId = new ArchetypeId { Value = RootArchetypeId },
+            TemplateId = new TemplateId { Value = "synthetic.en.v1" },
+            RmVersion = "1.1.0",
+        },
+    };
+
+    private static Section NamedSection(string name) => new() { ArchetypeNodeId = "at0001", Name = new DvText { Value = name } };
+
+    private static Composition CnfComposition(string fixture) =>
+        OpenEhrJson.Deserialize<Composition>(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cnf-json", fixture + ".json")));
+
+    private static IEnumerable<(string Path, string Code)> Validate(Composition composition, OperationalTemplate template) =>
+        TemplateValidator.Validate(composition, template).Select(issue => (issue.Path, issue.Code));
+}

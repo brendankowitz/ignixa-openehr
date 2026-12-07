@@ -1,7 +1,7 @@
 # Ignixa.OpenEhr.Templates
 
 Parses openEHR operational templates (OPT 1.4, ITS-XML `Template.xsd`) into an immutable constraint
-model (ADR 2612, contract C-OPT@1). Template validation is not part of this library.
+model and validates typed RM compositions (ADR 2612, contract C-OPT@1).
 
 ```csharp
 using var stream = File.OpenRead("vital_signs.opt");
@@ -11,6 +11,120 @@ IReadOnlyList<CObject> nodes = template.FindByPath(
     "/content[openEHR-EHR-OBSERVATION.blood_pressure.v1]/data[at0001]/events[at0006]");
 string? text = template.TermText(bloodPressureRoot, "at0004", "en"); // "Systolic"
 ```
+
+## Composition validation
+
+```csharp
+IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(composition, template);
+```
+
+Call this after construction or deserialization. It does not construct, serialize or change the
+composition, and it does not call terminology services. Keep the mutable RM graph unchanged until
+the call returns. The composition builder still checks construction and does not run template
+validation. Use `RmValidator.CheckMandatory` separately for general RM invariants.
+
+An empty result means the supported constraints pass. Check `Code` in program logic and use
+`Message` for diagnostics. `Path` uses RM attribute names; it qualifies locatables by node id when
+possible and uses 1-based positions within the same-id siblings for repeated ids, or within the
+whole collection for members without an id. Collection-level
+issues use the attribute path. Parse warnings are findings at `/`, with the original warning code
+and OPT line and column; an incomplete OPT cannot pass silently.
+
+- Validation covers archetype-root identity and metadata, RM type conformance, existence,
+  cardinality size and occurrences. An attribute not mentioned in the OPT remains unrestricted;
+  an explicit `0..0` existence prohibits it. A null attribute is absent; a non-null empty list is
+  present and subject to cardinality. Every list member must fit one alternative, and all
+  alternatives' occurrence bounds must admit the same assignment. A failed alternative does not
+  contribute issues when another alternative validates the member.
+- Type, name, code, quantity, ordinal and primitive checks are scoped to the node selected by the
+  constraint tree, including applicable `ARCHETYPE_INTERNAL_REF` targets. Reference preflight reports
+  broken declarations even when the corresponding RM value is absent. Reference resolution is limited
+  to 32 hops and 4096 characters per target path; that length limit does not apply to `FindByPath`.
+  Hop-limit findings point to the starting declaration, not the reference where the budget ran out.
+  Non-locatable nodes such as `ISM_TRANSITION` match by RM type and nested constraints, not OPT node id.
+  `REAL` checks require CLR `double` storage and do not widen `float`.
+  Archetype slots also require the class encoded in the archetype id to match the actual RM class.
+  Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
+  specific include list but does not override it; a specific exclusion still denies a match,
+  including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
+- String patterns must be valid standalone .NET regexes. The validator caches the compiled whole-string
+  matcher for the lifetime of each constraint, with a 100 ms match timeout. Only `ACTIVITY.action_archetype_id`
+  also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
+  escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
+  Temporal checks use the RM ISO
+  8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
+  values from the beginning of their stated precision and normalize explicit offsets; mixed zoned
+  and unzoned times are not comparable. Duration ranges use nominal openEHR magnitudes.
+- Unsupported applicable forms produce `unsupported-constraint`, including external constraint or
+  terminology-set references, negated attributes, unsupported assertion expressions, constrained
+  keyed containers, and uniqueness comparisons that cannot be completed. Unique collections compare
+  RM attributes structurally, including nested ordered lists and maps by ordinal string key regardless
+  of insertion order. Numbers use exact, same-type CLR value equality, with no tolerance or coercion.
+  Compatible interval storage closures compare by their actual bounds and flags when a bound is present.
+  Uniqueness comparison is local to the collection: it stops at depth 128, at 100,000 comparison work
+  units, or when separate cycles prevent establishing equality. Outside a uniqueness check, unrelated
+  RM fields are not visited; cycles or excessive depth in constrained data are reported.
+
+### CNF evidence
+
+Canonical JSON is deserialized only in tests. The matching `nested.en.v1`, `persistent_minimal.en.v1`
+and `composition_evaluation_test` pairs pass, including the supplied no-links variants for the first
+two. Deliberate category mutations fail at `/category/defining_code`. The unchanged
+`nested.en.v1__invalid_opt_doesnt_exist` fixture fails template identity; the unchanged
+`cardinality_of_section__full` fixture has ten sections against an OPT whose `content` cardinality
+allows one.
+
+The matching `clinical_content_validation` pair produces one parser warning at `/`
+(`unaddressable-children`) and **eight additional findings**. Four are genuine `name/value` mismatches
+against the OPT's closed `C_STRING` lists on the top-level
+`openEHR-EHR-EVALUATION.validation_evaliation_test` entries:
+
+| Version | Composition name | Only allowed OPT name |
+|---|---|---|
+| `v0` | `Evaluation #2 with single element structure` | `Validation evaluation wth single` |
+| `v2` | `Evaluation #3 test with tree structure` | `Validation evaluation test with tree` |
+| `v1` | `Evaluation #4 with list structure` | `Validation evaliation test with list` |
+| `v3` | `Evaluation #5 test with table structure` | `Validation evaluation test with table` |
+
+The other four are not name mismatches: the `v3` OPT constrains `ITEM_TABLE.rotated`, which is not an
+RM attribute (`unknown-attribute`), and the top-level instruction, action and observation have
+archetype node ids that differ from their respective OPT archetype ids (`node-id`).
+
+The matching query fixtures `minimal_evaluation_1`–`4`, `minimal_admin_1`–`3`, `minimal_action2_1`–`3`,
+and `minimal_observation_1`–`4` pass unchanged. Each uses its corresponding minimal OPT
+(`minimal_action_2.opt` for `minimal_action2_*`). Mutating each entry's `archetype_details.archetype_id`
+produces an `archetype-id` finding at that entry's path.
+
+All four `minimal_instruction` query fixtures pass unchanged: the activity's `action_archetype_id`
+stores the exact escaped pattern (`openEHR-EHR-ACTION\.minimal\.v1`). The corresponding unescaped
+archetype id also passes by regex match; an unrelated id fails at that attribute.
+
+The `all_types` query fixture against `Test_all_types.opt` accepts the count, quantity, and date-time
+interval bounds and the action's `ISM_TRANSITION`. The unchanged pair has two findings: an external
+SNOMED-CT reference set on the observation's `at0006` code and the instruction description's
+`at0003` date (`2021-10-18` includes a day prohibited by `yyyy-??-XX`). Correcting the date in
+memory leaves only the unsupported terminology check. `all_types_v2` against `Test_all_types_v2.opt`
+has exactly the same two findings, with the unsupported code at the `v2` observation path.
+No vendored fixtures are changed.
+
+The two `__invalid_wrong_structure` files in the canonical directory are malformed JSON and cannot
+be handed to a typed validator. Other CNF composition fixtures supplied only as XML (including the
+minimal entry combinations), or without a supported matching canonical JSON/OPT pair, are not
+positive validator evidence. The runtime validator has no serialization dependency.
+
+**Quantity property audit:** Scanning XML nodes typed `C_DV_QUANTITY` in every tracked vendored
+`.opt` found no property without explicit unit rows. The 32 valid CNF OPTs contained 23 declarations:
+16 with property and rows, two with rows only, and five with neither. The other 18 CNF OPTs contained
+none (two are intentionally empty and could not be parsed as XML). The pinned OpenFHIR blood-pressure
+OPT contained ten, all with property and rows. The two first-party test OPTs were also checked:
+the Templates fixture had one with property and rows; `BloodPressurePosition.opt` had none.
+This scan includes the OPT side of the paired CNF and pinned composition tests; there is no
+property-only declaration to pair or infer a units mapping from. On an applicable property-only
+constraint, the validator reports `unsupported-constraint` at the quantity path instead.
+
+R7 does not cover F26 (unconstrained lexical validation), F27 (server responses) or F28
+(`int[,]` uniqueness, generic slots and partial-vs-zoned temporal comparisons). F5 remains open:
+there is no Laborbericht artifact at the pinned baseline.
 
 ## Model
 
@@ -83,8 +197,8 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
   `FindByPath` path.
 - `RmAttributeName`: the RM attribute the default is for, such as `value`.
 - `RmTypeName`: the default value's `xsi:type`, such as `DV_PROPORTION`.
-- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on),
-  so the library takes no Reference Model dependency. Line breaks are written as character references
+- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on);
+  the parser does not materialize it as an RM value. Line breaks are written as character references
   where needed, so text containing a carriage return (written in the OPT as `&#xD;`) reads back exactly.
 
 Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name

@@ -13,6 +13,21 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 /// </summary>
 public class PrimitiveRestrictionTests
 {
+    [Theory]
+    [InlineData("<code_list/>")]
+    [InlineData("<code_list>  </code_list>")]
+    public void GivenBlankListedCode_WhenParsing_ThenTheCodeElementIsRejected(string list)
+    {
+        var code = "<children xsi:type=\"C_CODE_PHRASE\"><rm_type_name>CODE_PHRASE</rm_type_name>" +
+            Occurrences("1", "1") + "<node_id />" + list + "</children>";
+        var xml = Template(definitionContent: Attribute("code", code));
+
+        var error = Should.Throw<OperationalTemplateParseException>(() => Fixtures.ParseXml(xml));
+
+        error.Message.ShouldContain("code_list");
+        (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, xml.IndexOf("<code_list", StringComparison.Ordinal)));
+    }
+
     internal static readonly OperationalTemplate Restrictions = Fixtures.ParseXml(Template(definitionContent: string.Concat(
         Attribute("string", Primitive("STRING", "C_STRING", "<list>a</list><list>b</list><list_open>true</list_open><assumed_value>b</assumed_value>")),
         Attribute("integer", Primitive("INTEGER", "C_INTEGER", "<list>1</list><list>3</list><assumed_value>3</assumed_value>")),
