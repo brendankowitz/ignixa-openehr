@@ -72,7 +72,9 @@ internal sealed partial class ToFhirRun
             return false;
         }
 
-        var reader = new ConditionReader(this, bindings, attributes, name, condition.Location, fhirPath, match);
+        // The match's own line is bound for the attribute reads, so a path from an aligned ancestor through a repeating
+        // occurrence (history/events/...) reads the match's event, not its siblings.
+        var reader = new ConditionReader(this, bindings.Bind(match), attributes, name, condition.Location, fhirPath, match);
         var read = aligned.Select(reader.Read).ToList();
         if (reader.Unresolved)
         {
