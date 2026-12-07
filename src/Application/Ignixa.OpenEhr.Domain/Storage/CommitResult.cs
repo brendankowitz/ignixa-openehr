@@ -34,7 +34,10 @@ public abstract record CommitResult
     /// <summary>An update or delete targets a versioned object that does not exist in the EHR.</summary>
     public sealed record VersionedObjectNotFound(Guid VersionedObjectUid) : CommitResult;
 
-    /// <summary>A create targets a versioned object uid that already exists.</summary>
+    /// <summary>
+    /// A create targets a versioned object uid that already exists. Versioned object uids are unique per tenant, not
+    /// per EHR, so a uid used by another EHR of the tenant is taken too; the same uid in another tenant is unrelated.
+    /// </summary>
     public sealed record VersionedObjectAlreadyExists(Guid VersionedObjectUid) : CommitResult;
 
     /// <summary>The contribution is for an EHR that does not exist in the tenant (and no new EHR was given).</summary>

@@ -35,7 +35,8 @@ public interface IVersionedObjectStore
 
     /// <summary>
     /// Gets the version with the greatest <see cref="VersionRecord.TimeCommitted"/> not after <paramref name="time"/>,
-    /// or null if there is none.
+    /// or null if there is none. Versions committed at the same instant are told apart by
+    /// <see cref="VersionRecord.Version"/>: the highest one is returned.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<VersionRecord?> GetVersionAtTimeAsync(

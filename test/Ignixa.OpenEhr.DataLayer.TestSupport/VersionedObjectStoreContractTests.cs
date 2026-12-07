@@ -102,6 +102,20 @@ public abstract class VersionedObjectStoreContractTests : OpenEhrStoreContractTe
     }
 
     [Fact]
+    public async Task GivenTwoVersionsCommittedAtTheSameTime_WhenGetVersionAtTimeIsCalled_ThenTheHigherVersionIsReturned()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid, minutes: 10);
+        await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehr.EhrId, compositionUid, 2, TestRm.At(10)));
+
+        (await AtAsync(stores, ehr.EhrId, compositionUid, 9)).ShouldBeNull();
+        (await AtAsync(stores, ehr.EhrId, compositionUid, 10))!.Version.ShouldBe(2);
+        (await AtAsync(stores, ehr.EhrId, compositionUid, 11))!.Version.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task GivenVersionChain_WhenVersionsAreListed_ThenTheyAreOrderedByVersionAscending()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();
