@@ -177,20 +177,26 @@ internal sealed class WriteNode
     public void AttachAt(WriteNode child, int index)
     {
         var oldParent = child._parent;
-        child._parent = this;
         var name = child.Element!.Name;
-        if (!_children.TryGetValue(name, out var children))
-        {
-            children = [];
-            _children.Add(name, children);
-        }
-
-        children.Insert(index, child);
+        var newList = !_children.TryGetValue(name, out var children);
+        children ??= [];
         _journal.Record(() =>
         {
             children.Remove(child);
             child._parent = oldParent;
+            if (newList)
+            {
+                _children.Remove(name);
+            }
         });
+
+        if (newList)
+        {
+            _children.Add(name, children);
+        }
+
+        children.Insert(index, child);
+        child._parent = this;
     }
 
     /// <summary>Removes <paramref name="child"/> from the occurrences of its element (it keeps its parent reference).</summary>
@@ -198,8 +204,8 @@ internal sealed class WriteNode
     {
         var children = _children[child.Element!.Name];
         var index = children.IndexOf(child);
-        children.RemoveAt(index);
         _journal.Record(() => children.Insert(index, child));
+        children.RemoveAt(index);
     }
 
     /// <summary>Makes this pending occurrence stand for <paramref name="occurrence"/> (see <see cref="Resolved"/>).</summary>
