@@ -1,0 +1,114 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineFixtures;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineHarness;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>Slots that re-enter a model: the same occurrence is refused, deeper occurrences are walked up to MaxDepth.</summary>
+public class EngineRecursionTests
+{
+    private const string Time = "2024-02-15T10:00:00Z";
+
+    [Fact]
+    public void GivenASlotThatReentersItsModelAtTheSameNode_WhenMapping_ThenTheReentryIsAPositionedIssueAndTheRestIsMapped()
+    {
+        var repository = Load(
+            TopModel(),
+            MapModel("CLUSTER.c", ClusterArchetype, "Extension", """
+                - name: "text"
+                  with:
+                    fhir: "$fhirRoot.value"
+                    openehr: "$archetype/items[at0001]"
+                - name: "self"
+                  with:
+                    fhir: "$fhirRoot"
+                    openehr: "$archetype"
+                  slotArchetype: "CLUSTER.c"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.c"]));
+
+        var result = Run(repository, TestComposition(Observation(Event(Time, Cluster(ClusterArchetype, Element("at0001", DvText("outer")))))));
+
+        SingleResource(result)["extension"]!.ToJsonString().ShouldBe("""[{"valueString":"outer"}]""");
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Severity, issue.Code, issue.MappingName, issue.FhirPath, issue.Line).ShouldBe(
+            (FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, "self", "Observation.extension", 18));
+        issue.OpenEhrPath.ShouldBe($"/content[{ObservationArchetype}][1]/data[at0001]/events[at0002][1]/data[at0003]/items[{ClusterArchetype}][1]");
+        issue.Message.ShouldContain("re-enters model 'CLUSTER.c'");
+    }
+
+    [Fact]
+    public void GivenASlotThatReentersItsModelAtANestedOccurrence_WhenMapping_ThenEachLevelIsMapped()
+    {
+        var repository = Load(TopModel(), NestingClusterModel(), Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.c"]));
+
+        var result = Run(repository, TestComposition(Observation(Event(Time, Nested(3)))));
+
+        SingleResource(result)["extension"]!.ToJsonString().ShouldBe(
+            """[{"extension":[{"extension":[{"valueString":"level 3"}],"valueString":"level 2"}],"valueString":"level 1"}]""");
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenNestingDeeperThanMaxDepth_WhenMapping_ThenMappingStopsAtTheCapWithOneIssue()
+    {
+        var load = FhirConnectRepository.Load(
+            [TopModel(), NestingClusterModel(), Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.c"])],
+            new FhirConnectLoadOptions { MaxDepth = 8 });
+        load.HasFatal.ShouldBeFalse(string.Join("\n", load.Issues));
+
+        var result = Run(load.Repository, TestComposition(Observation(Event(Time, Nested(12)))));
+
+        var texts = new List<string>();
+        for (var extension = SingleResource(result)["extension"]; extension is not null; extension = extension[0]!["extension"])
+        {
+            texts.Add((string)extension[0]!["valueString"]!);
+        }
+
+        // Mapping frames nest one per slot level plus the level's own mappings: the slot is frame 1, level k's
+        // mappings are frame k + 1, so frame 9 (level 8's mappings) is the first one past the cap.
+        texts.ShouldBe(["level 1", "level 2", "level 3", "level 4", "level 5", "level 6", "level 7"]);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Severity, issue.Code, issue.MappingName).ShouldBe((FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, "text"));
+        issue.Message.ShouldContain("MaxDepth (8)");
+        issue.OpenEhrPath.ShouldNotBeNull().ShouldEndWith($"/items[{ClusterArchetype}][1]");
+    }
+
+    private static FhirConnectSource TopModel() =>
+        MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+            - name: "slot"
+              with:
+                fhir: "$resource.extension"
+                openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[{{ClusterArchetype}}]"
+              slotArchetype: "CLUSTER.c"
+            """);
+
+    private static FhirConnectSource NestingClusterModel() =>
+        MapModel("CLUSTER.c", ClusterArchetype, "Extension", $$"""
+            - name: "text"
+              with:
+                fhir: "$fhirRoot.value"
+                openehr: "$archetype/items[at0001]"
+            - name: "nested"
+              with:
+                fhir: "$fhirRoot.extension"
+                openehr: "$archetype/items[{{ClusterArchetype}}]"
+              slotArchetype: "CLUSTER.c"
+            """);
+
+    /// <summary><paramref name="levels"/> clusters, each holding its level's text and the next cluster.</summary>
+    private static string Nested(int levels)
+    {
+        var cluster = Cluster(ClusterArchetype, Element("at0001", DvText($"level {levels}")));
+        for (var level = levels - 1; level >= 1; level--)
+        {
+            cluster = Cluster(ClusterArchetype, Element("at0001", DvText($"level {level}")), cluster);
+        }
+
+        return cluster;
+    }
+}

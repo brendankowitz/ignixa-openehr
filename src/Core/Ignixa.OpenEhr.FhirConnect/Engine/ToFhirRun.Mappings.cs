@@ -26,6 +26,7 @@ internal sealed partial class ToFhirRun
     /// Runs one mapping: for each openEHR match that passes its <c>openehrCondition</c>, resolves its FHIR target,
     /// writes (a reference, a slot, manual constants or the converted value) and runs its <c>followedBy</c> with
     /// <c>$openehrRoot</c> and <c>$fhirRoot</c> bound to that match and target. <c>fhir-&gt;openehr</c> mappings do not apply.
+    /// A mapping frame nested deeper than the load's MaxDepth is not run; the first such frame is reported.
     /// </summary>
     private void Execute(Mapping mapping, MappingScope scope)
     {
@@ -34,14 +35,33 @@ internal sealed partial class ToFhirRun
             return;
         }
 
-        using var attribution = Issues.Attribute(mapping.Name, null);
-        foreach (var match in Matches(mapping, scope))
+        if (_depth >= _maxDepth)
         {
-            if (Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
+            if (!_depthReported)
             {
-                using var occurrence = Issues.Attribute(mapping.Name, match.Path.Text);
-                ExecuteOccurrence(mapping, match, scope);
+                _depthReported = true;
+                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"the mappings nest deeper than MaxDepth ({_maxDepth}), so this mapping and any other past that depth are not applied", scope.FhirRoot.PathText, scope.OpenEhrRoot.Path.Text);
             }
+
+            return;
+        }
+
+        _depth++;
+        try
+        {
+            using var attribution = Issues.Attribute(mapping.Name, null);
+            foreach (var match in Matches(mapping, scope))
+            {
+                if (Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
+                {
+                    using var occurrence = Issues.Attribute(mapping.Name, match.Path.Text);
+                    ExecuteOccurrence(mapping, match, scope);
+                }
+            }
+        }
+        finally
+        {
+            _depth--;
         }
     }
 
@@ -147,6 +167,8 @@ internal sealed partial class ToFhirRun
     /// A <c>slotArchetype</c> or <c>slotContext</c>: runs <paramref name="model"/> with <c>$archetype</c> at the slot node.
     /// A hierarchy split of the slotted model does not create resources (the slot writes into the current one); when it
     /// selects exactly one occurrence that occurrence stays bound, otherwise the split is reported and not applied.
+    /// A slot that re-enters a model (in the same context) at the occurrence that model is already mapping would never
+    /// end; it is reported and not applied. Entering the model again at another occurrence (a nested cluster) is allowed.
     /// </summary>
     private void EnterModel(EffectiveModel model, ResolvedContext context, Mapping slot, RmSelection match, MappingScope inner)
     {
@@ -155,6 +177,25 @@ internal sealed partial class ToFhirRun
             return;
         }
 
+        var entry = (context, model, match.Path.Text);
+        if (!_enteredModels.Add(entry))
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, slot.Name, slot.Location, $"the slot re-enters model '{model.Name}' at the occurrence it is already mapping, so it is not applied again", inner.FhirRoot.PathText, match.Path.Text);
+            return;
+        }
+
+        try
+        {
+            RunEnteredModel(model, context, slot, match, inner);
+        }
+        finally
+        {
+            _enteredModels.Remove(entry);
+        }
+    }
+
+    private void RunEnteredModel(EffectiveModel model, ResolvedContext context, Mapping slot, RmSelection match, MappingScope inner)
+    {
         if (match.Node is Locatable { ArchetypeNodeId: var nodeId } && model.Spec.OpenEhrArchetype is { } archetypeId && nodeId != archetypeId)
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, slot.Name, slot.Location, $"the slot holds a {match.RmTypeName} of another archetype than model '{model.Name}' maps, so the model is not applied", inner.FhirRoot.PathText, match.Path.Text);

@@ -38,7 +38,7 @@ public sealed class FhirConnectEngine(FhirConnectRepository repository, IDataTyp
         ArgumentNullException.ThrowIfNull(context);
         context.CancellationToken.ThrowIfCancellationRequested();
 
-        var run = new ToFhirRun(composition, _converter, context);
+        var run = new ToFhirRun(composition, _converter, context, _repository.MaxDepth);
         JsonObject? bundle = null;
         if (_repository.TryGetRootContextByTemplateId(templateId, out var resolved, out var ambiguity))
         {

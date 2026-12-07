@@ -39,11 +39,17 @@ internal sealed partial class ToFhirRun
     private readonly RmSelection _root;
     private readonly string? _compositionUid;
     private readonly HashSet<(EffectiveModel Model, string Problem)> _reportedModelProblems = [];
+    private readonly HashSet<(ResolvedContext Context, EffectiveModel Model, string Occurrence)> _enteredModels = [];
+    private readonly int _maxDepth;
+    private int _depth;
+    private bool _depthReported;
 
-    public ToFhirRun(Composition composition, IDataTypeConverter converter, ToFhirContext context)
+    /// <param name="maxDepth">The deepest nesting of mapping frames (<see cref="FhirConnectLoadOptions.MaxDepth"/> of the load).</param>
+    public ToFhirRun(Composition composition, IDataTypeConverter converter, ToFhirContext context, int maxDepth)
     {
         _converter = converter;
         _context = context;
+        _maxDepth = maxDepth;
         _bundle = new FhirBundleBuilder(Issues);
         _root = PathReader.Select(composition, RootPath)[0];
         _compositionUid = composition.Uid?.Value;
