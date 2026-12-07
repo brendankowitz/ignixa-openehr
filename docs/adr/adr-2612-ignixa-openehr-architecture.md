@@ -146,6 +146,7 @@ docs/adr, docs/guides
   - **Skeleton.** The OPT supplies each node's RM type, `archetype_node_id`, `name` and `archetype_details`. Where the OPT allows more than one type, the builder needs a type hint and raises an error without one.
   - **Occurrence handles.** These bind repeated nodes, so values for the same repetition land in one node.
   - **Finalization.** `Finalize()` completes mandatory attributes from the context and validates them. A missing source for a mandatory attribute is an error that names the path.
+- **Commit validation (parent decision).** Success from `CompositionBuilder` does not establish template validity. Every composition commit must run `RmValidator` for RM checks and `TemplateValidator` against the applicable OPT before storing the composition.
 
 **5. Versioning and the openEHR REST API.**
 - **Path prefix.** Routes live under `/tenant/{tenantId}/openehr/v1`. In single-tenant mode, `/openehr/v1` is also accepted. Tenant 0 is reserved and never exposed.
