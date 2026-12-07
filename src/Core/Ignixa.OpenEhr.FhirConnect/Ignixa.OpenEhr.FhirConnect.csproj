@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>true</IsPackable>
+    <Description>FHIR Connect v1.0.0 mapping files for Ignixa openEHR: safe YAML loading, JSON Schema validation, a typed mapping model and the v0.1 feature checks.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" />
+    <PackageReference Include="JsonSchema.Net" />
+  </ItemGroup>
+
+  <!-- The pinned FHIR Connect schemas are linked from vendor/, never copied (see vendor/fhirconnect-spec/SOURCE.md). -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\..\..\vendor\fhirconnect-spec\schemas\*.schema.json"
+                      LogicalName="Ignixa.OpenEhr.FhirConnect.Schemas.%(Filename)%(Extension)"
+                      Link="Schemas\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.FhirConnect.Tests" />
+  </ItemGroup>
+
+</Project>
