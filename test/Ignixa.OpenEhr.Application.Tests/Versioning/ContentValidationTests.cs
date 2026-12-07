@@ -99,6 +99,29 @@ public sealed class ContentValidationTests
     }
 
     [Fact]
+    public async Task GivenCompositionWhoseIncompleteUidIsAlsoTheComposerReferenceId_WhenCreatingIt_ThenInvalidAtTheReferencePathAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+
+        // One instance in two places: the validator visits it once, under /uid, which the server replaces on a create.
+        var incomplete = new HierObjectId();
+        composition.Uid = incomplete;
+        composition.Composer = new PartyIdentified
+        {
+            Name = "Test composer",
+            ExternalRef = new PartyRef { Namespace = "staff", Type = "PERSON", Id = incomplete },
+        };
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
+            new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("/composer/external_ref/id/value: ");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
     public async Task GivenContributionVersionMissingMandatoryAttributes_WhenCommitting_ThenInvalidForThatVersionAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);

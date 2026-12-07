@@ -194,6 +194,16 @@ internal sealed partial record VersionPlan(
             status.Subject ??= new PartySelf();
         }
 
+        // The check above skips what the server fills in, by path; but the validator visits a shared instance once, at
+        // its first path, so an incomplete uid that is also used deeper in the graph is reported only under /uid and
+        // skipped. The copy is a tree with the server's values in place, so checking it with nothing skipped catches that.
+        List<string> incomplete = [.. RmValidator.CheckMandatory(copy).Select(issue => $"{issue.Path}: {issue.Message}")];
+        if (incomplete.Count > 0)
+        {
+            errors.AddRange(incomplete);
+            return null;
+        }
+
         return copy;
     }
 
