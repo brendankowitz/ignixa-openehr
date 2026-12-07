@@ -13,6 +13,52 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <summary>Values: the FHIR type chosen for a data value, null flavours, and how data-type converter results are carried.</summary>
 public class EngineValueTests
 {
+    [Fact]
+    public void GivenAYearZeroDateTime_WhenTheWriterRefusesTheConvertedValue_ThenTheValueIsAbsentAndFidelityIsUnmapped()
+    {
+        var result = Run(SingleMapping("$resource.effective.as(dateTime)"), WithElement(DvDateTime("0000-01-01T10:00:00Z")));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.Severity, issue.MappingName, issue.FhirPath).ShouldBe(
+            (FhirConnectIssueCodes.InvalidValue, FhirConnectIssueSeverity.Warning, "value", "Observation.effective.as(dateTime)"));
+        issue.DataTypeIssue.ShouldBeNull();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenARefusedPrimitiveConstant_WhenALaterWriteSucceeds_ThenTheValueIsKeptAndFidelityRemainsUnmapped(bool manual)
+    {
+        var refused = manual ? """
+            - name: refused
+              with: { fhir: "$resource" }
+              manual:
+                - name: flag
+                  fhir:
+                    - { path: "value.as(boolean)", value: "invalid" }
+            """ : """
+            - name: refused
+              with: { fhir: "$resource.value.as(boolean)", value: "invalid" }
+            """;
+        const string Accepted = """
+            - name: accepted
+              with: { fhir: "$resource.status", value: "final" }
+            """;
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", refused + "\n" + Accepted),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        var resource = SingleResource(result);
+        resource.ContainsKey("valueBoolean").ShouldBeFalse();
+        Text(resource, "status").ShouldBe("final");
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.Severity, issue.MappingName).ShouldBe((FhirConnectIssueCodes.InvalidValue, FhirConnectIssueSeverity.Warning, "refused"));
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
     [Theory]
     [InlineData("", new[] { "DV_CODED_TEXT.defining_code.terminology_id", "DV_CODED_TEXT.defining_code.preferred_term", "DV_CODED_TEXT.value" })]
     [InlineData("/value/defining_code", new[] { "CODE_PHRASE.terminology_id", "CODE_PHRASE.preferred_term" })]

@@ -14,6 +14,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// <summary>Writing values: converted data values (C-DT@1), null flavours and manual constants.</summary>
 internal sealed partial class ToFhirRun
 {
+    /// <summary>True once the converter produced no value or the writer refused a value or primitive constant outright.</summary>
+    public bool HasUnmappedValue { get; private set; }
+
     /// <summary>
     /// Converts the data value an openEHR match holds with the data-type converter and writes it. Each converter issue
     /// is carried as a <see cref="FhirConnectIssueCodes.DataType"/> issue (an unmapped value writes nothing). A match that
@@ -97,9 +100,9 @@ internal sealed partial class ToFhirRun
                 Redacted(issue));
         }
 
-        if (result.Value is { } converted)
+        if (result.Value is not { } converted || !position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement))
         {
-            position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement);
+            HasUnmappedValue = true;
         }
     }
 
@@ -146,7 +149,7 @@ internal sealed partial class ToFhirRun
     {
         if (target is WriterPosition position)
         {
-            position.Writer.SetPrimitive(position.Target, constant);
+            WritePrimitive(position, constant);
         }
         else
         {
@@ -165,11 +168,19 @@ internal sealed partial class ToFhirRun
         switch (ResolveTarget(entry.Path, inner, mapping.Name, item.Location, match.Path.Text, shared))
         {
             case WriterPosition position:
-                position.Writer.SetPrimitive(position.Target, entry.Value);
+                WritePrimitive(position, entry.Value);
                 break;
             case BundlePosition bundle:
                 Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, item.Location, $"a manual constant cannot be written at {bundle.PathText}", bundle.PathText, match.Path.Text);
                 break;
+        }
+    }
+
+    private void WritePrimitive(WriterPosition position, string value)
+    {
+        if (!position.Writer.SetPrimitive(position.Target, value))
+        {
+            HasUnmappedValue = true;
         }
     }
 

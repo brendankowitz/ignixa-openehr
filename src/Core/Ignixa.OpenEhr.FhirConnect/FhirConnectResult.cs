@@ -13,8 +13,8 @@ namespace Ignixa.OpenEhr.FhirConnect;
 /// The constructor enforces the result's invariants, so every instance is consistent: <see cref="Value"/> is null exactly
 /// when an issue is <see cref="FhirConnectIssueSeverity.Fatal"/>, and then <see cref="Fidelity"/> is
 /// <see cref="Fidelity.Unmapped"/>; <see cref="Fidelity.Lossless"/> exactly when there is no issue. With a value,
-/// <see cref="Fidelity.Unmapped"/> means at least one source value had no FHIR representation (a data-type issue whose
-/// converter severity is fatal); the rest was still converted.
+/// <see cref="Fidelity.Unmapped"/> means the converter could not represent a source value, or the writer refused a
+/// converted value or primitive constant outright; the Bundle still contains the successful writes.
 /// </remarks>
 public sealed class FhirConnectResult<T>
     where T : class

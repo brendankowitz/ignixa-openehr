@@ -67,7 +67,7 @@ public sealed class FhirConnectEngine(FhirConnectRepository repository, IDataTyp
 
         FhirConnectIssue[] issues = [.. run.Issues];
         var fatal = issues.Any(issue => issue.Severity == FhirConnectIssueSeverity.Fatal);
-        var fidelity = fatal || issues.Any(issue => issue.DataTypeIssue is { Severity: ConversionIssueSeverity.Fatal }) ? Fidelity.Unmapped
+        var fidelity = fatal || run.HasUnmappedValue ? Fidelity.Unmapped
             : issues.Length > 0 ? Fidelity.Lossy
             : Fidelity.Lossless;
         return new FhirConnectResult<JsonObject>(fatal ? null : bundle, fidelity, issues);
