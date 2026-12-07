@@ -262,6 +262,38 @@ public class EngineResultTests
     }
 
     [Fact]
+    public void GivenAVersionUid_WhenRequestingResourceIds_ThenTheObjectIdPartIsAvailableWithoutLosingTheFullUid()
+    {
+        var composition = TwoNotes();
+        const string Version = "1.2.840.113556.1.4::example.org::3.1.2";
+        composition.Uid!.Value = Version;
+        List<ResourceIdRequest> requests = [];
+        var context = new ToFhirContext { ResourceIdProvider = request => { requests.Add(request); return null; } };
+
+        Run(SplitRepository(), composition, context);
+
+        requests.Count.ShouldBe(2);
+        requests.ShouldAllBe(request => request.VersionedObjectUid == "1.2.840.113556.1.4" && request.CompositionUid == Version);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515")]
+    [InlineData("1.2.840::example.org::invalid")]
+    public void GivenNoParsableVersionUid_WhenRequestingResourceIds_ThenThereIsNoVersionedObjectUid(string? uid)
+    {
+        var composition = TwoNotes();
+        composition.Uid = uid is null ? null : new Ignixa.OpenEhr.Rm.HierObjectId { Value = uid };
+        List<ResourceIdRequest> requests = [];
+        var context = new ToFhirContext { ResourceIdProvider = request => { requests.Add(request); return null; } };
+
+        Run(SplitRepository(), composition, context);
+
+        requests.Count.ShouldBe(2);
+        requests.ShouldAllBe(request => request.VersionedObjectUid == null && request.CompositionUid == uid);
+    }
+
+    [Fact]
     public void GivenSameNamedEntryMappingsInvokedAtTheSameSource_WhenHashingRequests_ThenIdsAreDistinctAndRepeatable()
     {
         var repository = Load(
@@ -303,7 +335,7 @@ public class EngineResultTests
             ResourceIdProvider = request =>
             {
                 requests.Add(request);
-                var bytes = System.Text.Encoding.UTF8.GetBytes($"{request.CompositionUid}|{request.MappingName}|{request.OccurrenceKey}");
+                var bytes = System.Text.Encoding.UTF8.GetBytes($"{request.VersionedObjectUid.ShouldNotBeNull()}|{request.MappingName}|{request.OccurrenceKey}");
                 return new ResourceIdentity(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), null);
             },
         };
@@ -323,7 +355,12 @@ public class EngineResultTests
                 ("T/COMPOSITION.p/outer%2Egroup.followedBy.entry", "/#2"),
             ]);
         first.Issues.ShouldBeEmpty();
-        Run(repository, TwoNotes(), context).Value.ShouldNotBeNull().ToJsonString().ShouldBe(bundle.ToJsonString());
+        var revision = TwoNotes();
+        revision.Uid!.Value = "8849182c-82ad-4088-a07f-48ead4180515::test.example::2";
+        var revisedBundle = Run(repository, revision, context).Value.ShouldNotBeNull();
+        Resources(revisedBundle).Select(resource => (string?)resource["id"]).ShouldBe(ids);
+        revisedBundle.ToJsonString().ShouldBe(bundle.ToJsonString());
+        requests.TakeLast(6).ShouldAllBe(request => request.CompositionUid == revision.Uid.Value);
     }
 
     [Fact]
