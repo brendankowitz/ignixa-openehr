@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Net;
+using System.Net.Http.Headers;
 using Ignixa.OpenEhr.Client.Tests.TestSupport;
 
 namespace Ignixa.OpenEhr.Client.Tests;
@@ -75,4 +76,101 @@ public sealed class AuthenticationTests
         exception.Message.ShouldBe("The access token provider returned a value that is not a valid bearer token.");
         handler.Requests.ShouldBeEmpty();
     }
+
+    [Fact]
+    public async Task GivenHttpServerRootAndToken_WhenSendingWithDefaults_ThenRefusesBeforeSendingWithoutEchoingTokenOrUri()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrJson);
+        var client = new OpenEhrClient(new HttpClient(handler), HttpRoot, _ => ValueTask.FromResult<string?>(SecretToken));
+
+        InvalidOperationException exception = await Should.ThrowAsync<InvalidOperationException>(() => client.GetEhrAsync(Fixtures.EhrId));
+
+        exception.Message.ShouldBe(InsecureTransportMessage);
+        exception.ToString().ShouldNotContain(SecretToken);
+        exception.ToString().ShouldNotContain("insecure-ehr.example.org");
+        exception.InnerException.ShouldBeNull();
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenHttpServerRootTokenAndExplicitDefault_WhenSending_ThenRefusesBeforeSending()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrJson);
+        var client = new OpenEhrClient(new HttpClient(handler), HttpRoot, _ => ValueTask.FromResult<string?>(SecretToken), allowInsecureCredentialTransport: false);
+
+        InvalidOperationException exception = await Should.ThrowAsync<InvalidOperationException>(() => client.GetEhrAsync(Fixtures.EhrId));
+
+        exception.Message.ShouldBe(InsecureTransportMessage);
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenHttpsServerRootAndToken_WhenInsecureTransportNotAllowed_ThenSendsBearer()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrJson);
+        var client = new OpenEhrClient(
+            new HttpClient(handler),
+            OpenEhrServiceAddress.SingleTenant(new Uri("https://ehr.example.org")),
+            _ => ValueTask.FromResult<string?>(SecretToken),
+            allowInsecureCredentialTransport: false);
+
+        await client.GetEhrAsync(Fixtures.EhrId);
+
+        handler.SingleRequest.Uri.ShouldStartWith("https://");
+        handler.SingleRequest.Header("Authorization").ShouldBe($"Bearer {SecretToken}");
+    }
+
+    [Fact]
+    public async Task GivenHttpServerRootAndProviderReturnsNull_WhenInsecureTransportNotAllowed_ThenSendsWithoutAuthorization()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrJson);
+        var client = new OpenEhrClient(new HttpClient(handler), HttpRoot, _ => ValueTask.FromResult<string?>(null), allowInsecureCredentialTransport: false);
+
+        await client.GetEhrAsync(Fixtures.EhrId);
+
+        handler.SingleRequest.Uri.ShouldStartWith("http://");
+        handler.SingleRequest.Header("Authorization").ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenHttpServerRootAndNoProvider_WhenInsecureTransportNotAllowed_ThenSendsWithoutAuthorization()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrJson);
+        var client = new OpenEhrClient(new HttpClient(handler), HttpRoot, accessTokenProvider: null, allowInsecureCredentialTransport: false);
+
+        await client.GetEhrAsync(Fixtures.EhrId);
+
+        handler.SingleRequest.Header("Authorization").ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenHttpServerRootTokenAndInsecureTransportAllowed_WhenSending_ThenSendsBearer()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrJson);
+        var client = new OpenEhrClient(new HttpClient(handler), HttpRoot, _ => ValueTask.FromResult<string?>(SecretToken), allowInsecureCredentialTransport: true);
+
+        await client.GetEhrAsync(Fixtures.EhrId);
+
+        handler.SingleRequest.Uri.ShouldStartWith("http://");
+        handler.SingleRequest.Header("Authorization").ShouldBe($"Bearer {SecretToken}");
+    }
+
+    [Fact]
+    public async Task GivenHttpServerRootAndCallerDefaultAuthorization_WhenInsecureTransportNotAllowed_ThenCallerHeaderIsNotInspected()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrJson);
+        var httpClient = new HttpClient(handler);
+        httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "caller-owned");
+        var client = new OpenEhrClient(httpClient, HttpRoot, accessTokenProvider: null, allowInsecureCredentialTransport: false);
+
+        await client.GetEhrAsync(Fixtures.EhrId);
+
+        handler.SingleRequest.Header("Authorization").ShouldBe("Bearer caller-owned");
+    }
+    private const string SecretToken = "secret-token-value";
+
+    private const string InsecureTransportMessage =
+        "The access token was not sent because the request is not HTTPS. Use an https server root, or allow insecure credential transport for development only.";
+
+    private static readonly OpenEhrServiceAddress HttpRoot = OpenEhrServiceAddress.SingleTenant(new Uri("http://insecure-ehr.example.org"));
 }

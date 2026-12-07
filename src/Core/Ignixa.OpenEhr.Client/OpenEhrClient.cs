@@ -36,8 +36,20 @@ namespace Ignixa.OpenEhr.Client;
 /// takes precedence over <see cref="HttpClient.DefaultRequestHeaders"/>. A null result adds no <c>Authorization</c>
 /// header but does not suppress one either: an <c>Authorization</c> in the <see cref="HttpClient"/>'s
 /// <see cref="HttpClient.DefaultRequestHeaders"/>, or one added by a handler in its pipeline, is still sent.
+/// A non-null result is refused with <see cref="InvalidOperationException"/>, before anything is sent, when the request
+/// URI is not HTTPS, unless <paramref name="allowInsecureCredentialTransport"/> is set.
 /// </param>
-public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress address, Func<CancellationToken, ValueTask<string?>>? accessTokenProvider = null)
+/// <param name="allowInsecureCredentialTransport">
+/// Sends the provider's token over plain HTTP too. For local development or a private network such as a Docker Compose
+/// network only: anyone who can observe the traffic can replay the token. It governs only the provider's token; an
+/// <c>Authorization</c> header from the <see cref="HttpClient"/>'s default headers or handlers is the caller's and is
+/// never inspected.
+/// </param>
+public sealed class OpenEhrClient(
+    HttpClient httpClient,
+    OpenEhrServiceAddress address,
+    Func<CancellationToken, ValueTask<string?>>? accessTokenProvider = null,
+    bool allowInsecureCredentialTransport = false)
 {
     private const string Json = "application/json";
     private const string Xml = "application/xml";
@@ -481,6 +493,13 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
         if (token is null)
         {
             return;
+        }
+
+        // The initial request URI decides; redirects and the transport below are the HttpClient's.
+        if (request.RequestUri!.Scheme != Uri.UriSchemeHttps && !allowInsecureCredentialTransport)
+        {
+            throw new InvalidOperationException(
+                "The access token was not sent because the request is not HTTPS. Use an https server root, or allow insecure credential transport for development only.");
         }
 
         if (!HeaderText.IsVisible(token))
