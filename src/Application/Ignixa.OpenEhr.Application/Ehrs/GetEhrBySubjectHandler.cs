@@ -1,0 +1,33 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Medino;
+
+namespace Ignixa.OpenEhr.Application.Ehrs;
+
+/// <summary>Handles <see cref="GetEhrBySubjectQuery"/>.</summary>
+public sealed class GetEhrBySubjectHandler(ISubjectLinkStore subjectLinks, IEhrStore ehrs, IVersionedObjectStore versionedObjects)
+    : IRequestHandler<GetEhrBySubjectQuery, OpenEhrResult<EhrView>>
+{
+    private readonly ISubjectLinkStore _subjectLinks = subjectLinks ?? throw new ArgumentNullException(nameof(subjectLinks));
+    private readonly VersionedObjectReader _reader = new(ehrs, versionedObjects);
+
+    public async Task<OpenEhrResult<EhrView>> HandleAsync(GetEhrBySubjectQuery request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Subject);
+        Guid? ehrId = await _subjectLinks.FindEhrIdAsync(request.TenantId, request.Subject, cancellationToken);
+        if (ehrId is null)
+        {
+            return new OpenEhrProblem.NotFound(
+                $"No EHR has subject '{request.Subject.Id}' in namespace '{request.Subject.Namespace}'.");
+        }
+
+        OpenEhrResult<EhrRecord> ehr = await _reader.GetEhrAsync(request.TenantId, ehrId.Value, cancellationToken);
+        return ehr.IsSuccess ? await _reader.GetEhrViewAsync(request.TenantId, ehr.Value, cancellationToken) : ehr.Problem;
+    }
+}

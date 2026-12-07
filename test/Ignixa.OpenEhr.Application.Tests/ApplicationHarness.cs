@@ -1,0 +1,135 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.DataLayer.InMemory;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Application.Tests;
+
+/// <summary>
+/// Every handler, constructed directly over one <see cref="InMemoryOpenEhrStore"/> and a <see cref="ManualTimeProvider"/>.
+/// Tenant 1 uses the default system id; tenant 2 has its own.
+/// </summary>
+public sealed class ApplicationHarness
+{
+    public const string SystemIdA = "ignixa-openehr";
+    public const string SystemIdB = "tenant-two.example";
+
+    public static readonly TenantId TenantA = new(1);
+    public static readonly TenantId TenantB = new(2);
+
+    public ApplicationHarness()
+    {
+        Options = new OpenEhrApplicationOptions();
+        Options.TenantSystemIds[TenantB.Value] = SystemIdB;
+        SystemIds = new ConfiguredSystemIdProvider(Options);
+        Store = new InMemoryOpenEhrStore();
+        Time = new ManualTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
+
+        CreateEhr = new CreateEhrHandler(Store, Store, Store, SystemIds, Options, Time);
+        CreateEhrWithId = new CreateEhrWithIdHandler(Store, Store, Store, SystemIds, Options, Time);
+        GetEhr = new GetEhrHandler(Store, Store);
+        GetEhrBySubject = new GetEhrBySubjectHandler(Store, Store, Store);
+        GetEhrStatus = new GetEhrStatusHandler(Store, Store);
+        UpdateEhrStatus = new UpdateEhrStatusHandler(Store, Store, Store, SystemIds, Options, Time);
+        CreateComposition = new CreateCompositionHandler(Store, Store, Store, SystemIds, Options, Time);
+        UpdateComposition = new UpdateCompositionHandler(Store, Store, Store, SystemIds, Options, Time);
+        DeleteComposition = new DeleteCompositionHandler(Store, Store, Store, SystemIds, Options, Time);
+        GetComposition = new GetCompositionHandler(Store, Store);
+        GetVersionedObject = new GetVersionedObjectHandler(Store, Store);
+        GetRevisionHistory = new GetRevisionHistoryHandler(Store, Store);
+        GetVersion = new GetVersionHandler(Store, Store);
+        CommitContribution = new CommitContributionHandler(Store, Store, Store, SystemIds, Options, Time);
+        GetContribution = new GetContributionHandler(Store, Store, Store);
+    }
+
+    public OpenEhrApplicationOptions Options { get; }
+
+    public ConfiguredSystemIdProvider SystemIds { get; }
+
+    public InMemoryOpenEhrStore Store { get; }
+
+    public ManualTimeProvider Time { get; }
+
+    public CreateEhrHandler CreateEhr { get; }
+
+    public CreateEhrWithIdHandler CreateEhrWithId { get; }
+
+    public GetEhrHandler GetEhr { get; }
+
+    public GetEhrBySubjectHandler GetEhrBySubject { get; }
+
+    public GetEhrStatusHandler GetEhrStatus { get; }
+
+    public UpdateEhrStatusHandler UpdateEhrStatus { get; }
+
+    public CreateCompositionHandler CreateComposition { get; }
+
+    public UpdateCompositionHandler UpdateComposition { get; }
+
+    public DeleteCompositionHandler DeleteComposition { get; }
+
+    public GetCompositionHandler GetComposition { get; }
+
+    public GetVersionedObjectHandler GetVersionedObject { get; }
+
+    public GetRevisionHistoryHandler GetRevisionHistory { get; }
+
+    public GetVersionHandler GetVersion { get; }
+
+    public CommitContributionHandler CommitContribution { get; }
+
+    public GetContributionHandler GetContribution { get; }
+
+    public static DvCodedText OpenEhrCoded(string code, string rubric) =>
+        new()
+        {
+            Value = rubric,
+            DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = OpenEhrTerms.TerminologyId }, CodeString = code },
+        };
+
+    public static AuditInput ChangeType(string code, string rubric = "any rubric") => new(ChangeType: OpenEhrCoded(code, rubric));
+
+    public async Task<EhrView> CreateEhrAsync(TenantId tenantId, EhrStatus? status = null)
+    {
+        OpenEhrResult<EhrView> result = await CreateEhr.HandleAsync(
+            new CreateEhrCommand(tenantId, status, AuditInput.Empty), CancellationToken.None);
+        return result.Value;
+    }
+
+    public async Task<VersionView> CreateCompositionAsync(TenantId tenantId, Guid ehrId, string name = "Test composition")
+    {
+        OpenEhrResult<VersionView> result = await CreateComposition.HandleAsync(
+            new CreateCompositionCommand(tenantId, ehrId, DataLayer.TestSupport.OpenEhrTestRm.Composition(name), AuditInput.Empty),
+            CancellationToken.None);
+        return result.Value;
+    }
+
+    public async Task<VersionView> UpdateCompositionAsync(
+        TenantId tenantId, Guid ehrId, ObjectVersionId preceding, string name = "Updated composition")
+    {
+        OpenEhrResult<VersionView> result = await UpdateComposition.HandleAsync(
+            new UpdateCompositionCommand(
+                tenantId,
+                ehrId,
+                Guid.Parse(preceding.ObjectIdPart),
+                preceding,
+                DataLayer.TestSupport.OpenEhrTestRm.Composition(name),
+                AuditInput.Empty),
+            CancellationToken.None);
+        return result.Value;
+    }
+
+    public async Task<VersionView> DeleteCompositionAsync(TenantId tenantId, Guid ehrId, ObjectVersionId preceding)
+    {
+        OpenEhrResult<VersionView> result = await DeleteComposition.HandleAsync(
+            new DeleteCompositionCommand(tenantId, ehrId, preceding, AuditInput.Empty), CancellationToken.None);
+        return result.Value;
+    }
+}

@@ -1,0 +1,66 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.DataLayer.TestSupport;
+using Ignixa.OpenEhr.Domain;
+
+namespace Ignixa.OpenEhr.Application.Tests.Compositions;
+
+/// <summary>
+/// A concurrent writer commits after a handler has checked the preceding version but before it commits; the store's
+/// own precondition check then rejects the write, and the handler reports the same typed problem.
+/// </summary>
+public sealed class ConcurrentCommitTests
+{
+    private static readonly TenantId Tenant = ApplicationHarness.TenantA;
+    private readonly ApplicationHarness _app = new();
+    private readonly InterleavingVersionedObjectStore _interleaving;
+
+    public ConcurrentCommitTests()
+    {
+        _interleaving = new InterleavingVersionedObjectStore(_app.Store);
+    }
+
+    [Fact]
+    public async Task GivenConcurrentUpdateAfterTheCheck_WhenUpdating_ThenVersionConflictCarriesTheConcurrentVersion()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        VersionView? concurrent = null;
+        _interleaving.AfterNextLatestRead(
+            Guid.Parse(first.Uid.ObjectIdPart),
+            async () => concurrent = await _app.UpdateCompositionAsync(Tenant, ehr.EhrId, first.Uid, "Concurrent"));
+        var handler = new UpdateCompositionHandler(_app.Store, _interleaving, _app.Store, _app.SystemIds, _app.Options, _app.Time);
+
+        OpenEhrResult<VersionView> result = await handler.HandleAsync(
+            new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, OpenEhrTestRm.Composition(), AuditInput.Empty),
+            CancellationToken.None);
+
+        concurrent.ShouldNotBeNull();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(concurrent.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenConcurrentUpdateAfterTheCheck_WhenDeleting_ThenNotLatestCarriesTheConcurrentVersion()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        VersionView? concurrent = null;
+        _interleaving.AfterNextLatestRead(
+            Guid.Parse(first.Uid.ObjectIdPart),
+            async () => concurrent = await _app.UpdateCompositionAsync(Tenant, ehr.EhrId, first.Uid, "Concurrent"));
+        var handler = new DeleteCompositionHandler(_app.Store, _interleaving, _app.Store, _app.SystemIds, _app.Options, _app.Time);
+
+        OpenEhrResult<VersionView> result = await handler.HandleAsync(
+            new DeleteCompositionCommand(Tenant, ehr.EhrId, first.Uid, AuditInput.Empty), CancellationToken.None);
+
+        concurrent.ShouldNotBeNull();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotLatest>().LatestVersionUid.Value.ShouldBe(concurrent.Uid.Value);
+        (await _app.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, first.Uid.ObjectIdPart, null), CancellationToken.None))
+            .Value.IsDeleted.ShouldBeFalse();
+    }
+}

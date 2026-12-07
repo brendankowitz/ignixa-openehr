@@ -1,0 +1,190 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Application.Versioning;
+
+/// <summary>
+/// One version a request asks to commit, with its input validated but the store not yet consulted. The factories turn
+/// every user-input mistake into <see cref="OpenEhrProblem.Invalid"/>, so that <see cref="ContributionCommitter"/> only
+/// ever builds well-formed <c>VersionWrite</c>s.
+/// </summary>
+/// <param name="Operation">What the version does.</param>
+/// <param name="Kind">The kind the target must have.</param>
+/// <param name="TargetUid">
+/// The versioned object to version: null for a create, and for an update of the EHR's own EHR_STATUS through its route
+/// (the committer resolves it from the EHR).
+/// </param>
+/// <param name="PrecedingVersionUid">The version the caller says is the latest; null exactly for a create.</param>
+/// <param name="Data">The content; null exactly for a delete.</param>
+/// <param name="Subject">For an EHR_STATUS, the subject to link the EHR to; null removes the link.</param>
+/// <param name="Audit">The resolved commit audit and lifecycle state.</param>
+/// <param name="KindFromRoute">
+/// Whether the route asserted <paramref name="Kind"/> (a target of another kind is then "not found"), rather than the
+/// content implying it (a target of another kind is then invalid input).
+/// </param>
+internal sealed record VersionPlan(
+    VersionOperation Operation,
+    VersionedObjectKind Kind,
+    Guid? TargetUid,
+    ObjectVersionId? PrecedingVersionUid,
+    Locatable? Data,
+    SubjectKey? Subject,
+    VersionAudit Audit,
+    bool KindFromRoute)
+{
+    public static OpenEhrResult<VersionPlan> NewComposition(Composition composition, AuditInput audit)
+    {
+        ArgumentNullException.ThrowIfNull(composition);
+        return Combine([], VersionOperation.Create, audit, a => new VersionPlan(
+            VersionOperation.Create, VersionedObjectKind.Composition, null, null, composition, null, a, KindFromRoute: true));
+    }
+
+    public static OpenEhrResult<VersionPlan> NewEhrStatus(EhrStatus status, AuditInput audit)
+    {
+        List<string> errors = [];
+        SubjectKey? subject = EhrStatusRules.Prepare(status, errors);
+        return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
+            VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, status, subject, a, KindFromRoute: true));
+    }
+
+    public static OpenEhrResult<VersionPlan> CompositionUpdate(
+        Guid targetUid, ObjectVersionId precedingVersionUid, Composition composition, AuditInput audit)
+    {
+        ArgumentNullException.ThrowIfNull(composition);
+        List<string> errors = [];
+        Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
+        return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
+            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, composition, null, a, KindFromRoute: true));
+    }
+
+    public static OpenEhrResult<VersionPlan> CompositionDelete(ObjectVersionId precedingVersionUid, AuditInput audit)
+    {
+        List<string> errors = [];
+        Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
+        return Combine(errors, VersionOperation.Delete, audit, a => new VersionPlan(
+            VersionOperation.Delete, VersionedObjectKind.Composition, preceding!.ObjectUid, preceding.Uid, null, null, a, KindFromRoute: true));
+    }
+
+    public static OpenEhrResult<VersionPlan> EhrStatusUpdate(ObjectVersionId precedingVersionUid, EhrStatus status, AuditInput audit)
+    {
+        List<string> errors = [];
+        Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
+        SubjectKey? subject = EhrStatusRules.Prepare(status, errors);
+        return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
+            VersionOperation.Update, VersionedObjectKind.EhrStatus, null, preceding!.Uid, status, subject, a, KindFromRoute: true));
+    }
+
+    /// <summary>
+    /// Plans a contribution version. Its change type decides the operation; the target is the object of its preceding
+    /// version; the kind is implied by the content (a delete always targets a composition).
+    /// </summary>
+    public static OpenEhrResult<VersionPlan> ContributionVersion(ContributionVersionInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(input.Audit);
+        OpenEhrResult<VersionOperation> operationResult = CommitAudits.OperationOf(input.Audit.ChangeType);
+        if (!operationResult.IsSuccess)
+        {
+            return operationResult.Problem;
+        }
+
+        VersionOperation operation = operationResult.Value;
+        List<string> errors = [];
+        Preceding? preceding = ReadContributionPreceding(operation, input.PrecedingVersionUid, errors);
+        (VersionedObjectKind kind, Locatable? data, SubjectKey? subject) = ReadContributionData(operation, input.Data, errors);
+        return Combine(errors, operation, input.Audit, a => new VersionPlan(
+            operation, kind, preceding?.ObjectUid, preceding?.Uid, data, subject, a, KindFromRoute: false));
+    }
+
+    private static Preceding? ReadContributionPreceding(VersionOperation operation, ObjectVersionId? uid, List<string> errors)
+    {
+        if (operation == VersionOperation.Create)
+        {
+            if (uid is not null)
+            {
+                errors.Add("A creation (change_type 249) has no preceding_version_uid.");
+            }
+
+            return null;
+        }
+
+        if (uid is null)
+        {
+            errors.Add("An update or delete needs the preceding_version_uid it replaces.");
+            return null;
+        }
+
+        return ReadPreceding(uid, errors);
+    }
+
+    private static (VersionedObjectKind Kind, Locatable? Data, SubjectKey? Subject) ReadContributionData(
+        VersionOperation operation, Locatable? data, List<string> errors)
+    {
+        switch (operation, data)
+        {
+            case (VersionOperation.Delete, _):
+                return (VersionedObjectKind.Composition, null, null);
+            case (_, Composition composition):
+                return (VersionedObjectKind.Composition, composition, null);
+            case (VersionOperation.Update, EhrStatus status):
+                return (VersionedObjectKind.EhrStatus, status, EhrStatusRules.Prepare(status, errors));
+            case (_, EhrStatus):
+                errors.Add("An EHR_STATUS is created only with its EHR; a contribution can only update it.");
+                break;
+            case (_, null):
+                errors.Add("data is required to create or update a version.");
+                break;
+            default:
+                errors.Add($"data must be a COMPOSITION or an EHR_STATUS, not a {data.GetType().Name}.");
+                break;
+        }
+
+        return (VersionedObjectKind.Composition, null, null);
+    }
+
+    // The uid is re-parsed into a private copy, so later changes to the caller's object cannot affect the plan.
+    private static Preceding? ReadPreceding(ObjectVersionId uid, List<string> errors)
+    {
+        ArgumentNullException.ThrowIfNull(uid);
+        if (!ObjectVersionId.TryParse(uid.Value, out ObjectVersionId? parsed))
+        {
+            errors.Add($"The preceding version uid '{uid.Value}' is not a valid OBJECT_VERSION_ID.");
+            return null;
+        }
+
+        if (parsed.IsBranch)
+        {
+            errors.Add($"The preceding version uid '{parsed}' is a branch version; only trunk versions exist.");
+            return null;
+        }
+
+        if (!Guid.TryParse(parsed.ObjectIdPart, out Guid objectUid))
+        {
+            errors.Add($"The preceding version uid '{parsed}' does not name a versioned object of this server (its object id is not a UUID).");
+            return null;
+        }
+
+        return new Preceding(parsed, objectUid);
+    }
+
+    private static OpenEhrResult<VersionPlan> Combine(
+        List<string> errors, VersionOperation operation, AuditInput audit, Func<VersionAudit, VersionPlan> create)
+    {
+        OpenEhrResult<VersionAudit> resolved = CommitAudits.ForVersion(operation, audit);
+        if (!resolved.IsSuccess)
+        {
+            // CommitAudits reports only invalid input.
+            errors.AddRange(((OpenEhrProblem.Invalid)resolved.Problem).Errors);
+        }
+
+        return errors.Count > 0 ? new OpenEhrProblem.Invalid(errors) : create(resolved.Value);
+    }
+
+    private sealed record Preceding(ObjectVersionId Uid, Guid ObjectUid);
+}
