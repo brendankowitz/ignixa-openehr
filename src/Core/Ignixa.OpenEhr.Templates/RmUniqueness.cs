@@ -83,6 +83,11 @@ internal sealed class RmUniqueness
 
             if (left is IList leftList)
             {
+                if (left is Array && !left.GetType().IsSZArray)
+                {
+                    return null;
+                }
+
                 var rightList = (IList)right;
                 if (leftList.Count != rightList.Count)
                 {

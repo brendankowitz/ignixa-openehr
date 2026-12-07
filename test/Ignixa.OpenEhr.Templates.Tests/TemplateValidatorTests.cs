@@ -376,6 +376,16 @@ public class TemplateValidatorTests
         Fixtures.ParseXml(Template(Content().Replace("<is_unique>false</is_unique>", "<is_unique>true</is_unique>", StringComparison.Ordinal)));
 
     [Fact]
+    public void GivenUniqueContentWithMultidimensionalAccuracy_WhenValidating_ThenUniquenessIsReportedAsUnsupported()
+    {
+        static Evaluation Entry() => IntervalEntry(new DvQuantity { Accuracy = Array.CreateInstance(typeof(int), 1, 1) });
+        var composition = Root();
+        composition.Content = [Entry(), Entry()];
+
+        Validate(composition, UniqueContent()).ShouldBe([("/content", "unsupported-constraint")]);
+    }
+
+    [Fact]
     public void GivenCycleInConstrainedGraph_WhenValidating_ThenTheBackEdgeIsReported()
     {
         var items = Attribute("items", ComplexObject("SECTION", "at0001"));
