@@ -140,11 +140,13 @@ internal static class RmJsonWriter
 
     /// <summary>
     /// Whether a primitive in an <c>object</c>-typed slot is one the reader accepts for the slot's logical RM
-    /// type: anything for <c>Any</c>, a number for <c>Real</c>; never a primitive where an RM type is declared.
+    /// type: anything except <c>byte[]</c> for <c>Any</c>, a number for <c>Real</c>; never a primitive where an RM type is declared.
+    /// A <c>byte[]</c> is written as base64 only for a declared <c>Array&lt;Octet&gt;</c> attribute, never in an <c>Any</c> slot,
+    /// where the reader would return a string.
     /// </summary>
     private static bool PrimitiveFits(object value, string rmTypeName) => rmTypeName switch
     {
-        Any => true,
+        Any => value is not byte[],
         "Real" or "Double" => value is double or int or long,
         "Integer" => value is int,
         "Integer64" => value is int or long,
