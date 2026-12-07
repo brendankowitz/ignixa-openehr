@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Aql.Tests;
 
@@ -116,6 +117,29 @@ public class WhereTests
     [InlineData("2024-13-01", AqlTemporalKind.None)]
     [InlineData("week 7", AqlTemporalKind.None)]
     public void GivenStringLiteral_WhenParsed_ThenTemporalShapeIsClassified(string value, AqlTemporalKind expected)
+    {
+        AssertTemporalLiteral(value, expected);
+    }
+
+    [Theory]
+    [InlineData("2023-02-29", false)]
+    [InlineData("2024-02-30", false)]
+    [InlineData("2024-04-31", false)]
+    [InlineData("1900-02-29", false)]
+    [InlineData("2024-02-29", true)]
+    [InlineData("2000-02-29", true)]
+    [InlineData("0000-02-29", true)]
+    public void GivenCalendarDate_WhenParsed_ThenTemporalClassificationAgreesWithRm(string date, bool isValid)
+    {
+        var dateTime = $"{date}T23:59:60.250Z";
+
+        Iso8601Date.TryParse(date, out _).ShouldBe(isValid);
+        Iso8601DateTime.TryParse(dateTime, out _).ShouldBe(isValid);
+        AssertTemporalLiteral(date, isValid ? AqlTemporalKind.Date : AqlTemporalKind.None);
+        AssertTemporalLiteral(dateTime, isValid ? AqlTemporalKind.DateTime : AqlTemporalKind.None);
+    }
+
+    private static void AssertTemporalLiteral(string value, AqlTemporalKind expected)
     {
         var literal = Aql.Where($"c/context/start_time/value >= '{value}'").ShouldBeOfType<AqlComparison>()
             .Right.ShouldBeOfType<AqlStringLiteral>();
