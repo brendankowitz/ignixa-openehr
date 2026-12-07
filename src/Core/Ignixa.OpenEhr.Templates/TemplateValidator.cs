@@ -64,7 +64,8 @@ public static class TemplateValidator
         && (ReferenceEquals(node.UseSite, node.Effective) || Conforms(value, type, node.UseSite.RmTypeName, node.Effective));
 
     private static bool MatchesId(object value, TemplateNode node) =>
-        node.Effective is ArchetypeSlot || node.NodeId is null || NodeId(value) == node.NodeId;
+        node.Effective is ArchetypeSlot || node.NodeId is null || value is not Locatable locatable
+        || locatable.ArchetypeNodeId == node.NodeId;
 
     private sealed class Walk(string templateId)
     {
