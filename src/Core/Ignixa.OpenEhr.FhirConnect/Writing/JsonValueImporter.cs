@@ -121,9 +121,9 @@ internal static class JsonValueImporter
                 return $"'{name}' has an item with neither a value nor '_{name}'";
             }
 
-            if (item is not null && !PrimitiveText.HasJsonKind(type, item))
+            if (item is not null && (!PrimitiveText.HasJsonKind(type, item) || !PrimitiveText.IsLexicallyValid(type, (JsonValue)item)))
             {
-                return $"'{name}' expects a JSON {type} value";
+                return $"'{name}' expects a valid JSON {type} value";
             }
 
             if (itemElement is not null && (itemElement is not JsonObject elementObject || !IsPrimitiveElement(elementObject)))

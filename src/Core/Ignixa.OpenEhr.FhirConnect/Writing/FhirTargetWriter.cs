@@ -320,6 +320,11 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Schema($"a {type} value must be a JSON {PrimitiveText.JsonKindName(type)}, not a JSON {PrimitiveText.KindName(value)}"), target);
         }
 
+        if (!PrimitiveText.IsLexicallyValid(type, (JsonValue)value))
+        {
+            return Refuse(WriteFailure.InvalidValue($"the value is not a valid {type}"), target);
+        }
+
         if (primitiveElement is not null && !JsonValueImporter.IsPrimitiveElement(primitiveElement))
         {
             return Refuse(WriteFailure.Schema("a primitive's '_' object may only hold 'id' and 'extension'"), target);
