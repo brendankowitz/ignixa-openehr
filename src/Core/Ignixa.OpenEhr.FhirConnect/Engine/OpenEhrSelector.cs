@@ -56,7 +56,8 @@ internal sealed class OpenEhrSelector
 
             if (next.Count == 0)
             {
-                unresolvedAttribute = segment.Attribute is { } attribute && !current.Exists(selection => HasAttribute(selection.Node, attribute)) ? attribute : null;
+                unresolvedAttribute = segment.Attribute is { } attribute && !current.Exists(selection => HasAttribute(selection.Node, attribute)) ? attribute
+                    : UnknownAttribute(current, relative.Segments, index);
                 return [];
             }
 
@@ -84,6 +85,52 @@ internal sealed class OpenEhrSelector
 
     private static bool OwnsAttribute(object node, string attribute) =>
         RmTypeRegistry.TryGetByClrType(node.GetType(), out var info) && info.FindAttribute(attribute) is not null;
+
+    /// <summary>
+    /// Where the data ends (no occurrence at step <paramref name="from"/>), checks the rest of the path against the RM
+    /// statically: the first attribute name that no RM type the path can reach there has (the types of
+    /// <paramref name="current"/>, then every type conforming to each attribute's declared type; an ELEMENT also through
+    /// any data value, as <see cref="Step"/> reads). Null when every name exists on some reachable type, or when a
+    /// <c>..</c> step makes the type unknown. At-codes cannot be checked without the template, so only names are.
+    /// </summary>
+    private static string? UnknownAttribute(IReadOnlyList<RmSelection> current, IReadOnlyList<ArchetypePathSegment> segments, int from)
+    {
+        var types = current.Select(selection => RmTypeRegistry.TryGetByClrType(selection.Node.GetType(), out var info) ? info : null).OfType<RmTypeInfo>().ToList();
+        for (var index = from; index < segments.Count; index++)
+        {
+            if (segments[index].Attribute is not { } name)
+            {
+                return null;
+            }
+
+            var attributes = types.SelectMany(type => AttributesNamed(type, name)).ToList();
+            if (attributes.Count == 0)
+            {
+                return name;
+            }
+
+            types = [.. attributes.Select(attribute => attribute.RmTypeName).Distinct(StringComparer.Ordinal).SelectMany(Conforming).Distinct()];
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<RmAttributeInfo> AttributesNamed(RmTypeInfo type, string name)
+    {
+        if (type.FindAttribute(name) is { } own)
+        {
+            return [own];
+        }
+
+        return type.Conforms("ELEMENT") ? Conforming("DATA_VALUE").Select(value => value.FindAttribute(name)).OfType<RmAttributeInfo>() : [];
+    }
+
+    /// <summary>The registered RM types conforming to a declared type (by its generic name, so <c>EVENT</c> covers every closure); none for a primitive.</summary>
+    private static IEnumerable<RmTypeInfo> Conforming(string declaredType)
+    {
+        var generic = declaredType.Split('<')[0].Trim();
+        return RmTypeRegistry.All.Where(type => !type.IsEnumeration && type.Conforms(generic));
+    }
 
     private static ArchetypePath[] Split(ArchetypePath path) =>
         [.. path.Segments.Select(segment => ArchetypePath.Parse(path.Text.Substring(segment.Span.Start, segment.Span.Length)).Path!)];

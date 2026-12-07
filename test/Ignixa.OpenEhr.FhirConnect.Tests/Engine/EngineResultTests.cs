@@ -89,11 +89,47 @@ public class EngineResultTests
                 - name: "absent"
                   with:
                     fhir: "$resource.code.text"
-                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]/value/defining_code/code_string"
                 """),
             Context("OBSERVATION.a", ["OBSERVATION.a"]));
 
         Run(repository, Note("x")).Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]/valu", "valu")]
+    [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]/value/defining_code/code", "code")]
+    [InlineData("$archetype/protocol[at0010]/itemz[at0011]", "itemz")]
+    [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]/items[at0100]/magnitudes", "magnitudes")]
+    public void GivenAnRmAttributeNameNoTypeOnThePathHas_WhenTheDataIsAbsent_ThenItIsStillAnUnresolvedPathIssue(string openEhrPath, string attribute)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "broken"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "{{openEhrPath}}"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, Note("x"));
+
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.Line, issue.OpenEhrPath).ShouldBe((FhirConnectIssueCodes.UnresolvedPath, "broken", 14, openEhrPath));
+        issue.Message.ShouldContain($"names the RM attribute '{attribute}'");
+    }
+
+    [Fact]
+    public void GivenADuplicateFullUrlFoundWhenTheBundleIsBuilt_WhenMapping_ThenTheIssueKeepsTheMappingNameAndOpenEhrPath()
+    {
+        var context = new ToFhirContext { ResourceIdProvider = _ => new ResourceIdentity("obs", "https://fhir.example.org/Observation/obs") };
+
+        var result = Run(SplitRepository(), TwoNotes(), context);
+
+        var issue = result.Issues.ShouldHaveSingleItem();
+        issue.Message.ShouldContain("another entry already has this fullUrl");
+        (issue.MappingName, issue.OpenEhrPath, issue.FhirPath).ShouldBe(
+            ("OBSERVATION.a", "/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][2]", "Bundle.entry.fullUrl"));
     }
 
     [Fact]

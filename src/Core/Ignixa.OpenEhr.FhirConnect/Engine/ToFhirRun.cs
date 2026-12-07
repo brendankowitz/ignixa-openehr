@@ -125,8 +125,9 @@ internal sealed partial class ToFhirRun
         foreach (var occurrence in SplitOccurrences(model, archetype, OccurrenceBindings.None))
         {
             _context.CancellationToken.ThrowIfCancellationRequested();
-            var (logicalId, fullUrl) = IdentityFor(model.Name, (occurrence ?? archetype).Path.Text);
-            var writer = _bundle.AddInlineEntry(resourceType, new FhirWriteOrigin($"model '{model.Name}'", model.Base.Location), logicalId, fullUrl);
+            var occurrenceKey = (occurrence ?? archetype).Path.Text;
+            var (logicalId, fullUrl) = IdentityFor(model.Name, occurrenceKey);
+            var writer = _bundle.AddInlineEntry(resourceType, new FhirWriteOrigin($"model '{model.Name}'", model.Base.Location, model.Name, occurrenceKey), logicalId, fullUrl);
             if (writer is null)
             {
                 return false;

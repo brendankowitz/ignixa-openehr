@@ -142,7 +142,7 @@ internal sealed partial class ToFhirRun
             return;
         }
 
-        switch (ResolveTarget(entry.Path, inner, mapping.Name, item.Location, shared))
+        switch (ResolveTarget(entry.Path, inner, mapping.Name, item.Location, match.Path.Text, shared))
         {
             case WriterPosition position:
                 position.Writer.SetPrimitive(position.Target, entry.Value);

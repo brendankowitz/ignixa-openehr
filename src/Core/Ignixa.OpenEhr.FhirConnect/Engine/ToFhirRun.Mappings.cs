@@ -91,8 +91,8 @@ internal sealed partial class ToFhirRun
         }
 
         var target = mapping.Reference is null
-            ? ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, cache: null)
-            : ResolveReferenceTarget(mapping, scope);
+            ? ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null)
+            : ResolveReferenceTarget(mapping, match, scope);
         if (target is null)
         {
             return;
@@ -133,23 +133,23 @@ internal sealed partial class ToFhirRun
     /// (<c>$resource.specimen.reference</c>): on a Reference element that step names the element itself, whose
     /// <c>reference</c> the contained resource then fills.
     /// </summary>
-    private FhirPosition? ResolveReferenceTarget(Mapping mapping, MappingScope scope)
+    private FhirPosition? ResolveReferenceTarget(Mapping mapping, RmSelection match, MappingScope scope)
     {
         const string Suffix = ".reference";
         var fhirPath = mapping.With.Fhir;
         if (fhirPath is null || !fhirPath.EndsWith(Suffix, StringComparison.Ordinal)
             || FhirPathSpec.Parse(fhirPath, out _) is not { Chunks: [.., { Element: "reference", Text: "reference" }] })
         {
-            return ResolveTarget(fhirPath, scope, mapping.Name, mapping.Location, cache: null);
+            return ResolveTarget(fhirPath, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null);
         }
 
-        var enclosing = ResolveTarget(fhirPath[..^Suffix.Length], scope, mapping.Name, mapping.Location, cache: null);
+        var enclosing = ResolveTarget(fhirPath[..^Suffix.Length], scope, mapping.Name, mapping.Location, match.Path.Text, cache: null);
         if (enclosing is not WriterPosition position || position.Writer.ElementTypes(position.Target).Any(type => type.Code == "Reference"))
         {
             return enclosing;
         }
 
-        var origin = new FhirWriteOrigin($"mapping '{mapping.Name}'", mapping.Location);
+        var origin = OriginOf(mapping.Name, mapping.Location, match.Path.Text);
         return position.Writer.Resolve(position.Target, "reference", createNewOccurrence: false, origin) is { } leaf
             ? new WriterPosition(position.Writer, leaf)
             : null;
@@ -165,7 +165,7 @@ internal sealed partial class ToFhirRun
     /// </summary>
     private void ExecuteReference(Mapping mapping, ReferenceMapping reference, RmSelection match, FhirPosition target, MappingScope inner)
     {
-        var origin = new FhirWriteOrigin($"mapping '{mapping.Name}'", mapping.Location);
+        var origin = OriginOf(mapping.Name, mapping.Location, match.Path.Text);
         WriterPosition resource;
         switch (target)
         {
@@ -286,7 +286,7 @@ internal sealed partial class ToFhirRun
     /// openEHR match writes its own list item, and singleton steps are shared, so sibling mappings write into one
     /// element. Within one manual item, <paramref name="cache"/> makes all entries share the occurrences they create.
     /// </summary>
-    private FhirPosition? ResolveTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, Dictionary<string, FhirWriteTarget>? cache)
+    private FhirPosition? ResolveTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, string openEhrPath, Dictionary<string, FhirWriteTarget>? cache)
     {
         if (FhirPathSpec.Parse(fhirPath, out var error) is not { } spec)
         {
@@ -308,7 +308,7 @@ internal sealed partial class ToFhirRun
         var position = (WriterPosition)start;
         var current = position.Target;
         var key = spec.Anchor.ToString();
-        var origin = new FhirWriteOrigin($"mapping '{name}'", location);
+        var origin = OriginOf(name, location, openEhrPath);
         foreach (var chunk in spec.Chunks)
         {
             key += "." + chunk.Text;
@@ -365,6 +365,10 @@ internal sealed partial class ToFhirRun
         };
         return _selector.Select(anchor, spec.Relative, bindings, out unresolved);
     }
+
+    /// <summary>The origin of a mapping's writes: it attributes writer and Bundle issues to the mapping and the occurrence, also those raised when the Bundle is built.</summary>
+    private static FhirWriteOrigin OriginOf(string name, SourceLocation location, string openEhrPath) =>
+        new($"mapping '{name}'", location, name, openEhrPath);
 
     private void Report(
         FhirConnectIssueSeverity severity,
