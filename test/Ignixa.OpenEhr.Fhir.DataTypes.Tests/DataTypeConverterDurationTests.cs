@@ -165,6 +165,24 @@ public class DataTypeConverterDurationTests
             Warning("Duration.extension[quantity-accuracy].code", null));
     }
 
+    [Theory]
+    [InlineData("min", ",\"system\":\"urn:local\"")]
+    [InlineData("min", "")]
+    [InlineData("%", ",\"system\":\"urn:local\"")]
+    [InlineData("%", "")]
+    public void GivenAccuracyWithoutUcumSystem_WhenToOpenEhr_ThenAccuracyDroppedAndReported(string code, string accuracySystem)
+    {
+        var json = $$$"""{"value":30,"system":"{{{Ucum}}}","code":"min","extension":[{"url":"{{{AccuracyUrl}}}","valueQuantity":{"value":10,"code":"{{{code}}}"{{{accuracySystem}}}}}]}""";
+
+        var result = _converter.ToOpenEhr(FhirOf("Duration", json), "DV_DURATION", ConversionOptions.Default);
+
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+        var dv = result.Value.ShouldBeOfType<DvDuration>();
+        dv.Accuracy.ShouldBeNull();
+        dv.AccuracyIsPercent.ShouldBeNull();
+        result.ShouldHaveIssues(Warning("Duration.extension[quantity-accuracy].system", null));
+    }
+
     [Fact]
     public void GivenComparatorAd_WhenToOpenEhr_ThenDroppedAndReported()
     {

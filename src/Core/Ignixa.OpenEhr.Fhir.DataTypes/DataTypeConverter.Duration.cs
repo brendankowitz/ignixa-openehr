@@ -275,6 +275,13 @@ public sealed partial class DataTypeConverter
             return;
         }
 
+        // The duration's own system was validated as UCUM, so both a percentage and an absolute accuracy need UCUM.
+        if (!TryReadString(accuracy["system"], out var system) || system != Ucum)
+        {
+            AddWarning(issues, $"{path}.system", ledgerRow: null, "The accuracy's system is not UCUM, which both a percentage and a duration-unit accuracy require; it was not carried.");
+            return;
+        }
+
         duration.Accuracy = value;
         duration.AccuracyIsPercent = code == "%";
     }
