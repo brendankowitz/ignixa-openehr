@@ -14,17 +14,6 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// </summary>
 internal static class CommitAudits
 {
-    private static readonly Dictionary<string, string> ChangeTypeRubrics = new(StringComparer.Ordinal)
-    {
-        [OpenEhrTerms.Creation] = OpenEhrTerms.CreationRubric,
-        [OpenEhrTerms.Amendment] = OpenEhrTerms.AmendmentRubric,
-        [OpenEhrTerms.Modification] = OpenEhrTerms.ModificationRubric,
-        [OpenEhrTerms.Synthesis] = OpenEhrTerms.SynthesisRubric,
-        [OpenEhrTerms.Unknown] = OpenEhrTerms.UnknownRubric,
-        [OpenEhrTerms.Deleted] = OpenEhrTerms.DeletedRubric,
-        [OpenEhrTerms.Attestation] = OpenEhrTerms.AttestationRubric,
-    };
-
     private static readonly string[] UpdateChangeTypes = [OpenEhrTerms.Amendment, OpenEhrTerms.Modification, OpenEhrTerms.Synthesis];
 
     private static readonly string[] LiveLifecycleStates = [OpenEhrTerms.Complete, OpenEhrTerms.Incomplete];
@@ -56,7 +45,7 @@ internal static class CommitAudits
         DvCodedText? changeType = input.ChangeType is null ? Canonical(OpenEhrTerms.Creation) : null;
         if (input.ChangeType is not null && ReadOpenEhrCode(input.ChangeType, "change_type", errors) is { } code)
         {
-            if (ChangeTypeRubrics.ContainsKey(code))
+            if (OpenEhrTerms.TryGetChangeTypeRubric(code, out _))
             {
                 changeType = Canonical(code);
             }
@@ -186,16 +175,19 @@ internal static class CommitAudits
         return code;
     }
 
+    // Called only with codes already checked to be change types.
     private static DvCodedText Canonical(string changeTypeCode) =>
-        new()
-        {
-            Value = ChangeTypeRubrics[changeTypeCode],
-            DefiningCode = new CodePhrase
+        OpenEhrTerms.TryGetChangeTypeRubric(changeTypeCode, out string? rubric)
+            ? new()
             {
-                TerminologyId = new TerminologyId { Value = OpenEhrTerms.TerminologyId },
-                CodeString = changeTypeCode,
-            },
-        };
+                Value = rubric,
+                DefiningCode = new CodePhrase
+                {
+                    TerminologyId = new TerminologyId { Value = OpenEhrTerms.TerminologyId },
+                    CodeString = changeTypeCode,
+                },
+            }
+            : throw new ArgumentOutOfRangeException(nameof(changeTypeCode), changeTypeCode, "Not an openEHR audit change type.");
 
     private static string Describe(VersionOperation operation) => operation switch
     {

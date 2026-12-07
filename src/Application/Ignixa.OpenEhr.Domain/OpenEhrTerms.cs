@@ -3,11 +3,14 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
+
 namespace Ignixa.OpenEhr.Domain;
 
 /// <summary>
 /// Codes and rubrics of the openEHR terminology groups used by version audits: <c>audit change type</c>
-/// and <c>version lifecycle state</c>. Codes are strings, as in <c>CODE_PHRASE.code_string</c>.
+/// and <c>version lifecycle state</c>. Codes are strings, as in <c>CODE_PHRASE.code_string</c>. The lookups give the
+/// canonical rubric of a code, so a <c>DV_CODED_TEXT</c> can be rendered from a stored code alone.
 /// </summary>
 public static class OpenEhrTerms
 {
@@ -39,4 +42,40 @@ public static class OpenEhrTerms
     public const string CompleteRubric = "complete";
     public const string IncompleteRubric = "incomplete";
     public const string LifecycleDeletedRubric = "deleted";
+
+    /// <summary>
+    /// Looks up the rubric of an <c>audit change type</c> code (codes compare ordinally); false for any other code.
+    /// </summary>
+    public static bool TryGetChangeTypeRubric(string code, [NotNullWhen(true)] out string? rubric)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        rubric = code switch
+        {
+            Creation => CreationRubric,
+            Amendment => AmendmentRubric,
+            Modification => ModificationRubric,
+            Synthesis => SynthesisRubric,
+            Unknown => UnknownRubric,
+            Deleted => DeletedRubric,
+            Attestation => AttestationRubric,
+            _ => null,
+        };
+        return rubric is not null;
+    }
+
+    /// <summary>
+    /// Looks up the rubric of a <c>version lifecycle state</c> code (codes compare ordinally); false for any other code.
+    /// </summary>
+    public static bool TryGetLifecycleStateRubric(string code, [NotNullWhen(true)] out string? rubric)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        rubric = code switch
+        {
+            Complete => CompleteRubric,
+            Incomplete => IncompleteRubric,
+            LifecycleDeleted => LifecycleDeletedRubric,
+            _ => null,
+        };
+        return rubric is not null;
+    }
 }
