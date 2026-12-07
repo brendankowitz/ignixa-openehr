@@ -15,7 +15,7 @@ internal sealed record FhirPathSpec(FhirAnchor Anchor, IReadOnlyList<FhirPathChu
 {
     private static readonly string[] Functions = ["ofType(", "as(", "where("];
 
-    /// <summary>Splits <paramref name="text"/>; null with <paramref name="error"/> for an unknown variable.</summary>
+    /// <summary>Splits <paramref name="text"/>; null with <paramref name="error"/> for an unknown variable or an empty segment, before any step is resolved.</summary>
     public static FhirPathSpec? Parse(string? text, out string? error)
     {
         error = null;
@@ -25,6 +25,12 @@ internal sealed record FhirPathSpec(FhirAnchor Anchor, IReadOnlyList<FhirPathChu
         }
 
         var tokens = SplitTopLevel(text);
+        if (tokens.Exists(token => token.Length == 0))
+        {
+            error = "the path has an empty segment (a dot at its start or end, or two dots in a row)";
+            return null;
+        }
+
         var anchor = FhirAnchor.FhirRoot;
         if (tokens[0].StartsWith('$') || tokens[0].StartsWith('%'))
         {

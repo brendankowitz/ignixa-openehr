@@ -81,6 +81,30 @@ public class EngineResultTests
         issue.Message.ShouldContain(message);
     }
 
+    [Theory]
+    [InlineData("$resource.code..text")]
+    [InlineData("$resource.code.text.")]
+    [InlineData("$resource..code.text")]
+    [InlineData(".code.text")]
+    public void GivenAFhirPathWithAnEmptySegment_WhenMapping_ThenItIsAFhirPathIssueAndNothingIsWritten(string fhirPath)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "broken"
+                  with:
+                    fhir: "{{fhirPath}}"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, Note("x"));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirPath, "broken", fhirPath));
+        issue.Message.ShouldContain("empty segment");
+    }
+
     [Fact]
     public void GivenAPathThatOnlyFindsNoData_WhenMapping_ThenNothingIsReported()
     {
