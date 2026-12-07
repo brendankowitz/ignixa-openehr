@@ -575,8 +575,11 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             || (type, attribute.RmTypeName) is ("INTEGER", "Integer64") or ("REAL", "Double"))
             && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _))
         // The RM stores ISO temporal primitives in their lexical form.
-        || (attribute.ElementClrType == typeof(string)
-            && node?.Effective is CPrimitiveObject { Item: CDate or CDateTime or CTime or CDuration });
+        || (attribute.RmTypeName == "String" && attribute.ElementClrType == typeof(string)
+            && (node?.Effective is CPrimitiveObject { Item: CDate or CDateTime or CTime or CDuration }
+                || (node?.Effective is CComplexObject { Children.Count: 0 }
+                    && type.ToUpperInvariant() is "ISO8601_DATE" or "ISO8601_DATE_TIME" or "ISO8601_TIME"
+                        or "ISO8601_DURATION" or "ISO8601_TIMEZONE" or "ISO8601_TYPE")));
 
     private static string PrimitiveStorageName(string name) => name switch
     {

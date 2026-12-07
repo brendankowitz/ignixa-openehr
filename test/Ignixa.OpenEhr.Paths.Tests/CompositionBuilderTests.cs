@@ -127,6 +127,28 @@ public class CompositionBuilderTests
         name.DefiningCode.TerminologyId!.Value.ShouldBe("local");
     }
 
+    [Theory]
+    [InlineData("ISO8601_DATE_TIME")]
+    [InlineData("Iso8601_date_time")]
+    public void GivenR6bIsoNamedComplexObject_WhenWritingEventTime_ThenTheLexicalValueIsPreserved(string type)
+    {
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var @event = document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "rm_type_name") == "POINT_EVENT");
+            var time = @event.Elements(ns + "attributes")
+                .Single(attribute => (string?)attribute.Element(ns + "rm_attribute_name") == "time").Element(ns + "children")!;
+            time.Add(Member(ns, "value", 1, ConstraintObject(ns, "C_COMPLEX_OBJECT", type)));
+        });
+        var builder = new CompositionBuilder(template, Context(template));
+        SetOrigin(builder, OriginalObservation);
+        var reading = builder.Bind(Parse(OriginalEvent));
+        builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+        builder.SetValue(reading, Parse("time/value"), "2026-01-01T09:01:00Z");
+
+        PathReader.Select(Successful(builder), Parse(OriginalEvent + "/time")).ShouldHaveSingleItem()
+            .Node.ShouldBeOfType<DvDateTime>().Value.ShouldBe("2026-01-01T09:01:00Z");
+    }
+
     [Fact]
     public void GivenUnappliedPositionOverride_WhenFinalizing_ThenTheParserWarningPreventsConstruction()
     {
