@@ -9,8 +9,9 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.Application;
 
 /// <summary>
-/// Reads system ids from <see cref="OpenEhrApplicationOptions"/>. Every configured id is validated as an
-/// OBJECT_VERSION_ID <c>creating_system_id</c> on construction and copied, so later changes to the options have no effect.
+/// Reads system ids from <see cref="OpenEhrApplicationOptions"/>. Every configured id is validated on construction (only
+/// printable ASCII, no <c>"</c>, and a valid OBJECT_VERSION_ID <c>creating_system_id</c>) and copied, so later changes
+/// to the options have no effect.
 /// </summary>
 public sealed class ConfiguredSystemIdProvider : ISystemIdProvider
 {
@@ -18,7 +19,10 @@ public sealed class ConfiguredSystemIdProvider : ISystemIdProvider
     private readonly Dictionary<int, string> _tenantSystemIds = [];
 
     /// <summary>Initializes a new instance of the <see cref="ConfiguredSystemIdProvider"/> class.</summary>
-    /// <exception cref="ArgumentException">A system id is not a valid creating system id, or a tenant number is not positive.</exception>
+    /// <exception cref="ArgumentException">
+    /// A system id is not set, holds a character other than printable ASCII or a <c>"</c>, or is not a valid creating
+    /// system id; or a tenant number is not positive.
+    /// </exception>
     public ConfiguredSystemIdProvider(OpenEhrApplicationOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -43,12 +47,21 @@ public sealed class ConfiguredSystemIdProvider : ISystemIdProvider
         return _tenantSystemIds.GetValueOrDefault(tenantId.Value, _defaultSystemId);
     }
 
-    // ObjectVersionId.Create owns the creating_system_id rule; its FormatException carries the reason.
+    // A system id is stamped into every version uid, audit and ETag, so it must be safe verbatim in a header, a quoted
+    // ETag, a URI and a log line: printable ASCII without '"'. That is checked first, so a rejected id is never echoed;
+    // ObjectVersionId.Create then owns the creating_system_id rule, and its FormatException carries the reason.
     private static string Validated(string? systemId, string name, string paramName)
     {
         if (systemId is null)
         {
             throw new ArgumentException($"{name}: the system id is not set.", paramName);
+        }
+
+        if (systemId.Any(c => c is < ' ' or > '~' or '"'))
+        {
+            throw new ArgumentException(
+                $"{name}: a system id may hold only printable ASCII characters, and no '\"'; it has a control, non-ASCII or quote character.",
+                paramName);
         }
 
         try

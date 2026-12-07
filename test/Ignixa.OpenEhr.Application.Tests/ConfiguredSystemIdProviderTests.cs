@@ -53,6 +53,58 @@ public sealed class ConfiguredSystemIdProviderTests
         Should.Throw<ArgumentException>(() => new ConfiguredSystemIdProvider(options)).Message.ShouldContain("TenantSystemIds[4]");
     }
 
+    // A system id is stamped into every version uid, audit and ETag: a quote would break an ETag or a header, a control
+    // character a log line or header, and a non-ASCII character an ASCII-only header or URI.
+    [Theory]
+    [InlineData("quo\"te")]
+    [InlineData("bell\u0007")]
+    [InlineData("nul\u0000x")]
+    [InlineData("del\u007F")]
+    [InlineData("caf\u00E9.example")]
+    [InlineData("zero\u200Bwidth")]
+    [InlineData("full\uFF0Ewidth")]
+    public void GivenDefaultSystemIdWithAQuoteControlOrNonAsciiCharacter_WhenConstructing_ThenArgumentExceptionWithoutTheValue(string systemId)
+    {
+        var options = new OpenEhrApplicationOptions { DefaultSystemId = systemId };
+
+        ArgumentException exception = Should.Throw<ArgumentException>(() => new ConfiguredSystemIdProvider(options));
+
+        exception.ParamName.ShouldBe("options");
+        exception.Message.ShouldContain(nameof(OpenEhrApplicationOptions.DefaultSystemId));
+        exception.Message.ShouldNotContain(systemId);
+    }
+
+    [Theory]
+    [InlineData("quo\"te")]
+    [InlineData("tab\u0009x")]
+    [InlineData("esc\u001Bx")]
+    [InlineData("\u00FCber.example")]
+    public void GivenTenantSystemIdWithAQuoteControlOrNonAsciiCharacter_WhenConstructing_ThenArgumentExceptionNamingTheTenant(string systemId)
+    {
+        var options = new OpenEhrApplicationOptions();
+        options.TenantSystemIds[3] = systemId;
+
+        ArgumentException exception = Should.Throw<ArgumentException>(() => new ConfiguredSystemIdProvider(options));
+
+        exception.ParamName.ShouldBe("options");
+        exception.Message.ShouldContain("TenantSystemIds[3]");
+        exception.Message.ShouldNotContain(systemId);
+    }
+
+    [Theory]
+    [InlineData("ignixa-openehr")]
+    [InlineData("tenant-two.example")]
+    [InlineData("sys_01.example.org")]
+    public void GivenPrintableAsciiSystemIds_WhenConstructing_ThenTheyAreUsed(string systemId)
+    {
+        var options = new OpenEhrApplicationOptions { DefaultSystemId = systemId };
+        options.TenantSystemIds[2] = systemId;
+        var provider = new ConfiguredSystemIdProvider(options);
+
+        provider.GetSystemId(new TenantId(1)).ShouldBe(systemId);
+        provider.GetSystemId(new TenantId(2)).ShouldBe(systemId);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
