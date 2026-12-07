@@ -46,7 +46,7 @@ Every `RmValidationIssue` carries a stable `Rule` id (constants in `RmValidation
 | `dv_multimedia.size`, `dv_multimedia.not_empty` | `size >= 0`; `data` or `uri` is present. |
 | `dv_proportion.type`, `dv_proportion.denominator`, `dv_proportion.unitary`, `dv_proportion.percent`, `dv_proportion.fraction_integral`, `dv_proportion.precision_integral` | `type` in 0..4; `denominator != 0`; `pk_unitary` needs denominator 1 and `pk_percent` 100; `pk_fraction` / `pk_integer_fraction` and `precision = 0` need integral numerator and denominator (each reported at its own path). |
 | `dv_quantity.precision` | `precision >= -1`. |
-| `dv_amount.accuracy`, `dv_amount.accuracy_is_percent` | A percent accuracy lies in 0..100; an accuracy of 0 is not a percent. Applies to every `DV_AMOUNT`. |
+| `dv_amount.accuracy`, `dv_amount.accuracy_is_percent` | A non-null accuracy is a number and, as a percent, lies in 0..100; an accuracy of 0 is not a percent. Applies to every `DV_AMOUNT`. |
 | `dv_periodic_time_specification.formalism` | The `value.formalism` is `HL7:PIVL` or `HL7:EIVL`; reported at `.../value/formalism`. |
 
 Out of scope, because a template, a terminology service or a later layer owns them: code-set and terminology membership (languages, territories, setting, category, null_flavour, change_type, ...), container non-emptiness invariants (`identifiers` / `items` empty lists), `DV_INTERVAL` limit ordering, `HISTORY` / `EVENT` / `INTERVAL_EVENT` temporal arithmetic, `ITEM_TABLE` structure, `ELEMENT` null-flavour coupling, and template-owned constraints such as unit lists.

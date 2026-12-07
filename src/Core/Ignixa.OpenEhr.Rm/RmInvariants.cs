@@ -149,10 +149,11 @@ internal static class RmInvariants
         yield return RmInvariant.OnValue(
             RmValidationRules.DvQuantityPrecision, "DV_QUANTITY", "precision", "must be -1 or greater", value => value is not int precision || precision >= -1);
 
-        // DV_AMOUNT.accuracy is declared Any in the CLR (DV_TEMPORAL redefines it as DV_DURATION); for amounts it is a Real.
+        // DV_AMOUNT.accuracy is declared Any in the CLR (DV_TEMPORAL redefines it as DV_DURATION); for amounts it is a Real, so
+        // any other non-null representation (a string, an RM object) is as invalid as an out-of-range percentage.
         yield return RmInvariant.OnValue<DvAmount>(
-            RmValidationRules.DvAmountAccuracy, "DV_AMOUNT", "accuracy", "must be between 0 and 100 when accuracy_is_percent is true",
-            (amount, value) => amount.AccuracyIsPercent != true || Real(value) is not { } accuracy || accuracy is >= 0 and <= 100);
+            RmValidationRules.DvAmountAccuracy, "DV_AMOUNT", "accuracy", "must be a Real, between 0 and 100 when accuracy_is_percent is true",
+            (amount, value) => Real(value) is { } accuracy && (amount.AccuracyIsPercent != true || accuracy is >= 0 and <= 100));
         yield return RmInvariant.OnValue<DvAmount>(
             RmValidationRules.DvAmountAccuracyIsPercent, "DV_AMOUNT", "accuracy_is_percent", "must not be true when accuracy is 0",
             (amount, value) => value is not true || Real(amount.Accuracy) != 0);

@@ -233,6 +233,37 @@ public class RmValidatorDataValueTests
         Issues(Quantity(accuracy: accuracy, accuracyIsPercent: true)).ShouldBe(["/accuracy|DV_QUANTITY|accuracy|dv_amount.accuracy"]);
     }
 
+    public static TheoryData<object> NumericAccuracies => [5, 5L, 5.0, 5.0f, 5.0m];
+
+    [Theory]
+    [MemberData(nameof(NumericAccuracies))]
+    public void GivenPercentAccuracyHeldAsAnyNumericClrType_WhenValidate_ThenNoIssues(object accuracy)
+    {
+        var quantity = Quantity();
+        quantity.Accuracy = accuracy;
+        quantity.AccuracyIsPercent = true;
+
+        RmValidator.Validate(quantity).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAccuracyHeldAsAString_WhenValidate_ThenReportsDvAmountAccuracyWhateverThePercentFlag(bool isPercent)
+    {
+        var quantity = Quantity();
+        quantity.Accuracy = isPercent ? "101" : "5";
+        quantity.AccuracyIsPercent = isPercent;
+
+        var issue = RmValidator.Validate(quantity).ShouldHaveSingleItem();
+
+        issue.ShouldBe(new RmValidationIssue(
+            "/accuracy",
+            "DV_QUANTITY",
+            "accuracy",
+            "Attribute 'accuracy' of DV_QUANTITY must be a Real, between 0 and 100 when accuracy_is_percent is true.") { Rule = "dv_amount.accuracy" });
+    }
+
     [Fact]
     public void GivenZeroAccuracyMarkedAsPercent_WhenValidate_ThenReportsDvAmountAccuracyIsPercent()
     {
