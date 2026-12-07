@@ -91,6 +91,7 @@ public class FhirPrimitiveLexicalTests
     [InlineData("note.text", "**markdown**")]
     [InlineData("extension.value.ofType(base64Binary)", "QUJD")]
     [InlineData("extension.value.ofType(base64Binary)", "a/b+QQ==")]
+    [InlineData("extension.value.ofType(base64Binary)", "QUJD\nQUJD QQ==")]
     public void GivenLexicallyValidStringPrimitive_WhenWrittenAsConstantAndAsConvertedValue_ThenBothAreAccepted(string path, string text)
     {
         var constant = _session.Create("Observation");
@@ -123,6 +124,9 @@ public class FhirPrimitiveLexicalTests
     [InlineData("note.text", "")]
     [InlineData("extension.value.ofType(base64Binary)", "QUJ")]
     [InlineData("extension.value.ofType(base64Binary)", "!!!!")]
+    [InlineData("extension.value.ofType(base64Binary)", "====")]
+    [InlineData("extension.value.ofType(base64Binary)", "QUJD=")]
+    [InlineData("extension.value.ofType(base64Binary)", " ")]
     public void GivenLexicallyInvalidStringPrimitive_WhenWrittenAsConstantOrAsConvertedValue_ThenInvalidValueAndNothingWritten(string path, string text)
     {
         var constant = _session.Create("Observation");
@@ -135,6 +139,34 @@ public class FhirPrimitiveLexicalTests
         _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.InvalidValue, FhirConnectIssueCodes.InvalidValue]);
         constant.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
         converted.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+    }
+
+    [Fact]
+    public void GivenBinaryData_WhenItIsOnlyPadding_ThenInvalidValue()
+    {
+        var writer = _session.Create("Binary");
+
+        writer.SetPrimitive(_session.Resolve(writer, writer.Root, "data"), "====").ShouldBeFalse();
+
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.InvalidValue);
+    }
+
+    [Fact]
+    public void GivenNarrativeDiv_WhenWrittenInAnyWay_ThenRefusedBecauseNarrativeIsNotSupported()
+    {
+        var writer = _session.Create("Observation");
+        var div = _session.Resolve(writer, writer.Root, "text.div");
+
+        writer.SetPrimitive(div, "<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>").ShouldBeFalse();
+        writer.SetPrimitive(div, string.Empty).ShouldBeFalse();
+        writer.SetValue(div, "xhtml", JsonValue.Create("<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>"), null).ShouldBeFalse();
+        writer.SetValue(_session.Resolve(writer, writer.Root, "text"), "Narrative", JsonNode.Parse("""{"status":"generated","div":"<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>"}""")!, null).ShouldBeFalse();
+
+        writer.Resolve(writer.Root, "text.where(div='x').status", false, WriterSession.Origin).ShouldBeNull();
+
+        _session.Issues.Count.ShouldBe(5);
+        _session.Issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.FhirSchema && issue.Message.Contains("narrative", StringComparison.Ordinal));
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
     }
 
     [Theory]

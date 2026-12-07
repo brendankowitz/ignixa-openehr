@@ -16,6 +16,9 @@ internal readonly record struct WriteFailure(string Code, string Message)
 
     public static WriteFailure InvalidValue(string message) => new(FhirConnectIssueCodes.InvalidValue, message);
 
+    /// <summary>Gets the reason every xhtml (Narrative.div) write is refused in v0.1.</summary>
+    public static string NarrativeUnsupportedMessage => "narrative (xhtml) is not supported in v0.1, so it is not written";
+
     /// <summary>Returns the issue positioned at <paramref name="origin"/>, its message prefixed with the origin's label.</summary>
     public FhirConnectIssue ToIssue(FhirConnectIssueSeverity severity, FhirWriteOrigin origin, string fhirPath) =>
         new(severity, Code, $"{origin.Label}: {Message}", origin.Location.File, origin.Location.Line, origin.Location.Column, string.Empty, FhirPath: fhirPath);

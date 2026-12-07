@@ -21,9 +21,10 @@ internal static class PrimitiveText
 {
     /// <summary>
     /// The R4 lexical rules: the regular expressions of the R4 datatypes page (https://hl7.org/fhir/R4/datatypes.html),
-    /// anchored to the whole value. Two deliberate differences: base64Binary also admits '/', which the published R4
-    /// expression omits (an erratum, corrected in R5); and uri, url, canonical and markdown need at least one character,
-    /// because FHIR JSON does not allow empty strings. Types without an entry (xhtml) are not checked here.
+    /// anchored to the whole value; uri, url, canonical and markdown need at least one character, because FHIR JSON does
+    /// not allow empty strings. base64Binary is checked by decoding instead (see IsBase64), and xhtml is never written
+    /// (narrative is refused in v0.1). The expressions run on the non-backtracking engine, so matching is linear in the
+    /// value's length whatever the input.
     /// </summary>
     private static readonly Dictionary<FhirPrimitive, Regex> LexicalRules = new()
     {
@@ -46,7 +47,6 @@ internal static class PrimitiveText
         [FhirPrimitive.Uri] = Anchored(@"\S+"),
         [FhirPrimitive.Url] = Anchored(@"\S+"),
         [FhirPrimitive.Canonical] = Anchored(@"\S+"),
-        [FhirPrimitive.Base64Binary] = Anchored(@"(\s*([0-9a-zA-Z\+/\=]){4}\s*)+"),
     };
     /// <summary>Converts manual constant text to the JSON value of primitive <paramref name="type"/>.</summary>
     public static bool TryConvert(string type, string text, [NotNullWhen(true)] out JsonValue? value, [NotNullWhen(false)] out string? reason)
@@ -155,9 +155,21 @@ internal static class PrimitiveText
     private static bool IsNumeric(FhirPrimitive primitive) =>
         primitive is FhirPrimitive.Integer or FhirPrimitive.UnsignedInt or FhirPrimitive.PositiveInt or FhirPrimitive.Integer64 or FhirPrimitive.Decimal;
 
-    private static bool IsLexical(FhirPrimitive primitive, string text) => !LexicalRules.TryGetValue(primitive, out var rule) || rule.IsMatch(text);
+    private static bool IsLexical(FhirPrimitive primitive, string text) => primitive == FhirPrimitive.Base64Binary
+        ? IsBase64(text)
+        : !LexicalRules.TryGetValue(primitive, out var rule) || rule.IsMatch(text);
 
-    private static Regex Anchored(string pattern) => new($@"\A(?:{pattern})\z", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    /// <summary>
+    /// Returns whether <paramref name="text"/> is base64 (with '+', '/' and correct padding) once the whitespace the
+    /// R4 expression allows between groups is removed; it must not be empty.
+    /// </summary>
+    private static bool IsBase64(string text)
+    {
+        var compact = string.Concat(text.Where(character => character is not (' ' or '\t' or '\r' or '\n')));
+        return compact.Length > 0 && Convert.TryFromBase64String(compact, new byte[((compact.Length / 4) + 1) * 3], out _);
+    }
+
+    private static Regex Anchored(string pattern) => new($@"\A(?:{pattern})\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static bool InRange(FhirPrimitive primitive, string text) => primitive switch
     {

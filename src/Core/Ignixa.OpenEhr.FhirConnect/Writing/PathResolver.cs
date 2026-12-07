@@ -212,6 +212,12 @@ internal static class PathResolver
             return false;
         }
 
+        if (leafType == "xhtml")
+        {
+            failure = WriteFailure.Schema(WriteFailure.NarrativeUnsupportedMessage);
+            return false;
+        }
+
         if (!PrimitiveText.TryConvert(leafType, where.Literal!, out var value, out var reason))
         {
             failure = WriteFailure.InvalidValue($"where({text}=...): {reason}");

@@ -69,6 +69,7 @@ internal static class JsonValueImporter
 
 
             var error = element.HoldsResources ? $"'{name}' holds resources, which a value cannot carry"
+                : type == "xhtml" ? WriteFailure.NarrativeUnsupportedMessage
                 : R4Schema.IsPrimitive(type) ? ImportPrimitive(into, element, type, name, isElementKey ? null : value, json["_" + name])
                 : isElementKey || json.ContainsKey("_" + name) ? $"'_{name}' is only allowed for primitive elements"
                 : ImportComplex(into, element, type, name, value);

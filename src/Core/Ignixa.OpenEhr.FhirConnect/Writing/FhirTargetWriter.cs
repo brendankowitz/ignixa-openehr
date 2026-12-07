@@ -20,6 +20,10 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// type is <see cref="FhirConnectIssueSeverity.Fatal"/>). Programmer errors throw: null arguments, a handle of another
 /// writer, or any use after <see cref="Build"/>.
 /// </para>
+/// <para>
+/// Narrative is not written in v0.1: every write of an xhtml value (<c>Narrative.div</c>), directly or inside a merged
+/// Narrative, is refused with an issue. No v0.1 mapping writes narrative.
+/// </para>
 /// <para>A writer is used by one conversion at a time; it is not thread-safe.</para>
 /// </remarks>
 public sealed class FhirTargetWriter
@@ -338,6 +342,11 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Schema($"a {fhirType} cannot be written here (allowed: {string.Join(", ", allowed.Select(allowedType => allowedType.Code))})"), target);
         }
 
+        if (type == "xhtml")
+        {
+            return Refuse(WriteFailure.Schema(WriteFailure.NarrativeUnsupportedMessage), target);
+        }
+
         return R4Schema.IsPrimitive(type) ? SetPrimitiveValue(target, type, value, primitiveElement) : MergeComplexValue(target, type, value, primitiveElement);
     }
 
@@ -352,6 +361,11 @@ public sealed class FhirTargetWriter
         if (!R4Schema.IsPrimitive(type))
         {
             return Refuse(WriteFailure.Schema($"a {type} is not a primitive, so a constant cannot be written to it"), target);
+        }
+
+        if (type == "xhtml")
+        {
+            return Refuse(WriteFailure.Schema(WriteFailure.NarrativeUnsupportedMessage), target);
         }
 
         return PrimitiveText.TryConvert(type, text, out var value, out var reason)
