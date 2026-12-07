@@ -23,12 +23,16 @@ public abstract record CommitResult
     public sealed record Committed(ContributionRecord Contribution) : CommitResult;
 
     /// <summary>
-    /// An update's expected preceding version is not the latest (412 semantics). <paramref name="LatestVersionUid"/>
-    /// is the latest version.
+    /// An update's expected preceding version is not the latest. <paramref name="LatestVersionUid"/> is the latest
+    /// version. The HTTP status depends on the request (a failed <c>If-Match</c> on a direct update, a conflict in a
+    /// contribution), so it is the Application's to map, not the store's.
     /// </summary>
     public sealed record VersionConflict(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
 
-    /// <summary>A delete's expected preceding version is not the latest (409 semantics).</summary>
+    /// <summary>
+    /// A delete's expected preceding version is not the latest. <paramref name="LatestVersionUid"/> is the latest
+    /// version.
+    /// </summary>
     public sealed record NotLatest(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
 
     /// <summary>An update or delete targets a versioned object that does not exist in the EHR.</summary>

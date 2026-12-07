@@ -15,7 +15,10 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// used in the tenant is answered before every state-dependent precondition, and again if the commit fails for any of
 /// them (a replay racing the command it replays), so a replayed command is <see cref="OpenEhrProblem.AlreadyExists"/>
 /// rather than a conflict with the versions, or the EHR lock, it committed itself. The unit of work's own uid check
-/// stays authoritative for every other race.
+/// stays authoritative for every other race. A version whose preceding version is stale is
+/// <see cref="OpenEhrProblem.VersionConflict"/> (update) or <see cref="OpenEhrProblem.NotLatest"/> (delete); the Api
+/// answers both 409 here, never 412, since a contribution POST carries no <c>If-Match</c> (see
+/// <see cref="OpenEhrProblem"/>).
 /// </summary>
 public sealed class CommitContributionHandler(
     IEhrStore ehrs,
