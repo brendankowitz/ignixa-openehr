@@ -79,6 +79,65 @@ public class FhirPrimitiveLexicalTests
     }
 
     [Theory]
+    [InlineData("id", "obs-1.a")]
+    [InlineData("status", "entered-in-error")]
+    [InlineData("code.coding.code", "has single spaces")]
+    [InlineData("extension.value.ofType(oid)", "urn:oid:1.2.840.10008")]
+    [InlineData("extension.value.ofType(uuid)", "urn:uuid:6f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b")]
+    [InlineData("identifier.system", "urn:a")]
+    [InlineData("extension.value.ofType(url)", "https://example.org/a?b=c")]
+    [InlineData("extension.value.ofType(canonical)", "http://example.org/StructureDefinition/x|1.0")]
+    [InlineData("code.text", "line one\nline two\t ")]
+    [InlineData("note.text", "**markdown**")]
+    [InlineData("extension.value.ofType(base64Binary)", "QUJD")]
+    [InlineData("extension.value.ofType(base64Binary)", "a/b+QQ==")]
+    public void GivenLexicallyValidStringPrimitive_WhenWrittenAsConstantAndAsConvertedValue_ThenBothAreAccepted(string path, string text)
+    {
+        var constant = _session.Create("Observation");
+        var converted = _session.Create("Observation");
+        var target = _session.Resolve(converted, converted.Root, path);
+
+        constant.SetPrimitive(_session.Resolve(constant, constant.Root, path), text).ShouldBeTrue();
+        converted.SetValue(target, converted.ElementTypes(target)[0].Code, JsonValue.Create(text), null).ShouldBeTrue();
+
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("id", "has space")]
+    [InlineData("id", "")]
+    [InlineData("id", "a0123456789012345678901234567890123456789012345678901234567890123")]
+    [InlineData("status", "a  b")]
+    [InlineData("status", " final")]
+    [InlineData("status", "final ")]
+    [InlineData("status", "")]
+    [InlineData("extension.value.ofType(oid)", "1.2.3")]
+    [InlineData("extension.value.ofType(oid)", "urn:oid:1.02")]
+    [InlineData("extension.value.ofType(uuid)", "urn:uuid:6F1A2B3C-4D5E-4F60-8A7B-9C0D1E2F3A4B")]
+    [InlineData("extension.value.ofType(uuid)", "6f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b")]
+    [InlineData("identifier.system", "urn:a b")]
+    [InlineData("identifier.system", "")]
+    [InlineData("extension.value.ofType(url)", "http://example.org/a b")]
+    [InlineData("extension.value.ofType(canonical)", "http://example.org/x |1.0")]
+    [InlineData("code.text", "")]
+    [InlineData("note.text", "")]
+    [InlineData("extension.value.ofType(base64Binary)", "QUJ")]
+    [InlineData("extension.value.ofType(base64Binary)", "!!!!")]
+    public void GivenLexicallyInvalidStringPrimitive_WhenWrittenAsConstantOrAsConvertedValue_ThenInvalidValueAndNothingWritten(string path, string text)
+    {
+        var constant = _session.Create("Observation");
+        var converted = _session.Create("Observation");
+        var target = _session.Resolve(converted, converted.Root, path);
+
+        constant.SetPrimitive(_session.Resolve(constant, constant.Root, path), text).ShouldBeFalse();
+        converted.SetValue(target, converted.ElementTypes(target)[0].Code, JsonValue.Create(text), null).ShouldBeFalse();
+
+        _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.InvalidValue, FhirConnectIssueCodes.InvalidValue]);
+        constant.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+        converted.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+    }
+
+    [Theory]
     [MemberData(nameof(InvalidConvertedValues))]
     public void GivenConvertedValueBreakingTheLexicalRules_WhenSet_ThenInvalidValueIssueAndBuildAndSerializationSucceed(string path, string fhirType, JsonNode value)
     {

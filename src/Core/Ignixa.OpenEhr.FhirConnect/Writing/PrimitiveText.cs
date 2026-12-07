@@ -14,12 +14,40 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>
 /// The JSON form of FHIR R4 primitives: booleans and the numeric types are JSON booleans and numbers, every other
-/// primitive a string. Values must match the R4 lexical rules (the regular expressions of the R4 datatypes page) for
-/// boolean, integer, positiveInt, unsignedInt, decimal, date, dateTime, instant and time; numbers must be finite and
-/// the integer types within 32 bits. A decimal keeps its exact text, so no precision is lost.
+/// primitive a string. Values must match the R4 lexical rules (see LexicalRules); numbers must be finite and the
+/// integer types within 32 bits. A decimal keeps its exact text, so no precision is lost.
 /// </summary>
-internal static partial class PrimitiveText
+internal static class PrimitiveText
 {
+    /// <summary>
+    /// The R4 lexical rules: the regular expressions of the R4 datatypes page (https://hl7.org/fhir/R4/datatypes.html),
+    /// anchored to the whole value. Two deliberate differences: base64Binary also admits '/', which the published R4
+    /// expression omits (an erratum, corrected in R5); and uri, url, canonical and markdown need at least one character,
+    /// because FHIR JSON does not allow empty strings. Types without an entry (xhtml) are not checked here.
+    /// </summary>
+    private static readonly Dictionary<FhirPrimitive, Regex> LexicalRules = new()
+    {
+        [FhirPrimitive.Boolean] = Anchored("true|false"),
+        [FhirPrimitive.Integer] = Anchored("[0]|[-+]?[1-9][0-9]*"),
+        [FhirPrimitive.Integer64] = Anchored("[0]|[-+]?[1-9][0-9]*"),
+        [FhirPrimitive.UnsignedInt] = Anchored("[0]|([1-9][0-9]*)"),
+        [FhirPrimitive.PositiveInt] = Anchored(@"\+?[1-9][0-9]*"),
+        [FhirPrimitive.Decimal] = Anchored(@"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?"),
+        [FhirPrimitive.Date] = Anchored("([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)(-(0[1-9]|1[0-2])(-(0[1-9]|[1-2][0-9]|3[0-1]))?)?"),
+        [FhirPrimitive.DateTime] = Anchored(@"([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)(-(0[1-9]|1[0-2])(-(0[1-9]|[1-2][0-9]|3[0-1])(T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)((0[0-9]|1[0-3]):[0-5][0-9]|14:00)))?)?)?"),
+        [FhirPrimitive.Instant] = Anchored(@"([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)((0[0-9]|1[0-3]):[0-5][0-9]|14:00))"),
+        [FhirPrimitive.Time] = Anchored(@"([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?"),
+        [FhirPrimitive.String] = Anchored(@"[ \r\n\t\S]+"),
+        [FhirPrimitive.Markdown] = Anchored(@"[ \r\n\t\S]+"),
+        [FhirPrimitive.Code] = Anchored(@"[^\s]+(\s[^\s]+)*"),
+        [FhirPrimitive.Id] = Anchored(@"[A-Za-z0-9\-\.]{1,64}"),
+        [FhirPrimitive.Oid] = Anchored(@"urn:oid:[0-2](\.(0|[1-9][0-9]*))+"),
+        [FhirPrimitive.Uuid] = Anchored("urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
+        [FhirPrimitive.Uri] = Anchored(@"\S+"),
+        [FhirPrimitive.Url] = Anchored(@"\S+"),
+        [FhirPrimitive.Canonical] = Anchored(@"\S+"),
+        [FhirPrimitive.Base64Binary] = Anchored(@"(\s*([0-9a-zA-Z\+/\=]){4}\s*)+"),
+    };
     /// <summary>Converts manual constant text to the JSON value of primitive <paramref name="type"/>.</summary>
     public static bool TryConvert(string type, string text, [NotNullWhen(true)] out JsonValue? value, [NotNullWhen(false)] out string? reason)
     {
@@ -114,19 +142,9 @@ internal static partial class PrimitiveText
     private static bool IsNumeric(FhirPrimitive primitive) =>
         primitive is FhirPrimitive.Integer or FhirPrimitive.UnsignedInt or FhirPrimitive.PositiveInt or FhirPrimitive.Integer64 or FhirPrimitive.Decimal;
 
-    private static bool IsLexical(FhirPrimitive primitive, string text) => primitive switch
-    {
-        FhirPrimitive.Boolean => text is "true" or "false",
-        FhirPrimitive.Integer or FhirPrimitive.Integer64 => IntegerPattern().IsMatch(text),
-        FhirPrimitive.UnsignedInt => UnsignedIntPattern().IsMatch(text),
-        FhirPrimitive.PositiveInt => PositiveIntPattern().IsMatch(text),
-        FhirPrimitive.Decimal => DecimalPattern().IsMatch(text),
-        FhirPrimitive.Date => DatePattern().IsMatch(text),
-        FhirPrimitive.DateTime => DateTimePattern().IsMatch(text),
-        FhirPrimitive.Instant => InstantPattern().IsMatch(text),
-        FhirPrimitive.Time => TimePattern().IsMatch(text),
-        _ => true,
-    };
+    private static bool IsLexical(FhirPrimitive primitive, string text) => !LexicalRules.TryGetValue(primitive, out var rule) || rule.IsMatch(text);
+
+    private static Regex Anchored(string pattern) => new($@"\A(?:{pattern})\z", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static bool InRange(FhirPrimitive primitive, string text) => primitive switch
     {
@@ -134,28 +152,4 @@ internal static partial class PrimitiveText
         FhirPrimitive.Integer64 => long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _),
         _ => true,
     };
-
-    [GeneratedRegex(@"\A(?:[0]|[-+]?[1-9][0-9]*)\z", RegexOptions.CultureInvariant)]
-    private static partial Regex IntegerPattern();
-
-    [GeneratedRegex(@"\A(?:[0]|[1-9][0-9]*)\z", RegexOptions.CultureInvariant)]
-    private static partial Regex UnsignedIntPattern();
-
-    [GeneratedRegex(@"\A\+?[1-9][0-9]*\z", RegexOptions.CultureInvariant)]
-    private static partial Regex PositiveIntPattern();
-
-    [GeneratedRegex(@"\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex DecimalPattern();
-
-    [GeneratedRegex(@"\A(?:[0-9](?:[0-9](?:[0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[1-2][0-9]|3[0-1]))?)?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex DatePattern();
-
-    [GeneratedRegex(@"\A(?:[0-9](?:[0-9](?:[0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[1-2][0-9]|3[0-1])(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\.[0-9]+)?(?:Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00)))?)?)?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex DateTimePattern();
-
-    [GeneratedRegex(@"\A(?:[0-9](?:[0-9](?:[0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)-(?:0[1-9]|1[0-2])-(?:0[1-9]|[1-2][0-9]|3[0-1])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\.[0-9]+)?(?:Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))\z", RegexOptions.CultureInvariant)]
-    private static partial Regex InstantPattern();
-
-    [GeneratedRegex(@"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\.[0-9]+)?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex TimePattern();
 }
