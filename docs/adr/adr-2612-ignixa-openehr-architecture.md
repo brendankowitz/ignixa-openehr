@@ -244,7 +244,8 @@ docs/adr, docs/guides
   - **Failures.** Poison receipts are marked `Failed` after N attempts and surfaced through metrics and an admin endpoint.
   - **Prerequisite.** Ignixa's `_since`/`_until` support is verified before relying on it.
 - **Auth.**
-  - Inbound requests need a JWT bearer, except in an explicit `LocalDemo` profile. Admin and reload endpoints are never anonymous outside `LocalDemo`.
+  - `OPTIONS /`, the system information endpoint, is anonymous per the openEHR REST spec (`security: []`). Protected inbound endpoints, including admin and reload endpoints, require JWT bearer authentication unless `LocalDemo` is enabled. `LocalDemo` is Development-only and supplies a fixed `local-demo` principal.
+  - In `MultiTenant` mode with JWT bearer authentication, an authenticated caller's token must name the route tenant in the claim configured by `OpenEhr:Authentication:TenantClaim` (default `tenant_id`). A missing claim or no exact match returns 403 before tenant existence is checked. `SingleTenant` and `LocalDemo` skip the tenant claim check; `SingleTenant` does not exempt protected endpoints from authentication.
   - Outbound credentials to Ignixa FHIR come from configuration and are never logged.
 
 ### Licensing
