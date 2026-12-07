@@ -25,6 +25,17 @@ public sealed partial class DataTypeConverter : IDataTypeConverter
         return (dv, targetFhirType) switch
         {
             (DvBoolean source, FhirBoolean) => BooleanToFhir(source, options),
+            (DvQuantity source, FhirQuantity) => QuantityToFhir(source, FullQuantity, options),
+            (DvQuantity source, FhirSimpleQuantity) => QuantityToFhir(source, SimpleQuantity, options),
+            (DvQuantity source, FhirMoney) => MoneyToFhir(source, options),
+            (DvCount source, FhirCount) => CountToFhir(source, options),
+            (int source, FhirInteger or FhirUnsignedInt or FhirPositiveInt) => IntegerToFhir(source, targetFhirType, options),
+            (DvProportion source, FhirRatio) => ProportionToFhir(source, options),
+            (_, FhirRange or FhirPeriod) when AsInterval(dv) is { } interval => IntervalToFhir(interval, targetFhirType, options),
+            (DvDate source, FhirDate or FhirDateTime) => DateToFhir(source, targetFhirType, options),
+            (DvTime source, FhirTime) => TimeToFhir(source, options),
+            (DvDateTime source, FhirDateTime or FhirInstant) => DateTimeToFhir(source, targetFhirType, options),
+            (DvDuration source, FhirDuration) => DurationToFhir(source, options),
             _ => Fatal<FhirValue>(SourceName(dv), ledgerRow: null, $"No mapping is implemented from {SourceName(dv)} to FHIR '{targetFhirType}'."),
         };
     }
@@ -43,6 +54,18 @@ public sealed partial class DataTypeConverter : IDataTypeConverter
         return (value.FhirType, targetRmType) switch
         {
             (FhirBoolean, RmDvBoolean) => BooleanToOpenEhr(value),
+            (FhirQuantity, RmDvQuantity) => QuantityToOpenEhr(value, FullQuantity),
+            (FhirSimpleQuantity, RmDvQuantity) => QuantityToOpenEhr(value, SimpleQuantity),
+            (FhirMoney, RmDvQuantity) => MoneyToOpenEhr(value),
+            (FhirCount, RmDvCount) => CountToOpenEhr(value),
+            (FhirInteger or FhirUnsignedInt or FhirPositiveInt, RmInteger) => IntegerToOpenEhr(value),
+            (FhirRatio, RmDvProportion) => ProportionToOpenEhr(value),
+            (FhirRange, RmDvInterval or "DV_INTERVAL<DV_QUANTITY>" or "DV_INTERVAL<DV_COUNT>") => RangeToOpenEhr(value, targetRmType),
+            (FhirPeriod, RmDvInterval or "DV_INTERVAL<DV_DATE_TIME>" or "DV_INTERVAL<DV_DATE>") => PeriodToOpenEhr(value, targetRmType),
+            (FhirDate or FhirDateTime, RmDvDate) => DateToOpenEhr(value),
+            (FhirTime, RmDvTime) => TimeToOpenEhr(value),
+            (FhirDate or FhirDateTime or FhirInstant, RmDvDateTime) => DateTimeToOpenEhr(value),
+            (FhirDuration, RmDvDuration) => DurationToOpenEhr(value),
             _ => Fatal<object>(value.FhirType, ledgerRow: null, $"No mapping is implemented from FHIR '{value.FhirType}' to {targetRmType}."),
         };
     }
