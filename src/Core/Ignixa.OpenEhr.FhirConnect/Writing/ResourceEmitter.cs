@@ -29,7 +29,9 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText)
         {
             if (element.Name == "id" && id is not null)
             {
+                // A generated id replaces the written value but keeps the written metadata (_id).
                 json["id"] = id;
+                AddIfPresent(json, "_id", root.ChildrenOf("id").FirstOrDefault(child => child.Populated)?.PrimitiveElement?.DeepClone());
             }
             else if (element.HoldsResources)
             {
@@ -66,6 +68,9 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText)
             json[key] = element.IsCollection ? new JsonArray([.. items]) : items[0];
         }
     }
+
+    /// <summary>Emits the content of a complex occurrence; an empty object when it has none.</summary>
+    public JsonObject EmitContent(WriteNode node) => EmitComplex(node) ?? [];
 
     private static void AddIfPresent(JsonObject json, string key, JsonNode? value)
     {

@@ -70,8 +70,24 @@ internal static class JsonValueImporter
         return null;
     }
 
-    /// <summary>Returns whether <paramref name="element"/> is a valid primitive <c>_name</c> object: only <c>id</c> and <c>extension</c>.</summary>
-    public static bool IsPrimitiveElement(JsonObject element) => element.All(property => property.Key is "id" or "extension");
+    /// <summary>
+    /// Validates a primitive's <c>_name</c> object against the R4 <c>Element</c> definition (<c>id</c> and
+    /// <c>extension</c>, extensions validated in full) and returns it in schema order; null when it has no content.
+    /// Returns null on success or the problem found.
+    /// </summary>
+    public static string? ImportPrimitiveElement(JsonObject json, WriteNode anchor, out JsonObject? canonical)
+    {
+        canonical = null;
+        var element = anchor.CreateDetachedRoot("Element");
+        if (Import(json, element) is { } error)
+        {
+            return error;
+        }
+
+        var content = ResourceEmitter.Provisional.EmitContent(element);
+        canonical = content.Count > 0 ? content : null;
+        return null;
+    }
 
     private static string? ImportComplex(WriteNode into, FhirElement element, string type, string name, JsonNode? value)
     {
@@ -131,14 +147,23 @@ internal static class JsonValueImporter
                 return $"'{name}' expects a valid JSON {type} value";
             }
 
-            if (itemElement is not null && (itemElement is not JsonObject elementObject || !IsPrimitiveElement(elementObject)))
+            JsonObject? canonical = null;
+            if (itemElement is not null)
             {
-                return $"'_{name}' expects an object with only 'id' and 'extension'";
+                if (itemElement is not JsonObject elementObject)
+                {
+                    return $"'_{name}' expects an object";
+                }
+
+                if (ImportPrimitiveElement(elementObject, into, out canonical) is { } elementError)
+                {
+                    return $"'_{name}' does not fit the Element schema: {elementError}";
+                }
             }
 
             var child = into.CreateDetachedChild(element, type);
             child.Value = (JsonValue?)item?.DeepClone();
-            child.PrimitiveElement = (JsonObject?)itemElement?.DeepClone();
+            child.PrimitiveElement = canonical;
             child.Populated = true;
             into.Attach(child);
         }

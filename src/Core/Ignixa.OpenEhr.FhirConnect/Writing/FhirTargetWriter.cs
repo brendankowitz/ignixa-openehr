@@ -356,12 +356,13 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.InvalidValue($"the value is not a valid {type}"), target);
         }
 
-        if (primitiveElement is not null && !JsonValueImporter.IsPrimitiveElement(primitiveElement))
+        JsonObject? canonicalElement = null;
+        if (primitiveElement is not null && JsonValueImporter.ImportPrimitiveElement(primitiveElement, target.Node, out canonicalElement) is { } error)
         {
-            return Refuse(WriteFailure.Schema("a primitive's '_' object may only hold 'id' and 'extension'"), target);
+            return Refuse(WriteFailure.Schema($"the '_' object does not fit the Element schema: {error}"), target);
         }
 
-        if (!WritePrimitive(target.Node, (JsonValue)value, primitiveElement, target))
+        if (!WritePrimitive(target.Node, (JsonValue)value, canonicalElement, target))
         {
             return false;
         }
@@ -515,7 +516,7 @@ public sealed class FhirTargetWriter
 
     private void ReportWrittenId(ContainedRef contained, string id)
     {
-        if (contained.Node.ChildrenOf("id").Any(child => child.Populated))
+        if (contained.Node.ChildrenOf("id").Any(child => child.Populated && child.Value is not null))
         {
             Report(WriteFailure.Conflict($"contained resource ids are assigned by the writer, so the written id is replaced by '{id}'"), contained.Root.Origin, contained.Root.Path + ".id");
         }

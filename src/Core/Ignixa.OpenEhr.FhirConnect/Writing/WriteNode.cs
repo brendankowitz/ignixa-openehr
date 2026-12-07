@@ -133,6 +133,9 @@ internal sealed class WriteNode
     /// <summary>Creates an occurrence of <paramref name="element"/> positioned under this one but not yet one of its children.</summary>
     public WriteNode CreateDetachedChild(FhirElement element, string type) => new(_journal, this, element, type, []);
 
+    /// <summary>Creates a detached, parentless occurrence of <paramref name="type"/> (a scratch tree used to validate a value).</summary>
+    public WriteNode CreateDetachedRoot(string type) => new(_journal, null, null, type, []);
+
     /// <summary>Returns the occurrences of element <paramref name="name"/> in creation order.</summary>
     public IReadOnlyList<WriteNode> ChildrenOf(string name) => _children.TryGetValue(name, out var children) ? children : [];
 
