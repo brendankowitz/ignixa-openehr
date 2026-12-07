@@ -64,8 +64,15 @@ internal sealed class OpenEhrSelector
 
             if (next.Count == 0)
             {
-                unresolvedAttribute = segment.Attribute is { } attribute && !current.Exists(selection => HasAttribute(selection.Node, attribute)) ? attribute
-                    : UnknownAttribute(current, relative.Segments, index);
+                if (segment.Attribute is { } attribute && !current.Exists(selection => HasAttribute(selection.Node, attribute)))
+                {
+                    unresolvedAttribute = attribute;
+                }
+                else
+                {
+                    WalkTypes(current, relative.Segments, index, out unresolvedAttribute);
+                }
+
                 return [];
             }
 
@@ -95,45 +102,38 @@ internal sealed class OpenEhrSelector
         RmTypeRegistry.TryGetByClrType(node.GetType(), out var info) && info.FindAttribute(attribute) is not null;
 
     /// <summary>
-    /// Where the data ends (no occurrence at step <paramref name="from"/>), checks the rest of the path against the RM
-    /// statically: the first attribute name that no RM type the path can reach there has (the types of
-    /// <paramref name="current"/>, then every type conforming to each attribute's declared type; an ELEMENT also through
-    /// any data value, as <see cref="Step"/> reads). A <c>..</c> step returns to the types of the level above: one the
-    /// static walk went through, or the RM parents of the last occurrences found. When no parent is known (above the
-    /// root) the rest cannot be validated and <see cref="UnvalidatedStep"/> is returned. Null when every name exists on
-    /// some reachable type. At-codes cannot be checked without the template, so only names are.
+    /// Classifies the source by its declared terminal RM type, not by the presence of an event in this composition.
+    /// Without an OPT, at-codes do not narrow the possible types.
     /// </summary>
-    private static string? UnknownAttribute(IReadOnlyList<RmSelection> current, IReadOnlyList<ArchetypePathSegment> segments, int from)
+    public static bool IsEventPath(RmSelection anchor, ArchetypePath? path) =>
+        WalkTypes([anchor], path?.Segments ?? [], 0, out _).Any(position => position.DeclaresEvent);
+
+    /// <summary>Follows RM declarations from the given occurrences. Reports the first step no possible type can take.</summary>
+    private static List<TypePosition> WalkTypes(IReadOnlyList<RmSelection> current, IReadOnlyList<ArchetypePathSegment> segments, int from, out string? unresolved)
     {
+        unresolved = null;
         var positions = current.Select(TypePosition.At).ToList();
         for (var index = from; index < segments.Count; index++)
         {
-            if (segments[index].Attribute is not { } name)
-            {
-                positions = [.. positions.SelectMany(position => position.Parents).Distinct()];
-                if (positions.Count == 0)
-                {
-                    return UnvalidatedStep;
-                }
-
-                continue;
-            }
-
-            positions = TypePosition.Descend(positions, name);
+            var name = segments[index].Attribute;
+            positions = name is null ? [.. positions.SelectMany(position => position.Parents).Distinct()] : TypePosition.Descend(positions, name);
             if (positions.Count == 0)
             {
-                return name;
+                unresolved = name ?? UnvalidatedStep;
+                break;
             }
         }
 
-        return null;
+        return positions;
     }
 
     // Keep parent edges, not just the set of types at the previous path segment: an implicit ELEMENT.value
     // is an actual RM level, and only the types that supplied an attribute can be its parents.
-    private sealed class TypePosition(RmTypeInfo? type, IReadOnlyList<TypePosition> parents, RmSelection? data = null)
+    private sealed class TypePosition(RmTypeInfo? type, IReadOnlyList<TypePosition> parents, RmSelection? data = null, RmTypeInfo? declared = null)
     {
         public IReadOnlyList<TypePosition> Parents => data?.Parent is { } parent ? [At(parent)] : parents;
+
+        public bool DeclaresEvent => (declared ?? type)?.Conforms("EVENT") == true;
 
         public static TypePosition At(RmSelection selection) =>
             new(RmTypeRegistry.TryGetByClrType(selection.Node.GetType(), out var info) ? info : null, [], selection);
@@ -147,7 +147,8 @@ internal sealed class OpenEhrSelector
             foreach (var group in edges)
             {
                 var owners = group.Select(edge => edge.Owner).ToArray();
-                next.AddRange(Conforming(group.Key).DefaultIfEmpty().Select(child => new TypePosition(child, owners)));
+                RmTypeRegistry.TryGet(group.Key, out var declared);
+                next.AddRange(Conforming(group.Key).DefaultIfEmpty().Select(child => new TypePosition(child, owners, declared: declared)));
             }
 
             return next;

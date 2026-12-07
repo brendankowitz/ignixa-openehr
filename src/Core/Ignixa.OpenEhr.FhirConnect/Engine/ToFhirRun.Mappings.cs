@@ -50,10 +50,15 @@ internal sealed partial class ToFhirRun
         try
         {
             using var attribution = Issues.Attribute(mapping.Name, null);
-            var matches = Matches(mapping, scope, out var valid);
+            var matches = Matches(mapping, scope, out var source);
+            if (source is null)
+            {
+                return;
+            }
+
             if (mapping.With.Value is not null && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null && mapping.Manual.Count == 0)
             {
-                ExecuteConstant(mapping, scope, matches, valid);
+                ExecuteConstant(mapping, scope, matches, source);
                 return;
             }
 
@@ -86,16 +91,12 @@ internal sealed partial class ToFhirRun
     /// </list>
     /// An invalid path (it does not parse, or names an RM attribute that does not exist) is reported and writes nothing.
     /// </summary>
-    private void ExecuteConstant(Mapping mapping, MappingScope scope, IReadOnlyList<RmSelection> matches, bool valid)
+    private void ExecuteConstant(Mapping mapping, MappingScope scope, IReadOnlyList<RmSelection> matches, OpenEhrPathSpec source)
     {
-        if (!valid)
-        {
-            return;
-        }
-
         bool HoldsAt(RmSelection match) => Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir);
 
-        if (matches.Count > 0 && matches.All(IsEvent) && mapping.With.Fhir?.Contains("effective", StringComparison.Ordinal) != true)
+        if (mapping.With.Fhir?.Contains("effective", StringComparison.Ordinal) != true
+            && OpenEhrSelector.IsEventPath(AnchorOf(source, scope.Archetype, scope.OpenEhrRoot), source.Relative))
         {
             foreach (var match in matches.Where(HoldsAt))
             {
@@ -116,12 +117,9 @@ internal sealed partial class ToFhirRun
         }
     }
 
-    private static bool IsEvent(RmSelection selection) =>
-        RmTypeRegistry.TryGetByClrType(selection.Node.GetType(), out var info) && info.Conforms("EVENT");
-
-    private IReadOnlyList<RmSelection> Matches(Mapping mapping, MappingScope scope, out bool valid)
+    private IReadOnlyList<RmSelection> Matches(Mapping mapping, MappingScope scope, out OpenEhrPathSpec? source)
     {
-        valid = false;
+        source = null;
         if (OpenEhrPathSpec.Parse(mapping.With.OpenEhr, out var error) is not { } spec)
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, mapping.Name, mapping.Location, $"the openEHR path does not parse ({error})", mapping.With.Fhir, mapping.With.OpenEhr);
@@ -135,7 +133,7 @@ internal sealed partial class ToFhirRun
             return [];
         }
 
-        valid = true;
+        source = spec;
         return matches;
     }
 
@@ -423,16 +421,16 @@ internal sealed partial class ToFhirRun
     }
 
     /// <summary>Selects what an openEHR path names, from its anchor; <c>$reference</c> selects the preceding occurrence.</summary>
-    private IReadOnlyList<RmSelection> SelectFrom(OpenEhrPathSpec spec, RmSelection archetype, RmSelection openEhrRoot, OccurrenceBindings bindings, out string? unresolved)
-    {
-        var anchor = spec.Anchor switch
+    private IReadOnlyList<RmSelection> SelectFrom(OpenEhrPathSpec spec, RmSelection archetype, RmSelection openEhrRoot, OccurrenceBindings bindings, out string? unresolved) =>
+        _selector.Select(AnchorOf(spec, archetype, openEhrRoot), spec.Relative, bindings, out unresolved);
+
+    private RmSelection AnchorOf(OpenEhrPathSpec spec, RmSelection archetype, RmSelection openEhrRoot) =>
+        spec.Anchor switch
         {
             OpenEhrAnchor.Composition => _root,
             OpenEhrAnchor.Archetype => archetype,
             _ => openEhrRoot,
         };
-        return _selector.Select(anchor, spec.Relative, bindings, out unresolved);
-    }
 
     /// <summary>The origin of a mapping's writes: it attributes writer and Bundle issues to the mapping and the occurrence, also those raised when the Bundle is built.</summary>
     private static FhirWriteOrigin OriginOf(string name, SourceLocation location, string openEhrPath) =>

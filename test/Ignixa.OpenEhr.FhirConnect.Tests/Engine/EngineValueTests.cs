@@ -182,6 +182,28 @@ public class EngineValueTests
     }
 
     [Theory]
+    [InlineData("$archetype/data/events")]
+    [InlineData("$archetype/state/events[at0099]")]
+    [InlineData("$archetype/data/events/time/..")]
+    public void GivenALeafConstantOnADeclaredEventPath_WhenNoEventExists_ThenNoSliceIsWritten(string path)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: event
+                  with:
+                    openehr: "{{path}}"
+                    fhir: "$resource.note.text"
+                    value: "seen"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData("$archetype/data[at0001]/nosuch", FhirConnectIssueCodes.UnresolvedPath)]
     [InlineData("$archetype/data[at0001", FhirConnectIssueCodes.UnresolvedPath)]
     public void GivenAWithValueConstantOnAnInvalidOpenEhrPath_WhenMapping_ThenNothingIsWrittenAndOnlyThePathIsReported(string openEhrPath, string code)
