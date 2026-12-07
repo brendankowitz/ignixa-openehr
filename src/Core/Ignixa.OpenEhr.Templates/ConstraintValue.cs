@@ -172,13 +172,13 @@ internal static class ConstraintValue
             ? null : ("primitive", "The text is not in the permitted list.");
     }
 
-        private static Regex CompilePattern(string pattern)
-        {
-            var timeout = TimeSpan.FromMilliseconds(100);
-            // The wrapper can make an invalid standalone pattern syntactically valid.
-            _ = new Regex(pattern, RegexOptions.CultureInvariant, timeout);
-            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, timeout);
-        }
+    private static Regex CompilePattern(string pattern)
+    {
+        var timeout = TimeSpan.FromMilliseconds(100);
+        // The wrapper can make an invalid standalone pattern syntactically valid.
+        _ = new Regex(pattern, RegexOptions.CultureInvariant, timeout);
+        return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, timeout);
+    }
 
     private static (string Code, string Message)? CheckCode(CCodePhrase constraint, RmCodePhrase value) =>
         !string.IsNullOrEmpty(value.CodeString)

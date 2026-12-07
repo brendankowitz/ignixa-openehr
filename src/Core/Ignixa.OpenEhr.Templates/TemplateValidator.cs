@@ -230,7 +230,8 @@ public static class TemplateValidator
                 return;
             }
 
-            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var type) || rmClass != type.RmName)
+            // Slot type matching already checks RM conformance; the id names the concrete class without generic arguments.
+            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var type) || rmClass != type.RmGenericName)
             {
                 issues.Add(new(path, "slot", "The archetype id RM class does not match the runtime RM type."));
                 return;
@@ -331,6 +332,7 @@ public static class TemplateValidator
 
             var candidates = new List<List<int>>(list.Count);
             var unique = cardinality?.IsUnique is true ? new RmUniqueness() : null;
+            var ordinal = 0;
             for (var i = 0; i < list.Count; i++)
             {
                 var item = list[i];
@@ -349,9 +351,10 @@ public static class TemplateValidator
                 }
                 else
                 {
-                    itemPath = path + Position(i);
+                    itemPath = path + Position(ordinal);
                 }
 
+                ordinal++;
                 if (unique is not null)
                 {
                     switch (unique.Add(item))
