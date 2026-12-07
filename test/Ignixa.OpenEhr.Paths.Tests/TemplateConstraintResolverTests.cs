@@ -130,6 +130,32 @@ public class TemplateConstraintResolverTests
         node.Effective.NodeId.ShouldBe("at0003");
     }
 
+    [Theory]
+    [InlineData("DV_INTERVAL<DV_ORDERED>", "DV_INTERVAL<DV_QUANTITY>")]
+    [InlineData("DV_INTERVAL<DV_QUANTIFIED>", "DV_INTERVAL<DV_COUNT>")]
+    [InlineData("DV_INTERVAL", "DV_INTERVAL<DV_QUANTITY>")]
+    [InlineData("DATA_VALUE", "DV_INTERVAL<DV_QUANTITY>")]
+    public void GivenRefToAValueWhoseClosureConformsCovariantly_WhenDescendingToIt_ThenItResolves(string refType, string targetType)
+    {
+        var descent = DescendToIntervalRef(refType, targetType);
+
+        descent.Issue.ShouldBeNull();
+        descent.Nodes.ShouldHaveSingleItem().Effective.RmTypeName.ShouldBe(targetType);
+    }
+
+    [Theory]
+    [InlineData("DV_INTERVAL<DV_QUANTITY>", "DV_INTERVAL<DV_COUNT>")]
+    [InlineData("DV_INTERVAL<DV_QUANTITY>", "DV_INTERVAL<DV_ORDERED>")]
+    [InlineData("DV_INTERVAL<DV_QUANTITY>", "DV_QUANTITY")]
+    public void GivenRefToAValueWhoseClosureDoesNotConform_WhenDescendingToIt_ThenTheTargetIsIncompatible(string refType, string targetType)
+    {
+        var descent = DescendToIntervalRef(refType, targetType);
+
+        descent.Issue.ShouldNotBeNull().Kind.ShouldBe(TemplateReferenceIssueKind.IncompatibleTarget);
+        descent.Issue.Reference.RmTypeName.ShouldBe(refType);
+        descent.Nodes.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenBrokenRefWithAnotherNodeId_WhenDescendingToASibling_ThenTheSiblingIsReturned()
     {
@@ -257,6 +283,19 @@ public class TemplateConstraintResolverTests
 
     private static TemplateNode ObservationOf(OperationalTemplate template) =>
         TemplateConstraintResolver.Children(TemplateNode.Root(template), "content", Observation).Nodes.ShouldHaveSingleItem();
+
+    /// <summary>
+    /// Two protocol ELEMENTs: at0012's value is a <paramref name="targetType"/>, at0013's value is an anonymous
+    /// <paramref name="refType"/> ref to it. ELEMENT.value is a DATA_VALUE, so every placement is RM-valid.
+    /// </summary>
+    private static TemplateDescent DescendToIntervalRef(string refType, string targetType)
+    {
+        var template = WithProtocolItems(
+            Object("ELEMENT", "at0012", Attribute("value", Object(targetType, string.Empty))),
+            Object("ELEMENT", "at0013", Attribute("value", Ref(refType, string.Empty, "/protocol[at0010]/items[at0012]/value"))));
+
+        return Descend(ObservationOf(template), ("protocol", "at0010"), ("items", "at0013"), ("value", null));
+    }
 
     /// <summary>Descends every step but the last to a single node, and returns the last step's descent.</summary>
     private static TemplateDescent Descend(TemplateNode from, params (string Attribute, string? NodeId)[] steps)

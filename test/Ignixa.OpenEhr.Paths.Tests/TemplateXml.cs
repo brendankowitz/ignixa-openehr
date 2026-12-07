@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Security;
 using System.Text;
 using Ignixa.OpenEhr.Templates;
 
@@ -41,16 +42,16 @@ internal static class TemplateXml
         $"{Occurrences(0, 1).Replace("occurrences>", "existence>", StringComparison.Ordinal)}{string.Concat(children)}</attributes>";
 
     public static string Object(string rmType, string nodeId, params string[] attributes) =>
-        $"<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{rmType}</rm_type_name>{Occurrences(1, 1)}" +
+        $"<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{SecurityElement.Escape(rmType)}</rm_type_name>{Occurrences(1, 1)}" +
         $"<node_id>{nodeId}</node_id>{string.Concat(attributes)}</children>";
 
     public static string Root(string rmType, string archetypeId, params string[] attributes) =>
-        $"<children xsi:type=\"C_ARCHETYPE_ROOT\"><rm_type_name>{rmType}</rm_type_name>{Occurrences(1, 1)}" +
+        $"<children xsi:type=\"C_ARCHETYPE_ROOT\"><rm_type_name>{SecurityElement.Escape(rmType)}</rm_type_name>{Occurrences(1, 1)}" +
         $"<node_id>at0000</node_id>{string.Concat(attributes)}<archetype_id><value>{archetypeId}</value></archetype_id></children>";
 
     /// <summary>An ARCHETYPE_INTERNAL_REF occurring 0..1; an empty <paramref name="nodeId"/> makes it anonymous.</summary>
     public static string Ref(string rmType, string nodeId, string targetPath) =>
-        $"<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>{rmType}</rm_type_name>{Occurrences(0, 1)}" +
+        $"<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>{SecurityElement.Escape(rmType)}</rm_type_name>{Occurrences(0, 1)}" +
         $"<node_id>{nodeId}</node_id><target_path>{targetPath}</target_path></children>";
 
     private static string Occurrences(int lower, int upper) =>

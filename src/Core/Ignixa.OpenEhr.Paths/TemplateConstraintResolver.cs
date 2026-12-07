@@ -199,10 +199,11 @@ internal static class TemplateConstraintResolver
         reference.NodeId
         ?? (ArchetypePath.TryParse(reference.TargetPath, out var path) && !path.Segments.IsEmpty ? path.Segments[^1].NodeId?.Value : null);
 
-    // A type the registry does not know (the template parser does not check RM names) conforms only to itself.
+    // Generic arguments conform covariantly (DV_INTERVAL<DV_QUANTITY> for DV_INTERVAL<DV_ORDERED>). A type the
+    // registry does not know (the template parser does not check RM names) conforms only to itself.
     private static bool Conforms(string targetType, string referenceType) =>
         RmTypeRegistry.TryGet(targetType, out var info)
-            ? info.Conforms(referenceType)
+            ? RmTypeConformance.ConformsTo(info, referenceType)
             : string.Equals(targetType, referenceType, StringComparison.Ordinal);
 
     private static TemplateReferenceIssue Issue(TemplateReferenceIssueKind kind, ArchetypeInternalRef reference, CArchetypeRoot scope, string detail) =>
