@@ -85,6 +85,22 @@ public sealed class ContributionHandlerTests
     }
 
     [Fact]
+    public async Task GivenCommittedContribution_WhenCommittingAndGettingIt_ThenTimeCommittedIsTheCommitInstant()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        var commitTime = new DateTimeOffset(2026, 12, 7, 12, 0, 0, 5, TimeSpan.Zero);
+        _app.Time.Now = commitTime;
+
+        ContributionView committed = (await CommitAsync(
+            ehr.EhrId, new ContributionVersionInput(OpenEhrTestRm.Composition(), null, Audit("249")))).Value;
+        ContributionView read = (await _app.GetContribution.HandleAsync(
+            new GetContributionQuery(Tenant, ehr.EhrId, committed.Uid), CancellationToken.None)).Value;
+
+        committed.TimeCommitted.ShouldBe(commitTime);
+        read.TimeCommitted.ShouldBe(commitTime);
+    }
+
+    [Fact]
     public async Task GivenContributionAuditChangeType_WhenCommitting_ThenItIsKeptWithCanonicalRubric()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
