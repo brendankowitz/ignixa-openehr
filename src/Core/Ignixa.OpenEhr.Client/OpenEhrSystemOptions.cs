@@ -17,7 +17,7 @@ public sealed class OpenEhrSystemOptions
         RestApiSpecsVersion = RestJson.OptionalString(obj, "restapi_specs_version");
         ConformanceProfile = RestJson.OptionalString(obj, "conformance_profile");
         Endpoints = obj.TryGetProperty("endpoints", out JsonElement endpoints) && endpoints.ValueKind != JsonValueKind.Null
-            ? [.. RestJson.Array(endpoints, "endpoints").EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()! : throw new JsonException("Each endpoint must be a string."))]
+            ? [.. RestJson.Array(endpoints, "endpoints").EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? RestJson.StringValue(e) : throw new JsonException("Each endpoint must be a string."))]
             : [];
     }
 

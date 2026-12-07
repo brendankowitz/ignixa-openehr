@@ -65,6 +65,18 @@ public sealed class EhrEndpointTests
     }
 
     [Fact]
+    public async Task GivenIdentifierWithInvalidUnicodeEscape_WhenCreateEhr_ThenThrowsUnreadableBody()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created, """{"uid":"\uD800"}""");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
+            () => TestClient.Create(handler).CreateEhrAsync(returnPreference: OpenEhrReturn.Identifier));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.StatusCode.ShouldBe(HttpStatusCode.Created);
+    }
+
+    [Fact]
     public async Task GivenEhrId_WhenCreateEhrWithId_ThenPutsToEhrIdPath()
     {
         var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);

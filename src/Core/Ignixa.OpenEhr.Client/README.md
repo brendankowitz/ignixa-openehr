@@ -46,7 +46,7 @@ Every successful response exposes the same two headers, unparsed, as `OpenEhrVer
   - `ServerMessage` and `Code` from an openEHR error body;
   - `Errors` from its coded `errors` and plain `validationErrors`.
 
-  A body that is not openEHR JSON yields no details.
+  A body that is not openEHR JSON, or that has a string which is not valid Unicode, yields no details at all, never a partial set. `StatusCode`, `ETag` and `Reason` are kept.
 - Error bodies depend on the write's `Prefer`. Under `return=minimal` or no `Prefer`, servers commonly answer a failed write with a status and an empty body, so a status-only exception with no `ServerMessage`, `Code` or `Errors` is ordinary and not a client fault. Sending `OpenEhrReturn.Representation` on a write may elicit the typed error body. The client does not change its `Minimal` default to get one.
 - An unexpected 2xx status also throws `OpenEhrApiException`, for example a 204 from a read or a 200 from a create. So does a body that cannot be read as the expected representation. `Reason` tells the three cases apart: `Rejected`, `UnexpectedStatus` or `UnreadableBody`.
 - `Message` contains only the method, the status and the reason. URIs, identifiers, tokens and server text can carry patient data or secrets, so they are kept out of `Message` and `ToString()`. That is why an unreadable body has no `InnerException`: the parser's message quotes the server's property names and values.
@@ -61,4 +61,5 @@ Every successful response exposes the same two headers, unparsed, as `OpenEhrVer
 - AQL parameter values are limited to `string`, `bool`, `int`, `long`, finite `double`, `decimal` and `Guid`. These are the types with an unambiguous JSON and query-string form.
 - `DeleteCompositionAsync` sends no `Prefer` header, because the response to a delete has no body.
 - The template list has no filters. Contribution `uid` is left to the server.
+- A template (from `GetTemplateAsync`, or an upload with `Representation`) must be a nonempty body with an XML media type: `application/xml`, `text/xml` or `+xml`. It is decoded by its byte order mark, else the `charset` parameter, else UTF-8, following RFC 7303. The `encoding` in the XML declaration is not consulted. Anything else, including bytes the encoding cannot decode, is `UnreadableBody`. The XML is returned as text and is not parsed.
 - Bearer tokens are checked as visible ASCII rather than against the full `token68` grammar.

@@ -78,6 +78,38 @@ public sealed class ErrorHandlingTests
         exception.ETag.ShouldBe(Fixtures.NextCompositionVersionUid);
     }
 
+    [Fact]
+    public async Task GivenPreconditionFailedWithInvalidUnicodeInErrorBody_WhenUpdating_ThenRejectedKeepsStatusAndEtag()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.PreconditionFailed, """{"message":"\uD800"}""", configure: r =>
+            r.Headers.TryAddWithoutValidation("ETag", $"W/\"{Fixtures.NextCompositionVersionUid}\""));
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).UpdateCompositionAsync(
+            Fixtures.EhrId, Fixtures.VersionedObjectUid, Fixtures.CompositionVersionUid, Fixtures.Composition()));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.Rejected);
+        exception.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+        exception.ETag.ShouldBe(Fixtures.NextCompositionVersionUid);
+        exception.ServerMessage.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenUnprocessableWithInvalidUnicodeInOneError_WhenRejected_ThenNoPartialDetails()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(
+            HttpStatusCode.UnprocessableEntity,
+            """{"message":"Composition failed validation.","code":422,"errors":[{"value":"/content[0] is required"},{"value":"\uDC00"}]}""");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
+            () => TestClient.Create(handler).CreateCompositionAsync(Fixtures.EhrId, Fixtures.Composition()));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.Rejected);
+        exception.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        exception.ServerMessage.ShouldBeNull();
+        exception.Code.ShouldBeNull();
+        exception.Errors.ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData(null, null)]
     [InlineData("<html>Bad gateway</html>", "text/html")]

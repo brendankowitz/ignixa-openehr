@@ -4,6 +4,8 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using Ignixa.OpenEhr.Client.Tests.TestSupport;
 
 namespace Ignixa.OpenEhr.Client.Tests;
@@ -11,6 +13,8 @@ namespace Ignixa.OpenEhr.Client.Tests;
 public sealed class SystemAndTemplateEndpointTests
 {
     private const string TemplateXml = """<?xml version="1.0" encoding="UTF-8"?><template xmlns="http://schemas.openehr.org/v1"><template_id><value>IDCR - Vital Signs.v1</value></template_id></template>""";
+
+    private const string Latin1TemplateXml = """<?xml version="1.0" encoding="ISO-8859-1"?><template xmlns="http://schemas.openehr.org/v1"><concept>Résumé clinique</concept></template>""";
 
     [Fact]
     public async Task GivenServer_WhenGetSystemOptions_ThenSendsOptionsToBaseAndParsesSystemInfo()
@@ -147,4 +151,90 @@ public sealed class SystemAndTemplateEndpointTests
         request.Header("Accept").ShouldBe("application/xml");
         response.Value.ShouldBe(TemplateXml);
     }
+
+    [Fact]
+    public async Task GivenTextXmlMediaType_WhenGetTemplate_ThenReturnsXml()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, TemplateXml, "text/xml");
+
+        OpenEhrResponse<string> response = await TestClient.Create(handler).GetTemplateAsync("IDCR - Vital Signs.v1");
+
+        response.Value.ShouldBe(TemplateXml);
+    }
+
+    [Fact]
+    public async Task GivenUtf16BodyWithByteOrderMark_WhenGetTemplate_ThenDecodesIt()
+    {
+        byte[] bytes = [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(TemplateXml)];
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, configure: WithBytes(bytes, "application/xml"));
+
+        OpenEhrResponse<string> response = await TestClient.Create(handler).GetTemplateAsync("IDCR - Vital Signs.v1");
+
+        response.Value.ShouldBe(TemplateXml);
+    }
+
+    [Fact]
+    public async Task GivenDeclaredLatin1Charset_WhenGetTemplate_ThenDecodesWithIt()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, configure: WithBytes(Encoding.Latin1.GetBytes(Latin1TemplateXml), "application/xml; charset=iso-8859-1"));
+
+        OpenEhrResponse<string> response = await TestClient.Create(handler).GetTemplateAsync("IDCR - Vital Signs.v1");
+
+        response.Value.ShouldBe(Latin1TemplateXml);
+    }
+
+    [Theory]
+    [InlineData("", "application/xml")]
+    [InlineData("<html>Not found</html>", "text/html")]
+    [InlineData("""{"template_id":"t1"}""", "application/json")]
+    [InlineData(TemplateXml, null)]
+    public async Task GivenEmptyOrNonXmlBody_WhenGetTemplate_ThenThrowsUnreadableBody(string body, string? contentType)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, body, contentType);
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).GetTemplateAsync("IDCR - Vital Signs.v1"));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("application/xml")]
+    [InlineData("application/xml; charset=utf-8")]
+    [InlineData("application/xml; charset=x-no-such-charset")]
+    public async Task GivenBytesTheCharsetCannotDecode_WhenGetTemplate_ThenThrowsUnreadableBody(string contentType)
+    {
+        byte[] bytes = [.. Encoding.UTF8.GetBytes("<template>"), 0xFF, .. Encoding.UTF8.GetBytes("</template>")];
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, configure: WithBytes(bytes, contentType));
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).GetTemplateAsync("IDCR - Vital Signs.v1"));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Fact]
+    public async Task GivenDeclaredLatin1Charset_WhenUploadTemplateWithRepresentation_ThenDecodesWithIt()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created, configure: WithBytes(Encoding.Latin1.GetBytes(Latin1TemplateXml), "text/xml; charset=ISO-8859-1"));
+
+        OpenEhrWriteResponse<string> response = await TestClient.Create(handler).UploadTemplateAsync(TemplateXml, OpenEhrReturn.Representation);
+
+        response.Representation.ShouldBe(Latin1TemplateXml);
+    }
+
+    [Fact]
+    public async Task GivenInvalidUnicodeEscapeInEndpoint_WhenGetOptions_ThenThrowsUnreadableBody()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, """{"endpoints":["\uD800"]}""");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).GetSystemOptionsAsync());
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    private static Action<HttpResponseMessage> WithBytes(byte[] bytes, string contentType) => response =>
+    {
+        response.Content = new ByteArrayContent(bytes);
+        response.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType);
+    };
 }

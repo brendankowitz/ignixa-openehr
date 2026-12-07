@@ -70,7 +70,8 @@ public sealed class OpenEhrApiException : Exception
     private static string Describe(string what, HttpMethod method, HttpStatusCode status, string detail)
         => string.Create(CultureInfo.InvariantCulture, $"The openEHR server {what} {method.Method} request with status {(int)status} ({status}){detail}");
 
-    // Error bodies are best effort: a proxy's HTML page or a non-openEHR JSON shape yields no details, not a new failure.
+    // Error bodies are best effort: a proxy's HTML page, a non-openEHR JSON shape or a string that is not valid Unicode
+    // yields no details, not a new failure. Details are all or nothing, so a malformed body never shows a partial picture.
     private static void ReadErrorBody(byte[] body, out string? message, out int? code, out IReadOnlyList<OpenEhrErrorDetail> errors)
     {
         message = null;
@@ -90,14 +91,16 @@ public sealed class OpenEhrApiException : Exception
                 return;
             }
 
+            string? readMessage = null;
             if (root.TryGetProperty("message", out JsonElement m) && m.ValueKind == JsonValueKind.String)
             {
-                message = m.GetString();
+                readMessage = RestJson.StringValue(m);
             }
 
+            int? readCode = null;
             if (root.TryGetProperty("code", out JsonElement c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out int number))
             {
-                code = number;
+                readCode = number;
             }
 
             var details = new List<OpenEhrErrorDetail>();
@@ -107,7 +110,7 @@ public sealed class OpenEhrApiException : Exception
                 {
                     if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("value", out JsonElement value) && value.ValueKind == JsonValueKind.String)
                     {
-                        details.Add(new OpenEhrErrorDetail(value.GetString()!, CodeString(item)));
+                        details.Add(new OpenEhrErrorDetail(RestJson.StringValue(value), CodeString(item)));
                     }
                 }
             }
@@ -118,16 +121,18 @@ public sealed class OpenEhrApiException : Exception
                 {
                     if (item.ValueKind == JsonValueKind.String)
                     {
-                        details.Add(new OpenEhrErrorDetail(item.GetString()!, null));
+                        details.Add(new OpenEhrErrorDetail(RestJson.StringValue(item), null));
                     }
                 }
             }
 
+            message = readMessage;
+            code = readCode;
             errors = details;
         }
         catch (JsonException)
         {
-            // Not JSON: no details.
+            // Not JSON, or a string that is not valid Unicode: no details.
         }
     }
 
@@ -136,6 +141,6 @@ public sealed class OpenEhrApiException : Exception
             && definingCode.ValueKind == JsonValueKind.Object
             && definingCode.TryGetProperty("code_string", out JsonElement codeString)
             && codeString.ValueKind == JsonValueKind.String
-                ? codeString.GetString()
+                ? RestJson.StringValue(codeString)
                 : null;
 }

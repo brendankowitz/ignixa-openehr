@@ -71,7 +71,11 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
 
     /// <summary><c>GET /definition/template/adl1.4/{template_id}</c>: the operational template XML.</summary>
     public Task<OpenEhrResponse<string>> GetTemplateAsync(string templateId, CancellationToken cancellationToken = default)
-        => ReadAsync(Request(HttpMethod.Get, "definition/template/adl1.4/" + Segment(templateId, nameof(templateId)), Xml), Ok, Encoding.UTF8.GetString, cancellationToken);
+        => SendAsync(
+            Request(HttpMethod.Get, "definition/template/adl1.4/" + Segment(templateId, nameof(templateId)), Xml),
+            Ok,
+            (metadata, body, contentType) => new OpenEhrResponse<string>(metadata, XmlText.Read(body, contentType)),
+            cancellationToken);
 
     /// <summary><c>POST /ehr</c>: creates an EHR, with the server's default EHR_STATUS when <paramref name="ehrStatus"/> is null.</summary>
     public Task<OpenEhrWriteResponse<Ehr>> CreateEhrAsync(EhrStatus? ehrStatus = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
@@ -288,7 +292,7 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
     }
 
     // RM writes answer with nothing (minimal), {"uid": "..."} (identifier) or the stored object (representation).
-    private static OpenEhrWriteResponse<T> ReadRmWrite<T>(OpenEhrResponse metadata, byte[] body, string? mediaType)
+    private static OpenEhrWriteResponse<T> ReadRmWrite<T>(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType)
         where T : class
     {
         if (body.Length == 0)
@@ -302,25 +306,16 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
     }
 
     // Template uploads answer with nothing, {"template_id": "..."} or the stored template as XML.
-    private static OpenEhrWriteResponse<string> ReadTemplateWrite(OpenEhrResponse metadata, byte[] body, string? mediaType)
+    private static OpenEhrWriteResponse<string> ReadTemplateWrite(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType)
     {
         if (body.Length == 0)
         {
             return new OpenEhrWriteResponse<string>(metadata, null, null);
         }
 
-        if (RestJson.TryReadIdentifier(body, "template_id") is { } identifier)
-        {
-            return new OpenEhrWriteResponse<string>(metadata, null, identifier);
-        }
-
-        bool isXml = mediaType is not null
-            && (mediaType.Equals(Xml, StringComparison.OrdinalIgnoreCase)
-                || mediaType.Equals("text/xml", StringComparison.OrdinalIgnoreCase)
-                || mediaType.EndsWith("+xml", StringComparison.OrdinalIgnoreCase));
-        return isXml
-            ? new OpenEhrWriteResponse<string>(metadata, Encoding.UTF8.GetString(body), null)
-            : throw new JsonException("The template upload response is neither a template identifier nor XML.");
+        return RestJson.TryReadIdentifier(body, "template_id") is { } identifier
+            ? new OpenEhrWriteResponse<string>(metadata, null, identifier)
+            : new OpenEhrWriteResponse<string>(metadata, XmlText.Read(body, contentType), null);
     }
 
     private Task<OpenEhrWriteResponse<Ehr>> CreateEhrAsync(HttpMethod method, string path, EhrStatus? ehrStatus, OpenEhrReturn returnPreference, CancellationToken cancellationToken)
@@ -367,7 +362,7 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
     private async Task<TResult> SendAsync<TResult>(
         HttpRequestMessage request,
         HttpStatusCode[] expected,
-        Func<OpenEhrResponse, byte[], string?, TResult> complete,
+        Func<OpenEhrResponse, byte[], MediaTypeHeaderValue?, TResult> complete,
         CancellationToken cancellationToken)
     {
         using (request)
@@ -391,7 +386,7 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
 
             try
             {
-                return complete(metadata, body, response.Content.Headers.ContentType?.MediaType);
+                return complete(metadata, body, response.Content.Headers.ContentType);
             }
             catch (JsonException)
             {

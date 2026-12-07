@@ -28,23 +28,48 @@ internal static class RestJson
             return null;
         }
 
-        return value.ValueKind == JsonValueKind.String ? value.GetString() : throw new JsonException($"Property '{name}' must be a string.");
+        return value.ValueKind == JsonValueKind.String ? StringValue(value) : throw new JsonException($"Property '{name}' must be a string.");
     }
 
-    /// <summary>The string value of <paramref name="name"/> when <paramref name="utf8Json"/> is a JSON object that has one; otherwise null.</summary>
-    public static string? TryReadIdentifier(byte[] utf8Json, string name)
+    /// <summary>
+    /// The value of a JSON string token. The reader accepts escapes that decode to invalid Unicode (an unpaired surrogate),
+    /// and <see cref="JsonElement.GetString"/> then throws <see cref="InvalidOperationException"/>; this reports it as the
+    /// malformed body it is. The message is fixed so no server text reaches diagnostics.
+    /// </summary>
+    public static string StringValue(JsonElement value)
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(utf8Json);
-            JsonElement root = document.RootElement;
-            return root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
-                ? value.GetString()
-                : null;
+            return value.GetString()!;
+        }
+        catch (InvalidOperationException)
+        {
+            throw new JsonException("A JSON string is not valid Unicode.");
+        }
+    }
+
+    /// <summary>
+    /// The string value of <paramref name="name"/> when <paramref name="utf8Json"/> is a JSON object that has one; otherwise null.
+    /// A body that is not JSON has no identifier, but an identifier that is present and not valid Unicode throws <see cref="JsonException"/>.
+    /// </summary>
+    public static string? TryReadIdentifier(byte[] utf8Json, string name)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(utf8Json);
         }
         catch (JsonException)
         {
             return null;
+        }
+
+        using (document)
+        {
+            JsonElement root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+                ? StringValue(value)
+                : null;
         }
     }
 }

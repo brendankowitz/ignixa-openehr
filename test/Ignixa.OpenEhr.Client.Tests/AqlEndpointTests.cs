@@ -97,6 +97,18 @@ public sealed class AqlEndpointTests
     }
 
     [Fact]
+    public async Task GivenColumnNameWithInvalidUnicodeEscape_WhenExecuteAql_ThenThrowsUnreadableBody()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, """{"q":"SELECT e FROM EHR e","columns":[{"name":"\uD800"}],"rows":[]}""");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
+            () => TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e")));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task GivenQuery_WhenExecuteAqlWithGet_ThenSendsEscapedQueryStringWithExplodedParameters()
     {
         var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, ResultSetJson);
