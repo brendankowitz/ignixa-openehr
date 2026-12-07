@@ -191,7 +191,7 @@ internal static class ConstraintValue
         item.Units == value.Units
         && (item.UnitsSystem is null || item.UnitsSystem == value.UnitsSystem)
         && InRange(value.Magnitude, item.Magnitude)
-        && (item.Precision is null || (value.Precision is { } precision && InRange(precision, item.Precision)));
+        && (value.Precision is not { } precision || InRange(precision, item.Precision));
 
     private static (string Code, string Message)? CheckOrdinal(CDvOrdinal constraint, DvOrdinal value) =>
         value.Symbol?.DefiningCode is { } code

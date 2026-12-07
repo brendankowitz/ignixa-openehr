@@ -15,7 +15,7 @@ public class TemplateValueValidationTests
 
     [Theory]
     [InlineData("mm[Hg]", 120, 0, true)]
-    [InlineData("mm[Hg]", 120, null, false)]
+    [InlineData("mm[Hg]", 120, null, true)]
     [InlineData("mm[Hg]", 120, 1, false)]
     [InlineData("mm[Hg]", 200, 0, false)]
     [InlineData("kg", 120, 0, false)]

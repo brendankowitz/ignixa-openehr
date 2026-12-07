@@ -977,6 +977,23 @@ public class CompositionBuilderTests
     }
 
     [Fact]
+    public void GivenPinnedBloodPressureWithoutPrecision_WhenValidatingBuilderResult_ThenBothQuantitiesPass()
+    {
+        var builder = PinnedReading(out var reading);
+        builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+        builder.SetValue(reading, Parse(Diastolic + "/value"), Quantity(80));
+        var composition = Successful(builder);
+
+        foreach (var relativePath in new[] { Systolic, Diastolic })
+        {
+            var path = $"{PinnedEvent}/{relativePath}/value";
+            PathReader.Select(composition, Parse(path)).ShouldHaveSingleItem().Node
+                .ShouldBeOfType<DvQuantity>().Precision.ShouldBeNull();
+            ValidationPaths(composition, Pinned).ShouldNotContain(path);
+        }
+    }
+
+    [Fact]
     public void GivenForbiddenSystolicUnits_WhenValidatingBuilderResult_ThenTheQuantityPathIsReported()
     {
         var builder = PinnedReading(out var reading);
