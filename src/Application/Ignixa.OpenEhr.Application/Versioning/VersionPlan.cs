@@ -12,7 +12,8 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <summary>
 /// One version a request asks to commit, with its input validated but the store not yet consulted. The factories turn
 /// every user-input mistake into <see cref="OpenEhrProblem.Invalid"/>, so that <see cref="ContributionCommitter"/> only
-/// ever builds well-formed <c>VersionWrite</c>s.
+/// ever builds well-formed <c>VersionWrite</c>s. <see cref="Data"/> is the plan's own copy of the caller's content (see
+/// <see cref="ContentSnapshot"/>), so the server may complete it without touching the caller's object.
 /// </summary>
 /// <param name="Operation">What the version does.</param>
 /// <param name="Kind">The kind the target must have.</param>
@@ -40,27 +41,28 @@ internal sealed record VersionPlan(
 {
     public static OpenEhrResult<VersionPlan> NewComposition(Composition composition, AuditInput audit)
     {
-        ArgumentNullException.ThrowIfNull(composition);
+        Composition data = ContentSnapshot.Of(composition);
         return Combine([], VersionOperation.Create, audit, a => new VersionPlan(
-            VersionOperation.Create, VersionedObjectKind.Composition, null, null, composition, null, a, KindFromRoute: true));
+            VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, null, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> NewEhrStatus(EhrStatus status, AuditInput audit)
     {
+        EhrStatus data = ContentSnapshot.Of(status);
         List<string> errors = [];
-        SubjectKey? subject = EhrStatusRules.Prepare(status, errors);
+        SubjectKey? subject = EhrStatusRules.Prepare(data, errors);
         return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
-            VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, status, subject, a, KindFromRoute: true));
+            VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, data, subject, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> CompositionUpdate(
         Guid targetUid, ObjectVersionId precedingVersionUid, Composition composition, AuditInput audit)
     {
-        ArgumentNullException.ThrowIfNull(composition);
+        Composition data = ContentSnapshot.Of(composition);
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
         return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, composition, null, a, KindFromRoute: true));
+            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, data, null, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> CompositionDelete(ObjectVersionId precedingVersionUid, AuditInput audit)
@@ -73,11 +75,12 @@ internal sealed record VersionPlan(
 
     public static OpenEhrResult<VersionPlan> EhrStatusUpdate(ObjectVersionId precedingVersionUid, EhrStatus status, AuditInput audit)
     {
+        EhrStatus data = ContentSnapshot.Of(status);
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
-        SubjectKey? subject = EhrStatusRules.Prepare(status, errors);
+        SubjectKey? subject = EhrStatusRules.Prepare(data, errors);
         return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.EhrStatus, null, preceding!.Uid, status, subject, a, KindFromRoute: true));
+            VersionOperation.Update, VersionedObjectKind.EhrStatus, null, preceding!.Uid, data, subject, a, KindFromRoute: true));
     }
 
     /// <summary>
@@ -131,9 +134,10 @@ internal sealed record VersionPlan(
             case (VersionOperation.Delete, _):
                 return (VersionedObjectKind.Composition, null, null);
             case (_, Composition composition):
-                return (VersionedObjectKind.Composition, composition, null);
+                return (VersionedObjectKind.Composition, ContentSnapshot.Of(composition), null);
             case (VersionOperation.Update, EhrStatus status):
-                return (VersionedObjectKind.EhrStatus, status, EhrStatusRules.Prepare(status, errors));
+                EhrStatus copy = ContentSnapshot.Of(status);
+                return (VersionedObjectKind.EhrStatus, copy, EhrStatusRules.Prepare(copy, errors));
             case (_, EhrStatus):
                 errors.Add("An EHR_STATUS is created only with its EHR; a contribution can only update it.");
                 break;

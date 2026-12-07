@@ -30,22 +30,23 @@ public sealed class ApplicationHarness
         Options.TenantSystemIds[TenantB.Value] = SystemIdB;
         SystemIds = new ConfiguredSystemIdProvider(Options);
         Store = new InMemoryOpenEhrStore();
+        UnitOfWork = new RecordingUnitOfWork(Store);
         Time = new ManualTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
 
-        CreateEhr = new CreateEhrHandler(Store, Store, Store, SystemIds, Options, Time);
-        CreateEhrWithId = new CreateEhrWithIdHandler(Store, Store, Store, SystemIds, Options, Time);
+        CreateEhr = new CreateEhrHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
+        CreateEhrWithId = new CreateEhrWithIdHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
         GetEhr = new GetEhrHandler(Store, Store);
         GetEhrBySubject = new GetEhrBySubjectHandler(Store, Store, Store);
         GetEhrStatus = new GetEhrStatusHandler(Store, Store);
-        UpdateEhrStatus = new UpdateEhrStatusHandler(Store, Store, Store, SystemIds, Options, Time);
-        CreateComposition = new CreateCompositionHandler(Store, Store, Store, SystemIds, Options, Time);
-        UpdateComposition = new UpdateCompositionHandler(Store, Store, Store, SystemIds, Options, Time);
-        DeleteComposition = new DeleteCompositionHandler(Store, Store, Store, SystemIds, Options, Time);
+        UpdateEhrStatus = new UpdateEhrStatusHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
+        CreateComposition = new CreateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
+        UpdateComposition = new UpdateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
+        DeleteComposition = new DeleteCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
         GetComposition = new GetCompositionHandler(Store, Store);
         GetVersionedObject = new GetVersionedObjectHandler(Store, Store);
         GetRevisionHistory = new GetRevisionHistoryHandler(Store, Store);
         GetVersion = new GetVersionHandler(Store, Store);
-        CommitContribution = new CommitContributionHandler(Store, Store, Store, SystemIds, Options, Time);
+        CommitContribution = new CommitContributionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
         GetContribution = new GetContributionHandler(Store, Store);
     }
 
@@ -54,6 +55,9 @@ public sealed class ApplicationHarness
     public ConfiguredSystemIdProvider SystemIds { get; }
 
     public InMemoryOpenEhrStore Store { get; }
+
+    /// <summary>Gets the unit of work every writing handler of the harness commits through.</summary>
+    public RecordingUnitOfWork UnitOfWork { get; }
 
     public ManualTimeProvider Time { get; }
 

@@ -36,7 +36,7 @@ public sealed class ContributionHandlerTests
         contribution.Versions.Count.ShouldBe(3);
         contribution.Versions.ShouldAllBe(v => v.Kind == VersionedObjectKind.Composition);
         contribution.Versions[0].Uid.TrunkVersion.ShouldBe(1);
-        contribution.Versions[0].Uid.Value.ShouldBe(created.Uid!.Value);
+        created.Uid.ShouldBeNull();
         contribution.Versions[1].Uid.Value.ShouldBe($"{a.Uid.ObjectIdPart}::ignixa-openehr::2");
         contribution.Versions[2].Uid.Value.ShouldBe($"{b.Uid.ObjectIdPart}::ignixa-openehr::2");
         (await GetCompositionAsync(ehr.EhrId, contribution.Versions[0].Uid.ObjectIdPart)).Value.Data
@@ -132,8 +132,8 @@ public sealed class ContributionHandlerTests
             new ContributionVersionInput(OpenEhrTestRm.EhrStatus(new SubjectKey("patients", "taken")), ehr.EhrStatus.Uid, Audit("251")));
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>();
-        ObjectVersionId assigned = created.Uid.ShouldBeOfType<ObjectVersionId>();
-        (await GetCompositionAsync(ehr.EhrId, assigned.ObjectIdPart)).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        Guid attempted = _app.UnitOfWork.Commits[^1].Versions[0].VersionedObjectUid;
+        (await GetCompositionAsync(ehr.EhrId, attempted.ToString("D"))).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
         (await _app.GetEhrStatus.HandleAsync(new GetEhrStatusQuery(Tenant, ehr.EhrId, null, null), CancellationToken.None))
             .Value.Uid.Value.ShouldBe(ehr.EhrStatus.Uid.Value);
     }

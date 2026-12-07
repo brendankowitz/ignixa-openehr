@@ -127,7 +127,7 @@ internal sealed class ContributionCommitter
             writes.Add(write.Value);
         }
 
-        // Only now, with every version planned, are the new uids assigned to the caller's content.
+        // Only now, with every version planned, are the new uids assigned to the plans' copies of the content.
         writes.ForEach(AssignUid);
         var contribution = new ContributionWrite(
             Guid.NewGuid(), ehrId, ToAuditDetails(contributionAudit, stamp), stamp.Time, writes);
