@@ -96,13 +96,24 @@ internal sealed partial class ToFhirRun
                 continue;
             }
 
-            if (resourceType == "Bundle")
+            // The start frame is registered like a slot entry, so a slot back to the start model at this occurrence is refused
+            // before it can run the body a second time.
+            var entry = (context, model, archetype.Path.Text);
+            _enteredModels.Add(entry);
+            try
             {
-                RunBundleStart(context, model, archetype);
+                if (resourceType == "Bundle")
+                {
+                    RunBundleStart(context, model, archetype);
+                }
+                else if (!RunResourceStart(context, model, archetype, resourceType))
+                {
+                    return;
+                }
             }
-            else if (!RunResourceStart(context, model, archetype, resourceType))
+            finally
             {
-                return;
+                _enteredModels.Remove(entry);
             }
         }
     }

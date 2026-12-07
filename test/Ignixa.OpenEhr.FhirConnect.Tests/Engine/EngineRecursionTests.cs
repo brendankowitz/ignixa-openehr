@@ -78,6 +78,62 @@ public class EngineRecursionTests
         issue.OpenEhrPath.ShouldNotBeNull().ShouldEndWith($"/items[{ClusterArchetype}][1]");
     }
 
+    [Fact]
+    public void GivenASlotBackToTheResourceStartModelAtItsOwnOccurrence_WhenMapping_ThenTheStartBodyRunsOnceAndTheCycleIsReported()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "component"
+                  with:
+                    fhir: "$resource.component.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0001]"
+                - name: "self"
+                  with:
+                    fhir: "$fhirRoot"
+                    openehr: "$archetype"
+                  slotArchetype: "OBSERVATION.a"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event(Time, Element("at0001", DvText("once"))))));
+
+        Items(SingleResource(result), "component").Select(component => Text(component, "code", "text")).ShouldBe(["once"]);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName).ShouldBe((FhirConnectIssueCodes.MappingSkipped, "self"));
+        issue.Message.ShouldContain("re-enters model 'OBSERVATION.a'");
+    }
+
+    [Fact]
+    public void GivenASlotBackToTheBundleStartModelAtItsOwnOccurrence_WhenMapping_ThenItsEntriesAreAddedOnceAndTheCycleIsReported()
+    {
+        var repository = Load(
+            MapModel("COMPOSITION.p", CompositionArchetype, "Bundle", """
+                - name: "entry"
+                  with:
+                    fhir: "$resource.entry.resource"
+                    openehr: "$reference"
+                  reference:
+                    resourceType: "Observation"
+                    mappings:
+                      - name: "code"
+                        with:
+                          fhir: "$fhirRoot.code.text"
+                          openehr: "$composition/content[openEHR-EHR-OBSERVATION.test.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0001]"
+                - name: "self"
+                  with:
+                    fhir: "$resource"
+                    openehr: "$archetype"
+                  slotArchetype: "COMPOSITION.p"
+                """),
+            Context("COMPOSITION.p", ["COMPOSITION.p"]));
+
+        var result = Run(repository, TestComposition(Observation(Event(Time, Element("at0001", DvText("once"))))));
+
+        Resources(result.Value.ShouldNotBeNull()).Count.ShouldBe(1);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName).ShouldBe((FhirConnectIssueCodes.MappingSkipped, "self"));
+    }
+
     private static FhirConnectSource TopModel() =>
         MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
             - name: "slot"
