@@ -49,6 +49,15 @@ public sealed partial class DataTypeConverter
             AddFatal(issues, $"{path}.id", IdentifierIdRow, "DV_IDENTIFIER.id is required and must not be empty.");
         }
 
+        if (!string.IsNullOrEmpty(source.Issuer) && IsPlainUri(source.Issuer) && source.Issuer.StartsWith(IdentifierNamespace, StringComparison.Ordinal))
+        {
+            AddWarning(
+                issues,
+                $"{path}.issuer",
+                IdentifierIssuerRow,
+                $"The issuer is a literal URI under {IdentifierNamespace}, the namespace that escapes non-URI issuers; it is carried as it is, but converting back strips the namespace, so it cannot be told apart from a free-text issuer.");
+        }
+
         return FhirOutcome(FhirIdentifier, options, issues, () =>
         {
             JsonObject identifier = [];

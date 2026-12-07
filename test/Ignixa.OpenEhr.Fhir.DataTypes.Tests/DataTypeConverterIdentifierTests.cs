@@ -58,6 +58,28 @@ public class DataTypeConverterIdentifierTests
     }
 
     [Fact]
+    public void GivenFreeTextIssuerAndTheLiteralNamespaceUri_WhenToFhir_ThenTheCollidingLiteralIsReported()
+    {
+        var freeText = _converter.ToFhir(new DvIdentifier { Issuer = "Hospital", Id = "1" }, "Identifier", ConversionOptions.Default);
+        var literal = _converter.ToFhir(new DvIdentifier { Issuer = "http://openehr.org/identifier/Hospital", Id = "1" }, "Identifier", ConversionOptions.Default);
+
+        // Both issuers give the same system, so the inbound strip cannot tell them apart.
+        freeText.ShouldBeLossless("Identifier", """{"system":"http://openehr.org/identifier/Hospital","value":"1"}""");
+        literal.ShouldBeLossy("Identifier", """{"system":"http://openehr.org/identifier/Hospital","value":"1"}""");
+        literal.ShouldHaveIssues(Warning("DV_IDENTIFIER.issuer", Mapping + "dv-identifier.issuer"));
+    }
+
+    [Fact]
+    public void GivenUriMerelyContainingTheNamespaceText_WhenToFhir_ThenNoCollisionIsReported()
+    {
+        var dv = new DvIdentifier { Issuer = "http://example.org/http://openehr.org/identifier/Hospital", Id = "1" };
+
+        var result = _converter.ToFhir(dv, "Identifier", ConversionOptions.Default);
+
+        result.ShouldBeLossless("Identifier", """{"system":"http://example.org/http://openehr.org/identifier/Hospital","value":"1"}""");
+    }
+
+    [Fact]
     public void GivenTypeAndAssignerWithoutSeparator_WhenToFhir_ThenPlaceholderSystemsCarryTheWholeString()
     {
         var dv = new DvIdentifier { Id = "1", Type = "MRN", Assigner = "Org" };
