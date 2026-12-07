@@ -317,6 +317,20 @@ public class DataTypeConverterQuantityTests
         result.ShouldHaveIssues(Warning("Quantity.extension[quantity-accuracy].code", Row + "accuracy"));
     }
 
+    [Theory]
+    [InlineData("mg")]
+    [InlineData("%")]
+    public void GivenAccuracyInAnotherSystem_WhenToOpenEhr_ThenAccuracyDroppedAndReported(string code)
+    {
+        var source = FhirOf("Quantity", $$$"""{"value":5,"system":"{{{Ucum}}}","code":"mg","extension":[{"url":"{{{AccuracyUrl}}}","valueQuantity":{"value":2,"system":"urn:local","code":"{{{code}}}"}}]}""");
+
+        var result = _converter.ToOpenEhr(source, "DV_QUANTITY", ConversionOptions.Default);
+
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+        result.Value.ShouldBeOfType<DvQuantity>().Accuracy.ShouldBeNull();
+        result.ShouldHaveIssues(Warning("Quantity.extension[quantity-accuracy].system", Row + "accuracy"));
+    }
+
     [Fact]
     public void GivenAbsentSystem_WhenToOpenEhr_ThenUnitsSystemStaysAbsentLosslessly()
     {

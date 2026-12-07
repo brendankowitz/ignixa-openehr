@@ -327,8 +327,22 @@ public sealed partial class DataTypeConverter
             return;
         }
 
+        if (!TryReadString(accuracy["system"], out var system))
+        {
+            AddWarning(issues, $"{accuracyPath}.system", profile.Row("accuracy"), "The accuracy has no valid unit system and was not carried.");
+            return;
+        }
+
+        bool isPercent = code == "%" && system == Ucum;
+        bool isAbsolute = code == quantity.Units && system == (quantity.UnitsSystem ?? Ucum);
+        if (!isPercent && !isAbsolute)
+        {
+            AddWarning(issues, $"{accuracyPath}.system", profile.Row("accuracy"), "The accuracy's system matches neither the quantity's unit nor UCUM for a percentage; the accuracy was not carried.");
+            return;
+        }
+
         quantity.Accuracy = value;
-        if (code == "%" && quantity.Units == "%")
+        if (isPercent && isAbsolute)
         {
             AddWarning(
                 issues,
@@ -338,7 +352,7 @@ public sealed partial class DataTypeConverter
         }
         else
         {
-            quantity.AccuracyIsPercent = code == "%";
+            quantity.AccuracyIsPercent = isPercent;
         }
     }
 
