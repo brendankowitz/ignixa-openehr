@@ -39,6 +39,7 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   constraint tree, including applicable `ARCHETYPE_INTERNAL_REF` targets. Reference preflight reports
   broken declarations even when the corresponding RM value is absent. Reference resolution is limited
   to 32 hops and 4096 characters per target path; that length limit does not apply to `FindByPath`.
+  Hop-limit findings point to the starting declaration, not the reference where the budget ran out.
   Non-locatable nodes such as `ISM_TRANSITION` match by RM type and nested constraints, not OPT node id.
   Archetype slots also require the class encoded in the archetype id to match the actual RM class.
   Slots enforce supported `archetype_id/value matches` inclusion and exclusion assertions, but cannot

@@ -217,6 +217,32 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenOverlongReferenceChainInAbsentContent_WhenValidating_ThenOnlyFailingStartsAreReported()
+    {
+        static string Chain(int length)
+        {
+            var references = Enumerable.Range(1, length).Select(i => FormattableString.Invariant($"""
+                <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>SECTION</rm_type_name>
+                {Occurrences("0", "1")}<node_id>at{i:0000}</node_id><target_path>/content[at{i + 1:0000}]</target_path></children>
+                """));
+            return Template(Content([.. references, ComplexObject("SECTION", FormattableString.Invariant($"at{length + 1:0000}"))]));
+        }
+
+        var composition = Root();
+        composition.Content = null;
+        Validate(composition, Fixtures.ParseXml(Chain(32))).ShouldBeEmpty();
+
+        var issue = TemplateValidator.Validate(composition, Fixtures.ParseXml(Chain(33))).ShouldHaveSingleItem();
+        (issue.Path, issue.Code).ShouldBe(("/content[at0001]", "internal-reference"));
+        issue.Message.ShouldContain("/content[at0033]");
+
+        Validate(composition, Fixtures.ParseXml(Chain(34))).ShouldBe([
+            ("/content[at0001]", "internal-reference"),
+            ("/content[at0002]", "internal-reference"),
+        ]);
+    }
+
+    [Fact]
     public void GivenUniqueContent_WhenValidating_ThenSeparatelyAllocatedMembersAreComparedByRmValues()
     {
         var template = UniqueContent();

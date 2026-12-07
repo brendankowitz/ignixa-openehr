@@ -37,12 +37,15 @@ public static class TemplateValidator
     private static void CheckReferences(CArchetypeRoot definition, List<TemplateValidationIssue> issues)
     {
         var paths = new Dictionary<ArchetypeInternalRef, string>();
-        var failures = new List<TemplateReferenceIssue>();
+        var failures = new List<(ArchetypeInternalRef Declaration, TemplateReferenceIssue Issue)>();
         var reported = new HashSet<(ArchetypeInternalRef, TemplateReferenceIssueKind)>();
         VisitDeclarations(definition, definition, "/");
-        foreach (var failure in failures)
+        foreach (var (declaration, failure) in failures)
         {
-            issues.Add(new(paths[failure.Reference], "internal-reference", failure.Message));
+            var message = failure.Kind == TemplateReferenceIssueKind.HopLimitExceeded
+                ? $"Resolution from this declaration exceeded the {TemplateConstraintResolver.MaxHops}-reference limit before '{paths[failure.Reference]}'."
+                : failure.Message;
+            issues.Add(new(paths[declaration], "internal-reference", message));
         }
 
         // Follow only the declared tree (parser depth <= 64). The resolver independently bounds reference
@@ -52,10 +55,14 @@ public static class TemplateValidator
             if (node is ArchetypeInternalRef reference)
             {
                 paths.Add(reference, path);
-                if (TemplateConstraintResolver.CheckReference(reference, scope) is { } issue
-                    && reported.Add((issue.Reference, issue.Kind)))
+                if (TemplateConstraintResolver.CheckReference(reference, scope) is { } issue)
                 {
-                    failures.Add(issue);
+                    // Hop exhaustion belongs to the resolution as a whole; the final step may resolve on its own.
+                    var declaration = issue.Kind == TemplateReferenceIssueKind.HopLimitExceeded ? reference : issue.Reference;
+                    if (reported.Add((declaration, issue.Kind)))
+                    {
+                        failures.Add((declaration, issue));
+                    }
                 }
 
                 return;
