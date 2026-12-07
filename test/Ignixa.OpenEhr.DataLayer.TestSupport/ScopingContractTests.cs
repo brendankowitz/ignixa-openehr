@@ -137,6 +137,21 @@ public abstract class ScopingContractTests : OpenEhrStoreContractTestBase
             TestWrites.Ingestion(receipt));
     }
 
+    [Fact]
+    public async Task GivenFailureRecordedInOneTenant_WhenTheSameReceiptIsReadOrFailedInAnother_ThenTheAttemptsAreCountedPerTenant()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+        await stores.Ingestion.RecordFailureAsync(Tenant1, receipt, "tenant one", 1, CancellationToken.None);
+
+        (await stores.Ingestion.GetReceiptAsync(Tenant2, receipt, CancellationToken.None)).ShouldBeNull();
+        SourceReceipt other = await stores.Ingestion.RecordFailureAsync(Tenant2, receipt, "tenant two", 3, CancellationToken.None);
+
+        other.ShouldBe(new SourceReceipt(receipt, ReceiptState.Pending, 1, "tenant two", null));
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, receipt, CancellationToken.None))
+            .ShouldBe(new SourceReceipt(receipt, ReceiptState.Failed, 1, "tenant one", null));
+    }
+
     private static async Task AssertNoVersionedObjectVisibleAsync(
         OpenEhrStoreSet stores, TenantId tenantId, Guid ehrId, Guid uid)
     {

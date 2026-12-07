@@ -466,4 +466,79 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
 
         result.ShouldBe(new CommitResult.VersionedObjectNotFound(compositionUid));
     }
+
+    [Fact]
+    public async Task GivenNewEhrContributionWhoseAuditCannotBeSerialised_WhenCommitted_ThenItThrowsAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        var statusUid = Guid.NewGuid();
+        DateTimeOffset time = TestRm.At(1);
+        AuditDetails unserialisable = TestRm.Audit(time);
+
+        // An unpaired surrogate is not valid UTF-16 text, so the audit has no JSON form.
+        unserialisable.Description = new DvText { Value = "\uD800" };
+        var write = new ContributionWrite(
+            Guid.NewGuid(),
+            ehrId,
+            unserialisable,
+            time,
+            [TestWrites.CreateEhrStatusVersion(statusUid, SubjectA, time)],
+            new NewEhrWrite(ehrId, TestRm.SystemId, time));
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+
+        await Should.ThrowAsync<Exception>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, TestWrites.Ingestion(receipt, ehrId, statusUid, time), CancellationToken.None));
+
+        (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBeNull();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehrId, statusUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.GetAsync(Tenant1, ehrId, write.Uid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, receipt, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetAssociationAsync(Tenant1, receipt.Resource, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenExistingEhrContributionWithASubjectChangeAndAFailingVersion_WhenCommitted_ThenTheSubjectLinkIsUnchanged()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        ContributionWrite write = TestWrites.Contribution(
+            ehr.EhrId,
+            TestRm.At(2),
+            [
+                TestWrites.UpdateEhrStatusVersion(ehr.StatusUid, 2, SubjectB, TestRm.At(2)),
+                TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(2), "never", TestRm.VersionId(compositionUid, 9)),
+            ]);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        result.ShouldBeOfType<CommitResult.VersionConflict>();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(ehr.EhrId);
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectB, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, ehr.StatusUid, CancellationToken.None))!
+            .Version.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenReadContribution_WhenTheCallerMutatesItsAudit_ThenTheStoredContributionIsUnchanged()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        ContributionWrite write = TestWrites.CreateComposition(ehr.EhrId, Guid.NewGuid(), TestRm.At(1));
+        CommitResult.Committed committed = await CommitAsync(stores, Tenant1, write);
+        ContributionRecord first = (await stores.Contributions.GetAsync(
+            Tenant1, ehr.EhrId, write.Uid, CancellationToken.None)).ShouldNotBeNull();
+
+        first.Audit.SystemId = "mutated";
+        committed.Contribution.Audit.SystemId = "mutated";
+        write.Audit.SystemId = "mutated after commit";
+
+        ContributionRecord second = (await stores.Contributions.GetAsync(
+            Tenant1, ehr.EhrId, write.Uid, CancellationToken.None)).ShouldNotBeNull();
+        second.ShouldNotBeSameAs(first);
+        second.Audit.SystemId.ShouldBe(TestRm.SystemId);
+    }
 }

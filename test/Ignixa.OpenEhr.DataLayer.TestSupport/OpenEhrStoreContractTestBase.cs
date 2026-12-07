@@ -10,18 +10,39 @@ using Ignixa.OpenEhr.Domain.Storage;
 namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 
 /// <summary>
-/// Shared plumbing of the port contract suites. xUnit creates one instance per test, so each test calls
-/// <see cref="CreateStoresAsync"/> for its own empty store.
+/// Shared plumbing of the port contract suites. xUnit creates one instance per test, and each test calls
+/// <see cref="CreateStoresAsync"/> once; the two tenants of that call are then <see cref="Tenant1"/> and
+/// <see cref="Tenant2"/>. A test uses no other tenant, so one store (database) can serve every test of a run.
 /// </summary>
 public abstract class OpenEhrStoreContractTestBase
 {
-    protected static readonly TenantId Tenant1 = new(1);
-    protected static readonly TenantId Tenant2 = new(2);
     protected static readonly SubjectKey SubjectA = new("test-ns", "subject-a");
     protected static readonly SubjectKey SubjectB = new("test-ns", "subject-b");
 
-    /// <summary>Creates a new, empty store exposing every port. The store factory hook of each DataLayer.</summary>
-    protected abstract Task<OpenEhrStoreSet> CreateStoresAsync();
+    /// <summary>Gets the first tenant of the current test; valid once <see cref="CreateStoresAsync"/> has run.</summary>
+    protected TenantId Tenant1 { get; private set; }
+
+    /// <summary>Gets the second tenant of the current test; valid once <see cref="CreateStoresAsync"/> has run.</summary>
+    protected TenantId Tenant2 { get; private set; }
+
+    /// <summary>
+    /// The store factory hook of each DataLayer: returns the store ports plus two distinct tenants that hold no data
+    /// (and no templates, receipts or checkpoints). The store itself may be shared with other tests running in
+    /// parallel, which is why the tenants are allocated by the hook (unique per call) rather than fixed by the suite.
+    /// </summary>
+    protected abstract Task<OpenEhrStoreSet> AllocateStoresAsync();
+
+    /// <summary>Allocates the stores and tenants of the current test through <see cref="AllocateStoresAsync"/>.</summary>
+    protected async Task<OpenEhrStoreSet> CreateStoresAsync()
+    {
+        OpenEhrStoreSet stores = await AllocateStoresAsync();
+        stores.Tenant1.IsDefault.ShouldBeFalse();
+        stores.Tenant2.IsDefault.ShouldBeFalse();
+        stores.Tenant1.ShouldNotBe(stores.Tenant2);
+        Tenant1 = stores.Tenant1;
+        Tenant2 = stores.Tenant2;
+        return stores;
+    }
 
     /// <summary>Commits <paramref name="contribution"/> and fails the test unless it is committed.</summary>
     protected static async Task<CommitResult.Committed> CommitAsync(

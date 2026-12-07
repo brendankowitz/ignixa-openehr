@@ -193,6 +193,86 @@ public abstract class IngestionStoreContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenAssociationToAnExistingVersionedObjectOfTheEhr_WhenAnotherVersionIsCommitted_ThenTheAssociationIsStored()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        SourceVersionKey receipt = TestWrites.SourceVersion(versionId: "2");
+
+        await CommitAsync(
+            stores,
+            Tenant1,
+            TestWrites.UpdateComposition(ehr.EhrId, compositionUid, 2, TestRm.At(2)),
+            TestWrites.Ingestion(receipt, ehr.EhrId, compositionUid));
+
+        (await stores.Ingestion.GetAssociationAsync(Tenant1, receipt.Resource, CancellationToken.None))
+            .ShouldBe(new SourceAssociation(receipt.Resource, ehr.EhrId, compositionUid));
+    }
+
+    [Fact]
+    public async Task GivenAssociationOfAnotherEhr_WhenCommitted_ThenThrowsAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        EhrIds other = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+        ContributionWrite write = TestWrites.CreateComposition(ehr.EhrId, compositionUid, TestRm.At(1));
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(
+                Tenant1, write, TestWrites.Ingestion(receipt, other.EhrId, compositionUid), CancellationToken.None));
+
+        await AssertNothingAppliedAsync(stores, ehr.EhrId, write.Uid, compositionUid, receipt);
+    }
+
+    [Fact]
+    public async Task GivenAssociationToAnUnknownVersionedObject_WhenCommitted_ThenThrowsAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+        ContributionWrite write = TestWrites.CreateComposition(ehr.EhrId, compositionUid, TestRm.At(1));
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(
+                Tenant1, write, TestWrites.Ingestion(receipt, ehr.EhrId, Guid.NewGuid()), CancellationToken.None));
+
+        await AssertNothingAppliedAsync(stores, ehr.EhrId, write.Uid, compositionUid, receipt);
+    }
+
+    [Fact]
+    public async Task GivenAssociationToAVersionedObjectOfAnotherEhr_WhenCommitted_ThenThrowsAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        EhrIds other = await CreateEhrAsync(stores, Tenant1);
+        var otherCompositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, other.EhrId, otherCompositionUid);
+        var compositionUid = Guid.NewGuid();
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+        ContributionWrite write = TestWrites.CreateComposition(ehr.EhrId, compositionUid, TestRm.At(2));
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(
+                Tenant1, write, TestWrites.Ingestion(receipt, ehr.EhrId, otherCompositionUid), CancellationToken.None));
+
+        await AssertNothingAppliedAsync(stores, ehr.EhrId, write.Uid, compositionUid, receipt);
+    }
+
+    private static async Task AssertNothingAppliedAsync(
+        OpenEhrStoreSet stores, Guid ehrId, Guid contributionUid, Guid compositionUid, SourceVersionKey receipt)
+    {
+        (await stores.VersionedObjects.GetVersionedObjectAsync(stores.Tenant1, ehrId, compositionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.GetAsync(stores.Tenant1, ehrId, contributionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetReceiptAsync(stores.Tenant1, receipt, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetAssociationAsync(stores.Tenant1, receipt.Resource, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenMaximumBelowOne_WhenAFailureIsRecorded_ThenThrows()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();

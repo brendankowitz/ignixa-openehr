@@ -162,6 +162,6 @@ public abstract class VersionedObjectStoreContractTests : OpenEhrStoreContractTe
         stored.CommitAudit.SystemId.ShouldBe(TestRm.SystemId);
     }
 
-    private static Task<VersionRecord?> AtAsync(OpenEhrStoreSet stores, Guid ehrId, Guid uid, int minutes) =>
+    private Task<VersionRecord?> AtAsync(OpenEhrStoreSet stores, Guid ehrId, Guid uid, int minutes) =>
         stores.VersionedObjects.GetVersionAtTimeAsync(Tenant1, ehrId, uid, TestRm.At(minutes), CancellationToken.None);
 }

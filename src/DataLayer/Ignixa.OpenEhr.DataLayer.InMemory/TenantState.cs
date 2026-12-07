@@ -13,8 +13,9 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 
 /// <summary>
 /// All data of one tenant. Every public member holds the tenant's lock for its whole duration, so a read sees a commit
-/// entirely or not at all and concurrent commits are serialised. A commit validates everything, serialising the payloads
-/// too, before it changes anything, so a failed precondition (or an exception) leaves the state untouched.
+/// entirely or not at all and concurrent commits are serialised. A commit validates everything and builds every
+/// serialised artefact (versions, contribution) and its result before it changes anything, so a failed precondition
+/// or an exception leaves the state untouched.
 /// </summary>
 internal sealed class TenantState
 {
@@ -41,6 +42,7 @@ internal sealed class TenantState
                     $"Contribution uid '{contribution.Uid:D}' is already used in this tenant.", nameof(contribution));
             }
 
+            ValidateAssociation(contribution, ingestion);
             CommitResult? failure = CheckEhr(contribution);
             if (failure is not null)
             {
@@ -65,7 +67,11 @@ internal sealed class TenantState
                 return failure;
             }
 
-            return Apply(contribution, ingestion, versions);
+            // The last step that can throw: after it, Apply only assigns into the dictionaries.
+            StoredContribution stored = StoredContribution.From(contribution, versions);
+            var committed = new CommitResult.Committed(stored.ToRecord());
+            Apply(contribution, ingestion, versions, stored);
+            return committed;
         }
     }
 
@@ -218,6 +224,31 @@ internal sealed class TenantState
     private StoredVersionedObject? FindObject(Guid ehrId, Guid uid) =>
         _objects.TryGetValue(uid, out StoredVersionedObject? stored) && stored.EhrId == ehrId ? stored : null;
 
+    // Programmer errors, so they throw before any precondition is looked at.
+    private void ValidateAssociation(ContributionWrite contribution, IngestionWrite? ingestion)
+    {
+        SourceAssociation? association = ingestion?.Association;
+        if (association is null)
+        {
+            return;
+        }
+
+        if (association.EhrId != contribution.EhrId)
+        {
+            throw new ArgumentException(
+                $"The association is for EHR '{association.EhrId:D}', not the contribution's EHR '{contribution.EhrId:D}'.",
+                nameof(ingestion));
+        }
+
+        bool inContribution = contribution.Versions.Any(v => v.VersionedObjectUid == association.VersionedObjectUid);
+        if (!inContribution && FindObject(contribution.EhrId, association.VersionedObjectUid) is null)
+        {
+            throw new ArgumentException(
+                $"The association targets versioned object '{association.VersionedObjectUid:D}', which is neither in the contribution nor in EHR '{contribution.EhrId:D}'.",
+                nameof(ingestion));
+        }
+    }
+
     private CommitResult? CheckEhr(ContributionWrite contribution)
     {
         bool exists = _ehrs.ContainsKey(contribution.EhrId);
@@ -287,9 +318,9 @@ internal sealed class TenantState
             ? new CommitResult.ReceiptAlreadyCommitted(ingestion.Receipt)
             : null;
 
-    // Nothing below can fail: every check and every serialisation has already happened.
-    private CommitResult.Committed Apply(
-        ContributionWrite contribution, IngestionWrite? ingestion, List<StoredVersion> versions)
+    // Nothing below can fail: every check, every serialisation and the result were produced before the first mutation.
+    private void Apply(
+        ContributionWrite contribution, IngestionWrite? ingestion, List<StoredVersion> versions, StoredContribution stored)
     {
         if (contribution.NewEhr is { } newEhr)
         {
@@ -304,14 +335,11 @@ internal sealed class TenantState
             ApplyVersion(contribution.Versions[i], versions[i]);
         }
 
-        StoredContribution stored = StoredContribution.From(contribution, versions);
         _contributions[stored.Uid] = stored;
         if (ingestion is not null)
         {
             ApplyIngestion(ingestion, contribution.Uid);
         }
-
-        return new CommitResult.Committed(stored.ToRecord());
     }
 
     private void ApplyVersion(VersionWrite write, StoredVersion version)

@@ -16,8 +16,8 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// A non-durable, thread-safe implementation of every storage port over one shared state, for development and tests.
 /// Data is partitioned by tenant and each tenant has its own lock (see <see cref="TenantState"/>), so tenants never
 /// contend and nothing crosses a tenant boundary. RM payloads are stored as canonical JSON and rebuilt on every read.
-/// Operations complete synchronously; failures, such as the default <see cref="TenantId"/>, surface through the
-/// returned task. Arguments are otherwise trusted to honour their nullability.
+/// Operations complete synchronously; failures, such as the default <see cref="TenantId"/> or a null
+/// argument, surface through the returned task.
 /// </summary>
 public sealed class InMemoryOpenEhrStore :
     IOpenEhrUnitOfWork,
@@ -28,6 +28,8 @@ public sealed class InMemoryOpenEhrStore :
     ITemplateStore,
     IIngestionStore
 {
+    private static readonly TenantState NoData = new();
+
     private readonly ConcurrentDictionary<TenantId, TenantState> _tenants = new();
 
     /// <inheritdoc />
@@ -36,7 +38,14 @@ public sealed class InMemoryOpenEhrStore :
         ContributionWrite contribution,
         IngestionWrite? ingestion,
         CancellationToken cancellationToken) =>
-        Write(tenantId, state => state.Commit(contribution, ingestion), cancellationToken);
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(contribution);
+                return state.Commit(contribution, ingestion);
+            },
+            cancellationToken);
 
     /// <inheritdoc />
     public Task<EhrRecord?> GetAsync(TenantId tenantId, Guid ehrId, CancellationToken cancellationToken) =>
@@ -44,7 +53,14 @@ public sealed class InMemoryOpenEhrStore :
 
     /// <inheritdoc />
     public Task<Guid?> FindEhrIdAsync(TenantId tenantId, SubjectKey subject, CancellationToken cancellationToken) =>
-        Read(tenantId, state => state.FindEhrId(subject), cancellationToken);
+        Read(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(subject);
+                return state.FindEhrId(subject);
+            },
+            cancellationToken);
 
     /// <inheritdoc />
     public Task<VersionedObjectRecord?> GetVersionedObjectAsync(
@@ -59,7 +75,14 @@ public sealed class InMemoryOpenEhrStore :
     /// <inheritdoc />
     public Task<VersionRecord?> GetVersionAsync(
         TenantId tenantId, Guid ehrId, ObjectVersionId versionUid, CancellationToken cancellationToken) =>
-        Read(tenantId, state => state.GetVersion(ehrId, versionUid), cancellationToken);
+        Read(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(versionUid);
+                return state.GetVersion(ehrId, versionUid);
+            },
+            cancellationToken);
 
     /// <inheritdoc />
     public Task<VersionRecord?> GetVersionAtTimeAsync(
@@ -78,11 +101,25 @@ public sealed class InMemoryOpenEhrStore :
 
     /// <inheritdoc />
     public Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken) =>
-        Write(tenantId, state => state.AddTemplate(templateRecord), cancellationToken);
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(templateRecord);
+                return state.AddTemplate(templateRecord);
+            },
+            cancellationToken);
 
     /// <inheritdoc />
     public Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken) =>
-        Read(tenantId, state => state.GetTemplate(templateId), cancellationToken);
+        Read(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(templateId);
+                return state.GetTemplate(templateId);
+            },
+            cancellationToken);
 
     /// <inheritdoc />
     public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
@@ -91,7 +128,14 @@ public sealed class InMemoryOpenEhrStore :
     /// <inheritdoc />
     public Task<SourceReceipt?> GetReceiptAsync(
         TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken) =>
-        Read(tenantId, state => state.GetReceipt(key), cancellationToken);
+        Read(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(key);
+                return state.GetReceipt(key);
+            },
+            cancellationToken);
 
     /// <inheritdoc />
     public Task<SourceReceipt> RecordFailureAsync(
@@ -104,6 +148,8 @@ public sealed class InMemoryOpenEhrStore :
             tenantId,
             state =>
             {
+                ArgumentNullException.ThrowIfNull(key);
+                ArgumentNullException.ThrowIfNull(errorMessage);
                 ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
                 return state.RecordFailure(key, errorMessage, maxAttempts);
             },
@@ -112,20 +158,35 @@ public sealed class InMemoryOpenEhrStore :
     /// <inheritdoc />
     public Task<SourceAssociation?> GetAssociationAsync(
         TenantId tenantId, SourceResourceKey key, CancellationToken cancellationToken) =>
-        Read(tenantId, state => state.GetAssociation(key), cancellationToken);
+        Read(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(key);
+                return state.GetAssociation(key);
+            },
+            cancellationToken);
 
     /// <inheritdoc />
     public Task<DateTimeOffset?> GetCheckpointAsync(
         TenantId tenantId, string sourceEndpoint, CancellationToken cancellationToken) =>
-        Read(tenantId, state => state.GetCheckpoint(sourceEndpoint), cancellationToken);
+        Read(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(sourceEndpoint);
+                return state.GetCheckpoint(sourceEndpoint);
+            },
+            cancellationToken);
 
-    // A read never creates a tenant: an unknown tenant simply has no data, so it answers "not found".
+    // A read never creates a tenant: an unknown tenant is read as an empty one, so it answers "not found" (and still
+    // validates its arguments).
     private Task<T?> Read<T>(TenantId tenantId, Func<TenantState, T?> read, CancellationToken cancellationToken) =>
         InMemoryTask.Run(
             () =>
             {
                 TenantId.ThrowIfDefault(tenantId);
-                return _tenants.TryGetValue(tenantId, out TenantState? state) ? read(state) : default;
+                return read(_tenants.GetValueOrDefault(tenantId) ?? NoData);
             },
             cancellationToken);
 
@@ -135,7 +196,7 @@ public sealed class InMemoryOpenEhrStore :
             () =>
             {
                 TenantId.ThrowIfDefault(tenantId);
-                return _tenants.TryGetValue(tenantId, out TenantState? state) ? read(state) : [];
+                return read(_tenants.GetValueOrDefault(tenantId) ?? NoData);
             },
             cancellationToken);
 

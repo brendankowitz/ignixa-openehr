@@ -9,5 +9,5 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory.Tests;
 
 public sealed class InMemoryScopingContractTests : ScopingContractTests
 {
-    protected override Task<OpenEhrStoreSet> CreateStoresAsync() => Task.FromResult(InMemoryStoreFactory.Create());
+    protected override Task<OpenEhrStoreSet> AllocateStoresAsync() => Task.FromResult(InMemoryStoreFactory.Create());
 }
