@@ -28,9 +28,9 @@ public abstract record OpenEhrProblem
 
     /// <summary>
     /// An update's preceding version is not the latest. HTTP 412, with the <c>ETag</c> set to
-    /// <paramref name="LatestVersionUid"/> when it is known.
+    /// <paramref name="LatestVersionUid"/>.
     /// </summary>
-    public sealed record VersionConflict(ObjectVersionId? LatestVersionUid, string Message) : OpenEhrProblem;
+    public sealed record VersionConflict(ObjectVersionId LatestVersionUid, string Message) : OpenEhrProblem;
 
     /// <summary>
     /// A delete's preceding version is not the latest (also when the latest is itself a deletion). HTTP 409, with the

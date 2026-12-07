@@ -190,7 +190,7 @@ public sealed class CompositionCommitTests
             new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, OpenEhrTestRm.Composition(), AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(second.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(second.Uid.Value);
         (await GetAsync(ehr.EhrId, first.Uid.ObjectIdPart)).Value.Uid.Value.ShouldBe(second.Uid.Value);
     }
 
@@ -239,7 +239,7 @@ public sealed class CompositionCommitTests
             new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), otherCase, OpenEhrTestRm.Composition(), AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(first.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(first.Uid.Value);
     }
 
     [Fact]
@@ -253,7 +253,7 @@ public sealed class CompositionCommitTests
             new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), foreign, OpenEhrTestRm.Composition(), AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(first.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(first.Uid.Value);
     }
 
     [Fact]

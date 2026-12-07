@@ -179,7 +179,7 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
 
         CommitResult.VersionConflict conflict = result.ShouldBeOfType<CommitResult.VersionConflict>();
         conflict.VersionedObjectUid.ShouldBe(compositionUid);
-        conflict.LatestVersionUid!.Value.ShouldBe(VersionText(compositionUid, 2));
+        conflict.LatestVersionUid.Value.ShouldBe(VersionText(compositionUid, 2));
         VersionRecord latest = (await stores.VersionedObjects.GetLatestVersionAsync(
             Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldNotBeNull();
         latest.Version.ShouldBe(2);
@@ -202,7 +202,7 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, update, null, CancellationToken.None);
 
         CommitResult.VersionConflict conflict = result.ShouldBeOfType<CommitResult.VersionConflict>();
-        conflict.LatestVersionUid!.Value.ShouldBe(VersionText(compositionUid, 1));
+        conflict.LatestVersionUid.Value.ShouldBe(VersionText(compositionUid, 1));
         (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))!
             .Version.ShouldBe(1);
     }

@@ -43,7 +43,7 @@ public sealed class ConcurrentCommitTests
             CancellationToken.None);
 
         concurrent.ShouldNotBeNull();
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(concurrent.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(concurrent.Uid.Value);
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public sealed class ConcurrentCommitTests
             CancellationToken.None);
 
         concurrent.ShouldNotBeNull();
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(concurrent.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(concurrent.Uid.Value);
         ContributionWrite attempted = _app.UnitOfWork.Commits[^1];
         attempted.Uid.ShouldBe(contributionUid);
         Guid newObject = attempted.Versions[0].VersionedObjectUid;

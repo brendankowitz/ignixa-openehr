@@ -26,7 +26,7 @@ public abstract record CommitResult
     /// An update's expected preceding version is not the latest (412 semantics). <paramref name="LatestVersionUid"/>
     /// is the latest version.
     /// </summary>
-    public sealed record VersionConflict(Guid VersionedObjectUid, ObjectVersionId? LatestVersionUid) : CommitResult;
+    public sealed record VersionConflict(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
 
     /// <summary>A delete's expected preceding version is not the latest (409 semantics).</summary>
     public sealed record NotLatest(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;

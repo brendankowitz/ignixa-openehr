@@ -66,7 +66,7 @@ public sealed class EhrStatusHandlerTests
 
         OpenEhrResult<VersionView> result = await UpdateAsync(ehr.EhrId, ehr.EhrStatus.Uid, OpenEhrTestRm.EhrStatus());
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(second.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(second.Uid.Value);
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public sealed class EhrStatusHandlerTests
 
         OpenEhrResult<VersionView> result = await UpdateAsync(ehr.EhrId, composition.Uid, OpenEhrTestRm.EhrStatus());
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(ehr.EhrStatus.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(ehr.EhrStatus.Uid.Value);
     }
 
     [Fact]

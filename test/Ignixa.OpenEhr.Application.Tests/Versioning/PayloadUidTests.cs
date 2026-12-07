@@ -63,7 +63,7 @@ public sealed class PayloadUidTests
                 Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), other.Uid, WithUid(OpenEhrTestRm.Composition(), first.Uid.Value!), AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(first.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(first.Uid.Value);
     }
 
     [Fact]
@@ -125,7 +125,7 @@ public sealed class PayloadUidTests
                 Tenant, ehr.EhrId, composition.Uid, WithUid(OpenEhrTestRm.EhrStatus(), ehr.EhrStatus.Uid.Value!), AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(ehr.EhrStatus.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(ehr.EhrStatus.Uid.Value);
     }
 
     private static T WithUid<T>(T content, string uid)

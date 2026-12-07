@@ -81,7 +81,7 @@ public sealed class PayloadOwnershipTests
         OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(second.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(second.Uid.Value);
         status.Subject.ShouldBeNull();
         status.Uid.ShouldBeNull();
     }

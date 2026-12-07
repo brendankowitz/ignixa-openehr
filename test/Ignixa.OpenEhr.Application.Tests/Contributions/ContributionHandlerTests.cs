@@ -150,7 +150,7 @@ public sealed class ContributionHandlerTests
             new ContributionVersionInput(OpenEhrTestRm.Composition("A2"), a.Uid, Audit("251")),
             new ContributionVersionInput(OpenEhrTestRm.Composition("B3"), b.Uid, Audit("251")));
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(b2.Uid.Value);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(b2.Uid.Value);
         (await GetCompositionAsync(ehr.EhrId, a.Uid.ObjectIdPart)).Value.Uid.Value.ShouldBe(a.Uid.Value);
         (await GetCompositionAsync(ehr.EhrId, b.Uid.ObjectIdPart)).Value.Uid.Value.ShouldBe(b2.Uid.Value);
     }

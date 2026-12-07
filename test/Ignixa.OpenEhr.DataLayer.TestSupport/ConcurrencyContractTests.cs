@@ -40,7 +40,7 @@ public abstract class ConcurrencyContractTests : OpenEhrStoreContractTestBase
             results.OfType<CommitResult.Committed>().Count().ShouldBe(1, $"round {round}");
             string latest = VersionText(compositionUid, 2);
             results.OfType<CommitResult.VersionConflict>()
-                .ShouldAllBe(r => r.VersionedObjectUid == compositionUid && r.LatestVersionUid!.Value == latest);
+                .ShouldAllBe(r => r.VersionedObjectUid == compositionUid && r.LatestVersionUid.Value == latest);
             results.OfType<CommitResult.VersionConflict>().Count().ShouldBe(ParallelCommits - 1, $"round {round}");
             (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
                 .Count.ShouldBe(2, $"round {round}");
