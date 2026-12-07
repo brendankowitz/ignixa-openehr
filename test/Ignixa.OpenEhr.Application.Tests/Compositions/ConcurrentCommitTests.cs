@@ -8,6 +8,7 @@ using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
 
 namespace Ignixa.OpenEhr.Application.Tests.Compositions;
 
@@ -100,6 +101,43 @@ public sealed class ConcurrentCommitTests
         result.Problem.ShouldBe(new OpenEhrProblem.NotModifiable(ehr.EhrId));
         (await _app.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, first.Uid.ObjectIdPart, null), CancellationToken.None))
             .Value.Uid.Value.ShouldBe(first.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenSecondVersionMadeStaleAfterTheCheck_WhenCommittingContribution_ThenVersionConflictAndNeitherTheNewObjectNorTheContributionExists()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView existing = await _app.CreateCompositionAsync(Tenant, ehr.EhrId, "Existing");
+        VersionView? concurrent = null;
+        _interleaving.AfterNextLatestRead(
+            Guid.Parse(existing.Uid.ObjectIdPart),
+            async () => concurrent = await _app.UpdateCompositionAsync(Tenant, ehr.EhrId, existing.Uid, "Concurrent"));
+        var handler = new CommitContributionHandler(_app.Store, _interleaving, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+        var contributionUid = Guid.Parse("3f2b8c1d-9e4a-4b7f-8d6c-5a1e2f3b4c5d");
+
+        OpenEhrResult<ContributionView> result = await handler.HandleAsync(
+            new CommitContributionCommand(
+                Tenant,
+                ehr.EhrId,
+                [
+                    new ContributionVersionInput(OpenEhrTestRm.Composition("New"), null, ApplicationHarness.ChangeType("249")),
+                    new ContributionVersionInput(OpenEhrTestRm.Composition("Never"), existing.Uid, ApplicationHarness.ChangeType("251")),
+                ],
+                AuditInput.Empty,
+                contributionUid),
+            CancellationToken.None);
+
+        concurrent.ShouldNotBeNull();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid!.Value.ShouldBe(concurrent.Uid.Value);
+        ContributionWrite attempted = _app.UnitOfWork.Commits[^1];
+        attempted.Uid.ShouldBe(contributionUid);
+        Guid newObject = attempted.Versions[0].VersionedObjectUid;
+        (await _app.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, newObject.ToString("D"), null), CancellationToken.None))
+            .Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        (await _app.GetContribution.HandleAsync(new GetContributionQuery(Tenant, ehr.EhrId, contributionUid), CancellationToken.None))
+            .Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        (await _app.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, existing.Uid.ObjectIdPart, null), CancellationToken.None))
+            .Value.Uid.Value.ShouldBe(concurrent.Uid.Value);
     }
 
     // A concurrent writer sets is_modifiable false right after the handler has read the status to check it.
