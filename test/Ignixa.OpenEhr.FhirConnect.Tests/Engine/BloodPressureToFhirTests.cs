@@ -22,6 +22,14 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// </remarks>
 public class BloodPressureToFhirTests
 {
+    /// <summary>
+    /// NOT APPROVED, pending a parent decision. DV_QUANTITY.magnitude is an RM double (the composition's "501.0" carries
+    /// no scale once read) and the data-type converter writes it as the JSON number 501; openFHIR prints Java's
+    /// Double.toString ("501.0"). Neither the engine (which builds no FHIR value itself) nor the test can supply the
+    /// scale; the converter would have to. Guard: DataTypeGapGuardTests.GivenAWholeDvQuantityMagnitude_WhenConvertingToQuantity_ThenItsJsonValueStillHasNoDecimalScale.
+    /// </summary>
+    private const string ScaleBlocked = "Pending parent decision: the data-type converter writes a whole DV_QUANTITY magnitude without decimal scale (501, not openFHIR's 501.0).";
+
     [Fact]
     public void GivenTheBloodPressureCanonicalDerivative_WhenValidatingAgainstItsTemplate_ThenItHasNoIssue()
     {
@@ -87,17 +95,34 @@ public class BloodPressureToFhirTests
     }
 
     [Theory]
-    [InlineData("First bp", "8462-4", 501.0)]
-    [InlineData("First bp", "8480-6", 500.0)]
-    [InlineData("Second bp", "8462-4", 502.0)]
-    [InlineData("Second bp", "8480-6", 600.0)]
-    [InlineData("Third bp", "8462-4", 503.0)]
-    [InlineData("Third bp", "8480-6", 700.0)]
-    public void GivenTheBloodPressureComposition_WhenMappingToFhir_ThenTheComponentOfEachLoincCodeHasItsQuantity(string codeText, string loinc, double value)
+    [InlineData("First bp", "8462-4", "501.0")]
+    [InlineData("First bp", "8480-6", "500.0")]
+    [InlineData("Second bp", "8462-4", "502.0")]
+    [InlineData("Second bp", "8480-6", "600.0")]
+    [InlineData("Third bp", "8462-4", "503.0")]
+    [InlineData("Third bp", "8480-6", "700.0")]
+    public void GivenTheBloodPressureComposition_WhenMappingToFhir_ThenTheComponentOfEachLoincCodeHasItsQuantityValue(string codeText, string loinc, string value)
     {
         var component = Items(Observation(Map(), codeText), "component").First(component => Text(component, "code", "coding", "code") == loinc);
 
-        decimal.Parse(component["valueQuantity"]!["value"]!.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture).ShouldBe((decimal)value);
+        decimal.Parse(component["valueQuantity"]!["value"]!.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture)
+            .ShouldBe(decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Theory(Skip = ScaleBlocked)]
+    [InlineData("First bp", "8462-4", "501.0")]
+    [InlineData("First bp", "8480-6", "500.0")]
+    [InlineData("Second bp", "8462-4", "502.0")]
+    [InlineData("Second bp", "8480-6", "600.0")]
+    [InlineData("Third bp", "8462-4", "503.0")]
+    [InlineData("Third bp", "8480-6", "700.0")]
+    public void GivenTheBloodPressureComposition_WhenMappingToFhir_ThenTheComponentOfEachLoincCodeHasItsQuantityWithItsDecimalScale(string codeText, string loinc, string value)
+    {
+        var component = Items(Observation(Map(), codeText), "component").First(component => Text(component, "code", "coding", "code") == loinc);
+
+        // openFHIR asserts BigDecimal.toPlainString() (BloodPressureToFhirTest.java:105-141 at 554a83b5), which keeps the
+        // scale: the JSON number text must be "501.0", not 501.
+        component["valueQuantity"]!["value"]!.ToJsonString().ShouldBe(value);
     }
 
     [Fact]
