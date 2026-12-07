@@ -13,6 +13,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
+    <!-- The template-driven builder descends operational-template constraints (ARCHETYPE_INTERNAL_REF included). -->
+    <ProjectReference Include="..\Ignixa.OpenEhr.Templates\Ignixa.OpenEhr.Templates.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Paths.Tests" />
   </ItemGroup>
 
 </Project>

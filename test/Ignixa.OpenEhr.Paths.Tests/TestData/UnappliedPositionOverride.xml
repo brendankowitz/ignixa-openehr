@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (c) Ignixa Contributors. All rights reserved.
+  SPDX-License-Identifier: MIT
+  Original template constraint fragment for BloodPressurePosition.opt.
+-->
+<constraints xmlns="http://schemas.openehr.org/v1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <attributes>
+    <rm_attribute_name>value</rm_attribute_name>
+    <children xsi:type="T_COMPLEX_OBJECT">
+      <rm_type_name>DV_TEXT</rm_type_name>
+      <occurrences><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>1</lower><upper>1</upper></occurrences>
+      <node_id/>
+      <attributes xsi:type="C_SINGLE_ATTRIBUTE">
+        <rm_attribute_name>value</rm_attribute_name>
+        <existence><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>1</lower><upper>1</upper></existence>
+        <children xsi:type="C_PRIMITIVE_OBJECT">
+          <rm_type_name>STRING</rm_type_name>
+          <occurrences><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>1</lower><upper>1</upper></occurrences>
+          <node_id/>
+          <item xsi:type="C_STRING"><list>Sitting</list></item>
+        </children>
+      </attributes>
+    </children>
+    <differential_path>/content[openEHR-EHR-OBSERVATION.ignixa_bp_position.v1]/data[at0001]/events[at0002]/state[at0007]/items[at0008]</differential_path>
+  </attributes>
+</constraints>
