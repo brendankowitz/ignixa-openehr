@@ -159,9 +159,10 @@ public class EngineValueTests
 
     [Theory]
     [InlineData(null, new[] { "seen" })]
-    [InlineData("$archetype/data[at0001]/events[at0002]", new[] { "seen" })]
+    [InlineData("$archetype/data[at0001]/events[at0002]", new[] { "seen", "seen" })]
+    [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]", new[] { "seen" })]
     [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]", new[] { "seen" })]
-    public void GivenAWithValueConstant_WhenMapping_ThenALeafWritesItOncePerInvocationAsOpenFhirsManualFhirValueWithOrWithoutData(string? openEhrPath, string[] expected)
+    public void GivenAWithValueConstant_WhenMapping_ThenALeafWritesItOncePerInvocationOrOncePerEventSliceAsOpenFhirDoes(string? openEhrPath, string[] expected)
     {
         var repository = Load(
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
@@ -232,6 +233,86 @@ public class EngineValueTests
         var observation = SingleResource(result);
         Items(observation, "note").Select(note => (string?)note!["text"]).ShouldBe(["seen"]);
         observation.ContainsKey("component").ShouldBeFalse();
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAWithValueConstantOnEventsWithFollowedBy_WhenMapping_ThenEachEventSliceGetsTheConstantAndRunsTheChildren()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "event"
+                  with:
+                    fhir: "$resource.component.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]"
+                    value: "event"
+                  followedBy:
+                    mappings:
+                      - name: "identifier"
+                        with:
+                          fhir: "$resource.identifier.value"
+                          openehr: "data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(
+            Event("2024-02-15T10:00:00Z", Element("at0004", DvText("first"))),
+            Event("2024-02-15T11:00:00Z", Element("at0004", DvText("second"))))));
+
+        var observation = SingleResource(result);
+        Items(observation, "component").Select(component => Text(component, "code", "text")).ShouldBe(["event", "event"]);
+        Items(observation, "identifier").Select(identifier => (string?)identifier!["value"]).ShouldBe(["first", "second"]);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAWithValueConstantWithAnOmittedSourcePathAndFollowedBy_WhenMapping_ThenTheConstantIsWrittenOnceAndTheChildrenRun()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "constant"
+                  with:
+                    fhir: "$resource.code.text"
+                    value: "fixed"
+                  followedBy:
+                    mappings:
+                      - name: "identifier"
+                        with:
+                          fhir: "$resource.identifier.value"
+                          openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, WithElement("""{"_type":"DV_TEXT","value":"first"}"""));
+
+        var observation = SingleResource(result);
+        Text(observation, "code", "text").ShouldBe("fixed");
+        Items(observation, "identifier").Select(identifier => (string?)identifier!["value"]).ShouldBe(["first"]);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAWithValueConstantWithAnExplicitAbsentSourcePathAndFollowedBy_WhenMapping_ThenNothingIsWrittenAsInOpenFhir()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "constant"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]"
+                    value: "fixed"
+                  followedBy:
+                    mappings:
+                      - name: "identifier"
+                        with:
+                          fhir: "$resource.identifier.value"
+                          openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, WithElement("""{"_type":"DV_TEXT","value":"first"}"""));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
         result.Issues.ShouldBeEmpty();
     }
 

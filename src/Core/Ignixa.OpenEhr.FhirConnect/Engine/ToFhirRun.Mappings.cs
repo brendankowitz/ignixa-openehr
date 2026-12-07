@@ -73,13 +73,18 @@ internal sealed partial class ToFhirRun
     }
 
     /// <summary>
-    /// A mapping with a <c>with.value</c> constant (and no reference, slot or manual) writes it once per invocation and
-    /// does not run its <c>followedBy</c>, as openFHIR's handleHardcodedIteration does (core
-    /// ToFhirMappingEngine.java:243-246 and 412-415 at 554a83b5: the hardcoded branch precedes the per-data-point one and
-    /// instantiates and populates one element without recursing into children): at the first match whose
-    /// <c>openehrCondition</c> holds, or, for a leaf whose path finds no data, once at the preceding occurrence if the
-    /// condition holds there. A mapping with <c>followedBy</c> and no data writes nothing. An invalid path (it does not
-    /// parse, or names an RM attribute that does not exist) is reported and writes nothing: it is not absent data.
+    /// A mapping with a <c>with.value</c> constant (and no reference, slot or manual), as openFHIR's ToFhirMappingEngine
+    /// runs it (core at 554a83b5):
+    /// <list type="bullet">
+    /// <item>Event slices (lines 343-376): when the path reaches events (and the FHIR path is not an <c>effective</c>),
+    /// openFHIR iterates per event slice, writes the constant at a new target for each and runs the children there.</item>
+    /// <item>Omitted source path (lines 365-387): with no <c>with.openehr</c> the target is instantiated once at the
+    /// preceding occurrence, the constant written, and the children run.</item>
+    /// <item>Otherwise the hardcoded branch (lines 243-246 and 412-415) writes the constant once per invocation, at the
+    /// first match whose condition holds, without running children; a leaf whose explicit path finds no data writes it
+    /// once at the preceding occurrence. With children and no data nothing is written (lines 393-397).</item>
+    /// </list>
+    /// An invalid path (it does not parse, or names an RM attribute that does not exist) is reported and writes nothing.
     /// </summary>
     private void ExecuteConstant(Mapping mapping, MappingScope scope, IReadOnlyList<RmSelection> matches, bool valid)
     {
@@ -88,15 +93,31 @@ internal sealed partial class ToFhirRun
             return;
         }
 
-        var at = matches.Count > 0
-            ? matches.FirstOrDefault(match => Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
-            : mapping.FollowedBy.Count == 0 && Holds(mapping.OpenEhrCondition, scope.OpenEhrRoot, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir) ? scope.OpenEhrRoot : null;
+        bool HoldsAt(RmSelection match) => Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir);
+
+        if (matches.Count > 0 && matches.All(IsEvent) && mapping.With.Fhir?.Contains("effective", StringComparison.Ordinal) != true)
+        {
+            foreach (var match in matches.Where(HoldsAt))
+            {
+                using var slice = Issues.Attribute(mapping.Name, match.Path.Text);
+                ExecuteOccurrence(mapping, match, scope);
+            }
+
+            return;
+        }
+
+        var omittedSource = string.IsNullOrEmpty(mapping.With.OpenEhr);
+        var at = matches.Count > 0 ? matches.FirstOrDefault(HoldsAt)
+            : mapping.FollowedBy.Count == 0 && HoldsAt(scope.OpenEhrRoot) ? scope.OpenEhrRoot : null;
         if (at is not null)
         {
             using var occurrence = Issues.Attribute(mapping.Name, at.Path.Text);
-            ExecuteOccurrence(mapping, at, scope, runChildren: false);
+            ExecuteOccurrence(mapping, at, scope, runChildren: omittedSource);
         }
     }
+
+    private static bool IsEvent(RmSelection selection) =>
+        RmTypeRegistry.TryGetByClrType(selection.Node.GetType(), out var info) && info.Conforms("EVENT");
 
     private IReadOnlyList<RmSelection> Matches(Mapping mapping, MappingScope scope, out bool valid)
     {
