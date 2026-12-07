@@ -74,7 +74,8 @@ internal static partial class Iso8601Patterns
         int? second = ReadOptionalNumber(match.Groups["s"]);
         string? fraction = match.Groups["f"].Success ? match.Groups["f"].Value[1..] : null;
 
-        if (hour > 23 || minute > 59 || second > 59)
+        // BASE 1.2.0 valid_iso8601_time: ss is 00 to 60 (a leap second); hh is 00 to 23, so 24:00:00 is rejected.
+        if (hour > 23 || minute > 59 || second > 60)
         {
             return false;
         }

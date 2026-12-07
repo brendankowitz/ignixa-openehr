@@ -58,12 +58,15 @@ public readonly record struct Iso8601DateTime
 
     /// <summary>
     /// Converts to the earliest instant the value can denote: a missing month or day is 1, a missing time is 00:00:00, and
-    /// a missing offset is <paramref name="assumedOffset"/>.
+    /// a missing offset is <paramref name="assumedOffset"/>. <see cref="DateTimeOffset"/> has no leap seconds, so a leap
+    /// second rolls over to the next second, keeping its fraction: <c>2016-12-31T23:59:60.5Z</c> converts to
+    /// <c>2017-01-01T00:00:00.5Z</c>. The value itself (and <see cref="Iso8601Time.Second"/>) still says 60.
     /// </summary>
     /// <param name="assumedOffset">Offset applied when the value carries none; must be a whole number of minutes within ±14:00.</param>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="assumedOffset"/> is invalid, or the instant falls outside the <see cref="DateTimeOffset"/> range, which
-    /// includes every value in year <c>0000</c> (valid openEHR, but .NET dates start at year 1).
+    /// includes every value in year <c>0000</c> (valid openEHR, but .NET dates start at year 1) and a leap second that rolls
+    /// over past 9999-12-31.
     /// </exception>
     public DateTimeOffset ToDateTimeOffset(TimeSpan assumedOffset)
     {

@@ -56,6 +56,8 @@ public class Iso8601DateTimeTests
     [InlineData("2020-01-01T10:30Z", 0, 0)]
     [InlineData("2020-01-01T10+02", 2, 0)]
     [InlineData("20200101T103000+0100", 1, 0)]
+    [InlineData("2016-12-31T23:59:60Z", 0, 0)]
+    [InlineData("20161231T235960+0100", 1, 0)]
     public void GivenDateTimeWithOffset_WhenParsed_ThenOffsetMatches(string text, int hours, int minutes)
     {
         Iso8601DateTime dateTime = Iso8601DateTime.Parse(text);
@@ -79,6 +81,7 @@ public class Iso8601DateTimeTests
     [InlineData("2020-01-01T24:00:00")]
     [InlineData("2020-01-01T10:61:00")]
     [InlineData("2020-01-01T10:30:61")]
+    [InlineData("2016-12-31T23:59:61Z")]
     [InlineData("2020-01-01T10:30:00+25:00")]
     [InlineData("20200101T10:30:00")]
     [InlineData("2020-01-01T1030")]
@@ -136,6 +139,27 @@ public class Iso8601DateTimeTests
 
         Should.Throw<ArgumentOutOfRangeException>(() => dateTime.ToDateTimeOffset(TimeSpan.Zero));
     }
+    [Theory]
+    [InlineData("2016-12-31T23:59:60Z", "2017-01-01T00:00:00.0000000+00:00")]
+    [InlineData("2016-12-31T23:59:60.5+01:00", "2017-01-01T00:00:00.5000000+01:00")]
+    [InlineData("20161231T235960,25-0500", "2017-01-01T00:00:00.2500000-05:00")]
+    [InlineData("2016-06-30T10:30:60Z", "2016-06-30T10:31:00.0000000+00:00")]
+    public void GivenLeapSecond_WhenConvertedToDateTimeOffset_ThenItRollsOverToTheNextSecondKeepingTheFraction(string text, string expected)
+    {
+        Iso8601DateTime dateTime = Iso8601DateTime.Parse(text);
+
+        dateTime.Time!.Value.Second.ShouldBe(60);
+        dateTime.ToDateTimeOffset(TimeSpan.FromHours(3)).ShouldBe(DateTimeOffset.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void GivenLeapSecondOnTheLastRepresentableDay_WhenConvertedToDateTimeOffset_ThenArgumentOutOfRange()
+    {
+        Iso8601DateTime dateTime = Iso8601DateTime.Parse("9999-12-31T23:59:60Z");
+
+        Should.Throw<ArgumentOutOfRangeException>(() => dateTime.ToDateTimeOffset(TimeSpan.Zero));
+    }
+
     [Fact]
     public void GivenYearOnlyDateTime_WhenConvertedToDateTimeOffset_ThenMonthAndDayAreOne()
     {

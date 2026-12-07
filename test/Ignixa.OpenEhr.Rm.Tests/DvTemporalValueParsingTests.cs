@@ -50,6 +50,21 @@ public class DvTemporalValueParsingTests
     }
 
     [Fact]
+    public void GivenLeapSecondValues_WhenValidatedAndParsed_ThenSecondIsSixtyAndTheValuesAreUntouched()
+    {
+        var time = new DvTime { Value = "23:59:60.5" };
+        var dateTime = new DvDateTime { Value = "2016-12-31T23:59:60Z" };
+
+        RmValidator.Validate(time).ShouldBeEmpty();
+        RmValidator.Validate(dateTime).ShouldBeEmpty();
+        time.ParseValue().Second.ShouldBe(60);
+        dateTime.ParseValue().Time!.Value.Second.ShouldBe(60);
+        dateTime.ParseValue().ToDateTimeOffset(TimeSpan.Zero);
+
+        time.Value.ShouldBe("23:59:60.5");
+        dateTime.Value.ShouldBe("2016-12-31T23:59:60Z");
+    }
+    [Fact]
     public void GivenMalformedValues_WhenTryParseValue_ThenFalse()
     {
         new DvDate { Value = "2020-13" }.TryParseValue(out _).ShouldBeFalse();

@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.Rm;
 /// <remarks>
 /// Hour 24 (<c>24:00:00</c>) is rejected: BASE 1.2.0 narrows the generic <c>valid_hour</c> for ISO 8601 text
 /// (<c>Iso8601_time</c>: "the time <c>24:00:00</c> is not allowed"; <c>valid_iso8601_time</c>: <c>hh</c> is 00 to 23).
-/// Second 60 is rejected. Offsets beyond ±14:00 are rejected because <see cref="DateTimeOffset"/>
+/// Second 60, a leap second, is accepted (<c>valid_iso8601_time</c>: <c>ss</c> is 00 to 60) and kept as written in
+/// <see cref="Second"/>; second 61 is rejected. Offsets beyond ±14:00 are rejected because <see cref="DateTimeOffset"/>
 /// cannot represent them. A missing zone is never assumed: <see cref="Offset"/> is null.
 /// </remarks>
 public readonly record struct Iso8601Time
@@ -38,7 +39,7 @@ public readonly record struct Iso8601Time
     /// <summary>Gets the minute, 0 to 59, or null when absent.</summary>
     public int? Minute { get; }
 
-    /// <summary>Gets the second, 0 to 59, or null when absent.</summary>
+    /// <summary>Gets the second, 0 to 60 (60 is a leap second), or null when absent.</summary>
     public int? Second { get; }
 
     /// <summary>Gets the digits after the decimal separator exactly as written (for example "500"), or null when absent.</summary>
@@ -72,10 +73,12 @@ public readonly record struct Iso8601Time
     }
 
     /// <summary>
-    /// Gets the time since midnight. Fractional digits beyond tick resolution (seven digits) are truncated.
+    /// Gets the time since midnight. Fractional digits beyond tick resolution (seven digits) are truncated. A leap second
+    /// (second 60) rolls over: <c>23:59:60.5</c> is 24:00:00.5 since midnight, i.e. half a second into the next day.
     /// </summary>
     internal TimeSpan ToTimeOfDay()
     {
+        // TimeSpan normalises seconds past 59, which is exactly the rollover.
         var timeOfDay = new TimeSpan(Hour, Minute ?? 0, Second ?? 0);
         if (FractionalDigits is null)
         {

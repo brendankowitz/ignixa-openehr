@@ -38,7 +38,8 @@ public static class RmValidationRules
     public const string Iso8601Date = "iso8601_date";
 
     /// <summary>
-    /// <c>DV_TIME.value</c> or an <c>Iso8601_time</c> attribute is not an openEHR ISO 8601 time with an optional
+    /// <c>DV_TIME.value</c> or an <c>Iso8601_time</c> attribute is not an openEHR ISO 8601 time (hours 00 to 23, so never
+    /// <c>24:00:00</c>; seconds 00 to 60, so a leap second is valid) with an optional
     /// <c>Z</c>, <c>±hh</c>, <c>±hh:mm</c> or <c>±hhmm</c> zone; see <see cref="Iso8601Time"/>.
     /// </summary>
     public const string Iso8601Time = "iso8601_time";
