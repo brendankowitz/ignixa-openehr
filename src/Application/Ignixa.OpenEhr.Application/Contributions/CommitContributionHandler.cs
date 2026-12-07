@@ -34,6 +34,11 @@ public sealed class CommitContributionHandler(
         }
 
         List<string> errors = [];
+        if (request.ContributionUid == Guid.Empty)
+        {
+            errors.Add("The nil UUID is not a valid contribution uid.");
+        }
+
         OpenEhrResult<ResolvedAudit> audit = CommitAudits.ForContribution(request.Audit);
         AddErrors(errors, "audit", audit.IsSuccess ? null : audit.Problem);
         List<VersionPlan> plans = PlanVersions(request.Versions, errors);
@@ -42,8 +47,8 @@ public sealed class CommitContributionHandler(
             return new OpenEhrProblem.Invalid(errors);
         }
 
-        OpenEhrResult<CommittedContribution> committed =
-            await _committer.CommitAsync(request.TenantId, request.EhrId, audit.Value, plans, cancellationToken);
+        OpenEhrResult<CommittedContribution> committed = await _committer.CommitAsync(
+            request.TenantId, request.EhrId, request.ContributionUid, audit.Value, plans, cancellationToken);
         return committed.Map(c => ContributionView.From(c.Record));
     }
 

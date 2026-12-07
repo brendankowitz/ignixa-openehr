@@ -85,17 +85,19 @@ internal sealed class ContributionCommitter
         }
 
         OpenEhrResult<CommittedContribution> committed =
-            await CommitAsync(tenantId, ehrId, plan.Value.Audit.Audit, [plan.Value], cancellationToken);
+            await CommitAsync(tenantId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], cancellationToken);
         return committed.Map(c => VersionView.From(c.Writes[0], c.Record.Uid));
     }
 
     /// <summary>
-    /// Commits <paramref name="plans"/> to an existing EHR as one contribution with <paramref name="contributionAudit"/>.
-    /// The first failing precondition rejects the whole contribution.
+    /// Commits <paramref name="plans"/> to an existing EHR as one contribution with <paramref name="contributionAudit"/>
+    /// and <paramref name="contributionUid"/> (a new uid when null). The first failing precondition rejects the whole
+    /// contribution.
     /// </summary>
     public async Task<OpenEhrResult<CommittedContribution>> CommitAsync(
         TenantId tenantId,
         Guid ehrId,
+        Guid? contributionUid,
         ResolvedAudit contributionAudit,
         IReadOnlyList<VersionPlan> plans,
         CancellationToken cancellationToken)
@@ -138,7 +140,7 @@ internal sealed class ContributionCommitter
 
         // The check above answers early; the store repeats it atomically, so a status change since then is still caught.
         var contribution = new ContributionWrite(
-            Guid.NewGuid(),
+            contributionUid ?? Guid.NewGuid(),
             ehrId,
             ToAuditDetails(contributionAudit, stamp),
             stamp.Time,
@@ -178,6 +180,8 @@ internal sealed class ContributionCommitter
             [$"Versioned object '{mismatch.VersionedObjectUid:D}' is of another kind than the version written to it."]),
         CommitResult.ReceiptAlreadyCommitted receipt => throw new InvalidOperationException(
             $"The store reported ingestion receipt '{receipt.Key}' already committed, but no ingestion write was given."),
+        CommitResult.ContributionAlreadyExists exists => new OpenEhrProblem.AlreadyExists(
+            $"Contribution '{exists.ContributionUid:D}' already exists."),
         _ => throw new InvalidOperationException($"Unhandled commit result '{result.GetType().Name}'."),
     };
 

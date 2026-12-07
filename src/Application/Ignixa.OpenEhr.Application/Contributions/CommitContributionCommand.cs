@@ -10,10 +10,15 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// <summary>
 /// Commits a contribution of one or more versions (<c>POST /ehr/{ehr_id}/contribution</c>) all or nothing: every
 /// version is validated first, and any failure rejects the whole contribution. <paramref name="Audit"/> is the
-/// contribution's own audit; its change type defaults to 249 (creation).
+/// contribution's own audit; its change type defaults to 249 (creation). Its <c>system_id</c> and
+/// <c>time_committed</c> are always the server's: the tenant's system id is stamped even where the openEHR REST API
+/// would let a client send one, so there is no system id input. <paramref name="ContributionUid"/> is the uid the client
+/// gives the contribution (a new one is generated when null); it must not be the nil UUID, and a uid already used in
+/// the tenant is <see cref="OpenEhrProblem.AlreadyExists"/>.
 /// </summary>
 public sealed record CommitContributionCommand(
     TenantId TenantId,
     Guid EhrId,
     IReadOnlyList<ContributionVersionInput> Versions,
-    AuditInput Audit) : IRequest<OpenEhrResult<ContributionView>>;
+    AuditInput Audit,
+    Guid? ContributionUid = null) : IRequest<OpenEhrResult<ContributionView>>;
