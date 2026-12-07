@@ -109,7 +109,7 @@ public class EngineAnchorTests
                           mappings:
                             - name: "note"
                               with:
-                                fhir: "$resource.note.text"
+                                fhir: "$fhirRoot.note.text"
                                 openehr: "$openehrRoot"
                 """),
             Context("OBSERVATION.a", ["OBSERVATION.a"]));

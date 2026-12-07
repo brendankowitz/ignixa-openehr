@@ -90,7 +90,10 @@ internal sealed partial class ToFhirRun
             return;
         }
 
-        if (ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, cache: null) is not { } target)
+        var target = mapping.Reference is null
+            ? ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, cache: null)
+            : ResolveReferenceTarget(mapping, scope);
+        if (target is null)
         {
             return;
         }
@@ -126,9 +129,39 @@ internal sealed partial class ToFhirRun
     }
 
     /// <summary>
+    /// The target of a <c>reference</c> mapping. The spec's examples spell it with a trailing <c>.reference</c>
+    /// (<c>$resource.specimen.reference</c>): on a Reference element that step names the element itself, whose
+    /// <c>reference</c> the contained resource then fills.
+    /// </summary>
+    private FhirPosition? ResolveReferenceTarget(Mapping mapping, MappingScope scope)
+    {
+        const string Suffix = ".reference";
+        var fhirPath = mapping.With.Fhir;
+        if (fhirPath is null || !fhirPath.EndsWith(Suffix, StringComparison.Ordinal)
+            || FhirPathSpec.Parse(fhirPath, out _) is not { Chunks: [.., { Element: "reference", Text: "reference" }] })
+        {
+            return ResolveTarget(fhirPath, scope, mapping.Name, mapping.Location, cache: null);
+        }
+
+        var enclosing = ResolveTarget(fhirPath[..^Suffix.Length], scope, mapping.Name, mapping.Location, cache: null);
+        if (enclosing is not WriterPosition position || position.Writer.ElementTypes(position.Target).Any(type => type.Code == "Reference"))
+        {
+            return enclosing;
+        }
+
+        var origin = new FhirWriteOrigin($"mapping '{mapping.Name}'", mapping.Location);
+        return position.Writer.Resolve(position.Target, "reference", createNewOccurrence: false, origin) is { } leaf
+            ? new WriterPosition(position.Writer, leaf)
+            : null;
+    }
+
+    /// <summary>
     /// A <c>reference</c>: a Bundle entry when the target is <c>Bundle.entry.resource</c>, otherwise a resource contained
     /// in the resource being written, which the target Reference then points at (replacing what the Reference held).
-    /// <c>reference.mappings</c> run with <c>$resource</c> and <c>$fhirRoot</c> at the new resource.
+    /// <c>reference.mappings</c> run with <c>$fhirRoot</c> at the new resource; <c>$resource</c> stays the resource being
+    /// written, as in openFHIR (core ToFhirMappingEngine.java:484-490 at 554a83b5: children of a mapping get the new
+    /// root as their generating root and keep the parent's generating resource). A slot entered from there rebinds
+    /// <c>$resource</c> to its target (see <see cref="EnterModel"/>).
     /// </summary>
     private void ExecuteReference(Mapping mapping, ReferenceMapping reference, RmSelection match, FhirPosition target, MappingScope inner)
     {
@@ -160,7 +193,7 @@ internal sealed partial class ToFhirRun
                 return;
         }
 
-        ExecuteAll(reference.Mappings, inner with { Resource = resource, FhirRoot = resource });
+        ExecuteAll(reference.Mappings, inner with { FhirRoot = resource });
     }
 
     /// <summary>
@@ -218,7 +251,9 @@ internal sealed partial class ToFhirRun
             ReportModelOnce(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, model, "the hierarchy split selects several occurrences inside a slot, where it cannot create resources; it is not applied");
         }
 
-        ExecuteAll(model.Mappings, inner with { Context = context, Archetype = match, OpenEhrRoot = match, Bindings = bindings });
+        // openFHIR resolves $resource of a model entered through a slot at the slot's target (core ToFhirInstantiator.java:64-69
+        // with HelpersCreator.java:192 at 554a83b5), which inside reference.mappings is the referenced resource.
+        ExecuteAll(model.Mappings, inner with { Context = context, Archetype = match, OpenEhrRoot = match, Resource = inner.FhirRoot, Bindings = bindings });
     }
 
     /// <summary>

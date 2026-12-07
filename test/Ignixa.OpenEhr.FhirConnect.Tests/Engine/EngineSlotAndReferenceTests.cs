@@ -107,7 +107,7 @@ public class EngineSlotAndReferenceTests
                           mappings:
                             - name: "code"
                               with:
-                                fhir: "$resource.code.text"
+                                fhir: "$fhirRoot.code.text"
                                 openehr: "$openehrRoot/items[at0001]"
                 """),
             Context("OBSERVATION.a", ["OBSERVATION.a"]));
@@ -174,7 +174,7 @@ public class EngineSlotAndReferenceTests
                           mappings:
                             - name: "text"
                               with:
-                                fhir: "$resource.code.text"
+                                fhir: "$fhirRoot.code.text"
                                 openehr: "$openehrRoot/data[at0003]/items[at0004]"
                 """),
             Context("COMPOSITION.p", ["COMPOSITION.p"]));
@@ -206,5 +206,97 @@ public class EngineSlotAndReferenceTests
         result.Value.ShouldNotBeNull().ToJsonString().ShouldBe("""{"resourceType":"Bundle","type":"collection"}""");
         var issue = result.Issues.ShouldHaveSingleItem();
         (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.UnsupportedConstruct, "identifier", "$resource.identifier.value"));
+    }
+
+    [Fact]
+    public void GivenAReferenceTargetSpelledWithATrailingReference_WhenMapping_ThenTheEnclosingReferenceElementPointsAtTheContainedResource()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "specimen"
+                  with:
+                    fhir: "$resource.specimen.reference"
+                    openehr: "$reference"
+                  reference:
+                    resourceType: "Specimen"
+                    mappings:
+                      - name: "note"
+                        with:
+                          fhir: "$fhirRoot.accessionIdentifier.value"
+                          openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("blood"))))));
+
+        SingleResource(result).ToJsonString().ShouldBe("""
+            {"resourceType":"Observation","contained":[{"resourceType":"Specimen","id":"1","accessionIdentifier":{"value":"blood"}}],"specimen":{"reference":"#1"}}
+            """);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenReferenceMappings_WhenMapping_ThenResourceStaysTheTopLevelResourceAndFhirRootIsTheReferencedOne()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "DiagnosticReport", """
+                - name: "encounter"
+                  with:
+                    fhir: "$resource.encounter"
+                    openehr: "$reference"
+                  reference:
+                    resourceType: "Encounter"
+                    mappings:
+                      - name: "onTheReferenced"
+                        with:
+                          fhir: "$fhirRoot.identifier.value"
+                          openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                      - name: "onTheTopLevel"
+                        with:
+                          fhir: "$resource.conclusion"
+                          openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0005]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("case-1")), Element("at0005", DvText("normal"))))));
+
+        SingleResource(result).ToJsonString().ShouldBe("""
+            {"resourceType":"DiagnosticReport","contained":[{"resourceType":"Encounter","id":"1","identifier":[{"value":"case-1"}]}],"encounter":{"reference":"#1"},"conclusion":"normal"}
+            """);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenASlotEnteredFromReferenceMappings_WhenMapping_ThenResourceInTheSlottedModelIsTheSlotTarget()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "DiagnosticReport", $$"""
+                - name: "result"
+                  with:
+                    fhir: "$resource.result"
+                    openehr: "$reference"
+                  reference:
+                    resourceType: "Observation"
+                    mappings:
+                      - name: "analyte"
+                        with:
+                          fhir: "$fhirRoot"
+                          openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[{{ClusterArchetype}}]"
+                        slotArchetype: "CLUSTER.c"
+                """),
+            MapModel("CLUSTER.c", ClusterArchetype, "Observation", """
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/items[at0001]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.c"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Cluster(ClusterArchetype, Element("at0001", DvText("leukocytes")))))));
+
+        SingleResource(result).ToJsonString().ShouldBe("""
+            {"resourceType":"DiagnosticReport","contained":[{"resourceType":"Observation","id":"1","code":{"text":"leukocytes"}}],"result":[{"reference":"#1"}]}
+            """);
+        result.Issues.ShouldBeEmpty();
     }
 }

@@ -11,7 +11,10 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// <param name="Context">The context whose models and sub-contexts slots resolve against.</param>
 /// <param name="Archetype"><c>$archetype</c>: the root node of the current model's archetype.</param>
 /// <param name="OpenEhrRoot"><c>$openehrRoot</c>: the preceding openEHR occurrence (the parent mapping's match, or <paramref name="Archetype"/> at a model's top level).</param>
-/// <param name="Resource"><c>$resource</c>: the root of the resource being written (a referenced resource inside <c>reference.mappings</c>), or the Bundle.</param>
+/// <param name="Resource">
+/// <c>$resource</c>: the resource being written (or the Bundle), also inside <c>reference.mappings</c>; inside a slotted
+/// model, the slot mapping's target, as openFHIR resolves <c>$resource</c> of a model entered through a slot.
+/// </param>
 /// <param name="FhirRoot"><c>$fhirRoot</c>: the preceding FHIR occurrence (the parent mapping's target, or the slot or resource root at a model's top level).</param>
 /// <param name="Bindings">The occurrences kept bound below the iterations above.</param>
 internal sealed record MappingScope(

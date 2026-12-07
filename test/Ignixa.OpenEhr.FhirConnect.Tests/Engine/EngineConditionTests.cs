@@ -105,7 +105,7 @@ public class EngineConditionTests
                           mappings:
                             - name: "note"
                               with:
-                                fhir: "$resource.note.text"
+                                fhir: "$fhirRoot.note.text"
                                 openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
                 """),
             Context("OBSERVATION.a", ["OBSERVATION.a"]));
