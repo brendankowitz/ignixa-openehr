@@ -25,7 +25,9 @@ internal static class ConversionAssertions
     /// Every row of the quantity, temporal, numeric, coded, textual, reference and other mappings these
     /// families cite, copied from the pinned RI ledgers (<c>ledger/quantity.ts</c>, <c>temporal.ts</c>,
     /// <c>numeric.ts</c>, <c>coded.ts</c>, <c>textual.ts</c>, <c>reference-types.ts</c>, <c>other.ts</c> at
-    /// 048cb61), plus the rows the newer IG source (<c>agent-working/ig</c>) adds, such as
+    /// 048cb61), plus rows from the IG's <c>input/pagecontent/mapping-*.md</c> at
+    /// <c>f2e891a38982466b2142f223017418a7223636a2</c>. Both upstream sources are recorded in
+    /// <c>vendor/hl7-openehr-datatype-ri/SOURCE.md</c>. Newer IG rows include
     /// <c>dv-coded-text.defining_code[with-mappings]</c> and <c>dv-multimedia.integrity_check[no-algorithm]</c>
     /// (spelled with a dot: <c>dv-multimedia.integrity_check.no-algorithm</c>). An issue
     /// citing any other row of these mappings names a row the IG does not have.
