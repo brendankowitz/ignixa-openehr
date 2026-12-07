@@ -1,0 +1,152 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+
+namespace Ignixa.OpenEhr.FhirConnect.Writing;
+
+/// <summary>
+/// Reads a complex value's FHIR JSON into occurrences below a detached node, validating every key against the R4
+/// schema. The import is all-or-nothing: the first problem is returned and the caller discards the detached tree.
+/// </summary>
+internal static class JsonValueImporter
+{
+    /// <summary>Imports <paramref name="json"/> as the content of <paramref name="into"/>; returns null on success or the problem found.</summary>
+    public static string? Import(JsonObject json, WriteNode into)
+    {
+        var definitionPath = into.DefinitionPath!;
+        foreach (var (key, value) in json)
+        {
+            var isElementKey = key.StartsWith('_');
+            var name = isElementKey ? key[1..] : key;
+            if (isElementKey && json.ContainsKey(name))
+            {
+                continue;
+            }
+
+            if (key == "resourceType")
+            {
+                return "a nested resource is not supported in a value";
+            }
+
+            if (value is null)
+            {
+                return $"'{key}' is null";
+            }
+
+            if (R4Schema.ElementForJsonKey(definitionPath, name) is not { } match)
+            {
+                return $"'{name}' is not an element of {definitionPath}";
+            }
+
+            var (element, type) = match;
+
+            var error = element.HoldsResources ? $"'{name}' holds resources, which a value cannot carry"
+                : R4Schema.IsPrimitive(type) ? ImportPrimitive(into, element, type, name, isElementKey ? null : value, json["_" + name])
+                : isElementKey || json.ContainsKey("_" + name) ? $"'_{name}' is only allowed for primitive elements"
+                : ImportComplex(into, element, type, name, value);
+            if (error is not null)
+            {
+                return error;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Returns whether <paramref name="element"/> is a valid primitive <c>_name</c> object: only <c>id</c> and <c>extension</c>.</summary>
+    public static bool IsPrimitiveElement(JsonObject element) => element.All(property => property.Key is "id" or "extension");
+
+    private static string? ImportComplex(WriteNode into, FhirElement element, string type, string name, JsonNode? value)
+    {
+        if (ItemsOf(element, name, value, out var items) is { } shapeError)
+        {
+            return shapeError;
+        }
+
+        foreach (var item in items)
+        {
+            if (item is not JsonObject itemObject)
+            {
+                return $"'{name}' expects a {type} object";
+            }
+
+            var child = WriteNode.CreateDetached(into, element, type);
+            if (Import(itemObject, child) is { } error)
+            {
+                return error;
+            }
+
+            if (child.ChildNames.Any())
+            {
+                child.Populated = true;
+                into.Attach(child);
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ImportPrimitive(WriteNode into, FhirElement element, string type, string name, JsonNode? value, JsonNode? metadata)
+    {
+        IReadOnlyList<JsonNode?> elements = [];
+        var shapeError = ItemsOf(element, name, value, out var values) ?? ItemsOf(element, "_" + name, metadata, out elements);
+        if (shapeError is not null)
+        {
+            return shapeError;
+        }
+
+        if (values.Count > 0 && elements.Count > 0 && values.Count != elements.Count)
+        {
+            return $"'{name}' and '_{name}' have different lengths";
+        }
+
+        for (var i = 0; i < Math.Max(values.Count, elements.Count); i++)
+        {
+            var item = i < values.Count ? values[i] : null;
+            var itemElement = i < elements.Count ? elements[i] : null;
+            if (item is null && itemElement is null)
+            {
+                return $"'{name}' has an item with neither a value nor '_{name}'";
+            }
+
+            if (item is not null && !PrimitiveText.HasJsonKind(type, item))
+            {
+                return $"'{name}' expects a JSON {type} value";
+            }
+
+            if (itemElement is not null && (itemElement is not JsonObject elementObject || !IsPrimitiveElement(elementObject)))
+            {
+                return $"'_{name}' expects an object with only 'id' and 'extension'";
+            }
+
+            var child = WriteNode.CreateDetached(into, element, type);
+            child.Value = (JsonValue?)item?.DeepClone();
+            child.PrimitiveElement = (JsonObject?)itemElement?.DeepClone();
+            child.Populated = true;
+            into.Attach(child);
+        }
+
+        return null;
+    }
+
+    /// <summary>Lists the items of a key: the array items of a repeating element, otherwise the single value (none when the key is absent).</summary>
+    private static string? ItemsOf(FhirElement element, string key, JsonNode? value, out IReadOnlyList<JsonNode?> items)
+    {
+        items = [];
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (element.IsCollection != value is JsonArray)
+        {
+            return element.IsCollection ? $"'{key}' repeats, so it expects an array" : $"'{key}' does not repeat, so it expects a single value";
+        }
+
+        items = value is JsonArray array ? [.. array] : [value];
+        return null;
+    }
+}

@@ -1,0 +1,18 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.FhirConnect.Writing;
+
+/// <summary>Why a path could not be resolved: a <see cref="FhirConnectIssueCodes"/> value and a message.</summary>
+internal readonly record struct WriteFailure(string Code, string Message)
+{
+    public static WriteFailure Path(string message) => new(FhirConnectIssueCodes.FhirPath, message);
+
+    public static WriteFailure Schema(string message) => new(FhirConnectIssueCodes.FhirSchema, message);
+
+    public static WriteFailure Conflict(string message) => new(FhirConnectIssueCodes.FhirConflict, message);
+
+    public static WriteFailure InvalidValue(string message) => new(FhirConnectIssueCodes.InvalidValue, message);
+}

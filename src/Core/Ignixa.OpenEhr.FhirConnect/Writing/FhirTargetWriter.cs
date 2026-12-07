@@ -1,0 +1,354 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+
+namespace Ignixa.OpenEhr.FhirConnect.Writing;
+
+/// <summary>
+/// Builds one top-level FHIR R4 resource as a <see cref="JsonObject"/>, validating every write against the R4 schema
+/// from <c>Ignixa.Specification</c>. The mapping engine addresses positions through <see cref="FhirWriteTarget"/>
+/// handles; occurrences are created lazily and only those that receive a value are emitted.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Data and mapping problems never throw: the write is refused and an issue with the write's origin and FHIR path
+/// is added to the caller's issue list (severity <see cref="FhirConnectIssueSeverity.Warning"/>; only an unknown resource
+/// type is <see cref="FhirConnectIssueSeverity.Fatal"/>). Programmer errors throw: null arguments, a handle of another
+/// writer, or any use after <see cref="Build"/>.
+/// </para>
+/// <para>A writer is used by one conversion at a time; it is not thread-safe.</para>
+/// </remarks>
+public sealed class FhirTargetWriter
+{
+    private readonly ICollection<FhirConnectIssue> _issues;
+    private readonly WriteNode _root;
+    private bool _built;
+
+    private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+    {
+        _issues = issues;
+        _root = WriteNode.CreateRoot(resourceType);
+        ResourceType = resourceType;
+        Root = new FhirWriteTarget(this, _root, resourceType, origin);
+    }
+
+    /// <summary>Gets the resource type being written.</summary>
+    public string ResourceType { get; }
+
+    /// <summary>Gets the handle of the resource root.</summary>
+    public FhirWriteTarget Root { get; }
+
+    /// <summary>
+    /// Starts a resource of <paramref name="resourceType"/>. Returns null, with a fatal issue, when it is not a concrete
+    /// FHIR R4 resource type.
+    /// </summary>
+    /// <param name="resourceType">The resource type, for example <c>Observation</c>.</param>
+    /// <param name="origin">Positions the issue for an unknown type, and is the origin of <see cref="Root"/>.</param>
+    /// <param name="issues">Receives every issue of this writer, in the order the problems are found. The caller owns it.</param>
+    public static FhirTargetWriter? CreateResource(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+    {
+        ArgumentNullException.ThrowIfNull(resourceType);
+        ArgumentNullException.ThrowIfNull(origin);
+        ArgumentNullException.ThrowIfNull(issues);
+        if (!R4Schema.IsConcreteResource(resourceType))
+        {
+            issues.Add(Issue(FhirConnectIssueSeverity.Fatal, WriteFailure.Schema($"'{resourceType}' is not a concrete FHIR R4 resource type"), origin, resourceType));
+            return null;
+        }
+
+        return new FhirTargetWriter(resourceType, origin, issues);
+    }
+
+    /// <summary>
+    /// Returns a handle to the occurrence <paramref name="fhirPath"/> addresses below <paramref name="parent"/>, or null
+    /// with an issue when the path is unsupported or does not fit the schema.
+    /// </summary>
+    /// <param name="parent">The occurrence the path is relative to.</param>
+    /// <param name="fhirPath">
+    /// Dotted element names with <c>ofType(T)</c>/<c>as(T)</c> (a choice branch, or a type assertion on a non-choice
+    /// element) and <c>where(path='literal')</c>. Empty addresses <paramref name="parent"/> itself. Anchors such as
+    /// <c>$resource</c> and <c>$fhirRoot</c> are resolved by the caller.
+    /// </param>
+    /// <param name="createNewOccurrence">
+    /// False reuses the first occurrence of each step, so sibling writes from one parent handle land in one element.
+    /// True appends a new occurrence for the last element step (it must repeat, or be a singleton without a value);
+    /// a trailing <c>where()</c> still selects a matching occurrence before creating one.
+    /// </param>
+    /// <param name="origin">The mapping asking; it positions issues of this resolve and of writes through the handle.</param>
+    public FhirWriteTarget? Resolve(FhirWriteTarget parent, string fhirPath, bool createNewOccurrence, FhirWriteOrigin origin)
+    {
+        EnsureOwned(parent);
+        ArgumentNullException.ThrowIfNull(fhirPath);
+        ArgumentNullException.ThrowIfNull(origin);
+        EnsureWritable();
+        var path = fhirPath.Length == 0 ? parent.Path : parent.Path + "." + fhirPath;
+        if (!FhirPathParser.TryParse(fhirPath, out var steps, out var error))
+        {
+            Report(WriteFailure.Path(error), origin, path);
+            return null;
+        }
+
+        if (steps.Count == 0 && createNewOccurrence)
+        {
+            Report(WriteFailure.Path("an empty path addresses the parent occurrence itself, so it cannot create a new one"), origin, path);
+            return null;
+        }
+
+        var node = PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure);
+        if (node is null)
+        {
+            Report(failure, origin, path);
+            return null;
+        }
+
+        return new FhirWriteTarget(this, node, path, origin);
+    }
+
+    /// <summary>
+    /// Returns the FHIR types the schema allows at <paramref name="target"/>: the resource type for a root, the type of a
+    /// typed occurrence, or every type of an unresolved choice element in schema order.
+    /// </summary>
+    public IReadOnlyList<string> ElementTypes(FhirWriteTarget target)
+    {
+        EnsureOwned(target);
+        return target.Node.Type is { } type ? [type] : target.Node.Element!.Types;
+    }
+
+    /// <summary>
+    /// Writes a converted value: a JSON scalar for a primitive type (with its <c>_name</c> object when
+    /// <paramref name="primitiveElement"/> is given), or a JSON object for a complex type, merged key by key into the
+    /// occurrence. On an unresolved choice, <paramref name="fhirType"/> selects the branch. Returns false, with an issue,
+    /// when the value does not fit the schema or contradicts content already written; nothing is written then.
+    /// </summary>
+    /// <remarks>The JSON is copied, so the caller may keep or change its nodes.</remarks>
+    public bool SetValue(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement)
+    {
+        EnsureOwned(target);
+        ArgumentNullException.ThrowIfNull(fhirType);
+        ArgumentNullException.ThrowIfNull(value);
+        EnsureWritable();
+        var node = target.Node;
+        IReadOnlyList<string> allowed = node.Type is { } current ? [current] : node.Element!.Types;
+        if (R4Schema.MatchType(allowed, fhirType) is not { } type)
+        {
+            return Refuse(WriteFailure.Schema($"a {fhirType} cannot be written here (allowed: {string.Join(", ", allowed)})"), target);
+        }
+
+        return R4Schema.IsPrimitive(type) ? SetPrimitiveValue(target, type, value, primitiveElement) : MergeComplexValue(target, type, value, primitiveElement);
+    }
+
+    /// <summary>
+    /// Writes a manual constant, converted to the occurrence's primitive type: <c>true</c>/<c>false</c> for boolean, a
+    /// JSON number for the integer types and decimal (keeping the written scale), a string otherwise. Returns false,
+    /// with an issue, when the occurrence is not a typed primitive or the text does not parse.
+    /// </summary>
+    public bool SetPrimitive(FhirWriteTarget target, string text)
+    {
+        EnsureOwned(target);
+        ArgumentNullException.ThrowIfNull(text);
+        EnsureWritable();
+        var type = target.Node.Type;
+        if (type is null)
+        {
+            return Refuse(WriteFailure.Schema($"'{target.Node.Element!.Name}' is a choice element; select its type with ofType() or as() to write a constant"), target);
+        }
+
+        if (!R4Schema.IsPrimitive(type))
+        {
+            return Refuse(WriteFailure.Schema($"a {type} is not a primitive, so a constant cannot be written to it"), target);
+        }
+
+        return PrimitiveText.TryConvert(type, text, out var value, out var reason)
+            ? WritePrimitive(target.Node, value, null, target)
+            : Refuse(WriteFailure.InvalidValue(reason), target);
+    }
+
+    /// <summary>Returns the resource: <c>resourceType</c>, then the populated elements in R4 schema order. The writer cannot be used afterwards.</summary>
+    public JsonObject Build()
+    {
+        EnsureWritable();
+        _built = true;
+        return ResourceEmitter.EmitResource(_root);
+    }
+
+    private static FhirConnectIssue Issue(FhirConnectIssueSeverity severity, WriteFailure failure, FhirWriteOrigin origin, string fhirPath) =>
+        new(severity, failure.Code, $"{origin.Label}: {failure.Message}", origin.Location.File, origin.Location.Line, origin.Location.Column, string.Empty, FhirPath: fhirPath);
+
+    /// <summary>Returns whether element <paramref name="name"/> already has content that differs from the incoming value's.</summary>
+    private static bool Contradicts(WriteNode node, WriteNode incoming, string name)
+    {
+        if (!node.ChildrenOf(name).Any(child => child.Populated))
+        {
+            return false;
+        }
+
+        var element = incoming.ChildrenOf(name)[0].Element!;
+        var existingJson = new JsonObject();
+        var incomingJson = new JsonObject();
+        ResourceEmitter.EmitElement(existingJson, node, element);
+        ResourceEmitter.EmitElement(incomingJson, incoming, element);
+        return !JsonNode.DeepEquals(existingJson, incomingJson);
+    }
+
+    private bool SetPrimitiveValue(FhirWriteTarget target, string type, JsonNode value, JsonObject? primitiveElement)
+    {
+        if (!PrimitiveText.HasJsonKind(type, value))
+        {
+            return Refuse(WriteFailure.Schema($"a {type} value must be a JSON {PrimitiveText.JsonKindName(type)}, not {value.ToJsonString()}"), target);
+        }
+
+        if (primitiveElement is not null && !JsonValueImporter.IsPrimitiveElement(primitiveElement))
+        {
+            return Refuse(WriteFailure.Schema("a primitive's '_' object may only hold 'id' and 'extension'"), target);
+        }
+
+        if (!WritePrimitive(target.Node, (JsonValue)value, primitiveElement, target))
+        {
+            return false;
+        }
+
+        target.Node.Type ??= type;
+        return true;
+    }
+
+    private bool MergeComplexValue(FhirWriteTarget target, string type, JsonNode value, JsonObject? primitiveElement)
+    {
+        if (value is not JsonObject json)
+        {
+            return Refuse(WriteFailure.Schema($"a {type} value must be a JSON object, not {value.ToJsonString()}"), target);
+        }
+
+        if (primitiveElement is not null)
+        {
+            return Refuse(WriteFailure.Schema($"a '_' object applies only to primitives, not to a {type}"), target);
+        }
+
+        var node = target.Node;
+        var incoming = WriteNode.CreateDetached(node.Parent, node.Element, type);
+        if (JsonValueImporter.Import(json, incoming) is { } error)
+        {
+            return Refuse(WriteFailure.Schema($"the {type} value does not fit the schema: {error}"), target);
+        }
+
+        var conflicts = incoming.ChildNames.Where(name => Contradicts(node, incoming, name)).ToList();
+        if (conflicts.Count > 0)
+        {
+            return Refuse(WriteFailure.Conflict($"{string.Join(", ", conflicts.Select(name => $"'{name}'"))} already hold different content, so the {type} value is not written"), target);
+        }
+
+        var added = incoming.ChildNames.Where(name => !node.ChildrenOf(name).Any(child => child.Populated)).ToList();
+        if (added.Count == 0)
+        {
+            return true;
+        }
+
+        if (!TryPopulate(node, target))
+        {
+            return false;
+        }
+
+        node.Type ??= type;
+        foreach (var child in added.SelectMany(incoming.ChildrenOf).ToList())
+        {
+            node.Attach(child);
+        }
+
+        return true;
+    }
+
+    private bool WritePrimitive(WriteNode node, JsonValue value, JsonObject? primitiveElement, FhirWriteTarget target)
+    {
+        if (node.Value is not null && !JsonNode.DeepEquals(node.Value, value))
+        {
+            return Refuse(WriteFailure.Conflict($"already holds {node.Value.ToJsonString()}, so {value.ToJsonString()} is not written"), target);
+        }
+
+        if (primitiveElement is not null && node.PrimitiveElement is not null && !JsonNode.DeepEquals(node.PrimitiveElement, primitiveElement))
+        {
+            return Refuse(WriteFailure.Conflict("already holds a different '_' object"), target);
+        }
+
+        if (!TryPopulate(node, target))
+        {
+            return false;
+        }
+
+        node.Value ??= (JsonValue)value.DeepClone();
+        if (primitiveElement is not null)
+        {
+            node.PrimitiveElement ??= (JsonObject)primitiveElement.DeepClone();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Marks <paramref name="node"/> and its pending ancestors populated, unless one of them is a second occurrence of a
+    /// singleton that already has a value. Newly populated <c>where()</c> occurrences then receive their literals.
+    /// </summary>
+    private bool TryPopulate(WriteNode node, FhirWriteTarget target)
+    {
+        List<WriteNode> pending = [];
+        for (var current = node; current is { Populated: false }; current = current.Parent)
+        {
+            pending.Add(current);
+        }
+
+        if (pending.Find(occurrence => occurrence.Element is { IsCollection: false } && occurrence.Parent!.HasPopulatedSibling(occurrence)) is { } blocked)
+        {
+            return Refuse(WriteFailure.Conflict($"'{blocked.Element!.Name}' does not repeat and already has a value, so this occurrence is not written"), target);
+        }
+
+        pending.ForEach(occurrence => occurrence.Populated = true);
+        for (var index = pending.Count - 1; index >= 0; index--)
+        {
+            foreach (var discriminator in pending[index].Discriminators)
+            {
+                WriteDiscriminator(pending[index], discriminator, target);
+            }
+        }
+
+        return true;
+    }
+
+    private void WriteDiscriminator(WriteNode occurrence, Discriminator discriminator, FhirWriteTarget target)
+    {
+        var leaf = occurrence;
+        foreach (var element in discriminator.Path)
+        {
+            leaf = leaf.FirstChild(element, _ => true) ?? leaf.AddChild(element, element.Types[0], []);
+        }
+
+        WritePrimitive(leaf, discriminator.Value, null, target);
+    }
+
+    /// <summary>Reports a refused write through <paramref name="target"/> and returns false.</summary>
+    private bool Refuse(WriteFailure failure, FhirWriteTarget target)
+    {
+        Report(failure, target.Origin, target.Path);
+        return false;
+    }
+
+    private void Report(WriteFailure failure, FhirWriteOrigin origin, string fhirPath) =>
+        _issues.Add(Issue(FhirConnectIssueSeverity.Warning, failure, origin, fhirPath));
+
+    private void EnsureOwned(FhirWriteTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (target.Writer != this)
+        {
+            throw new ArgumentException("The handle belongs to another writer.", nameof(target));
+        }
+    }
+
+    private void EnsureWritable()
+    {
+        if (_built)
+        {
+            throw new InvalidOperationException("The resource was built; the writer cannot be used any more.");
+        }
+    }
+}

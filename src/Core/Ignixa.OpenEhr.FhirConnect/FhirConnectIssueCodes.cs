@@ -58,4 +58,13 @@ public static class FhirConnectIssueCodes
 
     /// <summary>A template id is mapped by more than one root context, so none is chosen.</summary>
     public const string AmbiguousTemplate = "ambiguous-template";
+
+    /// <summary>A FHIR path to write is malformed or uses a construct the writer does not support (functions other than <c>ofType</c>, <c>as</c> and <c>where</c>, indexers, operators, variables).</summary>
+    public const string FhirPath = "fhir-path";
+
+    /// <summary>A write does not fit the FHIR R4 schema: an unknown resource type or element, an incompatible type, a choice element without a type, or a value of the wrong shape.</summary>
+    public const string FhirSchema = "fhir-schema";
+
+    /// <summary>A write would replace or contradict content already written: a populated singleton, a different primitive value, or a conflicting key of a merged value.</summary>
+    public const string FhirConflict = "fhir-conflict";
 }

@@ -4,12 +4,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
-    <Description>FHIR Connect v1.0.0 mapping files for Ignixa openEHR: safe YAML loading, JSON Schema validation, a typed mapping model and the v0.1 feature checks.</Description>
+    <Description>FHIR Connect v1.0.0 mapping files for Ignixa openEHR: safe YAML loading, JSON Schema validation, a typed mapping model, the v0.1 feature checks and a schema-aware FHIR R4 target writer.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="YamlDotNet" />
     <PackageReference Include="JsonSchema.Net" />
+    <!-- The FHIR target writer: R4 schema (Specification) and JSON serialization (Serialization). -->
+    <PackageReference Include="Ignixa.Abstractions" />
+    <PackageReference Include="Ignixa.Serialization" />
+    <PackageReference Include="Ignixa.Specification" />
   </ItemGroup>
 
   <!-- The pinned FHIR Connect schemas are linked from vendor/, never copied (see vendor/fhirconnect-spec/SOURCE.md). -->
