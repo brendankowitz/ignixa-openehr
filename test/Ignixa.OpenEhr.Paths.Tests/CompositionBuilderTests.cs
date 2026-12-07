@@ -26,6 +26,55 @@ public class CompositionBuilderTests
     private static readonly OperationalTemplate Pinned = Load(
         "cnf", "valid_templates", "all_types", "ehrn_vital_signs.v2.opt");
     private static readonly OperationalTemplate Original = Load("TestData", "BloodPressurePosition.opt");
+    private const string ValidationSection = "/content[openEHR-EHR-SECTION.validation_section_test.v0";
+    private static readonly string[] SectionFixture = ["cnf", "valid_templates", "validation", "cardinality_of_section.opt"];
+
+    [Theory]
+    [InlineData("Validation section test #2", true)]
+    [InlineData("Validation section test #5", true)]
+    [InlineData("Validation section test", false)]
+    [InlineData("Validation section test #6", false)]
+    public void GivenPinnedSections_WhenBindingByName_ThenOnlyExplicitNamesMatch(string name, bool admitted)
+    {
+        var template = Load(SectionFixture);
+        var path = $"{ValidationSection} and name/value='{name}']";
+        var builder = new CompositionBuilder(template, Context(template) with { Language = Code("ISO_639-1", "ru") });
+        builder.Bind(Parse(path));
+
+        if (admitted)
+        {
+            var section = PathReader.Select(Successful(builder), Parse(path)).ShouldHaveSingleItem().Node.ShouldBeOfType<Section>();
+            section.Name!.Value.ShouldBe(name);
+        }
+        else
+        {
+            FailsAt(builder, path);
+        }
+    }
+
+    [Fact]
+    public void GivenMultipleNamesOnOneAlternative_WhenNoNameIsSelected_ThenNoneIsInvented()
+    {
+        var template = ModifyFixture(SectionFixture, (doc, ns) =>
+        {
+            foreach (var alternative in doc.Descendants(ns + "list")
+                .Where(list => list.Value.StartsWith("Validation section test #", StringComparison.Ordinal) && list.Value != "Validation section test #2")
+                .Select(list => list.Ancestors(ns + "children").Last()).ToList())
+            {
+                alternative.Remove();
+            }
+
+            doc.Descendants(ns + "list").Single(list => list.Value == "Validation section test #2")
+                .AddAfterSelf(new XElement(ns + "list", "Another valid name"));
+        });
+        var builder = new CompositionBuilder(template, Context(template) with { Language = Code("ISO_639-1", "ru") });
+        builder.Bind(Parse(ValidationSection + "]"));
+
+        var result = builder.Finalize();
+        result.Composition.ShouldBeNull();
+        result.Issues.ShouldContain(issue => issue.Path == ValidationSection + "]/name"
+            && issue.Message.Contains("name/value", StringComparison.Ordinal));
+    }
 
     [Theory]
     [InlineData(false)]

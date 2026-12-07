@@ -130,7 +130,8 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
         }
         else
         {
-            issues.Add(new BuildIssue(CompositionBuilder.Join(node.Path, "name"), "The template has no scoped term text for this node in the construction language."));
+            issues.Add(new BuildIssue(CompositionBuilder.Join(node.Path, "name"),
+                "The node has no unambiguous name. Use a name/value predicate to select an admitted name when the template lists multiple names."));
         }
 
         if (node.Constraint?.UseSite is CArchetypeRoot archetype)

@@ -28,7 +28,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             return Result(null);
         }
 
-        var root = new PlannedOccurrence("/", definition, new RmValueTypeResolution(type, type), null, null, Term(definition));
+        var root = new PlannedOccurrence("/", definition, new RmValueTypeResolution(type, type), null, null, DefaultName(definition));
         var pending = new List<Route>();
         foreach (var request in requests)
         {
@@ -233,7 +233,8 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         }
 
         var siblings = parent.Children.GetValueOrDefault(name) ?? [];
-        var matching = siblings.Where(s => Matches(s, candidates)).ToList();
+        var matching = siblings.Where(s => Matches(s, candidates)
+            && (step.Name is null || string.Equals(s.Name, step.Name.Value, StringComparison.Ordinal))).ToList();
         var previous = Existing(route, step, key, matching);
         if (previous is not null)
         {
@@ -251,13 +252,14 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             return Error(route.Request.Path, "The position would leave a gap among matching siblings.");
         }
 
-        return AddOccurrence(route, path, key, logical, storage, candidates, siblings, declarations);
+        return AddOccurrence(route, path, key, step.Name?.Value, logical, storage, candidates, siblings, declarations);
     }
 
     private bool AddOccurrence(
         Route route,
         string path,
         string? key,
+        string? selectedName,
         RmAttributeInfo logical,
         RmAttributeInfo storage,
         List<TemplateNode> candidates,
@@ -298,7 +300,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         }
 
         var childPath = OccurrencePath(route.Node, storage.Name, choice.Node, siblings, key);
-        var child = new PlannedOccurrence(childPath, choice.Node, choice.Type, storage, key, Term(choice.Node));
+        var child = new PlannedOccurrence(childPath, choice.Node, choice.Type, storage, key, selectedName ?? DefaultName(choice.Node));
         siblings.Add(child);
         route.Node.Children[storage.Name] = siblings;
         route.Node = child;
@@ -342,7 +344,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
     private bool IsSelectable(TemplateNode node, ArchetypePathSegment segment, IReadOnlyList<CAttribute> declarations) =>
         IsAdmitted(node, declarations)
-        && (segment.Name is null || string.Equals(Term(node), segment.Name.Value, StringComparison.Ordinal));
+        && (segment.Name is null || Names(node).Contains(segment.Name.Value, StringComparer.Ordinal));
 
     internal static bool IsAdmitted(TemplateNode node, IReadOnlyList<CAttribute> declarations) =>
         Upper(node.Occurrences) > 0 && declarations.Any(a => Upper(a.Existence) > 0 && Owns(a, node));
@@ -367,10 +369,37 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             _ => false,
         };
 
-    private string? Term(TemplateNode? node)
+    private string? DefaultName(TemplateNode? node)
     {
-        var code = node?.UseSite is CArchetypeRoot root ? root.NodeId : node?.NodeId;
-        return node is not null && code is not null && context.Language?.CodeString is { } language
+        var names = Names(node);
+        return names.Count == 1 ? names[0] : null;
+    }
+
+    private IReadOnlyList<string> Names(TemplateNode? node)
+    {
+        if (node is null)
+        {
+            return [];
+        }
+
+        var explicitNames = AdmittedChildren(node, "name")
+            .Where(name => name.Effective.RmTypeName == "DV_TEXT")
+            .SelectMany(name => AdmittedChildren(name, "value"))
+            .SelectMany(value => value.Effective is CPrimitiveObject { Item: CString text } ? text.List : [])
+            .Distinct(StringComparer.Ordinal).ToArray();
+        return explicitNames.Length != 0 ? explicitNames : Term(node) is { } term ? [term] : [];
+    }
+
+    private static IEnumerable<TemplateNode> AdmittedChildren(TemplateNode node, string attribute)
+    {
+        var declarations = Declarations(node, attribute);
+        return TemplateConstraintResolver.Children(node, attribute, null).Nodes.Where(child => IsAdmitted(child, declarations));
+    }
+
+    private string? Term(TemplateNode node)
+    {
+        var code = node.UseSite is CArchetypeRoot root ? root.NodeId : node.NodeId;
+        return code is not null && context.Language?.CodeString is { } language
             ? template.TermText(node.Archetype, code, language)
             : null;
     }
