@@ -256,7 +256,8 @@ public sealed class FhirTargetWriter
 
     // Occurrence invariant: reservations never rebind. Imports precede separate collection reservations;
     // competing singleton identities conflict. Reusable handles bind to the first compatible imported item
-    // satisfying their literals, recursively sharing equivalent pending descendants. Ambiguity refuses the whole merge.
+    // satisfying their literals, recursively sharing equivalent pending descendants. Pending collection selectors
+    // requiring different values on the same singleton path stay separate. Ambiguity refuses the whole merge.
     private static WriteFailure? Absorb(WriteNode target, WriteNode incoming, string name)
     {
         var pending = target.ChildrenOf(name).ToList();
@@ -287,7 +288,8 @@ public sealed class FhirTargetWriter
             match = reusable.FirstOrDefault(candidate => candidate.Populated && held.Discriminators.All(d => PathResolver.MatchesContent(candidate, d)));
             if (match is null)
             {
-                var pending = reusable.Where(candidate => !candidate.Populated).ToList();
+                var pending = reusable.Where(candidate => !candidate.Populated &&
+                    (!element.IsCollection || !Discriminator.AreProvablyDisjoint(held.Discriminators, candidate.Discriminators))).ToList();
                 if (pending.Count == 1 && SameSelector(held, pending[0]))
                 {
                     match = pending[0];

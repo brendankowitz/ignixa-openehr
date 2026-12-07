@@ -5,6 +5,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.FhirConnect.Writing;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 
@@ -79,11 +80,41 @@ public class FhirTargetWriterOccurrenceTests
         _session.Issues.ShouldBeEmpty();
     }
 
-    [Fact]
-    public void GivenOverlappingParentsWithDifferentPendingCodingFilters_WhenImportDoesNotIdentifyACoding_ThenItIsRefusedAtomically()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenDisjointPendingCodingSelectors_WhenTheirIdentifiersBindToOneImport_ThenBothHandlesKeepTheirOwnCoding(bool reverse)
+    {
+        var writer = _session.Create("Observation");
+        const string PathA = "identifier.where(system='urn:id').type.coding.where(system='urn:a')";
+        const string PathB = "identifier.where(value='A').type.coding.where(system='urn:b')";
+        var first = _session.Resolve(writer, writer.Root, reverse ? PathB : PathA);
+        var second = _session.Resolve(writer, writer.Root, reverse ? PathA : PathB);
+
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"identifier":[{"system":"urn:id","value":"A"}]}""")!, null).ShouldBeTrue();
+        _session.Write(writer, reverse ? second : first, "code", "one");
+        _session.Write(writer, reverse ? first : second, "code", "two");
+
+        var identifier = writer.Build()["identifier"]!.AsArray().ShouldHaveSingleItem();
+        var codings = identifier!["type"]!["coding"]!.AsArray();
+        codings.OrderBy(item => item!["system"]!.GetValue<string>(), StringComparer.Ordinal)
+            .Select(item => (item!["system"]!.GetValue<string>(), item["code"]!.GetValue<string>()))
+            .ShouldBe([("urn:a", "one"), ("urn:b", "two")]);
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenOverlappingParentsWithDifferentPendingCodingFilters_WhenImportDoesNotIdentifyACoding_ThenItIsRefusedAtomically(bool includeDisjointPeer)
     {
         var writer = _session.Create("Observation");
         var first = _session.Resolve(writer, writer.Root, "identifier.where(system='urn:a').type.coding.where(system='urn:b')");
+        if (includeDisjointPeer)
+        {
+            _session.Resolve(writer, writer.Root, "identifier.where(system='urn:a').type.coding.where(code='y')");
+        }
+
         var second = _session.Resolve(writer, writer.Root, "identifier.where(value='A').type.coding.where(code='x')");
 
         writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"status":"final","identifier":[{"system":"urn:a","value":"A"}]}""")!, null).ShouldBeFalse();
@@ -100,7 +131,7 @@ public class FhirTargetWriterOccurrenceTests
 
     [Fact]
     [SuppressMessage("Security", "CA5394:Do not use insecure randomness", Justification = "Seeded schedules must be reproducible; they generate no secrets.")]
-    public void GivenInterleavedReservationsImportsAndWrites_WhenBuilt_ThenEverySourceHasExactlyItsOwnCoding()
+    public void GivenInterleavedReservationsSelectorsImportsAndWrites_WhenBuilt_ThenEverySourceHasExactlyItsOwnCoding()
     {
         // A schedule can resolve each source at any time, but must resolve it before writing it.
         // Re-imports are idempotent even if a reservation has been populated between imports.
@@ -123,6 +154,7 @@ public class FhirTargetWriterOccurrenceTests
             var imported = JsonNode.Parse("""{"coding":[{"code":"imported"}]}""")!;
             ready.Add(() => writer.SetValue(concept, "CodeableConcept", imported, null).ShouldBeTrue($"seed {seed}"));
             ready.Add(() => writer.SetValue(concept, "CodeableConcept", imported, null).ShouldBeTrue($"seed {seed}"));
+            ScheduleFilteredCodings(writer, ready, random, seed);
             while (ready.Count > 0)
             {
                 var index = random.Next(ready.Count);
@@ -131,12 +163,44 @@ public class FhirTargetWriterOccurrenceTests
                 action();
             }
 
-            var items = writer.Build()["code"]!["coding"]!.AsArray();
+            var resource = writer.Build();
+            var items = resource["code"]!["coding"]!.AsArray();
             items[0]!.AsObject().ShouldBeJson("""{"code":"imported"}""");
             items.Skip(1).Select(item => item!["display"]!.GetValue<string>()).Order(StringComparer.Ordinal)
                 .ShouldBe(labels.Order(StringComparer.Ordinal), $"seed {seed}");
+            var identifier = resource["identifier"]!.AsArray().ShouldHaveSingleItem();
+            var codings = identifier!["type"]!["coding"]!.AsArray().OrderBy(item => item!["system"]!.GetValue<string>(), StringComparer.Ordinal).ToArray();
+            codings.Length.ShouldBe(2, $"seed {seed}");
+            codings[0]!.ShouldBeJson("""{"system":"urn:a","code":"one","display":"first"}""");
+            codings[1]!.ShouldBeJson("""{"system":"urn:b","code":"two"}""");
             _session.Issues.ShouldBeEmpty();
         }
+    }
+
+    [SuppressMessage("Security", "CA5394:Do not use insecure randomness", Justification = "Seeded schedules must be reproducible; they generate no secrets.")]
+    private void ScheduleFilteredCodings(FhirTargetWriter writer, List<Action> ready, Random random, int seed)
+    {
+        (string ParentFilter, string System, string Field, string Value)[] sources =
+        [
+            ("system='urn:id'", "urn:a", "code", "one"),
+            ("value='A'", "urn:a", "display", "first"),
+            ("value='A'", "urn:b", "code", "two"),
+        ];
+        random.Shuffle(sources);
+        List<Action> writes = [];
+        foreach (var (parentFilter, system, field, value) in sources)
+        {
+            var path = $"identifier.where({parentFilter}).type.coding.where(system='{system}')";
+            // Resolve either before the parent import or at the write. Only pending parents may bind to the import.
+            var early = random.Next(2) == 0 ? _session.Resolve(writer, writer.Root, path) : null;
+            writes.Add(() => _session.Write(writer, early ?? _session.Resolve(writer, writer.Root, path), field, value));
+        }
+
+        ready.Add(() =>
+        {
+            writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"identifier":[{"system":"urn:id","value":"A"}]}""")!, null).ShouldBeTrue($"seed {seed}");
+            ready.AddRange(writes);
+        });
     }
 
     [Fact]
