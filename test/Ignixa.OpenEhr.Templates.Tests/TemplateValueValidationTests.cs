@@ -131,6 +131,46 @@ public class TemplateValueValidationTests
     }
 
     [Theory]
+    [InlineData("12:59:59Z", false)]
+    [InlineData("12:59:60Z", true)]
+    [InlineData("13:59:60.75+01:00", true)]
+    [InlineData("13:00:00Z", false)]
+    [InlineData("12:59:61Z", false)]
+    [InlineData("24:00:00Z", false)]
+    public void GivenTimeRangeSpanningALeapSecond_WhenValidating_ThenItSortsBeforeTheNextMinute(
+        string value, bool valid)
+    {
+        var restriction = "<pattern>HH:MM:SS</pattern>" + Range("range", "12:59:59.9Z", "13:00:00Z", upperIncluded: false);
+        Check(new DvTime { Value = value }, ComplexObject("DV_TIME", "", Attribute("value",
+            Primitive("TIME", "C_TIME", restriction))), valid, ValuePath + "/value", "temporal");
+    }
+
+    [Theory]
+    [InlineData("2016-12-31T23:59:60.75Z", true)]
+    [InlineData("2017-01-01T00:59:60+01:00", true)]
+    [InlineData("2017-01-01T00:00:00Z", false)]
+    [InlineData("2016-12-31T23:59:59Z", false)]
+    [InlineData("2016-12-31T23:59:61Z", false)]
+    [InlineData("2016-12-31T24:00:00Z", false)]
+    public void GivenDateTimeRangeAcrossMidnight_WhenValidating_ThenLeapSecondSortsBeforeTheNextDay(string value, bool valid)
+    {
+        var restriction = Range("range", "2016-12-31T23:59:59.9Z", "2017-01-01T00:00:00Z", upperIncluded: false);
+        Check(new DvDateTime { Value = value }, ComplexObject("DV_DATE_TIME", "", Attribute("value",
+            Primitive("DATE_TIME", "C_DATE_TIME", restriction))), valid, ValuePath + "/value", "temporal");
+    }
+
+    [Theory]
+    [InlineData("23:59:60.2Z", false)]
+    [InlineData("23:59:60.25Z", true)]
+    [InlineData("23:59:60.75Z", false)]
+    public void GivenFractionalLeapSecondBounds_WhenValidating_ThenFractionsAndInclusivityAreRespected(string value, bool valid)
+    {
+        var restriction = Range("range", "23:59:60.25Z", "23:59:60.75Z", upperIncluded: false);
+        Check(new DvTime { Value = value }, ComplexObject("DV_TIME", "", Attribute("value",
+            Primitive("TIME", "C_TIME", restriction))), valid, ValuePath + "/value", "temporal");
+    }
+
+    [Theory]
     [InlineData("2024-02-29", "2024-02-28T00:00:00Z", "2024-03-01T00:00:00Z")]
     [InlineData("2024-02-29T12:00:00Z", "2024-02-28", "2024-03-01")]
     public void GivenDateTimeRangeWithMixedZonePresence_WhenValidating_ThenNoZoneIsAssumed(string value, string lower, string upper) =>

@@ -241,6 +241,13 @@ internal static partial class TemporalConstraint
                 return comparison;
             }
 
+            // Nominal seconds place :60 at the same boundary as the following :00.
+            comparison = (other.Time?.Second == 60).CompareTo(Time?.Second == 60);
+            if (comparison != 0)
+            {
+                return comparison;
+            }
+
             var fraction = Time?.FractionalDigits;
             var otherFraction = other.Time?.FractionalDigits;
             return fraction.AsSpan().TrimEnd('0').SequenceCompareTo(otherFraction.AsSpan().TrimEnd('0'));
