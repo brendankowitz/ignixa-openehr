@@ -16,20 +16,21 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// (core/src/test/java/com/syntaric/openfhir/mapping/bloodpressure/BloodPressureToFhirTest.java at 554a83b5).
 /// </summary>
 /// <remarks>
+/// <para>
 /// Exclusions: none. The port removed the <c>feederAudit</c> mappings (they use <c>mappingCode</c>), but no assertion
 /// of BloodPressureToFhirTest reads feederAudit or anything only a programmed mapping produces, so every assertion is
 /// replicated below.
+/// </para>
+/// <para>
+/// Approved representation difference (coordinator ruling): openFHIR asserts the six quantity values with
+/// <c>BigDecimal.toPlainString()</c> as "501.0" etc. (BloodPressureToFhirTest.java:105-141 at 554a83b5). That ".0" comes
+/// from Java printing a double, not from the source: the derivative declares no DV_QUANTITY.precision. The values are
+/// asserted exactly equal; when DV_QUANTITY.precision is absent the engine places no requirement on the decimal scale,
+/// and the data-type converter writes 501.
+/// </para>
 /// </remarks>
 public class BloodPressureToFhirTests
 {
-    /// <summary>
-    /// NOT APPROVED, pending a parent decision. DV_QUANTITY.magnitude is an RM double (the composition's "501.0" carries
-    /// no scale once read) and the data-type converter writes it as the JSON number 501; openFHIR prints Java's
-    /// Double.toString ("501.0"). Neither the engine (which builds no FHIR value itself) nor the test can supply the
-    /// scale; the converter would have to. Guard: DataTypeGapGuardTests.GivenAWholeDvQuantityMagnitude_WhenConvertingToQuantity_ThenItsJsonValueStillHasNoDecimalScale.
-    /// </summary>
-    private const string ScaleBlocked = "Pending parent decision: the data-type converter writes a whole DV_QUANTITY magnitude without decimal scale (501, not openFHIR's 501.0).";
-
     [Fact]
     public void GivenTheBloodPressureCanonicalDerivative_WhenValidatingAgainstItsTemplate_ThenItHasNoIssue()
     {
@@ -105,24 +106,28 @@ public class BloodPressureToFhirTests
     {
         var component = Items(Observation(Map(), codeText), "component").First(component => Text(component, "code", "coding", "code") == loinc);
 
+        // Exact value, not scale: openFHIR's "501.0" (BloodPressureToFhirTest.java:105-141) is Java printing a double;
+        // with no DV_QUANTITY.precision in the source the engine places no requirement on the decimal scale (see
+        // GivenTheBloodPressureComposition_WhenReadingItsQuantities_ThenNoneDeclaresAPrecision).
         decimal.Parse(component["valueQuantity"]!["value"]!.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture)
             .ShouldBe(decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    [Theory(Skip = ScaleBlocked)]
-    [InlineData("First bp", "8462-4", "501.0")]
-    [InlineData("First bp", "8480-6", "500.0")]
-    [InlineData("Second bp", "8462-4", "502.0")]
-    [InlineData("Second bp", "8480-6", "600.0")]
-    [InlineData("Third bp", "8462-4", "503.0")]
-    [InlineData("Third bp", "8480-6", "700.0")]
-    public void GivenTheBloodPressureComposition_WhenMappingToFhir_ThenTheComponentOfEachLoincCodeHasItsQuantityWithItsDecimalScale(string codeText, string loinc, string value)
+    /// <summary>
+    /// The premise of the approved scale difference: no DV_QUANTITY of the derivative declares a precision. If one ever
+    /// does, this fails, and the decimal scale of Quantity.value must then be asserted (honouring precision is the
+    /// data-type converter's job).
+    /// </summary>
+    [Fact]
+    public void GivenTheBloodPressureComposition_WhenReadingItsQuantities_ThenNoneDeclaresAPrecision()
     {
-        var component = Items(Observation(Map(), codeText), "component").First(component => Text(component, "code", "coding", "code") == loinc);
+        var quantities = Descendants(JsonNode.Parse(File.ReadAllText(RepoRoot.Combine(BloodPressureComposition))))
+            .OfType<JsonObject>()
+            .Where(node => (string?)node["_type"] == "DV_QUANTITY")
+            .ToList();
 
-        // openFHIR asserts BigDecimal.toPlainString() (BloodPressureToFhirTest.java:105-141 at 554a83b5), which keeps the
-        // scale: the JSON number text must be "501.0", not 501.
-        component["valueQuantity"]!["value"]!.ToJsonString().ShouldBe(value);
+        quantities.Count.ShouldBeGreaterThanOrEqualTo(6);
+        quantities.ShouldAllBe(quantity => !quantity.ContainsKey("precision"));
     }
 
     [Fact]
@@ -143,6 +148,26 @@ public class BloodPressureToFhirTests
 
     private static bool IsCodedOnce(JsonObject component) =>
         Items(component["code"], "coding") is [var coding] && (string?)coding["code"] is "8480-6" or "8462-4";
+
+    private static IEnumerable<JsonNode> Descendants(JsonNode? node)
+    {
+        if (node is null)
+        {
+            yield break;
+        }
+
+        yield return node;
+        IEnumerable<JsonNode?> children = node switch
+        {
+            JsonObject obj => obj.Select(pair => pair.Value),
+            JsonArray array => array,
+            _ => [],
+        };
+        foreach (var descendant in children.SelectMany(Descendants))
+        {
+            yield return descendant;
+        }
+    }
 
     private static JsonObject? Observation(JsonObject bundle, string codeText) =>
         Resources(bundle).FirstOrDefault(resource => Text(resource, "code", "text") == codeText);

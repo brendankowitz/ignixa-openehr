@@ -46,16 +46,6 @@ public class DataTypeGapGuardTests
     }
 
     [Fact]
-    public void GivenAWholeDvQuantityMagnitude_WhenConvertingToQuantity_ThenItsJsonValueStillHasNoDecimalScale()
-    {
-        // Guards the skipped scale assertion in BloodPressureToFhirTests (ScaleBlocked): once the converter writes 501.0
-        // this fails, and that test's Skip must be removed.
-        var result = Converter.ToFhir(new DvQuantity { Magnitude = 501.0, Units = "mm[Hg]" }, "Quantity", ConversionOptions.Default);
-
-        result.Value.ShouldNotBeNull().Value.AsObject()["value"]!.ToJsonString().ShouldBe("501");
-    }
-
-    [Fact]
     public void GivenAQuantityWithoutUnitsDisplayName_WhenConvertingToQuantity_ThenItHasNoUnit()
     {
         var result = Converter.ToFhir(new DvQuantity { Magnitude = 17.0, Units = "/nL" }, "Quantity", ConversionOptions.Default);
