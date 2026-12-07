@@ -1024,6 +1024,32 @@ public class CompositionBuilderTests
     }
 
     [Fact]
+    public void GivenPinnedPulseDeviceWithoutTheMaskingSlot_WhenValidating_ThenAt1013AdmitsTheDevice()
+    {
+        const string deviceId = "openEHR-EHR-CLUSTER.device.v1";
+        var template = ModifyFixture(PinnedFixture, (document, ns) =>
+        {
+            var deviceSlot = document.Descendants(ns + "children")
+                .Single(node => (string?)node.Element(ns + "node_id") == "at1013");
+            deviceSlot.ElementsAfterSelf(ns + "children")
+                .Single(node => (string?)node.Element(ns + "node_id") == "at1056").Remove();
+        });
+        var composition = Successful(BuildPulseRate(template, PinnedPulseRate + "[name/value='Pulse Rate']"));
+        var pulse = PathReader.Select(composition, Parse(PinnedPulse)).ShouldHaveSingleItem().Node.ShouldBeOfType<Observation>();
+        pulse.Protocol = new ItemTree
+        {
+            ArchetypeNodeId = "at0010",
+            Items = [new Cluster
+            {
+                ArchetypeNodeId = deviceId,
+                ArchetypeDetails = new Archetyped { ArchetypeId = new ArchetypeId { Value = deviceId }, RmVersion = "1.1.0" },
+            }],
+        };
+
+        TemplateValidator.Validate(composition, template).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenForbiddenCategory_WhenValidatingBuilderResult_ThenTheDefiningCodePathIsReported()
     {
         var builder = new CompositionBuilder(Pinned, Context(Pinned) with { Category = Coded("431", "persistent") });

@@ -64,33 +64,37 @@ internal static class ConstraintValue
     public static (string Code, string Message)? CheckSlot(ArchetypeSlot slot, string id)
     {
         var included = slot.Includes.Count == 0;
+        var explicitlyIncluded = false;
         foreach (var assertion in slot.Includes)
         {
-            if (!TrySlotMatch(assertion, id, out var match))
+            if (!TrySlotMatch(assertion, id, out var match, out var catchAll))
             {
                 return Unsupported("A slot inclusion is not a supported archetype_id/value match.");
             }
 
             included |= match;
+            explicitlyIncluded |= match && !catchAll;
         }
 
         var excluded = false;
         foreach (var assertion in slot.Excludes)
         {
-            if (!TrySlotMatch(assertion, id, out var match))
+            if (!TrySlotMatch(assertion, id, out var match, out var catchAll))
             {
                 return Unsupported("A slot exclusion is not a supported archetype_id/value match.");
             }
 
-            excluded |= match;
+            // OPT exporters use an exclude-all assertion to close a specific include list.
+            excluded |= match && !(catchAll && explicitlyIncluded);
         }
 
         return included && !excluded ? null : ("slot", "The archetype id is not permitted in this slot.");
     }
 
-    private static bool TrySlotMatch(Assertion assertion, string id, out bool match)
+    private static bool TrySlotMatch(Assertion assertion, string id, out bool match, out bool catchAll)
     {
         match = false;
+        catchAll = false;
         if (assertion.Variables.Count != 0 || assertion.Expression is not ExprBinaryOperator
             {
                 OperatorCode: 2007,
@@ -103,6 +107,7 @@ internal static class ConstraintValue
 
         var failure = CheckString(id, constraint);
         match = failure is null;
+        catchAll = constraint.Pattern is null or ".*" && (constraint.List.Count == 0 || constraint.ListOpen is true);
         return failure?.Code != "unsupported-constraint";
     }
 

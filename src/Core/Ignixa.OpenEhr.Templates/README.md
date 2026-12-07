@@ -43,8 +43,9 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   Hop-limit findings point to the starting declaration, not the reference where the budget ran out.
   Non-locatable nodes such as `ISM_TRANSITION` match by RM type and nested constraints, not OPT node id.
   Archetype slots also require the class encoded in the archetype id to match the actual RM class.
-  Slots enforce supported `archetype_id/value matches` inclusion and exclusion assertions, but cannot
-  check the filling archetype's own definition.
+  Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
+  specific include list but does not override it; a specific exclusion still denies a match,
+  including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
 - String patterns match the whole string with a bounded .NET regex. Temporal checks use the RM ISO
   8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
   values from the beginning of their stated precision and normalize explicit offsets; mixed zoned

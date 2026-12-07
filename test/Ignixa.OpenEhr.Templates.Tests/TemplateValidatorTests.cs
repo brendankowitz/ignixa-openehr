@@ -126,16 +126,22 @@ public class TemplateValidatorTests
     }
 
     [Theory]
-    [InlineData("openEHR-EHR-SECTION.allowed.v1", null)]
-    [InlineData("openEHR-EHR-SECTION.excluded.v1", "slot")]
-    [InlineData("openEHR-EHR-SECTION.other.v1", "slot")]
-    [InlineData("at0001", "slot")]
-    public void GivenARestrictedArchetypeSlot_WhenValidating_ThenOnlyIncludedNonExcludedArchetypesPass(string id, string? issue)
+    [InlineData(@"openEHR-EHR-SECTION\.(allowed|excluded)\.v1", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.allowed.v1", null)]
+    [InlineData(@"openEHR-EHR-SECTION\.(allowed|excluded)\.v1", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.excluded.v1", "slot")]
+    [InlineData(@"openEHR-EHR-SECTION\.(allowed|excluded)\.v1", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.other.v1", "slot")]
+    [InlineData(@"openEHR-EHR-SECTION\.(allowed|excluded)\.v1", @"openEHR-EHR-SECTION\.excluded\.v1", "at0001", "slot")]
+    [InlineData(@"openEHR-EHR-SECTION\.allowed\.v1", ".*", "openEHR-EHR-SECTION.allowed.v1", null)]
+    [InlineData(@"openEHR-EHR-SECTION\.allowed\.v1", ".*", "openEHR-EHR-SECTION.other.v1", "slot")]
+    [InlineData(".*", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.allowed.v1", null)]
+    [InlineData(".*", @"openEHR-EHR-SECTION\.excluded\.v1", "openEHR-EHR-SECTION.excluded.v1", "slot")]
+    [InlineData(null, ".*", "openEHR-EHR-SECTION.allowed.v1", "slot")]
+    public void GivenARestrictedArchetypeSlot_WhenValidating_ThenCatchAllAndSpecificAssertionsHaveTheCorrectPrecedence(
+        string? include, string exclude, string id, string? issue)
     {
         var slot = $"""
             <children xsi:type="ARCHETYPE_SLOT"><rm_type_name>SECTION</rm_type_name>{Occurrences("1", "1")}<node_id>at0001</node_id>
-              {SlotAssertion("includes", @"openEHR-EHR-SECTION\.(allowed|excluded)\.v1")}
-              {SlotAssertion("excludes", @"openEHR-EHR-SECTION\.excluded\.v1")}
+              {(include is null ? "" : SlotAssertion("includes", include))}
+              {SlotAssertion("excludes", exclude)}
             </children>
             """;
         var template = Fixtures.ParseXml(Template(Content(slot)));
