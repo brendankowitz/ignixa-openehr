@@ -13,11 +13,17 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// is trunk version 1, an update or delete names the version it follows, only a delete has no data (and exactly the
 /// delete carries the <see cref="OpenEhrTerms.LifecycleDeleted"/> lifecycle state), only a composition can be deleted
 /// (an EHR_STATUS lives as long as its EHR), the data matches the kind, and the version uid belongs to the versioned
-/// object. Both uids are trunk versions and are copied, so later changes to the caller's objects do not affect the
-/// write. Whether the expected preceding version is still the latest is decided by the store at commit time.
+/// object. Both uids are trunk versions and are copied on construction and on every read, so changing the caller's
+/// objects or the objects a reader gets does not affect the write. Whether the expected preceding version is still the
+/// latest is decided by the store at commit time.
 /// </summary>
 public sealed record VersionWrite
 {
+    // The validated uids are kept as text: ObjectVersionId is a mutable RM object, so handing out a stored instance
+    // would let a reader change the write after validation.
+    private readonly string _uid;
+    private readonly string? _expectedPrecedingVersionUid;
+
     /// <summary>Initializes a new instance of the <see cref="VersionWrite"/> class.</summary>
     /// <param name="kind">The kind of the versioned object.</param>
     /// <param name="versionedObjectUid">The versioned object's uid; it must be the object id part of <paramref name="uid"/>.</param>
@@ -64,8 +70,8 @@ public sealed record VersionWrite
         Kind = kind;
         VersionedObjectUid = versionedObjectUid;
         Operation = operation;
-        Uid = versionUid;
-        ExpectedPrecedingVersionUid = precedingUid;
+        _uid = versionUid.Value!;
+        _expectedPrecedingVersionUid = precedingUid?.Value;
         CommitAudit = commitAudit;
         LifecycleState = lifecycleState;
         TimeCommitted = timeCommitted;
@@ -82,11 +88,15 @@ public sealed record VersionWrite
     /// <summary>Gets what the version does.</summary>
     public VersionOperation Operation { get; }
 
-    /// <summary>Gets the new version's uid.</summary>
-    public ObjectVersionId Uid { get; }
+    /// <summary>Gets the new version's uid; each read returns a new instance, so changing it cannot change the write.</summary>
+    public ObjectVersionId Uid => ObjectVersionId.Parse(_uid);
 
-    /// <summary>Gets the version this one follows; null exactly for a create.</summary>
-    public ObjectVersionId? ExpectedPrecedingVersionUid { get; }
+    /// <summary>
+    /// Gets the version this one follows; null exactly for a create. Each read returns a new instance, so changing it
+    /// cannot change the write.
+    /// </summary>
+    public ObjectVersionId? ExpectedPrecedingVersionUid =>
+        _expectedPrecedingVersionUid is null ? null : ObjectVersionId.Parse(_expectedPrecedingVersionUid);
 
     /// <summary>Gets the version's commit audit.</summary>
     public AuditDetails CommitAudit { get; }

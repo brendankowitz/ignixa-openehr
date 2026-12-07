@@ -136,6 +136,18 @@ public sealed class VersionWriteTests
     }
 
     [Fact]
+    public void GivenUidsReadFromTheWrite_WhenTheReaderMutatesThem_ThenTheWriteKeepsTheValidatedUids()
+    {
+        VersionWrite write = Create(VersionOperation.Update, Version(2), Version(1), new Composition());
+
+        write.Uid.Value = $"{Guid.NewGuid():D}::sys::7";
+        write.ExpectedPrecedingVersionUid!.Value = "not a version id";
+
+        write.Uid.Value.ShouldBe($"{ObjectUid:D}::sys::2");
+        write.ExpectedPrecedingVersionUid!.Value.ShouldBe($"{ObjectUid:D}::sys::1");
+    }
+
+    [Fact]
     public void GivenMalformedVersionUid_WhenConstructed_ThenThrowsArgumentException()
     {
         var malformed = new ObjectVersionId { Value = "nonsense" };

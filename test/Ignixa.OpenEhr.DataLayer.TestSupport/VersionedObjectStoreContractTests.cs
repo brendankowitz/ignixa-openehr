@@ -162,6 +162,25 @@ public abstract class VersionedObjectStoreContractTests : OpenEhrStoreContractTe
         stored.CommitAudit.SystemId.ShouldBe(TestRm.SystemId);
     }
 
+    [Fact]
+    public async Task GivenWriteWhoseReadUidsAreMutatedBeforeCommit_WhenCommitted_ThenTheValidatedUidsAreStored()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        VersionWrite update = TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(2));
+
+        update.Uid.Value = $"{Guid.NewGuid():D}::{TestRm.SystemId}::1";
+        update.ExpectedPrecedingVersionUid!.Value = $"{Guid.NewGuid():D}::{TestRm.SystemId}::9";
+        await CommitAsync(stores, Tenant1, TestWrites.Contribution(ehr.EhrId, TestRm.At(2), [update]));
+
+        VersionRecord stored = (await stores.VersionedObjects.GetLatestVersionAsync(
+            Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldNotBeNull();
+        stored.Uid.Value.ShouldBe(VersionText(compositionUid, 2));
+        stored.PrecedingVersionUid!.Value.ShouldBe(VersionText(compositionUid, 1));
+    }
+
     private Task<VersionRecord?> AtAsync(OpenEhrStoreSet stores, Guid ehrId, Guid uid, int minutes) =>
         stores.VersionedObjects.GetVersionAtTimeAsync(Tenant1, ehrId, uid, TestRm.At(minutes), CancellationToken.None);
 }
