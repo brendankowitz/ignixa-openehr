@@ -160,8 +160,10 @@ public static class RmValidationRules
     /// <c>:</c>, and when <c>//</c> follows, an authority whose host is a registered name, an IPv4 address or a bracketed
     /// IPv6 / IPvFuture literal, with an optional numeric port. As the BMM permits plain-text URIs, the path, query and
     /// fragment may hold characters RFC 3986 forbids (spaces, non-ASCII), and a registered name may hold non-ASCII letters,
-    /// marks and digits (an internationalized name such as <c>例え.jp</c>); control characters are never allowed. Relative
-    /// references are rejected; the value is never rewritten.
+    /// marks and digits (an internationalized name such as <c>例え.jp</c>), the UTS #46 full-stop variants (<c>例え。jp</c>)
+    /// and a Catalan middle dot between two <c>l</c>s (<c>paral·lel.cat</c>); this is a host-independent approximation of
+    /// IDNA, not full IDNA2008 processing. Control characters are never allowed. Relative references are rejected; the
+    /// value is never rewritten.
     /// </summary>
     public const string DvUriValue = "dv_uri.value";
 

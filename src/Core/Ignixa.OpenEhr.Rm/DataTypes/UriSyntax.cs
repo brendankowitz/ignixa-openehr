@@ -20,8 +20,13 @@ namespace Ignixa.OpenEhr.Rm;
 /// </summary>
 internal static partial class UriSyntax
 {
+    private const char MiddleDot = '\u00B7';
+
     // unreserved and sub-delims punctuation allowed in an RFC 3986 reg-name, besides ASCII letters and digits.
     private static readonly SearchValues<char> RegisteredNameSymbols = SearchValues.Create("-._~!$&'()*+,;=");
+
+    // The full stops UTS #46 maps to '.': ideographic (U+3002), fullwidth (U+FF0E) and halfwidth ideographic (U+FF61).
+    private static readonly SearchValues<char> FullStopVariants = SearchValues.Create("\u3002\uFF0E\uFF61");
 
     /// <summary>
     /// Whether <paramref name="text"/> is an absolute URI: a scheme (a letter, then letters, digits, <c>+</c>, <c>-</c> or
@@ -94,6 +99,14 @@ internal static partial class UriSyntax
     // reg-name = *( unreserved / pct-encoded / sub-delims ), may be empty (file:///), and an IPv4 address is one too. The
     // BMM's plain-text allowance extends it to internationalized names: a non-ASCII letter, mark or digit is accepted as it
     // would be encodable (IDNA / percent-encoding), so https://例え.jp/ passes like its xn-- form. ASCII is held to RFC 3986.
+    // On top of that allowlist come two IDN rules: the UTS #46 full-stop variants separate labels, and U+00B7 follows the
+    // IDNA2008 CONTEXTO rule. System.Globalization.IdnMapping is deliberately not used: its result differs between ICU, NLS
+    // and invariant globalization (transitional vs non-transitional mapping of ß and ς, normalization, joiners) and it
+    // enforces no CONTEXTO rule in any mode, so it cannot give the same answer on every host. Limitation: this is a
+    // character-level approximation, not full IDNA2008/UTS #46 processing; the other contextual rules (ZWJ/ZWNJ, Greek
+    // keraia, Hebrew geresh/gershayim, katakana middle dot, Arabic-Indic digit mixing), bidi rules, normalization and label
+    // length limits are not checked, and characters UTS #46 maps or disallows (symbols such as € are already rejected) are
+    // judged only by Unicode category.
     private static bool IsRegisteredName(ReadOnlySpan<char> host)
     {
         for (var i = 0; i < host.Length;)
@@ -111,6 +124,22 @@ internal static partial class UriSyntax
             else if (char.IsAscii(c))
             {
                 if (!char.IsAsciiLetterOrDigit(c) && !RegisteredNameSymbols.Contains(c))
+                {
+                    return false;
+                }
+
+                i++;
+            }
+            else if (FullStopVariants.Contains(c))
+            {
+                // UTS #46 maps these to '.', so they separate labels exactly as an ASCII dot does.
+                i++;
+            }
+            else if (c == MiddleDot)
+            {
+                // IDNA2008 CONTEXTO (RFC 5892, appendix A.3): U+00B7 only between two 'l's (Catalan l·l). UTS #46 maps 'L'
+                // to 'l' before the rule applies, so either case is accepted.
+                if (i == 0 || i + 1 >= host.Length || host[i - 1] is not ('l' or 'L') || host[i + 1] is not ('l' or 'L'))
                 {
                     return false;
                 }

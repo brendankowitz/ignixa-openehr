@@ -67,6 +67,12 @@ public class RmValidatorDataValueTests
     [InlineData("https://हिंदी.example/")]
     [InlineData("https://пример.рф")]
     [InlineData("https://\U00020000.example/")]
+    [InlineData("https://paral\u00B7lel.cat/")]
+    [InlineData("https://PARAL\u00B7LEL.cat/")]
+    [InlineData("https://col\u00B7legi.cat:443/x")]
+    [InlineData("https://例え\u3002jp/")]
+    [InlineData("https://例え\uFF0Ejp/report")]
+    [InlineData("https://例え\uFF61jp/")]
     public void GivenPlainTextUriAsTheBmmPermits_WhenValidate_ThenNoIssuesAndTheValueIsKept(string value)
     {
         var uri = new DvUri { Value = value };
@@ -99,7 +105,13 @@ public class RmValidatorDataValueTests
     [InlineData("https://例え.jp:8o/")]
     [InlineData("https://[例え]/")]
     [InlineData("https://[::1]例え/")]
-    [InlineData("https://例え。jp/")]
+    [InlineData("https://a\u00B7b.cat/")]
+    [InlineData("https://\u00B7l.cat/")]
+    [InlineData("https://l\u00B7.cat/")]
+    [InlineData("https://l\u00B7\u00B7l.cat/")]
+    [InlineData("https://l\u00B7l\u00B7.cat/")]
+    [InlineData("https://例え\u3002jp:8o/")]
+    [InlineData("https://[例え\u3002jp]/")]
     [InlineData("https://例え.jp€/")]
     [InlineData("https://\U0001F600.example/")]
     [InlineData("https://bad\uD800.example/")]
