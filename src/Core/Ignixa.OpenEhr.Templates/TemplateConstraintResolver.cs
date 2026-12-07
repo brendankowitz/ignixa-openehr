@@ -54,6 +54,9 @@ internal static class TemplateConstraintResolver
     public static TemplateDescent Children(TemplateNode parent, CAttribute attribute) =>
         Children(parent, attribute.RmAttributeName, nodeId: null, resolution: null, reentered: null, attribute);
 
+    internal static TemplateReferenceIssue? CheckReference(ArchetypeInternalRef reference, CArchetypeRoot scope) =>
+        TryResolve(reference, scope, new Resolution(), out _, out var issue) ? null : issue;
+
     /// <param name="resolution">
     /// The reference resolution this step belongs to, which keeps the step inside the archetype instance;
     /// null for a caller's own descent, where each reference starts a resolution of its own.

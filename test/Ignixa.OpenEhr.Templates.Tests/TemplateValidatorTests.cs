@@ -201,6 +201,22 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenBrokenReference_WhenOptionalContentIsAbsentOrPresent_ThenReportTheDeclaredReferenceOnce()
+    {
+        var reference = $"""
+            <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>SECTION</rm_type_name>
+            {Occurrences("0", "1")}<node_id>at0002</node_id><target_path>/content[at9999]</target_path></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(reference)));
+        var composition = Root();
+        composition.Content = null;
+        Validate(composition, template).ShouldBe([("/content[at0002]", "internal-reference")]);
+
+        composition.Content = [NamedSection("one")];
+        Validate(composition, template).ShouldBe([("/content[at0002]", "internal-reference")]);
+    }
+
+    [Fact]
     public void GivenCycleInConstrainedGraph_WhenValidating_ThenTheBackEdgeIsReported()
     {
         var items = Attribute("items", ComplexObject("SECTION", "at0001"));

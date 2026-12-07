@@ -29,8 +29,49 @@ public static class TemplateValidator
             issues.Add(new("/", "occurrences", "The composition does not satisfy the root occurrence bound."));
         }
 
+        CheckReferences(template.Definition, issues);
         new Walk(template.TemplateId).Visit(composition, TemplateNode.Root(template), "/", issues);
         return issues.AsReadOnly();
+    }
+
+    private static void CheckReferences(CArchetypeRoot definition, List<TemplateValidationIssue> issues)
+    {
+        var paths = new Dictionary<ArchetypeInternalRef, string>();
+        var failures = new List<TemplateReferenceIssue>();
+        var reported = new HashSet<(ArchetypeInternalRef, TemplateReferenceIssueKind)>();
+        VisitDeclarations(definition, definition, "/");
+        foreach (var failure in failures)
+        {
+            issues.Add(new(paths[failure.Reference], "internal-reference", failure.Message));
+        }
+
+        // Follow only the declared tree (parser depth <= 64). The resolver independently bounds reference
+        // lookup; recursively expanding resolved targets here would not terminate for legal recursive shapes.
+        void VisitDeclarations(CObject node, CArchetypeRoot scope, string path)
+        {
+            if (node is ArchetypeInternalRef reference)
+            {
+                paths.Add(reference, path);
+                if (TemplateConstraintResolver.CheckReference(reference, scope) is { } issue
+                    && reported.Add((issue.Reference, issue.Kind)))
+                {
+                    failures.Add(issue);
+                }
+
+                return;
+            }
+
+            foreach (var attribute in node.Children)
+            {
+                var attributePath = Join(path, attribute.RmAttributeName);
+                foreach (var child in attribute.Children)
+                {
+                    var childId = (child as CArchetypeRoot)?.ArchetypeId ?? child.NodeId;
+                    VisitDeclarations(child, child as CArchetypeRoot ?? scope,
+                        childId is null ? attributePath : attributePath + "[" + childId + "]");
+                }
+            }
+        }
     }
 
     private static string Join(string path, string attribute) => path == "/" ? "/" + attribute : path + "/" + attribute;
@@ -220,9 +261,9 @@ public static class TemplateValidator
             }
 
             var descent = TemplateConstraintResolver.Children(node, attribute);
-            if (descent.Issue is { } issue)
+            if (descent.Issue is not null)
             {
-                issues.Add(new(path, "internal-reference", issue.Message));
+                // Template preflight already reports this failure at the declaration.
                 return;
             }
 
