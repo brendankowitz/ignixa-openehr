@@ -260,5 +260,5 @@ internal sealed class FhirPathParser
     }
 
     private string Unsupported() =>
-        AtEnd ? "the path ends unexpectedly" : $"unsupported construct at position {_position}: '{_text[_position..]}'";
+        AtEnd ? "the path ends unexpectedly" : $"unsupported construct at position {_position}";
 }

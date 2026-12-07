@@ -37,7 +37,7 @@ internal static class PrimitiveText
             _ => JsonValue.Create(text),
         };
 
-        reason = value is null ? $"'{text}' is not a valid {type}" : null;
+        reason = value is null ? $"the text is not a valid {type}" : null;
         return value is not null;
     }
 
@@ -64,6 +64,17 @@ internal static class PrimitiveText
         FhirPrimitive.Boolean => "boolean",
         FhirPrimitive.Integer or FhirPrimitive.UnsignedInt or FhirPrimitive.PositiveInt or FhirPrimitive.Integer64 or FhirPrimitive.Decimal => "number",
         _ => "string",
+    };
+
+    /// <summary>Names the JSON kind of <paramref name="value"/>, for messages that must not echo the value itself.</summary>
+    public static string KindName(JsonNode value) => value.GetValueKind() switch
+    {
+        JsonValueKind.Object => "object",
+        JsonValueKind.Array => "array",
+        JsonValueKind.String => "string",
+        JsonValueKind.Number => "number",
+        JsonValueKind.True or JsonValueKind.False => "boolean",
+        _ => "null",
     };
 
     private static JsonValue? TryInteger(string text, int minimum) =>

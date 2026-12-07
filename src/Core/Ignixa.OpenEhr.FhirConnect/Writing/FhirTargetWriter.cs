@@ -317,7 +317,7 @@ public sealed class FhirTargetWriter
     {
         if (!PrimitiveText.HasJsonKind(type, value))
         {
-            return Refuse(WriteFailure.Schema($"a {type} value must be a JSON {PrimitiveText.JsonKindName(type)}, not {value.ToJsonString()}"), target);
+            return Refuse(WriteFailure.Schema($"a {type} value must be a JSON {PrimitiveText.JsonKindName(type)}, not a JSON {PrimitiveText.KindName(value)}"), target);
         }
 
         if (primitiveElement is not null && !JsonValueImporter.IsPrimitiveElement(primitiveElement))
@@ -338,7 +338,7 @@ public sealed class FhirTargetWriter
     {
         if (value is not JsonObject json)
         {
-            return Refuse(WriteFailure.Schema($"a {type} value must be a JSON object, not {value.ToJsonString()}"), target);
+            return Refuse(WriteFailure.Schema($"a {type} value must be a JSON object, not a JSON {PrimitiveText.KindName(value)}"), target);
         }
 
         if (primitiveElement is not null)
@@ -378,12 +378,12 @@ public sealed class FhirTargetWriter
     {
         if (node.Link is not null)
         {
-            return Refuse(WriteFailure.Conflict($"already references a contained {node.Link.ResourceType}, so {value.ToJsonString()} is not written"), target);
+            return Refuse(WriteFailure.Conflict($"already references a contained {node.Link.ResourceType}, so the value is not written"), target);
         }
 
         if (node.Value is not null && !JsonNode.DeepEquals(node.Value, value))
         {
-            return Refuse(WriteFailure.Conflict($"already holds {node.Value.ToJsonString()}, so {value.ToJsonString()} is not written"), target);
+            return Refuse(WriteFailure.Conflict("already holds a different value, so the value is not written"), target);
         }
 
         if (primitiveElement is not null && node.PrimitiveElement is not null && !JsonNode.DeepEquals(node.PrimitiveElement, primitiveElement))

@@ -32,17 +32,17 @@ internal static class JsonValueImporter
                 return "a nested resource is not supported in a value";
             }
 
-            if (value is null)
-            {
-                return $"'{key}' is null";
-            }
-
+            // Unknown keys are not echoed: a key of the incoming JSON is data, not schema.
             if (R4Schema.ElementForJsonKey(definitionPath, name) is not { } match)
             {
-                return $"'{name}' is not an element of {definitionPath}";
+                return $"a key is not an element of {definitionPath}";
             }
 
             var (element, type) = match;
+            if (value is null)
+            {
+                return $"'{element.Name}' is null";
+            }
 
             // Two keys of one element (valueString and valueBoolean) would put two branches of a singleton choice in
             // one occurrence; refuse them before anything is attached.
