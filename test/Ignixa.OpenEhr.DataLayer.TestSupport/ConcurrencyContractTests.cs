@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
 using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
 using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
@@ -11,22 +12,24 @@ using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
 namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 
 /// <summary>
-/// Contract of <see cref="IOpenEhrUnitOfWork"/> under contention: when parallel commits race for the same precondition,
-/// exactly one is committed and every other one fails that precondition as a result, never as an exception. Each round
-/// races fresh data in <see cref="OpenEhrStoreContractTestBase.Tenant1"/>, so the rounds share one allocation.
+/// Contract of <see cref="IOpenEhrUnitOfWork"/> under contention: when parallel commits race for the same precondition
+/// (an object's latest version, a subject, a contribution uid, a source version's receipt), exactly one is committed and
+/// every other one fails that precondition as a result, never as an exception. The contenders are admitted together once
+/// every one of them is ready. Each round races fresh data in <see cref="OpenEhrStoreContractTestBase.Tenant1"/>, so the
+/// rounds share one allocation.
 /// </summary>
 public abstract class ConcurrencyContractTests : OpenEhrStoreContractTestBase
 {
-    /// <summary>Gets the number of independent races per test; a slower store may run fewer.</summary>
+    /// <summary>Gets the number of independent races per test (at least 1); a slower store may run fewer.</summary>
     protected virtual int Rounds => 50;
 
-    /// <summary>Gets the number of commits racing in each round.</summary>
+    /// <summary>Gets the number of commits racing in each round (at least 2).</summary>
     protected virtual int ParallelCommits => 32;
 
     [Fact]
     public async Task GivenParallelUpdatesWithTheSamePrecedingVersion_WhenCommitted_ThenExactlyOneWinsAndTheRestConflict()
     {
-        OpenEhrStoreSet stores = await CreateStoresAsync();
+        OpenEhrStoreSet stores = await CreateRaceStoresAsync();
 
         for (int round = 0; round < Rounds; round++)
         {
@@ -50,7 +53,7 @@ public abstract class ConcurrencyContractTests : OpenEhrStoreContractTestBase
     [Fact]
     public async Task GivenParallelNewEhrsWithTheSameSubject_WhenCommitted_ThenExactlyOneIsLinkedAndTheRestAreSubjectAlreadyLinked()
     {
-        OpenEhrStoreSet stores = await CreateStoresAsync();
+        OpenEhrStoreSet stores = await CreateRaceStoresAsync();
 
         for (int round = 0; round < Rounds; round++)
         {
@@ -75,7 +78,7 @@ public abstract class ConcurrencyContractTests : OpenEhrStoreContractTestBase
     [Fact]
     public async Task GivenParallelCommitsReusingOneContributionUid_WhenCommitted_ThenExactlyOneWinsAndTheRestAreContributionAlreadyExists()
     {
-        OpenEhrStoreSet stores = await CreateStoresAsync();
+        OpenEhrStoreSet stores = await CreateRaceStoresAsync();
 
         for (int round = 0; round < Rounds; round++)
         {
@@ -104,23 +107,74 @@ public abstract class ConcurrencyContractTests : OpenEhrStoreContractTestBase
         }
     }
 
-    // Builds every write first, then releases all commits at once so they contend for the same precondition. Any
-    // exception from a commit fails the test through Task.WhenAll.
-    private async Task<CommitResult[]> RaceAsync(OpenEhrStoreSet stores, Func<int, ContributionWrite> write)
+    [Fact]
+    public async Task GivenParallelContributionsCarryingOneSourceVersion_WhenCommitted_ThenExactlyOneWinsAndTheRestAreReceiptAlreadyCommitted()
     {
-        using var start = new ManualResetEventSlim(false);
-        TenantId tenant = Tenant1;
-        Task<CommitResult>[] commits = [.. Enumerable.Range(0, ParallelCommits)
-            .Select(i =>
+        OpenEhrStoreSet stores = await CreateRaceStoresAsync();
+
+        for (int round = 0; round < Rounds; round++)
+        {
+            EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+            SourceVersionKey receipt = TestWrites.SourceVersion(logicalId: $"contended-{Guid.NewGuid():N}");
+            Guid[] compositionUids = [.. Enumerable.Range(0, ParallelCommits).Select(_ => Guid.NewGuid())];
+
+            CommitResult[] results = await RaceAsync(
+                stores,
+                i => TestWrites.CreateComposition(ehr.EhrId, compositionUids[i], TestRm.At(1)),
+                i => TestWrites.Ingestion(receipt, ehr.EhrId, compositionUids[i]));
+
+            CommitResult.Committed committed = results.OfType<CommitResult.Committed>().ShouldHaveSingleItem($"round {round}");
+            results.OfType<CommitResult.ReceiptAlreadyCommitted>()
+                .ShouldAllBe(r => r == new CommitResult.ReceiptAlreadyCommitted(receipt));
+            results.OfType<CommitResult.ReceiptAlreadyCommitted>().Count().ShouldBe(ParallelCommits - 1, $"round {round}");
+            Guid winner = Guid.Parse(committed.Contribution.Versions.ShouldHaveSingleItem().Uid.ObjectIdPart);
+            (await stores.Ingestion.GetReceiptAsync(Tenant1, receipt, CancellationToken.None)).ShouldNotBeNull().ShouldSatisfyAllConditions(
+                r => r.State.ShouldBe(ReceiptState.Committed, $"round {round}"),
+                r => r.ContributionUid.ShouldBe(committed.Contribution.Uid, $"round {round}"));
+            (await stores.Ingestion.GetAssociationAsync(Tenant1, receipt.Resource, CancellationToken.None))
+                .ShouldBe(new SourceAssociation(receipt.Resource, ehr.EhrId, winner), $"round {round}");
+            foreach (Guid loser in compositionUids.Where(uid => uid != winner))
             {
-                ContributionWrite contribution = write(i);
-                return Task.Run(() =>
-                {
-                    start.Wait();
-                    return stores.UnitOfWork.CommitAsync(tenant, contribution, null, CancellationToken.None);
-                });
-            })];
-        start.Set();
+                (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, loser, CancellationToken.None))
+                    .ShouldBeNull($"round {round}");
+            }
+        }
+    }
+
+    // A race needs at least one round of at least two contenders; a subclass that configures less would pass vacuously.
+    private async Task<OpenEhrStoreSet> CreateRaceStoresAsync()
+    {
+        Rounds.ShouldBeGreaterThanOrEqualTo(1, "a race needs at least one round");
+        ParallelCommits.ShouldBeGreaterThanOrEqualTo(2, "a race needs at least two contenders");
+        return await CreateStoresAsync();
+    }
+
+    // Builds every write before any contender starts, so nothing can fail between a contender starting and reporting
+    // ready. Each contender then reports ready and waits asynchronously at the start gate, which opens only once every
+    // contender is ready: the commits are admitted together, however slowly the pool starts the tasks, and no contender
+    // holds a pool thread while it waits. Any exception from a commit fails the test through Task.WhenAll.
+    private async Task<CommitResult[]> RaceAsync(
+        OpenEhrStoreSet stores, Func<int, ContributionWrite> write, Func<int, IngestionWrite>? ingestion = null)
+    {
+        TenantId tenant = Tenant1;
+        (ContributionWrite Contribution, IngestionWrite? Ingestion)[] writes =
+            [.. Enumerable.Range(0, ParallelCommits).Select(i => (write(i), ingestion?.Invoke(i)))];
+        var allReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int notReady = writes.Length;
+        Task<CommitResult>[] commits = [.. writes.Select(w => Task.Run(async () =>
+        {
+            if (Interlocked.Decrement(ref notReady) == 0)
+            {
+                allReady.SetResult();
+            }
+
+            await start.Task;
+            return await stores.UnitOfWork.CommitAsync(tenant, w.Contribution, w.Ingestion, CancellationToken.None);
+        }))];
+
+        await allReady.Task;
+        start.SetResult();
         return await Task.WhenAll(commits);
     }
 }
