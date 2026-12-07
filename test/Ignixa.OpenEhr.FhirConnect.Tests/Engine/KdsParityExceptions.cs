@@ -13,9 +13,6 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// </summary>
 internal static class KdsParityExceptions
 {
-    private const string Status =
-        "awaiting C-DT support: DiagnosticReport.status is a FHIR code from a DV_CODED_TEXT, which the data-type converter does not map yet (Merlin, p8b); guard: GivenADvCodedText_WhenConvertingToFhirCode_ThenItIsStillUnmapped";
-
     private const string CodedTextIdentifier =
         "NOT APPROVED (converter failure, codes/systems): the case-identification DV_CODED_TEXT maps to Encounter.identifier, and the data-type converter has no DV_CODED_TEXT to Identifier mapping, so system and value are missing (openFHIR copies the coding system and code); guard: GivenADvCodedText_WhenConvertingToIdentifier_ThenItIsStillUnmapped";
 
@@ -30,23 +27,6 @@ internal static class KdsParityExceptions
 
     /// <summary>Approved representation differences: none.</summary>
     public static readonly IReadOnlyList<ParityException> Approved = [];
-
-    /// <summary>Temporary, as the brief permits: FHIR <c>code</c> targets of a DV_CODED_TEXT, pending C-DT support (Merlin, p8b).</summary>
-    public static readonly IReadOnlyList<ParityException> AwaitingDataTypeSupport =
-    [
-        new("DiagnosticReport-mii-exa-test-data-patient-1-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("DiagnosticReport-mii-exa-test-data-patient-2-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("DiagnosticReport-mii-exa-test-data-patient-3-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("DiagnosticReport-mii-exa-test-data-patient-4-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("DiagnosticReport-mii-exa-test-data-patient-5-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("DiagnosticReport-mii-exa-test-data-patient-6-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("DiagnosticReport-mii-exa-test-data-patient-7-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("DiagnosticReport-mii-exa-test-data-patient-8-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("DiagnosticReport-mii-exa-test-data-patient-9-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("DiagnosticReport-mii-exa-test-data-patient-10-labreport-1.json", "/entry/0/resource/status", "\"final\"", null, Status),
-        new("KDS_Laborbericht_bundle.json", "/entry/0/resource/status", "\"registered\"", null, Status),
-
-    ];
 
     /// <summary>
     /// NOT APPROVED: data-type converter policy and coverage differences outside the permitted lists (units, codes and
@@ -273,5 +253,5 @@ internal static class KdsParityExceptions
 
     ];
 
-    public static IReadOnlyList<ParityException> All => [.. Approved, .. AwaitingDataTypeSupport, .. PendingParentDecision];
+    public static IReadOnlyList<ParityException> All => [.. Approved, .. PendingParentDecision];
 }

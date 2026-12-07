@@ -284,7 +284,9 @@ The FHIR type a value is converted to is, in order: the one type the target allo
 | CODE_PHRASE | Coding, code |
 | Integer (an RM integer attribute) | integer, unsignedInt, positiveInt |
 
-Every value goes through the converter. Its issues become `data-type` warnings with the converter issue attached; an unmapped pair (DV_ORDINAL or DV_SCALE to CodeableConcept, DV_CODED_TEXT to `code`, DV_TEXT to Identifier, ...) writes nothing and makes the result `Unmapped`. The engine builds no FHIR value itself.
+Every value goes through the converter. Its issues become `data-type` warnings with the converter issue attached; an unmapped pair (for example DV_CODED_TEXT to Identifier) writes nothing and makes the result `Unmapped`. The engine builds no FHIR value itself.
+
+For DV_CODED_TEXT or CODE_PHRASE → FHIR `code`, the converter writes the actual `code_string`, not the display text or the ELEMENT's at-code. A bare code cannot retain the terminology, a preferred term, or the DV_CODED_TEXT value text; each loss is reported separately. A populated coded text therefore contributes `Lossy` fidelity even when the code matches the golden exactly. `TemplateTerminologyId` and `PrimitiveCodeText` are not needed in this direction: they supply missing information when reading a FHIR `code` back into openEHR.
 
 An ELEMENT with a null flavour instead of a value is written as a data-absent reason (through the converter's NullFlavour mapping) only where the destination's role is one: an element named `dataAbsentReason` of type CodeableConcept (such as `Observation.dataAbsentReason`), or an `extension`/`modifierExtension` (the data-absent-reason extension). The role is the element, not its resolved type, so `value.ofType(CodeableConcept)` does not qualify: at a value or a choice it would turn absence into a value, so it is reported (`null-flavour`) and nothing is written. This matches the KDS goldens, which hold no value for an analyte with a null flavour.
 
@@ -296,7 +298,6 @@ An ELEMENT with a null flavour instead of a value is written as a data-absent re
 | List | Entries | Status |
 | --- | --- | --- |
 | Approved representation differences | none | |
-| Awaiting C-DT support | 11: `/entry/0/resource/status` (DiagnosticReport.status, a FHIR `code` from a DV_CODED_TEXT) in every pair | Permitted temporary entry, pending DV_CODED_TEXT to `code` (Merlin, p8b); guard `GivenADvCodedText_WhenConvertingToFhirCode_ThenItIsStillUnmapped`. |
 | Pending parent decision | 214, below | **Not approved.** These fall in categories the acceptance rules never except (codes and systems, units, temporal values, converter failures) or that need approval (Coding.display). They are pinned so that any other difference fails; the decision is the parent's. |
 
 Pending parent decision, per category:
@@ -308,7 +309,9 @@ Pending parent decision, per category:
 | Quantity.unit | `/entry/0/resource/contained/N/valueQuantity/unit` of every analyte with a quantity | 34 | openFHIR copies DV_QUANTITY.units into Quantity.unit; the converter writes unit only from units_display_name. Quantity.code and system match. |
 | Date-time without offset | `KDS_Laborbericht_bundle.json`: `/entry/0/resource/contained/1/receivedTime`, `/entry/0/resource/contained/2/issued` | 2 | The golden holds a time without an offset, which R4 dateTime and instant forbid; the converter refuses it. |
 
-Differences per pair (each includes 1 awaiting C-DT): patient-1 29, patient-2 22, patient-5 21, patients 3, 4, 6, 7, 8, 9 and 10 20 each, `KDS_Laborbericht_bundle.json` 13.
+`DiagnosticReport.status` matches in all 11 pairs with **zero status exceptions**: `final` in patients 1–10 and `registered` in the bundle fixture. `items[at0005]` selects the status ELEMENT; its `defining_code.code_string` already contains the FHIR status. Each conversion reports the dropped `DV_CODED_TEXT.defining_code.terminology_id` and `DV_CODED_TEXT.value`. Status alone is `Lossy`; the full KDS result is still `Unmapped` because other conversions, including Encounter.identifier, are unmapped.
+
+Remaining differences per pair: patient-1 28, patient-2 21, patient-5 20, patients 3, 4, 6, 7, 8, 9 and 10 19 each, `KDS_Laborbericht_bundle.json` 12.
 
 ### Not supported in v0.1
 

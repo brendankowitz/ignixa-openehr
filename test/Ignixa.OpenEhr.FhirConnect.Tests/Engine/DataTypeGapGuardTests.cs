@@ -11,21 +11,11 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 
 /// <summary>
 /// Guards of the KDS parity exception lists: each pins the data-type converter behaviour an exception category rests
-/// on. When the converter changes (for example Merlin's p8b adds DV_CODED_TEXT to code), the guard fails, and the
-/// entries of its category in <see cref="KdsParityExceptions"/> must be removed (the parity test then shows whether the
-/// output now matches the golden).
+/// on. A failure prompts a review of that category against the goldens before changing <see cref="KdsParityExceptions"/>.
 /// </summary>
 public class DataTypeGapGuardTests
 {
     private static readonly DataTypeConverter Converter = new();
-
-    [Fact]
-    public void GivenADvCodedText_WhenConvertingToFhirCode_ThenItIsStillUnmapped()
-    {
-        var result = Converter.ToFhir(Coded("final", "final"), "code", ConversionOptions.Default);
-
-        result.Fidelity.ShouldBe(Fidelity.Unmapped);
-    }
 
     [Fact]
     public void GivenADvCodedText_WhenConvertingToIdentifier_ThenItIsStillUnmapped()

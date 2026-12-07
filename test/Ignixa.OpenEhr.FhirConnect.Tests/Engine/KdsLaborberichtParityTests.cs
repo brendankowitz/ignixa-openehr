@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineFixtures;
 
@@ -47,6 +48,25 @@ public class KdsLaborberichtParityTests
 
     [Theory]
     [MemberData(nameof(Pairs))]
+    public void GivenAKdsStatus_WhenMappingToFhir_ThenItMatchesTheGoldenWithoutExceptionAndBothLossesAreReported(string composition, string golden)
+    {
+        var result = Map(composition);
+        var report = Resources(result.Value.ShouldNotBeNull()).ShouldHaveSingleItem();
+        var expectedStatus = ReadGolden(golden)["entry"]![0]!["resource"]!["status"]!.GetValue<string>();
+
+        Text(report, "resourceType").ShouldBe("DiagnosticReport");
+        Text(report, "status").ShouldBe(expectedStatus);
+        var statusIssues = result.Issues.Where(issue => issue.FhirPath == "DiagnosticReport.status").ToList();
+        statusIssues.Select(issue => issue.DataTypeIssue?.Path).ShouldBe(["DV_CODED_TEXT.defining_code.terminology_id", "DV_CODED_TEXT.value"]);
+        statusIssues.ShouldAllBe(issue => issue.MappingName == "status" && issue.Code == FhirConnectIssueCodes.DataType
+            && issue.Severity == FhirConnectIssueSeverity.Warning && issue.DataTypeIssue!.Severity == ConversionIssueSeverity.Warning);
+        // The status itself is representable; other mappings (notably Encounter.identifier) still are not.
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        KdsParityExceptions.All.ShouldNotContain(exception => exception.File == golden && exception.Pointer == "/entry/0/resource/status");
+    }
+
+    [Theory]
+    [MemberData(nameof(Pairs))]
     public void GivenTheParityExceptionsOfAPair_WhenMappingToFhir_ThenEachStillOccurs(string composition, string golden)
     {
         var differences = Differences(composition, golden);
@@ -66,8 +86,13 @@ public class KdsLaborberichtParityTests
 
     private static IReadOnlyList<JsonDifference> Differences(string composition, string golden)
     {
-        var result = new FhirConnectEngine(KdsRepository).ToFhir(Composition(Compositions + composition), "KDS_Laborbericht", Context);
+        var result = Map(composition);
         var bundle = result.Value.ShouldNotBeNull(string.Join("\n", result.Issues));
-        return SemanticJson.Compare(SemanticJson.ParseGolden(File.ReadAllText(RepoRoot.Combine(Goldens + golden))), bundle);
+        return SemanticJson.Compare(ReadGolden(golden), bundle);
     }
+
+    private static FhirConnectResult<JsonObject> Map(string composition) =>
+        new FhirConnectEngine(KdsRepository).ToFhir(Composition(Compositions + composition), "KDS_Laborbericht", Context);
+
+    private static JsonNode ReadGolden(string golden) => SemanticJson.ParseGolden(File.ReadAllText(RepoRoot.Combine(Goldens + golden)));
 }

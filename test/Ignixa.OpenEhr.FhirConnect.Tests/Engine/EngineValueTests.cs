@@ -14,6 +14,31 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class EngineValueTests
 {
     [Theory]
+    [InlineData("", new[] { "DV_CODED_TEXT.defining_code.terminology_id", "DV_CODED_TEXT.defining_code.preferred_term", "DV_CODED_TEXT.value" })]
+    [InlineData("/value/defining_code", new[] { "CODE_PHRASE.terminology_id", "CODE_PHRASE.preferred_term" })]
+    public void GivenACodedStatus_WhenWritingOnlyAPrimitiveCode_ThenTheCodeStringIsKeptAndEveryLossIsReported(string suffix, string[] lossPaths)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "DiagnosticReport", $$"""
+                - name: status
+                  with: { fhir: "$resource.status", openehr: "$archetype/data/events/data/items[at0004]{{suffix}}" }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+        const string CodedStatus = """
+            {"_type":"DV_CODED_TEXT","value":"Completed report","defining_code":{"terminology_id":{"value":"local"},"code_string":"final","preferred_term":"Final"}}
+            """;
+
+        var result = Run(repository, WithElement(CodedStatus));
+
+        Text(SingleResource(result), "status").ShouldBe("final");
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+        result.Issues.Select(issue => issue.DataTypeIssue?.Path).ShouldBe(lossPaths);
+        result.Issues.ShouldAllBe(issue => issue.MappingName == "status" && issue.FhirPath == "DiagnosticReport.status"
+            && issue.Code == FhirConnectIssueCodes.DataType && issue.Severity == FhirConnectIssueSeverity.Warning
+            && issue.DataTypeIssue!.Severity == ConversionIssueSeverity.Warning);
+    }
+
+    [Theory]
     [InlineData("value", """{"_type":"DV_QUANTITY","magnitude":17.0,"units":"/nL"}""", "valueQuantity")]
     [InlineData("value", """{"_type":"DV_TEXT","value":"text"}""", "valueString")]
     [InlineData("value", """{"_type":"DV_CODED_TEXT","value":"High","defining_code":{"terminology_id":{"value":"local"},"code_string":"at0001"}}""", "valueCodeableConcept")]
