@@ -21,7 +21,9 @@ public sealed record ContributionWrite
     /// <param name="timeCommitted">When the contribution is committed.</param>
     /// <param name="versions">The versions, in commit order.</param>
     /// <param name="newEhr">The EHR to create with this contribution, or null for an existing EHR.</param>
-    /// <exception cref="ArgumentException">The versions are empty or repeat a versioned object, or the new-EHR rules are broken.</exception>
+    /// <exception cref="ArgumentException">
+    /// The versions are empty, hold a null or repeat a versioned object, or the new-EHR rules are broken.
+    /// </exception>
     public ContributionWrite(
         Guid uid,
         Guid ehrId,
@@ -32,24 +34,33 @@ public sealed record ContributionWrite
     {
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(versions);
-        if (versions.Count == 0)
+
+        // The rules are checked on a private copy, which is what the write keeps: a caller changing its list later, or a
+        // list that answers differently on each read, cannot turn a validated write into an invalid one.
+        VersionWrite[] snapshot = [.. versions];
+        if (snapshot.Length == 0)
         {
             throw new ArgumentException("A contribution needs at least one version.", nameof(versions));
         }
 
-        if (versions.Select(v => v.VersionedObjectUid).Distinct().Count() != versions.Count)
+        if (Array.Exists(snapshot, v => v is null))
+        {
+            throw new ArgumentException("A contribution's versions must not be null.", nameof(versions));
+        }
+
+        if (snapshot.Select(v => v.VersionedObjectUid).Distinct().Count() != snapshot.Length)
         {
             throw new ArgumentException("A contribution can hold only one version per versioned object.", nameof(versions));
         }
 
-        ValidateNewEhr(ehrId, versions, newEhr);
+        ValidateNewEhr(ehrId, snapshot, newEhr);
         Uid = uid;
         EhrId = ehrId;
         Audit = audit;
         TimeCommitted = timeCommitted;
-        Versions = versions.ToArray();
+        Versions = Array.AsReadOnly(snapshot);
         NewEhr = newEhr;
-        RequiresModifiableEhr = Versions.Any(v => v.Kind == VersionedObjectKind.Composition);
+        RequiresModifiableEhr = Array.Exists(snapshot, v => v.Kind == VersionedObjectKind.Composition);
     }
 
     /// <summary>Gets the contribution uid.</summary>
@@ -64,7 +75,10 @@ public sealed record ContributionWrite
     /// <summary>Gets when the contribution is committed.</summary>
     public DateTimeOffset TimeCommitted { get; }
 
-    /// <summary>Gets the versions, in commit order.</summary>
+    /// <summary>
+    /// Gets the versions, in commit order: a read-only copy of the list given on construction, so neither the caller's
+    /// list nor a cast of this one can change the write.
+    /// </summary>
     public IReadOnlyList<VersionWrite> Versions { get; }
 
     /// <summary>Gets the EHR to create with this contribution, or null for an existing EHR.</summary>

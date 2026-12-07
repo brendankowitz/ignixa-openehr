@@ -29,6 +29,39 @@ public sealed class ContributionWriteTests
     }
 
     [Fact]
+    public void GivenTheVersionsListChangedAfterConstruction_WhenReadingVersions_ThenTheWriteIsUnaffected()
+    {
+        VersionWrite first = CompositionCreate(Guid.NewGuid());
+        List<VersionWrite> versions = [first];
+        ContributionWrite write = Contribution(versions);
+
+        versions[0] = CompositionCreate(Guid.NewGuid());
+        versions.Add(CompositionCreate(Guid.NewGuid()));
+
+        write.Versions.ShouldBe([first]);
+    }
+
+    [Fact]
+    public void GivenAWrite_WhenItsVersionsAreCastToAMutableListAndChanged_ThenTheChangeIsRejectedAndTheWriteIsUnaffected()
+    {
+        VersionWrite first = CompositionCreate(Guid.NewGuid());
+        ContributionWrite write = Contribution([first]);
+        var exposed = (IList<VersionWrite>)write.Versions;
+
+        Should.Throw<NotSupportedException>(() => exposed[0] = CompositionCreate(first.VersionedObjectUid));
+
+        write.Versions.ShouldBe([first]);
+        write.Versions.ShouldNotBeAssignableTo<VersionWrite[]>();
+    }
+
+    [Fact]
+    public void GivenANullVersion_WhenConstructed_ThenThrows()
+    {
+        Should.Throw<ArgumentException>(() => Contribution([CompositionCreate(Guid.NewGuid()), null!]))
+            .ParamName.ShouldBe("versions");
+    }
+
+    [Fact]
     public void GivenVersionsOfDifferentObjects_WhenConstructed_ThenKeepsThemInOrder()
     {
         VersionWrite first = CompositionCreate(Guid.NewGuid());
