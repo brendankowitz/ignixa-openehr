@@ -17,7 +17,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Paths\Ignixa.OpenEhr.Paths.csproj" />
-    <!-- Test-only: the CNF integration tests derive paths from parsed OPTs. Production Paths does not depend on Templates. -->
     <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Templates\Ignixa.OpenEhr.Templates.csproj" />
   </ItemGroup>
 
@@ -29,6 +28,8 @@
   <!-- The vendored openEHR CNF templates, linked (not copied into the repository) under cnf/ in the test output. -->
   <ItemGroup>
     <None Include="../../vendor/openehr-cnf-templates/valid_templates/**/*.opt" LinkBase="cnf/valid_templates" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/BloodPressurePosition.opt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/UnappliedPositionOverride.xml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
