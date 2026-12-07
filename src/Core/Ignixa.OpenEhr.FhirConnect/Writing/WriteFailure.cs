@@ -15,4 +15,8 @@ internal readonly record struct WriteFailure(string Code, string Message)
     public static WriteFailure Conflict(string message) => new(FhirConnectIssueCodes.FhirConflict, message);
 
     public static WriteFailure InvalidValue(string message) => new(FhirConnectIssueCodes.InvalidValue, message);
+
+    /// <summary>Returns the issue positioned at <paramref name="origin"/>, its message prefixed with the origin's label.</summary>
+    public FhirConnectIssue ToIssue(FhirConnectIssueSeverity severity, FhirWriteOrigin origin, string fhirPath) =>
+        new(severity, Code, $"{origin.Label}: {Message}", origin.Location.File, origin.Location.Line, origin.Location.Column, string.Empty, FhirPath: fhirPath);
 }

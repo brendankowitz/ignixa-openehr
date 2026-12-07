@@ -58,7 +58,7 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(issues);
         if (!R4Schema.IsConcreteResource(resourceType))
         {
-            issues.Add(Issue(FhirConnectIssueSeverity.Fatal, WriteFailure.Schema($"'{resourceType}' is not a concrete FHIR R4 resource type"), origin, resourceType));
+            issues.Add(WriteFailure.Schema($"'{resourceType}' is not a concrete FHIR R4 resource type").ToIssue(FhirConnectIssueSeverity.Fatal, origin, resourceType));
             return null;
         }
 
@@ -236,9 +236,6 @@ public sealed class FhirTargetWriter
         var output = new ResourceEmitter(contained => ids.TryGetValue(contained, out var id) ? "#" + id : null);
         return output.EmitResource(_root, null, containedJson.Count > 0 ? new JsonArray([.. containedJson]) : null);
     }
-
-    private static FhirConnectIssue Issue(FhirConnectIssueSeverity severity, WriteFailure failure, FhirWriteOrigin origin, string fhirPath) =>
-        new(severity, failure.Code, $"{origin.Label}: {failure.Message}", origin.Location.File, origin.Location.Line, origin.Location.Column, string.Empty, FhirPath: fhirPath);
 
     /// <summary>Returns whether element <paramref name="name"/> already has content that differs from the incoming value's.</summary>
     /// <summary>
@@ -538,7 +535,7 @@ public sealed class FhirTargetWriter
     }
 
     private void Report(WriteFailure failure, FhirWriteOrigin origin, string fhirPath) =>
-        _issues.Add(Issue(FhirConnectIssueSeverity.Warning, failure, origin, fhirPath));
+        _issues.Add(failure.ToIssue(FhirConnectIssueSeverity.Warning, origin, fhirPath));
 
     private void EnsureOwned(FhirWriteTarget target)
     {
