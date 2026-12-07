@@ -214,13 +214,13 @@ internal static class PathResolver
     }
 
     /// <summary>An occurrence matches when it was created for an equal discriminator or its content has an equal value at the path.</summary>
-    private static bool Matches(WriteNode occurrence, Discriminator discriminator)
-    {
-        if (occurrence.Discriminators.Any(own => own.PathText == discriminator.PathText && JsonNode.DeepEquals(own.Value, discriminator.Value)))
-        {
-            return true;
-        }
+    public static bool Matches(WriteNode occurrence, Discriminator discriminator) =>
+        occurrence.Discriminators.Any(own => own.PathText == discriminator.PathText && JsonNode.DeepEquals(own.Value, discriminator.Value))
+        || MatchesContent(occurrence, discriminator);
 
+    /// <summary>Returns whether any populated value at the discriminator's path below <paramref name="occurrence"/> equals its literal.</summary>
+    public static bool MatchesContent(WriteNode occurrence, Discriminator discriminator)
+    {
         IEnumerable<WriteNode> current = [occurrence];
         foreach (var element in discriminator.Path)
         {

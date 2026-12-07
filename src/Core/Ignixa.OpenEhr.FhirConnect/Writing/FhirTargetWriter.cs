@@ -251,14 +251,17 @@ public sealed class FhirTargetWriter
     /// <summary>
     /// Moves the incoming occurrences of element <paramref name="name"/> into <paramref name="target"/>, filling its
     /// pending occurrences first (in order, type permitting) so handles resolved before the merge address the merged
-    /// content. Pending <c>where()</c> occurrences are left alone; they are selected by content later.
+    /// content. An item goes to a pending <c>where()</c> occurrence whose literals it carries first, then to a plain
+    /// pending one; a <c>where()</c> occurrence never takes an item that lacks its literals.
     /// </summary>
     private static void Absorb(WriteNode target, WriteNode incoming, string name)
     {
-        var pending = target.ChildrenOf(name).Where(child => !child.Populated && child.Discriminators.Count == 0).ToList();
+        var pending = target.ChildrenOf(name).Where(child => !child.Populated).ToList();
         foreach (var item in incoming.ChildrenOf(name).ToList())
         {
-            var match = pending.Find(child => child.Type is null || child.Type == item.Type);
+            bool Fits(WriteNode child) => child.Type is null || child.Type == item.Type;
+            var match = pending.Find(child => child.Discriminators.Count > 0 && Fits(child) && child.Discriminators.All(d => PathResolver.MatchesContent(item, d)))
+                ?? pending.Find(child => child.Discriminators.Count == 0 && Fits(child));
             if (match is null)
             {
                 target.Attach(item);
@@ -484,6 +487,13 @@ public sealed class FhirTargetWriter
 
     private bool WriteDiscriminator(WriteNode occurrence, Discriminator discriminator, FhirWriteTarget target)
     {
+        // Any populated value at the path that equals the literal satisfies it (the second coding, say); only otherwise
+        // is the literal written, at the first occurrence of each step.
+        if (PathResolver.MatchesContent(occurrence, discriminator))
+        {
+            return true;
+        }
+
         var leaf = occurrence;
         foreach (var element in discriminator.Path)
         {

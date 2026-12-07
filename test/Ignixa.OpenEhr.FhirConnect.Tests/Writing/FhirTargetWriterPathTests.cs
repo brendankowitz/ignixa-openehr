@@ -204,6 +204,33 @@ public class FhirTargetWriterPathTests
     }
 
     [Fact]
+    public void GivenPendingWhereHandle_WhenAMergedValueBringsAMatchingOccurrence_ThenTheHandleIsBoundToIt()
+    {
+        var writer = _session.Create("Observation");
+        var identifier = _session.Resolve(writer, writer.Root, "identifier.where(system='urn:a')");
+
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"identifier":[{"system":"urn:b","value":"B"},{"system":"urn:a","value":"A"}]}""")!, null).ShouldBeTrue();
+        _session.Write(writer, identifier, "use", "official");
+
+        // The pending occurrence keeps the position it was created at, ahead of the appended urn:b item.
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","identifier":[{"use":"official","system":"urn:a","value":"A"},{"system":"urn:b","value":"B"}]}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenWhereOccurrence_WhenAWholeValueMatchesItsLiteralOnALaterItem_ThenItIsWrittenWithoutAConflict()
+    {
+        var writer = _session.Create("Observation");
+        var code = _session.Resolve(writer, writer.Root, "code.where(coding.code='b')");
+
+        writer.SetValue(code, "CodeableConcept", JsonNode.Parse("""{"coding":[{"code":"a"},{"code":"b"}]}""")!, null).ShouldBeTrue();
+        _session.Write(writer, code, "text", "BP");
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","code":{"coding":[{"code":"a"},{"code":"b"}],"text":"BP"}}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenUnknownElement_WhenResolving_ThenPositionedSchemaIssue()
     {
         var writer = _session.Create("Observation");
