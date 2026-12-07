@@ -44,6 +44,13 @@ public sealed partial class DataTypeConverter
     private static readonly string[] DarExtensionMembers = ["url", "valueCode"];
     private static readonly string[] IsoNullFlavourUrls = [IsoNullFlavourUrl];
 
+    /// <summary>The displays the data-absent-reason code system gives its own codes; carrying none of them loses nothing.</summary>
+    private static readonly HashSet<string> StandardDarDisplays = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Unknown", "Asked But Unknown", "Temp Unknown", "Not Asked", "Asked & Declined", "Masked", "Not Applicable",
+        "Unsupported", "As Text", "Error", "Not a Number", "Negative Infinity", "Positive Infinity", "Not Performed", "Not Permitted",
+    };
+
     // ── to FHIR ──────────────────────────────────────────────────────────────
 
     private static ConversionResult<FhirValue> NullFlavourToFhir(NullFlavour source, string targetFhirType, ConversionOptions options)
@@ -157,6 +164,7 @@ public sealed partial class DataTypeConverter
         ReportUnknownMembers(coding, $"{path}.coding", DarCodingMembers, issues);
         isoExtension |= ReadExtensions(coding, $"{path}.coding", IsoNullFlavourUrls, issues).Count > 0;
         var valid = TryReadOptionalString(coding, "code", $"{path}.coding.code", NullFlavourCodeRow, issues, out var code);
+        valid &= TryReadOptionalString(coding, "display", $"{path}.coding.display", NullFlavourValueRow, issues, out var display);
         if (valid && code is null)
         {
             AddFatal(issues, $"{path}.coding[absent]", NullFlavourCodeRow, "The data-absent-reason coding has no code.");
@@ -173,8 +181,25 @@ public sealed partial class DataTypeConverter
         }
 
         var flavour = NullFlavourOf(code!, $"{path}.coding.code", options, issues);
-        return Converted<object>(NullFlavourText(text, flavour), issues);
+        var dv = NullFlavourText(text, flavour);
+        if (IsDistinctDisplay(display, code!, text, dv.Value))
+        {
+            AddWarning(issues, $"{path}.coding.display", NullFlavourValueRow, "The data-absent-reason display is not the null flavour's rubric; it was not carried.");
+        }
+
+        return Converted<object>(dv, issues);
     }
+
+    /// <summary>
+    /// Whether a coding display is text of its own rather than the code, its standard data-absent-reason display,
+    /// the FHIR text or the rubric that was written.
+    /// </summary>
+    private static bool IsDistinctDisplay(string? display, string code, string? text, string? rubric) =>
+        !string.IsNullOrWhiteSpace(display)
+        && !StandardDarDisplays.Contains(display.Trim())
+        && !string.Equals(display.Trim(), code, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(display.Trim(), text?.Trim(), StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(display.Trim(), rubric, StringComparison.OrdinalIgnoreCase);
 
     private static ConversionResult<object> ExtensionToNullFlavour(FhirValue source, ConversionOptions options)
     {

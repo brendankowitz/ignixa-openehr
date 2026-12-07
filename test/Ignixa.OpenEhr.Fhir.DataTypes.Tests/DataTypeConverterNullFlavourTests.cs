@@ -274,6 +274,47 @@ public class DataTypeConverterNullFlavourTests
     }
 
     [Fact]
+    public void GivenDistinctDisplayButNoText_WhenToOpenEhrNullFlavour_ThenDroppedDisplayIsReportedAndRubricUnchanged()
+    {
+        var source = FhirOf("CodeableConcept", $$"""{"coding":[{"system":"{{Dar}}","code":"masked","display":"Withheld at the patient's request"}]}""");
+
+        var result = _converter.ToOpenEhr(source, "NULL_FLAVOUR", ConversionOptions.Default);
+
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+        result.ShouldHaveIssues(Warning("CodeableConcept.coding.display", Row + "null-flavour.value"));
+        ShouldBeFlavour(result.Value, "masked", "272");
+    }
+
+    [Fact]
+    public void GivenDistinctDisplayAndText_WhenToOpenEhrNullFlavour_ThenDroppedDisplayIsReportedAndTextStaysTheValue()
+    {
+        var source = FhirOf("CodeableConcept", $$"""{"coding":[{"system":"{{Dar}}","code":"masked","display":"Withheld at the patient's request"}],"text":"masked by consent"}""");
+
+        var result = _converter.ToOpenEhr(source, "NULL_FLAVOUR", ConversionOptions.Default);
+
+        result.ShouldHaveIssues(Warning("CodeableConcept.coding.display", Row + "null-flavour.value"));
+        ShouldBeFlavour(result.Value, "masked by consent", "272");
+    }
+
+    [Theory]
+    [InlineData("masked", "Masked", null)]
+    [InlineData("masked", "masked", null)]
+    [InlineData("not-applicable", "Not Applicable", null)]
+    [InlineData("asked-declined", "Asked & Declined", null)]
+    [InlineData("not-a-number", "Not a Number", null)]
+    [InlineData("error", "Error", "instrument fault")]
+    [InlineData("masked", "Masked by consent", "masked by consent")]
+    public void GivenOrdinaryDisplay_WhenToOpenEhrNullFlavour_ThenNoDisplayIssue(string dar, string display, string? text)
+    {
+        var textMember = text is null ? string.Empty : ",\"text\":\"" + text + "\"";
+        var source = FhirOf("CodeableConcept", $$"""{"coding":[{"system":"{{Dar}}","code":"{{dar}}","display":"{{display}}"}]{{textMember}} }""");
+
+        var result = _converter.ToOpenEhr(source, "NULL_FLAVOUR", ConversionOptions.Default);
+
+        result.Issues.ShouldNotContain(i => i.Path == "CodeableConcept.coding.display");
+    }
+
+    [Fact]
     public void GivenTextOnAConflatedCode_WhenToOpenEhrNullFlavour_ThenTextIsTheValue()
     {
         var source = FhirOf("CodeableConcept", $$"""{"coding":[{"system":"{{Dar}}","code":"error","display":"Error"}],"text":"instrument fault"}""");
