@@ -57,4 +57,31 @@ public sealed class OpenEhrServiceAddressTests
         Should.Throw<ArgumentException>(() => OpenEhrServiceAddress.ForTenant(new Uri("/api", UriKind.Relative), 1))
             .ParamName.ShouldBe("serverRoot");
     }
+
+    [Theory]
+    [InlineData("https://ehr.example.org/tenant/00")]
+    [InlineData("https://ehr.example.org/tenant/1/")]
+    [InlineData("https://ehr.example.org/TENANT/1")]
+    [InlineData("https://ehr.example.org/api/Tenant/7/")]
+    [InlineData("https://ehr.example.org/tenant")]
+    [InlineData("https://ehr.example.org/%74enant/1")]
+    [InlineData("https://ehr.example.org/te%6Eant/1")]
+    public void GivenServerRootWithTenantSegment_WhenSingleTenant_ThenThrowsPointingToForTenantWithoutEchoingIt(string serverRoot)
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(() => OpenEhrServiceAddress.SingleTenant(new Uri(serverRoot)));
+
+        exception.ParamName.ShouldBe("serverRoot");
+        exception.Message.ShouldContain(nameof(OpenEhrServiceAddress.ForTenant));
+        exception.Message.ShouldNotContain("example.org");
+        exception.Message.ShouldNotContain("/tenant/", Case.Insensitive);
+    }
+
+    [Theory]
+    [InlineData("https://ehr.example.org/tenants/1", "https://ehr.example.org/tenants/1/openehr/v1/")]
+    [InlineData("https://ehr.example.org/my-tenant/", "https://ehr.example.org/my-tenant/openehr/v1/")]
+    [InlineData("https://tenant.example.org/", "https://tenant.example.org/openehr/v1/")]
+    public void GivenTenantOnlyAsPartOfALongerNameOrHost_WhenSingleTenant_ThenAccepts(string serverRoot, string expected)
+    {
+        OpenEhrServiceAddress.SingleTenant(new Uri(serverRoot)).BaseUri.AbsoluteUri.ShouldBe(expected);
+    }
 }

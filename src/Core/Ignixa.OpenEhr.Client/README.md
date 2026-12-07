@@ -24,7 +24,7 @@ OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteAqlAsync(
 
 ## Address
 
-`OpenEhrServiceAddress.SingleTenant(root)` targets `{root}/openehr/v1/`. `ForTenant(root, id)` targets `{root}/tenant/{id}/openehr/v1/`, the multi-tenant layout this repository's server uses. The root must be an absolute `http` or `https` URI without user info, query or fragment, and a tenant id must be positive. `HttpClient.BaseAddress` is ignored.
+`OpenEhrServiceAddress.SingleTenant(root)` targets `{root}/openehr/v1/`. `ForTenant(root, id)` targets `{root}/tenant/{id}/openehr/v1/`, the multi-tenant layout this repository's server uses. The root must be an absolute `http` or `https` URI without user info, query or fragment, and a tenant id must be positive. `SingleTenant` refuses a root with a `tenant` path segment (in any case, escaped or not): pass the root above it to `ForTenant`. `HttpClient.BaseAddress` is ignored.
 
 Every identifier is escaped as a single path segment. Empty, `.` and `..` segments are refused, because URI normalisation would otherwise silently address a different resource.
 

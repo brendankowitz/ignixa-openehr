@@ -18,8 +18,25 @@ public sealed class OpenEhrServiceAddress
     /// <summary>The API base, always absolute and ending in <c>/openehr/v1/</c>.</summary>
     public Uri BaseUri { get; }
 
-    /// <exception cref="ArgumentException"><paramref name="serverRoot"/> is not an absolute http(s) URI free of user information, query and fragment.</exception>
-    public static OpenEhrServiceAddress SingleTenant(Uri serverRoot) => new(Combine(serverRoot, "openehr/v1/"));
+    /// <exception cref="ArgumentException">
+    /// <paramref name="serverRoot"/> is not an absolute http(s) URI free of user information, query and fragment, or its path has a
+    /// <c>tenant</c> segment (use <see cref="ForTenant"/> for a tenant-qualified API).
+    /// </exception>
+    public static OpenEhrServiceAddress SingleTenant(Uri serverRoot)
+    {
+        Uri address = Combine(serverRoot, "openehr/v1/");
+
+        // A root that already names a tenant would silently address that tenant through the single-tenant API shape.
+        // System.Uri has already decoded escaped unreserved characters, so %74enant is caught too. The URI is not echoed (see Combine).
+        if (serverRoot.AbsolutePath.Split('/').Any(segment => segment.Equals("tenant", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new ArgumentException(
+                "The server root has a 'tenant' path segment. Pass the root above it to OpenEhrServiceAddress.ForTenant with the tenant id instead.",
+                nameof(serverRoot));
+        }
+
+        return new(address);
+    }
 
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="tenantId"/> is not positive.</exception>
     /// <exception cref="ArgumentException"><paramref name="serverRoot"/> is not an absolute http(s) URI free of user information, query and fragment.</exception>
