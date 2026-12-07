@@ -98,6 +98,29 @@ public class TemplateConstraintResolverTests
     }
 
     [Theory]
+    [InlineData(4096, true)]
+    [InlineData(4097, false)]
+    public void GivenLongReferenceTarget_WhenDescending_ThenOnlyTheResolverAppliesItsLengthLimit(int length, bool resolves)
+    {
+        var name = new string('a', length - 1);
+        var path = "/" + name;
+        var template = Parse(Attribute(name, Object("SECTION", "at0001")),
+            Attribute("content", Ref("SECTION", "at0002", path)));
+
+        template.FindByPath(path).ShouldNotBeNull();
+        var descent = TemplateConstraintResolver.Children(TemplateNode.Root(template), "content", "at0002");
+        if (resolves)
+        {
+            descent.Nodes.ShouldHaveSingleItem();
+            descent.Issue.ShouldBeNull();
+        }
+        else
+        {
+            descent.Issue.ShouldNotBeNull().Kind.ShouldBe(TemplateReferenceIssueKind.InvalidTargetPath);
+        }
+    }
+
+    [Theory]
     [InlineData("ITEM_TREE", "/data[at0001]/events[at0002]/data[at0099]", nameof(TemplateReferenceIssueKind.MissingTarget))]
     [InlineData("EVENT_CONTEXT", "/context[at0050]", nameof(TemplateReferenceIssueKind.MissingTarget))]
     [InlineData("CLUSTER", "/data[at0001]/events[at0002]/data[at0003]/items[" + NestedCluster + "]", nameof(TemplateReferenceIssueKind.MissingTarget))]

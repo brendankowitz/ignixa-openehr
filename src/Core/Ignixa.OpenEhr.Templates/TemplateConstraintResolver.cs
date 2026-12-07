@@ -37,6 +37,9 @@ internal static class TemplateConstraintResolver
     /// <summary>The most references one resolution may follow; the template parser nests at most 64 deep.</summary>
     public const int MaxHops = 32;
 
+    // Preserve the target-path limit from the original Paths resolver, not a limit on FindByPath.
+    private const int MaxTargetPathLength = 4096;
+
     /// <summary>
     /// The children of <paramref name="parent"/>'s effective constraint under <paramref name="attribute"/>,
     /// in document order, that match <paramref name="nodeId"/> (any child when null) by
@@ -140,7 +143,8 @@ internal static class TemplateConstraintResolver
 
             if (!TryParseTargetPath(reference, out var path))
             {
-                issue = Issue(TemplateReferenceIssueKind.InvalidTargetPath, reference, scope, "the target is not an absolute path of attribute and node-id steps");
+                issue = Issue(TemplateReferenceIssueKind.InvalidTargetPath, reference, scope,
+                    $"the target must be an absolute path of attribute and node-id steps up to {MaxTargetPathLength} characters");
                 return false;
             }
 
@@ -199,6 +203,12 @@ internal static class TemplateConstraintResolver
         ArchetypeInternalRef reference,
         [NotNullWhen(true)] out List<(string Name, string? Predicate, int End)>? path)
     {
+        if (reference.TargetPath.Length > MaxTargetPathLength)
+        {
+            path = null;
+            return false;
+        }
+
         try
         {
             path = OperationalTemplate.Segments(reference.TargetPath, reference: true);
@@ -222,7 +232,8 @@ internal static class TemplateConstraintResolver
         new(
             kind,
             reference,
-            $"ARCHETYPE_INTERNAL_REF {reference.RmTypeName} {reference.NodeId ?? "without node id"} to '{reference.TargetPath}' " +
+            $"ARCHETYPE_INTERNAL_REF {reference.RmTypeName} {reference.NodeId ?? "without node id"} to " +
+            (reference.TargetPath.Length <= MaxTargetPathLength ? $"'{reference.TargetPath}' " : "(overlong target path) ") +
             $"in {scope.ArchetypeId}: {detail}.");
 
     /// <summary>
