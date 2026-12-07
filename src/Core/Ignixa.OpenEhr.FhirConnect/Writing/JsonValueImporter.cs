@@ -39,6 +39,11 @@ internal static class JsonValueImporter
             }
 
             var (element, type) = match;
+            if (R4Schema.ProfileExcludes(into.Profile, element.Name))
+            {
+                return $"'{element.Name}' is not allowed by the profile of '{into.Element!.Name}'";
+            }
+
             if (value is null)
             {
                 return $"'{element.Name}' is null";

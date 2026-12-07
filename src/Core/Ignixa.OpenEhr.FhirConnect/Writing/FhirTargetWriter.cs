@@ -115,10 +115,10 @@ public sealed class FhirTargetWriter
     /// Returns the FHIR types the schema allows at <paramref name="target"/>: the resource type for a root, the type of a
     /// typed occurrence, or every type of an unresolved choice element in schema order.
     /// </summary>
-    public IReadOnlyList<string> ElementTypes(FhirWriteTarget target)
+    public IReadOnlyList<FhirElementType> ElementTypes(FhirWriteTarget target)
     {
         EnsureOwned(target);
-        return target.Node.Type is { } type ? [type] : target.Node.Element!.Types;
+        return target.Node.AllowedTypes;
     }
 
     /// <summary>
@@ -284,11 +284,10 @@ public sealed class FhirTargetWriter
 
     private bool SetValueCore(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement)
     {
-        var node = target.Node;
-        IReadOnlyList<string> allowed = node.Type is { } current ? [current] : node.Element!.Types;
+        var allowed = target.Node.AllowedTypes;
         if (R4Schema.MatchType(allowed, fhirType) is not { } type)
         {
-            return Refuse(WriteFailure.Schema($"a {fhirType} cannot be written here (allowed: {string.Join(", ", allowed)})"), target);
+            return Refuse(WriteFailure.Schema($"a {fhirType} cannot be written here (allowed: {string.Join(", ", allowed.Select(allowedType => allowedType.Code))})"), target);
         }
 
         return R4Schema.IsPrimitive(type) ? SetPrimitiveValue(target, type, value, primitiveElement) : MergeComplexValue(target, type, value, primitiveElement);
@@ -315,10 +314,16 @@ public sealed class FhirTargetWriter
     private bool SetReferenceCore(FhirWriteTarget target, ContainedRef contained)
     {
         var node = target.Node;
-        IReadOnlyList<string> allowed = node.Type is { } current ? [current] : node.Element!.Types;
-        if (R4Schema.MatchType(allowed, "Reference") is null)
+        var allowed = node.AllowedTypes;
+        if (allowed.FirstOrDefault(type => type.Code == "Reference") is not { } referenceType)
         {
-            return Refuse(WriteFailure.Schema($"a Reference cannot be written here (allowed: {string.Join(", ", allowed)})"), target);
+            return Refuse(WriteFailure.Schema($"a Reference cannot be written here (allowed: {string.Join(", ", allowed.Select(type => type.Code))})"), target);
+        }
+
+        if (!R4Schema.AllowsTarget(referenceType, contained.ResourceType))
+        {
+            var targets = referenceType.TargetProfiles.Select(profile => profile[(profile.LastIndexOf('/') + 1)..]);
+            return Refuse(WriteFailure.Schema($"a {contained.ResourceType} is not a target of this Reference (allowed: {string.Join(", ", targets)})"), target);
         }
 
         var slotElement = R4Schema.Element("Reference", "reference")!;

@@ -112,7 +112,7 @@ public class FhirTargetWriterValueTests
 
         writer.SetValue(value, "Quantity", JsonNode.Parse("""{"value":120,"unit":"mm[Hg]","system":"http://unitsofmeasure.org","code":"mm[Hg]"}""")!, null).ShouldBeTrue();
 
-        writer.ElementTypes(value).ShouldBe(["Quantity"]);
+        writer.ElementTypes(value).Select(type => type.Code).ShouldBe(["Quantity"]);
         writer.Build().ShouldBeJson("""{"resourceType":"Observation","valueQuantity":{"value":120,"unit":"mm[Hg]","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}""");
     }
 

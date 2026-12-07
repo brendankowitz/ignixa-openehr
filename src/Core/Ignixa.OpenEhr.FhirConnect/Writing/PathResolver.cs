@@ -133,6 +133,12 @@ internal static class PathResolver
             return false;
         }
 
+        if (node.Profile is { } profile && R4Schema.ProfileExcludes(profile, name))
+        {
+            failure = WriteFailure.Schema($"'{name}' is not allowed by the {profile[(profile.LastIndexOf('/') + 1)..]} profile of '{node.Element!.Name}'");
+            return false;
+        }
+
         if (found.HoldsResources)
         {
             failure = WriteFailure.Schema($"'{name}' holds whole resources; create them with CreateContained or as Bundle entries");

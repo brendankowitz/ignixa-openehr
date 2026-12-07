@@ -50,7 +50,7 @@ public class HandleContractTests
         _session.Write(report, coding, "system", "http://loinc.org");
         _session.Write(report, coding, "code", "26464-8");
         var value = _session.Resolve(report, analyte.Root, "value");
-        report.ElementTypes(value).ShouldContain("Quantity");
+        report.ElementTypes(value).Select(type => type.Code).ShouldContain("Quantity");
         report.SetValue(value, "Quantity", JsonNode.Parse("""{"value":17.0,"unit":"/nL","system":"http://unitsofmeasure.org","code":"/nL"}""")!, null).ShouldBeTrue();
 
         // The analyte's own specimen (Probe ID) is contained in the report too.
@@ -75,7 +75,7 @@ public class HandleContractTests
         var component = _session.Resolve(writer, writer.Root, "component", createNew: true);
 
         var value = _session.Resolve(writer, component, "value");
-        writer.ElementTypes(value).ShouldContain("Quantity");
+        writer.ElementTypes(value).Select(type => type.Code).ShouldContain("Quantity");
         var quantity = new JsonObject { ["value"] = millimetres, ["unit"] = "mm[Hg]", ["system"] = "http://unitsofmeasure.org", ["code"] = "mm[Hg]" };
         writer.SetValue(value, "Quantity", quantity, null).ShouldBeTrue();
 

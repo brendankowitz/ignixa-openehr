@@ -292,13 +292,13 @@ public class FhirTargetWriterPathTests
 
         var value = _session.Resolve(writer, writer.Root, "value");
 
-        writer.ElementTypes(writer.Root).ShouldBe(["Observation"]);
-        writer.ElementTypes(_session.Resolve(writer, writer.Root, "status")).ShouldBe(["code"]);
-        writer.ElementTypes(_session.Resolve(writer, writer.Root, "component")).ShouldBe(["BackboneElement"]);
-        writer.ElementTypes(value)
+        writer.ElementTypes(writer.Root).Select(type => type.Code).ShouldBe(["Observation"]);
+        writer.ElementTypes(_session.Resolve(writer, writer.Root, "status")).Select(type => type.Code).ShouldBe(["code"]);
+        writer.ElementTypes(_session.Resolve(writer, writer.Root, "component")).Select(type => type.Code).ShouldBe(["BackboneElement"]);
+        writer.ElementTypes(value).Select(type => type.Code)
             .ShouldBe(["Quantity", "CodeableConcept", "string", "boolean", "integer", "Range", "Ratio", "SampledData", "time", "dateTime", "Period"]);
-        writer.ElementTypes(_session.Resolve(writer, writer.Root, "value.ofType(Quantity)")).ShouldBe(["Quantity"]);
-        writer.ElementTypes(value).ShouldBe(["Quantity"], "the pending choice occurrence was reused and took the requested type");
+        writer.ElementTypes(_session.Resolve(writer, writer.Root, "value.ofType(Quantity)")).Select(type => type.Code).ShouldBe(["Quantity"]);
+        writer.ElementTypes(value).Select(type => type.Code).ShouldBe(["Quantity"], "the pending choice occurrence was reused and took the requested type");
     }
 
     [Fact]

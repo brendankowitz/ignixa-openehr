@@ -131,7 +131,7 @@ public class FhirTargetWriterOccurrenceTests
         writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"valueString":"x"}""")!, null).ShouldBeTrue();
         _session.Write(writer, coding, "display", "Blood pressure panel");
 
-        writer.ElementTypes(value).ShouldBe(["string"]);
+        writer.ElementTypes(value).Select(type => type.Code).ShouldBe(["string"]);
         writer.Build().ShouldBeJson("""
             {"resourceType":"Observation","code":{"coding":[{"code":"85354-9","display":"Blood pressure panel"},{"code":"75367002"}]},"valueString":"x"}
             """);

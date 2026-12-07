@@ -9,10 +9,16 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// <param name="Name">The element name without a choice suffix, for example <c>value</c>.</param>
 /// <param name="IsCollection">Whether the element repeats (JSON array).</param>
 /// <param name="IsChoice">Whether the element is a choice (<c>value[x]</c>); its JSON key carries the chosen type.</param>
-/// <param name="Types">The allowed type codes in schema order; <c>BackboneElement</c> for a content reference.</param>
+/// <param name="TypeRefs">The allowed types in schema order, one per wire code; <c>BackboneElement</c> for a content reference.</param>
 /// <param name="ContentReference">For an element defined elsewhere (<c>#Questionnaire.item</c>), the definition path it reuses.</param>
-internal sealed record FhirElement(string Name, bool IsCollection, bool IsChoice, IReadOnlyList<string> Types, string? ContentReference)
+internal sealed record FhirElement(string Name, bool IsCollection, bool IsChoice, IReadOnlyList<FhirElementType> TypeRefs, string? ContentReference)
 {
+    /// <summary>Gets the allowed wire type codes in schema order.</summary>
+    public IReadOnlyList<string> Types { get; } = [.. TypeRefs.Select(type => type.Code)];
+
+    /// <summary>Returns the type entry of wire code <paramref name="code"/>.</summary>
+    public FhirElementType TypeRef(string code) => TypeRefs.First(type => type.Code == code);
+
     /// <summary>Gets a value indicating whether the element holds whole resources (<c>contained</c>, <c>Bundle.entry.resource</c>).</summary>
     public bool HoldsResources => Types.Contains("Resource", StringComparer.Ordinal);
 

@@ -15,6 +15,12 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// <remarks>The generated provider keeps its definitions in static read-only dictionaries, so one shared instance is safe across threads.</remarks>
 internal static class R4Schema
 {
+    /// <summary>The canonical URL prefix of the core R4 definitions.</summary>
+    public const string CoreDefinitions = "http://hl7.org/fhir/StructureDefinition/";
+
+    /// <summary>The R4 SimpleQuantity profile of Quantity (no comparator), the one profile the R4 core element types use.</summary>
+    public const string SimpleQuantityProfile = CoreDefinitions + "SimpleQuantity";
+
     private static readonly R4CoreSchemaProvider Provider = new();
 
     /// <summary>Returns whether <paramref name="name"/> is a concrete (non-abstract) R4 resource type.</summary>
@@ -84,11 +90,30 @@ internal static class R4Schema
                 : null);
     }
 
+    /// <summary>Returns the type of <paramref name="allowed"/> that <paramref name="requested"/> names by wire code (see above) or by profile name or URL, as a converter type such as <c>SimpleQuantity</c>.</summary>
+    public static string? MatchType(IReadOnlyList<FhirElementType> allowed, string requested) =>
+        MatchType([.. allowed.Select(type => type.Code)], requested)
+        ?? allowed.FirstOrDefault(type => type.Profile is { } profile
+            && (profile == requested || profile.EndsWith("/" + requested, StringComparison.OrdinalIgnoreCase)))?.Code;
+
+    /// <summary>Returns whether <paramref name="profile"/> forbids element <paramref name="elementName"/>: SimpleQuantity has no comparator.</summary>
+    public static bool ProfileExcludes(string? profile, string elementName) => profile == SimpleQuantityProfile && elementName == "comparator";
+
+    /// <summary>Returns whether a Reference of type <paramref name="reference"/> may point at a <paramref name="resourceType"/>; no targets or Resource allow any.</summary>
+    public static bool AllowsTarget(FhirElementType reference, string resourceType) =>
+        reference.TargetProfiles.Count == 0
+        || reference.TargetProfiles.Contains(CoreDefinitions + "Resource", StringComparer.Ordinal)
+        || reference.TargetProfiles.Contains(CoreDefinitions + resourceType, StringComparer.Ordinal);
+
     private static FhirElement ToElement(IType child)
     {
         var extended = (ITypeExtended)child;
         var reference = string.IsNullOrEmpty(extended.ContentReference) ? null : extended.ContentReference;
-        IReadOnlyList<string> types = reference is null ? [.. extended.Types.Select(type => type.Code).Distinct(StringComparer.Ordinal)] : ["BackboneElement"];
+        IReadOnlyList<string> targets = [.. (extended.ReferenceTargets ?? []).Select(target => CoreDefinitions + target)];
+        IReadOnlyList<FhirElementType> types = reference is null
+            ? [.. extended.Types.DistinctBy(type => type.Code, StringComparer.Ordinal).Select(type =>
+                new FhirElementType(type.Code, string.IsNullOrEmpty(type.Profile) ? null : type.Profile, type.Code == "Reference" ? targets : []))]
+            : [new FhirElementType("BackboneElement", null, [])];
         return new FhirElement(child.Info.Name, child.IsCollection, child.Info.IsChoiceElement, types, reference);
     }
 }

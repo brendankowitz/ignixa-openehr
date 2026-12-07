@@ -111,6 +111,17 @@ internal sealed class WriteNode
         ({ } element, { } type) => R4Schema.ChildDefinitionPath(Parent!.DefinitionPath!, element, type),
     };
 
+    /// <summary>Gets the profile the occurrence's type is constrained to (SimpleQuantity); null for none.</summary>
+    public string? Profile => Element is { } element && Type is { } type ? element.TypeRef(type).Profile : null;
+
+    /// <summary>Gets the types the schema allows here: the resource type for a root, the occurrence's type once fixed, else every type of its element.</summary>
+    public IReadOnlyList<FhirElementType> AllowedTypes => (Element, Type) switch
+    {
+        (null, { } resourceType) => [new FhirElementType(resourceType, null, [])],
+        ({ } element, { } type) => [element.TypeRef(type)],
+        (var element, null) => element!.TypeRefs,
+    };
+
     /// <summary>Gets the names of the elements that have occurrences.</summary>
     public IEnumerable<string> ChildNames => _children.Where(pair => pair.Value.Count > 0).Select(pair => pair.Key);
 
