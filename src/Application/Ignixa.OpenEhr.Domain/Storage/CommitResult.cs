@@ -51,4 +51,10 @@ public abstract record CommitResult
 
     /// <summary>The ingestion write's receipt is already <see cref="ReceiptState.Committed"/>.</summary>
     public sealed record ReceiptAlreadyCommitted(SourceVersionKey Key) : CommitResult;
+
+    /// <summary>
+    /// The contribution requires a modifiable EHR (<see cref="ContributionWrite.RequiresModifiableEhr"/>), but the
+    /// EHR's latest EHR_STATUS before the contribution has <c>is_modifiable</c> false.
+    /// </summary>
+    public sealed record EhrNotModifiable(Guid EhrId) : CommitResult;
 }

@@ -61,13 +61,14 @@ public abstract class OpenEhrStoreContractTestBase
         TenantId tenantId,
         SubjectKey? subject = null,
         Guid? ehrId = null,
-        int minutes = 0)
+        int minutes = 0,
+        bool isModifiable = true)
     {
         var ids = new EhrIds(ehrId ?? Guid.NewGuid(), Guid.NewGuid());
         await CommitAsync(
             stores,
             tenantId,
-            OpenEhrTestWrites.NewEhr(ids.EhrId, ids.StatusUid, subject, OpenEhrTestRm.At(minutes)));
+            OpenEhrTestWrites.NewEhr(ids.EhrId, ids.StatusUid, subject, OpenEhrTestRm.At(minutes), isModifiable));
         return ids;
     }
 

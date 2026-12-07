@@ -97,7 +97,8 @@ public static class OpenEhrTestWrites
         int trunk,
         SubjectKey? subject,
         DateTimeOffset time,
-        ObjectVersionId? expectedPreceding = null)
+        ObjectVersionId? expectedPreceding = null,
+        bool isModifiable = true)
     {
         ObjectVersionId uid = OpenEhrTestRm.VersionId(statusUid, trunk);
         return new VersionWrite(
@@ -109,7 +110,7 @@ public static class OpenEhrTestWrites
             OpenEhrTestRm.Audit(time, OpenEhrTerms.Modification, OpenEhrTerms.ModificationRubric),
             OpenEhrTerms.Complete,
             time,
-            WithUid(OpenEhrTestRm.EhrStatus(subject), uid),
+            WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable), uid),
             subject);
     }
 
@@ -119,15 +120,17 @@ public static class OpenEhrTestWrites
         DateTimeOffset time,
         IReadOnlyList<VersionWrite> versions,
         NewEhrWrite? newEhr = null,
-        Guid? uid = null) =>
-        new(uid ?? Guid.NewGuid(), ehrId, OpenEhrTestRm.Audit(time), time, versions, newEhr);
+        Guid? uid = null,
+        bool requiresModifiableEhr = false) =>
+        new(uid ?? Guid.NewGuid(), ehrId, OpenEhrTestRm.Audit(time), time, versions, newEhr, requiresModifiableEhr);
 
     /// <summary>Creates an EHR with its EHR_STATUS version 1 and the first contribution.</summary>
-    public static ContributionWrite NewEhr(Guid ehrId, Guid statusUid, SubjectKey? subject, DateTimeOffset time) =>
+    public static ContributionWrite NewEhr(
+        Guid ehrId, Guid statusUid, SubjectKey? subject, DateTimeOffset time, bool isModifiable = true) =>
         Contribution(
             ehrId,
             time,
-            [CreateEhrStatusVersion(statusUid, subject, time)],
+            [CreateEhrStatusVersion(statusUid, subject, time, isModifiable)],
             new NewEhrWrite(ehrId, OpenEhrTestRm.SystemId, time));
 
     public static ContributionWrite CreateComposition(

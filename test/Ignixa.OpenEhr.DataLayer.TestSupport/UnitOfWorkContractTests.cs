@@ -541,4 +541,74 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         second.ShouldNotBeSameAs(first);
         second.Audit.SystemId.ShouldBe(TestRm.SystemId);
     }
+
+    [Fact]
+    public async Task GivenNotModifiableEhr_WhenAContributionRequiringAModifiableEhrIsCommitted_ThenEhrNotModifiableAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, isModifiable: false);
+        var compositionUid = Guid.NewGuid();
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+        ContributionWrite write = TestWrites.Contribution(
+            ehr.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2))], requiresModifiableEhr: true);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(
+            Tenant1, write, TestWrites.Ingestion(receipt, ehr.EhrId, compositionUid, TestRm.At(2)), CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.EhrNotModifiable(ehr.EhrId));
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.GetAsync(Tenant1, ehr.EhrId, write.Uid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, receipt, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenNotModifiableEhr_WhenAStatusChangeAndACompositionAreCommittedTogether_ThenNoVersionOrSubjectLinkChangeIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA, isModifiable: false);
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite write = TestWrites.Contribution(
+            ehr.EhrId,
+            TestRm.At(2),
+            [
+                TestWrites.UpdateEhrStatusVersion(ehr.StatusUid, 2, SubjectB, TestRm.At(2), isModifiable: true),
+                TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2)),
+            ],
+            requiresModifiableEhr: true);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.EhrNotModifiable(ehr.EhrId));
+        VersionRecord status = (await stores.VersionedObjects.GetLatestVersionAsync(
+            Tenant1, ehr.EhrId, ehr.StatusUid, CancellationToken.None)).ShouldNotBeNull();
+        status.Version.ShouldBe(1);
+        status.Data.ShouldBeOfType<EhrStatus>().IsModifiable.ShouldBeFalse();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(ehr.EhrId);
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectB, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.GetAsync(Tenant1, ehr.EhrId, write.Uid, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenNotModifiableEhr_WhenAStatusOnlyContributionMakesItModifiable_ThenItAppliesAndCompositionsAreAcceptedAfterIt()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA, isModifiable: false);
+        var compositionUid = Guid.NewGuid();
+
+        await CommitAsync(
+            stores,
+            Tenant1,
+            TestWrites.Contribution(
+                ehr.EhrId, TestRm.At(2), [TestWrites.UpdateEhrStatusVersion(ehr.StatusUid, 2, SubjectB, TestRm.At(2), isModifiable: true)]));
+        await CommitAsync(
+            stores,
+            Tenant1,
+            TestWrites.Contribution(
+                ehr.EhrId, TestRm.At(3), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(3))], requiresModifiableEhr: true));
+
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectB, CancellationToken.None)).ShouldBe(ehr.EhrId);
+        (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
+            .ShouldNotBeNull().Version.ShouldBe(1);
+    }
 }

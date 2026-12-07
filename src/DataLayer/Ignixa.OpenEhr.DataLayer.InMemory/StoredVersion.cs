@@ -13,7 +13,8 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// <summary>
 /// A version as held in memory. RM payloads (audit and data) are kept as canonical JSON and the version uid as text, so
 /// neither the writer's objects nor a reader's objects can alias stored state: every <see cref="ToRecord"/> call
-/// builds fresh instances.
+/// builds fresh instances. <see cref="EhrIsModifiable"/> is the EHR_STATUS <c>is_modifiable</c> of a status version,
+/// captured with the JSON so the commit check does not deserialise the status; it is false for compositions.
 /// </summary>
 internal sealed record StoredVersion(
     string Uid,
@@ -26,7 +27,8 @@ internal sealed record StoredVersion(
     string AuditJson,
     string LifecycleState,
     DateTimeOffset TimeCommitted,
-    string? DataJson)
+    string? DataJson,
+    bool EhrIsModifiable)
 {
     /// <summary>Captures <paramref name="write"/> as part of the contribution <paramref name="contributionUid"/>.</summary>
     /// <exception cref="OpenEhrJsonException">The audit or data has no canonical JSON form.</exception>
@@ -42,7 +44,8 @@ internal sealed record StoredVersion(
             OpenEhrJson.Serialize(write.CommitAudit),
             write.LifecycleState,
             write.TimeCommitted,
-            write.Data is null ? null : OpenEhrJson.Serialize(write.Data));
+            write.Data is null ? null : OpenEhrJson.Serialize(write.Data),
+            write.Data is EhrStatus { IsModifiable: true });
 
     /// <summary>Builds a <see cref="VersionRecord"/> of fresh objects.</summary>
     public VersionRecord ToRecord() =>

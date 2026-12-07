@@ -14,8 +14,12 @@ public interface IOpenEhrUnitOfWork
     /// Validates and applies <paramref name="contribution"/> (the versions, the contribution record, any new EHR and
     /// subject link) together with the optional <paramref name="ingestion"/> bookkeeping, all or nothing. Stores that
     /// maintain a node index (SQL Server) derive the node rows from each <see cref="VersionWrite.Data"/> inside the same
-    /// transaction. A failed precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception
-    /// (including one from serialising the payloads) applies nothing either.
+    /// transaction. Every precondition is checked inside the same lock or transaction that applies the contribution, so
+    /// a concurrent writer cannot invalidate a check before the write: the EHR exists (or not, for a new EHR); when
+    /// <see cref="ContributionWrite.RequiresModifiableEhr"/> is set, the EHR's latest EHR_STATUS before the contribution
+    /// is modifiable; each expected preceding version is the latest; and the subject links stay unique. A failed
+    /// precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception (including one from
+    /// serialising the payloads) applies nothing either.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// <paramref name="tenantId"/> is the default value; <paramref name="contribution"/>'s uid was already used by a

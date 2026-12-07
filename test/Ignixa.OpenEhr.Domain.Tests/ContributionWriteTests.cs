@@ -65,6 +65,31 @@ public sealed class ContributionWriteTests
         ContributionWrite write = Contribution([EhrStatusCreate(Guid.NewGuid())], new NewEhrWrite(EhrId, "sys", Time));
 
         write.NewEhr.ShouldNotBeNull().EhrId.ShouldBe(EhrId);
+        write.RequiresModifiableEhr.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenExistingEhrContributionRequiringAModifiableEhr_WhenConstructed_ThenTheRequirementIsKept()
+    {
+        var write = new ContributionWrite(
+            Guid.NewGuid(), EhrId, new AuditDetails(), Time, [CompositionCreate(Guid.NewGuid())], requiresModifiableEhr: true);
+
+        write.RequiresModifiableEhr.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenNewEhrRequiringAModifiableEhr_WhenConstructed_ThenThrowsBecauseANewEhrHasNoPriorStatus()
+    {
+        Should.Throw<ArgumentException>(
+                () => new ContributionWrite(
+                    Guid.NewGuid(),
+                    EhrId,
+                    new AuditDetails(),
+                    Time,
+                    [EhrStatusCreate(Guid.NewGuid())],
+                    new NewEhrWrite(EhrId, "sys", Time),
+                    requiresModifiableEhr: true))
+            .ParamName.ShouldBe("requiresModifiableEhr");
     }
 
     private static ContributionWrite Contribution(IReadOnlyList<VersionWrite> versions, NewEhrWrite? newEhr = null) =>

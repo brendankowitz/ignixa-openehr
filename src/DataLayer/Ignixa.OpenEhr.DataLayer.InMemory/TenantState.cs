@@ -43,7 +43,7 @@ internal sealed class TenantState
             }
 
             ValidateAssociation(contribution, ingestion);
-            CommitResult? failure = CheckEhr(contribution);
+            CommitResult? failure = CheckEhr(contribution) ?? CheckModifiable(contribution);
             if (failure is not null)
             {
                 return failure;
@@ -258,6 +258,19 @@ internal sealed class TenantState
         }
 
         return exists ? null : new CommitResult.EhrNotFound(contribution.EhrId);
+    }
+
+    // Runs before any version of the contribution is looked at, so the status the EHR had before this contribution
+    // decides, even when the contribution itself changes the status.
+    private CommitResult? CheckModifiable(ContributionWrite contribution)
+    {
+        if (!contribution.RequiresModifiableEhr)
+        {
+            return null;
+        }
+
+        Guid statusUid = _ehrs[contribution.EhrId].EhrStatusUid;
+        return _objects[statusUid].Latest.EhrIsModifiable ? null : new CommitResult.EhrNotModifiable(contribution.EhrId);
     }
 
     private CommitResult? CheckVersion(ContributionWrite contribution, VersionWrite write)
