@@ -1,0 +1,260 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Numerics;
+using System.Text.RegularExpressions;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Templates;
+
+internal static partial class TemporalConstraint
+{
+    public static bool IsNamedType(string name) =>
+        name.ToUpperInvariant() is "ISO8601_DATE" or "ISO8601_DATE_TIME" or "ISO8601_TIME"
+            or "ISO8601_DURATION" or "ISO8601_TIMEZONE" or "ISO8601_TYPE";
+
+    public static (string Code, string Message)? CheckNamed(string name, string value)
+    {
+        var valid = name.ToUpperInvariant() switch
+        {
+            "ISO8601_DATE" => Iso8601Date.TryParse(value, out _),
+            "ISO8601_DATE_TIME" => Iso8601DateTime.TryParse(value, out _),
+            "ISO8601_TIME" => Iso8601Time.TryParse(value, out _),
+            "ISO8601_DURATION" => Iso8601Duration.TryParse(value, out _),
+            "ISO8601_TIMEZONE" => IsTimezone(value),
+            _ => Iso8601Date.TryParse(value, out _) || Iso8601DateTime.TryParse(value, out _)
+                || Iso8601Time.TryParse(value, out _) || Iso8601Duration.TryParse(value, out _) || IsTimezone(value),
+        };
+        return valid ? null : InvalidLexical();
+    }
+
+    public static (string Code, string Message)? Check(string value, CPrimitive constraint)
+    {
+        if (constraint is CDuration duration)
+        {
+            return CheckDuration(value, duration);
+        }
+
+        var temporal = (CTemporal)constraint;
+        if (!TryRead(value, temporal, out var point))
+        {
+            return InvalidLexical();
+        }
+
+        var hasZone = point.Time?.Offset is not null;
+        if ((temporal.TimezoneValidity == TimezoneValidity.Mandatory && !hasZone)
+            || (temporal.TimezoneValidity == TimezoneValidity.Prohibited && hasZone))
+        {
+            return ("temporal", "The ISO 8601 value does not satisfy the timezone constraint.");
+        }
+
+        if (temporal.Pattern is { } pattern && CheckPattern(pattern, temporal, point) is { } failure)
+        {
+            return failure;
+        }
+
+        return CheckRange(point, temporal);
+    }
+
+    private static bool IsTimezone(string value) =>
+        value.Length != 0 && (value[0] is '+' or '-' or 'Z') && Iso8601Time.TryParse("00" + value, out var time) && time.Offset.HasValue;
+
+    private static bool TryRead(string value, CTemporal constraint, out Point point)
+    {
+        point = default;
+        switch (constraint)
+        {
+            case CDate when Iso8601Date.TryParse(value, out var date):
+                point = new Point(date, null);
+                return true;
+            case CDateTime when Iso8601DateTime.TryParse(value, out var dateTime):
+                point = new Point(dateTime.Date, dateTime.Time);
+                return true;
+            case CTime when Iso8601Time.TryParse(value, out var time):
+                point = new Point(null, time);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static (string Code, string Message)? CheckPattern(string pattern, CTemporal constraint, Point point)
+    {
+        if (pattern == "*")
+        {
+            return null;
+        }
+
+        var parts = pattern.ToUpperInvariant().Split('T');
+        var datePart = constraint is CTime ? null : parts[0];
+        var timePart = constraint is CTime ? parts[0] : parts.Length == 2 ? parts[1] : null;
+        if (parts.Length > (constraint is CDateTime ? 2 : 1)
+            || (datePart is not null && !DatePattern().IsMatch(datePart))
+            || (timePart is not null && !TimePattern().IsMatch(timePart)))
+        {
+            return Unsupported("The OPT uses an unsupported ISO 8601 component pattern.");
+        }
+
+        bool[] datePresent = [point.Date is not null, point.Date?.Month is not null, point.Date?.Day is not null];
+        bool[] timePresent = [point.Time is not null, point.Time?.Minute is not null, point.Time?.Second is not null];
+        if (!ComponentsMatch(datePart, '-', datePresent) || !ComponentsMatch(timePart, ':', timePresent))
+        {
+            return ("temporal", "The ISO 8601 value does not have the required component precision.");
+        }
+
+        return null;
+    }
+
+    private static bool ComponentsMatch(string? pattern, char delimiter, bool[] present)
+    {
+        var components = pattern?.Split(delimiter) ?? [];
+        for (var i = 0; i < present.Length; i++)
+        {
+            var component = i < components.Length ? components[i] : "XX";
+            if (component != "??" && present[i] == (component == "XX"))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static (string Code, string Message)? CheckRange(Point point, CTemporal constraint)
+    {
+        if (constraint.Range is not { } range)
+        {
+            return null;
+        }
+
+        return CheckBound(range.Lower, range.LowerIncluded, lower: true) ?? CheckBound(range.Upper, range.UpperIncluded, lower: false);
+
+        (string Code, string Message)? CheckBound(string? lexical, bool included, bool lower)
+        {
+            if (lexical is null)
+            {
+                return null;
+            }
+
+            if (!TryRead(lexical, constraint, out var bound))
+            {
+                return Unsupported("The OPT has an invalid ISO 8601 range bound.");
+            }
+
+            if (point.Time.HasValue && bound.Time.HasValue && (point.Time?.Offset is null) != (bound.Time?.Offset is null))
+            {
+                return Unsupported("A temporal range cannot be compared between zoned and unzoned times.");
+            }
+
+            var comparison = point.CompareTo(bound);
+            return (lower ? comparison > 0 : comparison < 0) || (comparison == 0 && included)
+                ? null : ("temporal", "The ISO 8601 value is outside the required range.");
+        }
+    }
+
+    private static (string Code, string Message)? CheckDuration(string value, CDuration constraint)
+    {
+        if (!Iso8601Duration.TryParse(value, out var duration))
+        {
+            return InvalidLexical();
+        }
+
+        if (constraint.Pattern is { } pattern && pattern != "*")
+        {
+            if (!DurationPattern().IsMatch(pattern))
+            {
+                return Unsupported("The OPT uses an unsupported ISO 8601 duration pattern.");
+            }
+
+            var lexical = value.TrimStart('-');
+            var timeIndex = lexical.IndexOf('T', StringComparison.Ordinal);
+            var date = timeIndex < 0 ? lexical : lexical[..timeIndex];
+            var time = timeIndex < 0 ? "" : lexical[timeIndex..];
+            var split = pattern.IndexOf('T', StringComparison.Ordinal);
+            var allowedDate = split < 0 ? pattern : pattern[..split];
+            var allowedTime = split < 0 ? "" : pattern[split..];
+            if (date.Any(c => char.IsAsciiLetter(c) && !allowedDate.Contains(c, StringComparison.Ordinal))
+                || time.Any(c => char.IsAsciiLetter(c) && !allowedTime.Contains(c, StringComparison.Ordinal)))
+            {
+                return ("temporal", "The duration contains components prohibited by the OPT pattern.");
+            }
+        }
+
+        var seconds = NominalSeconds(duration);
+        return CheckBound(constraint.Range?.Lower, constraint.Range?.LowerIncluded is true, lower: true)
+            ?? CheckBound(constraint.Range?.Upper, constraint.Range?.UpperIncluded is true, lower: false);
+
+        (string Code, string Message)? CheckBound(string? lexical, bool included, bool lower)
+        {
+            if (lexical is null)
+            {
+                return null;
+            }
+
+            if (!Iso8601Duration.TryParse(lexical, out var bound))
+            {
+                return Unsupported("The OPT has an invalid ISO 8601 duration range bound.");
+            }
+
+            var comparison = seconds.CompareTo(NominalSeconds(bound));
+            return (lower ? comparison > 0 : comparison < 0) || (comparison == 0 && included)
+                ? null : ("temporal", "The duration is outside the required range.");
+        }
+    }
+
+    private static (BigInteger Whole, decimal Fraction) NominalSeconds(Iso8601Duration duration)
+    {
+        // openEHR duration magnitude uses nominal years and months, not calendar-relative arithmetic.
+        // Keep whole and fractional seconds separate: adding components can overflow or round a decimal.
+        var days = duration.Years.GetValueOrDefault() * 365.24m + duration.Months.GetValueOrDefault() * 30.42m
+            + duration.Weeks.GetValueOrDefault() * 7m + duration.Days.GetValueOrDefault();
+        var seconds = duration.Seconds.GetValueOrDefault();
+        var wholeSeconds = decimal.Truncate(seconds);
+        var whole = new BigInteger(days * 86400 + duration.Hours.GetValueOrDefault() * 3600m
+            + duration.Minutes.GetValueOrDefault() * 60m) + new BigInteger(wholeSeconds);
+        var fraction = seconds - wholeSeconds;
+        return duration.IsNegative ? (-whole, -fraction) : (whole, fraction);
+    }
+
+    private static (string Code, string Message) InvalidLexical() => ("temporal", "The value is not valid ISO 8601 text.");
+
+    private static (string Code, string Message) Unsupported(string message) => ("unsupported-constraint", message);
+
+    [GeneratedRegex(@"\AYYYY(?:-(?:MM|\?\?|XX)(?:-(?:DD|\?\?|XX))?)?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex DatePattern();
+
+    [GeneratedRegex(@"\A(?:HH|\?\?|XX)(?::(?:MM|\?\?|XX)(?::(?:SS|\?\?|XX))?)?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex TimePattern();
+
+    [GeneratedRegex(@"\APY?M?W?D?(?:TH?M?S?)?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex DurationPattern();
+
+    private readonly record struct Point(Iso8601Date? Date, Iso8601Time? Time)
+    {
+        public int CompareTo(Point other)
+        {
+            var comparison = WholeSeconds.CompareTo(other.WholeSeconds);
+            if (comparison != 0)
+            {
+                return comparison;
+            }
+
+            var fraction = Time?.FractionalDigits;
+            var otherFraction = other.Time?.FractionalDigits;
+            return fraction.AsSpan().TrimEnd('0').SequenceCompareTo(otherFraction.AsSpan().TrimEnd('0'));
+        }
+
+        private long WholeSeconds
+        {
+            get
+            {
+                var dateTicks = Date is { } date ? new DateTime(date.Year, date.Month ?? 1, date.Day ?? 1).Ticks : 0;
+                var offset = Time?.Offset?.Ticks ?? 0;
+                return (dateTicks - offset) / TimeSpan.TicksPerSecond + (Time?.Hour ?? 0) * 3600
+                    + (Time?.Minute ?? 0) * 60 + (Time?.Second ?? 0);
+            }
+        }
+    }
+}

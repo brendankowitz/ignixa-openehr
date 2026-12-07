@@ -1,0 +1,168 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Rm;
+using RmCodePhrase = Ignixa.OpenEhr.Rm.CodePhrase;
+using static Ignixa.OpenEhr.Templates.Tests.SyntheticOpt;
+
+namespace Ignixa.OpenEhr.Templates.Tests;
+
+public class TemplateValueValidationTests
+{
+    private const string ValuePath = "/context/other_context[at0010]/item[at0011]/value";
+
+    [Theory]
+    [InlineData("mm[Hg]", 120, 0, true)]
+    [InlineData("mm[Hg]", 120, null, false)]
+    [InlineData("mm[Hg]", 120, 1, false)]
+    [InlineData("mm[Hg]", 200, 0, false)]
+    [InlineData("kg", 120, 0, false)]
+    [InlineData("mm[Hg]", double.NaN, 0, false)]
+    public void GivenConstrainedQuantity_WhenValidating_ThenOneUnitRangeMustAdmitAllComponents(
+        string units, double magnitude, int? precision, bool valid)
+    {
+        var opt = Specialized("C_DV_QUANTITY", "DV_QUANTITY",
+            $"<list><units>mm[Hg]</units>{Range("magnitude", "0", "200", false)}{Range("precision", "0", "0")}</list>");
+
+        Check(new DvQuantity { Units = units, Magnitude = magnitude, Precision = precision }, opt, valid, ValuePath, "quantity");
+    }
+
+    [Theory]
+    [InlineData(1, "local", "at0042", true)]
+    [InlineData(2, "local", "at0042", false)]
+    [InlineData(1, "local", "at0043", false)]
+    [InlineData(1, "other", "at0042", false)]
+    public void GivenOrdinalValueAndSymbol_WhenValidating_ThenThePairMustBeListed(int value, string terminology, string code, bool valid)
+    {
+        var opt = Specialized("C_DV_ORDINAL", "DV_ORDINAL", """
+            <list><value>1</value><symbol><terminology_id><value>local</value></terminology_id><code_string>at0042</code_string></symbol></list>
+            """);
+        var ordinal = new DvOrdinal
+        {
+            Value = value,
+            Symbol = new DvCodedText
+            {
+                Value = "Translated label",
+                DefiningCode = new RmCodePhrase { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code },
+            },
+        };
+
+        Check(ordinal, opt, valid, ValuePath, "ordinal");
+    }
+
+    [Theory]
+    [InlineData(4L, true)]
+    [InlineData(5L, false)]
+    [InlineData(2147483648L, false)]
+    public void GivenIntegerRange_WhenValidatingRmLong_ThenBoundsAreCheckedWithoutTruncation(long value, bool valid) =>
+        Check(new DvCount { Magnitude = value },
+            ComplexObject("DV_COUNT", "", Attribute("magnitude", Primitive("INTEGER", "C_INTEGER", Range("range", "0", "5", false)))),
+            valid, ValuePath + "/magnitude", "primitive");
+
+    [Theory]
+    [InlineData(4.5, true)]
+    [InlineData(5.0, false)]
+    [InlineData(double.PositiveInfinity, false)]
+    public void GivenRealRange_WhenValidating_ThenExclusiveUpperBoundAndFiniteValuesAreEnforced(double value, bool valid) =>
+        Check(new DvQuantity { Magnitude = value }, ComplexObject("DV_QUANTITY", "", Attribute("magnitude",
+            Primitive("REAL", "C_REAL", Range("range", "0", "5", false)))), valid, ValuePath + "/magnitude", "primitive");
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenOnlyTrueIsAllowed_WhenValidatingBoolean_ThenFalseIsRejected(bool value) =>
+        Check(new DvBoolean { Value = value }, ComplexObject("DV_BOOLEAN", "", Attribute("value",
+            Primitive("BOOLEAN", "C_BOOLEAN", "<true_valid>true</true_valid><false_valid>false</false_valid>"))),
+            value, ValuePath + "/value", "primitive");
+
+    [Theory]
+    [InlineData("2024-02-29T13:30:00+01:00", true)]
+    [InlineData("2024-02-29T12:30:00Z", true)]
+    [InlineData("2024-02-29T12:30:00.000000001Z", false)]
+    [InlineData("2024-02-29T12:30:00", false)]
+    [InlineData("2024-02-29T12Z", false)]
+    [InlineData("2023-02-29T12:30:00Z", false)]
+    public void GivenDateTimePatternZoneAndRange_WhenValidating_ThenAllThreeApply(string value, bool valid)
+    {
+        var restriction = "<pattern>yyyy-mm-ddTHH:MM:SS</pattern><timezone_validity>mandatory</timezone_validity>"
+            + Range("range", "2024-02-29T12:00:00Z", "2024-02-29T12:30:00Z");
+        var opt = ComplexObject("DV_DATE_TIME", "", Attribute("value", Primitive("DATE_TIME", "C_DATE_TIME", restriction)));
+
+        Check(new DvDateTime { Value = value }, opt, valid, ValuePath + "/value", "temporal");
+    }
+
+    [Theory]
+    [InlineData("2024", true)]
+    [InlineData("2024-02", true)]
+    [InlineData("2024-02-29", false)]
+    public void GivenOptionalMonthAndProhibitedDay_WhenValidating_ThenOnlyAllowedPrecisionsPass(string value, bool valid) =>
+        Check(new DvDate { Value = value }, ComplexObject("DV_DATE", "", Attribute("value",
+            Primitive("DATE", "C_DATE", "<pattern>yyyy-??-XX</pattern>"))), valid, ValuePath + "/value", "temporal");
+
+    [Theory]
+    [InlineData("PT24H", true)]
+    [InlineData("P1D", true)]
+    [InlineData("P1DT1H", false)]
+    [InlineData("PT1M", false)]
+    public void GivenDurationUnitsAndRange_WhenValidating_ThenOnlyPermittedComponentsAndLengthsPass(string value, bool valid) =>
+        Check(new DvDuration { Value = value }, ComplexObject("DV_DURATION", "", Attribute("value",
+            Primitive("DURATION", "C_DURATION", "<pattern>PDTH</pattern>" + Range("range", "PT1H", "P1D")))),
+            valid, ValuePath + "/value", "temporal");
+
+    [Fact]
+    public void GivenGenericInterval_WhenValidating_ThenItsArgumentMustConform()
+    {
+        const string opt = "DV_INTERVAL&lt;DV_QUANTITY&gt;";
+        Check(new DvInterval<DvQuantity>(), ComplexObject("DV_INTERVAL&lt;DV_ORDERED&gt;", ""), true, ValuePath, "rm-type");
+        Check(new DvInterval<DvCount>(), ComplexObject(opt, ""), false, ValuePath, "rm-type");
+    }
+
+    [Fact]
+    public void GivenUnsupportedStringPattern_WhenValidating_ThenItDoesNotPassAsUnconstrained() =>
+        Check(new DvText { Value = "x" }, ComplexObject("DV_TEXT", "", Attribute("value",
+            Primitive("STRING", "C_STRING", "<pattern>[</pattern>"))), false, ValuePath + "/value", "unsupported-constraint");
+
+    private static void Check(DataValue value, string constraint, bool valid, string path, string code)
+    {
+        var item = ComplexObject("ELEMENT", "at0011", Attribute("value", constraint));
+        var context = ComplexObject("EVENT_CONTEXT", "", Attribute("other_context",
+            ComplexObject("ITEM_SINGLE", "at0010", Attribute("item", item))));
+        var template = Fixtures.ParseXml(Template(Attribute("context", context)));
+        var composition = new Composition
+        {
+            ArchetypeNodeId = RootArchetypeId,
+            ArchetypeDetails = new Archetyped
+            {
+                ArchetypeId = new ArchetypeId { Value = RootArchetypeId },
+                TemplateId = new TemplateId { Value = template.TemplateId },
+                RmVersion = "1.1.0",
+            },
+            Context = new EventContext
+            {
+                OtherContext = new ItemSingle { ArchetypeNodeId = "at0010", Item = new Element { ArchetypeNodeId = "at0011", Value = value } },
+            },
+        };
+
+        var issues = TemplateValidator.Validate(composition, template);
+        if (valid)
+        {
+            issues.ShouldBeEmpty();
+        }
+        else
+        {
+            issues.Select(issue => (issue.Path, issue.Code)).ShouldBe([(path, code)]);
+        }
+    }
+
+    private static string Range(string tag, string lower, string upper, bool upperIncluded = true) =>
+        $"""
+        <{tag}><lower_included>true</lower_included><upper_included>{(upperIncluded ? "true" : "false")}</upper_included>
+          <lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>{lower}</lower><upper>{upper}</upper>
+        </{tag}>
+        """;
+
+    private static string Specialized(string kind, string type, string body) =>
+        $"<children xsi:type=\"{kind}\"><rm_type_name>{type}</rm_type_name>{Occurrences("1", "1")}<node_id />{body}</children>";
+}

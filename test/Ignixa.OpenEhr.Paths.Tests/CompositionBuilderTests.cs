@@ -976,6 +976,116 @@ public class CompositionBuilderTests
             .ShouldHaveSingleItem().Node.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(120d);
     }
 
+    [Fact]
+    public void GivenForbiddenSystolicUnits_WhenValidatingBuilderResult_ThenTheQuantityPathIsReported()
+    {
+        var builder = PinnedReading(out var reading);
+        builder.SetValue(reading, Parse(Systolic + "/value"), new DvQuantity { Magnitude = 120, Units = "kg", Precision = 0 });
+
+        var composition = Successful(builder);
+        ValidationPaths(composition, Pinned).ShouldContain($"{PinnedEvent}/{Systolic}/value");
+    }
+
+    [Fact]
+    public void GivenForbiddenCategory_WhenValidatingBuilderResult_ThenTheDefiningCodePathIsReported()
+    {
+        var builder = new CompositionBuilder(Pinned, Context(Pinned) with { Category = Coded("431", "persistent") });
+
+        var composition = Successful(builder);
+        ValidationPaths(composition, Pinned).ShouldContain("/category/defining_code");
+    }
+
+    [Fact]
+    public void GivenMissingRequiredObservation_WhenValidatingBuilderResult_ThenContentIsReported()
+    {
+        var composition = Successful(new CompositionBuilder(Original, Context(Original)));
+
+        ValidationPaths(composition, Original).ShouldContain("/content");
+    }
+
+    [Fact]
+    public void GivenValidPressureAndPosition_WhenValidatingBuilderResult_ThenThereAreNoIssues()
+    {
+        var builder = OriginalReading(out var reading);
+        builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+        builder.SetValue(reading, Parse(Position), new DvText { Value = "Standing" });
+
+        ValidationPaths(Successful(builder), Original).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenBuilderStoresAQuantityIntervalInTheWiderRmClosure_WhenValidating_ThenItsBoundTypesDetermineConformance()
+    {
+        var template = WithQuantityInterval();
+        var builder = OriginalReading(out var reading, template);
+        var input = Quantity(100);
+        input.NormalRange = new DvInterval<DvOrdered> { Lower = Quantity(80), Upper = Quantity(120) };
+        builder.SetValue(reading, Parse(Systolic + "/value"), input);
+        var composition = Successful(builder);
+        var path = $"{OriginalEvent}/{Systolic}/value/normal_range";
+        var interval = PathReader.Select(composition, Parse(path)).ShouldHaveSingleItem().Node.ShouldBeOfType<DvInterval<DvOrdered>>();
+
+        ValidationPaths(composition, template).ShouldBeEmpty();
+        interval.Lower = new DvCount { Magnitude = 80 };
+        ValidationPaths(composition, template).ShouldContain(path);
+    }
+
+    [Fact]
+    public void GivenMalformedNamedTemporalValue_WhenValidatingBuilderResult_ThenTheLexicalPathIsReported()
+    {
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var @event = document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "rm_type_name") == "POINT_EVENT");
+            var time = @event.Elements(ns + "attributes")
+                .Single(attribute => (string?)attribute.Element(ns + "rm_attribute_name") == "time").Element(ns + "children")!;
+            time.Add(Member(ns, "value", 1, ConstraintObject(ns, "C_COMPLEX_OBJECT", "ISO8601_DATE_TIME")));
+        });
+        var builder = new CompositionBuilder(template, Context(template));
+        SetOrigin(builder, OriginalObservation);
+        var reading = builder.Bind(Parse(OriginalEvent));
+        builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+        builder.SetValue(reading, Parse("time/value"), "not-a-time");
+
+        var composition = Successful(builder);
+        ValidationPaths(composition, template).ShouldContain(OriginalEvent + "/time/value");
+    }
+
+    [Theory]
+    [InlineData("Pressure by cuff", true)]
+    [InlineData("Pressure by wrist", false)]
+    public void GivenCodedNamePattern_WhenValidatingBuilderResult_ThenTheLabelMustMatch(string label, bool valid)
+    {
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var observation = document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "rm_type_name") == "OBSERVATION");
+            var name = NameMember(ns, "DV_CODED_TEXT", label);
+            name.Descendants(ns + "item").Single().Add(new XElement(ns + "pattern", "Pressure by cuff"));
+            var code = ConstraintObject(ns, "C_CODE_PHRASE", "CODE_PHRASE");
+            code.Add(new XElement(ns + "terminology_id", new XElement(ns + "value", "local")), new XElement(ns + "code_list", "at0042"));
+            name.Element(ns + "children")!.Add(Member(ns, "defining_code", 1, code));
+            observation.Add(name);
+        });
+        var path = $"{OriginalObservation}[name/value='{label}']";
+        var builder = new CompositionBuilder(template, Context(template));
+        SetOrigin(builder, path);
+        var reading = builder.Bind(Parse(path + History + "/events[at0002]"));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"));
+        builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+
+        var issues = ValidationPaths(Successful(builder), template);
+        if (valid)
+        {
+            issues.ShouldBeEmpty();
+        }
+        else
+        {
+            issues.ShouldContain(OriginalObservation + "/name/value");
+        }
+    }
+
+    private static IEnumerable<string> ValidationPaths(Composition composition, OperationalTemplate template) =>
+        TemplateValidator.Validate(composition, template).Select(issue => issue.Path);
+
     private static CompositionBuilder PinnedReading(out OccurrenceHandle reading)
     {
         var builder = new CompositionBuilder(Pinned, Context(Pinned));

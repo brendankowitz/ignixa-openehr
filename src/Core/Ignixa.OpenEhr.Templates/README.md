@@ -1,7 +1,7 @@
 # Ignixa.OpenEhr.Templates
 
 Parses openEHR operational templates (OPT 1.4, ITS-XML `Template.xsd`) into an immutable constraint
-model (ADR 2612, contract C-OPT@1). Template validation is not part of this library.
+model and validates typed RM compositions (ADR 2612, contract C-OPT@1).
 
 ```csharp
 using var stream = File.OpenRead("vital_signs.opt");
@@ -11,6 +11,57 @@ IReadOnlyList<CObject> nodes = template.FindByPath(
     "/content[openEHR-EHR-OBSERVATION.blood_pressure.v1]/data[at0001]/events[at0006]");
 string? text = template.TermText(bloodPressureRoot, "at0004", "en"); // "Systolic"
 ```
+
+## Composition validation
+
+```csharp
+IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(composition, template);
+```
+
+Call this after construction or deserialization. It does not construct, serialize or change the
+composition, and it does not call terminology services. Keep the mutable RM graph unchanged until
+the call returns. The composition builder still checks construction and does not run template
+validation. Use `RmValidator.CheckMandatory` separately for general RM invariants.
+
+An empty result means the supported constraints pass. Check `Code` in program logic and use
+`Message` for diagnostics. `Path` uses RM attribute names; it qualifies locatables by node id when
+possible and uses 1-based positions for repeated ids and members without an id. Collection-level
+issues use the attribute path. Parse warnings are findings at `/`, with the original warning code
+and OPT line and column; an incomplete OPT cannot pass silently.
+
+- Validation covers archetype-root identity and metadata, RM type conformance, existence,
+  cardinality size and occurrences. An attribute not mentioned in the OPT remains unrestricted;
+  an explicit `0..0` existence prohibits it. A null attribute is absent; a non-null empty list is
+  present and subject to cardinality. Every list member must fit one alternative, and all
+  alternatives' occurrence bounds must admit the same assignment. A failed alternative does not
+  contribute issues when another alternative validates the member.
+- Type, name, code, quantity, ordinal and primitive checks are scoped to the node selected by the
+  constraint tree, including applicable `ARCHETYPE_INTERNAL_REF` targets. Archetype slots enforce
+  RM type, archetype identity, and supported `archetype_id/value matches` inclusion and exclusion
+  assertions. Validation cannot check the filling archetype's own definition from a slot alone.
+- String patterns match the whole string with a bounded .NET regex. Temporal checks use the RM ISO
+  8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
+  values from the beginning of their stated precision and normalize explicit offsets; mixed zoned
+  and unzoned times are not comparable. Duration ranges use nominal openEHR magnitudes.
+- Unsupported applicable forms produce `unsupported-constraint`, including external constraint or
+  terminology-set references, negated attributes, unsupported assertion expressions, constrained
+  keyed containers, and semantic uniqueness of distinct RM objects. Validation reports cycles or
+  excessive depth in the constrained portion of the graph. It does not examine unrelated RM fields.
+
+### CNF evidence
+
+Canonical JSON is deserialized only in tests. The matching `nested.en.v1`, `persistent_minimal.en.v1`
+and `composition_evaluation_test` pairs pass, including the supplied no-links variants for the first
+two. Deliberate category mutations fail at `/category/defining_code`. The unchanged
+`nested.en.v1__invalid_opt_doesnt_exist` fixture fails template identity; the unchanged
+`cardinality_of_section__full` fixture has ten sections against an OPT whose `content` cardinality
+allows one. The matching `clinical_content_validation` OPT drops an unaddressable constraint, so it
+is an incomplete-template case, not a positive.
+
+The two `__invalid_wrong_structure` files in the canonical directory are malformed JSON and cannot
+be handed to a typed validator. Other CNF composition fixtures supplied only as XML (including the
+minimal entry combinations), or without a supported matching canonical JSON/OPT pair, are not
+positive validator evidence. The runtime validator has no serialization dependency.
 
 ## Model
 
@@ -83,8 +134,8 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
   `FindByPath` path.
 - `RmAttributeName`: the RM attribute the default is for, such as `value`.
 - `RmTypeName`: the default value's `xsi:type`, such as `DV_PROPORTION`.
-- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on),
-  so the library takes no Reference Model dependency. Line breaks are written as character references
+- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on);
+  the parser does not materialize it as an RM value. Line breaks are written as character references
   where needed, so text containing a carriage return (written in the OPT as `&#xD;`) reads back exactly.
 
 Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name

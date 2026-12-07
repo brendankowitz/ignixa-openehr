@@ -1,0 +1,375 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Collections;
+using System.Globalization;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Templates;
+
+/// <summary>Validates an existing typed composition against an OPT without modifying either input or consulting external services.</summary>
+public static class TemplateValidator
+{
+    /// <summary>Returns deterministic, path-bearing findings. An empty result means the supported constraints pass.</summary>
+    /// <remarks>Keep the RM graph unchanged during validation. Use <see cref="RmValidator"/> separately for general RM invariants.</remarks>
+    public static IReadOnlyList<TemplateValidationIssue> Validate(Composition composition, OperationalTemplate template)
+    {
+        ArgumentNullException.ThrowIfNull(composition);
+        ArgumentNullException.ThrowIfNull(template);
+        var issues = new List<TemplateValidationIssue>();
+        foreach (var issue in template.Issues)
+        {
+            issues.Add(new("/", issue.Code, $"OPT {issue.LineNumber}:{issue.LinePosition}: {issue.Message}"));
+        }
+
+        if (!ConstraintValue.InRange(1, template.Definition.Occurrences))
+        {
+            issues.Add(new("/", "occurrences", "The composition does not satisfy the root occurrence bound."));
+        }
+
+        new Walk(template.TemplateId).Visit(composition, TemplateNode.Root(template), "/", issues);
+        return issues.AsReadOnly();
+    }
+
+    private static string Join(string path, string attribute) => path == "/" ? "/" + attribute : path + "/" + attribute;
+
+    private static string Position(int index) => "[" + (index + 1).ToString(CultureInfo.InvariantCulture) + "]";
+
+    private static string? NodeId(object? value) => (value as Locatable)?.ArchetypeNodeId;
+
+    private static string? PathId(object value) => NodeId(value) is { } id && OperationalTemplate.IsNodeId(id) ? id : null;
+
+    private static bool Conforms(object value, RmTypeInfo? type, string expected, CObject constraint, RmAttributeInfo? storage)
+    {
+        if (type is null)
+        {
+            return ConstraintValue.IsScalarType(value, expected, constraint);
+        }
+
+        return RmTypeConformance.ConformsTo(type, expected) || (value is DvInterval<DvOrdered> interval
+            && storage?.TryResolveValueType(expected, out var closure) is true && type == closure.Storage
+            && (interval.Lower is not null || interval.Upper is not null)
+            && FitsIntervalBound(interval.Lower, closure.Logical.FindAttribute("lower")!)
+            && FitsIntervalBound(interval.Upper, closure.Logical.FindAttribute("upper")!));
+    }
+
+    // DV_ORDERED.normal_range stores a broad CLR closure even when the bounds prove a narrower RM closure.
+    private static bool FitsIntervalBound(DvOrdered? bound, RmAttributeInfo expected) =>
+        bound is null || (RmTypeRegistry.TryGetByClrType(bound.GetType(), out var type) && RmTypeConformance.ConformsTo(type, expected.RmTypeName));
+
+    private static bool MatchesType(object value, RmTypeInfo? type, TemplateNode node, RmAttributeInfo? storage) =>
+        Conforms(value, type, node.Effective.RmTypeName, node.Effective, storage)
+        && (ReferenceEquals(node.UseSite, node.Effective) || Conforms(value, type, node.UseSite.RmTypeName, node.Effective, storage));
+
+    private static bool MatchesId(object value, TemplateNode node) =>
+        node.Effective is ArchetypeSlot || node.NodeId is null || NodeId(value) == node.NodeId;
+
+    private sealed class Walk(string templateId)
+    {
+        private const int MaxDepth = 256;
+        private readonly HashSet<object> _active = new(ReferenceEqualityComparer.Instance);
+
+        public void Visit(object value, TemplateNode node, string path, List<TemplateValidationIssue> issues, RmAttributeInfo? storage = null)
+        {
+            RmTypeRegistry.TryGetByClrType(value.GetType(), out var type);
+            if (!MatchesType(value, type, node, storage))
+            {
+                issues.Add(new(path, "rm-type", $"The value does not conform to {node.Effective.RmTypeName}."));
+                return;
+            }
+
+            if (!MatchesId(value, node))
+            {
+                issues.Add(new(Join(path, "archetype_node_id"), "node-id", "The node id does not match the OPT constraint."));
+                return;
+            }
+
+            if (type is null)
+            {
+                CheckValue(value, node, path, issues);
+                return;
+            }
+
+            if (_active.Count >= MaxDepth)
+            {
+                issues.Add(new(path, "depth-limit", "The constrained graph exceeds the maximum validation depth."));
+                return;
+            }
+
+            if (!_active.Add(value))
+            {
+                issues.Add(new(path, "cycle", "The constrained graph contains a cycle."));
+                return;
+            }
+
+            try
+            {
+                if (node.Effective is CArchetypeRoot root && value is Locatable locatable)
+                {
+                    CheckDetails(locatable, root.ArchetypeId, path == "/" ? templateId : root.TemplateId, path, issues);
+                }
+
+                CheckValue(value, node, path, issues);
+                foreach (var attribute in node.Effective.Children)
+                {
+                    CheckAttribute(value, type, node, attribute, Join(path, attribute.RmAttributeName), issues);
+                }
+
+                if (!ConstraintValue.HasValidTemporalValue(value))
+                {
+                    var lexicalPath = Join(path, "value");
+                    if (!issues.Any(issue => issue.Path == lexicalPath))
+                    {
+                        issues.Add(new(lexicalPath, "temporal", "The RM value is not valid ISO 8601 text."));
+                    }
+                }
+            }
+            finally
+            {
+                _active.Remove(value);
+            }
+        }
+
+        private static void CheckValue(object value, TemplateNode node, string path, List<TemplateValidationIssue> issues)
+        {
+            if (node.Effective is ArchetypeSlot slot)
+            {
+                CheckSlot(value, slot, path, issues);
+                return;
+            }
+
+            if (ConstraintValue.Check(value, node.Effective) is { } failure)
+            {
+                issues.Add(new(path, failure.Code, failure.Message));
+            }
+        }
+
+        private static void CheckDetails(Locatable value, string archetypeId, string? expectedTemplateId, string path, List<TemplateValidationIssue> issues)
+        {
+            var detailsPath = Join(path, "archetype_details");
+            if (value.ArchetypeDetails is not { } details)
+            {
+                issues.Add(new(detailsPath, "archetype-details", "An archetype root requires archetype details."));
+                return;
+            }
+
+            if (details.ArchetypeId?.Value != archetypeId)
+            {
+                issues.Add(new(Join(detailsPath, "archetype_id"), "archetype-id", "The archetype details do not identify the expected archetype."));
+            }
+
+            if (expectedTemplateId is not null && details.TemplateId?.Value != expectedTemplateId)
+            {
+                issues.Add(new(Join(detailsPath, "template_id"), "template-id", "The template id does not match the OPT."));
+            }
+
+            if (string.IsNullOrWhiteSpace(details.RmVersion))
+            {
+                issues.Add(new(Join(detailsPath, "rm_version"), "archetype-details", "Archetype details must contain an RM version."));
+            }
+        }
+
+        private static void CheckSlot(object value, ArchetypeSlot slot, string path, List<TemplateValidationIssue> issues)
+        {
+            if (value is not Locatable locatable || NodeId(value) is not { } id || !OperationalTemplate.IsArchetypeId(id))
+            {
+                issues.Add(new(path, "slot", "An archetype slot requires a locatable with an archetype id."));
+                return;
+            }
+
+            CheckDetails(locatable, id, expectedTemplateId: null, path, issues);
+            if (ConstraintValue.CheckSlot(slot, id) is { } failure)
+            {
+                issues.Add(new(path, failure.Code, failure.Message));
+            }
+        }
+
+        private void CheckAttribute(object owner, RmTypeInfo type, TemplateNode node, CAttribute attribute, string path, List<TemplateValidationIssue> issues)
+        {
+            if (type.FindAttribute(attribute.RmAttributeName) is not { } member)
+            {
+                issues.Add(new(path, "unknown-attribute", $"No such RM attribute exists on {type.RmName}."));
+                return;
+            }
+
+            if (attribute.MatchNegated is true)
+            {
+                issues.Add(new(path, "unsupported-constraint", "Negated attribute matching is not supported."));
+                return;
+            }
+
+            var value = member.Get(owner);
+            if (!ConstraintValue.InRange(value is null ? 0 : 1, attribute.Existence))
+            {
+                issues.Add(new(path, "existence", value is null ? "The OPT requires this attribute." : "The OPT does not allow this attribute."));
+                return;
+            }
+
+            if (value is null)
+            {
+                return;
+            }
+
+            var descent = TemplateConstraintResolver.Children(node, attribute);
+            if (descent.Issue is { } issue)
+            {
+                issues.Add(new(path, "internal-reference", issue.Message));
+                return;
+            }
+
+            // The RM determines the actual shape. Some OPTs describe lists using C_SINGLE_ATTRIBUTE.
+            if (!member.IsContainer)
+            {
+                if (attribute.IsMultiple)
+                {
+                    issues.Add(new(path, "cardinality", "The OPT declares a collection for a scalar RM attribute."));
+                }
+                else if (descent.Nodes.Count != 0)
+                {
+                    var valuePath = PathId(value) is { } id ? path + "[" + id + "]" : path;
+                    Match(value, member, descent.Nodes, valuePath, single: true, issues);
+                }
+
+                return;
+            }
+
+            if (value is IList list)
+            {
+                CheckCollection(list, member, attribute.Cardinality, descent.Nodes, path, issues);
+                return;
+            }
+
+            issues.Add(new(path, "unsupported-constraint", "OPT constraints on keyed RM containers are not supported."));
+        }
+
+        private void CheckCollection(
+            IList list,
+            RmAttributeInfo member,
+            Cardinality? cardinality,
+            IReadOnlyList<TemplateNode> nodes,
+            string path,
+            List<TemplateValidationIssue> issues)
+        {
+            var idCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var memberCount = 0;
+            foreach (var item in list)
+            {
+                if (item is not null)
+                {
+                    memberCount++;
+                }
+
+                if (NodeId(item) is { } id)
+                {
+                    idCounts[id] = idCounts.GetValueOrDefault(id) + 1;
+                }
+            }
+
+            if (cardinality is not null && !ConstraintValue.InRange(memberCount, cardinality.Interval))
+            {
+                issues.Add(new(path, "cardinality", "The collection size is outside the OPT cardinality."));
+            }
+
+            var candidates = new List<List<int>>(list.Count);
+            var unique = cardinality?.IsUnique is true ? new HashSet<object>() : null;
+            for (var i = 0; i < list.Count; i++)
+            {
+                var item = list[i];
+                if (item is null)
+                {
+                    issues.Add(new(path + Position(i), "null-member", "A collection member must not be null."));
+                    continue;
+                }
+
+                var itemPath = PathId(item) is { } id
+                    ? path + "[" + id + "]" + (idCounts[id] > 1 ? Position(i) : "")
+                    : path + Position(i);
+                if (unique is not null && !unique.Add(item))
+                {
+                    issues.Add(new(itemPath, "cardinality", "The collection does not permit duplicate members."));
+                }
+
+                if (nodes.Count != 0)
+                {
+                    candidates.Add(Match(item, member, nodes, itemPath, single: false, issues));
+                }
+            }
+
+            if (unique is { Count: > 1 } && unique.Any(item => RmTypeRegistry.TryGetByClrType(item.GetType(), out var type) && !type.IsEnumeration))
+            {
+                issues.Add(new(path, "unsupported-constraint", "Semantic uniqueness of RM objects cannot be established."));
+            }
+
+            if (nodes.Count != 0 && candidates.All(m => m.Count != 0) && !OccurrenceAssignment.IsFeasible(candidates, nodes))
+            {
+                issues.Add(new(path, "occurrences", "No assignment of collection members satisfies the OPT occurrence bounds."));
+            }
+        }
+
+        private List<int> Match(
+            object value, RmAttributeInfo member, IReadOnlyList<TemplateNode> nodes, string path, bool single, List<TemplateValidationIssue> issues)
+        {
+            RmTypeRegistry.TryGetByClrType(value.GetType(), out var type);
+            List<int> matches = [];
+            List<TemplateValidationIssue>? closest = null;
+            var typeMatched = false;
+            var idMatched = false;
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                var node = nodes[i];
+                if (!MatchesType(value, type, node, member))
+                {
+                    continue;
+                }
+
+                typeMatched = true;
+                if (!MatchesId(value, node))
+                {
+                    continue;
+                }
+
+                idMatched = true;
+                if (single && !ConstraintValue.InRange(1, node.Occurrences))
+                {
+                    continue;
+                }
+
+                var branch = new List<TemplateValidationIssue>();
+                Visit(value, node, path, branch, member);
+                if (branch.Count == 0)
+                {
+                    matches.Add(i);
+                    if (single)
+                    {
+                        return matches;
+                    }
+                }
+                else if (closest is null || branch.Count < closest.Count)
+                {
+                    closest = branch;
+                }
+            }
+
+            if (matches.Count == 0)
+            {
+                if (closest is not null)
+                {
+                    issues.AddRange(closest);
+                }
+                else
+                {
+                    issues.Add((typeMatched, idMatched) switch
+                    {
+                        (false, _) => new(path, "rm-type", "The RM type does not match any permitted alternative."),
+                        (true, false) => new(Join(path, "archetype_node_id"), "node-id", "The node id does not match any permitted alternative."),
+                        _ => new(path, "occurrences", "No matching alternative permits this occurrence."),
+                    });
+                }
+            }
+
+            return matches;
+        }
+    }
+}
