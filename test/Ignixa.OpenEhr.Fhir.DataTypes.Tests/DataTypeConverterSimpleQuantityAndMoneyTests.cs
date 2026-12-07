@@ -94,11 +94,14 @@ public class DataTypeConverterSimpleQuantityAndMoneyTests
     }
 
     [Fact]
-    public void GivenAmountWithoutUnitsSystem_WhenToFhirMoney_ThenLossless()
+    public void GivenAmountWithoutUnitsSystem_WhenToFhirMoney_ThenUnmappedAtNotIso4217Row()
     {
         var source = new DvQuantity { Magnitude = 125.0, Units = "EUR" };
 
-        _converter.ToFhir(source, "Money", ConversionOptions.Default).ShouldBeLossless("Money", """{"value":125,"currency":"EUR"}""");
+        var result = _converter.ToFhir(source, "Money", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("DV_QUANTITY.units_system", MoneyRow + "units_system.not-iso-4217"));
     }
 
     [Fact]
@@ -162,7 +165,7 @@ public class DataTypeConverterSimpleQuantityAndMoneyTests
     [InlineData(null)]
     public void GivenNonCurrencyUnits_WhenToFhirMoney_ThenUnmappedAtMoneyUnitsRow(string? units)
     {
-        var result = _converter.ToFhir(new DvQuantity { Magnitude = 1, Units = units }, "Money", ConversionOptions.Default);
+        var result = _converter.ToFhir(new DvQuantity { Magnitude = 1, Units = units, UnitsSystem = Iso4217 }, "Money", ConversionOptions.Default);
 
         result.ShouldBeUnmapped();
         result.ShouldHaveIssues(Fatal("DV_QUANTITY.units", MoneyRow + "units"));
@@ -177,6 +180,7 @@ public class DataTypeConverterSimpleQuantityAndMoneyTests
         {
             Magnitude = 10,
             Units = "USD",
+            UnitsSystem = Iso4217,
             MagnitudeStatus = "<",
             Accuracy = 0.5,
             AccuracyIsPercent = false,
@@ -199,7 +203,7 @@ public class DataTypeConverterSimpleQuantityAndMoneyTests
     [Fact]
     public void GivenNegativePrecisionBelowMinusOne_WhenToFhirMoney_ThenUnmappedAtMoneyPrecisionRow()
     {
-        var result = _converter.ToFhir(new DvQuantity { Magnitude = 1, Units = "EUR", Precision = -2 }, "Money", ConversionOptions.Default);
+        var result = _converter.ToFhir(new DvQuantity { Magnitude = 1, Units = "EUR", UnitsSystem = Iso4217, Precision = -2 }, "Money", ConversionOptions.Default);
 
         result.ShouldBeUnmapped();
         result.ShouldHaveIssues(Fatal("DV_QUANTITY.precision", MoneyRow + "precision"));

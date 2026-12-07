@@ -24,11 +24,11 @@ namespace Ignixa.OpenEhr.Fhir.DataTypes;
 /// <para>
 /// Money has no system element. IG f2e891a row <c>dv-quantity.money.units_system</c> is lossless/lossless:
 /// <c>currency</c>'s required binding entails ISO 4217, and reading Money supplies the same constant back,
-/// so an ISO 4217 <c>units_system</c> is carried without an issue (the RI at 048cb61 still reports it). Any
-/// other system is refused under <c>units_system[not-iso-4217]</c>. That row also refuses an <b>absent</b>
-/// <c>units_system</c>; this converter still accepts one as ISO 4217, a known divergence kept until the
-/// absent case is decided separately. <c>units_display_name</c> travels in the <c>rendered-value</c>
-/// extension on <c>_currency</c>, which <c>rendered-value</c>'s <c>code</c> context allows.
+/// so an explicit ISO 4217 <c>units_system</c> is carried without an issue (the RI at 048cb61 still reports
+/// it). Only that explicit system is accepted; a different or absent system is refused under
+/// <c>units_system[not-iso-4217]</c>, because an absent openEHR <c>units_system</c> means UCUM.
+/// <c>units_display_name</c> travels in the <c>rendered-value</c> extension on <c>_currency</c>, which
+/// <c>rendered-value</c>'s <c>code</c> context allows.
 /// </para>
 /// <para>
 /// DV_ORDINAL and DV_SCALE have no data-type converter. The IG maps them only inside an archetype-aware
@@ -344,13 +344,12 @@ public sealed partial class DataTypeConverter
             AddFatal(issues, $"{path}.magnitude", MoneyRow + "magnitude", $"magnitude {source.Magnitude} is not a finite number.");
         }
 
-        // IG row units_system is lossless/lossless: Money has no system element, but currency's required
-        // binding entails ISO 4217 and MoneyToOpenEhr supplies the same constant back, so nothing is lost. An
-        // absent units_system is still accepted as ISO 4217 here (see the type remarks); any other system names
-        // units that are not a currency.
-        if (!string.IsNullOrWhiteSpace(source.UnitsSystem) && source.UnitsSystem != Iso4217)
+        // Money's currency binding entails ISO 4217, but absent openEHR units_system means UCUM. Require an
+        // explicit ISO 4217 system under the IG's not-iso-4217 row.
+        if (source.UnitsSystem != Iso4217)
         {
-            AddFatal(issues, $"{path}.units_system", MoneyRow + "units_system.not-iso-4217", $"units_system '{source.UnitsSystem}' is not {Iso4217}, so the quantity is not an amount of money.");
+            string system = source.UnitsSystem is null ? "absent (defaults to UCUM)" : $"'{source.UnitsSystem}'";
+            AddFatal(issues, $"{path}.units_system", MoneyRow + "units_system.not-iso-4217", $"units_system {system} is not {Iso4217}, so the quantity is not an amount of money.");
         }
 
         if (source.Units is null || !CurrencyCode().IsMatch(source.Units))

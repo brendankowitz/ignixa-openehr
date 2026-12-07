@@ -98,7 +98,7 @@ sidecar claims.
 | `dv-duration-to-duration/02-multi-component` FHIR to openEHR | as above | Lossless (same row) |
 | `dv-duration-to-duration/03-negative` FHIR to openEHR | as above | Lossless (same row) |
 | `dv-multimedia-to-attachment/02-gaps` openEHR to FHIR | Lossy | Unmapped, issue `DV_MULTIMEDIA.compression_algorithm[not-decompressible]` (row `dv-multimedia-compression-algorithm-not-decompressible`); the fixture's data `iVBORw0KGgo=` is a PNG signature, not a gzip stream |
-| `dv-quantity-to-money/01-consultation-fee` openEHR to FHIR | Lossy, warns that the ISO 4217 `units_system` is not carried | Lossless (row `dv-quantity-money-units-system`, lossless/lossless): currency's required binding entails ISO 4217, and reading Money supplies the same constant back |
+| `dv-quantity-to-money/01-consultation-fee` openEHR to FHIR | Lossy, warns that the ISO 4217 `units_system` is not carried | Lossless for the fixture's explicit ISO 4217 system (row `dv-quantity-money-units-system`, lossless/lossless): currency's required binding entails ISO 4217, and reading Money supplies the same constant back |
 | `dv-uri-to-uri/01-web-address` FHIR to openEHR | Lossy via the `361566d` DV_EHR_URI/`Reference.reference` row | Lossless (row `dv-uri-value`); `f2e891a` retargeted the row to `uri` |
 | `null-flavour-to-data-absent-reason/01-masked` both directions | Lossy via the ELEMENT.null_flavour/iso21090 row | Lossless (row `fhir-iso21090-nullflavor`, now a FHIR-only inventory row; the fixtures carry no v3 extension) |
 | `null-flavour-to-data-absent-reason/02-no-information` FHIR to openEHR | as above | Lossless (same row) |
@@ -110,8 +110,8 @@ The fixtures do not exercise Money's other `f2e891a` rows; the unit tests in
 lossless/lossless), and a round-trip test covers this for both R4 and R5. It refuses a `units_system` other
 than ISO 4217 (row `dv-quantity.money.units_system.not-iso-4217`). For `magnitude_status`, `accuracy`,
 `normal_range`, `other_reference_ranges` and `normal_status`, it reports the drop at the matching
-`dv-quantity.money.*` row. One divergence remains: the not-iso-4217 row also refuses a Money-bound
-`DV_QUANTITY` that has no `units_system`, but the converter still accepts it as lossless.
+`dv-quantity.money.*` row. The not-iso-4217 row accepts only an explicit ISO 4217 `units_system`; it also
+refuses an absent system because openEHR defaults that absence to UCUM.
 
 ### Fidelity choices the IG leaves open
 
