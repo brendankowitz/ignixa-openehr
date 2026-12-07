@@ -1,0 +1,151 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Globalization;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Domain.Storage;
+
+/// <summary>
+/// One version to commit. The shape is validated on construction: a create has no expected preceding version and
+/// is trunk version 1, an update or delete names the version it follows, only a delete has no data (and exactly the
+/// delete carries the <see cref="OpenEhrTerms.LifecycleDeleted"/> lifecycle state), the data matches the kind, and
+/// the version uid belongs to the versioned object. Whether the expected preceding version is still the latest is
+/// decided by the store at commit time.
+/// </summary>
+public sealed record VersionWrite
+{
+    /// <summary>Initializes a new instance of the <see cref="VersionWrite"/> class.</summary>
+    /// <param name="kind">The kind of the versioned object.</param>
+    /// <param name="versionedObjectUid">The versioned object's uid; it must be the object id part of <paramref name="uid"/>.</param>
+    /// <param name="operation">What the version does.</param>
+    /// <param name="uid">The new version's uid; trunk version must be latest plus one (checked by the store).</param>
+    /// <param name="expectedPrecedingVersionUid">The version this one follows; null exactly for a create.</param>
+    /// <param name="commitAudit">The version's commit audit.</param>
+    /// <param name="lifecycleState">The version lifecycle state code.</param>
+    /// <param name="timeCommitted">When the version is committed.</param>
+    /// <param name="data">The content; null exactly for a delete.</param>
+    /// <param name="subject">For an EHR_STATUS write, the subject the EHR is to be linked to; null removes the link.</param>
+    /// <exception cref="ArgumentException">The arguments are inconsistent.</exception>
+    public VersionWrite(
+        VersionedObjectKind kind,
+        Guid versionedObjectUid,
+        VersionOperation operation,
+        ObjectVersionId uid,
+        ObjectVersionId? expectedPrecedingVersionUid,
+        AuditDetails commitAudit,
+        string lifecycleState,
+        DateTimeOffset timeCommitted,
+        Locatable? data,
+        SubjectKey? subject = null)
+    {
+        ArgumentNullException.ThrowIfNull(uid);
+        ArgumentNullException.ThrowIfNull(commitAudit);
+        ArgumentException.ThrowIfNullOrEmpty(lifecycleState);
+        ValidateOperationShape(operation, uid, expectedPrecedingVersionUid, lifecycleState, data);
+        ValidateKind(kind, data, subject);
+        if (!Guid.TryParse(uid.ObjectIdPart, out Guid uidObject) || uidObject != versionedObjectUid)
+        {
+            throw new ArgumentException(
+                $"The version uid '{uid}' does not belong to versioned object '{versionedObjectUid:D}'.",
+                nameof(uid));
+        }
+
+        Kind = kind;
+        VersionedObjectUid = versionedObjectUid;
+        Operation = operation;
+        Uid = uid;
+        ExpectedPrecedingVersionUid = expectedPrecedingVersionUid;
+        CommitAudit = commitAudit;
+        LifecycleState = lifecycleState;
+        TimeCommitted = timeCommitted;
+        Data = data;
+        Subject = subject;
+    }
+
+    /// <summary>Gets the kind of the versioned object.</summary>
+    public VersionedObjectKind Kind { get; }
+
+    /// <summary>Gets the versioned object's uid.</summary>
+    public Guid VersionedObjectUid { get; }
+
+    /// <summary>Gets what the version does.</summary>
+    public VersionOperation Operation { get; }
+
+    /// <summary>Gets the new version's uid.</summary>
+    public ObjectVersionId Uid { get; }
+
+    /// <summary>Gets the version this one follows; null exactly for a create.</summary>
+    public ObjectVersionId? ExpectedPrecedingVersionUid { get; }
+
+    /// <summary>Gets the version's commit audit.</summary>
+    public AuditDetails CommitAudit { get; }
+
+    /// <summary>Gets the version lifecycle state code.</summary>
+    public string LifecycleState { get; }
+
+    /// <summary>Gets when the version is committed.</summary>
+    public DateTimeOffset TimeCommitted { get; }
+
+    /// <summary>Gets the content; null exactly for a delete.</summary>
+    public Locatable? Data { get; }
+
+    /// <summary>Gets the subject link to set for an EHR_STATUS write; null removes the link.</summary>
+    public SubjectKey? Subject { get; }
+
+    private static void ValidateOperationShape(
+        VersionOperation operation,
+        ObjectVersionId uid,
+        ObjectVersionId? expectedPreceding,
+        string lifecycleState,
+        Locatable? data)
+    {
+        bool isCreate = operation == VersionOperation.Create;
+        bool isDelete = operation == VersionOperation.Delete;
+        if (isCreate == (expectedPreceding is not null))
+        {
+            throw new ArgumentException(
+                "A create must have no expected preceding version, and an update or delete must have one.",
+                nameof(expectedPreceding));
+        }
+
+        if (isCreate && uid.TrunkVersion != 1)
+        {
+            throw new ArgumentException(
+                $"A create must be trunk version 1, not {uid.TrunkVersion.ToString(CultureInfo.InvariantCulture)}.",
+                nameof(uid));
+        }
+
+        if (isDelete != (data is null))
+        {
+            throw new ArgumentException("Only a delete has no data.", nameof(data));
+        }
+
+        if (isDelete != (lifecycleState == OpenEhrTerms.LifecycleDeleted))
+        {
+            throw new ArgumentException(
+                $"Only a delete has the lifecycle state '{OpenEhrTerms.LifecycleDeleted}' (deleted).", nameof(lifecycleState));
+        }
+    }
+
+    private static void ValidateKind(VersionedObjectKind kind, Locatable? data, SubjectKey? subject)
+    {
+        bool dataMatchesKind = kind switch
+        {
+            VersionedObjectKind.Composition => data is null or Composition,
+            VersionedObjectKind.EhrStatus => data is null or EhrStatus,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown versioned object kind."),
+        };
+        if (!dataMatchesKind)
+        {
+            throw new ArgumentException($"The data is a {data!.GetType().Name}, which is not a {kind}.", nameof(data));
+        }
+
+        if (subject is not null && kind != VersionedObjectKind.EhrStatus)
+        {
+            throw new ArgumentException("Only an EHR_STATUS write has a subject.", nameof(subject));
+        }
+    }
+}

@@ -1,0 +1,21 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Domain.Templates;
+
+namespace Ignixa.OpenEhr.Domain.Storage;
+
+/// <summary>Stores operational templates per tenant.</summary>
+public interface ITemplateStore
+{
+    /// <summary>Adds <paramref name="templateRecord"/>; returns false, changing nothing, if its template id already exists.</summary>
+    Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken);
+
+    /// <summary>Gets the template by ordinal template id, or null if there is none.</summary>
+    Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken);
+
+    /// <summary>Lists the tenant's templates ordered by template id (ordinal).</summary>
+    Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken);
+}

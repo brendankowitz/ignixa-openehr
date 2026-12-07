@@ -1,0 +1,54 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Domain.Storage;
+
+/// <summary>
+/// The outcome of <see cref="IOpenEhrUnitOfWork.CommitAsync"/>. Every case other than <see cref="Committed"/> is a
+/// failed precondition: nothing from the contribution or the ingestion write was applied.
+/// </summary>
+public abstract record CommitResult
+{
+    // Closed hierarchy: only the nested records derive from this type.
+    private CommitResult()
+    {
+    }
+
+    /// <summary>The contribution (and any ingestion write) was applied.</summary>
+    public sealed record Committed(ContributionRecord Contribution) : CommitResult;
+
+    /// <summary>
+    /// An update's expected preceding version is not the latest (412 semantics). <paramref name="LatestVersionUid"/>
+    /// is the latest version.
+    /// </summary>
+    public sealed record VersionConflict(Guid VersionedObjectUid, ObjectVersionId? LatestVersionUid) : CommitResult;
+
+    /// <summary>A delete's expected preceding version is not the latest (409 semantics).</summary>
+    public sealed record NotLatest(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
+
+    /// <summary>An update or delete targets a versioned object that does not exist in the EHR.</summary>
+    public sealed record VersionedObjectNotFound(Guid VersionedObjectUid) : CommitResult;
+
+    /// <summary>A create targets a versioned object uid that already exists.</summary>
+    public sealed record VersionedObjectAlreadyExists(Guid VersionedObjectUid) : CommitResult;
+
+    /// <summary>The contribution is for an EHR that does not exist in the tenant (and no new EHR was given).</summary>
+    public sealed record EhrNotFound(Guid EhrId) : CommitResult;
+
+    /// <summary>A new EHR was given with an EHR id that already exists in the tenant.</summary>
+    public sealed record EhrAlreadyExists(Guid EhrId) : CommitResult;
+
+    /// <summary>Another EHR in the tenant is already linked to the subject.</summary>
+    public sealed record SubjectAlreadyLinked(SubjectKey Subject, Guid ExistingEhrId) : CommitResult;
+
+    /// <summary>An update or delete names a kind different from the stored versioned object's kind.</summary>
+    public sealed record KindMismatch(Guid VersionedObjectUid) : CommitResult;
+
+    /// <summary>The ingestion write's receipt is already <see cref="ReceiptState.Committed"/>.</summary>
+    public sealed record ReceiptAlreadyCommitted(SourceVersionKey Key) : CommitResult;
+}

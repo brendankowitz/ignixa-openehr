@@ -1,0 +1,41 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Domain.Storage;
+
+/// <summary>
+/// Reads versioned objects and their versions. Every lookup is scoped to (tenant, EHR): an object of another EHR or
+/// tenant is "not found". Returned RM objects are independent copies.
+/// </summary>
+public interface IVersionedObjectStore
+{
+    /// <summary>Gets the versioned object, or null if the EHR has none with <paramref name="uid"/>.</summary>
+    Task<VersionedObjectRecord?> GetVersionedObjectAsync(
+        TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
+
+    /// <summary>Gets the latest version, or null if the versioned object does not exist.</summary>
+    Task<VersionRecord?> GetLatestVersionAsync(
+        TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the version whose uid equals <paramref name="versionUid"/> exactly (including the creating system id), or
+    /// null if there is none in the EHR.
+    /// </summary>
+    Task<VersionRecord?> GetVersionAsync(
+        TenantId tenantId, Guid ehrId, ObjectVersionId versionUid, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the version with the greatest <see cref="VersionRecord.TimeCommitted"/> not after <paramref name="time"/>,
+    /// or null if there is none.
+    /// </summary>
+    Task<VersionRecord?> GetVersionAtTimeAsync(
+        TenantId tenantId, Guid ehrId, Guid uid, DateTimeOffset time, CancellationToken cancellationToken);
+
+    /// <summary>Gets all versions ordered by <see cref="VersionRecord.Version"/> ascending; empty if the object is unknown.</summary>
+    Task<IReadOnlyList<VersionRecord>> GetVersionsAsync(
+        TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
+}
