@@ -15,6 +15,9 @@ public class RmValidatorTemporalTests
     [InlineData("2024-02-29")]
     [InlineData("2000-02-29")]
     [InlineData("2021-12-31")]
+    [InlineData("202101")]
+    [InlineData("0000")]
+    [InlineData("0000-02-29")]
     public void GivenDvDateWithValidValue_WhenValidate_ThenNoIssues(string value)
     {
         RmValidator.Validate(new DvDate { Value = value }).ShouldBeEmpty();
@@ -29,9 +32,9 @@ public class RmValidatorTemporalTests
     [InlineData("2021-13-01")]
     [InlineData("2021-00-10")]
     [InlineData("2021-01-00")]
-    [InlineData("0000-01-01")]
     [InlineData("2021-1-1")]
-    [InlineData("202101")]
+    [InlineData("202113")]
+    [InlineData("0000-02-30")]
     [InlineData("2021-01-01T10:00")]
     [InlineData("not-a-date")]
     [InlineData("")]
@@ -97,6 +100,8 @@ public class RmValidatorTemporalTests
     [InlineData("2021-10-22T15:34:09-03")]
     [InlineData("2021-10-22T15:34:09+0530")]
     [InlineData("20200101T103000Z")]
+    [InlineData("202001")]
+    [InlineData("0000-01-01T00:00Z")]
     public void GivenDvDateTimeWithValidValue_WhenValidate_ThenNoIssues(string value)
     {
         RmValidator.Validate(RmSamples.DateTime(value)).ShouldBeEmpty();
@@ -115,6 +120,8 @@ public class RmValidatorTemporalTests
     [InlineData("2020-01-01T10:00:00+05:")]
     [InlineData("2020-01-01T10:00:00UTC")]
     [InlineData("2020-01T10:00")]
+    [InlineData("202001T10:00")]
+    [InlineData("202001T1000")]
     [InlineData("2020-01-01 10:00")]
     [InlineData("2020-01-01T")]
     [InlineData("")]

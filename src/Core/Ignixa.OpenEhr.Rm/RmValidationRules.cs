@@ -32,7 +32,8 @@ public static class RmValidationRules
 
     /// <summary>
     /// <c>DV_DATE.value</c> or an <c>Iso8601_date</c> attribute is not an openEHR ISO 8601 date (<c>YYYY</c>,
-    /// <c>YYYY-MM</c>, <c>YYYY-MM-DD</c>, <c>YYYYMMDD</c>) of a real calendar day; see <see cref="Iso8601Date"/>.
+    /// <c>YYYY-MM</c>, <c>YYYY-MM-DD</c>, <c>YYYYMM</c>, <c>YYYYMMDD</c>, years <c>0000</c> to <c>9999</c>) of a real
+    /// proleptic Gregorian day; see <see cref="Iso8601Date"/>.
     /// </summary>
     public const string Iso8601Date = "iso8601_date";
 

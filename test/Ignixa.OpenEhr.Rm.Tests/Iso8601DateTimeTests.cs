@@ -19,6 +19,9 @@ public class Iso8601DateTimeTests
     [InlineData("20200101T1030", TemporalPrecision.Minute)]
     [InlineData("2020-01-01T10:30:00.5", TemporalPrecision.FractionalSecond)]
     [InlineData("2020-01-01T10:30:00,125", TemporalPrecision.FractionalSecond)]
+    [InlineData("202001", TemporalPrecision.Month)]
+    [InlineData("0000", TemporalPrecision.Year)]
+    [InlineData("0000-02-29T23:59:59", TemporalPrecision.Second)]
     public void GivenValidDateTimeWithoutOffset_WhenParsed_ThenPrecisionMatchesAndOffsetIsNull(
         string text, TemporalPrecision precision)
     {
@@ -91,6 +94,8 @@ public class Iso8601DateTimeTests
     [InlineData("2020T10")]
     [InlineData("2020-01T10")]
     [InlineData("2020-01T10:30:00Z")]
+    [InlineData("202001T10")]
+    [InlineData("202001T1030")]
     public void GivenPartialDateWithTime_WhenTryParsed_ThenRejectedBecauseTimeNeedsACompleteDate(string text)
     {
         Iso8601DateTime.TryParse(text, out _).ShouldBeFalse();
@@ -115,6 +120,22 @@ public class Iso8601DateTimeTests
         result.Offset.ShouldBe(TimeSpan.FromHours(2));
     }
 
+    [Theory]
+    [InlineData("202013")]
+    [InlineData("202000")]
+    [InlineData("0000-02-30T10:00")]
+    public void GivenCompactOrYearZeroDateOutsideTheCalendar_WhenTryParsed_ThenRejected(string text)
+    {
+        Iso8601DateTime.TryParse(text, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenYearZero_WhenConvertedToDateTimeOffset_ThenArgumentOutOfRangeBecauseDateTimeOffsetStartsAtYearOne()
+    {
+        Iso8601DateTime dateTime = Iso8601DateTime.Parse("0000-06-01T12:00Z");
+
+        Should.Throw<ArgumentOutOfRangeException>(() => dateTime.ToDateTimeOffset(TimeSpan.Zero));
+    }
     [Fact]
     public void GivenYearOnlyDateTime_WhenConvertedToDateTimeOffset_ThenMonthAndDayAreOne()
     {
