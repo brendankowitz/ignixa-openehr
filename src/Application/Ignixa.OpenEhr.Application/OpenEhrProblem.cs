@@ -22,6 +22,11 @@ namespace Ignixa.OpenEhr.Application;
 /// returns <see cref="NotSupported"/>. The <c>versioned_composition</c> routes always carry the versioned object uid, so
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
+/// <para>
+/// On the versioned-object routes, <c>/version</c> selects by time or defaults to the latest;
+/// <c>/version/{version_uid}</c> selects by uid alone. Parsing <c>version_at_time</c> is the Api layer's responsibility:
+/// the handlers receive a nullable <see cref="DateTimeOffset"/>, so malformed time text cannot produce a handler error.
+/// </para>
 /// <list type="table">
 /// <listheader><term>Endpoint</term><description>Case: status (headers)</description></listheader>
 /// <item>
@@ -125,16 +130,19 @@ namespace Ignixa.OpenEhr.Application;
 /// </description>
 /// </item>
 /// <item>
-/// <term>
-/// <c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version[?version_at_time=...]</c>,
-/// <c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version/{version_uid}</c>
-/// </term>
+/// <term><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version[?version_at_time=...]</c></term>
 /// <description>
-/// 200 with the VERSION (the latest when no version is selected). A deleted version is not a problem: it is answered 200
-/// as the deleted VERSION (lifecycle state 523 and its commit audit), whether selected by uid, by time or as the latest.
-/// <see cref="Invalid"/> (a malformed version uid, or one together with <c>version_at_time</c>): 400.
-/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the uid, the composition has
-/// no version with the version uid, or none at the time): 404.
+/// 200 with the latest VERSION or the VERSION current at the requested time, including a deleted VERSION (lifecycle
+/// state 523 and its commit audit). <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition
+/// with the object uid, or the composition had no version at the requested time): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version/{version_uid}</c></term>
+/// <description>
+/// 200 with the specified VERSION, including a deleted VERSION. <see cref="Invalid"/> (malformed version uid): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the object uid, or that
+/// composition has no such version, including a version uid belonging to another object or EHR): 404.
 /// </description>
 /// </item>
 /// <item>
@@ -152,14 +160,19 @@ namespace Ignixa.OpenEhr.Application;
 /// </description>
 /// </item>
 /// <item>
-/// <term>
-/// <c>GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=...]</c>,
-/// <c>GET /ehr/{ehr_id}/versioned_ehr_status/version/{version_uid}</c>
-/// </term>
+/// <term><c>GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=...]</c></term>
 /// <description>
-/// 200 with the VERSION (the latest when no version is selected); an EHR_STATUS cannot be deleted, so it is never a
-/// deleted one. <see cref="Invalid"/> (a malformed version uid, or one together with <c>version_at_time</c>): 400.
-/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (no version with the version uid, or none at the time): 404.
+/// 200 with the latest VERSION or the VERSION current at the requested time. Every EHR has an EHR_STATUS and it cannot
+/// be deleted. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (only when the status had no version at the
+/// requested time): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_ehr_status/version/{version_uid}</c></term>
+/// <description>
+/// 200 with the specified EHR_STATUS VERSION. <see cref="Invalid"/> (malformed version uid): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR's status has no such version, including a version
+/// uid belonging to another object or EHR): 404.
 /// </description>
 /// </item>
 /// </list>
