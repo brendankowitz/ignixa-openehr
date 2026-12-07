@@ -148,14 +148,9 @@ internal sealed record VersionPlan(
     }
 
     /// <summary>
-    /// Returns the plan's own copy of <paramref name="content"/> with the server's values in place, once that copy
-    /// satisfies the RM; or null, with the reasons in <paramref name="errors"/>. The caller's object is only read, by the
-    /// serializer, which locates a failure by declared attribute names and list indices alone; the validator, whose paths
-    /// follow the runtime containers, sees only the copy, whose containers are the reader's own lists and dictionaries.
-    /// Content with no canonical JSON form (a null container element, a value JSON cannot hold, an object of an
-    /// unregistered type) is reported at its path. What the server fills in itself is not reported, since the copy is
-    /// checked with it in place: a create's uid (always replaced by the new version uid, whatever the caller sent;
-    /// LOCATABLE.uid is optional otherwise) and an EHR_STATUS's missing subject (PARTY_SELF).
+    /// Returns the plan's validated copy of <paramref name="content"/>, or null with the reasons in
+    /// <paramref name="errors"/>. A create's snapshot omits the root uid, which the server assigns.
+    /// The validator sees only the JSON reader's containers, with an absent EHR_STATUS subject defaulted to PARTY_SELF.
     /// </summary>
     private static T? ValidatedCopy<T>(T content, VersionOperation operation, List<string> errors)
         where T : Locatable
@@ -165,7 +160,7 @@ internal sealed record VersionPlan(
         // The serializer and the validator throw for an object whose own type is not a registered RM type, and an
         // in-process caller can pass an unregistered CLR subtype; that is invalid input like any other. Objects of such
         // types nested deeper fail the copy below, at their path.
-        if (!RmTypeRegistry.TryGetByClrType(content.GetType(), out _))
+        if (!RmTypeRegistry.TryGetByClrType(content.GetType(), out RmTypeInfo? type))
         {
             errors.Add("/: the content is not of a registered RM type.");
             return null;
@@ -174,7 +169,7 @@ internal sealed record VersionPlan(
         T copy;
         try
         {
-            copy = ContentSnapshot.Of(content);
+            copy = ContentSnapshot.Of(operation == VersionOperation.Create ? ShallowCopyWithoutUid(content, type) : content);
         }
         catch (OpenEhrJsonException ex)
         {
@@ -184,18 +179,11 @@ internal sealed record VersionPlan(
             return null;
         }
 
-        if (operation == VersionOperation.Create)
-        {
-            copy.Uid = null;
-        }
-
         if (copy is EhrStatus status)
         {
             status.Subject ??= new PartySelf();
         }
 
-        // The copy is a tree, so an object the caller used in two places (say an incomplete uid that is also a reference
-        // id deeper in) is checked at each of them, not only where the server replaces it.
         List<string> missing = [.. RmValidator.CheckMandatory(copy).Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];
         if (missing.Count > 0)
         {
@@ -204,6 +192,22 @@ internal sealed record VersionPlan(
         }
 
         return copy;
+    }
+
+    // Omit the attribute, not the uid instance: a nested reference to that same instance must still be serialized.
+    private static T ShallowCopyWithoutUid<T>(T content, RmTypeInfo type)
+        where T : Locatable
+    {
+        var root = (T)type.Create();
+        foreach (RmAttributeInfo attribute in type.Attributes)
+        {
+            if (attribute.Name != "uid")
+            {
+                attribute.Set(root, attribute.Get(content));
+            }
+        }
+
+        return root;
     }
 
     private static Preceding? ReadContributionPreceding(VersionOperation operation, ObjectVersionId? uid, List<string> errors)

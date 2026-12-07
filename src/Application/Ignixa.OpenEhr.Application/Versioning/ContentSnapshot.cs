@@ -14,7 +14,7 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// default subject), and it must do so on its own copy: the caller's object is never changed, whether the commit
 /// succeeds or not, and one object passed for two versions (or as several audits) becomes independent ones. Also the
 /// reportable form of the paths at which copying or validating content fails, which must not carry the content's data.
-/// Only the serializer reads the caller's object, locating a failure by declared attribute names and list indices; the
+/// Only the serializer traverses caller-owned containers, locating a failure by declared attribute names and list indices; the
 /// validator is run on the copy alone (see <see cref="SafeRmPath"/>).
 /// </summary>
 internal static partial class ContentSnapshot

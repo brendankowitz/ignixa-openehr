@@ -98,13 +98,38 @@ public sealed class ContentValidationTests
         result.Value.Data.ShouldBeOfType<Composition>().Uid!.Value.ShouldBe(result.Value.Uid.Value);
     }
 
-    [Fact]
-    public async Task GivenCompositionWhoseIncompleteUidIsAlsoTheComposerReferenceId_WhenCreatingIt_ThenInvalidAtTheReferencePathAndNothingIsCommitted()
+    [Theory]
+    [InlineData(false, "/composer: ")]
+    [InlineData(true, "versions[0]: /composer: ")]
+    public async Task GivenUnrepresentableRootUidAndMissingComposer_WhenCreatingComposition_ThenOnlyTheMissingComposerIsReported(
+        bool viaContribution, string expectedPath)
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+        var uid = new HierObjectId { Value = "\uD800" };
+        composition.Uid = uid;
+        composition.Composer = null;
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrProblem problem = await CreateProblemAsync(ehr.EhrId, composition, viaContribution);
+
+        problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+            .ShouldBe(expectedPath + "Mandatory attribute 'composer' of COMPOSITION is missing.");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+        composition.Uid.ShouldBeSameAs(uid);
+        uid.Value.ShouldBe("\uD800");
+        composition.Composer.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false, "/composer/external_ref/id/value: ")]
+    [InlineData(true, "versions[0]: /composer/external_ref/id/value: ")]
+    public async Task GivenCompositionWhoseIncompleteUidIsAlsoTheComposerReferenceId_WhenCreatingIt_ThenInvalidAtTheReferencePathAndNothingIsCommitted(
+        bool viaContribution, string expectedPath)
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         Composition composition = OpenEhrTestRm.Composition();
 
-        // One instance in two places: the validator visits it once, under /uid, which the server replaces on a create.
         var incomplete = new HierObjectId();
         composition.Uid = incomplete;
         composition.Composer = new PartyIdentified
@@ -114,11 +139,13 @@ public sealed class ContentValidationTests
         };
         int commits = _app.UnitOfWork.Commits.Count;
 
-        OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
-            new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
+        OpenEhrProblem problem = await CreateProblemAsync(ehr.EhrId, composition, viaContribution);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("/composer/external_ref/id/value: ");
+        problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith(expectedPath);
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+        composition.Uid.ShouldBeSameAs(incomplete);
+        composition.Composer.ExternalRef!.Id.ShouldBeSameAs(incomplete);
+        incomplete.Value.ShouldBeNull();
     }
 
     [Fact]
@@ -252,6 +279,12 @@ public sealed class ContentValidationTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("versions[1]: ");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
+
+    private async Task<OpenEhrProblem> CreateProblemAsync(Guid ehrId, Composition composition, bool viaContribution) =>
+        viaContribution
+            ? (await CommitAsync(ehrId, new ContributionVersionInput(composition, null, ApplicationHarness.ChangeType("249")))).Problem
+            : (await _app.CreateComposition.HandleAsync(
+                new CreateCompositionCommand(Tenant, ehrId, composition, AuditInput.Empty), CancellationToken.None)).Problem;
 
     private Task<OpenEhrResult<ContributionView>> CommitAsync(Guid ehrId, params ContributionVersionInput[] versions) =>
         _app.CommitContribution.HandleAsync(new CommitContributionCommand(Tenant, ehrId, versions, AuditInput.Empty), CancellationToken.None);
