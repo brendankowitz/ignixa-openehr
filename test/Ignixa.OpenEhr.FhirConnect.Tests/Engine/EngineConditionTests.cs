@@ -192,4 +192,90 @@ public class EngineConditionTests
         var issue = result.Issues.ShouldHaveSingleItem();
         (issue.Code, issue.MappingName, issue.File).ShouldBe((FhirConnectIssueCodes.UnresolvedPath, "code", "maps/OBSERVATION.a.yml"));
     }
+
+    [Fact]
+    public void GivenAConditionOnASiblingField_WhenMapping_ThenItIsUnalignedSoEachMatchIsSkippedWithAPositionedIssue()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "note"
+                  with:
+                    fhir: "$resource.note.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                  openehrCondition:
+                    targetRoot: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0006]"
+                    targetAttribute: "defining_code/code_string"
+                    operator: "one of"
+                    criteria: "at0018"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(
+            Event("2024-02-15T10:00:00Z", Element("at0004", DvText("first")), Element("at0006", DvCoded("final", "local", "at0018"))),
+            Event("2024-02-15T11:00:00Z", Element("at0004", DvText("second")), Element("at0006", DvCoded("partial", "local", "at0016"))))));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        result.Issues.Select(issue => (issue.Code, issue.MappingName, issue.Line, issue.FhirPath, issue.OpenEhrPath)).ShouldBe(
+        [
+            (FhirConnectIssueCodes.MappingSkipped, "note", 18, "$resource.note.text", $"/content[{ObservationArchetype}][1]/data[at0001]/events[at0002][1]/data[at0003]/items[at0004][1]"),
+            (FhirConnectIssueCodes.MappingSkipped, "note", 18, "$resource.note.text", $"/content[{ObservationArchetype}][1]/data[at0001]/events[at0002][2]/data[at0003]/items[at0004][1]"),
+        ]);
+        result.Issues.ShouldAllBe(issue => issue.Message.Contains("not aligned"));
+    }
+
+    [Theory]
+    [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]", "no_such_attribute", "empty")]
+    [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]", "no_such_attribute", "not of")]
+    [InlineData("$archetype/data[at0001]/no_such_attribute", "value", "empty")]
+    [InlineData("$archetype/data[at0001]/no_such_attribute", "value", "not of")]
+    public void GivenAConditionPathThatDoesNotResolve_WhenMapping_ThenEmptyOrNotOfDoesNotHoldAndTheMatchIsSkippedWithAnIssue(string targetRoot, string targetAttribute, string op)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                  openehrCondition:
+                    targetRoot: "{{targetRoot}}"
+                    targetAttribute: "{{targetAttribute}}"
+                    operator: "{{op}}"
+                    criteria: "anything"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("x"))))));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.OpenEhrPath).ShouldBe(
+            (FhirConnectIssueCodes.UnresolvedPath, "code", $"/content[{ObservationArchetype}][1]/data[at0001]/events[at0002][1]/data[at0003]/items[at0004][1]"));
+    }
+
+    [Theory]
+    [InlineData("empty", true)]
+    [InlineData("not of", true)]
+    [InlineData("not empty", false)]
+    [InlineData("one of", false)]
+    public void GivenAConditionWhoseTargetRootFindsNoData_WhenMapping_ThenItIsEvaluatedAsAbsentWithoutAnIssue(string op, bool runs)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                  openehrCondition:
+                    targetRoot: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]"
+                    targetAttribute: "value"
+                    operator: "{{op}}"
+                    criteria: "anything"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("x"))))));
+
+        Resources(result.Value.ShouldNotBeNull()).Count.ShouldBe(runs ? 1 : 0);
+        result.Issues.ShouldBeEmpty();
+    }
 }

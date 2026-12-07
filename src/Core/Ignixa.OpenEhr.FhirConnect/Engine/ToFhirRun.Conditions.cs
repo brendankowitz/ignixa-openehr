@@ -18,10 +18,14 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 internal sealed partial class ToFhirRun
 {
     /// <summary>
-    /// Returns whether <paramref name="condition"/> holds for <paramref name="match"/>. The <c>targetRoot</c> occurrences
-    /// considered are those on the match's own line (an ancestor, the match itself or a descendant), or every occurrence
-    /// when none is; each <c>targetAttribute</c> is read below them (an ELEMENT's value attributes included, so
-    /// <c>items[at0005]/defining_code/code_string</c> works). Several attributes combine with OR.
+    /// Returns whether <paramref name="condition"/> holds for <paramref name="match"/>. Its <c>targetRoot</c> is correlated
+    /// with the match by source occurrence: only occurrences on the match's own line (an ancestor, the match itself or a
+    /// descendant) are considered, so a condition on one event never qualifies another. When the targetRoot finds
+    /// occurrences but none is on that line (a sibling field) the paths are not aligned: reported, and the condition does
+    /// not hold. When it finds none the data is absent (<c>empty</c> and <c>not of</c> hold). Each <c>targetAttribute</c>
+    /// is read below the occurrences (an ELEMENT's value attributes included, so <c>items[at0005]/defining_code/code_string</c>
+    /// works); several combine with OR. A path naming an RM attribute the nodes do not have is reported and the condition
+    /// does not hold, whatever the operator.
     /// </summary>
     private bool Holds(MappingCondition? condition, RmSelection match, RmSelection archetype, RmSelection openEhrRoot, OccurrenceBindings bindings, string name, string? fhirPath)
     {
@@ -57,21 +61,37 @@ internal sealed partial class ToFhirRun
         var roots = SelectFrom(spec, archetype, openEhrRoot, bindings, out var unresolved);
         if (unresolved is not null)
         {
-            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetRoot names the RM attribute '{unresolved}', which the nodes it reaches do not have", fhirPath, match.Path.Text);
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetRoot names the RM attribute '{unresolved}', which the nodes it reaches do not have, so the condition does not hold", fhirPath, match.Path.Text);
+            return false;
         }
 
-        var related = roots.Where(root => OnLineOf(root, match) || OnLineOf(match, root)).ToList();
-        var considered = related.Count > 0 ? related : roots;
-        var context = new ConditionContext(this, bindings, attributes, name, condition.Location, fhirPath, match);
+        var aligned = roots.Where(root => OnLineOf(root, match) || OnLineOf(match, root)).ToList();
+        if (aligned.Count == 0 && roots.Count > 0)
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, name, condition.Location, "the condition targetRoot is not aligned with the mapping's openEHR path (none of its occurrences is the match, an ancestor or a descendant of it), so the match is skipped", fhirPath, match.Path.Text);
+            return false;
+        }
+
+        var reader = new ConditionReader(this, bindings, attributes, name, condition.Location, fhirPath, match);
+        var read = aligned.Select(reader.Read).ToList();
+        if (reader.Unresolved)
+        {
+            return false;
+        }
+
+        var values = read.SelectMany(root => root.SelectMany(attribute => attribute.Values)).ToList();
+        var present = read.Any(root => root.Any(attribute => attribute.LinksCountAsPresent || attribute.Values.Any(value => !IsEmpty(value.Node))));
         return condition.Operator switch
         {
-            ConditionOperator.OneOf => considered.Any(root => context.Texts(root).Any(condition.Criteria.Contains)),
-            ConditionOperator.NotOf => !considered.Any(root => context.Texts(root).Any(condition.Criteria.Contains)),
-            ConditionOperator.Empty => !considered.Any(context.IsPresent),
-            ConditionOperator.NotEmpty => considered.Any(context.IsPresent),
-            _ => considered.Any(root => context.Values(root).Any(value => TypeMatches(value.Node, condition.Criteria))),
+            ConditionOperator.OneOf => values.Any(value => TextOf(value.Node) is { } text && condition.Criteria.Contains(text)),
+            ConditionOperator.NotOf => !values.Any(value => TextOf(value.Node) is { } text && condition.Criteria.Contains(text)),
+            ConditionOperator.Empty => !present,
+            ConditionOperator.NotEmpty => present,
+            _ => values.Any(value => TypeMatches(value.Node, condition.Criteria)),
         };
     }
+
+    private static bool IsEmpty(object node) => node is "" or Element { Value: null, NullFlavour: null };
 
     /// <summary>Whether <paramref name="ancestor"/> is <paramref name="selection"/> or one of the occurrences it was reached through.</summary>
     private static bool OnLineOf(RmSelection ancestor, RmSelection selection)
@@ -121,8 +141,11 @@ internal sealed partial class ToFhirRun
         attribute is { Text: "links" }
         && root.Node is Element { Value: DvIdentifier or DvCodedText or DvQuantity or DvProportion or DvOrdinal };
 
-    /// <summary>The attributes of one condition evaluation and how to read them below a targetRoot occurrence.</summary>
-    private sealed class ConditionContext(
+    /// <summary>
+    /// Reads the attributes of one condition below its targetRoot occurrences. A targetAttribute naming an RM attribute
+    /// the nodes do not have is reported and sets <see cref="Unresolved"/>, so the condition cannot hold through it.
+    /// </summary>
+    private sealed class ConditionReader(
         ToFhirRun run,
         OccurrenceBindings bindings,
         IReadOnlyList<ArchetypePath?> attributes,
@@ -131,24 +154,24 @@ internal sealed partial class ToFhirRun
         string? fhirPath,
         RmSelection match)
     {
-        public IEnumerable<RmSelection> Values(RmSelection root) => attributes.SelectMany(attribute => Read(root, attribute));
+        public bool Unresolved { get; private set; }
 
-        public IEnumerable<string> Texts(RmSelection root) => Values(root).Select(value => TextOf(value.Node)).OfType<string>();
+        public IReadOnlyList<AttributeRead> Read(RmSelection root) =>
+            [.. attributes.Select(attribute => new AttributeRead(Select(root, attribute), LinksCountAsPresent(root, attribute)))];
 
-        public bool IsPresent(RmSelection root) => attributes.Any(attribute =>
-            LinksCountAsPresent(root, attribute) || Read(root, attribute).Any(value => !IsEmpty(value.Node)));
-
-        private static bool IsEmpty(object node) => node is "" or Element { Value: null, NullFlavour: null };
-
-        private IReadOnlyList<RmSelection> Read(RmSelection root, ArchetypePath? attribute)
+        private IReadOnlyList<RmSelection> Select(RmSelection root, ArchetypePath? attribute)
         {
             var values = run._selector.Select(root, attribute, bindings, out var unresolved);
             if (unresolved is not null)
             {
-                run.Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, location, $"the condition targetAttribute names the RM attribute '{unresolved}', which the nodes it reaches do not have", fhirPath, match.Path.Text);
+                Unresolved = true;
+                run.Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, location, $"the condition targetAttribute names the RM attribute '{unresolved}', which the nodes it reaches do not have, so the condition does not hold", fhirPath, match.Path.Text);
             }
 
             return values;
         }
     }
+
+    /// <summary>What one targetAttribute selects below one targetRoot occurrence.</summary>
+    private sealed record AttributeRead(IReadOnlyList<RmSelection> Values, bool LinksCountAsPresent);
 }
