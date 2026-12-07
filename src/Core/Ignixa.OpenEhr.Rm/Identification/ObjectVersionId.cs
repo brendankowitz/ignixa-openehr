@@ -130,6 +130,12 @@ public partial class ObjectVersionId
                 + "and must not start or end with ':'"
             : null;
 
+    /// <summary>
+    /// Whether <paramref name="tree"/> is a <c>VERSION_TREE_ID</c>: <c>trunk</c> or <c>trunk.branch.version</c> of positive
+    /// integers without leading zeros.
+    /// </summary>
+    internal static bool IsValidVersionTreeId(string tree) => TryReadVersionTree(tree, out _, out _);
+
     private static bool TryReadVersionTree(string tree, out int trunk, out bool isBranch)
     {
         string[] segments = tree.Split('.');

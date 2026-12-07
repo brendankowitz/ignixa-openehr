@@ -1,0 +1,42 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.RegularExpressions;
+
+namespace Ignixa.OpenEhr.Rm;
+
+/// <summary>
+/// Lexical forms of the BASE identifier types that have no parser of their own. ASCII only, anchored with <c>\z</c> so a
+/// trailing newline is rejected. <see cref="UidSyntax"/> covers <c>INTERNET_ID</c>.
+/// </summary>
+internal static partial class IdentifierSyntax
+{
+    // [namespace::]publisher-package-class.concept{-specialisation}.vN[.minor.patch][-qualifier[.N]]
+    // e.g. openEHR-EHR-OBSERVATION.blood_pressure.v2, openEHR-EHR-OBSERVATION.lab_test-blood_glucose.v1,
+    // org.openehr::openEHR-EHR-OBSERVATION.blood_pressure.v1.1.0-rc.1 (ADL 1.4 and ADL 2 forms).
+    private const string ArchetypeIdPattern =
+        "^(?:[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*::)?"
+        + "[A-Za-z][A-Za-z0-9_]*-[A-Za-z][A-Za-z0-9_]*-[A-Za-z][A-Za-z0-9_]*"
+        + "\\.[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*"
+        + "\\.v[0-9]+(?:\\.[0-9]+\\.[0-9]+)?(?:-[A-Za-z]+(?:\\.[0-9]+)?)?\\z";
+
+    /// <summary>Whether <paramref name="text"/> is a UUID in the 8-4-4-4-12 hexadecimal form (either case).</summary>
+    internal static bool IsUuid(string text) => UuidRegex().IsMatch(text);
+
+    /// <summary>Whether <paramref name="text"/> is an ISO OID: at least two dot-separated runs of digits.</summary>
+    internal static bool IsIsoOid(string text) => IsoOidRegex().IsMatch(text);
+
+    /// <summary>Whether <paramref name="text"/> is an openEHR archetype id; see <see cref="ArchetypeIdPattern"/>.</summary>
+    internal static bool IsArchetypeId(string text) => ArchetypeIdRegex().IsMatch(text);
+
+    [GeneratedRegex("^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex UuidRegex();
+
+    [GeneratedRegex("^[0-9]+(?:\\.[0-9]+)+\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex IsoOidRegex();
+
+    [GeneratedRegex(ArchetypeIdPattern, RegexOptions.CultureInvariant)]
+    private static partial Regex ArchetypeIdRegex();
+}

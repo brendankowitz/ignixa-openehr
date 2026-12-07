@@ -17,9 +17,12 @@ namespace Ignixa.OpenEhr.Rm;
 /// </remarks>
 internal static class RmInvariants
 {
+    private static readonly FrozenSet<string> PartyTypes =
+        FrozenSet.Create(StringComparer.Ordinal, "PERSON", "ORGANISATION", "GROUP", "AGENT", "ROLE", "PARTY", "ACTOR");
+
     // Field initializers run in textual order: the catalogue first, then the indexes built from it. Both key types are sealed
     // and keep reference equality, and every registered type and attribute is a distinct instance.
-    private static readonly RmInvariant[] Catalogue = [.. Temporal()];
+    private static readonly RmInvariant[] Catalogue = [.. Temporal(), .. Identifiers()];
 
     private static readonly FrozenDictionary<RmTypeInfo, RmInvariant[]> ByType = RmTypeRegistry.All
         .Select(type => (type, rules: Catalogue.Where(rule => rule.IsObjectInvariant && rule.AppliesTo(type, null)).ToArray()))
@@ -56,6 +59,59 @@ internal static class RmInvariants
             yield return RmInvariant.OnValueOfType(kind.Rule, kind.Iso8601Type, kind.Violation, Text(kind.IsValid));
         }
     }
+
+    private static IEnumerable<RmInvariant> Identifiers()
+    {
+        yield return RmInvariant.OnValue(
+            RmValidationRules.ObjectVersionIdValue, "OBJECT_VERSION_ID", "value",
+            "is not a valid OBJECT_VERSION_ID (object_id::creating_system_id::version_tree_id)", Text(s => ObjectVersionId.TryParse(s, out _)));
+        yield return RmInvariant.OnValue(
+            RmValidationRules.HierObjectIdValue, "HIER_OBJECT_ID", "value",
+            "is not a valid HIER_OBJECT_ID (root[::extension])", Text(s => HierObjectId.TryParse(s, out _)));
+        yield return RmInvariant.OnValue(
+            RmValidationRules.VersionTreeIdValue, "VERSION_TREE_ID", "value",
+            "is not a valid VERSION_TREE_ID (trunk[.branch.version] of positive integers)", Text(ObjectVersionId.IsValidVersionTreeId));
+        yield return RmInvariant.OnValue(
+            RmValidationRules.UuidValue, "UUID", "value", "is not a valid UUID (8-4-4-4-12 hexadecimal digits)", Text(IdentifierSyntax.IsUuid));
+        yield return RmInvariant.OnValue(
+            RmValidationRules.IsoOidValue, "ISO_OID", "value", "is not a valid ISO_OID (digits(.digits)+)", Text(IdentifierSyntax.IsIsoOid));
+        yield return RmInvariant.OnValue(
+            RmValidationRules.InternetIdValue, "INTERNET_ID", "value", "is not a valid INTERNET_ID", Text(UidSyntax.IsValid));
+        yield return RmInvariant.OnValue(
+            RmValidationRules.ArchetypeIdValue, "ARCHETYPE_ID", "value",
+            "is not a valid ARCHETYPE_ID ([namespace::]publisher-package-class.concept{-specialisation}.vN[.minor.patch][-qualifier])",
+            Text(IdentifierSyntax.IsArchetypeId));
+
+        yield return NotEmpty(RmValidationRules.TerminologyIdValue, "TERMINOLOGY_ID", "value");
+        yield return NotEmpty(RmValidationRules.TemplateIdValue, "TEMPLATE_ID", "value");
+        yield return NotEmpty(RmValidationRules.GenericIdValue, "GENERIC_ID", "value");
+        yield return NotEmpty(RmValidationRules.GenericIdScheme, "GENERIC_ID", "scheme");
+        yield return NotEmpty(RmValidationRules.ObjectRefNamespace, "OBJECT_REF", "namespace");
+        yield return NotEmpty(RmValidationRules.ObjectRefType, "OBJECT_REF", "type");
+
+        // A blank type already violates object_ref.type; reporting it again here would say nothing new.
+        yield return RmInvariant.OnValue(
+            RmValidationRules.PartyRefType, "PARTY_REF", "type", "must be PERSON, ORGANISATION, GROUP, AGENT, ROLE, PARTY or ACTOR",
+            Text(s => string.IsNullOrWhiteSpace(s) || PartyTypes.Contains(s)));
+
+        yield return NotEmpty(RmValidationRules.LocatableArchetypeNodeId, "LOCATABLE", "archetype_node_id");
+        yield return NotEmpty(RmValidationRules.ArchetypedRmVersion, "ARCHETYPED", "rm_version");
+        yield return NotEmpty(RmValidationRules.AuditDetailsSystemId, "AUDIT_DETAILS", "system_id");
+        yield return NotEmpty(RmValidationRules.FeederAuditDetailsSystemId, "FEEDER_AUDIT_DETAILS", "system_id");
+
+        // BMM PARTY_IDENTIFIED.Basic_validity: name /= Void or identifiers /= Void or external_ref /= Void. An empty
+        // identifiers list is a container non-emptiness question, which is out of scope.
+        yield return RmInvariant.OnObject<PartyIdentified>(
+            RmValidationRules.PartyIdentifiedBasicValidity, "PARTY_IDENTIFIED", "must have a name, identifiers or an external_ref",
+            party => party.Name is not null || party.Identifiers is not null || party.ExternalRef is not null);
+        yield return NotEmpty(RmValidationRules.PartyIdentifiedName, "PARTY_IDENTIFIED", "name");
+
+        yield return NotEmpty(RmValidationRules.ActivityActionArchetypeId, "ACTIVITY", "action_archetype_id");
+        yield return NotEmpty(RmValidationRules.InstructionDetailsActivityId, "INSTRUCTION_DETAILS", "activity_id");
+    }
+
+    private static RmInvariant NotEmpty(string rule, string ownerRmType, string attribute) =>
+        RmInvariant.OnValue(rule, ownerRmType, attribute, "must not be empty or whitespace", Text(s => !string.IsNullOrWhiteSpace(s)));
 
     // String-typed attributes always hold strings; anything else cannot come from the generated setters.
     private static Func<object, bool> Text(Func<string, bool> isValid) => value => value is not string text || isValid(text);
