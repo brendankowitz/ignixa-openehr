@@ -9,10 +9,10 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.Paths;
 
 /// <summary>Copies caller-owned graphs using registry attributes rather than reflecting over RM properties.</summary>
-internal sealed class RmInputCopy
+internal sealed class RmInputCopy(IReadOnlyDictionary<object, RmTypeInfo>? storageTypes)
 {
     private readonly Dictionary<object, object> _copies = new(ReferenceEqualityComparer.Instance);
-    private readonly Queue<(object Source, object Target, RmTypeInfo Type)> _pending = new();
+    private readonly Queue<(object Source, object Target, RmTypeInfo SourceType, RmTypeInfo StorageType)> _pending = new();
     private bool _unsupported;
 
     public bool TryCopy(object? source, out object? result)
@@ -20,9 +20,10 @@ internal sealed class RmInputCopy
         result = CopyValue(source);
         while (!_unsupported && _pending.TryDequeue(out var work))
         {
-            foreach (var attribute in work.Type.Attributes)
+            foreach (var sourceAttribute in work.SourceType.Attributes)
             {
-                var value = attribute.Get(work.Source);
+                var attribute = work.StorageType == work.SourceType ? sourceAttribute : work.StorageType.FindAttribute(sourceAttribute.Name)!;
+                var value = sourceAttribute.Get(work.Source);
                 var copy = attribute.IsContainer ? CopyContainer(value, attribute) : CopyValue(value);
                 if (_unsupported)
                 {
@@ -54,9 +55,11 @@ internal sealed class RmInputCopy
             return null;
         }
 
-        var target = type.Create();
+        // Use the closure proved by the shape walk, never one inferred from the caller's generic container.
+        var storage = storageTypes?.GetValueOrDefault(source) ?? type;
+        var target = storage.Create();
         _copies.Add(source, target);
-        _pending.Enqueue((source, target, type));
+        _pending.Enqueue((source, target, type, storage));
         return target;
     }
 

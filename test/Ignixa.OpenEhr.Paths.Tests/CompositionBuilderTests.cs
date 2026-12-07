@@ -121,6 +121,55 @@ public class CompositionBuilderTests
         FailsAt(builder, $"{MinimalInstructionPath}/{(forbidNarrative ? "narrative" : "expiry_time")}");
     }
 
+    [Theory]
+    [InlineData("logical")]
+    [InlineData("storage")]
+    [InlineData("nested")]
+    [InlineData("wrong-bound")]
+    public void GivenConstrainedQuantityInterval_WhenWritingWholeValue_ThenOnlyQuantityBoundsReachStorage(string input)
+    {
+        var builder = OriginalReading(out var reading, WithQuantityInterval());
+        var lower = Quantity(80);
+        var upper = Quantity(120);
+        var storage = new DvInterval<DvOrdered>
+        {
+            Lower = input == "wrong-bound" ? new DvCount { Magnitude = 80 } : lower,
+            Upper = upper,
+            LowerIncluded = true,
+        };
+        var quantityPath = $"{Systolic}/value";
+        var rangePath = $"{quantityPath}/normal_range";
+        if (input == "nested")
+        {
+            var quantity = Quantity(100);
+            quantity.NormalRange = storage;
+            builder.SetValue(reading, Parse(quantityPath), quantity);
+        }
+        else
+        {
+            var interval = input == "logical"
+                ? (DataValue)new DvInterval<DvQuantity> { Lower = lower, Upper = upper, LowerIncluded = true }
+                : storage;
+            builder.SetValue(reading, Parse(rangePath), interval);
+            builder.SetValue(reading, Parse($"{quantityPath}/magnitude"), 100d);
+            builder.SetValue(reading, Parse($"{quantityPath}/units"), "mm[Hg]");
+        }
+
+        if (input == "wrong-bound")
+        {
+            FailsAt(builder, $"{OriginalEvent}/{rangePath}/lower");
+        }
+        else
+        {
+            var result = PathReader.Select(Successful(builder), Parse($"{OriginalEvent}/{rangePath}")).ShouldHaveSingleItem()
+                .Node.ShouldBeOfType<DvInterval<DvOrdered>>();
+            result.LowerIncluded.ShouldBeTrue();
+            result.Lower.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(80d);
+            result.Upper.ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(120d);
+            result.Lower.ShouldNotBeSameAs(lower);
+        }
+    }
+
     [Fact]
     public void GivenOverlappingKeyedBindings_WhenBuildingPinnedPressures_ThenEachReadingUsesItsOwnEvent()
     {
@@ -613,6 +662,16 @@ public class CompositionBuilderTests
 
     private static OperationalTemplate ModifyOriginal(Action<XDocument, XNamespace> modify) =>
         ModifyFixture(["TestData", "BloodPressurePosition.opt"], modify);
+
+    private static OperationalTemplate WithQuantityInterval() => ModifyOriginal((document, ns) =>
+    {
+        var quantity = document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "rm_type_name") == "DV_QUANTITY");
+        var bounds = new XElement(quantity);
+        var interval = new XElement(quantity);
+        interval.Element(ns + "rm_type_name")!.Value = "DV_INTERVAL<DV_QUANTITY>";
+        interval.Add(Member(ns, "lower", 1, bounds), Member(ns, "upper", 1, new XElement(bounds)));
+        quantity.Add(Member(ns, "normal_range", 1, interval));
+    });
 
     private static OperationalTemplate ModifyFixture(string[] path, Action<XDocument, XNamespace> modify)
     {

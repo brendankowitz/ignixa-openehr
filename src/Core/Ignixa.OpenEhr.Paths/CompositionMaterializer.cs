@@ -54,7 +54,7 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
         _paths.Add(rmPath, node.Path);
         if (node.Assignment is { } write)
         {
-            return Copy(write.Value, write.Path);
+            return Copy(write.Value, write.Path, node.StorageTypes);
         }
 
         if (node.Type is not { } type || type.Storage.IsEnumeration)
@@ -153,10 +153,10 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
         }
     }
 
-    private T? Copy<T>(T? value, string path)
+    private T? Copy<T>(T? value, string path, IReadOnlyDictionary<object, RmTypeInfo>? storageTypes = null)
         where T : class
     {
-        var copy = new RmInputCopy();
+        var copy = new RmInputCopy(storageTypes);
         if (copy.TryCopy(value, out var result))
         {
             return (T?)result;

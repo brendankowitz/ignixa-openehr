@@ -31,4 +31,6 @@ internal sealed class PlannedOccurrence(
     public Dictionary<string, List<PlannedOccurrence>> Children { get; } = new(StringComparer.Ordinal);
 
     public ConstructionRequest? Assignment { get; set; }
+
+    public IReadOnlyDictionary<object, RmTypeInfo>? StorageTypes { get; set; }
 }

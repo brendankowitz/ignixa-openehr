@@ -317,6 +317,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
     {
         var request = route.Request;
         var node = route.Node;
+        WholeValueShape? shape = null;
         if (route.Hint is not null)
         {
             Error(request.Path, "The hint does not resolve any pending choice on this path (or conflicts with one already selected).");
@@ -325,17 +326,18 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         {
             Error(request.Path, "A whole value cannot replace a template-built node or overlap existing child writes.");
         }
-        else if (!AcceptsValue(node, request.Value))
+        else if (request.Value is null || (node.Type is null && !node.Attribute!.ElementClrType.IsInstanceOfType(request.Value)))
         {
             Error(request.Path, $"Supply a non-null value of the selected type '{node.Type?.Logical.RmName ?? node.Attribute!.RmTypeName}'.");
         }
-        else if (node.Type is { } type && WholeValueShape.Check(request.Value!, type.Logical, node.Constraint, request.Path) is { } issue)
+        else if (node.Type is { } type && (shape = new WholeValueShape()).Check(request.Value, type, node.Constraint, request.Path) is { } issue)
         {
             _issues.Add(issue);
         }
         else if (node.Assignment is null || node.Assignment.Order < request.Order)
         {
             node.Assignment = request;
+            node.StorageTypes = shape?.StorageTypes;
         }
     }
 
@@ -357,11 +359,6 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             ? template.TermText(node.Archetype, code, language)
             : null;
     }
-
-    private static bool AcceptsValue(PlannedOccurrence node, object? value) =>
-        value is not null && node.Attribute!.ElementClrType.IsInstanceOfType(value)
-        && (node.Type is null || RmTypeRegistry.TryGetByClrType(value.GetType(), out var rm)
-            && rm == node.Type.Logical);
 
     private static PlannedOccurrence? Existing(Route route, ArchetypePathSegment step, string? key, List<PlannedOccurrence> matching)
     {

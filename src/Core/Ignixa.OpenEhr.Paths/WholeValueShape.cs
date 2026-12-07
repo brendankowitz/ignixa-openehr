@@ -11,34 +11,63 @@ using Ignixa.OpenEhr.Templates;
 namespace Ignixa.OpenEhr.Paths;
 
 /// <summary>Checks populated RM members before a caller-supplied whole value enters the build plan.</summary>
-internal static class WholeValueShape
+internal sealed class WholeValueShape
 {
-    public static BuildIssue? Check(object value, RmTypeInfo type, TemplateNode? constraint, string path) =>
-        CheckObject(value, type, constraint, path, new HashSet<object>(ReferenceEqualityComparer.Instance));
+    private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<object, RmTypeInfo> _storageTypes = new(ReferenceEqualityComparer.Instance);
 
-    private static BuildIssue? CheckObject(object value, RmTypeInfo type, TemplateNode? constraint, string path, HashSet<object> ancestors)
+    public IReadOnlyDictionary<object, RmTypeInfo> StorageTypes => _storageTypes;
+
+    public BuildIssue? Check(object value, RmValueTypeResolution selected, TemplateNode? constraint, string path)
     {
+        if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var source)
+            || (source != selected.Logical && source != selected.Storage))
+        {
+            return new BuildIssue(path, $"Supply a value of the selected type '{selected.Logical.RmName}'.");
+        }
+
+        if (selected.Logical.IsEnumeration)
+        {
+            return null;
+        }
+
         // The parser has a smaller nesting limit; references can nevertheless make a recursive shape.
-        if (ancestors.Count == 128 || !ancestors.Add(value))
+        if (_ancestors.Count == 128 || !_ancestors.Add(value))
         {
             return new BuildIssue(path, "The whole value is cyclic or exceeds the supported nesting depth.");
         }
 
-        foreach (var attribute in type.Attributes)
+        if (!_storageTypes.TryAdd(value, selected.Storage) && _storageTypes[value] != selected.Storage)
         {
-            if (attribute.Get(value) is { } member
-                && CheckAttribute(member, type, attribute, constraint, CompositionBuilder.Join(path, attribute.Name), ancestors) is { } issue)
+            return new BuildIssue(path, "This shared value has incompatible storage types. Supply separate values.");
+        }
+
+        foreach (var attribute in source.Attributes)
+        {
+            if (attribute.Get(value) is not { } member)
+            {
+                continue;
+            }
+
+            var memberPath = CompositionBuilder.Join(path, attribute.Name);
+            if (selected.Logical.FindAttribute(attribute.Name) is not { } logical
+                || selected.Storage.FindAttribute(attribute.Name) is not { } storage)
+            {
+                return new BuildIssue(memberPath, "The populated member is not defined by the selected RM type.");
+            }
+
+            if (CheckAttribute(member, selected.Logical, logical, storage, constraint, memberPath) is { } issue)
             {
                 return issue;
             }
         }
 
-        ancestors.Remove(value);
+        _ancestors.Remove(value);
         return null;
     }
 
-    private static BuildIssue? CheckAttribute(
-        object member, RmTypeInfo owner, RmAttributeInfo attribute, TemplateNode? constraint, string path, HashSet<object> ancestors)
+    private BuildIssue? CheckAttribute(
+        object member, RmTypeInfo owner, RmAttributeInfo attribute, RmAttributeInfo storage, TemplateNode? constraint, string path)
     {
         var declarations = CompositionPlan.Declarations(constraint, attribute.Name);
         var descent = constraint is not null
@@ -66,7 +95,7 @@ internal static class WholeValueShape
 
         if (!attribute.IsContainer)
         {
-            return CheckMember(member, attribute, candidate, path, ancestors);
+            return CheckMember(member, attribute, storage, candidate, path);
         }
 
         if (attribute.ContainerType is not "List" || member is not IList list || candidate is null)
@@ -90,7 +119,7 @@ internal static class WholeValueShape
                 return new BuildIssue(itemPath, "Supply a non-null list member.");
             }
 
-            if (CheckMember(item, attribute, candidate, itemPath, ancestors) is { } itemIssue)
+            if (CheckMember(item, attribute, storage, candidate, itemPath) is { } itemIssue)
             {
                 return itemIssue;
             }
@@ -99,18 +128,19 @@ internal static class WholeValueShape
         return null;
     }
 
-    private static BuildIssue? CheckMember(
-        object member, RmAttributeInfo attribute, TemplateNode? candidate, string path, HashSet<object> ancestors)
+    private BuildIssue? CheckMember(
+        object member, RmAttributeInfo attribute, RmAttributeInfo storage, TemplateNode? candidate, string path)
     {
         var typeName = candidate?.Effective.RmTypeName ?? attribute.RmTypeName;
         if (attribute.TryResolveValueType(typeName, out var resolution)
             && !resolution.Logical.IsAbstract && !resolution.Logical.Conforms("PATHABLE")
-            && member.GetType() == resolution.Logical.ClrType)
+            && storage.TryResolveValueType(resolution.Logical.RmName, out var storable))
         {
-            return resolution.Logical.IsEnumeration ? null : CheckObject(member, resolution.Logical, candidate, path, ancestors);
+            return Check(member, new RmValueTypeResolution(resolution.Logical, storable.Storage), candidate, path);
         }
 
-        return CompositionPlan.IsScalarType(attribute, candidate, typeName) && attribute.ElementClrType.IsInstanceOfType(member)
+        return CompositionPlan.IsScalarType(attribute, candidate, typeName)
+            && attribute.ElementClrType.IsInstanceOfType(member) && storage.ElementClrType.IsInstanceOfType(member)
             ? null
             : new BuildIssue(path, $"Supply a member of the selected type '{typeName}'. For a type choice, write this member separately.");
     }
