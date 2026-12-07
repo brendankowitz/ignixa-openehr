@@ -106,8 +106,9 @@ internal sealed class ContributionCommitter
             return ehr.Problem;
         }
 
-        if (plans.Any(p => p.Kind == VersionedObjectKind.Composition)
-            && !await IsModifiableAsync(tenantId, ehr.Value, cancellationToken))
+        // is_modifiable governs everything in the EHR but its EHR_STATUS.
+        bool writesCompositions = plans.Any(p => p.Kind == VersionedObjectKind.Composition);
+        if (writesCompositions && !await IsModifiableAsync(tenantId, ehr.Value, cancellationToken))
         {
             return new OpenEhrProblem.NotModifiable(ehrId);
         }
@@ -129,8 +130,15 @@ internal sealed class ContributionCommitter
 
         // Only now, with every version planned, are the new uids assigned to the plans' copies of the content.
         writes.ForEach(AssignUid);
+
+        // The check above answers early; the store repeats it atomically, so a status change since then is still caught.
         var contribution = new ContributionWrite(
-            Guid.NewGuid(), ehrId, ToAuditDetails(contributionAudit, stamp), stamp.Time, writes);
+            Guid.NewGuid(),
+            ehrId,
+            ToAuditDetails(contributionAudit, stamp),
+            stamp.Time,
+            writes,
+            requiresModifiableEhr: writesCompositions);
         OpenEhrResult<ContributionRecord> committed = await CommitAsync(tenantId, contribution, cancellationToken);
         return committed.Map(record => new CommittedContribution(record, writes));
     }
@@ -157,6 +165,7 @@ internal sealed class ContributionCommitter
         CommitResult.VersionedObjectAlreadyExists exists => new OpenEhrProblem.AlreadyExists(
             $"Versioned object '{exists.VersionedObjectUid:D}' already exists."),
         CommitResult.EhrNotFound missing => new OpenEhrProblem.EhrNotFound(missing.EhrId),
+        CommitResult.EhrNotModifiable locked => new OpenEhrProblem.NotModifiable(locked.EhrId),
         CommitResult.EhrAlreadyExists exists => new OpenEhrProblem.AlreadyExists($"EHR '{exists.EhrId:D}' already exists."),
         // The subject identifies a patient, so the message does not name it.
         CommitResult.SubjectAlreadyLinked => new OpenEhrProblem.AlreadyExists("The EHR_STATUS subject already has an EHR."),

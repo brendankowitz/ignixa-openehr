@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
@@ -63,4 +64,49 @@ public sealed class ConcurrentCommitTests
         (await _app.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, first.Uid.ObjectIdPart, null), CancellationToken.None))
             .Value.IsDeleted.ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task GivenEhrMadeNotModifiableAfterTheCheck_WhenCreatingComposition_ThenNotModifiableAndNothingIsStored()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        LockAfterNextStatusRead(ehr);
+        var handler = new CreateCompositionHandler(_app.Store, _interleaving, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+
+        OpenEhrResult<VersionView> result = await handler.HandleAsync(
+            new CreateCompositionCommand(Tenant, ehr.EhrId, OpenEhrTestRm.Composition(), AuditInput.Empty), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotModifiable(ehr.EhrId));
+        Guid attempted = _app.UnitOfWork.Commits[^1].Versions[0].VersionedObjectUid;
+        (await _app.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, attempted.ToString("D"), null), CancellationToken.None))
+            .Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+    }
+
+    [Fact]
+    public async Task GivenEhrMadeNotModifiableAfterTheCheck_WhenCommittingContributionWithAComposition_ThenNotModifiable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        LockAfterNextStatusRead(ehr);
+        var handler = new CommitContributionHandler(_app.Store, _interleaving, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+
+        OpenEhrResult<ContributionView> result = await handler.HandleAsync(
+            new CommitContributionCommand(
+                Tenant,
+                ehr.EhrId,
+                [new ContributionVersionInput(OpenEhrTestRm.Composition("Never"), first.Uid, ApplicationHarness.ChangeType("251"))],
+                AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotModifiable(ehr.EhrId));
+        (await _app.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, first.Uid.ObjectIdPart, null), CancellationToken.None))
+            .Value.Uid.Value.ShouldBe(first.Uid.Value);
+    }
+
+    // A concurrent writer sets is_modifiable false right after the handler has read the status to check it.
+    private void LockAfterNextStatusRead(EhrView ehr) =>
+        _interleaving.AfterNextLatestRead(
+            Guid.Parse(ehr.EhrStatus.Uid.ObjectIdPart),
+            async () => (await _app.UpdateEhrStatus.HandleAsync(
+                new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, OpenEhrTestRm.EhrStatus(isModifiable: false), AuditInput.Empty),
+                CancellationToken.None)).IsSuccess.ShouldBeTrue());
 }
