@@ -159,9 +159,9 @@ public class EngineValueTests
 
     [Theory]
     [InlineData(null, new[] { "seen" })]
-    [InlineData("$archetype/data[at0001]/events[at0002]", new[] { "seen", "seen" })]
+    [InlineData("$archetype/data[at0001]/events[at0002]", new[] { "seen" })]
     [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]", new[] { "seen" })]
-    public void GivenAWithValueConstant_WhenMapping_ThenItIsWrittenAsOpenFhirsManualFhirValueOncePerMatchOrOnceWithoutData(string? openEhrPath, string[] expected)
+    public void GivenAWithValueConstant_WhenMapping_ThenALeafWritesItOncePerInvocationAsOpenFhirsManualFhirValueWithOrWithoutData(string? openEhrPath, string[] expected)
     {
         var repository = Load(
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
@@ -178,6 +178,31 @@ public class EngineValueTests
 
         Items(SingleResource(result), "note").Select(note => (string?)note!["text"]).ShouldBe(expected);
         result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("$archetype/data[at0001]/nosuch", FhirConnectIssueCodes.UnresolvedPath)]
+    [InlineData("$archetype/data[at0001", FhirConnectIssueCodes.UnresolvedPath)]
+    public void GivenAWithValueConstantOnAnInvalidOpenEhrPath_WhenMapping_ThenNothingIsWrittenAndOnlyThePathIsReported(string openEhrPath, string code)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "constant"
+                  with:
+                    fhir: "$resource.status"
+                    openehr: "{{openEhrPath}}"
+                    value: "final"
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, WithElement("""{"_type":"DV_TEXT","value":"code"}"""));
+
+        SingleResource(result).ContainsKey("status").ShouldBeFalse();
+        result.Issues.Select(issue => (issue.Code, issue.MappingName)).ShouldBe([(code, "constant")]);
     }
 
     [Fact]

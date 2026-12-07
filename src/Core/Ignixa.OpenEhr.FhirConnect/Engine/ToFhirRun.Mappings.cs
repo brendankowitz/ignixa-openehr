@@ -50,7 +50,13 @@ internal sealed partial class ToFhirRun
         try
         {
             using var attribution = Issues.Attribute(mapping.Name, null);
-            var matches = Matches(mapping, scope);
+            var matches = Matches(mapping, scope, out var valid);
+            if (mapping.With.Value is not null && mapping.FollowedBy.Count == 0)
+            {
+                ExecuteLeafConstant(mapping, scope, matches, valid);
+                return;
+            }
+
             foreach (var match in matches)
             {
                 if (Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
@@ -59,15 +65,6 @@ internal sealed partial class ToFhirRun
                     ExecuteOccurrence(mapping, match, scope);
                 }
             }
-
-            // openFHIR writes a with.value constant of a leaf mapping once even when its path finds no data
-            // (core ToFhirMappingEngine.java:243-246 and 412-415, handleHardcodedIteration, at 554a83b5).
-            if (matches.Count == 0 && mapping.With.Value is not null && mapping.FollowedBy.Count == 0
-                && Holds(mapping.OpenEhrCondition, scope.OpenEhrRoot, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
-            {
-                using var occurrence = Issues.Attribute(mapping.Name, scope.OpenEhrRoot.Path.Text);
-                ExecuteOccurrence(mapping, scope.OpenEhrRoot, scope);
-            }
         }
         finally
         {
@@ -75,8 +72,33 @@ internal sealed partial class ToFhirRun
         }
     }
 
-    private IReadOnlyList<RmSelection> Matches(Mapping mapping, MappingScope scope)
+    /// <summary>
+    /// A leaf mapping with a <c>with.value</c> constant writes it once per invocation, as openFHIR's
+    /// handleHardcodedIteration does (core ToFhirMappingEngine.java:243-246 and 412-415 at 554a83b5): at the first match
+    /// whose <c>openehrCondition</c> holds, or, when the path finds no data, once at the preceding occurrence if the
+    /// condition holds there. An invalid path (it does not parse, or names an RM attribute that does not exist) is
+    /// reported and writes nothing: it is not absent data.
+    /// </summary>
+    private void ExecuteLeafConstant(Mapping mapping, MappingScope scope, IReadOnlyList<RmSelection> matches, bool valid)
     {
+        if (!valid)
+        {
+            return;
+        }
+
+        var at = matches.Count > 0
+            ? matches.FirstOrDefault(match => Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
+            : Holds(mapping.OpenEhrCondition, scope.OpenEhrRoot, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir) ? scope.OpenEhrRoot : null;
+        if (at is not null)
+        {
+            using var occurrence = Issues.Attribute(mapping.Name, at.Path.Text);
+            ExecuteOccurrence(mapping, at, scope);
+        }
+    }
+
+    private IReadOnlyList<RmSelection> Matches(Mapping mapping, MappingScope scope, out bool valid)
+    {
+        valid = false;
         if (OpenEhrPathSpec.Parse(mapping.With.OpenEhr, out var error) is not { } spec)
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, mapping.Name, mapping.Location, $"the openEHR path does not parse ({error})", mapping.With.Fhir, mapping.With.OpenEhr);
@@ -87,8 +109,10 @@ internal sealed partial class ToFhirRun
         if (unresolved is not null)
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, mapping.Name, mapping.Location, $"the openEHR path names the RM attribute '{unresolved}', which the nodes it reaches do not have", mapping.With.Fhir, mapping.With.OpenEhr);
+            return [];
         }
 
+        valid = true;
         return matches;
     }
 
