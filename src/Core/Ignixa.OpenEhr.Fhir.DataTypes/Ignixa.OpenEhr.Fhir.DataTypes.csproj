@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageId>Ignixa.OpenEhr.Fhir.DataTypes</PackageId>
+    <RootNamespace>Ignixa.OpenEhr.Fhir.DataTypes</RootNamespace>
+    <Description>Converters between openEHR DV_* data values and FHIR data types, following the HL7 openEHR data-type mapping IG field tables. Every conversion reports its fidelity and issues.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Ignixa.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
+  </ItemGroup>
+
+</Project>
