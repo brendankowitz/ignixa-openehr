@@ -1,0 +1,98 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Fhir.DataTypes;
+
+/// <summary>
+/// The IG data-type converter: one <c>switch</c> per direction dispatches each (source, target) pair to a
+/// mapping family implemented in a <c>DataTypeConverter.{Family}.cs</c> part.
+/// </summary>
+/// <remarks>Stateless and safe for concurrent use; the policy arrives per call in <see cref="ConversionOptions"/>.</remarks>
+public sealed partial class DataTypeConverter : IDataTypeConverter
+{
+    public ConversionResult<FhirValue> ToFhir(object dv, string targetFhirType, ConversionOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(dv);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetFhirType);
+        ArgumentNullException.ThrowIfNull(options);
+
+        // A derived RM type must be matched before its base (DV_CODED_TEXT before DV_TEXT).
+        return (dv, targetFhirType) switch
+        {
+            (DvBoolean source, FhirBoolean) => BooleanToFhir(source, options),
+            _ => Fatal<FhirValue>(SourceName(dv), ledgerRow: null, $"No mapping is implemented from {SourceName(dv)} to FHIR '{targetFhirType}'."),
+        };
+    }
+
+    public ConversionResult<object> ToOpenEhr(FhirValue value, string targetRmType, ConversionOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetRmType);
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (!ConversionOptions.IsSupported(value.FhirVersion))
+        {
+            return Fatal<object>(value.FhirType, ledgerRow: null, $"FHIR version {value.FhirVersion} is not supported; supported versions are R4 and R5.");
+        }
+
+        return (value.FhirType, targetRmType) switch
+        {
+            (FhirBoolean, RmDvBoolean) => BooleanToOpenEhr(value),
+            _ => Fatal<object>(value.FhirType, ledgerRow: null, $"No mapping is implemented from FHIR '{value.FhirType}' to {targetRmType}."),
+        };
+    }
+
+    /// <summary>A produced value: lossless without issues, lossy with them.</summary>
+    private static ConversionResult<T> Converted<T>(T value, IReadOnlyList<ConversionIssue> issues)
+        where T : class =>
+        new(value, issues.Count == 0 ? Fidelity.Lossless : Fidelity.Lossy, issues);
+
+    /// <summary>A result that produced nothing because of the source field at <paramref name="path"/>.</summary>
+    private static ConversionResult<T> Fatal<T>(string path, string? ledgerRow, string message)
+        where T : class =>
+        new(null, Fidelity.Unmapped, [new ConversionIssue(path, ConversionIssueSeverity.Fatal, ledgerRow, message)]);
+
+    /// <summary>The fatal result for FHIR JSON whose shape does not match its declared type.</summary>
+    /// <param name="expected">The expected shape, completing "FHIR {type} must be ...", for example "a JSON boolean".</param>
+    private static ConversionResult<object> Malformed(FhirValue source, string ledgerRow, string expected) =>
+        Fatal<object>(source.FhirType, ledgerRow, $"FHIR {source.FhirType} must be {expected} but was {JsonKind(source)}.");
+
+    /// <summary>
+    /// One warning per member of a primitive's <c>_name</c> element (<c>id</c>, <c>extension</c>): the RM
+    /// has nowhere to carry them unless a family maps them explicitly.
+    /// </summary>
+    private static List<ConversionIssue> UncarriedPrimitiveElement(FhirValue source, string targetRmType)
+    {
+        List<ConversionIssue> issues = [];
+        if (source.PrimitiveElement is null)
+        {
+            return issues;
+        }
+
+        foreach (var (name, _) in source.PrimitiveElement)
+        {
+            issues.Add(new ConversionIssue(
+                $"{source.FhirType}.{name}",
+                ConversionIssueSeverity.Warning,
+                ledgerRow: null,
+                $"FHIR {source.FhirType}.{name} has no {targetRmType} counterpart and was not carried."));
+        }
+
+        return issues;
+    }
+
+    private static string JsonKind(FhirValue source) => source.Value.GetValueKind() switch
+    {
+        JsonValueKind.True or JsonValueKind.False => "Boolean",
+        var kind => kind.ToString(),
+    };
+
+    /// <summary>The RM type name of a registered RM object, otherwise its CLR type name.</summary>
+    private static string SourceName(object dv) =>
+        RmTypeRegistry.TryGetByClrType(dv.GetType(), out var info) ? info.RmName : dv.GetType().FullName ?? dv.GetType().Name;
+}
