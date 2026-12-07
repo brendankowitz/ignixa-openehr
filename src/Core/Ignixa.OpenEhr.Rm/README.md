@@ -42,7 +42,7 @@ Every `RmValidationIssue` carries a stable `Rule` id (constants in `RmValidation
 | `party_ref.type` | One of `PERSON`, `ORGANISATION`, `GROUP`, `AGENT`, `ROLE`, `PARTY`, `ACTOR`. |
 | `party_identified.basic_validity` | A `PARTY_IDENTIFIED` has a `name`, `identifiers` or an `external_ref`. |
 | `dv_text.value`, `code_phrase.code_string`, `dv_identifier.id`, `dv_parsable.formalism` | Not empty (`DV_PARSABLE.size` is derived in RM 1.1.0, so it has no rule). |
-| `dv_uri.value`, `dv_ehr_uri.scheme` | An absolute RFC 3986 URI (lexical, platform-independent; non-ASCII must be percent-encoded); a `DV_EHR_URI` uses the `ehr` scheme. |
+| `dv_uri.value`, `dv_ehr_uri.scheme` | An absolute URI with RFC 3986 structure (scheme; when `//` follows, an authority with a registered-name, IPv4 or bracketed IPv6 / IPvFuture host and a numeric port). The path, query and fragment may hold plain text (spaces, non-ASCII), as the BMM permits; control characters and relative references are rejected. A `DV_EHR_URI` uses the `ehr` scheme. |
 | `dv_multimedia.size`, `dv_multimedia.not_empty` | `size >= 0`; `data` or `uri` is present. |
 | `dv_proportion.type`, `dv_proportion.denominator`, `dv_proportion.unitary`, `dv_proportion.percent`, `dv_proportion.fraction_integral`, `dv_proportion.precision_integral` | `type` in 0..4; `denominator != 0`; `pk_unitary` needs denominator 1 and `pk_percent` 100; `pk_fraction` / `pk_integer_fraction` and `precision = 0` need integral numerator and denominator (each reported at its own path). |
 | `dv_quantity.precision` | `precision >= -1`. |

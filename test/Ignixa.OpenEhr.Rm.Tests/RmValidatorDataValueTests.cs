@@ -35,12 +35,37 @@ public class RmValidatorDataValueTests
     [InlineData("https://cabolabs.com")]
     [InlineData("http://example.com/a%20b?q=1#frag")]
     [InlineData("urn:oid:1.2.840.113549")]
+    [InlineData("urn:")]
     [InlineData("mailto:someone@example.org")]
     [InlineData("file:///tmp/report.pdf")]
     [InlineData("ehr:/target1")]
+    [InlineData("http://192.168.0.1:8080/x")]
+    [InlineData("http://999.1.1.1/")]
+    [InlineData("http://[::1]:8080/x")]
+    [InlineData("http://[2001:db8::7]/")]
+    [InlineData("http://[::ffff:192.0.2.1]/")]
+    [InlineData("http://[v1.fe80::a+en1]/")]
+    [InlineData("https://user:p%40ss@example.com/")]
+    [InlineData("https://example.com:/")]
+    [InlineData("https://ex%41mple.com/")]
     public void GivenAbsoluteUri_WhenValidate_ThenNoIssues(string value)
     {
         RmValidator.Validate(new DvUri { Value = value }).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("https://example.org/a b")]
+    [InlineData("https://example.org/report on 2026-12-07.pdf")]
+    [InlineData("https://example.org/über?q=ä ö#frag ment")]
+    [InlineData("https://example.org/search?q=50% off")]
+    [InlineData("mailto:Dr Smith <smith@example.org>")]
+    [InlineData("urn:local:free text")]
+    public void GivenPlainTextUriAsTheBmmPermits_WhenValidate_ThenNoIssuesAndTheValueIsKept(string value)
+    {
+        var uri = new DvUri { Value = value };
+
+        RmValidator.Validate(uri).ShouldBeEmpty();
+        uri.Value.ShouldBe(value);
     }
 
     [Theory]
@@ -49,12 +74,27 @@ public class RmValidatorDataValueTests
     [InlineData("relative")]
     [InlineData("/relative/path")]
     [InlineData("//example.com/path")]
+    [InlineData("?q=1")]
+    [InlineData("#frag")]
     [InlineData("not a uri")]
-    [InlineData("http://exa mple.com")]
-    [InlineData("C:\\temp\\report.pdf")]
+    [InlineData(" https://example.org/")]
     [InlineData("1http://example.com")]
-    [InlineData("http://example.com/%zz")]
-    [InlineData("http://例え.jp")]
+    [InlineData("ht tp://example.com")]
+    [InlineData("https://[not-an-ip]/")]
+    [InlineData("https://[::1/")]
+    [InlineData("https://[::1]x/")]
+    [InlineData("https://[1::2::3]/")]
+    [InlineData("https://[192.168.0.1]/")]
+    [InlineData("https://[::1/64]/")]
+    [InlineData("https://[vz.x]/")]
+    [InlineData("http://exa mple.com")]
+    [InlineData("http://例え.jp/")]
+    [InlineData("http://ex<am>ple.com/")]
+    [InlineData("http://exa%zzmple.com/")]
+    [InlineData("http://example.com:80a/")]
+    [InlineData("http://example.com:-1/")]
+    [InlineData("http://us er@example.com/")]
+    [InlineData("https://example.org/a\u0007b")]
     public void GivenValueThatIsNotAnAbsoluteUri_WhenValidate_ThenReportsDvUriValue(string value)
     {
         var issue = RmValidator.Validate(new DvUri { Value = value }).ShouldHaveSingleItem();
@@ -62,7 +102,6 @@ public class RmValidatorDataValueTests
         issue.ShouldBe(new RmValidationIssue(
             "/value", "DV_URI", "value", "Attribute 'value' of DV_URI is not an absolute RFC 3986 URI.") { Rule = "dv_uri.value" });
     }
-
     [Theory]
     [InlineData("ehr:/target1")]
     [InlineData("ehr://target2")]

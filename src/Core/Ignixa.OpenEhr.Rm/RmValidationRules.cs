@@ -156,8 +156,11 @@ public static class RmValidationRules
     public const string CodePhraseCodeString = "code_phrase.code_string";
 
     /// <summary>
-    /// <c>DV_URI.value</c> (also of <c>DV_EHR_URI</c>) is not an absolute RFC 3986 URI: a scheme, <c>:</c>, then only URI
-    /// characters with well-formed percent-escapes (a lexical check; non-ASCII must be percent-encoded).
+    /// <c>DV_URI.value</c> (also of <c>DV_EHR_URI</c>) is not an absolute URI with RFC 3986 structure: a scheme and
+    /// <c>:</c>, and when <c>//</c> follows, an authority whose host is a registered name, an IPv4 address or a bracketed
+    /// IPv6 / IPvFuture literal, with an optional numeric port. As the BMM permits plain-text URIs, the path, query and
+    /// fragment may hold characters RFC 3986 forbids (spaces, non-ASCII); control characters are never allowed. Relative
+    /// references are rejected; the value is never rewritten.
     /// </summary>
     public const string DvUriValue = "dv_uri.value";
 
