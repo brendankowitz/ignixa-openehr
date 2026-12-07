@@ -49,13 +49,13 @@ internal sealed class OpenEhrSelector
         {
             var segment = relative.Segments[index];
             var next = new List<RmSelection>();
-            var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            var seenParents = segment.IsParent ? new HashSet<string>(StringComparer.Ordinal) : null;
             foreach (var selection in current)
             {
                 foreach (var child in Step(selection, steps[index], segment))
                 {
-                    // Several current selections can reach one RM object (through '..'); primitives are values, not occurrences.
-                    if (bindings.Allows(child, segment.NodeId?.Value) && (child.Node is string || child.Node.GetType().IsValueType || seen.Add(child.Node)))
+                    // A parent was already selected on the way down. Only descent chooses a container item.
+                    if (seenParents is not null ? seenParents.Add(child.Path.Text) : bindings.Allows(child, segment.NodeId?.Value))
                     {
                         next.Add(child);
                     }

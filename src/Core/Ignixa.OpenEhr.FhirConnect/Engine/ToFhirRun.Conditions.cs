@@ -58,7 +58,8 @@ internal sealed partial class ToFhirRun
             attributes.Add(null);
         }
 
-        var roots = SelectFrom(spec, archetype, openEhrRoot, bindings, out var unresolved);
+        var frame = bindings.Bind(match);
+        var roots = SelectFrom(spec, archetype, openEhrRoot, frame, out var unresolved);
         if (unresolved is not null)
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetRoot {OpenEhrSelector.Describe(unresolved)}, so the condition does not hold", fhirPath, match.Path.Text);
@@ -72,15 +73,13 @@ internal sealed partial class ToFhirRun
             return false;
         }
 
-        if (roots.Count == 0 && UnresolvedAttributeBelowAbsentRoot(spec, attributes, archetype, openEhrRoot, bindings) is { } unknown)
+        if (roots.Count == 0 && UnresolvedAttributeBelowAbsentRoot(spec, attributes, archetype, openEhrRoot, frame) is { } unknown)
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetAttribute, read below its targetRoot, {OpenEhrSelector.Describe(unknown)}, so the condition does not hold", fhirPath, match.Path.Text);
             return false;
         }
 
-        // The match's own line is bound for the attribute reads, so a path from an aligned ancestor through a repeating
-        // occurrence (history/events/...) reads the match's event, not its siblings.
-        var reader = new ConditionReader(this, bindings.Bind(match), attributes, name, condition.Location, fhirPath, match);
+        var reader = new ConditionReader(this, frame, attributes, name, condition.Location, fhirPath, match);
         var read = aligned.Select(reader.Read).ToList();
         if (reader.Unresolved)
         {
@@ -129,7 +128,7 @@ internal sealed partial class ToFhirRun
     {
         for (var step = selection; step is not null; step = step.Parent)
         {
-            if (ReferenceEquals(step.Node, ancestor.Node))
+            if (step.Path.Text == ancestor.Path.Text)
             {
                 return true;
             }

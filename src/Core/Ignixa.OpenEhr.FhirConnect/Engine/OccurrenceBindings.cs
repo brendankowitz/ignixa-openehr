@@ -6,7 +6,6 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Ignixa.OpenEhr.Paths;
-using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.FhirConnect.Engine;
 
@@ -26,11 +25,13 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// </remarks>
 internal sealed class OccurrenceBindings
 {
-    public static readonly OccurrenceBindings None = new(ImmutableDictionary.Create<Position, ImmutableList<object>>(PositionComparer.Instance));
+    public static readonly OccurrenceBindings None = new(ImmutableDictionary.Create<Position, Item>(PositionComparer.Instance));
 
-    private readonly ImmutableDictionary<Position, ImmutableList<object>> _bound;
+    // Frame invariant: one current item per (parent identity, RM container attribute). The mapping call stack
+    // holds immutable snapshots: Bind shadows positions on descent; returning restores the caller's frame.
+    private readonly ImmutableDictionary<Position, Item> _bound;
 
-    private OccurrenceBindings(ImmutableDictionary<Position, ImmutableList<object>> bound) => _bound = bound;
+    private OccurrenceBindings(ImmutableDictionary<Position, Item> bound) => _bound = bound;
 
     /// <summary>Returns these bindings plus every step from the root down to <paramref name="occurrence"/>.</summary>
     public OccurrenceBindings Bind(RmSelection occurrence)
@@ -38,15 +39,10 @@ internal sealed class OccurrenceBindings
         var bound = _bound;
         for (var step = occurrence; step.Parent is { } parent; step = parent)
         {
-            if (NodeIdOf(step.Node) is { } nodeId && step.Path.Segments[^1].Attribute is { } attribute)
+            var segment = step.Path.Segments[^1];
+            if (segment.Position is { } ordinal)
             {
-                var position = new Position(parent.Node, attribute);
-                var items = bound.TryGetValue(position, out var existing) ? existing : [];
-                if (!items.Contains(step.Node, ReferenceEqualityComparer.Instance))
-                {
-                    // An item bound earlier at this position with the same node id is replaced: the deeper iteration wins.
-                    bound = bound.SetItem(position, items.RemoveAll(item => NodeIdOf(item) == nodeId).Add(step.Node));
-                }
+                bound = bound.SetItem(new Position(parent.Node, segment.Attribute!), new Item(segment.NodeId?.Value, ordinal.Value));
             }
         }
 
@@ -55,22 +51,24 @@ internal sealed class OccurrenceBindings
 
     /// <summary>
     /// Returns whether <paramref name="selection"/>, reached by a path step naming <paramref name="stepNodeId"/> (null for
-    /// a step without a node id), may be selected: it is a bound item of its container position, or nothing is bound
-    /// there, or the step names a node id no bound item there has.
+    /// a step without a node id), may be selected: it is the current item, the position is unbound, or the step
+    /// explicitly addresses another node id.
     /// </summary>
     public bool Allows(RmSelection selection, string? stepNodeId)
     {
-        if (selection.Parent is not { } parent || NodeIdOf(selection.Node) is null || selection.Path.Segments[^1].Attribute is not { } attribute
-            || !_bound.TryGetValue(new Position(parent.Node, attribute), out var items))
+        var segment = selection.Path.Segments[^1];
+        if (segment.Position is not { } ordinal || !_bound.TryGetValue(new Position(selection.Parent!.Node, segment.Attribute!), out var current))
         {
             return true;
         }
 
-        return items.Contains(selection.Node, ReferenceEqualityComparer.Instance)
-            || (stepNodeId is not null && !items.Exists(item => NodeIdOf(item) == stepNodeId));
+        return (stepNodeId is not null && stepNodeId != current.NodeId)
+            || current == new Item(segment.NodeId?.Value, ordinal.Value);
     }
 
-    private static string? NodeIdOf(object node) => node is Locatable locatable ? locatable.ArchetypeNodeId : null;
+    // PathReader emits an ordinal for every container element, counted among siblings with the same emitted id.
+    // This identifies an occurrence even for a non-Locatable element or a primitive boxed anew on each read.
+    private readonly record struct Item(string? NodeId, int Ordinal);
 
     /// <summary>A container position: the parent RM object (by reference) and its attribute.</summary>
     private readonly record struct Position(object Parent, string Attribute);
