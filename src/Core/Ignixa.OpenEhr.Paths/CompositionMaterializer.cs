@@ -112,7 +112,12 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
             return;
         }
 
-        var list = (IList)Activator.CreateInstance(attribute.ClrType)!;
+        if (RmCollectionFactory.Create(attribute) is not IList list)
+        {
+            issues.Add(new BuildIssue(TemplatePath(childPath), "The RM list storage shape is not supported."));
+            return;
+        }
+
         for (var i = 0; i < children.Count; i++)
         {
             list.Add(Create(children[i], $"{childPath}[{i.ToString(CultureInfo.InvariantCulture)}]"));

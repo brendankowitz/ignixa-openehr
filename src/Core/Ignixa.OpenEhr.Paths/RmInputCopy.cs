@@ -87,21 +87,18 @@ internal sealed class RmInputCopy(IReadOnlyDictionary<object, RmTypeInfo>? stora
                 return null;
             case byte[] bytes:
                 return bytes.Clone();
-            case IDictionary source:
-                var dictionary = (IDictionary)Activator.CreateInstance(attribute.ClrType)!;
+            case IDictionary source when RmCollectionFactory.Create(attribute) is IDictionary dictionary:
                 foreach (DictionaryEntry entry in source)
                 {
                     dictionary.Add(entry.Key, CopyValue(entry.Value, path));
                 }
 
                 return dictionary;
-            case IList source:
-                var list = (IList)Activator.CreateInstance(attribute.ClrType)!;
+            case IList source when RmCollectionFactory.Create(attribute) is IList list:
                 for (var i = 0; i < source.Count; i++)
                 {
                     list.Add(CopyValue(source[i], FormattableString.Invariant($"{path}[{i + 1}]")));
                 }
-
                 return list;
             default:
                 Unsupported(path);
