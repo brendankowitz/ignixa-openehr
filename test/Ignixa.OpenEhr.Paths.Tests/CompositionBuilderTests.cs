@@ -30,6 +30,36 @@ public class CompositionBuilderTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void GivenPinnedSpo2_WhenWritingAdlPrimitiveConstraints_ThenStorageTypesArePreserved(bool whole)
+    {
+        const string observation = "/content[openEHR-EHR-SECTION.vital_signs.v1]/items[openEHR-EHR-OBSERVATION.pulse_oximetry.v1]";
+        const string eventPath = observation + History + "/events[at0002]";
+        const string valuePath = "data[at0003]/items[at0006]/value";
+        var builder = new CompositionBuilder(Pinned, Context(Pinned));
+        SetOrigin(builder, observation);
+        var reading = builder.Bind(Parse(eventPath));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
+        if (whole)
+        {
+            builder.SetValue(reading, Parse(valuePath), new DvProportion { Numerator = 98d, Denominator = 100d, Type = 2 });
+        }
+        else
+        {
+            builder.SetValue(reading, Parse(valuePath + "/numerator"), 98d);
+            builder.SetValue(reading, Parse(valuePath + "/denominator"), 100d);
+            builder.SetValue(reading, Parse(valuePath + "/type"), 2);
+        }
+
+        var value = PathReader.Select(Successful(builder), Parse($"{eventPath}/{valuePath}")).ShouldHaveSingleItem()
+            .Node.ShouldBeOfType<DvProportion>();
+        value.Numerator.ShouldBe(98d);
+        value.Denominator.ShouldBe(100d);
+        value.Type.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void GivenPinnedQuantity_WhenWritingDeclaredPrecision_ThenItIsPreservedInBothWriteForms(bool whole)
     {
         var builder = PinnedReading(out var reading);

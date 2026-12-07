@@ -448,10 +448,24 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
     }
 
     internal static bool IsScalarType(RmAttributeInfo attribute, TemplateNode? node, string type) =>
-        (string.Equals(type, attribute.RmTypeName, StringComparison.Ordinal) && !RmTypeRegistry.TryGet(type, out _))
+        (string.Equals(PrimitiveStorageName(type), attribute.RmTypeName, StringComparison.Ordinal)
+            && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _))
         // The RM stores ISO temporal primitives in their lexical form.
         || (attribute.ElementClrType == typeof(string)
             && node?.Effective is CPrimitiveObject { Item: CDate or CDateTime or CTime or CDuration });
+
+    private static string PrimitiveStorageName(string name) => name switch
+    {
+        "REAL" => "Real",
+        "DOUBLE" => "Double",
+        "INTEGER" => "Integer",
+        "INTEGER64" => "Integer64",
+        "BOOLEAN" => "Boolean",
+        "STRING" or "DATE" or "DATE_TIME" or "TIME" or "DURATION" => "String",
+        "CHARACTER" => "Character",
+        "OCTET" => "Octet",
+        _ => name,
+    };
 
     private static Choice? WithHint(Choice choice, string? hint, RmAttributeInfo logical, RmAttributeInfo storage)
     {
