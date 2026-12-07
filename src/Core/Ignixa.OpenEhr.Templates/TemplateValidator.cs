@@ -332,6 +332,7 @@ public static class TemplateValidator
 
             var candidates = new List<List<int>>(list.Count);
             var unique = cardinality?.IsUnique is true ? new RmUniqueness() : null;
+            var ordinal = 0;
             for (var i = 0; i < list.Count; i++)
             {
                 var item = list[i];
@@ -350,9 +351,10 @@ public static class TemplateValidator
                 }
                 else
                 {
-                    itemPath = path + Position(i);
+                    itemPath = path + Position(ordinal);
                 }
 
+                ordinal++;
                 if (unique is not null)
                 {
                     switch (unique.Add(item))

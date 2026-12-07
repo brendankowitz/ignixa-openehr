@@ -1024,6 +1024,26 @@ public class CompositionBuilderTests
     }
 
     [Fact]
+    public void GivenNullBeforeIdlessMember_WhenValidating_ThenTheIssuePathReselectsTheMember()
+    {
+        var builder = PinnedReading(out var reading);
+        builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+        builder.SetValue(reading, Parse(Diastolic + "/value"), Quantity(80));
+        var composition = Successful(builder);
+        var path = PinnedEvent + "/data[at0003]/items";
+        var data = PathReader.Select(composition, Parse(PinnedEvent + "/data[at0003]"))
+            .ShouldHaveSingleItem().Node.ShouldBeOfType<ItemTree>();
+        var bad = new Cluster();
+        data.Items!.Add(null!);
+        data.Items!.Add(bad);
+
+        var issue = TemplateValidator.Validate(composition, Pinned).Where(issue => issue.Code == "rm-type")
+            .ShouldHaveSingleItem();
+        issue.Path.ShouldBe(path + "[3]");
+        PathReader.Select(composition, Parse(issue.Path)).ShouldHaveSingleItem().Node.ShouldBeSameAs(bad);
+    }
+
+    [Fact]
     public void GivenPinnedPulseDeviceWithoutTheMaskingSlot_WhenValidating_ThenAt1013AdmitsTheDevice()
     {
         const string deviceId = "openEHR-EHR-CLUSTER.device.v1";
