@@ -100,6 +100,10 @@ public sealed class InMemoryOpenEhrStore :
         Read(tenantId, state => state.GetContribution(ehrId, contributionUid), cancellationToken);
 
     /// <inheritdoc />
+    public Task<bool> ExistsAsync(TenantId tenantId, Guid contributionUid, CancellationToken cancellationToken) =>
+        Read(tenantId, state => state.ContributionExists(contributionUid), cancellationToken);
+
+    /// <inheritdoc />
     public Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken) =>
         Write(
             tenantId,

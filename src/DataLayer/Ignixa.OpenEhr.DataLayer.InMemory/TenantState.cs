@@ -145,6 +145,15 @@ internal sealed class TenantState
         }
     }
 
+    // Contribution uids are unique within the tenant, whichever EHR holds the contribution.
+    public bool ContributionExists(Guid contributionUid)
+    {
+        lock (_gate)
+        {
+            return _contributions.ContainsKey(contributionUid);
+        }
+    }
+
     public bool AddTemplate(TemplateRecord template)
     {
         lock (_gate)

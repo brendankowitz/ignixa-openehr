@@ -39,6 +39,7 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
             ["VersionedObjects.GetVersionAtTimeAsync"] = () => stores.VersionedObjects.GetVersionAtTimeAsync(none, ehrId, uid, TestRm.At(1), token),
             ["VersionedObjects.GetVersionsAsync"] = () => stores.VersionedObjects.GetVersionsAsync(none, ehrId, uid, token),
             ["Contributions.GetAsync"] = () => stores.Contributions.GetAsync(none, ehrId, uid, token),
+            ["Contributions.ExistsAsync"] = () => stores.Contributions.ExistsAsync(none, uid, token),
             ["Templates.AddAsync"] = () => stores.Templates.AddAsync(none, new TemplateRecord("t", "<t/>", null, null, TestRm.At(1)), token),
             ["Templates.GetAsync"] = () => stores.Templates.GetAsync(none, "t", token),
             ["Templates.ListAsync"] = () => stores.Templates.ListAsync(none, token),

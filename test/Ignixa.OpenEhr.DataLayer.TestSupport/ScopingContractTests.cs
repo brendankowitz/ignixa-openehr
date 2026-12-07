@@ -101,6 +101,30 @@ public abstract class ScopingContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenContributionInOneEhr_WhenItsUidIsCheckedForExistence_ThenItExistsInItsTenantButNotInAnother()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds owner = await CreateEhrAsync(stores, Tenant1);
+        await CreateEhrAsync(stores, Tenant1);
+        await CreateEhrAsync(stores, Tenant2);
+        ContributionWrite write = TestWrites.CreateComposition(owner.EhrId, Guid.NewGuid(), TestRm.At(1));
+        await CommitAsync(stores, Tenant1, write);
+
+        (await stores.Contributions.ExistsAsync(Tenant1, write.Uid, CancellationToken.None)).ShouldBeTrue();
+        (await stores.Contributions.ExistsAsync(Tenant2, write.Uid, CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenUnknownContributionUid_WhenCheckedForExistence_ThenItDoesNotExist()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, Guid.NewGuid(), TestRm.At(1)));
+
+        (await stores.Contributions.ExistsAsync(Tenant1, Guid.NewGuid(), CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task GivenTemplateInOneTenant_WhenReadOrAddedInAnother_ThenTheTenantsAreIndependent()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();

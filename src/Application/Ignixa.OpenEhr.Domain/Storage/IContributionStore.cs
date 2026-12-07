@@ -12,4 +12,12 @@ public interface IContributionStore
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<ContributionRecord?> GetAsync(
         TenantId tenantId, Guid ehrId, Guid contributionUid, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether any EHR of the tenant has a contribution with <paramref name="contributionUid"/>. Contribution uids are
+    /// unique within a tenant (a commit reusing one is <see cref="CommitResult.ContributionAlreadyExists"/>), so this
+    /// answers whether that uid is still free there; another tenant's contributions are never seen.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
+    Task<bool> ExistsAsync(TenantId tenantId, Guid contributionUid, CancellationToken cancellationToken);
 }

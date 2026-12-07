@@ -14,9 +14,10 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// <c>time_committed</c> are always the server's: the tenant's system id is stamped even where the openEHR REST API
 /// would let a client send one, so there is no system id input. <paramref name="ContributionUid"/> is the uid the client
 /// gives the contribution (a new one is generated when null); it must not be the nil UUID, and a uid already used in
-/// the tenant is <see cref="OpenEhrProblem.AlreadyExists"/>. That takes precedence over the version preconditions: a
-/// replay of a committed command is AlreadyExists, not a conflict with the versions it committed. Invalid input is still
-/// reported first.
+/// the tenant, by any of its EHRs, is <see cref="OpenEhrProblem.AlreadyExists"/>. That takes precedence over the version
+/// preconditions (a version conflict, a preceding version that is not the latest, a missing versioned object): a replay
+/// of a committed command is AlreadyExists, not a conflict with the versions it committed, even when it overlaps the
+/// command it replays. Invalid input is still reported first.
 /// </summary>
 public sealed record CommitContributionCommand(
     TenantId TenantId,

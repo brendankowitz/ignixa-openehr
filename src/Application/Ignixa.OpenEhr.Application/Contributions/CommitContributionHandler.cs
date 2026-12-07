@@ -11,9 +11,10 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 
 /// <summary>
 /// Handles <see cref="CommitContributionCommand"/>: every version and the contribution audit are validated first (all
-/// errors are reported together), then the versions are committed in one unit of work. A client contribution uid the
-/// EHR already has is answered before the version preconditions, so a replayed command is
-/// <see cref="OpenEhrProblem.AlreadyExists"/> rather than a conflict with the versions it committed itself.
+/// errors are reported together), then the versions are committed in one unit of work. A client contribution uid already
+/// used in the tenant is answered before the version preconditions, and again if one of them fails (a replay racing the
+/// command it replays), so a replayed command is <see cref="OpenEhrProblem.AlreadyExists"/> rather than a conflict with
+/// the versions it committed itself. The unit of work's own uid check stays authoritative for every other race.
 /// </summary>
 public sealed class CommitContributionHandler(
     IEhrStore ehrs,
@@ -51,18 +52,33 @@ public sealed class CommitContributionHandler(
             return new OpenEhrProblem.Invalid(errors);
         }
 
-        // An early answer only: the unit of work checks the uid atomically and tenant-wide, so a concurrent commit with
-        // the same uid, or one in another EHR, is still AlreadyExists.
+        // Contribution uids are unique per tenant, so the lookup is tenant-wide: a uid already used in another EHR is
+        // AlreadyExists too, whatever state this command's versions are in.
         if (request.ContributionUid is { } contributionUid
-            && await _contributions.GetAsync(request.TenantId, request.EhrId, contributionUid, cancellationToken) is not null)
+            && await _contributions.ExistsAsync(request.TenantId, contributionUid, cancellationToken))
         {
-            return new OpenEhrProblem.AlreadyExists($"Contribution '{contributionUid:D}' already exists.");
+            return AlreadyExists(contributionUid);
         }
 
         OpenEhrResult<CommittedContribution> committed = await _committer.CommitAsync(
             request.TenantId, request.EhrId, request.ContributionUid, audit.Value, plans, cancellationToken);
+
+        // The committer checks the versions before the store sees the uid, so a replay that lost the race to the command
+        // it replays (committed after the lookup above, before the versions were read) finds them already moved on. If
+        // the uid exists now, that failure is the replay's own doing: answer it as the replay it is.
+        if (request.ContributionUid is { } uid
+            && !committed.IsSuccess
+            && committed.Problem is OpenEhrProblem.VersionConflict or OpenEhrProblem.NotLatest or OpenEhrProblem.NotFound
+            && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken))
+        {
+            return AlreadyExists(uid);
+        }
+
         return committed.Map(c => ContributionView.From(c.Record));
     }
+
+    private static OpenEhrProblem.AlreadyExists AlreadyExists(Guid contributionUid) =>
+        new($"Contribution '{contributionUid:D}' already exists.");
 
     private static List<VersionPlan> PlanVersions(IReadOnlyList<ContributionVersionInput> versions, List<string> errors)
     {
