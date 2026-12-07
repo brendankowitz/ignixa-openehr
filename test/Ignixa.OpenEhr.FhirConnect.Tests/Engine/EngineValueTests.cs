@@ -14,9 +14,21 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class EngineValueTests
 {
     [Fact]
-    public void GivenAYearZeroDateTime_WhenTheWriterRefusesTheConvertedValue_ThenTheValueIsAbsentAndFidelityIsUnmapped()
+    public void GivenAYearZeroDateTime_WhenMappingToFhir_ThenTheValueIsAbsentAndFidelityIsUnmapped()
     {
         var result = Run(SingleMapping("$resource.effective.as(dateTime)"), WithElement(DvDateTime("0000-01-01T10:00:00Z")));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenInvalidConvertedDateTimeText_WhenTheWriterRefusesIt_ThenTheWriterIssueIsReportedAndFidelityIsUnmapped()
+    {
+        var converter = new StubConverter(new ConversionResult<FhirValue>(
+            new FhirValue("dateTime", Ignixa.Abstractions.FhirVersion.R4, JsonValue.Create("not-a-dateTime"), null), Fidelity.Lossless, []));
+
+        var result = Run(SingleMapping("$resource.effective.as(dateTime)"), WithElement(DvDateTime("2024-01-01T10:00:00Z")), converter: converter);
 
         Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
         var issue = result.Issues.ShouldHaveSingleItem();
