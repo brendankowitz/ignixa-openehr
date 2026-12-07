@@ -25,10 +25,10 @@ namespace Ignixa.OpenEhr.Paths;
 /// </para>
 /// <para>
 /// Resolving one reference follows at most <see cref="MaxHops"/> references, counting itself and every
-/// reference its target path passes through or ends at. A reference still being resolved in the same
-/// archetype instance is not resolved again: the walk skips it when its eventual id (its own, or the last node
-/// id of its target path) cannot match the step, and otherwise reports a cycle, or an ambiguous target when
-/// something else matches the step too. Every failure is reported rather than thrown, so a broken template
+/// reference its target path passes through or ends at. During target lookup, references whose eventual id
+/// (their own, or the last node id of their target path) cannot match the step are skipped. A matching
+/// reference still being resolved in the same archetype instance counts as a cycle, or as an ambiguous
+/// target when something else matches the step too. Every failure is reported rather than thrown, so a broken template
 /// fails the descent step that needs it without stopping descent elsewhere. Stateless and thread-safe; the
 /// template model is immutable.
 /// </para>
@@ -78,22 +78,17 @@ internal static class TemplateConstraintResolver
                 TemplateNode node;
                 if (child is ArchetypeInternalRef reference)
                 {
-                    if (reference.NodeId is not null && nodeId is not null && !string.Equals(reference.NodeId, nodeId, StringComparison.Ordinal))
+                    if (nodeId is not null
+                        && (resolution is null ? reference.NodeId : ProspectiveNodeId(reference)) is { } prospectiveId
+                        && !string.Equals(prospectiveId, nodeId, StringComparison.Ordinal))
                     {
                         continue;
                     }
 
-                    // Re-entering a reference cannot resolve it, but its id is known without resolving: a target is
-                    // selected by its path's last node id. A reference that would not match is skipped; one that
-                    // would is a cycle, or an ambiguity when something else matches too (decided by the caller).
+                    // Every remaining active reference could match. Count it without following it again.
                     if (resolution is not null && resolution.Active.Contains((reference, parent.Archetype)))
                     {
-                        var prospectiveId = ProspectiveNodeId(reference);
-                        if (nodeId is null || prospectiveId is null || string.Equals(prospectiveId, nodeId, StringComparison.Ordinal))
-                        {
-                            reentered!.Add(reference);
-                        }
-
+                        reentered!.Add(reference);
                         continue;
                     }
 
@@ -140,9 +135,7 @@ internal static class TemplateConstraintResolver
                 return false;
             }
 
-            if (!ArchetypePath.TryParse(reference.TargetPath, out var path)
-                || !path.IsAbsolute
-                || path.Segments.Any(s => s.IsParent || s.Name is not null || s.Position is not null))
+            if (!TryParseTargetPath(reference, out var path))
             {
                 issue = Issue(TemplateReferenceIssueKind.InvalidTargetPath, reference, scope, "the target is not an absolute path of attribute and node-id steps");
                 return false;
@@ -197,7 +190,12 @@ internal static class TemplateConstraintResolver
     // The id the reference has once resolved (TemplateNode.Reference); null when that depends on the target.
     private static string? ProspectiveNodeId(ArchetypeInternalRef reference) =>
         reference.NodeId
-        ?? (ArchetypePath.TryParse(reference.TargetPath, out var path) && !path.Segments.IsEmpty ? path.Segments[^1].NodeId?.Value : null);
+        ?? (TryParseTargetPath(reference, out var path) && !path.Segments.IsEmpty ? path.Segments[^1].NodeId?.Value : null);
+
+    private static bool TryParseTargetPath(ArchetypeInternalRef reference, [NotNullWhen(true)] out ArchetypePath? path) =>
+        ArchetypePath.TryParse(reference.TargetPath, out path)
+        && path.IsAbsolute
+        && path.Segments.All(s => !s.IsParent && s.Name is null && s.Position is null);
 
     // Generic arguments conform covariantly (DV_INTERVAL<DV_QUANTITY> for DV_INTERVAL<DV_ORDERED>). A type the
     // registry does not know (the template parser does not check RM names) conforms only to itself.

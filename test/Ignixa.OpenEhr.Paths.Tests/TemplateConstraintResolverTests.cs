@@ -228,6 +228,25 @@ public class TemplateConstraintResolverTests
     }
 
     [Fact]
+    public void GivenFiveAnonymousRefsSharingATargetPrefix_WhenDescending_ThenEachReachesItsOwnTerminalNode()
+    {
+        string[] ids = ["at0030", "at0031", "at0032", "at0033", "at0034"];
+        var cluster = Object("CLUSTER", "at0020", Attribute("items", ids.Select(id => Object("ELEMENT", id)).ToArray()));
+        var template = WithProtocolItems(
+            [cluster, .. ids.Select(id => Ref("ELEMENT", string.Empty, $"/protocol[at0010]/items[at0020]/items[{id}]"))]);
+
+        var descent = Descend(ObservationOf(template), ("protocol", "at0010"), ("items", null));
+
+        descent.Issue.ShouldBeNull();
+        descent.Nodes.Select(n => n.NodeId).ShouldBe(["at0020", .. ids]);
+        for (var i = 0; i < ids.Length; i++)
+        {
+            descent.Nodes[i + 1].UseSite.ShouldBeOfType<ArchetypeInternalRef>();
+            descent.Nodes[i + 1].Effective.ShouldBeSameAs(Child(descent.Nodes[0].Effective, "items", i));
+        }
+    }
+
+    [Fact]
     public void GivenAnonymousRefBesideTheClusterItTargets_WhenDescendingToIt_ThenItsTargetIsAmbiguous()
     {
         var template = WithProtocolItems(Object("CLUSTER", "at0020"), Ref("CLUSTER", string.Empty, "/protocol[at0010]/items[at0020]"));
