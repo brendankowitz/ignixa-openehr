@@ -40,6 +40,10 @@ public sealed class OpenEhrResultSet
     internal static OpenEhrResultSet Parse(byte[] utf8Json)
     {
         using JsonDocument document = JsonDocument.Parse(utf8Json);
+
+        // Meta and cells are exposed as raw elements, so every string in them is decoded once here; a caller reading one
+        // later can then never hit the reader's InvalidOperationException for invalid Unicode.
+        RestJson.RequireValidStrings(document.RootElement);
         return new OpenEhrResultSet(RestJson.Object(document.RootElement, "the result set"));
     }
 

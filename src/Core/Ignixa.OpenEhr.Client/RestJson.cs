@@ -44,7 +44,37 @@ internal static class RestJson
         }
         catch (InvalidOperationException)
         {
-            throw new JsonException("A JSON string is not valid Unicode.");
+            throw InvalidUnicode();
+        }
+    }
+
+    /// <summary>
+    /// Decodes every string and property name in <paramref name="element"/>, so elements handed to callers cannot throw on read.
+    /// Recursion is bounded by <see cref="JsonDocument"/>'s maximum depth (64 by default).
+    /// </summary>
+    /// <exception cref="JsonException">A string or property name is not valid Unicode.</exception>
+    public static void RequireValidStrings(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                StringValue(element);
+                break;
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    RequireValidStrings(item);
+                }
+
+                break;
+            case JsonValueKind.Object:
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    PropertyName(property);
+                    RequireValidStrings(property.Value);
+                }
+
+                break;
         }
     }
 
@@ -72,4 +102,18 @@ internal static class RestJson
                 : null;
         }
     }
+
+    private static string PropertyName(JsonProperty property)
+    {
+        try
+        {
+            return property.Name;
+        }
+        catch (InvalidOperationException)
+        {
+            throw InvalidUnicode();
+        }
+    }
+
+    private static JsonException InvalidUnicode() => new("A JSON string is not valid Unicode.");
 }

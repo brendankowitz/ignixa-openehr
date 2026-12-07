@@ -108,6 +108,42 @@ public sealed class AqlEndpointTests
         exception.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    [Theory]
+    [InlineData("""{"rows":[[{"a":{"b":["ok","\uD800"]}}]]}""")]
+    [InlineData("""{"rows":[[1,[[["\uDC00"]]]]]}""")]
+    [InlineData("""{"rows":[[{"outer":{"\uD800":1}}]]}""")]
+    [InlineData("""{"meta":{"_executed_aql":"SELECT 1","nested":{"deeper":["\uD800"]}},"rows":[]}""")]
+    [InlineData("""{"meta":{"nested":{"\uDBFF":true}},"rows":[]}""")]
+    [InlineData("""{"columns":[{"name":"c","\uD800":"x"}],"rows":[]}""")]
+    [InlineData("""{"columns":[{"name":"c","extra":{"k":"\uDC00"}}],"rows":[]}""")]
+    [InlineData("""{"\uD800":"top","rows":[]}""")]
+    public async Task GivenInvalidUnicodeAnywhereInResultSet_WhenExecuteAql_ThenThrowsUnreadableBodyWithoutParseText(string body)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, body);
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
+            () => TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e")));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.StatusCode.ShouldBe(HttpStatusCode.OK);
+        exception.InnerException.ShouldBeNull();
+        exception.ToString().ShouldNotContain("Unicode", Case.Insensitive);
+        exception.ToString().ShouldNotContain("UTF", Case.Insensitive);
+    }
+
+    [Fact]
+    public async Task GivenDeeplyNestedValidStrings_WhenExecuteAql_ThenCellsAreExposed()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(
+            HttpStatusCode.OK,
+            """{"meta":{"nested":{"é":["ü"]}},"columns":[{"name":"c","extra":{"k":"v"}}],"rows":[[{"a":{"b":["x","\uD83D\uDE00"]}}]]}""");
+
+        OpenEhrResponse<OpenEhrResultSet> response = await TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e"));
+
+        response.Value.Rows[0][0].GetProperty("a").GetProperty("b")[1].GetString().ShouldBe("\U0001F600");
+        response.Value.Meta!.Value.GetProperty("nested").GetProperty("é")[0].GetString().ShouldBe("ü");
+    }
+
     [Fact]
     public async Task GivenQuery_WhenExecuteAqlWithGet_ThenSendsEscapedQueryStringWithExplodedParameters()
     {
