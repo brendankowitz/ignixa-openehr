@@ -388,14 +388,15 @@ internal sealed partial class ToFhirRun
         var current = position.Target;
         foreach (var chunk in spec.Chunks)
         {
-            var key = (current.Node, cache is null ? chunk.Text : chunk.CacheKey);
+            var definition = chunk.Element is { } element ? position.Writer.ChildElement(current, element) : null;
+            var key = (current.Node, cache is null ? chunk.Text : chunk.CacheKey(definition));
             if (cache is not null && cache.TryGetValue(key, out var cached))
             {
                 current = cached;
                 continue;
             }
 
-            var createNew = chunk.Element is { } element && position.Writer.Repeats(current, element);
+            var createNew = definition is { IsCollection: true };
             if (position.Writer.Resolve(current, chunk.Text, createNew, origin) is not { } next)
             {
                 return null;

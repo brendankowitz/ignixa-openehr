@@ -232,15 +232,14 @@ public sealed class FhirTargetWriter
     }
 
     /// <summary>
-    /// Returns whether element <paramref name="elementName"/> of the occurrence <paramref name="parent"/> repeats in the R4
-    /// schema; false when the occurrence has no such element, is a primitive, or is a choice whose type is not fixed yet.
-    /// The mapping engine asks it to give every repeating step of a path a new occurrence per source match.
+    /// Gets the child declaration at this occurrence, or null for an unknown child, primitive or unresolved choice.
+    /// The mapping engine uses its cardinality and type to allocate and share occurrences.
     /// </summary>
-    internal bool Repeats(FhirWriteTarget parent, string elementName)
+    internal FhirElement? ChildElement(FhirWriteTarget parent, string elementName)
     {
         EnsureOwned(parent);
         ArgumentNullException.ThrowIfNull(elementName);
-        return parent.Node.DefinitionPath is { } definitionPath && R4Schema.Element(definitionPath, elementName) is { IsCollection: true };
+        return parent.Node.DefinitionPath is { } definitionPath ? R4Schema.Element(definitionPath, elementName) : null;
     }
 
     /// <summary>

@@ -147,7 +147,7 @@ public class FhirTargetWriterReferenceReplaceTests
     {
         var writer = _session.Create(resourceType);
 
-        writer.Repeats(writer.Root, element).ShouldBe(repeats);
+        (writer.ChildElement(writer.Root, element) is { IsCollection: true }).ShouldBe(repeats);
         _session.Issues.ShouldBeEmpty();
     }
 
@@ -156,8 +156,8 @@ public class FhirTargetWriterReferenceReplaceTests
     {
         var writer = _session.Create("Observation");
 
-        writer.Repeats(_session.Resolve(writer, writer.Root, "value"), "coding").ShouldBeFalse();
-        writer.Repeats(_session.Resolve(writer, writer.Root, "status"), "id").ShouldBeFalse();
-        writer.Repeats(_session.Resolve(writer, writer.Root, "value.ofType(CodeableConcept)"), "coding").ShouldBeTrue();
+        writer.ChildElement(_session.Resolve(writer, writer.Root, "value"), "coding").ShouldBeNull();
+        writer.ChildElement(_session.Resolve(writer, writer.Root, "status"), "id").ShouldBeNull();
+        writer.ChildElement(_session.Resolve(writer, writer.Root, "value.ofType(CodeableConcept)"), "coding").ShouldNotBeNull().IsCollection.ShouldBeTrue();
     }
 }

@@ -176,20 +176,23 @@ public class EngineIterationTests
         result.Issues.ShouldBeEmpty();
     }
 
-    [Fact]
-    public void GivenAManualWithMixedAnchors_WhenBothReachTheSameParent_ThenTheEntriesShareOneCoding()
+    [Theory]
+    [InlineData("coding.as(FHIR.Coding)", "coding.ofType(Coding)")]
+    [InlineData("coding", "coding.as(Coding)")]
+    [InlineData("coding.as(Coding)", "coding")]
+    public void GivenAManualWithMixedAnchors_WhenBothReachTheSameParent_ThenTheEntriesShareOneCoding(string systemStep, string codeStep)
     {
         var repository = Load(
-            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
                 - name: loinc
                   with:
                     fhir: "$resource"
                   manual:
                     - name: coding
                       fhir:
-                        - path: "$resource.code.coding.as(FHIR.Coding).system"
+                        - path: "$resource.code.{{systemStep}}.system"
                           value: "http://loinc.org"
-                        - path: "$fhirRoot.code.coding.ofType(Coding).code"
+                        - path: "$fhirRoot.code.{{codeStep}}.code"
                           value: "26436-6"
                 """),
             Context("OBSERVATION.a", ["OBSERVATION.a"]));
@@ -198,6 +201,29 @@ public class EngineIterationTests
 
         SingleResource(result)["code"]!["coding"]!.ToJsonString().ShouldBe("""[{"system":"http://loinc.org","code":"26436-6"}]""");
         result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("as(Quantity)", FhirConnectIssueCodes.FhirSchema)]
+    [InlineData("as(Coding).as(Coding)", FhirConnectIssueCodes.FhirPath)]
+    public void GivenACachedCoding_WhenAManualEntryHasAnInvalidCast_ThenTheWriterStillRefusesIt(string cast, string issueCode)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: loinc
+                  with: { fhir: "$resource.code" }
+                  manual:
+                    - name: coding
+                      fhir:
+                        - { path: "coding.system", value: "http://loinc.org" }
+                        - { path: "coding.{{cast}}.code", value: "26436-6" }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, Events());
+
+        SingleResource(result)["code"]!["coding"]!.ToJsonString().ShouldBe("""[{"system":"http://loinc.org"}]""");
+        result.Issues.ShouldHaveSingleItem().Code.ShouldBe(issueCode);
     }
 
     [Fact]
