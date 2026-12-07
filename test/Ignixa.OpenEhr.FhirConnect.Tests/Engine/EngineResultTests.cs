@@ -1,0 +1,235 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineFixtures;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineHarness;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>The conversion result: fatal problems, unresolved paths, issue attribution, ids, determinism and cancellation.</summary>
+public class EngineResultTests
+{
+    private const string NoteMapping = """
+        - name: "note"
+          with:
+            fhir: "$resource.code.text"
+            openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+        """;
+
+    [Fact]
+    public void GivenATemplateNoRootContextMaps_WhenMapping_ThenTheResultHasNoValueAndOneFatalIssue()
+    {
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", NoteMapping), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = new FhirConnectEngine(repository).ToFhir(Note("x"), "unknown-template", new ToFhirContext());
+
+        result.Value.ShouldBeNull();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Severity, issue.Code).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.TemplateNotFound));
+    }
+
+    [Fact]
+    public void GivenATemplateMappedByTwoRootContexts_WhenMapping_ThenTheAmbiguityIsFatal()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", NoteMapping),
+            Context("OBSERVATION.a", ["OBSERVATION.a"], name: "T1", templateId: "T"),
+            Context("OBSERVATION.a", ["OBSERVATION.a"], name: "T2", templateId: "T"));
+
+        var result = Run(repository, Note("x"));
+
+        result.Value.ShouldBeNull();
+        result.Issues.ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.AmbiguousTemplate);
+    }
+
+    [Fact]
+    public void GivenAStartModelWhoseStructureDefinitionIsNoResource_WhenMapping_ThenTheResultHasNoValue()
+    {
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "NotAResource", NoteMapping), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, Note("x"));
+
+        result.Value.ShouldBeNull();
+        result.Issues.ShouldHaveSingleItem().Severity.ShouldBe(FhirConnectIssueSeverity.Fatal);
+    }
+
+    [Theory]
+    [InlineData("$archetype/data[at0001]/nosuch[at0002]", "the openEHR path names the RM attribute 'nosuch'")]
+    [InlineData("$archetype/data[at0001", "the openEHR path does not parse")]
+    [InlineData("$elsewhere/data", "the openEHR path does not parse")]
+    public void GivenAnOpenEhrPathThatCannotBeEvaluated_WhenMapping_ThenAnUnresolvedPathIssueNamesTheMappingFileLineAndBothPaths(string openEhrPath, string message)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "broken"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "{{openEhrPath}}"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, Note("x"));
+
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Severity, issue.Code, issue.MappingName, issue.File, issue.Line).ShouldBe((FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, "broken", "maps/OBSERVATION.a.yml", 14));
+        (issue.OpenEhrPath, issue.FhirPath).ShouldBe((openEhrPath, "$resource.code.text"));
+        issue.Message.ShouldContain(message);
+    }
+
+    [Fact]
+    public void GivenAPathThatOnlyFindsNoData_WhenMapping_ThenNothingIsReported()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "absent"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        Run(repository, Note("x")).Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAWriterRefusal_WhenMapping_ThenTheIssueIsAttributedToTheMappingAndTheOpenEhrOccurrenceAndTheResultIsLossy()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "wrong"
+                  with:
+                    fhir: "$resource.noSuchElement"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, Note("x"));
+
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.FhirPath, issue.File, issue.Line).ShouldBe((FhirConnectIssueCodes.FhirSchema, "wrong", "Observation.noSuchElement", "maps/OBSERVATION.a.yml", 14));
+        issue.OpenEhrPath.ShouldBe("/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][1]/data[at0003]/items[at0004][1]");
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+    }
+
+    [Fact]
+    public void GivenAResourceIdProvider_WhenMapping_ThenEachResourceGetsItsIdAndAUuidGetsAUrnFullUrl()
+    {
+        List<ResourceIdRequest> requests = [];
+        var context = new ToFhirContext
+        {
+            ResourceIdProvider = request =>
+            {
+                requests.Add(request);
+                return new ResourceIdentity(requests.Count == 1 ? "1c9f2c34-1f58-4c8b-9d2e-6a2f1f0b8e71" : "plain-id", null);
+            },
+        };
+
+        var bundle = Run(SplitRepository(), TwoNotes(), context).Value.ShouldNotBeNull();
+
+        bundle["entry"]!.ToJsonString().ShouldBe("""
+            [{"fullUrl":"urn:uuid:1c9f2c34-1f58-4c8b-9d2e-6a2f1f0b8e71","resource":{"resourceType":"Observation","id":"1c9f2c34-1f58-4c8b-9d2e-6a2f1f0b8e71","code":{"text":"first"}}},{"resource":{"resourceType":"Observation","id":"plain-id","code":{"text":"second"}}}]
+            """);
+        requests.ShouldBe(
+        [
+            new ResourceIdRequest(CompositionUid, "OBSERVATION.a", "/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][1]"),
+            new ResourceIdRequest(CompositionUid, "OBSERVATION.a", "/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][2]"),
+        ]);
+    }
+
+    [Fact]
+    public void GivenAResourceIdProviderWithAFullUrlOrNoIdentity_WhenMapping_ThenTheCallersFullUrlIsUsedAndNullMeansNoId()
+    {
+        var context = new ToFhirContext
+        {
+            ResourceIdProvider = request => request.OccurrenceKey.EndsWith("[1]", StringComparison.Ordinal)
+                ? new ResourceIdentity("obs-1", "https://fhir.example.org/Observation/obs-1")
+                : null,
+        };
+
+        var bundle = Run(SplitRepository(), TwoNotes(), context).Value.ShouldNotBeNull();
+
+        bundle["entry"]!.ToJsonString().ShouldBe("""
+            [{"fullUrl":"https://fhir.example.org/Observation/obs-1","resource":{"resourceType":"Observation","id":"obs-1","code":{"text":"first"}}},{"resource":{"resourceType":"Observation","code":{"text":"second"}}}]
+            """);
+    }
+
+    [Fact]
+    public void GivenTheSameInput_WhenMappingTwice_ThenTheOutputIsIdentical()
+    {
+        var context = new ToFhirContext { ResourceIdProvider = request => new ResourceIdentity(request.OccurrenceKey.Length.ToString(System.Globalization.CultureInfo.InvariantCulture), null) };
+
+        var first = Run(SplitRepository(), TwoNotes(), context);
+        var second = Run(SplitRepository(), TwoNotes(), context);
+
+        first.Value.ShouldNotBeNull().ToJsonString().ShouldBe(second.Value.ShouldNotBeNull().ToJsonString());
+        first.Issues.ShouldBe(second.Issues);
+    }
+
+    [Fact]
+    public void GivenACancelledToken_WhenMapping_ThenTheConversionIsCancelled()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        Should.Throw<OperationCanceledException>(() => Run(SplitRepository(), TwoNotes(), new ToFhirContext { CancellationToken = cancellation.Token }));
+    }
+
+    [Fact]
+    public void GivenATokenCancelledAfterTheFirstResource_WhenMapping_ThenItIsCheckedBeforeTheNextResource()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var context = new ToFhirContext
+        {
+            CancellationToken = cancellation.Token,
+            ResourceIdProvider = _ =>
+            {
+                cancellation.Cancel();
+                return null;
+            },
+        };
+
+        Should.Throw<OperationCanceledException>(() => Run(SplitRepository(), TwoNotes(), context));
+    }
+
+    [Fact]
+    public void GivenInconsistentValuesFidelitiesAndIssues_WhenConstructingAResult_ThenTheConstructorRefusesThem()
+    {
+        var warning = new FhirConnectIssue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.DataType, "m", "f", 1, 1, string.Empty);
+        var fatal = warning with { Severity = FhirConnectIssueSeverity.Fatal };
+        var value = new JsonObject();
+
+        Should.Throw<ArgumentException>(() => new FhirConnectResult<JsonObject>(value, Fidelity.Lossless, [warning]));
+        Should.Throw<ArgumentException>(() => new FhirConnectResult<JsonObject>(value, Fidelity.Lossy, []));
+        Should.Throw<ArgumentException>(() => new FhirConnectResult<JsonObject>(value, Fidelity.Unmapped, [fatal]));
+        Should.Throw<ArgumentException>(() => new FhirConnectResult<JsonObject>(null, Fidelity.Lossy, [fatal]));
+        Should.Throw<ArgumentException>(() => new FhirConnectResult<JsonObject>(null, Fidelity.Unmapped, [warning]));
+        new FhirConnectResult<JsonObject>(null, Fidelity.Unmapped, [fatal]).Value.ShouldBeNull();
+        new FhirConnectResult<JsonObject>(value, Fidelity.Unmapped, [warning]).Value.ShouldBe(value);
+        new FhirConnectResult<JsonObject>(value, Fidelity.Lossless, []).Issues.ShouldBeEmpty();
+    }
+
+    private static FhirConnectRepository SplitRepository() => Load(
+        MapModel("OBSERVATION.a", ObservationArchetype, "Observation", NoteMapping, """
+            preprocessor:
+              hierarchy:
+                with:
+                  fhir: "$resource"
+                  openehr: "$archetype/data[at0001]/events[at0002]"
+                split:
+                  fhir:
+                    create: "resource"
+            """),
+        Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+    private static Ignixa.OpenEhr.Rm.Composition Note(string text) =>
+        TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText(text)))));
+
+    private static Ignixa.OpenEhr.Rm.Composition TwoNotes() => TestComposition(Observation(
+        Event("2024-02-15T10:00:00Z", Element("at0004", DvText("first"))),
+        Event("2024-02-15T11:00:00Z", Element("at0004", DvText("second")))));
+}

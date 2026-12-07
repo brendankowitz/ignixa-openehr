@@ -1,0 +1,195 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineFixtures;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineHarness;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>Conditions are input-side in openEHR to FHIR: openehrCondition filters matches, fhirCondition creates and filters nothing (but openFHIR's type guard).</summary>
+public class EngineConditionTests
+{
+    [Theory]
+    [InlineData("one of", "criteria: \"at0018\"", new[] { "final" })]
+    [InlineData("one of", "criteria: \"at0099\"", new string[0])]
+    [InlineData("not of", "criteria: \"at0018\"", new[] { "partial" })]
+    [InlineData("not empty", "", new[] { "final", "partial" })]
+    [InlineData("empty", "", new string[0])]
+    public void GivenAnOpenEhrConditionOnTheMatch_WhenMapping_ThenOnlyMatchesSatisfyingItAreMapped(string op, string criteria, string[] expected)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "notes"
+                  with:
+                    fhir: "$resource.component.code"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0006]"
+                  openehrCondition:
+                    targetRoot: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0006]"
+                    targetAttribute: "defining_code/code_string"
+                    operator: "{{op}}"
+                    {{criteria}}
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event(
+            "2024-02-15T10:00:00Z",
+            Element("at0006", DvCoded("final", "local", "at0018")),
+            Element("at0006", DvCoded("partial", "local", "at0016"))))));
+
+        Items(Resources(result.Value.ShouldNotBeNull()).SingleOrDefault(), "component").Select(component => Text(component, "code", "text")).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("DV_DATE_TIME", "2024-02-15T09:00:00Z")]
+    [InlineData("DV_INTERVAL", null)]
+    public void GivenATypeCondition_WhenMapping_ThenTheMappingRunsOnlyForTheMatchingRmType(string type, string? expected)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "effective"
+                  with:
+                    fhir: "$resource.effective.as(dateTime)"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]"
+                  openehrCondition:
+                    targetRoot: "$archetype/data[at0001]/events[at0002]/data[at0003]"
+                    targetAttribute: "items[at0007]"
+                    operator: "type"
+                    criteria: "{{type}}"
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("x")), Element("at0007", DvDateTime("2024-02-15T09:00:00Z"))))));
+
+        ((string?)SingleResource(result)["effectiveDateTime"]).ShouldBe(expected);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("""{"_type":"DV_IDENTIFIER","issuer":"https://example.org/specimens","id":"BP_000001"}""", "reference")]
+    [InlineData("""{"_type":"DV_TEXT","value":"BP_000001"}""", "identifier")]
+    public void GivenLinksConditionsOnAnElementWithoutLinks_WhenMapping_ThenAnIdentifierCountsAsLinkedAsInOpenFhirAndOtherValuesDoNot(string value, string expectedBranch)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "specimen"
+                  with:
+                    fhir: "$resource.specimen"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0026]"
+                    type: "NONE"
+                  followedBy:
+                    mappings:
+                      - name: "identifier"
+                        with:
+                          fhir: "$fhirRoot.as(Reference).display"
+                          openehr: "$openehrRoot"
+                        openehrCondition:
+                          targetRoot: "$openehrRoot"
+                          targetAttribute: "links"
+                          operator: "empty"
+                      - name: "reference"
+                        with:
+                          fhir: "$fhirRoot"
+                          openehr: "$reference"
+                        openehrCondition:
+                          targetRoot: "$openehrRoot"
+                          targetAttribute: "links"
+                          operator: "not empty"
+                        reference:
+                          resourceType: "Specimen"
+                          mappings:
+                            - name: "note"
+                              with:
+                                fhir: "$resource.note.text"
+                                openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("specimen note")), Element("at0026", value)))));
+
+        var specimen = SingleResource(result)["specimen"]!.AsObject();
+        (specimen.ContainsKey("reference") ? "reference" : "identifier").ShouldBe(expectedBranch);
+    }
+
+    [Fact]
+    public void GivenAFhirConditionOneOf_WhenMapping_ThenNoCodingIsSynthesizedFromIt()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "systolic"
+                  with:
+                    fhir: "$resource.component"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]"
+                  fhirCondition:
+                    targetRoot: "$resource.component"
+                    targetAttribute: "code.coding.code"
+                    operator: "one of"
+                    criteria: "8480-6"
+                  followedBy:
+                    mappings:
+                      - name: "text"
+                        with:
+                          fhir: "code.text"
+                          openehr: "items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("systolic"))))));
+
+        SingleResource(result)["component"]!.ToJsonString().ShouldBe("""[{"code":{"text":"systolic"}}]""");
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("CodeableConcept", true)]
+    [InlineData("Quantity", false)]
+    public void GivenAFhirTypeConditionOnALeafMapping_WhenTheTargetTypeIsFixed_ThenOpenFhirsTypeGuardDecidesWhetherItRuns(string criterion, bool runs)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "code"
+                  with:
+                    fhir: "$resource.code"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0006]"
+                  fhirCondition:
+                    targetRoot: "$resource"
+                    targetAttribute: "code"
+                    operator: "type"
+                    criteria: "{{criterion}}"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0006", DvCoded("final", "local", "at0018"))))));
+
+        Resources(result.Value.ShouldNotBeNull()).Count.ShouldBe(runs ? 1 : 0);
+        result.Issues.Select(issue => issue.Code).ShouldBe(runs ? [] : [FhirConnectIssueCodes.MappingSkipped]);
+    }
+
+    [Fact]
+    public void GivenAConditionWhoseTargetRootDoesNotParse_WhenMapping_ThenTheMappingIsSkippedWithAnUnresolvedPathIssue()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                  openehrCondition:
+                    targetRoot: "$nowhere/items"
+                    targetAttribute: "value"
+                    operator: "not empty"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("x"))))));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.File).ShouldBe((FhirConnectIssueCodes.UnresolvedPath, "code", "maps/OBSERVATION.a.yml"));
+    }
+}

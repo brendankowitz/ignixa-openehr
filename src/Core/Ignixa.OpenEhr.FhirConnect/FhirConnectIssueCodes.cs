@@ -67,4 +67,31 @@ public static class FhirConnectIssueCodes
 
     /// <summary>A write would replace or contradict content already written: a populated singleton, a different primitive value, or a conflicting key of a merged value.</summary>
     public const string FhirConflict = "fhir-conflict";
+
+    /// <summary>Fatal: no root context maps the template id given to the engine.</summary>
+    public const string TemplateNotFound = "template-not-found";
+
+    /// <summary>
+    /// An openEHR path of a mapping or condition cannot be evaluated: it does not parse, uses an unknown variable, or names
+    /// an RM attribute that none of the nodes it reached has (a path that only finds no data is not an issue).
+    /// </summary>
+    public const string UnresolvedPath = "unresolved-path";
+
+    /// <summary>A mapping construct or a combination of source and target that the v0.1 engine does not execute; nothing is written for it.</summary>
+    public const string UnsupportedConstruct = "unsupported-construct";
+
+    /// <summary>
+    /// The data-type converter (C-DT@1) could not carry a value, or carried it with losses;
+    /// <see cref="FhirConnectIssue.DataTypeIssue"/> holds the converter's issue.
+    /// </summary>
+    public const string DataType = "data-type";
+
+    /// <summary>No FHIR type can be chosen for a value at a choice element (no explicit cast or type hint, and no preferred type the choice allows).</summary>
+    public const string AmbiguousType = "ambiguous-type";
+
+    /// <summary>An ELEMENT has a null flavour instead of a value, and its target has no place for a data-absent reason.</summary>
+    public const string NullFlavour = "null-flavour";
+
+    /// <summary>A mapping was skipped for one occurrence: its slot does not hold the slotted model's archetype, or openFHIR's fhirCondition type guard excludes the target.</summary>
+    public const string MappingSkipped = "mapping-skipped";
 }

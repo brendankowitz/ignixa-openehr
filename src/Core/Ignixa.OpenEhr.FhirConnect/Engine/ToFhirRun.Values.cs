@@ -1,0 +1,181 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.FhirConnect.Model;
+using Ignixa.OpenEhr.FhirConnect.Writing;
+using Ignixa.OpenEhr.Paths;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.FhirConnect.Engine;
+
+/// <summary>Writing values: converted data values (C-DT@1), null flavours and manual constants.</summary>
+internal sealed partial class ToFhirRun
+{
+    /// <summary>
+    /// Converts the data value an openEHR match holds with the data-type converter and writes it. Each converter issue
+    /// is carried as a <see cref="FhirConnectIssueCodes.DataType"/> issue (an unmapped value writes nothing). A match that
+    /// is no data value is reported only for a leaf mapping; with <c>followedBy</c> it is structure, not a value.
+    /// </summary>
+    private void WriteValue(Mapping mapping, RmSelection match, FhirPosition target, bool isLeaf)
+    {
+        var value = ValueOf(match, isLeaf, out var notAValue);
+        if (value is null)
+        {
+            if (notAValue is not null && isLeaf)
+            {
+                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, notAValue + ", so nothing is written", target.PathText, match.Path.Text);
+            }
+
+            return;
+        }
+
+        if (target is not WriterPosition position)
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, $"a value cannot be written at {target.PathText}", target.PathText, match.Path.Text);
+            return;
+        }
+
+        var allowed = position.Writer.ElementTypes(position.Target);
+        if (value is NullFlavour nullFlavour)
+        {
+            WriteNullFlavour(mapping, match, position, nullFlavour, allowed);
+            return;
+        }
+
+        if (FhirTypeChoice.Choose(value, allowed, mapping.Type) is not { } fhirType)
+        {
+            Report(
+                FhirConnectIssueSeverity.Warning,
+                FhirConnectIssueCodes.AmbiguousType,
+                mapping.Name,
+                mapping.Location,
+                $"no FHIR type can be chosen for a {FhirTypeChoice.RmTypeOf(value)} at a choice of {string.Join(", ", allowed.Select(type => type.Code))}; add ofType()/as() or a mapping type",
+                position.PathText,
+                match.Path.Text);
+            return;
+        }
+
+        Convert(mapping, match, position, value, fhirType);
+    }
+
+    /// <summary>
+    /// An ELEMENT with a null flavour: written as a data-absent reason only where the target is one fixed CodeableConcept
+    /// or Extension (Observation.dataAbsentReason); at a value or choice it would turn absence into a value, so it is reported.
+    /// </summary>
+    private void WriteNullFlavour(Mapping mapping, RmSelection match, WriterPosition position, NullFlavour nullFlavour, IReadOnlyList<FhirElementType> allowed)
+    {
+        if (allowed is [{ Code: "CodeableConcept" or "Extension" } only])
+        {
+            Convert(mapping, match, position, nullFlavour, only.Code);
+            return;
+        }
+
+        Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.NullFlavour, mapping.Name, mapping.Location, "the ELEMENT has a null flavour instead of a value, and the target has no place for a data-absent reason, so nothing is written", position.PathText, match.Path.Text);
+    }
+
+    private void Convert(Mapping mapping, RmSelection match, WriterPosition position, object value, string fhirType)
+    {
+        var result = _converter.ToFhir(value, fhirType, _context.ConversionOptions);
+        foreach (var issue in result.Issues)
+        {
+            var what = issue.Severity == ConversionIssueSeverity.Fatal ? "cannot be converted to" : "loses information when converted to";
+            Report(
+                FhirConnectIssueSeverity.Warning,
+                FhirConnectIssueCodes.DataType,
+                mapping.Name,
+                mapping.Location,
+                $"the {FhirTypeChoice.RmTypeOf(value)} value {what} FHIR {fhirType} ({issue.LedgerRow ?? issue.Path})",
+                position.PathText,
+                match.Path.Text,
+                issue);
+        }
+
+        if (result.Value is { } converted)
+        {
+            position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement);
+        }
+    }
+
+    /// <summary>
+    /// Writes the <c>fhir</c> constants of each manual item whose <c>openehrCondition</c> holds at the match. Inside a
+    /// manual item <c>$openehrRoot</c> and <c>$fhirRoot</c> are the mapping's own match and target, and all its entries
+    /// share the occurrences they create (one Coding for <c>system</c> and <c>code</c>).
+    /// </summary>
+    private void WriteManual(Mapping mapping, RmSelection match, FhirPosition target, MappingScope inner)
+    {
+        foreach (var item in mapping.Manual)
+        {
+            if (item.Unidirectional == MappingDirection.FhirToOpenEhr || item.Fhir.Count == 0
+                || !Holds(item.OpenEhrCondition, match, inner.Archetype, match, inner.Bindings, mapping.Name, target.PathText))
+            {
+                continue;
+            }
+
+            var shared = new Dictionary<string, FhirWriteTarget>(StringComparer.Ordinal);
+            foreach (var entry in item.Fhir)
+            {
+                WriteConstant(mapping, item, entry, match, inner, shared);
+            }
+        }
+    }
+
+    private void WriteConstant(Mapping mapping, ManualMapping item, ManualEntry entry, RmSelection match, MappingScope inner, Dictionary<string, FhirWriteTarget> shared)
+    {
+        if (entry.Value is null)
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, item.Location, $"manual item '{item.Name}' gives no value for '{entry.Path}', so nothing is written", entry.Path, match.Path.Text);
+            return;
+        }
+
+        switch (ResolveTarget(entry.Path, inner, mapping.Name, item.Location, shared))
+        {
+            case WriterPosition position:
+                position.Writer.SetPrimitive(position.Target, entry.Value);
+                break;
+            case BundlePosition bundle:
+                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, item.Location, $"a manual constant cannot be written at {bundle.PathText}", bundle.PathText, match.Path.Text);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The value an openEHR match holds: an ELEMENT's value (or its null flavour), a data value or CODE_PHRASE itself, an
+    /// integer attribute, or, for a leaf mapping, a POINT_EVENT's time (with <c>followedBy</c> an event is the structure
+    /// its children are read from, as openFHIR treats it: ToFhirMappingEngine.java isChildrenOnlyIteration). Null
+    /// otherwise; <paramref name="notAValue"/> then says why, unless the match is an ELEMENT with neither value nor null
+    /// flavour (no data).
+    /// </summary>
+    private static object? ValueOf(RmSelection match, bool isLeaf, out string? notAValue)
+    {
+        notAValue = null;
+        switch (match.Node)
+        {
+            case Element element:
+                return (object?)element.Value ?? (element.NullFlavour is { } nullFlavour ? new NullFlavour(nullFlavour) : null);
+            case DataValue or CodePhrase or int:
+                return match.Node;
+        }
+
+        if (RmTypeRegistry.TryGetByClrType(match.Node.GetType(), out var info) && info.Conforms("EVENT"))
+        {
+            if (!isLeaf)
+            {
+                return null;
+            }
+
+            if (info.Conforms("POINT_EVENT"))
+            {
+                return info.FindAttribute("time")!.Get(match.Node);
+            }
+
+            notAValue = $"a {match.RmTypeName} has no single FHIR value in v0.1 (only a POINT_EVENT's time is mapped)";
+            return null;
+        }
+
+        notAValue = $"a {match.RmTypeName} is not a data value";
+        return null;
+    }
+}

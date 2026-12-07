@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
-    <Description>FHIR Connect v1.0.0 mapping files for Ignixa openEHR: safe YAML loading, JSON Schema validation, a typed mapping model, the v0.1 feature checks and a schema-aware FHIR R4 target writer.</Description>
+    <Description>FHIR Connect v1.0.0 mapping files for Ignixa openEHR: safe YAML loading, JSON Schema validation, a typed mapping model, the v0.1 feature checks, a schema-aware FHIR R4 target writer and the openEHR to FHIR mapping engine.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -14,6 +14,13 @@
     <PackageReference Include="Ignixa.Abstractions" />
     <PackageReference Include="Ignixa.Serialization" />
     <PackageReference Include="Ignixa.Specification" />
+  </ItemGroup>
+
+  <!-- The openEHR -> FHIR engine: typed RM (Rm), archetype paths (Paths) and the C-DT@1 data-type converters (Fhir.DataTypes). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
+    <ProjectReference Include="..\Ignixa.OpenEhr.Paths\Ignixa.OpenEhr.Paths.csproj" />
+    <ProjectReference Include="..\Ignixa.OpenEhr.Fhir.DataTypes\Ignixa.OpenEhr.Fhir.DataTypes.csproj" />
   </ItemGroup>
 
   <!-- The pinned FHIR Connect schemas are linked from vendor/, never copied (see vendor/fhirconnect-spec/SOURCE.md). -->

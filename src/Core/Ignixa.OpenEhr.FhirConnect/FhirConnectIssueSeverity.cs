@@ -5,12 +5,12 @@
 
 namespace Ignixa.OpenEhr.FhirConnect;
 
-/// <summary>Severity of a FHIR Connect load or write issue.</summary>
+/// <summary>Severity of a FHIR Connect load, write or mapping issue.</summary>
 public enum FhirConnectIssueSeverity
 {
-    /// <summary>Loading: the file is rejected; it is not registered and yields no document. Writing: the resource cannot be produced.</summary>
+    /// <summary>Loading: the file is rejected; it is not registered and yields no document. Writing: the resource cannot be produced. Mapping: the conversion produces no value.</summary>
     Fatal,
 
-    /// <summary>Loading: the file is accepted; the issue records something tolerated or ignored. Writing: one write was refused, so its value is absent from the output.</summary>
+    /// <summary>Loading: the file is accepted; the issue records something tolerated or ignored. Writing and mapping: one write or one mapped value was not made, so it is absent from the output.</summary>
     Warning,
 }

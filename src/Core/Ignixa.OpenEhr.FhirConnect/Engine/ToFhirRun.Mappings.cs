@@ -1,0 +1,309 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.FhirConnect.Model;
+using Ignixa.OpenEhr.FhirConnect.Writing;
+using Ignixa.OpenEhr.Paths;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.FhirConnect.Engine;
+
+/// <summary>The mapping walk: openEHR matches, FHIR targets, references, slots and <c>followedBy</c>.</summary>
+internal sealed partial class ToFhirRun
+{
+    private void ExecuteAll(IReadOnlyList<Mapping> mappings, MappingScope scope)
+    {
+        foreach (var mapping in mappings)
+        {
+            Execute(mapping, scope);
+        }
+    }
+
+    /// <summary>
+    /// Runs one mapping: for each openEHR match that passes its <c>openehrCondition</c>, resolves its FHIR target,
+    /// writes (a reference, a slot, manual constants or the converted value) and runs its <c>followedBy</c> with
+    /// <c>$openehrRoot</c> and <c>$fhirRoot</c> bound to that match and target. <c>fhir-&gt;openehr</c> mappings do not apply.
+    /// </summary>
+    private void Execute(Mapping mapping, MappingScope scope)
+    {
+        if (mapping.Unidirectional == MappingDirection.FhirToOpenEhr)
+        {
+            return;
+        }
+
+        using var attribution = Issues.Attribute(mapping.Name, null);
+        foreach (var match in Matches(mapping, scope))
+        {
+            if (Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
+            {
+                using var occurrence = Issues.Attribute(mapping.Name, match.Path.Text);
+                ExecuteOccurrence(mapping, match, scope);
+            }
+        }
+    }
+
+    private IReadOnlyList<RmSelection> Matches(Mapping mapping, MappingScope scope)
+    {
+        if (OpenEhrPathSpec.Parse(mapping.With.OpenEhr, out var error) is not { } spec)
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, mapping.Name, mapping.Location, $"the openEHR path does not parse ({error})", mapping.With.Fhir, mapping.With.OpenEhr);
+            return [];
+        }
+
+        var matches = SelectFrom(spec, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, out var unresolved);
+        if (unresolved is not null)
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, mapping.Name, mapping.Location, $"the openEHR path names the RM attribute '{unresolved}', which the nodes it reaches do not have", mapping.With.Fhir, mapping.With.OpenEhr);
+        }
+
+        return matches;
+    }
+
+    private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope)
+    {
+        if (ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, cache: null) is not { } target)
+        {
+            return;
+        }
+
+        if (TypeGuardExcludes(mapping, target, out var targetType))
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: the target is a {targetType}, not one of its criteria", target.PathText, match.Path.Text);
+            return;
+        }
+
+        var inner = scope with { OpenEhrRoot = match, FhirRoot = target, Bindings = scope.Bindings.Bind(match) };
+        if (mapping.Reference is { } reference)
+        {
+            ExecuteReference(mapping, reference, match, target, inner);
+        }
+        else if (mapping.SlotArchetype is { } slotArchetype)
+        {
+            // A resolved context guarantees every slot names one of its models or sub-contexts (ResolvedContext).
+            var model = scope.Context.TryResolveSlotArchetype(slotArchetype, out var slotted) ? slotted
+                : throw new InvalidOperationException($"slotArchetype '{slotArchetype}' is not a model of context '{scope.Context.Name}'.");
+            EnterModel(model, scope.Context, mapping, match, inner);
+        }
+        else if (mapping.SlotContext is { } slotContext)
+        {
+            var subContext = scope.Context.TryResolveSlotContext(slotContext, out var resolved) ? resolved
+                : throw new InvalidOperationException($"slotContext '{slotContext}' is not a sub-context of context '{scope.Context.Name}'.");
+            EnterModel(subContext.Start, subContext, mapping, match, inner);
+        }
+        else if (mapping.Manual.Count > 0)
+        {
+            WriteManual(mapping, match, target, inner);
+        }
+        else if (mapping.Type != MappingType.None)
+        {
+            WriteValue(mapping, match, target, isLeaf: mapping.FollowedBy.Count == 0);
+        }
+
+        ExecuteAll(mapping.FollowedBy, inner);
+    }
+
+    /// <summary>
+    /// A <c>reference</c>: a Bundle entry when the target is <c>Bundle.entry.resource</c>, otherwise a resource contained
+    /// in the resource being written, which the target Reference then points at (replacing what the Reference held).
+    /// <c>reference.mappings</c> run with <c>$resource</c> and <c>$fhirRoot</c> at the new resource.
+    /// </summary>
+    private void ExecuteReference(Mapping mapping, ReferenceMapping reference, RmSelection match, FhirPosition target, MappingScope inner)
+    {
+        var origin = new FhirWriteOrigin($"mapping '{mapping.Name}'", mapping.Location);
+        WriterPosition resource;
+        switch (target)
+        {
+            case BundlePosition { Site: BundleSite.EntryResource }:
+                _context.CancellationToken.ThrowIfCancellationRequested();
+                var (logicalId, fullUrl) = IdentityFor(mapping.Name, match.Path.Text);
+                if (_bundle.AddInlineEntry(reference.ResourceType, origin, logicalId, fullUrl) is not { } entry)
+                {
+                    return;
+                }
+
+                resource = new WriterPosition(entry, entry.Root);
+                break;
+            case WriterPosition position:
+                if (position.Writer.CreateContained(reference.ResourceType, origin) is not { } contained
+                    || !position.Writer.SetReference(position.Target, contained, replaceContent: true))
+                {
+                    return;
+                }
+
+                resource = new WriterPosition(position.Writer, contained.Root);
+                break;
+            default:
+                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, $"a reference in a Bundle can only add an entry at Bundle.entry.resource, not at {target.PathText}", target.PathText, match.Path.Text);
+                return;
+        }
+
+        ExecuteAll(reference.Mappings, inner with { Resource = resource, FhirRoot = resource });
+    }
+
+    /// <summary>
+    /// A <c>slotArchetype</c> or <c>slotContext</c>: runs <paramref name="model"/> with <c>$archetype</c> at the slot node.
+    /// A hierarchy split of the slotted model does not create resources (the slot writes into the current one); when it
+    /// selects exactly one occurrence that occurrence stays bound, otherwise the split is reported and not applied.
+    /// </summary>
+    private void EnterModel(EffectiveModel model, ResolvedContext context, Mapping slot, RmSelection match, MappingScope inner)
+    {
+        if (model.Spec.Unidirectional == MappingDirection.FhirToOpenEhr)
+        {
+            return;
+        }
+
+        if (match.Node is Locatable { ArchetypeNodeId: var nodeId } && model.Spec.OpenEhrArchetype is { } archetypeId && nodeId != archetypeId)
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, slot.Name, slot.Location, $"the slot holds a {match.RmTypeName} of another archetype than model '{model.Name}' maps, so the model is not applied", inner.FhirRoot.PathText, match.Path.Text);
+            return;
+        }
+
+        if (!Holds(model.Preprocessor?.OpenEhrCondition, match, match, match, inner.Bindings, model.Name, fhirPath: null))
+        {
+            return;
+        }
+
+        var bindings = inner.Bindings;
+        var split = SplitOccurrences(model, match, bindings);
+        if (split is [{ } single])
+        {
+            bindings = bindings.Bind(single);
+        }
+        else if (split.Count > 1)
+        {
+            ReportModelOnce(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, model, "the hierarchy split selects several occurrences inside a slot, where it cannot create resources; it is not applied");
+        }
+
+        ExecuteAll(model.Mappings, inner with { Context = context, Archetype = match, OpenEhrRoot = match, Bindings = bindings });
+    }
+
+    /// <summary>
+    /// openFHIR's limited fhirCondition type guard (core BidirectionalMappingEngine.java:74-87 at 554a83b5): a mapping
+    /// without non-manual children is skipped when its condition has operator <c>type</c> and the type already fixed at
+    /// its target is not among the criteria. An undetermined type (an unresolved choice) passes, as in openFHIR.
+    /// </summary>
+    private static bool TypeGuardExcludes(Mapping mapping, FhirPosition target, out string? targetType)
+    {
+        targetType = null;
+        if (mapping.FhirCondition is not { Operator: ConditionOperator.Type } condition || mapping.Reference is not null
+            || mapping.SlotArchetype is not null || mapping.SlotContext is not null
+            || !mapping.FollowedBy.All(child => child.Manual.Count > 0 && child.Manual.All(item => item.Fhir.Count == 0)))
+        {
+            return false;
+        }
+
+        targetType = target is WriterPosition position && position.Writer.ElementTypes(position.Target) is [var only] ? only.Code : null;
+        var type = targetType;
+        return type is not null && !condition.Criteria.Any(criterion => string.Equals(criterion, type, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Resolves a FHIR path of a mapping or manual entry. Every repeating element step gets a new occurrence, so each
+    /// openEHR match writes its own list item, and singleton steps are shared, so sibling mappings write into one
+    /// element. Within one manual item, <paramref name="cache"/> makes all entries share the occurrences they create.
+    /// </summary>
+    private FhirPosition? ResolveTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, Dictionary<string, FhirWriteTarget>? cache)
+    {
+        if (FhirPathSpec.Parse(fhirPath, out var error) is not { } spec)
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirPath, name, location, error!, fhirPath, null);
+            return null;
+        }
+
+        var start = spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot;
+        if (spec.Chunks.Count == 0)
+        {
+            return start;
+        }
+
+        if (start is BundlePosition bundle)
+        {
+            return ResolveInBundle(bundle, spec.Chunks, fhirPath, name, location);
+        }
+
+        var position = (WriterPosition)start;
+        var current = position.Target;
+        var key = spec.Anchor.ToString();
+        var origin = new FhirWriteOrigin($"mapping '{name}'", location);
+        foreach (var chunk in spec.Chunks)
+        {
+            key += "." + chunk.Text;
+            if (cache is not null && cache.TryGetValue(key, out var cached))
+            {
+                current = cached;
+                continue;
+            }
+
+            var createNew = chunk.Element is { } element && position.Writer.Repeats(current, element);
+            if (position.Writer.Resolve(current, chunk.Text, createNew, origin) is not { } next)
+            {
+                return null;
+            }
+
+            cache?.Add(key, next);
+            current = next;
+        }
+
+        return new WriterPosition(position.Writer, current);
+    }
+
+    private BundlePosition? ResolveInBundle(BundlePosition start, IReadOnlyList<FhirPathChunk> chunks, string? fhirPath, string name, SourceLocation location)
+    {
+        var site = start.Site;
+        foreach (var chunk in chunks)
+        {
+            BundleSite? next = (site, chunk.Text) switch
+            {
+                (BundleSite.Bundle, "entry") => BundleSite.Entry,
+                (BundleSite.Entry, "resource") => BundleSite.EntryResource,
+                _ => null,
+            };
+            if (next is null)
+            {
+                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, name, location, "a Bundle start model can only address Bundle.entry.resource, through reference mappings", fhirPath, null);
+                return null;
+            }
+
+            site = next.Value;
+        }
+
+        return new BundlePosition(site);
+    }
+
+    /// <summary>Selects what an openEHR path names, from its anchor; <c>$reference</c> selects the preceding occurrence.</summary>
+    private IReadOnlyList<RmSelection> SelectFrom(OpenEhrPathSpec spec, RmSelection archetype, RmSelection openEhrRoot, OccurrenceBindings bindings, out string? unresolved)
+    {
+        var anchor = spec.Anchor switch
+        {
+            OpenEhrAnchor.Composition => _root,
+            OpenEhrAnchor.Archetype => archetype,
+            _ => openEhrRoot,
+        };
+        return _selector.Select(anchor, spec.Relative, bindings, out unresolved);
+    }
+
+    private void Report(
+        FhirConnectIssueSeverity severity,
+        string code,
+        string name,
+        SourceLocation location,
+        string message,
+        string? fhirPath,
+        string? openEhrPath,
+        ConversionIssue? dataTypeIssue = null) =>
+        Issues.Add(new FhirConnectIssue(
+            severity,
+            code,
+            $"mapping '{name}': {message}",
+            location.File,
+            location.Line,
+            location.Column,
+            string.Empty,
+            FhirPath: fhirPath,
+            OpenEhrPath: openEhrPath,
+            MappingName: name,
+            DataTypeIssue: dataTypeIssue));
+}

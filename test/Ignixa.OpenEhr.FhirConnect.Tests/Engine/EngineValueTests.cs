@@ -1,0 +1,157 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineFixtures;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineHarness;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>Values: the FHIR type chosen for a data value, null flavours, and how data-type converter results are carried.</summary>
+public class EngineValueTests
+{
+    [Theory]
+    [InlineData("value", """{"_type":"DV_QUANTITY","magnitude":17.0,"units":"/nL"}""", "valueQuantity")]
+    [InlineData("value", """{"_type":"DV_TEXT","value":"text"}""", "valueString")]
+    [InlineData("value", """{"_type":"DV_CODED_TEXT","value":"High","defining_code":{"terminology_id":{"value":"local"},"code_string":"at0001"}}""", "valueCodeableConcept")]
+    [InlineData("effective", """{"_type":"DV_DATE_TIME","value":"2024-02-15T09:00:00Z"}""", "effectiveDateTime")]
+    [InlineData("effective.as(instant)", """{"_type":"DV_DATE_TIME","value":"2024-02-15T09:00:00Z"}""", "effectiveInstant")]
+    public void GivenAChoiceTarget_WhenMappingADataValue_ThenTheCastOrTheRmPreferenceTableChoosesTheType(string fhirPath, string value, string expectedKey)
+    {
+        var observation = SingleResource(Run(SingleMapping($"$resource.{fhirPath}"), WithElement(value)));
+
+        observation.ContainsKey(expectedKey).ShouldBeTrue(observation.ToJsonString());
+    }
+
+    [Fact]
+    public void GivenAMappingTypeHint_WhenTheTargetIsAChoice_ThenTheHintChoosesTheTypeOverThePreferenceTable()
+    {
+        var converter = new StubConverter(new ConversionResult<FhirValue>(
+            new FhirValue("string", Ignixa.Abstractions.FhirVersion.R4, JsonValue.Create("High"), null), Fidelity.Lossless, []));
+
+        var result = Run(SingleMapping("$resource.value", type: "STRING"), WithElement("""{"_type":"DV_CODED_TEXT","value":"High","defining_code":{"terminology_id":{"value":"local"},"code_string":"at0001"}}"""), converter: converter);
+
+        converter.Requests.ShouldBe([("DV_CODED_TEXT", "string")]);
+        ((string?)SingleResource(result)["valueString"]).ShouldBe("High");
+    }
+
+    [Fact]
+    public void GivenAChoiceThatAllowsNoPreferredTypeOfTheValue_WhenMapping_ThenAnAmbiguousTypeIssueIsReportedAndNothingWritten()
+    {
+        var result = Run(SingleMapping("$resource.effective"), WithElement("""{"_type":"DV_TEXT","value":"text"}"""));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Severity, issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.AmbiguousType, "value", "Observation.effective"));
+        issue.OpenEhrPath.ShouldBe("/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][1]/data[at0003]/items[at0004][1]");
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+    }
+
+    [Fact]
+    public void GivenAnOrdinalTheConverterCannotMap_WhenMapping_ThenItsUnmappedResultIsCarriedVerbatimAndTheBundleIsKept()
+    {
+        var result = Run(SingleMapping("$resource.value"), WithElement(DvOrdinal(2, "moderate", "at0002")));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Severity, issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.DataType, "Observation.value"));
+        var converterIssue = issue.DataTypeIssue.ShouldNotBeNull();
+        converterIssue.Severity.ShouldBe(ConversionIssueSeverity.Fatal);
+        converterIssue.Path.ShouldBe("DV_ORDINAL");
+    }
+
+    [Fact]
+    public void GivenAConverterResultWithAWarning_WhenMapping_ThenTheValueIsWrittenTheIssueKeepsItsLedgerRowAndTheResultIsLossy()
+    {
+        var converter = new StubConverter(new ConversionResult<FhirValue>(
+            new FhirValue("string", Ignixa.Abstractions.FhirVersion.R4, JsonValue.Create("converted"), null),
+            Fidelity.Lossy,
+            [new ConversionIssue("DV_TEXT.formatting", ConversionIssueSeverity.Warning, "dv-text-to-string#dv-text.formatting", "formatting was not carried")]));
+
+        var result = Run(SingleMapping("$resource.code.text"), WithElement("""{"_type":"DV_TEXT","value":"text"}"""), converter: converter);
+
+        Text(SingleResource(result), "code", "text").ShouldBe("converted");
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        issue.DataTypeIssue.ShouldBe(converter.Result.Issues[0]);
+        converter.Requests.ShouldBe([("DV_TEXT", "string")]);
+    }
+
+    [Fact]
+    public void GivenAnElementWithANullFlavourAtAValueChoice_WhenMapping_ThenANullFlavourIssueIsReportedAndNothingIsWritten()
+    {
+        var result = Run(SingleMapping("$resource.value"), TestComposition(Observation(Event("2024-02-15T10:00:00Z", NullFlavourElement("at0004")))));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        result.Issues.ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.NullFlavour);
+    }
+
+    [Fact]
+    public void GivenAnElementWithANullFlavourAtADataAbsentReason_WhenMapping_ThenItIsWrittenThroughTheConverter()
+    {
+        var result = Run(SingleMapping("$resource.dataAbsentReason"), TestComposition(Observation(Event("2024-02-15T10:00:00Z", NullFlavourElement("at0004")))));
+
+        Text(SingleResource(result), "dataAbsentReason", "coding", "code").ShouldBe("unknown");
+    }
+
+    [Fact]
+    public void GivenAStructuralNodeAtALeafMapping_WhenMapping_ThenItIsReportedAsNotADataValue()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "tree"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, WithElement("""{"_type":"DV_TEXT","value":"text"}"""));
+
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName).ShouldBe((FhirConnectIssueCodes.UnsupportedConstruct, "tree"));
+        issue.Message.ShouldContain("ITEM_TREE is not a data value");
+    }
+
+    [Fact]
+    public void GivenAValueTheConverterCannotMap_WhenMapping_ThenNoIssueMessageRepeatsTheClinicalValue()
+    {
+        var result = Run(SingleMapping("$resource.effective.as(dateTime)"), WithElement("""{"_type":"DV_TEXT","value":"patient-secret-42"}"""));
+
+        result.Issues.ShouldNotBeEmpty();
+        result.Issues.ShouldAllBe(issue => !issue.Message.Contains("patient-secret-42"));
+    }
+
+    private static FhirConnectRepository SingleMapping(string fhirPath, string? type = null) => Load(
+        MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+            - name: "value"
+              with:
+                fhir: "{{fhirPath}}"
+                openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+            {{(type is null ? string.Empty : $"    type: \"{type}\"")}}
+            """),
+        Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+    private static Ignixa.OpenEhr.Rm.Composition WithElement(string value) =>
+        TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", value))));
+
+    /// <summary>A converter that returns one fixed result and records what it was asked.</summary>
+    private sealed class StubConverter(ConversionResult<FhirValue> result) : IDataTypeConverter
+    {
+        public ConversionResult<FhirValue> Result { get; } = result;
+
+        public List<(string RmType, string FhirType)> Requests { get; } = [];
+
+        public ConversionResult<FhirValue> ToFhir(object dv, string targetFhirType, ConversionOptions options)
+        {
+            Requests.Add((Ignixa.OpenEhr.Rm.RmTypeRegistry.TryGetByClrType(dv.GetType(), out var info) ? info.RmName : dv.GetType().Name, targetFhirType));
+            return Result;
+        }
+
+        public ConversionResult<object> ToOpenEhr(FhirValue value, string targetRmType, ConversionOptions options) => throw new NotSupportedException();
+    }
+}
