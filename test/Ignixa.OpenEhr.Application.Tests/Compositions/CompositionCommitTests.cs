@@ -223,7 +223,7 @@ public sealed class CompositionCommitTests
     }
 
     [Fact]
-    public async Task GivenDeletedComposition_WhenDeletingAgain_ThenNotFound()
+    public async Task GivenDeletedComposition_WhenDeletingItsLatestVersionAgain_ThenInvalidBecauseItIsAlreadyDeleted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
@@ -232,7 +232,25 @@ public sealed class CompositionCommitTests
         OpenEhrResult<VersionView> result = await _app.DeleteComposition.HandleAsync(
             new DeleteCompositionCommand(Tenant, ehr.EhrId, deleted.Uid, AuditInput.Empty), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldContain("already deleted");
+        (await _app.GetVersionedObject.HandleAsync(
+                new GetVersionedObjectQuery(Tenant, ehr.EhrId, VersionedObjectKind.Composition, Guid.Parse(first.Uid.ObjectIdPart)),
+                CancellationToken.None))
+            .IsSuccess.ShouldBeTrue();
+        (await GetAsync(ehr.EhrId, first.Uid.ObjectIdPart)).Value.Uid.Value.ShouldBe(deleted.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenDeletedComposition_WhenDeletingWithAnOlderPrecedingVersion_ThenNotLatestCarriesTheDeletedVersion()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        VersionView deleted = await _app.DeleteCompositionAsync(Tenant, ehr.EhrId, first.Uid);
+
+        OpenEhrResult<VersionView> result = await _app.DeleteComposition.HandleAsync(
+            new DeleteCompositionCommand(Tenant, ehr.EhrId, first.Uid, AuditInput.Empty), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotLatest>().LatestVersionUid.Value.ShouldBe(deleted.Uid.Value);
     }
 
     [Fact]

@@ -20,7 +20,7 @@ public abstract record OpenEhrProblem
     /// <summary>The EHR does not exist in the tenant. HTTP 404.</summary>
     public sealed record EhrNotFound(Guid EhrId) : OpenEhrProblem;
 
-    /// <summary>A composition, version, contribution or versioned object does not exist (or is deleted, for a delete). HTTP 404.</summary>
+    /// <summary>A composition, version, contribution or versioned object does not exist. HTTP 404.</summary>
     public sealed record NotFound(string Message) : OpenEhrProblem;
 
     /// <summary>The EHR id is taken, the subject already has an EHR, or the versioned object exists. HTTP 409.</summary>
@@ -32,15 +32,19 @@ public abstract record OpenEhrProblem
     /// </summary>
     public sealed record VersionConflict(ObjectVersionId? LatestVersionUid, string Message) : OpenEhrProblem;
 
-    /// <summary>A delete's preceding version is not the latest. HTTP 409.</summary>
+    /// <summary>
+    /// A delete's preceding version is not the latest (also when the latest is itself a deletion). HTTP 409, with the
+    /// <c>ETag</c> set to <paramref name="LatestVersionUid"/>.
+    /// </summary>
     public sealed record NotLatest(ObjectVersionId LatestVersionUid, string Message) : OpenEhrProblem;
 
     /// <summary>The EHR's EHR_STATUS has <c>is_modifiable</c> false, so its compositions cannot change. HTTP 409.</summary>
     public sealed record NotModifiable(Guid EhrId) : OpenEhrProblem;
 
     /// <summary>
-    /// The request is malformed or contradicts itself (for example a change type that contradicts the operation, or
-    /// content of the wrong kind). HTTP 400; <paramref name="Errors"/> become the body's <c>errors</c>.
+    /// The request is malformed or contradicts itself (for example a change type that contradicts the operation,
+    /// content of the wrong kind, or a delete of a composition whose latest version is already a deletion). HTTP 400;
+    /// <paramref name="Errors"/> become the body's <c>errors</c>.
     /// </summary>
     public sealed record Invalid(IReadOnlyList<string> Errors) : OpenEhrProblem;
 

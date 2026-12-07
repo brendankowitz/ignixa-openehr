@@ -225,17 +225,19 @@ internal sealed class ContributionCommitter
                 [$"The version changes a {kind}, but versioned object '{target:D}' holds {VersionedObjectReader.Describe(latest.Kind)} versions."]);
         }
 
-        if (plan.Operation == VersionOperation.Delete && latest.IsDeleted)
-        {
-            return new OpenEhrProblem.NotFound($"{kind} '{target:D}' is already deleted.");
-        }
-
+        // ITS-REST: a delete whose preceding version is not the latest is a conflict (409) even when the latest is
+        // already a deletion; only a delete of the latest version that is itself a deletion is "already deleted" (400).
         if (!string.Equals(plan.PrecedingVersionUid!.Value, latest.Uid.Value, StringComparison.Ordinal))
         {
             string message = $"'{plan.PrecedingVersionUid.Value}' is not the latest version of {kind} '{target:D}'; the latest is '{latest.Uid.Value}'.";
             return plan.Operation == VersionOperation.Delete
                 ? new OpenEhrProblem.NotLatest(latest.Uid, message)
                 : new OpenEhrProblem.VersionConflict(latest.Uid, message);
+        }
+
+        if (plan.Operation == VersionOperation.Delete && latest.IsDeleted)
+        {
+            return new OpenEhrProblem.Invalid([$"The {kind} '{target:D}' is already deleted."]);
         }
 
         return new VersionWrite(
