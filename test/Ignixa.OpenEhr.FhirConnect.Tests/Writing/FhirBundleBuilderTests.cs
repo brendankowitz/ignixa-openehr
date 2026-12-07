@@ -33,7 +33,7 @@ public class FhirBundleBuilderTests
         bundle.AddEntry(Resource("""{"resourceType":"DiagnosticReport","status":"final"}"""), WriterSession.Origin);
         bundle.AddEntry(observation, WriterSession.Origin, Uuid, FhirBundleBuilder.UuidFullUrl(Uuid.ToUpperInvariant()));
         bundle.AddEntry(Resource("""{"resourceType":"Patient","active":true}"""), WriterSession.Origin, logicalId: "p-1.a");
-        bundle.AddEntry(Resource("""{"resourceType":"Device","status":"active"}"""), WriterSession.Origin, fullUrl: "https://example.org/fhir/Device/d1");
+        bundle.AddEntry(Resource("""{"resourceType":"Device","status":"active"}"""), WriterSession.Origin, "d1", "https://example.org/fhir/Device/d1");
         observation["status"] = "changed after adding";
 
         bundle.Build().ShouldBeJson($$$"""
@@ -41,7 +41,7 @@ public class FhirBundleBuilderTests
               {"resource":{"resourceType":"DiagnosticReport","status":"final"}},
               {"fullUrl":"urn:uuid:{{{Uuid}}}","resource":{"resourceType":"Observation","id":"{{{Uuid}}}","status":"final"}},
               {"resource":{"resourceType":"Patient","id":"p-1.a","active":true}},
-              {"fullUrl":"https://example.org/fhir/Device/d1","resource":{"resourceType":"Device","status":"active"}}]}
+              {"fullUrl":"https://example.org/fhir/Device/d1","resource":{"resourceType":"Device","id":"d1","status":"active"}}]}
             """);
         _session.Issues.ShouldBeEmpty();
     }
@@ -53,6 +53,11 @@ public class FhirBundleBuilderTests
     [InlineData("a0123456789012345678901234567890123456789012345678901234567890123", null)]
     [InlineData(null, "Patient/p1")]
     [InlineData(null, "not a uri")]
+    [InlineData(null, "https://example.org/fhir/Patient/p 1")]
+    [InlineData(null, "https://example.org/fhir/Patient/p1/_history/2")]
+    [InlineData(null, "urn:uuid:not-a-uuid")]
+    [InlineData(null, "urn:uuid:6F1A2B3C-4D5E-4F60-8A7B-9C0D1E2F3A4B")]
+    [InlineData(null, "urn:oid:1.2.x")]
     public void GivenInvalidLogicalIdOrFullUrl_WhenAdding_ThenInvalidValueIssueAndTheEntryIsKeptWithoutIt(string? logicalId, string? fullUrl)
     {
         var bundle = new FhirBundleBuilder(_session.Issues);
@@ -99,6 +104,57 @@ public class FhirBundleBuilderTests
         var issue = _session.SingleIssue();
         (issue.Code, issue.File, issue.Line, issue.Column).ShouldBe((FhirConnectIssueCodes.FhirConflict, "bp.yml", 7, 9));
         issue.Message.ShouldNotContain("mapped-id");
+    }
+
+    [Fact]
+    public void GivenTwoEntriesWithTheSameFullUrl_WhenBuilding_ThenTheSecondLosesItWithAConflictAtItsOrigin()
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        var second = new FhirWriteOrigin("mapping 'second'", new Model.SourceLocation("second.yml", 4, 2));
+
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","active":true}"""), WriterSession.Origin, fullUrl: FhirBundleBuilder.UuidFullUrl(Uuid));
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","active":false}"""), second, fullUrl: FhirBundleBuilder.UuidFullUrl(Uuid));
+
+        bundle.Build().ShouldBeJson($$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"urn:uuid:{{{Uuid}}}","resource":{"resourceType":"Patient","active":true}},
+              {"resource":{"resourceType":"Patient","active":false}}]}
+            """);
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.File, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirConflict, "second.yml", "Bundle.entry.fullUrl"));
+    }
+
+    [Theory]
+    [InlineData("""{"resourceType":"Patient","id":"p1"}""", null, "https://example.org/fhir/Patient/p2", 1)]
+    [InlineData("""{"resourceType":"Patient","id":"p1"}""", null, "https://example.org/fhir/Observation/p1", 1)]
+    [InlineData("""{"resourceType":"Patient"}""", null, "https://example.org/fhir/Patient/p1", 1)]
+    [InlineData("""{"resourceType":"Patient","id":"old"}""", "new", "https://example.org/fhir/Patient/old", 2)]
+    public void GivenRestfulFullUrlThatDoesNotNameTheFinalResource_WhenBuilding_ThenTheFullUrlIsDroppedWithAConflict(string resource, string? logicalId, string fullUrl, int issues)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+
+        bundle.AddEntry(Resource(resource), WriterSession.Origin, logicalId, fullUrl);
+
+        bundle.Build()["entry"]![0]!.AsObject().ContainsKey("fullUrl").ShouldBeFalse();
+        _session.Issues.Count.ShouldBe(issues);
+        _session.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.FhirConflict && issue.FhirPath == "Bundle.entry.fullUrl");
+    }
+
+    [Fact]
+    public void GivenRestfulFullUrlNamingTheFinalResource_WhenBuilding_ThenItIsKept()
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        var observation = bundle.AddInlineEntry("Observation", WriterSession.Origin, fullUrl: "https://example.org/fhir/Observation/o1").ShouldNotBeNull();
+        _session.Write(observation, observation.Root, "id", "o1");
+        _session.Write(observation, observation.Root, "status", "final");
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","id":"old"}"""), WriterSession.Origin, "new", "https://example.org/fhir/Patient/new");
+
+        bundle.Build().ShouldBeJson("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"https://example.org/fhir/Observation/o1","resource":{"resourceType":"Observation","id":"o1","status":"final"}},
+              {"fullUrl":"https://example.org/fhir/Patient/new","resource":{"resourceType":"Patient","id":"new"}}]}
+            """);
+        _session.SingleIssue().FhirPath.ShouldBe("Patient.id");
     }
 
     [Fact]

@@ -16,7 +16,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// mapping whose FHIR path is <c>Bundle.entry.resource</c> (the blood pressure parent model) adds its resource this way.
 /// </summary>
 /// <remarks>
-/// Data problems never throw: an invalid logical id or fullUrl is dropped with an issue, and when the resource already
+/// Data problems never throw: an invalid logical id or fullUrl is dropped with an issue (a fullUrl must be an absolute,
+/// whitespace-free, version-independent URI, a well-formed urn:uuid or urn:oid, unique in the Bundle, and when RESTful
+/// end in the final resource type and id), and when the resource already
 /// has another id the caller's logical id wins with a warning at the entry's origin. Not thread-safe; one builder per
 /// conversion.
 /// </remarks>
@@ -94,6 +96,7 @@ public sealed partial class FhirBundleBuilder
         EnsureOpen();
         _built = true;
         var entries = new JsonArray();
+        HashSet<string> fullUrls = new(StringComparer.Ordinal);
         foreach (var entry in _entries)
         {
             var resource = entry.Resource ?? entry.Inline!.Build();
@@ -102,13 +105,27 @@ public sealed partial class FhirBundleBuilder
                 continue;
             }
 
-            var json = new JsonObject();
-            if (entry.FullUrl is not null)
+            var final = entry.LogicalId is null ? resource : WithId(resource, entry.LogicalId, entry.Origin);
+            var fullUrl = entry.FullUrl;
+            if (fullUrl is not null && !NamesResource(fullUrl, final))
             {
-                json["fullUrl"] = entry.FullUrl;
+                ReportFullUrl(WriteFailure.Conflict("the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl"), entry.Origin);
+                fullUrl = null;
             }
 
-            json["resource"] = entry.LogicalId is null ? resource : WithId(resource, entry.LogicalId, entry.Origin);
+            if (fullUrl is not null && !fullUrls.Add(fullUrl))
+            {
+                ReportFullUrl(WriteFailure.Conflict("another entry already has this fullUrl and fullUrls must be unique, so this entry gets no fullUrl"), entry.Origin);
+                fullUrl = null;
+            }
+
+            var json = new JsonObject();
+            if (fullUrl is not null)
+            {
+                json["fullUrl"] = fullUrl;
+            }
+
+            json["resource"] = final;
             entries.Add(json);
         }
 
@@ -124,6 +141,42 @@ public sealed partial class FhirBundleBuilder
     [GeneratedRegex(@"\A[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex FhirIdPattern();
 
+    [GeneratedRegex(@"\Aurn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex UuidUrnPattern();
+
+    [GeneratedRegex(@"\Aurn:oid:[0-2](\.(0|[1-9][0-9]*))+\z", RegexOptions.CultureInvariant)]
+    private static partial Regex OidUrnPattern();
+
+    /// <summary>The <c>{ResourceType}/{id}</c> tail of a RESTful URL.</summary>
+    [GeneratedRegex(@"/(?<type>[A-Z][A-Za-z]+)/(?<id>[A-Za-z0-9\-\.]{1,64})\z", RegexOptions.CultureInvariant)]
+    private static partial Regex RestfulTailPattern();
+
+    /// <summary>
+    /// Returns whether a fullUrl fits the resource: an http(s) URL ending in <c>{ResourceType}/{id}</c> (a RESTful URL)
+    /// must name the resource's final type and id; other URLs (urn:uuid, urn:oid, non-RESTful) name nothing to check.
+    /// </summary>
+    private static bool NamesResource(string fullUrl, JsonObject resource)
+    {
+        var isHttp = fullUrl.StartsWith("http://", StringComparison.Ordinal) || fullUrl.StartsWith("https://", StringComparison.Ordinal);
+        var tail = RestfulTailPattern().Match(fullUrl);
+        if (!isHttp || !tail.Success || !R4Schema.IsConcreteResource(tail.Groups["type"].Value))
+        {
+            return true;
+        }
+
+        return tail.Groups["type"].Value == resource["resourceType"]?.GetValue<string>()
+            && resource["id"] is JsonValue id && id.TryGetValue<string>(out var text) && text == tail.Groups["id"].Value;
+    }
+
+    /// <summary>Returns why <paramref name="fullUrl"/> cannot be an R4 Bundle fullUrl, or null when it can.</summary>
+    private static string? FullUrlProblem(string fullUrl) =>
+        fullUrl.Any(char.IsWhiteSpace) ? "contains whitespace"
+        : !Uri.TryCreate(fullUrl, UriKind.Absolute, out _) ? "is not an absolute URI"
+        : fullUrl.Contains("/_history/", StringComparison.Ordinal) ? "is version-specific (/_history/), but a fullUrl must be version-independent"
+        : fullUrl.StartsWith("urn:uuid:", StringComparison.Ordinal) && !UuidUrnPattern().IsMatch(fullUrl) ? "is not a valid urn:uuid (lower-case hyphenated UUID)"
+        : fullUrl.StartsWith("urn:oid:", StringComparison.Ordinal) && !OidUrnPattern().IsMatch(fullUrl) ? "is not a valid urn:oid"
+        : null;
+
     private string? ValidLogicalId(string? logicalId, FhirWriteOrigin origin, string resourceType)
     {
         if (logicalId is null || FhirIdPattern().IsMatch(logicalId))
@@ -137,14 +190,17 @@ public sealed partial class FhirBundleBuilder
 
     private string? ValidFullUrl(string? fullUrl, FhirWriteOrigin origin)
     {
-        if (fullUrl is null || Uri.TryCreate(fullUrl, UriKind.Absolute, out _))
+        if (fullUrl is null || FullUrlProblem(fullUrl) is not { } problem)
         {
             return fullUrl;
         }
 
-        _issues.Add(WriteFailure.InvalidValue("the fullUrl is not an absolute URI, so the entry gets no fullUrl").ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.fullUrl"));
+        ReportFullUrl(WriteFailure.InvalidValue($"the fullUrl {problem}, so the entry gets no fullUrl"), origin);
         return null;
     }
+
+    private void ReportFullUrl(WriteFailure failure, FhirWriteOrigin origin) =>
+        _issues.Add(failure.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.fullUrl"));
 
     /// <summary>Returns the resource with <paramref name="id"/> right after <c>resourceType</c>; a different existing id is replaced with a warning.</summary>
     private JsonObject WithId(JsonObject resource, string id, FhirWriteOrigin origin)
