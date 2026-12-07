@@ -51,7 +51,7 @@ public class EngineValueTests
     }
 
     [Fact]
-    public void GivenAnOrdinalTheConverterCannotMap_WhenMapping_ThenItsUnmappedResultIsCarriedVerbatimAndTheBundleIsKept()
+    public void GivenAnOrdinalTheConverterCannotMap_WhenMapping_ThenItsUnmappedResultIsCarriedWithItsPathAndSeverityAndTheBundleIsKept()
     {
         var result = Run(SingleMapping("$resource.value"), WithElement(DvOrdinal(2, "moderate", "at0002")));
 
@@ -77,7 +77,7 @@ public class EngineValueTests
         Text(SingleResource(result), "code", "text").ShouldBe("converted");
         result.Fidelity.ShouldBe(Fidelity.Lossy);
         var issue = result.Issues.ShouldHaveSingleItem();
-        issue.DataTypeIssue.ShouldBe(converter.Result.Issues[0]);
+        issue.DataTypeIssue.ShouldBe(new ConversionIssue("DV_TEXT.formatting", ConversionIssueSeverity.Warning, "dv-text-to-string#dv-text.formatting", "Information at this field was not carried (data-type converter, warning)."));
         converter.Requests.ShouldBe([("DV_TEXT", "string")]);
     }
 
@@ -124,6 +124,27 @@ public class EngineValueTests
 
         result.Issues.ShouldNotBeEmpty();
         result.Issues.ShouldAllBe(issue => !issue.Message.Contains("patient-secret-42"));
+    }
+
+    [Fact]
+    public void GivenAConverterIssueWhoseMessageQuotesTheSourceValue_WhenMapping_ThenTheWholeIssueKeepsPathSeverityAndLedgerRowButNotTheValue()
+    {
+        var result = Run(SingleMapping("$resource.effective.as(dateTime)"), WithElement("""{"_type":"DV_DATE_TIME","value":"2024-99-99T10:00:00Z"}"""));
+
+        var issue = result.Issues.ShouldHaveSingleItem();
+        issue.ShouldBe(new FhirConnectIssue(
+            FhirConnectIssueSeverity.Warning,
+            FhirConnectIssueCodes.DataType,
+            "mapping 'value': the DV_DATE_TIME value cannot be converted to FHIR dateTime (dv-date-time-to-date-time#dv-date-time.value)",
+            "maps/OBSERVATION.a.yml",
+            14,
+            3,
+            string.Empty,
+            FhirPath: "Observation.effective.as(dateTime)",
+            OpenEhrPath: "/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][1]/data[at0003]/items[at0004][1]",
+            MappingName: "value",
+            DataTypeIssue: new ConversionIssue("DV_DATE_TIME.value", ConversionIssueSeverity.Fatal, "dv-date-time-to-date-time#dv-date-time.value", "The value was not converted (data-type converter, fatal).")));
+        issue.ToString().ShouldNotContain("2024-99-99");
     }
 
     private static FhirConnectRepository SingleMapping(string fhirPath, string? type = null) => Load(

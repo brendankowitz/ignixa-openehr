@@ -21,8 +21,9 @@ namespace Ignixa.OpenEhr.FhirConnect;
 /// <param name="OpenEhrPath">For a mapping issue, the absolute archetype path of the openEHR occurrence being mapped, or the mapping's <c>with.openehr</c> when nothing was selected; null otherwise.</param>
 /// <param name="MappingName">For a mapping issue, the <c>name</c> of the mapping; null otherwise.</param>
 /// <param name="DataTypeIssue">
-/// For <see cref="FhirConnectIssueCodes.DataType"/>, the data-type converter's issue verbatim, with its own path, severity and
-/// ledger row (a <see cref="ConversionIssueSeverity.Fatal"/> one means that value was not mapped; it does not reject the result).
+/// For <see cref="FhirConnectIssueCodes.DataType"/>, the data-type converter's issue with its own path, severity and
+/// ledger row (a <see cref="ConversionIssueSeverity.Fatal"/> one means that value was not mapped; it does not reject the
+/// result). Its message is a fixed category, not the converter's text, which may quote the source value.
 /// </param>
 public sealed record FhirConnectIssue(
     FhirConnectIssueSeverity Severity,

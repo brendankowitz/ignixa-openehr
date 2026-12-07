@@ -90,7 +90,7 @@ internal sealed partial class ToFhirRun
                 $"the {FhirTypeChoice.RmTypeOf(value)} value {what} FHIR {fhirType} ({issue.LedgerRow ?? issue.Path})",
                 position.PathText,
                 match.Path.Text,
-                issue);
+                Redacted(issue));
         }
 
         if (result.Value is { } converted)
@@ -98,6 +98,18 @@ internal sealed partial class ToFhirRun
             position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement);
         }
     }
+
+    /// <summary>
+    /// The converter's issue with its path, severity and ledger row, and a fixed category in place of its message: a
+    /// converter message may quote the source value (a malformed date-time, a URI), and issues never carry clinical values.
+    /// </summary>
+    private static ConversionIssue Redacted(ConversionIssue issue) => new(
+        issue.Path,
+        issue.Severity,
+        issue.LedgerRow,
+        issue.Severity == ConversionIssueSeverity.Fatal
+            ? "The value was not converted (data-type converter, fatal)."
+            : "Information at this field was not carried (data-type converter, warning).");
 
     /// <summary>
     /// Writes the <c>fhir</c> constants of each manual item whose <c>openehrCondition</c> holds at the match. Inside a
