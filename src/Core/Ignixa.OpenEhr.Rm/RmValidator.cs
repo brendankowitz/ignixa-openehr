@@ -60,7 +60,10 @@ public static class RmValidator
     /// at the attribute's path (<c>/context/start_time/value</c>) and is checked only when the value is non-null, so a
     /// missing mandatory value is reported once, as <see cref="RmValidationRules.Mandatory"/>. A rule on a whole object
     /// (for example that a <c>PARTY_IDENTIFIED</c> has a name, identifiers or an external reference) is reported at the
-    /// object's path, with an empty <see cref="RmValidationIssue.AttributeName"/>, before the issues of its attributes.
+    /// object's path, with an empty <see cref="RmValidationIssue.AttributeName"/>, before the issues of its attributes. A rule
+    /// that depends on where a value sits (the formalism a <c>DV_PERIODIC_TIME_SPECIFICATION</c> requires of its
+    /// <c>DV_PARSABLE</c>) is checked for every reference that imposes it, even on an object shared with, and first validated
+    /// under, another path.
     /// </para>
     /// <para>
     /// Values are only read, never normalised or rewritten. Messages name the rule and attribute but never the offending
@@ -107,6 +110,9 @@ public static class RmValidator
                     case StepKind.Attribute:
                         VisitAttribute(step.Owner!, step.Attribute!, step.Value!, step.Path, step.Context);
                         break;
+                    case StepKind.ContextualAttribute:
+                        VisitContextualAttribute(step.Owner!, step.Attribute!, step.Value!, step.Path, step.Context!);
+                        break;
                     case StepKind.NullElement:
                         Report(step.Path, step.Owner!.RmName, step.Attribute!.Name, $"Element of '{step.Attribute!.Name}' of {step.Owner!.RmName} is null.", RmValidationRules.NullElement);
                         break;
@@ -118,8 +124,16 @@ public static class RmValidator
         // this library) carry no RM structure the registry knows, so they are not walked.
         private void VisitObject(object value, InstancePath path, IReadOnlyList<RmInvariant>? context)
         {
-            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info) || !_visited.Add(value))
+            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info))
             {
+                return;
+            }
+
+            if (!_visited.Add(value))
+            {
+                // A shared object's own rules ran once, under its first path, but a context belongs to the reference that
+                // reaches it, so each later reference with a context still gets its contextual checks.
+                PushContextualAttributes(info, value, path, context);
                 return;
             }
 
@@ -137,6 +151,41 @@ public static class RmValidator
             for (var i = info.Attributes.Count - 1; i >= 0; i--)
             {
                 _pending.Push(new Step(StepKind.Attribute, value, path, info, info.Attributes[i], context));
+            }
+        }
+
+        private void PushContextualAttributes(RmTypeInfo info, object value, InstancePath path, IReadOnlyList<RmInvariant>? context)
+        {
+            if (context is not { Count: > 0 })
+            {
+                return;
+            }
+
+            for (var i = info.Attributes.Count - 1; i >= 0; i--)
+            {
+                var attribute = info.Attributes[i];
+                if (context.Any(invariant => invariant.ContextualAttribute == attribute.Name))
+                {
+                    _pending.Push(new Step(StepKind.ContextualAttribute, value, path, info, attribute, context));
+                }
+            }
+        }
+
+        // Only the contextual rules, on the non-null value; everything else about the attribute was reported on the first visit.
+        private void VisitContextualAttribute(RmTypeInfo owner, RmAttributeInfo attribute, object instance, InstancePath ownerPath, IReadOnlyList<RmInvariant> context)
+        {
+            if (attribute.Get(instance) is not { } value)
+            {
+                return;
+            }
+
+            var attributePath = ownerPath.Attribute(attribute.Name);
+            foreach (var invariant in context)
+            {
+                if (invariant.ContextualAttribute == attribute.Name)
+                {
+                    CheckValue(owner, attribute, instance, value, attributePath, invariant);
+                }
             }
         }
 
@@ -253,6 +302,12 @@ public static class RmValidator
         /// <summary>Check <see cref="Step.Attribute"/> of <see cref="Step.Owner"/> on the instance <see cref="Step.Value"/>.</summary>
         Attribute,
 
+        /// <summary>
+        /// Run only the contextual rules of <see cref="Step.Context"/> on <see cref="Step.Attribute"/> of an object already
+        /// walked under another path.
+        /// </summary>
+        ContextualAttribute,
+
         /// <summary>Report the null element at <see cref="Step.Path"/> of container <see cref="Step.Attribute"/>.</summary>
         NullElement,
     }
@@ -261,7 +316,8 @@ public static class RmValidator
     /// <param name="Context">
     /// Contextual rules (see <see cref="RmInvariant.ContextualAttribute"/>) that the attribute holding this object imposes on
     /// the object's attributes; carried from the object step to its attribute steps. An object shared by several parents is
-    /// walked once, so it is checked only in the context of the first path that reaches it.
+    /// walked once, under the first path that reaches it, but every later reference that carries a context still gets the
+    /// contextual checks, at that reference's path.
     /// </param>
     private readonly record struct Step(
         StepKind Kind, object? Value, InstancePath Path, RmTypeInfo? Owner, RmAttributeInfo? Attribute, IReadOnlyList<RmInvariant>? Context = null)

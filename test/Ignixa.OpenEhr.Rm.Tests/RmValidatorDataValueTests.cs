@@ -348,6 +348,40 @@ public class RmValidatorDataValueTests
         ]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenParsableSharedByAPlainElementAndAPeriodicSpecification_WhenValidate_ThenTheFormalismIsReportedInEitherSiblingOrder(bool plainFirst)
+    {
+        var shared = new DvParsable { Value = "[200004181100;200004181110]/(7 d)@DAY", Formalism = "HL7:GTS" };
+        var plain = RmSamples.Element(shared);
+        var periodic = RmSamples.Element(new DvPeriodicTimeSpecification { Value = shared });
+        var tree = new ItemTree { Name = RmSamples.Text("t"), ArchetypeNodeId = "at0001", Items = plainFirst ? [plain, periodic] : [periodic, plain] };
+
+        var periodicIndex = plainFirst ? 1 : 0;
+        Issues(tree).ShouldBe(
+            [$"/items[{periodicIndex}]/value/value/formalism|DV_PARSABLE|formalism|dv_periodic_time_specification.formalism"]);
+    }
+
+    [Fact]
+    public void GivenParsableSharedByTwoPeriodicSpecifications_WhenValidate_ThenEachReferenceIsCheckedAndOrdinaryRulesRunOnce()
+    {
+        var shared = new DvParsable { Value = null, Formalism = "HL7:GTS" };
+        var tree = new ItemTree
+        {
+            Name = RmSamples.Text("t"),
+            ArchetypeNodeId = "at0001",
+            Items = [RmSamples.Element(new DvPeriodicTimeSpecification { Value = shared }), RmSamples.Element(new DvPeriodicTimeSpecification { Value = shared })],
+        };
+
+        Issues(tree).ShouldBe(
+        [
+            "/items[0]/value/value/value|DV_PARSABLE|value|mandatory",
+            "/items[0]/value/value/formalism|DV_PARSABLE|formalism|dv_periodic_time_specification.formalism",
+            "/items[1]/value/value/formalism|DV_PARSABLE|formalism|dv_periodic_time_specification.formalism",
+        ]);
+    }
+
     [Fact]
     public void GivenPeriodicTimeSpecificationWithBlankFormalism_WhenValidate_ThenReportsOnlyTheNotEmptyRule()
     {
