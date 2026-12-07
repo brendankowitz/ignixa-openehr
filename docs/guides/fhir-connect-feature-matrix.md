@@ -1,6 +1,6 @@
 # FHIR Connect feature matrix
 
-This guide lists what the FHIR Connect loader (`Ignixa.OpenEhr.FhirConnect`, contract C-FC@1) accepts in v0.1. It covers loading only; the engine (`$toopenehr`, `$tofhir`) is not covered here.
+This guide lists what the FHIR Connect loader (`Ignixa.OpenEhr.FhirConnect`, contract C-FC@1) accepts in v0.1, and what the openEHR → FHIR engine (`FhirConnectEngine.ToFhir`, used by `$tofhir`) does with it: see [openEHR → FHIR engine (v0.1)](#openehr--fhir-engine-v01). The FHIR → openEHR direction (`$toopenehr`) is not covered here.
 
 ## Scope and pinned versions
 
@@ -146,8 +146,8 @@ A `scope: sub` context is never found by template id. A root context may also be
 Some rules need the operational template (OPT) or the input data, so loading does not check them:
 
 - the sub-context `template.id` is the template embedded at the slot node of the parent template;
-- the sub-context `start` archetype matches the archetype in the slot's `openehr` path;
-- openEHR paths exist in the template, and FHIR paths exist in the resource;
+- the sub-context `start` archetype matches the archetype in the slot's `openehr` path (the openEHR → FHIR engine checks this on the data: a slot node of another archetype skips the slotted model with a `mapping-skipped` warning);
+- openEHR paths exist in the template, and FHIR paths exist in the resource (the openEHR → FHIR engine reports an RM attribute no node it reaches has as `unresolved-path`, and the FHIR target writer reports unknown FHIR elements);
 - a `reference` target is missing, ambiguous or of the wrong type in the input Bundle.
 
 ## v0.1 vertical slices
@@ -156,6 +156,7 @@ Some rules need the operational template (OPT) or the input data, so loading doe
 | --- | --- | --- |
 | Blood pressure | `vendor/openfhir-fixtures/ported/blood_pressure` | openFHIR fixture ported to `FHIRConnect/v1.0.0`. The `feederAudit` mappings (`mappingCode`) are removed from both models. Template `Blood Pressure`; start `openEHR-EHR-COMPOSITION.blood_pressure.v0`, which reaches `OBSERVATION.blood_pressure.v2` through a `reference` slot. |
 | Lab result | `vendor/fhirconnect-mapping-lib/ported/kds-laborbericht` | KDS Laborbericht, template `KDS_Laborbericht`. The port removes only the mappings that use `link`. |
+| Lab result (engine acceptance) | `vendor/openfhir-fixtures/ported/kds-laborbericht` | openFHIR's own copy of the KDS Laborbericht mappings at the pinned commit, with only the `link` items removed, so mappings, compositions and goldens come from one source. The openEHR → FHIR parity test runs on it. |
 
 Why KDS Laborbericht and not "laboratory_test_result.v1 to Observation":
 
@@ -180,3 +181,122 @@ Every other file under `vendor/fhirconnect-mapping-lib/model/` loads with no fat
 | `model/evaluation/org.openehr/vital_status.v1.yml` | `link` |
 | `model/observation/org.openehr/laboratory_test_result.v1.yml` | `link` |
 | `model/observation/org.openehr/medication_statement.v0.yml` | `link` |
+
+## openEHR → FHIR engine (v0.1)
+
+`FhirConnectEngine(FhirConnectRepository repository, IDataTypeConverter? converter = null).ToFhir(Composition composition, string templateId, ToFhirContext context)` returns `FhirConnectResult<JsonObject>`: a FHIR R4 collection Bundle (JSON), its fidelity and every issue. The converter defaults to the C-DT@1 `DataTypeConverter`. The engine keeps no state between calls.
+
+### Result
+
+- **Value** is null exactly when an issue is `Fatal`: the template id has no root context (`template-not-found`) or several (`ambiguous-template`), the start model has no `fhirConfig.structureDefinition`, or a resource type is not an R4 resource (the writer's fatal issue). Everything else is a `Warning`, and the Bundle holds what could be written.
+- **Fidelity** is the worst contribution: `Lossless` with no issue; `Lossy` once anything is a warning (a refused write, a skipped mapping, a converter warning); `Unmapped` when a value had no FHIR representation (a converter issue whose own severity is fatal), even though the Bundle is still returned. The result's constructor enforces these rules.
+- **Issues** of the engine and of the writers carry the mapping name, file, line and column of the mapping, the openEHR path (the absolute archetype path of the occurrence, or the mapping's `with.openehr` when nothing was selected) and the FHIR path. Writer issues added while a mapping runs are stamped with it; the few issues raised when the Bundle is built (an unreferenced contained resource, an invalid id) name the mapping in their message only. A `data-type` issue holds the converter's `ConversionIssue` verbatim in `DataTypeIssue` (path, severity, ledger row); its fatal severity is kept there and does not make the result fatal. Messages hold paths and categories, never clinical values (the converter's own message stays in `DataTypeIssue`). `template-not-found` has no file: its `File` is empty and its line and column are 0.
+- **Cancellation**: `ToFhirContext.CancellationToken` is checked before each top-level resource; cancelling throws `OperationCanceledException`.
+
+New issue codes: `template-not-found` (fatal), `unresolved-path`, `unsupported-construct`, `data-type`, `ambiguous-type`, `null-flavour`, `mapping-skipped`. A path that only finds no data (an optional element that is absent) is not an issue.
+
+### Start, packaging and ids
+
+- The template id selects the root context (`TryGetRootContextByTemplateId`). The walk starts at the context's `start` model.
+- `$archetype` of the start model is the composition when its archetype is the composition's; otherwise each content item (through sections, in document order) whose `archetype_node_id` is the model's `openEhrConfig.archetype`. Each such item is mapped on its own.
+- The resource type is the last segment of the start model's `fhirConfig.structureDefinition`. With `preprocessor.hierarchy` (`with.fhir: $resource`, `split.fhir.create: resource`), each occurrence its `with.openehr` selects below `$archetype` becomes one top-level resource (KDS: one DiagnosticReport per event); without one, or when it selects nothing, the archetype gives one resource.
+- A start model whose structure definition is `Bundle` (blood pressure) writes no resource of its own: `$resource` is the result Bundle, and its `reference` mappings at `Bundle.entry.resource` add the entries (one per openEHR match). Any other write into the Bundle is `unsupported-construct`.
+- Every top-level resource is an entry of the collection Bundle, in creation order. Referenced resources below it are `contained` (see below).
+- Ids: the engine never invents ids. `ToFhirContext.ResourceIdProvider` is called once per top-level resource with `ResourceIdRequest(CompositionUid, MappingName, OccurrenceKey)`: the composition's `uid`, the start model's name (or the name of the `reference` mapping that added a Bundle entry) and the absolute archetype path of the occurrence. `ResourceIdentity(LogicalId, FullUrl)` sets the resource `id` (it wins over an id a mapping writes) and the entry `fullUrl`; when `FullUrl` is null and the id is a UUID the entry gets `urn:uuid:{id}`, otherwise no fullUrl. Returning null leaves the resource without an id. The server derives the ids by hashing (ADR 2612 decision 10). The same input gives byte-identical output.
+
+### Variables
+
+| Variable | Meaning |
+| --- | --- |
+| `$composition` | The composition root. |
+| `$archetype` | The root node of the current model's archetype: the start content item, or the slot node inside a slot. |
+| `$openehrRoot`, `$openEHRRoot` (any case) | The preceding openEHR occurrence: the parent mapping's match, or `$archetype` at a model's top level. Inside a manual item (its entries and its `openehrCondition`) it is the mapping's own match. |
+| relative path, or a path with a leading `/` | Relative to `$openehrRoot`. A leading `/` (as in `/data[at0003]/items`) does not mean the composition root: FHIR Connect paths are relative to the occurrence they run at, and `$composition` names the root. |
+| absent `with.openehr` | The preceding occurrence (the mapping runs once per parent occurrence). |
+| `$reference` | A reference hop: selects the preceding occurrence. |
+| `$resource` | The root of the resource being written: the top-level resource, or inside `reference.mappings` (and the slots entered from them) the referenced resource. A Bundle start model's `$resource` is the Bundle. |
+| `$fhirRoot`, relative FHIR path | The preceding FHIR occurrence: the parent mapping's target, a slot mapping's target at the top of the slotted model, or the new resource's root inside `reference.mappings`. Inside a manual item it is the mapping's own target. |
+
+openEHR paths are archetype paths (`ArchetypePath`, read with `PathReader`). A step naming an attribute that an ELEMENT does not have but its value has reads the value (`items[at0005]/defining_code/code_string`), as conditions spell value attributes. FHIR paths use the writer's subset (dotted names, `ofType`/`as`, `where(path='literal')`).
+
+### Mappings
+
+- **Order.** Mappings run in model order (extension mappings where the merge put them); openEHR matches in document order.
+- **followedBy.** For each match of the parent's openEHR path, the parent's FHIR target is resolved and the children run with `$openehrRoot` and `$fhirRoot` bound to that match and target.
+- **Occurrences.** Every repeating element step of a FHIR path gets a new occurrence per openEHR match (each analyte its own `result`, each event its own `component`); singleton steps are shared, so sibling mappings write into one element (`identifier.type` and `identifier.value`). This is openFHIR's behaviour (new list entries, reused single values).
+- **Binding.** The occurrence a hierarchy split or a `followedBy` parent selects stays bound below it: any path evaluated there, absolute ones included, sees only that occurrence among its siblings with the same node id. The blood pressure slot's `$composition/content[...]` path therefore reaches only the event its Bundle entry was created for, and the slotted model's split selects that event: three Observations, not nine.
+- **Values.** A mapping without `manual`, `reference` or slot, and with a type other than `NONE`, converts the value of each match: an ELEMENT's value, a data value or CODE_PHRASE itself, an integer attribute, or (only for a mapping without `followedBy`) a POINT_EVENT's `time`. With `followedBy`, an event or any other structure (ITEM_TREE, CLUSTER, ...) is not a value; a leaf mapping on structure is `unsupported-construct` ("not a data value"), for example the PARTY_IDENTIFIED of `health_care_facility` or `composer`. An ELEMENT with a value and `followedBy` still converts its value, as openFHIR does.
+- **type NONE.** No conversion; the children run.
+- **unidirectional.** A `fhir->openehr` mapping, manual item or model does not apply in this direction (not an issue).
+- **manual.** The `fhir` entries are written as constants (converted to the target primitive), when the item's `openehrCondition` holds at the match. The entries of one item share the occurrences they create (`coding.system` and `coding.code` land in one Coding); each item and each match gets its own. A manual replaces value conversion for its mapping. Entries with no `fhir` side (openEHR constants) do nothing here.
+- **slotArchetype / slotContext.** The slotted model (or the sub-context's start model, with the sub-context's models) runs with `$archetype` and `$openehrRoot` at the slot node and `$fhirRoot` at the slot mapping's target. A slot node of another archetype skips the model (`mapping-skipped`). A hierarchy split of a slotted model creates no resource: one selected occurrence is bound; several are reported (`unsupported-construct`) and the split is not applied. The KDS `compositionMapping` extension (`$resource` from `$composition`, slot `COMPOSITION.report_result.v1.DiagnosticReport`) is an ordinary slot: the composition model writes into the same DiagnosticReport.
+- **reference.** At `Bundle.entry.resource` of a Bundle start model it adds a Bundle entry; anywhere else it creates a resource `contained` in the top-level resource (contained resources never nest) and points the target Reference at it. The reference replaces what the Reference already held, with a `fhir-conflict` warning when that discards content: an identifier-only Reference written by an earlier mapping is superseded by the resolved one, as openFHIR does (core FhirInstanceCreator.java:275-301 at 554a83b5; KDS `fallIdentifikationIdentifier` then `fallIdentifikationReference`). `reference.mappings` run with `$resource` and `$fhirRoot` at the new resource. Contained ids are assigned by the writer ("1".."n" in reference traversal order).
+
+### Conditions (input-side)
+
+- `openehrCondition` filters the openEHR matches. The `targetRoot` occurrences considered for a match are those on its line (an ancestor, the match or a descendant), or all when none is; each `targetAttribute` is read below them (several combine with OR). `one of` / `not of` compare text (a string or number, a coded text's code, a text's value); `empty` / `not empty` test presence; `type` tests the RM type of the node (an ELEMENT's value), generic names included (`DV_INTERVAL`). A `targetRoot` or `targetAttribute` that cannot be evaluated is `unresolved-path`, and the condition does not hold.
+- openFHIR compatibility for `links`: openFHIR evaluates `links` of an ELEMENT whose value its FLAT format writes with pipe attributes (DV_IDENTIFIER, DV_CODED_TEXT, DV_QUANTITY, DV_PROPORTION, DV_ORDINAL) against the element's own key, so such links always count as present (core OpenEhrConditionEvaluator.java:218-240 with OpenFhirStringUtils.java:49 and 315, IdentifierParser.java:34, QuantityParser.java:63-65 and 108-112, FhirValueReaders.java:34, at 554a83b5). The engine applies the same rule, to `links` only. This is why the KDS goldens hold a contained Specimen with only an identifier for each analyte although the compositions have no links: `laboratory_test_analyte.v1.yml` maps the Probe ID (a DV_IDENTIFIER) through `identifierInReference` under links `not empty`, not the direct identifier under links `empty`.
+- `fhirCondition` neither creates nor filters FHIR content in this direction (a `one of` on `code.coding.code` does not write a coding; the blood pressure LOINC codes come from manual items). The only exception mirrors openFHIR's type guard (core BidirectionalMappingEngine.java:74-87): a mapping without non-manual children whose `fhirCondition` has operator `type` is skipped (`mapping-skipped`) when the type fixed at its target is not among the criteria; an undetermined type passes. The engine evaluates it at the mapping's own target.
+- `preprocessor.openehrCondition` filters the model's archetype occurrences; `preprocessor.fhirCondition` is not used in this direction.
+
+### Values and the RM → FHIR preference table
+
+The FHIR type a value is converted to is, in order: the one type the target allows (fixed by the schema, or by an explicit `ofType`/`as` in the path; a profiled type is passed by its profile name, such as `SimpleQuantity`); the mapping's `type` hint (`QUANTITY` Quantity, `DATETIME` dateTime, `CODEABLECONCEPT` CodeableConcept, `CODING` Coding, `STRING` string, `ID` id, `IDENTIFIER` Identifier, `PROPORTION` Ratio); else the first type of this table that the choice allows. When none is allowed the value is not written (`ambiguous-type`).
+
+| RM type | Preferred FHIR types, in order |
+| --- | --- |
+| DV_QUANTITY | Quantity |
+| DV_CODED_TEXT | CodeableConcept, Coding, code |
+| DV_TEXT | string, markdown |
+| DV_DATE_TIME | dateTime, instant |
+| DV_DATE | date, dateTime |
+| DV_TIME | time |
+| DV_BOOLEAN | boolean |
+| DV_COUNT | Count, integer |
+| DV_PROPORTION | Ratio |
+| DV_DURATION | Duration |
+| DV_IDENTIFIER | Identifier |
+| DV_URI | uri, url, canonical |
+| DV_EHR_URI | uri |
+| DV_MULTIMEDIA | Attachment |
+| DV_PARSABLE | string |
+| DV_ORDINAL, DV_SCALE | CodeableConcept, Coding |
+| DV_INTERVAL&lt;DV_QUANTITY&gt;, DV_INTERVAL&lt;DV_COUNT&gt; | Range |
+| DV_INTERVAL&lt;DV_DATE_TIME&gt;, DV_INTERVAL&lt;DV_DATE&gt; | Period |
+| CODE_PHRASE | Coding, code |
+| Integer (an RM integer attribute) | integer, unsignedInt, positiveInt |
+
+Every value goes through the converter. Its issues become `data-type` warnings with the converter issue attached; an unmapped pair (DV_ORDINAL or DV_SCALE to CodeableConcept, DV_CODED_TEXT to `code`, DV_TEXT to Identifier, ...) writes nothing and makes the result `Unmapped`. The engine builds no FHIR value itself.
+
+An ELEMENT with a null flavour instead of a value is written as a data-absent reason (through the converter's NullFlavour mapping) only where the target is one fixed CodeableConcept or Extension (such as `Observation.dataAbsentReason`); at a value or a choice it would turn absence into a value, so it is reported (`null-flavour`) and nothing is written. This matches the KDS goldens, which hold no value for an analyte with a null flavour.
+
+### Acceptance
+
+- **Blood pressure.** The canonical derivative `vendor/openfhir-fixtures/ported/blood_pressure/blood-pressure.composition.json` (validated against `Blood Pressure.opt` with no issue) mapped with template `Blood Pressure` satisfies every assertion of openFHIR's `BloodPressureToFhirTest` (3 Observations, body site, component counts and LOINC codes, quantities, interpretations, performer). No assertion is excluded: none depends on the removed `feederAudit` mappings. The Bundle serializes through Ignixa (`FhirJson.ToJson`).
+- **KDS Laborbericht parity.** The 11 pairs of openFHIR's `LaborberichtToFHIRTest` are mapped with `vendor/openfhir-fixtures/ported/kds-laborbericht` (conversion option `TerminologyIdVersionFormat.Parenthetical`, as the fixtures write `system (version)`) and compared strictly with the goldens: lines whose first token is `//` are removed, key order is ignored, arrays are ordered, numbers compare by value, and every missing or extra member is a difference with its JSON pointer. The structure matches in all 11 pairs (resource types and counts, contained numbering, every reference, every analyte, specimen and encounter). The remaining differences all come from the data-type converter and are listed in `test/Ignixa.OpenEhr.FhirConnect.Tests/Engine/KdsParityExceptions.cs`, entry by entry (file, pointer, expected, actual, reason). An entry that no longer occurs fails the test, and each category has a guard in `DataTypeGapGuardTests` that fails once the converter changes.
+
+| List | Entries | Status |
+| --- | --- | --- |
+| Approved representation differences | none | |
+| Awaiting C-DT support | 11: `/entry/0/resource/status` (DiagnosticReport.status, a FHIR `code` from a DV_CODED_TEXT) in every pair | Permitted temporary entry, pending DV_CODED_TEXT to `code` (Merlin, p8b); guard `GivenADvCodedText_WhenConvertingToFhirCode_ThenItIsStillUnmapped`. |
+| Pending parent decision | 214, below | **Not approved.** These fall in categories the acceptance rules never except (codes and systems, units, temporal values, converter failures) or that need approval (Coding.display). They are pinned so that any other difference fails; the decision is the parent's. |
+
+Pending parent decision, per category:
+
+| Category | Pointers | Count | Cause |
+| --- | --- | --- | --- |
+| Encounter identifier | `/entry/0/resource/contained/0/identifier/0/system` and `/value` in every pair | 22 | The case-identification DV_CODED_TEXT maps to `Encounter.identifier`; the converter has no DV_CODED_TEXT to Identifier mapping (openFHIR copies the coding's system and code). |
+| Coding.display | `.../coding/N/display` of DiagnosticReport.code and of every contained CodeableConcept (Specimen type, collection method, body site and fasting status; analyte code, interpretation and method) | 156 | openFHIR copies DV_CODED_TEXT.value into each Coding.display; the converter writes display only from CODE_PHRASE.preferred_term. CodeableConcept.text holds the value and matches. |
+| Quantity.unit | `/entry/0/resource/contained/N/valueQuantity/unit` of every analyte with a quantity | 34 | openFHIR copies DV_QUANTITY.units into Quantity.unit; the converter writes unit only from units_display_name. Quantity.code and system match. |
+| Date-time without offset | `KDS_Laborbericht_bundle.json`: `/entry/0/resource/contained/1/receivedTime`, `/entry/0/resource/contained/2/issued` | 2 | The golden holds a time without an offset, which R4 dateTime and instant forbid; the converter refuses it. |
+
+Differences per pair (each includes 1 awaiting C-DT): patient-1 29, patient-2 22, patient-5 21, patients 3, 4, 6, 7, 8, 9 and 10 20 each, `KDS_Laborbericht_bundle.json` 13.
+
+### Not supported in v0.1
+
+- FLAT and STRUCTURED inputs; the FHIR → openEHR direction is a separate engine.
+- `split.fhir.unique` (reported; one resource per occurrence), a split whose `fhir` is not `$resource`, whose `create` is not `resource` or that has a `path` (reported; not split), and a split with several occurrences inside a slot (reported; not applied).
+- An INTERVAL_EVENT as a value (only a POINT_EVENT's `time` is mapped), and a party (PARTY_IDENTIFIED, PARTY_SELF, PARTICIPATION) as a value: reported as not a data value.
+- Writes into a Bundle start model other than `Bundle.entry.resource` through a `reference`.
+- Everything the loader rejects (`link`, `mappingCode`, `conceptmap`, operational mappings, `DOSAGE`).
+- Value shaping the data-type converter does not do: the engine builds no FHIR value itself, so openFHIR's cross-type population (a coded text into an Identifier, a display copied from the text, a unit copied from the units) does not happen.
