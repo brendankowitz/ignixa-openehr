@@ -25,7 +25,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 public sealed partial class FhirBundleBuilder
 {
     private readonly ICollection<FhirConnectIssue> _issues;
-    private readonly List<Entry> _entries = [];
+    private readonly List<BundleEntry> _entries = [];
     private bool _built;
 
     /// <param name="issues">Receives the issues of this builder and of its inline entries' writers. The caller owns it.</param>
@@ -80,7 +80,7 @@ public sealed partial class FhirBundleBuilder
             throw new ArgumentException("The resource has no resourceType.", nameof(resource));
         }
 
-        _entries.Add(new Entry((JsonObject)resource.DeepClone(), null, origin, ValidLogicalId(logicalId, origin, resourceType), ValidFullUrl(fullUrl, origin)));
+        _entries.Add(new BundleEntry((JsonObject)resource.DeepClone(), null, origin, ValidLogicalId(logicalId, origin, resourceType), ValidFullUrl(fullUrl, origin)));
     }
 
     /// <summary>
@@ -99,7 +99,7 @@ public sealed partial class FhirBundleBuilder
         var writer = FhirTargetWriter.CreateResource(resourceType, origin, _issues);
         if (writer is not null)
         {
-            _entries.Add(new Entry(null, writer, origin, ValidLogicalId(logicalId, origin, resourceType), ValidFullUrl(fullUrl, origin)));
+            _entries.Add(new BundleEntry(null, writer, origin, ValidLogicalId(logicalId, origin, resourceType), ValidFullUrl(fullUrl, origin)));
         }
 
         return writer;
@@ -316,7 +316,4 @@ public sealed partial class FhirBundleBuilder
             throw new InvalidOperationException("The Bundle was built; the builder cannot be used any more.");
         }
     }
-
-    /// <summary>One entry: a copied resource or an inline writer, with its origin and validated identity.</summary>
-    private sealed record Entry(JsonObject? Resource, FhirTargetWriter? Inline, FhirWriteOrigin Origin, string? LogicalId, Uri? FullUrl);
 }

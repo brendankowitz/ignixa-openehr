@@ -50,9 +50,5 @@ internal sealed class IssueSink : ICollection<FhirConnectIssue>
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    /// <summary>Restores the attribution that was current before <see cref="Attribute"/>.</summary>
-    internal readonly struct AttributionScope(IssueSink sink, (string MappingName, string? OpenEhrPath)? previous) : IDisposable
-    {
-        public void Dispose() => sink._current = previous;
-    }
+    internal void Restore((string MappingName, string? OpenEhrPath)? previous) => _current = previous;
 }

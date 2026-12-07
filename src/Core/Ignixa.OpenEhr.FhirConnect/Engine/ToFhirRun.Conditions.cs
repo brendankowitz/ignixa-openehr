@@ -79,7 +79,8 @@ internal sealed partial class ToFhirRun
             return false;
         }
 
-        var reader = new ConditionReader(this, frame, attributes, name, condition.Location, fhirPath, match);
+        var reader = new ConditionReader(_selector, frame, attributes, unresolved =>
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, condition.Location, $"the condition targetAttribute {OpenEhrSelector.Describe(unresolved)}, so the condition does not hold", fhirPath, match.Path.Text));
         var read = aligned.Select(reader.Read).ToList();
         if (reader.Unresolved)
         {
@@ -157,51 +158,4 @@ internal sealed partial class ToFhirRun
         _ => null,
     };
 
-    /// <summary>
-    /// openFHIR compatibility (core OpenEhrConditionEvaluator.java:218-240 with OpenFhirStringUtils.java:49 and 315 at
-    /// 554a83b5): openFHIR evaluates <c>links</c> against the FLAT key of an ELEMENT whose value is written with pipe
-    /// attributes (<c>|id</c>, <c>|code</c>, <c>|magnitude</c>, <c>|numerator</c>, <c>|ordinal</c>: IdentifierParser.java:34,
-    /// QuantityParser.java:63-65 and 108-112, FhirValueReaders.java:34). Its group key keeps the pipe suffix, the attribute
-    /// key <c>group/links</c> is cut at the pipe, and the cut key is the element's own, so such an element's
-    /// <c>links</c> always count as present. The KDS analyte specimen mapping (<c>identifierInReference</c> under links
-    /// <c>not empty</c>) relies on it: it is why the goldens hold a contained Specimen with only an identifier although the
-    /// compositions have no links. Other attributes, and <c>links</c> of other nodes, are read from the RM.
-    /// </summary>
-    private static bool LinksCountAsPresent(RmSelection root, ArchetypePath? attribute) =>
-        attribute is { Text: "links" }
-        && root.Node is Element { Value: DvIdentifier or DvCodedText or DvQuantity or DvProportion or DvOrdinal };
-
-    /// <summary>
-    /// Reads the attributes of one condition below its targetRoot occurrences. A targetAttribute naming an RM attribute
-    /// the nodes do not have is reported and sets <see cref="Unresolved"/>, so the condition cannot hold through it.
-    /// </summary>
-    private sealed class ConditionReader(
-        ToFhirRun run,
-        OccurrenceBindings bindings,
-        IReadOnlyList<ArchetypePath?> attributes,
-        string name,
-        SourceLocation location,
-        string? fhirPath,
-        RmSelection match)
-    {
-        public bool Unresolved { get; private set; }
-
-        public IReadOnlyList<AttributeRead> Read(RmSelection root) =>
-            [.. attributes.Select(attribute => new AttributeRead(Select(root, attribute), LinksCountAsPresent(root, attribute)))];
-
-        private IReadOnlyList<RmSelection> Select(RmSelection root, ArchetypePath? attribute)
-        {
-            var values = run._selector.Select(root, attribute, bindings, out var unresolved);
-            if (unresolved is not null)
-            {
-                Unresolved = true;
-                run.Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, name, location, $"the condition targetAttribute {OpenEhrSelector.Describe(unresolved)}, so the condition does not hold", fhirPath, match.Path.Text);
-            }
-
-            return values;
-        }
-    }
-
-    /// <summary>What one targetAttribute selects below one targetRoot occurrence.</summary>
-    private sealed record AttributeRead(IReadOnlyList<RmSelection> Values, bool LinksCountAsPresent);
 }

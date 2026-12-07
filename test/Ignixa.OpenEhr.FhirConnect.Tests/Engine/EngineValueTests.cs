@@ -374,19 +374,4 @@ public class EngineValueTests
     private static Ignixa.OpenEhr.Rm.Composition WithElement(string value) =>
         TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0004", value))));
 
-    /// <summary>A converter that returns one fixed result and records what it was asked.</summary>
-    private sealed class StubConverter(ConversionResult<FhirValue> result) : IDataTypeConverter
-    {
-        public ConversionResult<FhirValue> Result { get; } = result;
-
-        public List<(string RmType, string FhirType)> Requests { get; } = [];
-
-        public ConversionResult<FhirValue> ToFhir(object dv, string targetFhirType, ConversionOptions options)
-        {
-            Requests.Add((Ignixa.OpenEhr.Rm.RmTypeRegistry.TryGetByClrType(dv.GetType(), out var info) ? info.RmName : dv.GetType().Name, targetFhirType));
-            return Result;
-        }
-
-        public ConversionResult<object> ToOpenEhr(FhirValue value, string targetRmType, ConversionOptions options) => throw new NotSupportedException();
-    }
 }
