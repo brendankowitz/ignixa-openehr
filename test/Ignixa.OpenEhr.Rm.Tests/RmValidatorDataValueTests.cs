@@ -267,6 +267,18 @@ public class RmValidatorDataValueTests
     }
 
     [Fact]
+    public void GivenPeriodicTimeSpecificationWithGtsFormalismAndMissingText_WhenValidate_ThenIssuesFollowTheParsablesAttributeOrder()
+    {
+        var periodic = new DvPeriodicTimeSpecification { Value = new DvParsable { Value = null, Formalism = "HL7:GTS" } };
+
+        Issues(periodic).ShouldBe(
+        [
+            "/value/value|DV_PARSABLE|value|mandatory",
+            "/value/formalism|DV_PARSABLE|formalism|dv_periodic_time_specification.formalism",
+        ]);
+    }
+
+    [Fact]
     public void GivenPeriodicTimeSpecificationWithBlankFormalism_WhenValidate_ThenReportsOnlyTheNotEmptyRule()
     {
         Issues(Periodic(" ")).ShouldBe(["/value/formalism|DV_PARSABLE|formalism|dv_parsable.formalism"]);

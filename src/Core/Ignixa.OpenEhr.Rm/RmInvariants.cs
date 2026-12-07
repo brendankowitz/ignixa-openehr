@@ -29,17 +29,29 @@ internal static class RmInvariants
         .Where(entry => entry.rules.Length > 0)
         .ToFrozenDictionary(entry => entry.type, entry => entry.rules);
 
-    private static readonly FrozenDictionary<RmAttributeInfo, RmInvariant[]> ByAttribute = RmTypeRegistry.All
-        .SelectMany(type => type.Attributes.Select(attribute =>
-            (attribute, rules: Catalogue.Where(rule => !rule.IsObjectInvariant && rule.AppliesTo(type, attribute)).ToArray())))
-        .Where(entry => entry.rules.Length > 0)
-        .ToFrozenDictionary(entry => entry.attribute, entry => entry.rules);
+    private static readonly FrozenDictionary<RmAttributeInfo, RmInvariant[]> ByAttribute = IndexAttributes(contextual: false);
+
+    private static readonly FrozenDictionary<RmAttributeInfo, RmInvariant[]> ByContextAttribute = IndexAttributes(contextual: true);
 
     /// <summary>The object invariants of <paramref name="type"/>, in catalogue order.</summary>
     public static IReadOnlyList<RmInvariant> Of(RmTypeInfo type) => ByType.GetValueOrDefault(type, []);
 
     /// <summary>The value rules of <paramref name="attribute"/> (an attribute of a registered type), in catalogue order.</summary>
     public static IReadOnlyList<RmInvariant> Of(RmAttributeInfo attribute) => ByAttribute.GetValueOrDefault(attribute, []);
+
+    /// <summary>
+    /// The contextual rules that <paramref name="attribute"/> imposes on the attributes of its value, in catalogue order;
+    /// see <see cref="RmInvariant.ContextualAttribute"/>.
+    /// </summary>
+    public static IReadOnlyList<RmInvariant> ContextOf(RmAttributeInfo attribute) => ByContextAttribute.GetValueOrDefault(attribute, []);
+
+    private static FrozenDictionary<RmAttributeInfo, RmInvariant[]> IndexAttributes(bool contextual) => RmTypeRegistry.All
+        .SelectMany(type => type.Attributes.Select(attribute =>
+            (attribute, rules: Catalogue
+                .Where(rule => !rule.IsObjectInvariant && (rule.ContextualAttribute is not null) == contextual && rule.AppliesTo(type, attribute))
+                .ToArray())))
+        .Where(entry => entry.rules.Length > 0)
+        .ToFrozenDictionary(entry => entry.attribute, entry => entry.rules);
 
     // DV_* temporal values hold their text in a String-typed 'value'; other attributes are declared with the Iso8601_*
     // types directly (GENERIC_CONTENT_ITEM.creation_time, SERVICE_USE.start_time, ...).
@@ -145,11 +157,11 @@ internal static class RmInvariants
             RmValidationRules.DvAmountAccuracyIsPercent, "DV_AMOUNT", "accuracy_is_percent", "must not be true when accuracy is 0",
             (amount, value) => value is not true || Real(amount.Accuracy) != 0);
 
-        // A blank formalism already violates dv_parsable.formalism, reported when the DV_PARSABLE itself is visited.
-        yield return RmInvariant.OnNestedValue<DvParsable>(
-            RmValidationRules.DvPeriodicTimeSpecificationFormalism, "DV_PERIODIC_TIME_SPECIFICATION", "value", "DV_PARSABLE", "formalism",
+        // A blank formalism already violates dv_parsable.formalism, reported at the same attribute just before.
+        yield return RmInvariant.InContext(
+            RmValidationRules.DvPeriodicTimeSpecificationFormalism, "DV_PERIODIC_TIME_SPECIFICATION", "value", "formalism",
             "must be HL7:PIVL or HL7:EIVL in a DV_PERIODIC_TIME_SPECIFICATION",
-            parsable => string.IsNullOrWhiteSpace(parsable.Formalism) || parsable.Formalism is "HL7:PIVL" or "HL7:EIVL");
+            Text(formalism => string.IsNullOrWhiteSpace(formalism) || formalism is "HL7:PIVL" or "HL7:EIVL"));
     }
 
     // BMM DV_PROPORTION invariants. Within one attribute, issues come in this order.

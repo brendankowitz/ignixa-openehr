@@ -14,19 +14,19 @@ namespace Ignixa.OpenEhr.Rm;
 /// <param name="IsObjectInvariant">True when the rule is about the whole object; <see cref="Holds"/> then gets a null value.</param>
 /// <param name="AppliesTo">Whether the rule applies to an attribute (or, for object invariants, to a type, with a null attribute).</param>
 /// <param name="Holds">Whether the rule holds for the owning object and the attribute's non-null value.</param>
-/// <param name="NestedAttribute">
-/// When the rule constrains an attribute of the value rather than the value itself, its name: the issue is reported one
-/// level deeper (<c>/timing/value/formalism</c>), owned by <paramref name="NestedOwnerRmType"/>.
+/// <param name="ContextualAttribute">
+/// Set for a rule that holds only in a context: <see cref="AppliesTo"/> then selects the context attribute (for example
+/// <c>DV_PERIODIC_TIME_SPECIFICATION.value</c>), and the rule constrains the attribute of that name on the context
+/// attribute's value (its <c>formalism</c>). It is checked when that attribute itself is visited, so the issue keeps the
+/// value's attribute order and is reported at the attribute's own path (<c>/value/formalism</c>).
 /// </param>
-/// <param name="NestedOwnerRmType">The RM type that declares <paramref name="NestedAttribute"/>.</param>
 internal sealed record RmInvariant(
     string Rule,
     string Violation,
     bool IsObjectInvariant,
     Func<RmTypeInfo, RmAttributeInfo?, bool> AppliesTo,
     Func<object, object?, bool> Holds,
-    string? NestedAttribute = null,
-    string? NestedOwnerRmType = null)
+    string? ContextualAttribute = null)
 {
     /// <summary>A rule on the non-null value of <paramref name="attribute"/> of <paramref name="ownerRmType"/> and its descendants.</summary>
     public static RmInvariant OnValue(string rule, string ownerRmType, string attribute, string violation, Func<object, bool> holds) =>
@@ -40,12 +40,12 @@ internal sealed record RmInvariant(
         new(rule, violation, false, (type, a) => a?.Name == attribute && type.Conforms(ownerRmType), (owner, value) => holds((TOwner)owner, value!));
 
     /// <summary>
-    /// A rule on attribute <paramref name="nestedAttribute"/> of the non-null value of <paramref name="attribute"/>, which only
-    /// holds in the context of <paramref name="ownerRmType"/>; reported at the nested attribute's path.
+    /// A rule on the non-null value of attribute <paramref name="attribute"/> of whatever object is the value of
+    /// <paramref name="contextAttribute"/> of <paramref name="contextOwnerRmType"/>; see <see cref="ContextualAttribute"/>.
     /// </summary>
-    public static RmInvariant OnNestedValue<TValue>(
-        string rule, string ownerRmType, string attribute, string nestedOwnerRmType, string nestedAttribute, string violation, Func<TValue, bool> holds) =>
-        new(rule, violation, false, (type, a) => a?.Name == attribute && type.Conforms(ownerRmType), (_, value) => value is not TValue nested || holds(nested), nestedAttribute, nestedOwnerRmType);
+    public static RmInvariant InContext(
+        string rule, string contextOwnerRmType, string contextAttribute, string attribute, string violation, Func<object, bool> holds) =>
+        new(rule, violation, false, (type, a) => a?.Name == contextAttribute && type.Conforms(contextOwnerRmType), (_, value) => holds(value!), attribute);
 
     /// <summary>A rule on the non-null value of every attribute declared with the BMM type <paramref name="attributeRmType"/>.</summary>
     public static RmInvariant OnValueOfType(string rule, string attributeRmType, string violation, Func<object, bool> holds) =>

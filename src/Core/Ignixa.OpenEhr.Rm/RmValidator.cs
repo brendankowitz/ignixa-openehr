@@ -102,10 +102,10 @@ public static class RmValidator
                 switch (step.Kind)
                 {
                     case StepKind.Object:
-                        VisitObject(step.Value!, step.Path);
+                        VisitObject(step.Value!, step.Path, step.Context);
                         break;
                     case StepKind.Attribute:
-                        VisitAttribute(step.Owner!, step.Attribute!, step.Value!, step.Path);
+                        VisitAttribute(step.Owner!, step.Attribute!, step.Value!, step.Path, step.Context);
                         break;
                     case StepKind.NullElement:
                         Report(step.Path, step.Owner!.RmName, step.Attribute!.Name, $"Element of '{step.Attribute!.Name}' of {step.Owner!.RmName} is null.", RmValidationRules.NullElement);
@@ -116,7 +116,7 @@ public static class RmValidator
 
         // Values whose CLR type is not registered (strings, boxed primitives, subclasses defined outside
         // this library) carry no RM structure the registry knows, so they are not walked.
-        private void VisitObject(object value, InstancePath path)
+        private void VisitObject(object value, InstancePath path, IReadOnlyList<RmInvariant>? context)
         {
             if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var info) || !_visited.Add(value))
             {
@@ -136,11 +136,11 @@ public static class RmValidator
 
             for (var i = info.Attributes.Count - 1; i >= 0; i--)
             {
-                _pending.Push(new Step(StepKind.Attribute, value, path, info, info.Attributes[i]));
+                _pending.Push(new Step(StepKind.Attribute, value, path, info, info.Attributes[i], context));
             }
         }
 
-        private void VisitAttribute(RmTypeInfo owner, RmAttributeInfo attribute, object instance, InstancePath ownerPath)
+        private void VisitAttribute(RmTypeInfo owner, RmAttributeInfo attribute, object instance, InstancePath ownerPath, IReadOnlyList<RmInvariant>? context)
         {
             var attributePath = ownerPath.Attribute(attribute.Name);
             var value = attribute.Get(instance);
@@ -157,12 +157,12 @@ public static class RmValidator
 
             if (checkInvariants)
             {
-                CheckValue(owner, attribute, instance, value, attributePath);
+                CheckValue(owner, attribute, instance, value, attributePath, context);
             }
 
             if (!attribute.IsContainer)
             {
-                _pending.Push(Step.Object(value, attributePath));
+                _pending.Push(Step.Object(value, attributePath, checkInvariants ? RmInvariants.ContextOf(attribute) : null));
                 return;
             }
 
@@ -216,24 +216,28 @@ public static class RmValidator
             return elements;
         }
 
-        private void CheckValue(RmTypeInfo owner, RmAttributeInfo attribute, object instance, object value, InstancePath attributePath)
+        // The attribute's own rules first, then those its owner's context imposes on it (catalogue order within each).
+        private void CheckValue(RmTypeInfo owner, RmAttributeInfo attribute, object instance, object value, InstancePath attributePath, IReadOnlyList<RmInvariant>? context)
         {
             foreach (var invariant in RmInvariants.Of(attribute))
             {
-                if (invariant.Holds(instance, value))
-                {
-                    continue;
-                }
+                CheckValue(owner, attribute, instance, value, attributePath, invariant);
+            }
 
-                if (invariant.NestedAttribute is { } nested)
+            foreach (var invariant in context ?? [])
+            {
+                if (invariant.ContextualAttribute == attribute.Name)
                 {
-                    var nestedOwner = invariant.NestedOwnerRmType!;
-                    Report(attributePath.Attribute(nested), nestedOwner, nested, $"Attribute '{nested}' of {nestedOwner} {invariant.Violation}.", invariant.Rule);
+                    CheckValue(owner, attribute, instance, value, attributePath, invariant);
                 }
-                else
-                {
-                    Report(attributePath, owner.RmName, attribute.Name, $"Attribute '{attribute.Name}' of {owner.RmName} {invariant.Violation}.", invariant.Rule);
-                }
+            }
+        }
+
+        private void CheckValue(RmTypeInfo owner, RmAttributeInfo attribute, object instance, object value, InstancePath attributePath, RmInvariant invariant)
+        {
+            if (!invariant.Holds(instance, value))
+            {
+                Report(attributePath, owner.RmName, attribute.Name, $"Attribute '{attribute.Name}' of {owner.RmName} {invariant.Violation}.", invariant.Rule);
             }
         }
 
@@ -254,9 +258,16 @@ public static class RmValidator
     }
 
     /// <summary>One unit of work; see <see cref="StepKind"/> for which members each kind uses.</summary>
-    private readonly record struct Step(StepKind Kind, object? Value, InstancePath Path, RmTypeInfo? Owner, RmAttributeInfo? Attribute)
+    /// <param name="Context">
+    /// Contextual rules (see <see cref="RmInvariant.ContextualAttribute"/>) that the attribute holding this object imposes on
+    /// the object's attributes; carried from the object step to its attribute steps. An object shared by several parents is
+    /// walked once, so it is checked only in the context of the first path that reaches it.
+    /// </param>
+    private readonly record struct Step(
+        StepKind Kind, object? Value, InstancePath Path, RmTypeInfo? Owner, RmAttributeInfo? Attribute, IReadOnlyList<RmInvariant>? Context = null)
     {
-        public static Step Object(object value, InstancePath path) => new(StepKind.Object, value, path, null, null);
+        public static Step Object(object value, InstancePath path, IReadOnlyList<RmInvariant>? context = null) =>
+            new(StepKind.Object, value, path, null, null, context);
     }
 
     /// <summary>
