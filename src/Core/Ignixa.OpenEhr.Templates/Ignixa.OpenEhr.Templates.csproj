@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>openEHR operational template (OPT 1.4 XML) parser and constraint model.</Description>
+  </PropertyGroup>
+
+</Project>
