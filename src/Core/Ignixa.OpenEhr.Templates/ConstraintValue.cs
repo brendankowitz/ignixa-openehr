@@ -178,6 +178,11 @@ internal static class ConstraintValue
 
     private static (string Code, string Message)? CheckQuantity(CDvQuantity constraint, DvQuantity value)
     {
+        if (constraint.Property is not null && constraint.List.Count == 0)
+        {
+            return Unsupported("A quantity property without unit rows requires a units-to-property mapping.");
+        }
+
         if (string.IsNullOrEmpty(value.Units) || !double.IsFinite(value.Magnitude)
             || (constraint.List.Count != 0 && !constraint.List.Any(item => QuantityMatches(item, value))))
         {

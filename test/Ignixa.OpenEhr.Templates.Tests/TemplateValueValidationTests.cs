@@ -30,6 +30,17 @@ public class TemplateValueValidationTests
     }
 
     [Theory]
+    [InlineData("mm[Hg]")]
+    [InlineData("unmapped")]
+    public void GivenQuantityPropertyWithoutRows_WhenValidating_ThenTheConstraintIsReportedAtTheValue(string units)
+    {
+        var opt = Specialized("C_DV_QUANTITY", "DV_QUANTITY",
+            "<property><terminology_id><value>openehr</value></terminology_id><code_string>125</code_string></property>");
+
+        Check(new DvQuantity { Units = units, Magnitude = 120 }, opt, false, ValuePath, "unsupported-constraint");
+    }
+
+    [Theory]
     [InlineData(1, "local", "at0042", true)]
     [InlineData(2, "local", "at0042", false)]
     [InlineData(1, "local", "at0043", false)]

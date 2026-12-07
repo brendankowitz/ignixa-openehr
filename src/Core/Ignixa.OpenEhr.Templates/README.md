@@ -89,6 +89,16 @@ be handed to a typed validator. Other CNF composition fixtures supplied only as 
 minimal entry combinations), or without a supported matching canonical JSON/OPT pair, are not
 positive validator evidence. The runtime validator has no serialization dependency.
 
+**Quantity property audit:** Scanning XML nodes typed `C_DV_QUANTITY` in every tracked vendored
+`.opt` found no property without explicit unit rows. The 32 valid CNF OPTs contained 23 declarations:
+16 with property and rows, two with rows only, and five with neither. The other 18 CNF OPTs contained
+none (two are intentionally empty and could not be parsed as XML). The pinned OpenFHIR blood-pressure
+OPT contained ten, all with property and rows. The two first-party test OPTs were also checked:
+the Templates fixture had one with property and rows; `BloodPressurePosition.opt` had none.
+This scan includes the OPT side of the paired CNF and pinned composition tests; there is no
+property-only declaration to pair or infer a units mapping from. On an applicable property-only
+constraint, the validator reports `unsupported-constraint` at the quantity path instead.
+
 ## Model
 
 The model mirrors AOM 1.4. Every type is immutable and safe to share across threads. Every collection the
