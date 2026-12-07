@@ -201,6 +201,20 @@ public class DataTypeConverterTextTests
     }
 
     [Fact]
+    public void GivenRenderingMarkdownDifferingFromString_WhenToOpenEhrDvText_ThenMarkdownIsKeptAndPlainValueReported()
+    {
+        var source = Text("string", "Allergy: penicillin", $$"""[{"url":"{{MarkdownExtension}}","valueMarkdown":"**Allergy:** penicillin"}]""");
+
+        var result = _converter.ToOpenEhr(source, "DV_TEXT", ConversionOptions.Default);
+
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+        result.ShouldHaveIssues(Warning("string.extension[rendering-markdown]", Row + "dv-text.value"));
+        var dv = result.Value.ShouldBeOfType<DvText>();
+        dv.Value.ShouldBe("**Allergy:** penicillin");
+        dv.Formatting.ShouldBe("markdown");
+    }
+
+    [Fact]
     public void GivenFhirMarkdown_WhenToOpenEhrDvText_ThenMarkdownFormatting()
     {
         var result = _converter.ToOpenEhr(FhirOf("markdown", "\"**bold**\""), "DV_TEXT", ConversionOptions.Default);

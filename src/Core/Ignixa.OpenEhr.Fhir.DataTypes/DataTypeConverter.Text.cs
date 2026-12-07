@@ -125,6 +125,13 @@ public sealed partial class DataTypeConverter
             {
                 case RenderingMarkdownUrl:
                     dv.Formatting = MarkdownFormatting;
+                    if (TryReadString(extension["valueMarkdown"], out var markdown) && markdown.Length > 0 && markdown != text)
+                    {
+                        // The markdown is the formatted rendering the extension exists to carry; keep it with its formatting.
+                        dv.Value = markdown;
+                        AddWarning(issues, extensionPath, TextValueRow, "The rendering-markdown value differs from the plain string; the markdown was kept and the plain string was not carried.");
+                    }
+
                     break;
                 case RenderingXhtmlUrl:
                     AddWarning(issues, extensionPath, TextXhtmlRow, "openEHR has no XHTML formatting; the rendering was not carried and the plain value was kept.");
