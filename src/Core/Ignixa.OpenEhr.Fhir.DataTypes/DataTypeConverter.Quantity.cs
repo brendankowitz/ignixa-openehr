@@ -201,11 +201,11 @@ public sealed partial class DataTypeConverter
         {
             AddFatal(issues, $"{path}.value[absent]", profile.MagnitudeRow, $"{profile.FhirType}.value is required by DV_QUANTITY.magnitude.");
         }
-        else if (!TryReadDouble(value, out var magnitude))
+        else if (NumberText(value) is not { } number)
         {
-            AddFatal(issues, $"{path}.value", profile.MagnitudeRow, $"{profile.FhirType}.value must be a finite JSON number.");
+            AddFatal(issues, $"{path}.value", profile.MagnitudeRow, $"{profile.FhirType}.value must be a JSON number.");
         }
-        else
+        else if (ReadDouble(number, $"{path}.value", profile.MagnitudeRow, issues) is { } magnitude)
         {
             quantity.Magnitude = magnitude;
         }
@@ -308,30 +308,36 @@ public sealed partial class DataTypeConverter
     {
         var accuracyPath = $"{path}.extension[quantity-accuracy]";
         if (extension["valueQuantity"] is not JsonObject accuracy
-            || !TryReadDouble(accuracy["value"], out var value)
+            || NumberText(accuracy["value"]) is not { } number
             || !TryReadString(accuracy["code"], out var code))
         {
             AddWarning(issues, accuracyPath, profile.Row("accuracy"), "The quantity-accuracy extension has no numeric value with a code and was not carried.");
             return;
         }
 
+        if (code != "%" && code != quantity.Units)
+        {
+            AddWarning(issues, $"{accuracyPath}.code", profile.Row("accuracy"), $"An accuracy in '{code}' is neither a percentage nor in the quantity's unit and was not carried.");
+            return;
+        }
+
+        if (ReadDouble(number, $"{accuracyPath}.value", profile.Row("accuracy"), issues) is not { } value)
+        {
+            return;
+        }
+
+        quantity.Accuracy = value;
         if (code == "%" && quantity.Units == "%")
         {
-            quantity.Accuracy = value;
             AddWarning(
                 issues,
                 $"{accuracyPath}[percent-unit]",
                 profile.Row("accuracy-is-percent.percent-unit"),
                 "The quantity's own unit is '%', so the accuracy's unit cannot say whether it is a percentage; accuracy_is_percent was left absent.");
         }
-        else if (code == "%" || code == quantity.Units)
-        {
-            quantity.Accuracy = value;
-            quantity.AccuracyIsPercent = code == "%";
-        }
         else
         {
-            AddWarning(issues, $"{accuracyPath}.code", profile.Row("accuracy"), $"An accuracy in '{code}' is neither a percentage nor in the quantity's unit and was not carried.");
+            quantity.AccuracyIsPercent = code == "%";
         }
     }
 
@@ -412,11 +418,11 @@ public sealed partial class DataTypeConverter
         {
             AddFatal(issues, "Money.value[absent]", MoneyRow + "magnitude", "Money.value is required by DV_QUANTITY.magnitude.");
         }
-        else if (!TryReadDouble(value, out var magnitude))
+        else if (NumberText(value) is not { } number)
         {
-            AddFatal(issues, "Money.value", MoneyRow + "magnitude", "Money.value must be a finite JSON number.");
+            AddFatal(issues, "Money.value", MoneyRow + "magnitude", "Money.value must be a JSON number.");
         }
-        else
+        else if (ReadDouble(number, "Money.value", MoneyRow + "magnitude", issues) is { } magnitude)
         {
             quantity.Magnitude = magnitude;
         }

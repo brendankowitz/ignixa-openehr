@@ -112,18 +112,104 @@ public sealed partial class DataTypeConverter
     private static string? NumberText(JsonNode? node) =>
         node is JsonValue value && value.GetValueKind() == JsonValueKind.Number ? value.ToJsonString() : null;
 
-    private static bool TryReadDouble(JsonNode? node, out double value)
+    /// <summary>
+    /// The double nearest the JSON number <paramref name="text"/>, reporting at <paramref name="path"/> any change
+    /// to its value (see <see cref="ReportRounding"/>); <see langword="null"/> when a fatal issue was added
+    /// because the number is beyond the range of a double or rounds to zero.
+    /// </summary>
+    private static double? ReadDouble(string text, string path, string? ledgerRow, List<ConversionIssue> issues)
     {
-        value = 0;
-        return NumberText(node) is { } text
-            && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
-            && double.IsFinite(value);
+        // A JSON number always parses; one beyond the double range parses as an infinity.
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value))
+        {
+            AddFatal(issues, path, ledgerRow, $"{text} is beyond the range of a double.");
+            return null;
+        }
+
+        return ReportRounding(text, value.ToString("R", CultureInfo.InvariantCulture), path, ledgerRow, issues) ? value : null;
     }
 
-    private static bool TryReadDecimal(JsonNode? node, out decimal value)
+    /// <summary>
+    /// The decimal nearest the JSON number <paramref name="text"/>, reporting at <paramref name="path"/> any change
+    /// to its value (see <see cref="ReportRounding"/>); <see langword="null"/> when a fatal issue was added
+    /// because the number is beyond the range of a decimal or rounds to zero.
+    /// </summary>
+    private static decimal? ReadDecimal(string text, string path, string? ledgerRow, List<ConversionIssue> issues)
     {
-        value = 0;
-        return NumberText(node) is { } text && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        if (!decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        {
+            AddFatal(issues, path, ledgerRow, $"{text} is beyond the range of a decimal.");
+            return null;
+        }
+
+        return ReportRounding(text, value.ToString(CultureInfo.InvariantCulture), path, ledgerRow, issues) ? value : null;
+    }
+
+    /// <summary>
+    /// Compares the exact decimal value of <paramref name="exact"/> with <paramref name="held"/>, the decimal
+    /// the RM value round-trips to (the shortest round-trip form of a double, the full form of a decimal).
+    /// Trailing zeros, scale and exponent form are not changes, so <c>0.1</c> read into a double is unchanged.
+    /// A nonzero rounding is a warning under <c>{path}[rounded]</c>; a nonzero number that becomes zero or
+    /// changes sign is fatal there, and the method returns <see langword="false"/>.
+    /// </summary>
+    private static bool ReportRounding(string exact, string held, string path, string? ledgerRow, List<ConversionIssue> issues)
+    {
+        var source = Canonical(exact);
+        var target = Canonical(held);
+        if (source == target)
+        {
+            return true;
+        }
+
+        if (source.Digits.Length > 0 && (target.Digits.Length == 0 || target.Negative != source.Negative))
+        {
+            AddFatal(issues, $"{path}[rounded]", ledgerRow, $"{exact} would become {held}, which loses its magnitude or sign.");
+            return false;
+        }
+
+        AddWarning(issues, $"{path}[rounded]", ledgerRow, $"{exact} was rounded to {held}, the nearest value the openEHR type holds.");
+        return true;
+    }
+
+    /// <summary>
+    /// A decimal numeral as (sign, significant digits without leading or trailing zeros, exponent), so that
+    /// <c>1.50</c>, <c>15E-1</c> and <c>0.0150e2</c> compare equal; every zero, signed or not, is
+    /// <c>(false, "", 0)</c>. The text is a JSON number or a .NET round-trip form, both well formed.
+    /// </summary>
+    private static (bool Negative, string Digits, long Exponent) Canonical(string numeral)
+    {
+        var negative = numeral.StartsWith('-');
+        var unsigned = numeral.AsSpan(negative ? 1 : 0);
+        long exponent = 0;
+        var exponentAt = unsigned.IndexOfAny('e', 'E');
+        if (exponentAt >= 0)
+        {
+            // A JSON exponent may have any number of digits; one beyond a long saturates, which keeps the
+            // comparison meaningful because no double or decimal is that large or small.
+            var exponentText = unsigned[(exponentAt + 1)..];
+            if (!long.TryParse(exponentText, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exponent))
+            {
+                exponent = exponentText[0] == '-' ? long.MinValue / 2 : long.MaxValue / 2;
+            }
+
+            unsigned = unsigned[..exponentAt];
+        }
+
+        var point = unsigned.IndexOf('.');
+        var digits = point >= 0 ? string.Concat(unsigned[..point], unsigned[(point + 1)..]) : unsigned.ToString();
+        if (point >= 0)
+        {
+            exponent -= unsigned.Length - point - 1;
+        }
+
+        var significant = digits.TrimStart('0');
+        if (significant.Length == 0)
+        {
+            return (false, string.Empty, 0);
+        }
+
+        var trimmed = significant.TrimEnd('0');
+        return (negative, trimmed, exponent + (significant.Length - trimmed.Length));
     }
 
     /// <summary>

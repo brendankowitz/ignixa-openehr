@@ -131,13 +131,13 @@ public sealed partial class DataTypeConverter
         {
             AddFatal(issues, $"{path}.value[absent]", DurationRow + "value", "Duration.value is required by DV_DURATION.value.");
         }
-        else if (!TryReadDecimal(valueNode, out var number))
+        else if (NumberText(valueNode) is not { } number)
         {
             AddFatal(issues, $"{path}.value", DurationRow + "value", "Duration.value must be a JSON number.");
         }
         else
         {
-            value = number;
+            value = ReadDecimal(number, $"{path}.value", DurationRow + "value", issues);
         }
 
         var designatorRow = DurationRow + "units";
@@ -163,17 +163,23 @@ public sealed partial class DataTypeConverter
         string? iso = null;
         if (value is { } magnitude && code is not null)
         {
+            var held = true;
             if (code == "ms")
             {
                 const string msRow = "dv-duration-to-duration#fhir:duration.value.ms";
+                var milliseconds = magnitude;
                 magnitude /= 1000m;
                 code = "s";
                 AddWarning(issues, $"{path}.value[ms]", msRow, "ISO 8601 has no millisecond designator, so the value was divided by 1000.");
                 AddWarning(issues, $"{path}.code[ms]", msRow, "ISO 8601 has no millisecond designator, so the unit became seconds.");
+
+                // Dividing can push digits past the decimal's 28 places; that rounding is reported like a read's.
+                var exactSeconds = milliseconds.ToString(CultureInfo.InvariantCulture) + "e-3";
+                held = ReportRounding(exactSeconds, magnitude.ToString(CultureInfo.InvariantCulture), $"{path}.value", msRow, issues);
             }
 
-            iso = DurationText(magnitude, code);
-            if (iso is null)
+            iso = held ? DurationText(magnitude, code) : null;
+            if (held && iso is null)
             {
                 AddFatal(issues, $"{path}.value", DurationRow + "value", $"{magnitude} {code} has no ISO 8601 form; only seconds may be fractional.");
             }
@@ -250,19 +256,19 @@ public sealed partial class DataTypeConverter
     private static void ReadDurationAccuracy(JsonObject extension, string path, string? durationCode, DvDuration duration, List<ConversionIssue> issues)
     {
         if (extension["valueQuantity"] is not JsonObject accuracy
-            || !TryReadDouble(accuracy["value"], out var value)
+            || NumberText(accuracy["value"]) is not { } number
             || !TryReadString(accuracy["code"], out var code))
         {
             AddWarning(issues, path, ledgerRow: null, "The quantity-accuracy extension has no numeric value with a code and was not carried.");
         }
-        else if (code == "%" || code == durationCode)
+        else if (code != "%" && code != durationCode)
+        {
+            AddWarning(issues, $"{path}.code", ledgerRow: null, $"An accuracy in '{code}' is neither a percentage nor in the duration's unit and was not carried.");
+        }
+        else if (ReadDouble(number, $"{path}.value", ledgerRow: null, issues) is { } value)
         {
             duration.Accuracy = value;
             duration.AccuracyIsPercent = code == "%";
-        }
-        else
-        {
-            AddWarning(issues, $"{path}.code", ledgerRow: null, $"An accuracy in '{code}' is neither a percentage nor in the duration's unit and was not carried.");
         }
     }
 }
