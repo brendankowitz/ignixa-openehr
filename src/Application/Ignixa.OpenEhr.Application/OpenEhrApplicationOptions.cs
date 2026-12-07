@@ -11,16 +11,18 @@ namespace Ignixa.OpenEhr.Application;
 public sealed class OpenEhrApplicationOptions
 {
     /// <summary>
-    /// Gets or sets the system id of tenants without an entry in <see cref="TenantSystemIds"/>. It must be a BASE UID:
-    /// a UUID (8-4-4-4-12 hexadecimal), an ISO OID (two or more dot-separated integers without leading zeros) or an
-    /// INTERNET_ID (dot-separated, non-empty labels of ASCII letters, digits and hyphens, each starting and ending with
-    /// a letter or digit); anything else is rejected when <see cref="ConfiguredSystemIdProvider"/> is constructed.
+    /// Gets or sets the system id of tenants without an entry in <see cref="TenantSystemIds"/>. It becomes the
+    /// <c>creating_system_id</c> of every version uid the server mints, so it must be what Rm accepts there: a
+    /// <see cref="Rm.HierObjectId"/> root with no <c>::</c> extension, that is a UID (a UUID, an ISO OID or an
+    /// INTERNET_ID: dot-separated, non-empty labels of ASCII letters and digits, with hyphens or underscores inside a
+    /// label, such as <c>EMR_APP</c>). Anything else is rejected when <see cref="ConfiguredSystemIdProvider"/> is
+    /// constructed.
     /// </summary>
     public string DefaultSystemId { get; set; } = "ignixa-openehr";
 
     /// <summary>
     /// Gets the system id of each tenant (by tenant number) that does not use <see cref="DefaultSystemId"/>. Each id
-    /// follows the same BASE UID rule as <see cref="DefaultSystemId"/>.
+    /// follows the same UID rule as <see cref="DefaultSystemId"/>.
     /// </summary>
     public IDictionary<int, string> TenantSystemIds { get; } = new Dictionary<int, string>();
 

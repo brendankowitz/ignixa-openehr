@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.Tests;
 
@@ -91,9 +92,13 @@ public sealed class ConfiguredSystemIdProviderTests
         exception.Message.ShouldNotContain(systemId);
     }
 
-    // The rule is the BASE UID grammar: a UUID, an ISO OID or an INTERNET_ID. Every UUID and OID is also an INTERNET_ID,
-    // so "1.02" (a leading-zero OID arc) is still accepted as an internet id.
+    // The rule is Rm's UID rule (a HIER_OBJECT_ID root without an extension): a UUID, an ISO OID or an INTERNET_ID. Every
+    // UUID and OID is also an INTERNET_ID, so "1.02" (a leading-zero OID arc) is still accepted as an internet id, and Rm
+    // tolerates underscores inside a label, as real system ids (the CNF fixtures' EMR_APP) use them.
     [Theory]
+    [InlineData("EMR_APP")]
+    [InlineData("under_score")]
+    [InlineData("a_b.c_d")]
     [InlineData("ignixa-openehr")]
     [InlineData("tenant-two.example")]
     [InlineData("openehr.example.org")]
@@ -125,9 +130,11 @@ public sealed class ConfiguredSystemIdProviderTests
     [InlineData("a.")]
     [InlineData("a.-b")]
     [InlineData("a-.b")]
-    [InlineData("under_score")]
+    [InlineData("_leading")]
+    [InlineData("trailing_")]
     [InlineData("has space")]
     [InlineData("colon:x")]
+    [InlineData("a::b")]
     [InlineData("with/slash")]
     [InlineData("a@b")]
     [InlineData("1.2.")]
@@ -149,7 +156,7 @@ public sealed class ConfiguredSystemIdProviderTests
     [InlineData("a..b")]
     [InlineData(".a")]
     [InlineData("a.")]
-    [InlineData("under_score")]
+    [InlineData("_leading")]
     [InlineData("has space")]
     [InlineData("colon:x")]
     [InlineData("quo\"te")]
@@ -165,6 +172,62 @@ public sealed class ConfiguredSystemIdProviderTests
         exception.ParamName.ShouldBe("options");
         exception.Message.ShouldContain("TenantSystemIds[5]");
         exception.Message.ShouldNotContain(systemId);
+    }
+
+    /// <summary>
+    /// One table for the provider and Rm's identifier types: each value with whether it is a valid system id. A system id
+    /// is a <c>HIER_OBJECT_ID</c> root without an extension and becomes the <c>creating_system_id</c> of every version uid
+    /// the server mints, so all three readings must agree.
+    /// </summary>
+    public static TheoryData<string, bool> SystemIdTable => new()
+    {
+        { "EMR_APP", true },
+        { "1.02", true },
+        { "0f8fad5b-d9cb-469f-a165-70867728950e", true },
+        { "2.16.840.1.113883", true },
+        { "ignixa-openehr", true },
+        { "openehr.example.org", true },
+        { "-leading", false },
+        { "trailing-", false },
+        { "_leading", false },
+        { "trailing_", false },
+        { "a..b", false },
+        { "caf\u00E9.example", false },
+        { "quo\"te", false },
+        { "bell\u0007", false },
+        { "line\nbreak", false },
+        { "trailing-newline\n", false },
+        { "has space", false },
+        { "a::b", false },
+        { "a::", false },
+        { string.Empty, false },
+    };
+
+    [Theory]
+    [MemberData(nameof(SystemIdTable))]
+    public void GivenTheSharedSystemIdTable_WhenConfiguringEachValue_ThenTheProviderAgreesWithRmHierObjectIdAndObjectVersionId(
+        string systemId, bool valid)
+    {
+        bool acceptedAsDefault = Accepts(new OpenEhrApplicationOptions { DefaultSystemId = systemId });
+        var tenantOptions = new OpenEhrApplicationOptions();
+        tenantOptions.TenantSystemIds[7] = systemId;
+        bool acceptedAsTenant = Accepts(tenantOptions);
+        bool rootWithoutExtension = HierObjectId.TryParse(systemId, out HierObjectId? hierId) && hierId.Extension is null;
+        bool creatingSystemId = ObjectVersionId.TryParse($"{Guid.NewGuid():D}::{systemId}::1", out _);
+
+        acceptedAsDefault.ShouldBe(valid);
+        acceptedAsTenant.ShouldBe(valid);
+        rootWithoutExtension.ShouldBe(valid);
+        creatingSystemId.ShouldBe(valid);
+    }
+
+    [Fact]
+    public void GivenTheDefaultOptions_WhenMintingAVersionUid_ThenTheDefaultSystemIdIsItsCreatingSystemId()
+    {
+        var provider = new ConfiguredSystemIdProvider(new OpenEhrApplicationOptions());
+
+        ObjectVersionId.Create(Guid.NewGuid().ToString("D"), provider.GetSystemId(new TenantId(1)), 1)
+            .CreatingSystemId.ShouldBe("ignixa-openehr");
     }
 
     [Fact]
@@ -193,5 +256,18 @@ public sealed class ConfiguredSystemIdProviderTests
         var provider = new ConfiguredSystemIdProvider(new OpenEhrApplicationOptions());
 
         Should.Throw<ArgumentException>(() => provider.GetSystemId(default));
+    }
+
+    private static bool Accepts(OpenEhrApplicationOptions options)
+    {
+        try
+        {
+            _ = new ConfiguredSystemIdProvider(options);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 }
