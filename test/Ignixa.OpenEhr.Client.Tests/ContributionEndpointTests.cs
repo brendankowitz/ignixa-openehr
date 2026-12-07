@@ -1,0 +1,136 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Net;
+using Ignixa.OpenEhr.Client.Tests.TestSupport;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Client.Tests;
+
+public sealed class ContributionEndpointTests
+{
+    private const string EhrPath = "https://ehr.example.org/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398";
+
+    private const string ContributionUid = "0f9b1c6e-1d3a-4c55-9b2f-3a1f0c2d4e5f";
+
+    private const string Complete =
+        """{"_type":"DV_CODED_TEXT","value":"complete","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"},"code_string":"532"}}""";
+
+    private const string Creation =
+        """{"_type":"DV_CODED_TEXT","value":"creation","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"},"code_string":"249"}}""";
+
+    private const string Modification =
+        """{"_type":"DV_CODED_TEXT","value":"modification","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"},"code_string":"251"}}""";
+
+    private const string ExpectedNewContributionJson =
+        """{"versions":[{"lifecycle_state":""" + Complete + ""","data":""" + Fixtures.CompositionJson
+        + ""","commit_audit":{"_type":"UPDATE_AUDIT","change_type":""" + Creation + ""","committer":{"_type":"PARTY_IDENTIFIED","name":"Dr Example"}}},"""
+        + """{"preceding_version_uid":{"_type":"OBJECT_VERSION_ID","value":"6cb19121-4307-4648-9da0-d62e4d51f19b::openEHRSys.example.com::1"},"lifecycle_state":""" + Complete
+        + ""","data":""" + Fixtures.EhrStatusJson
+        + ""","commit_audit":{"_type":"UPDATE_AUDIT","system_id":"client.example","change_type":""" + Modification
+        + ""","description":{"_type":"DV_TEXT","value":"Mark queryable"},"committer":{"_type":"PARTY_SELF"}}}],"audit":{"_type":"UPDATE_AUDIT","change_type":"""
+        + Creation + ""","committer":{"_type":"PARTY_SELF"}}}""";
+
+    private const string ContributionJson =
+        """{"_type":"CONTRIBUTION","uid":{"_type":"HIER_OBJECT_ID","value":"0f9b1c6e-1d3a-4c55-9b2f-3a1f0c2d4e5f"},"versions":[{"_type":"OBJECT_REF","namespace":"local","type":"VERSIONED_COMPOSITION","id":{"_type":"OBJECT_VERSION_ID","value":"8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::1"}}],"audit":{"_type":"AUDIT_DETAILS","system_id":"openEHRSys.example.com","time_committed":{"_type":"DV_DATE_TIME","value":"2024-01-15T10:30:00Z"},"change_type":"""
+        + Creation + ""","committer":{"_type":"PARTY_SELF"}}}""";
+
+    [Fact]
+    public async Task GivenTwoVersions_WhenCreateContribution_ThenPostsNewContributionInSchemaOrder()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created, configure: r =>
+            r.Headers.Location = new Uri($"{EhrPath}/contribution/{ContributionUid}"));
+
+        OpenEhrWriteResponse<Contribution> response = await TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, NewContribution());
+
+        RecordedRequest request = handler.SingleRequest;
+        request.Method.ShouldBe("POST");
+        request.Uri.ShouldBe($"{EhrPath}/contribution");
+        request.Header("Content-Type").ShouldBe("application/json");
+        request.Header("Accept").ShouldBe("application/json");
+        request.Header("Prefer").ShouldBe("return=minimal");
+        request.Body.ShouldBe(ExpectedNewContributionJson);
+        response.Location.ShouldBe(new Uri($"{EhrPath}/contribution/{ContributionUid}"));
+    }
+
+    [Fact]
+    public async Task GivenPreferRepresentation_WhenCreateContribution_ThenParsesContribution()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created, ContributionJson);
+
+        OpenEhrWriteResponse<Contribution> response = await TestClient.Create(handler).CreateContributionAsync(
+            Fixtures.EhrId, NewContribution(), OpenEhrReturn.Representation);
+
+        handler.SingleRequest.Header("Prefer").ShouldBe("return=representation");
+        response.Representation.ShouldNotBeNull().Uid.ShouldNotBeNull().Value.ShouldBe(ContributionUid);
+    }
+
+    [Fact]
+    public async Task GivenContributionUid_WhenGetContribution_ThenParsesContribution()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, ContributionJson);
+
+        OpenEhrResponse<Contribution> response = await TestClient.Create(handler).GetContributionAsync(Fixtures.EhrId, ContributionUid);
+
+        handler.SingleRequest.Method.ShouldBe("GET");
+        handler.SingleRequest.Uri.ShouldBe($"{EhrPath}/contribution/{ContributionUid}");
+        handler.SingleRequest.Header("Accept").ShouldBe("application/json");
+        Contribution contribution = response.Value;
+        contribution.Versions.ShouldNotBeNull().ShouldHaveSingleItem().Type.ShouldBe("VERSIONED_COMPOSITION");
+        contribution.Audit.ShouldNotBeNull().ChangeType.ShouldNotBeNull().DefiningCode.ShouldNotBeNull().CodeString.ShouldBe("249");
+    }
+
+    [Fact]
+    public void GivenNoVersions_WhenCreatingNewContribution_ThenThrows()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => new OpenEhrNewContribution([], new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf())));
+
+        exception.ParamName.ShouldBe("versions");
+    }
+
+    [Fact]
+    public void GivenDataThatIsNotAVersionableRoot_WhenCreatingUpdateVersion_ThenThrows()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => new OpenEhrUpdateVersion(new Section(), Coded("complete", "532"), new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf())));
+
+        exception.ParamName.ShouldBe("data");
+    }
+
+    [Fact]
+    public void GivenMalformedPrecedingVersionUid_WhenCreatingUpdateVersion_ThenThrows()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => new OpenEhrUpdateVersion(Fixtures.EhrStatus(), Coded("complete", "532"), new OpenEhrUpdateAudit(Coded("modification", "251"), new PartySelf()))
+            {
+                PrecedingVersionUid = "not-a-version",
+            });
+
+        exception.ParamName.ShouldBe("value");
+    }
+
+    private static OpenEhrNewContribution NewContribution() => new(
+        [
+            new OpenEhrUpdateVersion(
+                Fixtures.Composition(),
+                Coded("complete", "532"),
+                new OpenEhrUpdateAudit(Coded("creation", "249"), new PartyIdentified { Name = "Dr Example" })),
+            new OpenEhrUpdateVersion(
+                Fixtures.EhrStatus(),
+                Coded("complete", "532"),
+                new OpenEhrUpdateAudit(Coded("modification", "251"), new PartySelf())
+                {
+                    SystemId = "client.example",
+                    Description = new DvText { Value = "Mark queryable" },
+                })
+            {
+                PrecedingVersionUid = Fixtures.EhrStatusVersionUid,
+            },
+        ],
+        new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf()));
+
+    private static DvCodedText Coded(string value, string code) => new() { Value = value, DefiningCode = Fixtures.Code("openehr", code) };
+}

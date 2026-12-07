@@ -36,6 +36,7 @@
     <Project Path="test/Ignixa.OpenEhr.Paths.Tests/Ignixa.OpenEhr.Paths.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.FhirConnect.Tests/Ignixa.OpenEhr.FhirConnect.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Serialization.Tests/Ignixa.OpenEhr.Serialization.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Client.Tests/Ignixa.OpenEhr.Client.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Fhir.DataTypes.Tests/Ignixa.OpenEhr.Fhir.DataTypes.Tests.csproj" />
   </Folder>
   <Folder Name="/codegen/">
@@ -49,6 +50,7 @@
     <Project Path="src/Core/Ignixa.OpenEhr.Paths/Ignixa.OpenEhr.Paths.csproj" />
     <Project Path="src/Core/Ignixa.OpenEhr.FhirConnect/Ignixa.OpenEhr.FhirConnect.csproj" />
     <Project Path="src/Core/Ignixa.OpenEhr.Serialization/Ignixa.OpenEhr.Serialization.csproj" />
+    <Project Path="src/Core/Ignixa.OpenEhr.Client/Ignixa.OpenEhr.Client.csproj" />
     <Project Path="src/Core/Ignixa.OpenEhr.Fhir.DataTypes/Ignixa.OpenEhr.Fhir.DataTypes.csproj" />
   </Folder>
 </Solution>

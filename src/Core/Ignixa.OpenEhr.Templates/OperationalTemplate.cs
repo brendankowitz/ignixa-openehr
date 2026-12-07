@@ -97,7 +97,7 @@ public sealed partial class OperationalTemplate
         }
 
         IEnumerable<CObject> current = [Definition];
-        foreach (var (name, predicate) in Segments(path))
+        foreach (var (name, predicate, _) in Segments(path))
         {
             current = current
                 .SelectMany(node => node.Children)
@@ -136,21 +136,29 @@ public sealed partial class OperationalTemplate
             .FirstOrDefault(term => term is not null)?.Text;
     }
 
-    private static List<(string Name, string? Predicate)> Segments(string path)
+    // References use the same restricted grammar, but retain the builder's historical support
+    // for whitespace inside brackets and id-codes, and require RM attribute identifiers.
+    internal static List<(string Name, string? Predicate, int End)> Segments(string path, bool reference = false)
     {
         if (!path.StartsWith('/'))
         {
             throw new FormatException($"Archetype path '{path}' must start with '/'.");
         }
 
-        var segments = new List<(string, string?)>();
+        var segments = new List<(string, string?, int)>();
+        if (path == "/")
+        {
+            return segments;
+        }
+
         var start = 1;
         var depth = 0;
         for (var i = 1; i <= path.Length; i++)
         {
             if (i == path.Length || (path[i] == '/' && depth == 0))
             {
-                segments.Add(Segment(path, path[start..i]));
+                var (name, predicate) = Segment(path, path[start..i], reference);
+                segments.Add((name, predicate, i));
                 start = i + 1;
             }
             else if (path[i] == '[')
@@ -166,19 +174,24 @@ public sealed partial class OperationalTemplate
         return segments;
     }
 
-    private static (string Name, string? Predicate) Segment(string path, string segment)
+    private static (string Name, string? Predicate) Segment(string path, string segment, bool reference)
     {
         var open = segment.IndexOf('[', StringComparison.Ordinal);
         var name = open < 0 ? segment : segment[..open];
         var valid = name.Length > 0 && !name.Contains(']', StringComparison.Ordinal) && (open < 0
             || (segment.EndsWith(']') && segment.Length - open > 2 && segment.IndexOf(']', StringComparison.Ordinal) == segment.Length - 1));
-        if (!valid)
+        if (!valid || (reference && !AttributeIdentifier().IsMatch(name)))
         {
             throw new FormatException($"Archetype path '{path}' has a malformed segment '{segment}'.");
         }
 
         var predicate = open < 0 ? null : segment[(open + 1)..^1];
-        return predicate is null || SupportedPredicate().IsMatch(predicate)
+        if (reference)
+        {
+            predicate = predicate?.Trim();
+        }
+
+        return predicate is null || SupportedPredicate().IsMatch(predicate) || (reference && IdCode().IsMatch(predicate))
             ? (name, predicate)
             : throw new ArgumentException(
                 $"Archetype path '{path}' has an unsupported predicate '[{predicate}]'; only a single at-code or archetype id is supported.",
@@ -190,7 +203,21 @@ public sealed partial class OperationalTemplate
     // namespace grammar (dot-separated labels, each a letter then letters, digits, '_', '-' or %xx escapes)
     // follows the ADL 2 lexer and matches Ignixa.OpenEhr.Paths.
     [GeneratedRegex(
-        @"^(at[0-9]+(\.[0-9]+)*|(?:[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*(?:\.[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*)*::)?[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_]+-[A-Za-z0-9_]+\.[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.v[0-9]+(\.[0-9]+)*)\z",
+        @"^(at[0-9]+(\.[0-9]+)*|(?:[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*(?:\.[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*)*::)?[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_]+-(?<rmClass>[A-Za-z0-9_]+)\.[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.v[0-9]+(\.[0-9]+)*)\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex SupportedPredicate();
+
+    internal static bool IsNodeId(string value) => SupportedPredicate().IsMatch(value) || IdCode().IsMatch(value);
+
+    internal static string? ArchetypeClass(string value)
+    {
+        var group = SupportedPredicate().Match(value).Groups["rmClass"];
+        return group.Success ? group.Value : null;
+    }
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex AttributeIdentifier();
+
+    [GeneratedRegex(@"^id[0-9]+(\.[0-9]+)*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex IdCode();
 }

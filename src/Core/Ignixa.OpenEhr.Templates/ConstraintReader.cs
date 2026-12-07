@@ -18,12 +18,6 @@ internal static class ConstraintReader
     public const string UnaddressableChildrenCode = "unaddressable-children";
 
     /// <summary>
-    /// The <see cref="OperationalTemplateIssue.Code"/> of a <c>C_ATTRIBUTE</c> in a template constraint override,
-    /// which is read (so syntax errors throw) but not applied to the definition.
-    /// </summary>
-    public const string UnappliedTemplateConstraintCode = "unapplied-template-constraint";
-
-    /// <summary>
     /// The deepest constraint object, assertion expression and template default value element accepted,
     /// each counted separately: the definition, an assertion's top expression, a template constraint override
     /// and a <c>default_value</c> are at depth 1. The valid CNF corpus nests objects at most 12 deep and
@@ -172,7 +166,7 @@ internal static class ConstraintReader
     /// and returns its <c>default_value</c>, or <see langword="null"/> when it has none. Its object fields and
     /// attributes are read like any constraint, so syntax errors throw, but nothing is applied to the
     /// definition: each attribute, and an override with neither attributes nor a default, is reported as an
-    /// <see cref="UnappliedTemplateConstraintCode"/> warning.
+    /// <see cref="OperationalTemplateIssue.UnappliedTemplateConstraintCode"/> warning.
     /// </summary>
     public static XElement? ReadTemplateObject(XElement element, string rmAttributeName, string differentialPath, List<OperationalTemplateIssue> issues)
     {
@@ -214,7 +208,7 @@ internal static class ConstraintReader
     {
         var info = (IXmlLineInfo)at;
         return new OperationalTemplateIssue(
-            OperationalTemplateIssueSeverity.Warning, UnappliedTemplateConstraintCode, message, info.LineNumber, info.LinePosition, nodeId);
+            OperationalTemplateIssueSeverity.Warning, OperationalTemplateIssue.UnappliedTemplateConstraintCode, message, info.LineNumber, info.LinePosition, nodeId);
     }
 
     private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues, int depth)
@@ -364,9 +358,15 @@ internal static class ConstraintReader
             nodeId,
             occurrences,
             element.Optional("terminology_id") is { } terminology ? ReadObjectId(terminology) : null,
-            element.Many("code_list").Select(code => OptElement.Text(code).Trim()).ToReadOnlyList(),
+            element.Many("code_list").Select(ReadListedCode).ToReadOnlyList(),
             element.Optional("assumed_value") is { } assumed ? ReadCodePhrase(assumed) : null,
             referenceSet ? element.RequiredText("referenceSetUri").Trim() : null);
+    }
+
+    private static string ReadListedCode(XElement element)
+    {
+        var code = OptElement.Text(element).Trim();
+        return code.Length > 0 ? code : throw OptElement.Error(element, "empty code in 'code_list'");
     }
 
     private static CDvQuantity ReadQuantity(OptElement element)
