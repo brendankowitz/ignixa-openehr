@@ -77,7 +77,7 @@ flowchart LR
 
 ```text
 src/Core/                         reusable libraries (NuGet-packable)
-  Ignixa.OpenEhr.Rm               RM 1.1.0 and BASE 1.1.0, generated from BMM, plus the RM metadata registry and validator
+  Ignixa.OpenEhr.Rm               RM 1.1.0 and BASE 1.2.0, generated from BMM, plus the RM metadata registry and validator
   Ignixa.OpenEhr.Serialization    canonical JSON
   Ignixa.OpenEhr.Templates        OPT 1.4 parser, template model, composition-vs-template validator
   Ignixa.OpenEhr.Paths            archetype path parser and reader, composition builder
@@ -113,7 +113,7 @@ docs/adr, docs/guides
 ### Key technical decisions
 
 **1. RM generated from BMM.**
-- **Generator.** A generator reads the vendored `openehr_rm_1.1.0.bmm.json` and `openehr_base_1.1.0.bmm.json`. It emits C# into the committed `Generated/` folder, covering every non-demographic RM package. Generic types map to C# generics: `HISTORY<T>`, `EVENT<T>`, `ORIGINAL_VERSION<T>` and `DV_INTERVAL<T>`.
+- **Generator.** A generator reads the vendored `openehr_rm_1.1.0.bmm.json` and follows its declared include of `openehr_base_1.2.0.bmm.json` (see the [vendored BMM source notes](../../vendor/openehr-bmm/SOURCE.md)). It emits C# into the committed `Generated/` folder, covering every non-demographic RM package. Generic types map to C# generics: `HISTORY<T>`, `EVENT<T>`, `ORIGINAL_VERSION<T>` and `DV_INTERVAL<T>`.
 - **Naming.** Classes and properties use PascalCase.
 - **Mutability.** RM objects are mutable classes, but they are mutated only inside builders and deserializers. Callers receive finalized objects.
 - **Collections.** Lists are `List<T>?` and are null when absent.
