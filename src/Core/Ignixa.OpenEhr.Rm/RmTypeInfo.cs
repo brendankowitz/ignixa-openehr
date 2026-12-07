@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Ignixa.OpenEhr.Rm;
 
@@ -110,6 +111,20 @@ public sealed class RmTypeInfo
     {
         ArgumentNullException.ThrowIfNull(rmTypeName);
         return _conformingNames.Contains(RmTypeNames.Normalize(rmTypeName));
+    }
+
+    /// <summary>
+    /// Resolves the RM type of a value whose static type is this type, such as the <c>_type</c> of a
+    /// canonical-JSON document read as <c>COMPOSITION</c> or <c>ORIGINAL_VERSION&lt;COMPOSITION&gt;</c>.
+    /// The rules are those of <see cref="RmAttributeInfo.TryResolveValueType"/> for an attribute declared
+    /// with this type: a bare generic name with this type's generic name is this closure, the logical type
+    /// must conform to <see cref="RmName"/> (generic arguments included), and the storage closure must be
+    /// assignable to <see cref="ClrType"/>.
+    /// </summary>
+    public bool TryResolveValueType(string rmTypeName, [NotNullWhen(true)] out RmValueTypeResolution? resolution)
+    {
+        ArgumentNullException.ThrowIfNull(rmTypeName);
+        return RmValueTypeResolver.TryResolve(RmName, ClrType, rmTypeName, out resolution);
     }
 
     public override string ToString() => RmName;
