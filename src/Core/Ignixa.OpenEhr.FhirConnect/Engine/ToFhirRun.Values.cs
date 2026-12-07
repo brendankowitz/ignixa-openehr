@@ -130,7 +130,7 @@ internal sealed partial class ToFhirRun
                 continue;
             }
 
-            var shared = new Dictionary<string, FhirWriteTarget>(StringComparer.Ordinal);
+            var shared = new Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>();
             foreach (var entry in item.Fhir)
             {
                 WriteConstant(mapping, item, entry, match, inner, shared);
@@ -154,7 +154,7 @@ internal sealed partial class ToFhirRun
         }
     }
 
-    private void WriteConstant(Mapping mapping, ManualMapping item, ManualEntry entry, RmSelection match, MappingScope inner, Dictionary<string, FhirWriteTarget> shared)
+    private void WriteConstant(Mapping mapping, ManualMapping item, ManualEntry entry, RmSelection match, MappingScope inner, Dictionary<(WriteNode Parent, string Step), FhirWriteTarget> shared)
     {
         if (entry.Value is null)
         {

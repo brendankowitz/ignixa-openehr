@@ -177,6 +177,30 @@ public class EngineIterationTests
     }
 
     [Fact]
+    public void GivenAManualWithMixedAnchors_WhenBothReachTheSameParent_ThenTheEntriesShareOneCoding()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: loinc
+                  with:
+                    fhir: "$resource"
+                  manual:
+                    - name: coding
+                      fhir:
+                        - path: "$resource.code.coding.as(FHIR.Coding).system"
+                          value: "http://loinc.org"
+                        - path: "$fhirRoot.code.coding.ofType(Coding).code"
+                          value: "26436-6"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, Events());
+
+        SingleResource(result)["code"]!["coding"]!.ToJsonString().ShouldBe("""[{"system":"http://loinc.org","code":"26436-6"}]""");
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenAManualWithSeveralEntries_WhenMapping_ThenTheEntriesMergeIntoOneOccurrenceAndEachMappingGetsItsOwn()
     {
         var repository = Load(

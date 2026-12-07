@@ -350,7 +350,7 @@ internal sealed partial class ToFhirRun
     /// The handle returned always carries this mapping's origin, also for an anchor-only path (<c>$fhirRoot</c>), so a
     /// later refusal names this mapping and occurrence, not the parent's.
     /// </summary>
-    private FhirPosition? ResolveTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, string openEhrPath, Dictionary<string, FhirWriteTarget>? cache)
+    private FhirPosition? ResolveTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, string openEhrPath, Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>? cache)
     {
         if (FhirPathSpec.Parse(fhirPath, out var error) is not { } spec)
         {
@@ -374,10 +374,9 @@ internal sealed partial class ToFhirRun
         }
 
         var current = position.Target;
-        var key = spec.Anchor.ToString();
         foreach (var chunk in spec.Chunks)
         {
-            key += "." + chunk.Text;
+            var key = (current.Node, cache is null ? chunk.Text : chunk.CacheKey);
             if (cache is not null && cache.TryGetValue(key, out var cached))
             {
                 current = cached;
