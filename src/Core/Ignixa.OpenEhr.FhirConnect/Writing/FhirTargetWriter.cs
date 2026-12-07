@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
@@ -25,6 +26,7 @@ public sealed class FhirTargetWriter
 {
     private readonly ICollection<FhirConnectIssue> _issues;
     private readonly WriteNode _root;
+    private readonly List<ContainedRef> _contained = [];
     private bool _built;
 
     private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
@@ -166,12 +168,119 @@ public sealed class FhirTargetWriter
             : Refuse(WriteFailure.InvalidValue(reason), target);
     }
 
-    /// <summary>Returns the resource: <c>resourceType</c>, then the populated elements in R4 schema order. The writer cannot be used afterwards.</summary>
+    /// <summary>
+    /// Starts a contained resource of the resource this writer builds (contained resources never nest in FHIR, so one
+    /// referenced from another contained resource is contained here too). Returns null, with an issue, when
+    /// <paramref name="resourceType"/> is not a concrete FHIR R4 resource type.
+    /// </summary>
+    public ContainedRef? CreateContained(string resourceType, FhirWriteOrigin origin)
+    {
+        ArgumentNullException.ThrowIfNull(resourceType);
+        ArgumentNullException.ThrowIfNull(origin);
+        EnsureWritable();
+        if (!R4Schema.IsConcreteResource(resourceType))
+        {
+            Report(WriteFailure.Schema($"'{resourceType}' is not a concrete FHIR R4 resource type"), origin, resourceType);
+            return null;
+        }
+
+        var node = WriteNode.CreateRoot(resourceType);
+        var contained = new ContainedRef(this, node, new FhirWriteTarget(this, node, resourceType, origin), _contained.Count);
+        _contained.Add(contained);
+        return contained;
+    }
+
+    /// <summary>
+    /// Points the Reference at <paramref name="target"/> (a Reference element, or a choice that allows Reference) to
+    /// <paramref name="contained"/>; <see cref="Build"/> writes <c>{"reference":"#n"}</c>. Returns false, with an issue,
+    /// when the target cannot hold a Reference or already references something else.
+    /// </summary>
+    public bool SetReference(FhirWriteTarget target, ContainedRef contained)
+    {
+        EnsureOwned(target);
+        ArgumentNullException.ThrowIfNull(contained);
+        if (contained.Writer != this)
+        {
+            throw new ArgumentException("The contained resource belongs to another writer.", nameof(contained));
+        }
+
+        EnsureWritable();
+        var node = target.Node;
+        IReadOnlyList<string> allowed = node.Type is { } current ? [current] : node.Element!.Types;
+        if (R4Schema.MatchType(allowed, "Reference") is null)
+        {
+            return Refuse(WriteFailure.Schema($"a Reference cannot be written here (allowed: {string.Join(", ", allowed)})"), target);
+        }
+
+        var slotElement = R4Schema.Element("Reference", "reference")!;
+        var existing = node.Type is null ? null : node.FirstChild(slotElement, _ => true);
+        if (existing?.Link == contained)
+        {
+            return true;
+        }
+
+        if (existing is { Populated: true })
+        {
+            return Refuse(WriteFailure.Conflict("already holds a reference, so it is not pointed at another contained resource"), target);
+        }
+
+        if (!TryPopulate(node, target))
+        {
+            return false;
+        }
+
+        node.Type ??= "Reference";
+        var slot = existing ?? node.AddChild(slotElement, slotElement.Types[0], []);
+        slot.Link = contained;
+        slot.Populated = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Returns the resource: <c>resourceType</c>, then the populated elements in R4 schema order, with the referenced,
+    /// non-empty contained resources at the <c>contained</c> position. The writer cannot be used afterwards.
+    /// </summary>
+    /// <remarks>
+    /// Contained resources without content (references to empty ones do not count) are dropped with the references to
+    /// them. The rest get local ids "1".."n" in the order openFHIR assigns them
+    /// (openFHIR core ToFhirPrePostProcessor.java:224-247, stripEmptyContained, at 554a83b5): HAPI's terser walks the
+    /// resource depth-first in element order and enters a referenced resource at its reference, so the counter follows
+    /// the first reference to each contained resource in output order, recursively. Unlike openFHIR, whose counter runs
+    /// across the whole Bundle (line 227), ids restart for every top-level resource, and a contained resource referenced
+    /// twice keeps the id of its first reference instead of being renumbered.
+    /// </remarks>
     public JsonObject Build()
     {
         EnsureWritable();
         _built = true;
-        return ResourceEmitter.EmitResource(_root);
+        var populated = PopulatedContained();
+        Dictionary<ContainedRef, string> ids = [];
+        List<JsonObject> containedJson = [];
+        ResourceEmitter numbering = null!;
+        numbering = new ResourceEmitter(contained =>
+        {
+            if (!populated.Contains(contained))
+            {
+                return null;
+            }
+
+            if (!ids.TryGetValue(contained, out var id))
+            {
+                id = (ids.Count + 1).ToString(CultureInfo.InvariantCulture);
+                ids.Add(contained, id);
+                var slot = containedJson.Count;
+                containedJson.Add(null!);
+                containedJson[slot] = numbering.EmitResource(contained.Node, id, null);
+                ReportWrittenId(contained, id);
+            }
+
+            return "#" + id;
+        });
+        numbering.EmitResource(_root, null, null);
+        ReportUnreferenced(populated, ids);
+
+        var output = new ResourceEmitter(contained => ids.TryGetValue(contained, out var id) ? "#" + id : null);
+        return output.EmitResource(_root, null, containedJson.Count > 0 ? new JsonArray([.. containedJson]) : null);
     }
 
     private static FhirConnectIssue Issue(FhirConnectIssueSeverity severity, WriteFailure failure, FhirWriteOrigin origin, string fhirPath) =>
@@ -188,8 +297,8 @@ public sealed class FhirTargetWriter
         var element = incoming.ChildrenOf(name)[0].Element!;
         var existingJson = new JsonObject();
         var incomingJson = new JsonObject();
-        ResourceEmitter.EmitElement(existingJson, node, element);
-        ResourceEmitter.EmitElement(incomingJson, incoming, element);
+        ResourceEmitter.Provisional.EmitElement(existingJson, node, element);
+        ResourceEmitter.Provisional.EmitElement(incomingJson, incoming, element);
         return !JsonNode.DeepEquals(existingJson, incomingJson);
     }
 
@@ -261,6 +370,11 @@ public sealed class FhirTargetWriter
 
     private bool WritePrimitive(WriteNode node, JsonValue value, JsonObject? primitiveElement, FhirWriteTarget target)
     {
+        if (node.Link is not null)
+        {
+            return Refuse(WriteFailure.Conflict($"already references a contained {node.Link.ResourceType}, so {value.ToJsonString()} is not written"), target);
+        }
+
         if (node.Value is not null && !JsonNode.DeepEquals(node.Value, value))
         {
             return Refuse(WriteFailure.Conflict($"already holds {node.Value.ToJsonString()}, so {value.ToJsonString()} is not written"), target);
@@ -323,6 +437,50 @@ public sealed class FhirTargetWriter
         }
 
         WritePrimitive(leaf, discriminator.Value, null, target);
+    }
+
+    /// <summary>
+    /// Returns the contained resources with content: own content, or (repeatedly) a reference to one that has content.
+    /// A resource whose only content is references to empty ones is empty, as are mutually referencing ones without content.
+    /// </summary>
+    private HashSet<ContainedRef> PopulatedContained()
+    {
+        HashSet<ContainedRef> populated = [];
+        var probe = new ResourceEmitter(contained => populated.Contains(contained) ? "#" : null);
+        bool grew;
+        do
+        {
+            grew = false;
+            foreach (var contained in _contained.Where(contained => !populated.Contains(contained)))
+            {
+                if (probe.EmitResource(contained.Node, null, null).Any(property => property.Key is not "resourceType" and not "id"))
+                {
+                    grew = populated.Add(contained);
+                }
+            }
+        }
+        while (grew);
+
+        return populated;
+    }
+
+    private void ReportWrittenId(ContainedRef contained, string id)
+    {
+        if (contained.Node.ChildrenOf("id").Any(child => child.Populated))
+        {
+            Report(WriteFailure.Conflict($"contained resource ids are assigned by the writer, so the written id is replaced by '{id}'"), contained.Root.Origin, contained.Root.Path + ".id");
+        }
+    }
+
+    private void ReportUnreferenced(HashSet<ContainedRef> populated, Dictionary<ContainedRef, string> ids)
+    {
+        foreach (var contained in _contained.Where(contained => populated.Contains(contained) && !ids.ContainsKey(contained)))
+        {
+            Report(
+                WriteFailure.Schema($"the contained {contained.ResourceType} was never referenced from the resource; FHIR requires contained resources to be referenced (dom-3), so it is not written"),
+                contained.Root.Origin,
+                contained.Root.Path);
+        }
     }
 
     /// <summary>Reports a refused write through <paramref name="target"/> and returns false.</summary>

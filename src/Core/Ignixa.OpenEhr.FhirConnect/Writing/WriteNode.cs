@@ -46,6 +46,9 @@ internal sealed class WriteNode
     /// <summary>Gets or sets a primitive's <c>_name</c> object (its <c>id</c> and <c>extension</c>).</summary>
     public JsonObject? PrimitiveElement { get; set; }
 
+    /// <summary>Gets or sets, for a <c>Reference.reference</c> slot, the contained resource it points at; its <c>#id</c> is emitted at build.</summary>
+    public ContainedRef? Link { get; set; }
+
     /// <summary>Gets the definition path of this occurrence's children; null for a primitive or an unresolved choice.</summary>
     public string? DefinitionPath => (Element, Type) switch
     {

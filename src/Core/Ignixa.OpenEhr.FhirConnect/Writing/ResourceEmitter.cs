@@ -12,18 +12,40 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// the R4 definition orders them (<c>id</c> and <c>meta</c> lead every resource definition), a choice at its element's
 /// position and <c>_name</c> right after <c>name</c>. Occurrences that end up without content are left out.
 /// </summary>
-internal static class ResourceEmitter
+/// <param name="linkText">
+/// Returns the <c>reference</c> text of a link to a contained resource, or null to leave the link out (the contained
+/// resource is empty). Called in output order, which the contained numbering relies on.
+/// </param>
+internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText)
 {
-    /// <summary>Emits a resource root.</summary>
-    public static JsonObject EmitResource(WriteNode root)
+    /// <summary>An emitter for comparing content before ids exist: each link is identified by its creation index.</summary>
+    public static readonly ResourceEmitter Provisional = new(contained => "#contained-" + contained.Index);
+
+    /// <summary>Emits a resource root, with <paramref name="id"/> in place of any written id and <paramref name="contained"/> at the <c>contained</c> position.</summary>
+    public JsonObject EmitResource(WriteNode root, string? id, JsonArray? contained)
     {
         var json = new JsonObject { ["resourceType"] = root.Type };
-        EmitElements(json, root);
+        foreach (var element in R4Schema.Elements(root.DefinitionPath!))
+        {
+            if (element.Name == "id" && id is not null)
+            {
+                json["id"] = id;
+            }
+            else if (element.HoldsResources)
+            {
+                AddIfPresent(json, element.Name, contained);
+            }
+            else
+            {
+                EmitElement(json, root, element);
+            }
+        }
+
         return json;
     }
 
     /// <summary>Emits the content of element <paramref name="element"/> of <paramref name="owner"/> into <paramref name="json"/>.</summary>
-    public static void EmitElement(JsonObject json, WriteNode owner, FhirElement element)
+    public void EmitElement(JsonObject json, WriteNode owner, FhirElement element)
     {
         var occurrences = owner.ChildrenOf(element.Name).Where(child => child.Populated).ToList();
         if (occurrences.Count == 0)
@@ -45,25 +67,29 @@ internal static class ResourceEmitter
         }
     }
 
-    private static JsonObject? EmitComplex(WriteNode node)
+    private static void AddIfPresent(JsonObject json, string key, JsonNode? value)
     {
-        var json = new JsonObject();
-        EmitElements(json, node);
-        return json.Count > 0 ? json : null;
+        if (value is not null)
+        {
+            json[key] = value;
+        }
     }
 
-    private static void EmitElements(JsonObject json, WriteNode node)
+    private JsonObject? EmitComplex(WriteNode node)
     {
+        var json = new JsonObject();
         foreach (var element in R4Schema.Elements(node.DefinitionPath!))
         {
             EmitElement(json, node, element);
         }
+
+        return json.Count > 0 ? json : null;
     }
 
-    private static void EmitPrimitive(JsonObject json, string key, bool isCollection, List<WriteNode> occurrences)
+    private void EmitPrimitive(JsonObject json, string key, bool isCollection, List<WriteNode> occurrences)
     {
         var items = occurrences
-            .Select(occurrence => (Value: occurrence.Value?.DeepClone(), Element: occurrence.PrimitiveElement?.DeepClone()))
+            .Select(occurrence => (Value: PrimitiveValue(occurrence), Element: occurrence.PrimitiveElement?.DeepClone()))
             .Where(item => item.Value is not null || item.Element is not null)
             .ToList();
         if (items.Count == 0)
@@ -89,11 +115,7 @@ internal static class ResourceEmitter
         }
     }
 
-    private static void AddIfPresent(JsonObject json, string key, JsonNode? value)
-    {
-        if (value is not null)
-        {
-            json[key] = value;
-        }
-    }
+    private JsonNode? PrimitiveValue(WriteNode occurrence) => occurrence.Link is { } link
+        ? linkText(link) is { } text ? JsonValue.Create(text) : null
+        : occurrence.Value?.DeepClone();
 }

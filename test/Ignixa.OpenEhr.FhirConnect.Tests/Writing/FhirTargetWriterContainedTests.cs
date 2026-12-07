@@ -1,0 +1,262 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.FhirConnect.Writing;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
+
+/// <summary>
+/// Contained resources: empty ones are stripped with their references, then local ids "1".."n" follow openFHIR's
+/// populated-reference traversal (ToFhirPrePostProcessor.stripEmptyContained): depth-first in output order, entering
+/// each referenced resource at its first reference.
+/// </summary>
+public class FhirTargetWriterContainedTests
+{
+    private readonly WriterSession _session = new();
+
+    [Fact]
+    public void GivenLabReportGraphWithAnEmptyContained_WhenBuilding_ThenIdsFollowTheKdsGoldenPatternAndTheEmptyOneIsStripped()
+    {
+        var writer = _session.Create("DiagnosticReport");
+
+        // Created in an order unlike the expected numbering, to show creation order does not decide the ids.
+        var analyte2 = Contained(writer, "Observation");
+        var analyte2Specimen = Contained(writer, "Specimen");
+        var analyte1 = Contained(writer, "Observation");
+        var analyte1Specimen = Contained(writer, "Specimen");
+        var reportSpecimen = Contained(writer, "Specimen");
+        var encounter = Contained(writer, "Encounter");
+        var empty = Contained(writer, "Practitioner");
+
+        _session.Write(writer, writer.Root, "status", "final");
+        Reference(writer, writer.Root, "performer", empty);
+        Reference(writer, writer.Root, "result", analyte1);
+        Reference(writer, writer.Root, "result", analyte2);
+        Reference(writer, writer.Root, "specimen", reportSpecimen);
+        Reference(writer, writer.Root, "encounter", encounter);
+        _session.Write(writer, encounter.Root, "identifier.value", "MII_0000001");
+        _session.Write(writer, reportSpecimen.Root, "identifier.value", "BP_000001");
+        Analyte(writer, analyte1, "26464-8", analyte1Specimen, "S1");
+        Analyte(writer, analyte2, "718-7", analyte2Specimen, "S2");
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"DiagnosticReport",
+             "contained":[
+               {"resourceType":"Encounter","id":"1","identifier":[{"value":"MII_0000001"}]},
+               {"resourceType":"Specimen","id":"2","identifier":[{"value":"BP_000001"}]},
+               {"resourceType":"Observation","id":"3","status":"final","code":{"coding":[{"code":"26464-8"}]},"specimen":{"reference":"#4"}},
+               {"resourceType":"Specimen","id":"4","identifier":[{"value":"S1"}]},
+               {"resourceType":"Observation","id":"5","status":"final","code":{"coding":[{"code":"718-7"}]},"specimen":{"reference":"#6"}},
+               {"resourceType":"Specimen","id":"6","identifier":[{"value":"S2"}]}],
+             "status":"final",
+             "encounter":{"reference":"#1"},
+             "specimen":[{"reference":"#2"}],
+             "result":[{"reference":"#3"},{"reference":"#5"}]}
+            """);
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenReferenceWithOtherContent_WhenItsContainedIsEmpty_ThenOnlyTheReferenceStringIsStripped()
+    {
+        var writer = _session.Create("Observation");
+        var empty = Contained(writer, "Specimen");
+        var specimen = _session.Resolve(writer, writer.Root, "specimen");
+        writer.SetReference(specimen, empty).ShouldBeTrue();
+        _session.Write(writer, specimen, "display", "venous blood");
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","specimen":{"display":"venous blood"}}""");
+    }
+
+    [Fact]
+    public void GivenContainedWhoseOnlyContentIsAReferenceToAnEmptyContained_WhenBuilding_ThenBothAreStripped()
+    {
+        var writer = _session.Create("DiagnosticReport");
+        var observation = Contained(writer, "Observation");
+        var specimen = Contained(writer, "Specimen");
+        writer.SetReference(_session.Resolve(writer, observation.Root, "specimen"), specimen).ShouldBeTrue();
+        Reference(writer, writer.Root, "result", observation);
+        _session.Write(writer, writer.Root, "status", "final");
+
+        writer.Build().ShouldBeJson("""{"resourceType":"DiagnosticReport","status":"final"}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenContainedReferencedTwice_WhenBuilding_ThenTheFirstReferenceNumbersItAndBothShareTheId()
+    {
+        var writer = _session.Create("DiagnosticReport");
+        var observation = Contained(writer, "Observation");
+        var specimen = Contained(writer, "Specimen");
+        _session.Write(writer, specimen.Root, "identifier.value", "S1");
+        _session.Write(writer, observation.Root, "status", "final");
+        writer.SetReference(_session.Resolve(writer, observation.Root, "specimen"), specimen).ShouldBeTrue();
+        Reference(writer, writer.Root, "specimen", specimen);
+        Reference(writer, writer.Root, "result", observation);
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"DiagnosticReport",
+             "contained":[
+               {"resourceType":"Specimen","id":"1","identifier":[{"value":"S1"}]},
+               {"resourceType":"Observation","id":"2","status":"final","specimen":{"reference":"#1"}}],
+             "specimen":[{"reference":"#1"}],
+             "result":[{"reference":"#2"}]}
+            """);
+    }
+
+    [Fact]
+    public void GivenContainedReferencingEachOther_WhenBuilding_ThenTheCycleIsNumberedOnce()
+    {
+        var writer = _session.Create("Observation");
+        var first = Contained(writer, "Observation");
+        var second = Contained(writer, "Observation");
+        _session.Write(writer, first.Root, "status", "final");
+        _session.Write(writer, second.Root, "status", "final");
+        Reference(writer, first.Root, "hasMember", second);
+        Reference(writer, second.Root, "hasMember", first);
+        Reference(writer, writer.Root, "hasMember", first);
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"Observation",
+             "contained":[
+               {"resourceType":"Observation","id":"1","status":"final","hasMember":[{"reference":"#2"}]},
+               {"resourceType":"Observation","id":"2","status":"final","hasMember":[{"reference":"#1"}]}],
+             "hasMember":[{"reference":"#1"}]}
+            """);
+    }
+
+    [Fact]
+    public void GivenContainedWhoseOnlyContentIsReferencesToEachOther_WhenBuilding_ThenTheyCountAsEmpty()
+    {
+        var writer = _session.Create("Observation");
+        var first = Contained(writer, "Observation");
+        var second = Contained(writer, "Observation");
+        Reference(writer, first.Root, "hasMember", second);
+        Reference(writer, second.Root, "hasMember", first);
+        Reference(writer, writer.Root, "hasMember", first);
+        _session.Write(writer, writer.Root, "status", "final");
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","status":"final"}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenPopulatedContainedThatIsNeverReferenced_WhenBuilding_ThenItIsLeftOutWithAnIssue()
+    {
+        var writer = _session.Create("Observation");
+        var orphan = Contained(writer, "Specimen");
+        _session.Write(writer, orphan.Root, "identifier.value", "S1");
+        _session.Write(writer, writer.Root, "status", "final");
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","status":"final"}""");
+
+        var issue = _session.SingleIssue();
+        (issue.Severity, issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirSchema, "Specimen"));
+        issue.Message.ShouldContain("never referenced");
+    }
+
+    [Fact]
+    public void GivenContainedWithAWrittenId_WhenBuilding_ThenTheAssignedIdWinsWithAnIssue()
+    {
+        var writer = _session.Create("Observation");
+        var specimen = Contained(writer, "Specimen");
+        _session.Write(writer, specimen.Root, "id", "mine");
+        _session.Write(writer, specimen.Root, "identifier.value", "S1");
+        Reference(writer, writer.Root, "specimen", specimen);
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"Observation","contained":[{"resourceType":"Specimen","id":"1","identifier":[{"value":"S1"}]}],"specimen":{"reference":"#1"}}
+            """);
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirConflict);
+    }
+
+    [Fact]
+    public void GivenTargetThatIsNotAReference_WhenSettingAReference_ThenSchemaIssue()
+    {
+        var writer = _session.Create("Observation");
+        var specimen = Contained(writer, "Specimen");
+
+        writer.SetReference(_session.Resolve(writer, writer.Root, "code"), specimen).ShouldBeFalse();
+
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+    }
+
+    [Fact]
+    public void GivenReferenceChoice_WhenSettingAReference_ThenTheReferenceBranchIsChosen()
+    {
+        var writer = _session.Create("Observation");
+        var specimen = Contained(writer, "Specimen");
+        _session.Write(writer, specimen.Root, "identifier.value", "S1");
+        var focus = Contained(writer, "Patient");
+        _session.Write(writer, focus.Root, "active", "true");
+
+        writer.SetReference(_session.Resolve(writer, writer.Root, "extension.value"), specimen).ShouldBeTrue();
+        _session.Write(writer, writer.Root, "extension.url", "http://example.org/specimen");
+        Reference(writer, writer.Root, "focus", focus);
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"Observation",
+             "contained":[{"resourceType":"Specimen","id":"1","identifier":[{"value":"S1"}]},{"resourceType":"Patient","id":"2","active":true}],
+             "extension":[{"url":"http://example.org/specimen","valueReference":{"reference":"#1"}}],
+             "focus":[{"reference":"#2"}]}
+            """);
+    }
+
+    [Fact]
+    public void GivenReferenceAlreadySet_WhenSettingAnotherContained_ThenConflict()
+    {
+        var writer = _session.Create("Observation");
+        var first = Contained(writer, "Specimen");
+        var second = Contained(writer, "Specimen");
+        var specimen = _session.Resolve(writer, writer.Root, "specimen");
+
+        writer.SetReference(specimen, first).ShouldBeTrue();
+        writer.SetReference(specimen, first).ShouldBeTrue();
+        _session.Issues.ShouldBeEmpty();
+        writer.SetReference(specimen, second).ShouldBeFalse();
+        writer.SetPrimitive(_session.Resolve(writer, specimen, "reference"), "Specimen/1").ShouldBeFalse();
+
+        _session.Issues.Count.ShouldBe(2);
+        _session.Issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.FhirConflict);
+    }
+
+    [Fact]
+    public void GivenUnknownContainedType_WhenCreating_ThenSchemaIssueAndNoHandle()
+    {
+        var writer = _session.Create("Observation");
+
+        writer.CreateContained("Foo", WriterSession.Origin).ShouldBeNull();
+
+        (_session.SingleIssue().Severity, _session.SingleIssue().Code).ShouldBe((FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirSchema));
+    }
+
+    [Fact]
+    public void GivenContainedOfAnotherWriter_WhenReferencing_ThenArgumentException()
+    {
+        var writer = _session.Create("Observation");
+        var other = _session.Create("Observation");
+        var foreign = Contained(other, "Specimen");
+
+        Should.Throw<ArgumentException>(() => writer.SetReference(_session.Resolve(writer, writer.Root, "specimen"), foreign));
+        Should.Throw<ArgumentNullException>(() => writer.SetReference(writer.Root, null!));
+        Should.Throw<ArgumentNullException>(() => writer.CreateContained(null!, WriterSession.Origin));
+        Should.Throw<ArgumentNullException>(() => writer.CreateContained("Specimen", null!));
+    }
+
+    private ContainedRef Contained(FhirTargetWriter writer, string resourceType) =>
+        writer.CreateContained(resourceType, WriterSession.Origin).ShouldNotBeNull();
+
+    private void Reference(FhirTargetWriter writer, FhirWriteTarget owner, string path, ContainedRef contained) =>
+        writer.SetReference(_session.Resolve(writer, owner, path, createNew: true), contained).ShouldBeTrue();
+
+    private void Analyte(FhirTargetWriter writer, ContainedRef observation, string loinc, ContainedRef specimen, string specimenId)
+    {
+        _session.Write(writer, observation.Root, "status", "final");
+        _session.Write(writer, observation.Root, "code.coding.code", loinc);
+        Reference(writer, observation.Root, "specimen", specimen);
+        _session.Write(writer, specimen.Root, "identifier.value", specimenId);
+    }
+}
