@@ -228,7 +228,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         {
             foreach (var candidate in candidates.ToArray())
             {
-                var names = Names(candidate, out var nameIssue);
+                var names = Names(candidate, out var nameIssue, out _);
                 if (nameIssue is not null)
                 {
                     return Error(CompositionBuilder.Join(path, nameIssue.Path), nameIssue.Message);
@@ -384,7 +384,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
     private bool IsSelectable(TemplateNode node, ArchetypePathSegment segment, IReadOnlyList<CAttribute> declarations) =>
         IsAdmitted(node, declarations)
-        && (segment.Name is null || Names(node, out var issue).Any(name => string.Equals(name.Text, segment.Name.Value, StringComparison.Ordinal))
+        && (segment.Name is null || Names(node, out var issue, out _).Any(name => string.Equals(name.Text, segment.Name.Value, StringComparison.Ordinal))
             || issue is not null);
 
     internal static bool IsAdmitted(TemplateNode node, IReadOnlyList<CAttribute> declarations) =>
@@ -412,10 +412,16 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
     private PlannedOccurrence.LocatableName? SelectName(TemplateNode? node, string path, string? selectedName)
     {
-        var names = Names(node, out var issue);
+        var names = Names(node, out var issue, out var hasUnresolvedCode);
         if (issue is not null)
         {
             Error(CompositionBuilder.Join(path, issue.Path), issue.Message);
+            return null;
+        }
+
+        if (selectedName is null && hasUnresolvedCode)
+        {
+            Error(CompositionBuilder.Join(path, "name"), "A listed defining code has no known label. Use a name/value predicate to select a known coded name.");
             return null;
         }
 
@@ -423,9 +429,10 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         return matches.Length == 1 ? matches[0] : null;
     }
 
-    private IReadOnlyList<PlannedOccurrence.LocatableName> Names(TemplateNode? node, out BuildIssue? issue)
+    private IReadOnlyList<PlannedOccurrence.LocatableName> Names(TemplateNode? node, out BuildIssue? issue, out bool hasUnresolvedCode)
     {
         issue = null;
+        hasUnresolvedCode = false;
         if (node is null)
         {
             return [];
@@ -465,7 +472,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
                 return [];
             }
 
-            AddCodedNames(explicitNames, labels, codes.Nodes);
+            hasUnresolvedCode |= AddCodedNames(explicitNames, labels, codes.Nodes);
         }
 
         if (explicitNames.Count != 0)
@@ -482,37 +489,43 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         return Term(node) is { } term ? [new PlannedOccurrence.LocatableName(term)] : [];
     }
 
-    private void AddCodedNames(
+    private bool AddCodedNames(
         HashSet<PlannedOccurrence.LocatableName> choices, HashSet<string> labels, IReadOnlyList<TemplateNode> codes)
     {
         if (labels.Count != 0 && codes is [{ Effective: CCodePhrase { TerminologyId.Length: > 0, CodeList: [var code] } fixedCode }])
         {
             choices.UnionWith(labels.Select(label => new PlannedOccurrence.LocatableName(label, fixedCode.TerminologyId, code)));
-            return;
+            return false;
         }
 
-        if (context.Language?.CodeString is not { } language)
-        {
-            return;
-        }
-
+        var language = context.Language?.CodeString;
+        var hasUnresolvedCode = false;
         foreach (var codeNode in codes)
         {
-            if (codeNode.Effective is not CCodePhrase { TerminologyId: "local" } local)
+            if (codeNode.Effective is not CCodePhrase phrase)
             {
                 continue;
             }
 
-            foreach (var localCode in local.CodeList)
+            foreach (var codeValue in phrase.CodeList)
             {
                 // A node's own term labels the structural slot, not any of its allowed defining codes.
-                var label = template.TermText(codeNode.Archetype, localCode, language);
-                if (!string.IsNullOrWhiteSpace(label) && (labels.Count == 0 || labels.Contains(label)))
+                var label = phrase.TerminologyId == "local" && language is not null
+                    ? template.TermText(codeNode.Archetype, codeValue, language)
+                    : null;
+                // A missing label is unresolved; a known label excluded by the literal list is not.
+                if (string.IsNullOrWhiteSpace(label))
                 {
-                    choices.Add(new PlannedOccurrence.LocatableName(label, local.TerminologyId, localCode));
+                    hasUnresolvedCode = true;
+                }
+                else if (labels.Count == 0 || labels.Contains(label))
+                {
+                    choices.Add(new PlannedOccurrence.LocatableName(label, phrase.TerminologyId, codeValue));
                 }
             }
         }
+
+        return hasUnresolvedCode;
     }
 
     private static TemplateDescent AdmittedChildren(TemplateNode node, string attribute)

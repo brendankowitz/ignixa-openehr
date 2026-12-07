@@ -33,6 +33,32 @@ public class CompositionBuilderTests
     private const string PinnedPulseRate = PinnedPulseEvent + "/data[at0001]/items[at0004]";
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenR6cPulseNameWithOneMissingTerm_WhenBinding_ThenOnlyAnExplicitLabelCanSelectTheKnownCode(bool selectName)
+    {
+        var template = ModifyFixture(PinnedFixture, (document, ns) =>
+        {
+            var pulse = document.Descendants(ns + "children").Single(node =>
+                (string?)node.Element(ns + "archetype_id")?.Element(ns + "value") == "openEHR-EHR-OBSERVATION.pulse.v1");
+            pulse.Elements(ns + "term_definitions").Single(term => (string?)term.Attribute("code") == "at1027").Remove();
+        });
+
+        if (!selectName)
+        {
+            FailsAt(BuildPulseRate(template, PinnedPulseRate), PinnedPulseRate + "/name");
+            return;
+        }
+
+        const string path = PinnedPulseRate + "[name/value='Pulse Rate']";
+        var name = PathReader.Select(Successful(BuildPulseRate(template, path)), Parse(path)).ShouldHaveSingleItem()
+            .Node.ShouldBeOfType<Element>().Name.ShouldBeOfType<DvCodedText>();
+        name.Value.ShouldBe("Pulse Rate");
+        name.DefiningCode!.TerminologyId!.Value.ShouldBe("local");
+        name.DefiningCode.CodeString.ShouldBe("at1026");
+    }
+
+    [Theory]
     [InlineData("Pulse Rate", "at1026")]
     [InlineData("Heart Rate", "at1027")]
     public void GivenPinnedCodeOnlyPulseName_WhenSelectingScopedLabel_ThenTheMatchingCodeIsMaterialized(string label, string code)
