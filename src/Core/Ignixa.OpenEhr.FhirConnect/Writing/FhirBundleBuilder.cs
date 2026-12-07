@@ -135,7 +135,7 @@ public sealed partial class FhirBundleBuilder
             }
 
             // R4 bdl-7: fullUrl is unique per resource version, so entries with distinct meta.versionId may share it.
-            if (fullUrl is not null && !fullUrls.Add((fullUrl, versionId)))
+            if (fullUrl is not null && !fullUrls.Add((fullUrl.OriginalString, versionId)))
             {
                 ReportFullUrl(WriteFailure.Conflict("another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl"), entry.Origin);
                 fullUrl = null;
@@ -144,7 +144,7 @@ public sealed partial class FhirBundleBuilder
             var json = new JsonObject();
             if (fullUrl is not null)
             {
-                json["fullUrl"] = fullUrl;
+                json["fullUrl"] = fullUrl.OriginalString;
             }
 
             json["resource"] = final;
@@ -163,10 +163,10 @@ public sealed partial class FhirBundleBuilder
     [GeneratedRegex(@"\A[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex FhirIdPattern();
 
-    [GeneratedRegex(@"\Aurn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\A(?i:urn:uuid:)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex UuidUrnPattern();
 
-    [GeneratedRegex(@"\Aurn:oid:[0-2](\.(0|[1-9][0-9]*))+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\A(?i:urn:oid:)[0-2](\.(0|[1-9][0-9]*))+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex OidUrnPattern();
 
     /// <summary>The <c>{ResourceType}/{id}</c> tail of a RESTful URL's path.</summary>
@@ -178,15 +178,14 @@ public sealed partial class FhirBundleBuilder
     /// must name the resource's final type and id; other URLs (urn:uuid, urn:oid, non-RESTful) name nothing to check.
     /// The URL is parsed: the scheme is compared without case and only the path (not query or fragment) is read.
     /// </summary>
-    private static bool NamesResource(string fullUrl, JsonObject resource)
+    private static bool NamesResource(Uri fullUrl, JsonObject resource)
     {
-        if (!Uri.TryCreate(fullUrl, UriKind.Absolute, out var uri)
-            || !(string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        if (fullUrl.Scheme != Uri.UriSchemeHttp && fullUrl.Scheme != Uri.UriSchemeHttps)
         {
             return true;
         }
 
-        var tail = RestfulTailPattern().Match(uri.AbsolutePath);
+        var tail = RestfulTailPattern().Match(fullUrl.AbsolutePath);
         if (!tail.Success || !R4Schema.IsConcreteResource(tail.Groups["type"].Value))
         {
             return true;
@@ -229,14 +228,24 @@ public sealed partial class FhirBundleBuilder
     private void ReportInvalidEntry(string problem, string path, FhirWriteOrigin origin) =>
         _issues.Add(WriteFailure.Schema($"{problem}, so this entry is omitted").ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
 
-    /// <summary>Returns why <paramref name="fullUrl"/> cannot be an R4 Bundle fullUrl, or null when it can.</summary>
-    private static string? FullUrlProblem(string fullUrl) =>
-        fullUrl.Any(char.IsWhiteSpace) ? "contains whitespace"
-        : !Uri.TryCreate(fullUrl, UriKind.Absolute, out _) ? "is not an absolute URI"
-        : fullUrl.Contains("/_history/", StringComparison.Ordinal) ? "is version-specific (/_history/), but a fullUrl must be version-independent"
-        : fullUrl.StartsWith("urn:uuid:", StringComparison.Ordinal) && !UuidUrnPattern().IsMatch(fullUrl) ? "is not a valid urn:uuid (lower-case hyphenated UUID)"
-        : fullUrl.StartsWith("urn:oid:", StringComparison.Ordinal) && !OidUrnPattern().IsMatch(fullUrl) ? "is not a valid urn:oid"
-        : null;
+    private static string? FullUrlProblem(Uri uri)
+    {
+        var path = uri.AbsolutePath;
+        if (path.Contains("/_history/", StringComparison.Ordinal))
+        {
+            return "is version-specific (/_history/), but a fullUrl must be version-independent";
+        }
+
+        if (uri.Scheme != "urn")
+        {
+            return null;
+        }
+
+        // The scheme and namespace are case-insensitive, not the R4 lexical form of the identifier.
+        return path.StartsWith("uuid:", StringComparison.OrdinalIgnoreCase) && !UuidUrnPattern().IsMatch(uri.OriginalString) ? "is not a valid urn:uuid (lower-case hyphenated UUID)"
+            : path.StartsWith("oid:", StringComparison.OrdinalIgnoreCase) && !OidUrnPattern().IsMatch(uri.OriginalString) ? "is not a valid urn:oid"
+            : null;
+    }
 
     private string? ValidLogicalId(string? logicalId, FhirWriteOrigin origin, string resourceType)
     {
@@ -249,11 +258,20 @@ public sealed partial class FhirBundleBuilder
         return null;
     }
 
-    private string? ValidFullUrl(string? fullUrl, FhirWriteOrigin origin)
+    private Uri? ValidFullUrl(string? fullUrl, FhirWriteOrigin origin)
     {
-        if (fullUrl is null || FullUrlProblem(fullUrl) is not { } problem)
+        if (fullUrl is null)
         {
-            return fullUrl;
+            return null;
+        }
+
+        Uri? uri = null;
+        var problem = fullUrl.Any(char.IsWhiteSpace) ? "contains whitespace"
+            : !Uri.TryCreate(fullUrl, UriKind.Absolute, out uri) ? "is not an absolute URI"
+            : FullUrlProblem(uri);
+        if (problem is null)
+        {
+            return uri;
         }
 
         ReportFullUrl(WriteFailure.InvalidValue($"the fullUrl {problem}, so the entry gets no fullUrl"), origin);
@@ -300,5 +318,5 @@ public sealed partial class FhirBundleBuilder
     }
 
     /// <summary>One entry: a copied resource or an inline writer, with its origin and validated identity.</summary>
-    private sealed record Entry(JsonObject? Resource, FhirTargetWriter? Inline, FhirWriteOrigin Origin, string? LogicalId, string? FullUrl);
+    private sealed record Entry(JsonObject? Resource, FhirTargetWriter? Inline, FhirWriteOrigin Origin, string? LogicalId, Uri? FullUrl);
 }

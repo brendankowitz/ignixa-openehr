@@ -55,9 +55,13 @@ public class FhirBundleBuilderTests
     [InlineData(null, "not a uri")]
     [InlineData(null, "https://example.org/fhir/Patient/p 1")]
     [InlineData(null, "https://example.org/fhir/Patient/p1/_history/2")]
+    [InlineData(null, "https://example.org/fhir/Patient/p1/%5Fhistory/2")]
     [InlineData(null, "urn:uuid:not-a-uuid")]
     [InlineData(null, "urn:uuid:6F1A2B3C-4D5E-4F60-8A7B-9C0D1E2F3A4B")]
     [InlineData(null, "urn:oid:1.2.x")]
+    [InlineData(null, "URN:UUID:not-a-uuid")]
+    [InlineData(null, "urn:UuId:6F1A2B3C-4D5E-4F60-8A7B-9C0D1E2F3A4B")]
+    [InlineData(null, "UrN:OiD:1.02.3")]
     public void GivenInvalidLogicalIdOrFullUrl_WhenAdding_ThenInvalidValueIssueAndTheEntryIsKeptWithoutIt(string? logicalId, string? fullUrl)
     {
         var bundle = new FhirBundleBuilder(_session.Issues);
@@ -67,6 +71,34 @@ public class FhirBundleBuilderTests
         var issue = _session.SingleIssue();
         (issue.Severity, issue.Code, issue.File, issue.Line).ShouldBe((FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InvalidValue, "test.yml", 3));
         bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Patient","active":true}}]}""");
+    }
+
+    [Theory]
+    [InlineData("https://example.org/Patient/p1?path=/_history/2")]
+    [InlineData("https://example.org/Patient/p1#/_history/2")]
+    public void GivenVersionIndependentPath_WhenQueryOrFragmentMentionsHistory_ThenTheFullUrlIsPreserved(string fullUrl)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","id":"p1"}"""), WriterSession.Origin, fullUrl: fullUrl);
+
+        bundle.Build()["entry"]![0]!["fullUrl"]!.GetValue<string>().ShouldBe(fullUrl);
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("URN:UUID:" + Uuid, "URN:UUID:" + Uuid + "?extra")]
+    [InlineData("uRn:OiD:1.2.3", "uRn:OiD:1.2.3#extra")]
+    public void GivenMixedCaseUrnPrefix_WhenValidating_ThenOnlyTheExactNamespaceSpecificValueIsAccepted(string valid, string invalid)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        var resource = Resource("""{"resourceType":"Patient","id":"p1"}""");
+        bundle.AddEntry(resource, WriterSession.Origin, fullUrl: valid);
+        bundle.AddEntry(resource, WriterSession.Origin, fullUrl: invalid);
+
+        var entries = bundle.Build()["entry"]!.AsArray();
+        entries[0]!["fullUrl"]!.GetValue<string>().ShouldBe(valid);
+        entries[1]!.AsObject().ContainsKey("fullUrl").ShouldBeFalse();
+        _session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.fullUrl");
     }
 
     [Fact]
