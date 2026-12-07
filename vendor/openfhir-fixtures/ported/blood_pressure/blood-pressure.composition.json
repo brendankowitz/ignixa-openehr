@@ -1,0 +1,1062 @@
+{
+  "_type": "COMPOSITION",
+  "name": {
+    "_type": "DV_TEXT",
+    "value": "Blood Pressure"
+  },
+  "archetype_node_id": "openEHR-EHR-COMPOSITION.blood_pressure.v0",
+  "archetype_details": {
+    "_type": "ARCHETYPED",
+    "archetype_id": {
+      "_type": "ARCHETYPE_ID",
+      "value": "openEHR-EHR-COMPOSITION.blood_pressure.v0"
+    },
+    "template_id": {
+      "_type": "TEMPLATE_ID",
+      "value": "Blood Pressure"
+    },
+    "rm_version": "1.0.4"
+  },
+  "uid": {
+    "_type": "OBJECT_VERSION_ID",
+    "value": "40199372-4084-4c31-a169-b513b34e1ccc::local.ehrbase.org::1"
+  },
+  "language": {
+    "_type": "CODE_PHRASE",
+    "terminology_id": {
+      "_type": "TERMINOLOGY_ID",
+      "value": "ISO_639-1"
+    },
+    "code_string": "en"
+  },
+  "territory": {
+    "_type": "CODE_PHRASE",
+    "terminology_id": {
+      "_type": "TERMINOLOGY_ID",
+      "value": "ISO_3166-1"
+    },
+    "code_string": "DE"
+  },
+  "category": {
+    "_type": "DV_CODED_TEXT",
+    "value": "event",
+    "defining_code": {
+      "_type": "CODE_PHRASE",
+      "terminology_id": {
+        "_type": "TERMINOLOGY_ID",
+        "value": "openehr"
+      },
+      "code_string": "433"
+    }
+  },
+  "composer": {
+    "_type": "PARTY_IDENTIFIED",
+    "name": "Max Mustermann"
+  },
+  "context": {
+    "_type": "EVENT_CONTEXT",
+    "start_time": {
+      "_type": "DV_DATE_TIME",
+      "value": "2022-02-03T04:05:06"
+    },
+    "end_time": {
+      "_type": "DV_DATE_TIME",
+      "value": "2022-02-03T04:05:06"
+    },
+    "setting": {
+      "_type": "DV_CODED_TEXT",
+      "value": "home",
+      "defining_code": {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {
+          "_type": "TERMINOLOGY_ID",
+          "value": "openehr"
+        },
+        "code_string": "225"
+      }
+    },
+    "health_care_facility": {
+      "_type": "PARTY_IDENTIFIED",
+      "name": "DOE, John"
+    }
+  },
+  "content": [
+    {
+      "_type": "OBSERVATION",
+      "name": {
+        "_type": "DV_TEXT",
+        "value": "Blood pressure"
+      },
+      "archetype_node_id": "openEHR-EHR-OBSERVATION.blood_pressure.v2",
+      "archetype_details": {
+        "_type": "ARCHETYPED",
+        "archetype_id": {
+          "_type": "ARCHETYPE_ID",
+          "value": "openEHR-EHR-OBSERVATION.blood_pressure.v2"
+        },
+        "rm_version": "1.0.4"
+      },
+      "language": {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {
+          "_type": "TERMINOLOGY_ID",
+          "value": "ISO_639-1"
+        },
+        "code_string": "en"
+      },
+      "encoding": {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {
+          "_type": "TERMINOLOGY_ID",
+          "value": "IANA_character-sets"
+        },
+        "code_string": "UTF-8"
+      },
+      "subject": {
+        "_type": "PARTY_SELF"
+      },
+      "workflow_id": {
+        "_type": "OBJECT_REF",
+        "namespace": "unknown",
+        "type": "ANY",
+        "id": {
+          "_type": "GENERIC_ID",
+          "value": "4f50f151-287b-3add-970f-739a56814a38",
+          "scheme": "scheme"
+        }
+      },
+      "guideline_id": {
+        "_type": "OBJECT_REF",
+        "namespace": "unknown",
+        "type": "ANY",
+        "id": {
+          "_type": "GENERIC_ID",
+          "value": "9aa54688-cfd4-3783-8cf4-f9467aafa263",
+          "scheme": "scheme"
+        }
+      },
+      "other_participations": [
+        {
+          "_type": "PARTICIPATION",
+          "function": {
+            "_type": "DV_TEXT",
+            "value": "val0"
+          },
+          "performer": {
+            "_type": "PARTY_IDENTIFIED",
+            "external_ref": {
+              "_type": "PARTY_REF",
+              "namespace": "namespace0",
+              "type": "PARTY",
+              "id": {
+                "_type": "GENERIC_ID",
+                "value": "value0"
+              }
+            },
+            "name": "name0",
+            "identifiers": [
+              {
+                "_type": "DV_IDENTIFIER",
+                "assigner": "assigner0"
+              }
+            ]
+          }
+        },
+        {
+          "_type": "PARTICIPATION",
+          "function": {
+            "_type": "DV_TEXT",
+            "value": "val1"
+          },
+          "performer": {
+            "_type": "PARTY_IDENTIFIED",
+            "external_ref": {
+              "_type": "PARTY_REF",
+              "namespace": "namespace1",
+              "type": "PARTY",
+              "id": {
+                "_type": "GENERIC_ID",
+                "value": "value1"
+              }
+            },
+            "name": "name1",
+            "identifiers": [
+              {
+                "_type": "DV_IDENTIFIER",
+                "assigner": "assigner1"
+              }
+            ]
+          }
+        }
+      ],
+      "data": {
+        "_type": "HISTORY",
+        "name": {
+          "_type": "DV_TEXT",
+          "value": "History"
+        },
+        "archetype_node_id": "at0001",
+        "events": [
+          {
+            "_type": "INTERVAL_EVENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Any event"
+            },
+            "archetype_node_id": "at0006",
+            "time": {
+              "_type": "DV_DATE_TIME",
+              "value": "2022-02-03T04:05:06"
+            },
+            "data": {
+              "_type": "ITEM_TREE",
+              "name": {
+                "_type": "DV_TEXT",
+                "value": "blood pressure"
+              },
+              "archetype_node_id": "at0003",
+              "items": [
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Systolic"
+                  },
+                  "archetype_node_id": "at0004",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Diastolic"
+                  },
+                  "archetype_node_id": "at0005",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 501.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Mean arterial pressure"
+                  },
+                  "archetype_node_id": "at1006",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Pulse pressure"
+                  },
+                  "archetype_node_id": "at1007",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Clinical interpretation"
+                  },
+                  "archetype_node_id": "at1059",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "This is interpreted as 0th clin interpretation"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Comment"
+                  },
+                  "archetype_node_id": "at0033",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "First bp"
+                  }
+                }
+              ]
+            },
+            "state": {
+              "_type": "ITEM_TREE",
+              "name": {
+                "_type": "DV_TEXT",
+                "value": "state structure"
+              },
+              "archetype_node_id": "at0007",
+              "items": [
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Position"
+                  },
+                  "archetype_node_id": "at0008",
+                  "value": {
+                    "_type": "DV_CODED_TEXT",
+                    "value": "Standing",
+                    "defining_code": {
+                      "_type": "CODE_PHRASE",
+                      "terminology_id": {
+                        "_type": "TERMINOLOGY_ID",
+                        "value": "local"
+                      },
+                      "code_string": "at1000"
+                    }
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Confounding factors"
+                  },
+                  "archetype_node_id": "at1052",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "Lorem ipsum"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Sleep status"
+                  },
+                  "archetype_node_id": "at1043",
+                  "value": {
+                    "_type": "DV_CODED_TEXT",
+                    "value": "Awake",
+                    "defining_code": {
+                      "_type": "CODE_PHRASE",
+                      "terminology_id": {
+                        "_type": "TERMINOLOGY_ID",
+                        "value": "local"
+                      },
+                      "code_string": "at1044"
+                    }
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Tilt"
+                  },
+                  "archetype_node_id": "at1005",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 0.0,
+                    "units": "deg"
+                  }
+                }
+              ]
+            },
+            "width": {
+              "_type": "DV_DURATION",
+              "value": "PT42H"
+            },
+            "math_function": {
+              "_type": "DV_CODED_TEXT",
+              "value": "minimum",
+              "defining_code": {
+                "_type": "CODE_PHRASE",
+                "terminology_id": {
+                  "_type": "TERMINOLOGY_ID",
+                  "value": "openehr"
+                },
+                "code_string": "145"
+              }
+            }
+          },
+          {
+            "_type": "POINT_EVENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Any event"
+            },
+            "archetype_node_id": "at0006",
+            "time": {
+              "_type": "DV_DATE_TIME",
+              "value": "2022-02-03T04:05:06"
+            },
+            "data": {
+              "_type": "ITEM_TREE",
+              "name": {
+                "_type": "DV_TEXT",
+                "value": "blood pressure"
+              },
+              "archetype_node_id": "at0003",
+              "items": [
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Systolic"
+                  },
+                  "archetype_node_id": "at0004",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 600.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Diastolic"
+                  },
+                  "archetype_node_id": "at0005",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 502.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Mean arterial pressure"
+                  },
+                  "archetype_node_id": "at1006",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Pulse pressure"
+                  },
+                  "archetype_node_id": "at1007",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Comment"
+                  },
+                  "archetype_node_id": "at0033",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "Second bp"
+                  }
+                }
+              ]
+            },
+            "state": {
+              "_type": "ITEM_TREE",
+              "name": {
+                "_type": "DV_TEXT",
+                "value": "state structure"
+              },
+              "archetype_node_id": "at0007",
+              "items": [
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Position"
+                  },
+                  "archetype_node_id": "at0008",
+                  "value": {
+                    "_type": "DV_CODED_TEXT",
+                    "value": "Standing",
+                    "defining_code": {
+                      "_type": "CODE_PHRASE",
+                      "terminology_id": {
+                        "_type": "TERMINOLOGY_ID",
+                        "value": "local"
+                      },
+                      "code_string": "at1000"
+                    }
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Confounding factors"
+                  },
+                  "archetype_node_id": "at1052",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "Lorem ipsum"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Sleep status"
+                  },
+                  "archetype_node_id": "at1043",
+                  "value": {
+                    "_type": "DV_CODED_TEXT",
+                    "value": "Awake",
+                    "defining_code": {
+                      "_type": "CODE_PHRASE",
+                      "terminology_id": {
+                        "_type": "TERMINOLOGY_ID",
+                        "value": "local"
+                      },
+                      "code_string": "at1044"
+                    }
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Tilt"
+                  },
+                  "archetype_node_id": "at1005",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 0.0,
+                    "units": "deg"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "_type": "INTERVAL_EVENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Any event"
+            },
+            "archetype_node_id": "at0006",
+            "time": {
+              "_type": "DV_DATE_TIME",
+              "value": "2022-02-03T04:05:06"
+            },
+            "data": {
+              "_type": "ITEM_TREE",
+              "name": {
+                "_type": "DV_TEXT",
+                "value": "blood pressure"
+              },
+              "archetype_node_id": "at0003",
+              "items": [
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Systolic"
+                  },
+                  "archetype_node_id": "at0004",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 700.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Diastolic"
+                  },
+                  "archetype_node_id": "at0005",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 503.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Mean arterial pressure"
+                  },
+                  "archetype_node_id": "at1006",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Pulse pressure"
+                  },
+                  "archetype_node_id": "at1007",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Clinical interpretation"
+                  },
+                  "archetype_node_id": "at1059",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "This is interpreted as 2th clin interpretation"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Comment"
+                  },
+                  "archetype_node_id": "at0033",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "Third bp"
+                  }
+                }
+              ]
+            },
+            "state": {
+              "_type": "ITEM_TREE",
+              "name": {
+                "_type": "DV_TEXT",
+                "value": "state structure"
+              },
+              "archetype_node_id": "at0007",
+              "items": [
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Position"
+                  },
+                  "archetype_node_id": "at0008",
+                  "value": {
+                    "_type": "DV_CODED_TEXT",
+                    "value": "Standing",
+                    "defining_code": {
+                      "_type": "CODE_PHRASE",
+                      "terminology_id": {
+                        "_type": "TERMINOLOGY_ID",
+                        "value": "local"
+                      },
+                      "code_string": "at1000"
+                    }
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Confounding factors"
+                  },
+                  "archetype_node_id": "at1052",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "Lorem ipsum"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Sleep status"
+                  },
+                  "archetype_node_id": "at1043",
+                  "value": {
+                    "_type": "DV_CODED_TEXT",
+                    "value": "Awake",
+                    "defining_code": {
+                      "_type": "CODE_PHRASE",
+                      "terminology_id": {
+                        "_type": "TERMINOLOGY_ID",
+                        "value": "local"
+                      },
+                      "code_string": "at1044"
+                    }
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Tilt"
+                  },
+                  "archetype_node_id": "at1005",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 0.0,
+                    "units": "deg"
+                  }
+                }
+              ]
+            },
+            "width": {
+              "_type": "DV_DURATION",
+              "value": "PT42H"
+            },
+            "math_function": {
+              "_type": "DV_CODED_TEXT",
+              "value": "minimum",
+              "defining_code": {
+                "_type": "CODE_PHRASE",
+                "terminology_id": {
+                  "_type": "TERMINOLOGY_ID",
+                  "value": "openehr"
+                },
+                "code_string": "145"
+              }
+            }
+          },
+          {
+            "_type": "INTERVAL_EVENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "24 hour average"
+            },
+            "archetype_node_id": "at1042",
+            "time": {
+              "_type": "DV_DATE_TIME",
+              "value": "2022-02-03T04:05:06"
+            },
+            "data": {
+              "_type": "ITEM_TREE",
+              "name": {
+                "_type": "DV_TEXT",
+                "value": "blood pressure"
+              },
+              "archetype_node_id": "at0003",
+              "items": [
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Systolic"
+                  },
+                  "archetype_node_id": "at0004",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Diastolic"
+                  },
+                  "archetype_node_id": "at0005",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Mean arterial pressure"
+                  },
+                  "archetype_node_id": "at1006",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Pulse pressure"
+                  },
+                  "archetype_node_id": "at1007",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 500.0,
+                    "units": "mm[Hg]"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Clinical interpretation"
+                  },
+                  "archetype_node_id": "at1059",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "Lorem ipsum"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Comment"
+                  },
+                  "archetype_node_id": "at0033",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "Lorem ipsum"
+                  }
+                }
+              ]
+            },
+            "state": {
+              "_type": "ITEM_TREE",
+              "name": {
+                "_type": "DV_TEXT",
+                "value": "state structure"
+              },
+              "archetype_node_id": "at0007",
+              "items": [
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Position"
+                  },
+                  "archetype_node_id": "at0008",
+                  "value": {
+                    "_type": "DV_CODED_TEXT",
+                    "value": "Standing",
+                    "defining_code": {
+                      "_type": "CODE_PHRASE",
+                      "terminology_id": {
+                        "_type": "TERMINOLOGY_ID",
+                        "value": "local"
+                      },
+                      "code_string": "at1000"
+                    }
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Confounding factors"
+                  },
+                  "archetype_node_id": "at1052",
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "Lorem ipsum"
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Sleep status"
+                  },
+                  "archetype_node_id": "at1043",
+                  "value": {
+                    "_type": "DV_CODED_TEXT",
+                    "value": "Awake",
+                    "defining_code": {
+                      "_type": "CODE_PHRASE",
+                      "terminology_id": {
+                        "_type": "TERMINOLOGY_ID",
+                        "value": "local"
+                      },
+                      "code_string": "at1044"
+                    }
+                  }
+                },
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "Tilt"
+                  },
+                  "archetype_node_id": "at1005",
+                  "value": {
+                    "_type": "DV_QUANTITY",
+                    "magnitude": 0.0,
+                    "units": "deg"
+                  }
+                }
+              ]
+            },
+            "width": {
+              "_type": "DV_DURATION",
+              "value": "PT24H"
+            },
+            "math_function": {
+              "_type": "DV_CODED_TEXT",
+              "value": "mean",
+              "defining_code": {
+                "_type": "CODE_PHRASE",
+                "terminology_id": {
+                  "_type": "TERMINOLOGY_ID",
+                  "value": "openehr"
+                },
+                "code_string": "146"
+              }
+            }
+          }
+        ],
+        "origin": {
+          "_type": "DV_DATE_TIME",
+          "value": "2022-02-03T04:05:06"
+        }
+      },
+      "protocol": {
+        "_type": "ITEM_TREE",
+        "name": {
+          "_type": "DV_TEXT",
+          "value": "Tree"
+        },
+        "archetype_node_id": "at0011",
+        "items": [
+          {
+            "_type": "ELEMENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Cuff size"
+            },
+            "archetype_node_id": "at0013",
+            "value": {
+              "_type": "DV_CODED_TEXT",
+              "value": "Adult Thigh",
+              "defining_code": {
+                "_type": "CODE_PHRASE",
+                "terminology_id": {
+                  "_type": "TERMINOLOGY_ID",
+                  "value": "local"
+                },
+                "code_string": "at0015"
+              }
+            }
+          },
+          {
+            "_type": "ELEMENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Location of measurement"
+            },
+            "archetype_node_id": "at0014",
+            "value": {
+              "_type": "DV_CODED_TEXT",
+              "value": "Right arm",
+              "defining_code": {
+                "_type": "CODE_PHRASE",
+                "terminology_id": {
+                  "_type": "TERMINOLOGY_ID",
+                  "value": "local"
+                },
+                "code_string": "at0025"
+              }
+            }
+          },
+          {
+            "_type": "ELEMENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Method"
+            },
+            "archetype_node_id": "at1035",
+            "value": {
+              "_type": "DV_CODED_TEXT",
+              "value": "Auscultation",
+              "defining_code": {
+                "_type": "CODE_PHRASE",
+                "terminology_id": {
+                  "_type": "TERMINOLOGY_ID",
+                  "value": "local"
+                },
+                "code_string": "at1036"
+              }
+            }
+          },
+          {
+            "_type": "ELEMENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Mean arterial pressure formula"
+            },
+            "archetype_node_id": "at1038",
+            "value": {
+              "_type": "DV_TEXT",
+              "value": "Lorem ipsum"
+            }
+          },
+          {
+            "_type": "ELEMENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Systolic pressure formula"
+            },
+            "archetype_node_id": "at1054",
+            "value": {
+              "_type": "DV_TEXT",
+              "value": "Lorem ipsum"
+            }
+          },
+          {
+            "_type": "ELEMENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Diastolic pressure formula"
+            },
+            "archetype_node_id": "at1055",
+            "value": {
+              "_type": "DV_TEXT",
+              "value": "Lorem ipsum"
+            }
+          },
+          {
+            "_type": "ELEMENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Diastolic endpoint"
+            },
+            "archetype_node_id": "at1010",
+            "value": {
+              "_type": "DV_CODED_TEXT",
+              "value": "Phase IV",
+              "defining_code": {
+                "_type": "CODE_PHRASE",
+                "terminology_id": {
+                  "_type": "TERMINOLOGY_ID",
+                  "value": "local"
+                },
+                "code_string": "at1011"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
