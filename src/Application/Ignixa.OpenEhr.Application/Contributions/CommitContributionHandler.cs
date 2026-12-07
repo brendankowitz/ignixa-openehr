@@ -54,6 +54,12 @@ public sealed class CommitContributionHandler(
         for (int i = 0; i < versions.Count; i++)
         {
             string label = string.Create(CultureInfo.InvariantCulture, $"versions[{i}]");
+            if (versions[i] is null)
+            {
+                errors.Add($"{label}: the version is missing.");
+                continue;
+            }
+
             OpenEhrResult<VersionPlan> plan = VersionPlan.ContributionVersion(versions[i]);
             if (!plan.IsSuccess)
             {

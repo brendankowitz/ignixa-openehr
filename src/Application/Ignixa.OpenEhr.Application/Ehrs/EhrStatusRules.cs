@@ -27,19 +27,20 @@ internal static class EhrStatusRules
     /// <summary>
     /// Checks the status (adding to <paramref name="errors"/>), gives it a PARTY_SELF subject when it has none, and
     /// returns the subject the EHR is linked to: the external reference's namespace and id, or null without one. An
-    /// external reference must have both, since a partial one could never be found again by subject.
+    /// external reference must have both, since a partial one could never be found again by subject. Missing (null)
+    /// RM-mandatory attributes are left to the RM mandatory check; this only rejects present but empty ones.
     /// </summary>
     public static SubjectKey? Prepare(EhrStatus status, List<string> errors)
     {
         ArgumentNullException.ThrowIfNull(status);
-        if (string.IsNullOrEmpty(status.ArchetypeNodeId))
+        if (status.ArchetypeNodeId is { Length: 0 })
         {
-            errors.Add("EHR_STATUS.archetype_node_id is required.");
+            errors.Add("EHR_STATUS.archetype_node_id must not be empty.");
         }
 
-        if (string.IsNullOrEmpty(status.Name?.Value))
+        if (status.Name?.Value is { Length: 0 })
         {
-            errors.Add("EHR_STATUS.name is required.");
+            errors.Add("EHR_STATUS.name must not be empty.");
         }
 
         status.Subject ??= new PartySelf();

@@ -41,16 +41,19 @@ internal sealed record VersionPlan(
 {
     public static OpenEhrResult<VersionPlan> NewComposition(Composition composition, AuditInput audit)
     {
-        Composition data = ContentSnapshot.Of(composition);
-        return Combine([], VersionOperation.Create, audit, a => new VersionPlan(
+        Composition data = ContentForCreate(composition);
+        List<string> errors = [];
+        CheckMandatory(data, errors);
+        return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
             VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, null, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> NewEhrStatus(EhrStatus status, AuditInput audit)
     {
-        EhrStatus data = ContentSnapshot.Of(status);
+        EhrStatus data = ContentForCreate(status);
         List<string> errors = [];
         SubjectKey? subject = EhrStatusRules.Prepare(data, errors);
+        CheckMandatory(data, errors);
         return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
             VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, data, subject, a, KindFromRoute: true));
     }
@@ -62,6 +65,7 @@ internal sealed record VersionPlan(
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
         AddError(errors, CheckDeclaredUid(data, targetUid));
+        CheckMandatory(data, errors);
         return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, data, null, a, KindFromRoute: true));
     }
@@ -80,6 +84,7 @@ internal sealed record VersionPlan(
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
         SubjectKey? subject = EhrStatusRules.Prepare(data, errors);
+        CheckMandatory(data, errors);
         return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.EhrStatus, null, preceding!.Uid, data, subject, a, KindFromRoute: true));
     }
@@ -105,6 +110,11 @@ internal sealed record VersionPlan(
         if (operation == VersionOperation.Update && preceding is not null && data is not null)
         {
             AddError(errors, CheckDeclaredUid(data, preceding.ObjectUid));
+        }
+
+        if (data is not null)
+        {
+            CheckMandatory(data, errors);
         }
 
         return Combine(errors, operation, input.Audit, a => new VersionPlan(
@@ -144,6 +154,21 @@ internal sealed record VersionPlan(
         }
     }
 
+    // A create's uid is always set by the committer to the new version uid, so whatever the caller sent is dropped
+    // before validation: the content is then checked as it will be committed (LOCATABLE.uid being optional).
+    private static T ContentForCreate<T>(T content)
+        where T : Locatable
+    {
+        T copy = ContentSnapshot.Of(content);
+        copy.Uid = null;
+        return copy;
+    }
+
+    // Runs on the plan's copy once the server's defaults are in place (a PARTY_SELF subject, a create's uid dropped), so
+    // only what the caller left out is reported, at its RM path.
+    private static void CheckMandatory(Locatable data, List<string> errors) =>
+        errors.AddRange(RmValidator.CheckMandatory(data).Select(issue => $"{issue.Path}: {issue.Message}"));
+
     private static Preceding? ReadContributionPreceding(VersionOperation operation, ObjectVersionId? uid, List<string> errors)
     {
         if (operation == VersionOperation.Create)
@@ -173,7 +198,10 @@ internal sealed record VersionPlan(
             case (VersionOperation.Delete, _):
                 return (VersionedObjectKind.Composition, null, null);
             case (_, Composition composition):
-                return (VersionedObjectKind.Composition, ContentSnapshot.Of(composition), null);
+                return (
+                    VersionedObjectKind.Composition,
+                    operation == VersionOperation.Create ? ContentForCreate(composition) : ContentSnapshot.Of(composition),
+                    null);
             case (VersionOperation.Update, EhrStatus status):
                 EhrStatus copy = ContentSnapshot.Of(status);
                 return (VersionedObjectKind.EhrStatus, copy, EhrStatusRules.Prepare(copy, errors));
