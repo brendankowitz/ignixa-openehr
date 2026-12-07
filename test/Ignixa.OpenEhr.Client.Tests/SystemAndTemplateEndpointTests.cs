@@ -130,7 +130,8 @@ public sealed class SystemAndTemplateEndpointTests
         OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).ListTemplatesAsync());
 
         exception.StatusCode.ShouldBe(HttpStatusCode.OK);
-        exception.Message.ShouldBe("The openEHR server sent an invalid response to the GET request with status 200 (OK).");
+        exception.Message.ShouldBe("The openEHR server sent an invalid response to the GET request with status 200 (OK): the body could not be read as the expected representation.");
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
     }
 
     [Fact]

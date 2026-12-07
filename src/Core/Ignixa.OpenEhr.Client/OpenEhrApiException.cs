@@ -11,25 +11,30 @@ namespace Ignixa.OpenEhr.Client;
 
 /// <summary>
 /// The server rejected a request (a non-2xx status) or answered it in a way the openEHR REST API does not allow
-/// (an unexpected 2xx status or an unreadable body, with the parse failure as <see cref="Exception.InnerException"/>).
+/// (an unexpected 2xx status or an unreadable body); <see cref="Reason"/> says which.
 /// </summary>
 /// <remarks>
-/// <see cref="Exception.Message"/> names only the method and status: request URIs, identifiers, tokens and the
-/// server's own text can carry patient data or secrets, so they never reach it or <see cref="Exception.ToString"/>.
+/// <see cref="Exception.Message"/> names only the method, the status and the <see cref="Reason"/>: request URIs,
+/// identifiers, tokens and the server's own text can carry patient data or secrets, so they never reach it or
+/// <see cref="Exception.ToString"/>. For the same reason an unreadable body's parse failure is not kept as the
+/// <see cref="Exception.InnerException"/>: its message quotes the server's property names and values.
 /// The server's text is available through <see cref="ServerMessage"/> and <see cref="Errors"/> for callers that
 /// decide where it may be logged.
 /// </remarks>
 [SuppressMessage("Design", "CA1032:Implement standard exception constructors", Justification = "Every instance must carry the HTTP status; only the client creates it.")]
 public sealed class OpenEhrApiException : Exception
 {
-    private OpenEhrApiException(string message, HttpStatusCode statusCode, string? etag, Exception? innerException)
-        : base(message, innerException)
+    private OpenEhrApiException(string message, OpenEhrFailureReason reason, OpenEhrResponse metadata)
+        : base(message)
     {
-        StatusCode = statusCode;
-        ETag = etag;
+        Reason = reason;
+        StatusCode = metadata.StatusCode;
+        ETag = metadata.ETag;
     }
 
     public HttpStatusCode StatusCode { get; }
+
+    public OpenEhrFailureReason Reason { get; }
 
     /// <summary>The <c>message</c> of an openEHR error body, or null when the body had none.</summary>
     public string? ServerMessage { get; private init; }
@@ -46,7 +51,7 @@ public sealed class OpenEhrApiException : Exception
     internal static OpenEhrApiException Rejected(HttpMethod method, OpenEhrResponse metadata, byte[] body)
     {
         ReadErrorBody(body, out string? message, out int? code, out IReadOnlyList<OpenEhrErrorDetail> errors);
-        return new OpenEhrApiException(Describe("rejected the", method, metadata.StatusCode), metadata.StatusCode, metadata.ETag, innerException: null)
+        return new OpenEhrApiException(Describe("rejected the", method, metadata.StatusCode, "."), OpenEhrFailureReason.Rejected, metadata)
         {
             ServerMessage = message,
             Code = code,
@@ -54,11 +59,16 @@ public sealed class OpenEhrApiException : Exception
         };
     }
 
-    internal static OpenEhrApiException InvalidResponse(HttpMethod method, OpenEhrResponse metadata, Exception? innerException)
-        => new(Describe("sent an invalid response to the", method, metadata.StatusCode), metadata.StatusCode, metadata.ETag, innerException);
+    internal static OpenEhrApiException UnexpectedStatus(HttpMethod method, OpenEhrResponse metadata)
+        => new(Describe(InvalidResponse, method, metadata.StatusCode, ": the request does not allow that status."), OpenEhrFailureReason.UnexpectedStatus, metadata);
 
-    private static string Describe(string what, HttpMethod method, HttpStatusCode status)
-        => string.Create(CultureInfo.InvariantCulture, $"The openEHR server {what} {method.Method} request with status {(int)status} ({status}).");
+    internal static OpenEhrApiException UnreadableBody(HttpMethod method, OpenEhrResponse metadata)
+        => new(Describe(InvalidResponse, method, metadata.StatusCode, ": the body could not be read as the expected representation."), OpenEhrFailureReason.UnreadableBody, metadata);
+
+    private const string InvalidResponse = "sent an invalid response to the";
+
+    private static string Describe(string what, HttpMethod method, HttpStatusCode status, string detail)
+        => string.Create(CultureInfo.InvariantCulture, $"The openEHR server {what} {method.Method} request with status {(int)status} ({status}){detail}");
 
     // Error bodies are best effort: a proxy's HTML page or a non-openEHR JSON shape yields no details, not a new failure.
     private static void ReadErrorBody(byte[] body, out string? message, out int? code, out IReadOnlyList<OpenEhrErrorDetail> errors)

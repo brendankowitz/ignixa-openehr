@@ -37,6 +37,8 @@ public sealed class ResponseMetadataTests
         response.LastModified.ShouldBeNull();
         response.PreferenceApplied.ShouldBeNull();
         response.OpenEhrUri.ShouldBeNull();
+        response.OpenEhrVersion.ShouldBeNull();
+        response.OpenEhrAuditDetails.ShouldBeNull();
     }
 
     [Fact]
@@ -87,6 +89,52 @@ public sealed class ResponseMetadataTests
         OpenEhrWriteResponse<Ehr> response = await TestClient.Create(handler).CreateEhrAsync();
 
         response.OpenEhrUri.ShouldBe($"ehr:/{Fixtures.EhrId}");
+    }
+
+    [Theory]
+    [InlineData("openehr-version", "openehr-audit-details")]
+    [InlineData("openEHR-VERSION", "openEHR-AUDIT_DETAILS")]
+    public async Task GivenVersionAndAuditHeaderSpelling_WhenReadingResponse_ThenExposesBoth(string versionHeader, string auditHeader)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrJson, configure: r =>
+        {
+            r.Headers.TryAddWithoutValidation(versionHeader, "lifecycle_state.code_string=\"532\"");
+            r.Headers.TryAddWithoutValidation(auditHeader, "change_type.code_string=\"251\"");
+        });
+
+        OpenEhrResponse<Ehr> response = await TestClient.Create(handler).GetEhrAsync(Fixtures.EhrId);
+
+        response.OpenEhrVersion.ShouldBe("lifecycle_state.code_string=\"532\"");
+        response.OpenEhrAuditDetails.ShouldBe("change_type.code_string=\"251\"");
+    }
+
+    [Fact]
+    public async Task GivenVersionAndAuditHeaders_WhenReadingWriteResponse_ThenExposesBoth()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created, configure: r =>
+        {
+            r.Headers.TryAddWithoutValidation("openehr-version", "lifecycle_state.code_string=\"532\"");
+            r.Headers.TryAddWithoutValidation("openEHR-AUDIT_DETAILS", "change_type.code_string=\"249\"");
+        });
+
+        OpenEhrWriteResponse<Ehr> response = await TestClient.Create(handler).CreateEhrAsync();
+
+        response.OpenEhrVersion.ShouldBe("lifecycle_state.code_string=\"532\"");
+        response.OpenEhrAuditDetails.ShouldBe("change_type.code_string=\"249\"");
+    }
+
+    [Fact]
+    public async Task GivenModernAndLegacyAuditHeaders_WhenReadingResponse_ThenModernWins()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrJson, configure: r =>
+        {
+            r.Headers.TryAddWithoutValidation("openEHR-AUDIT_DETAILS", "change_type.code_string=\"249\"");
+            r.Headers.TryAddWithoutValidation("openehr-audit-details", "change_type.code_string=\"251\"");
+        });
+
+        OpenEhrResponse<Ehr> response = await TestClient.Create(handler).GetEhrAsync(Fixtures.EhrId);
+
+        response.OpenEhrAuditDetails.ShouldBe("change_type.code_string=\"251\"");
     }
 
     [Fact]

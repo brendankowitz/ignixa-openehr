@@ -91,8 +91,9 @@ public sealed class AqlEndpointTests
         OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
             () => TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e")));
 
-        exception.Message.ShouldBe("The openEHR server sent an invalid response to the POST request with status 200 (OK).");
-        exception.InnerException.ShouldNotBeNull();
+        exception.Message.ShouldBe("The openEHR server sent an invalid response to the POST request with status 200 (OK): the body could not be read as the expected representation.");
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.InnerException.ShouldBeNull();
     }
 
     [Fact]

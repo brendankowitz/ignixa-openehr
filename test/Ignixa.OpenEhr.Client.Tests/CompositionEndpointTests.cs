@@ -82,7 +82,8 @@ public sealed class CompositionEndpointTests
             () => TestClient.Create(handler).CreateCompositionAsync(Fixtures.EhrId, Fixtures.Composition()));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.Created);
-        exception.Message.ShouldBe("The openEHR server sent an invalid response to the POST request with status 201 (Created).");
+        exception.Message.ShouldBe("The openEHR server sent an invalid response to the POST request with status 201 (Created): the body could not be read as the expected representation.");
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
         handler.Requests.Count.ShouldBe(1);
     }
 

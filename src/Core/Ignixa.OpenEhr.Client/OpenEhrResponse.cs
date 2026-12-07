@@ -20,6 +20,8 @@ public class OpenEhrResponse
         LastModified = response.Content.Headers.LastModified;
         PreferenceApplied = Raw(response.Headers, "Preference-Applied");
         OpenEhrUri = Raw(response.Headers, "openehr-uri");
+        OpenEhrVersion = Raw(response.Headers, "openehr-version");
+        OpenEhrAuditDetails = Raw(response.Headers, "openehr-audit-details") ?? Raw(response.Headers, "openEHR-AUDIT_DETAILS");
     }
 
     private protected OpenEhrResponse(OpenEhrResponse metadata)
@@ -30,6 +32,8 @@ public class OpenEhrResponse
         LastModified = metadata.LastModified;
         PreferenceApplied = metadata.PreferenceApplied;
         OpenEhrUri = metadata.OpenEhrUri;
+        OpenEhrVersion = metadata.OpenEhrVersion;
+        OpenEhrAuditDetails = metadata.OpenEhrAuditDetails;
     }
 
     public HttpStatusCode StatusCode { get; }
@@ -49,6 +53,18 @@ public class OpenEhrResponse
 
     /// <summary>The <c>openehr-uri</c> header (<c>ehr:/...</c>), matched case-insensitively.</summary>
     public string? OpenEhrUri { get; }
+
+    /// <summary>
+    /// The raw <c>openehr-version</c> header. Header names are case-insensitive, so this also reads the legacy
+    /// spelling <c>openEHR-VERSION</c>.
+    /// </summary>
+    public string? OpenEhrVersion { get; }
+
+    /// <summary>
+    /// The raw <c>openehr-audit-details</c> header or, only when that is absent, its legacy spelling
+    /// <c>openEHR-AUDIT_DETAILS</c>.
+    /// </summary>
+    public string? OpenEhrAuditDetails { get; }
 
     internal static string? ReadETag(HttpResponseHeaders headers)
     {

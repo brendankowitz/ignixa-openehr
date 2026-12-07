@@ -386,16 +386,17 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
 
             if (!expected.Contains(response.StatusCode))
             {
-                throw OpenEhrApiException.InvalidResponse(request.Method, metadata, innerException: null);
+                throw OpenEhrApiException.UnexpectedStatus(request.Method, metadata);
             }
 
             try
             {
                 return complete(metadata, body, response.Content.Headers.ContentType?.MediaType);
             }
-            catch (JsonException exception)
+            catch (JsonException)
             {
-                throw OpenEhrApiException.InvalidResponse(request.Method, metadata, exception);
+                // The parse failure is dropped on purpose: its message quotes server-controlled names and values.
+                throw OpenEhrApiException.UnreadableBody(request.Method, metadata);
             }
         }
     }

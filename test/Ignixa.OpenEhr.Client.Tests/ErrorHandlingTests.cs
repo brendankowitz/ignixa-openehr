@@ -29,6 +29,7 @@ public sealed class ErrorHandlingTests
 
         exception.StatusCode.ShouldBe(status);
         exception.Message.ShouldBe(expectedMessage);
+        exception.Reason.ShouldBe(OpenEhrFailureReason.Rejected);
         exception.ServerMessage.ShouldBe("Something failed");
         exception.Code.ShouldBe(1);
     }
@@ -121,7 +122,8 @@ public sealed class ErrorHandlingTests
         OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).CreateEhrAsync());
 
         exception.StatusCode.ShouldBe(status);
-        exception.Message.ShouldBe($"The openEHR server sent an invalid response to the POST request with status {(int)status} ({status}).");
+        exception.Message.ShouldBe($"The openEHR server sent an invalid response to the POST request with status {(int)status} ({status}): the request does not allow that status.");
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnexpectedStatus);
     }
 
     [Fact]
@@ -131,19 +133,37 @@ public sealed class ErrorHandlingTests
 
         OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).GetEhrAsync(Fixtures.EhrId));
 
-        exception.Message.ShouldBe("The openEHR server sent an invalid response to the GET request with status 204 (NoContent).");
+        exception.Message.ShouldBe("The openEHR server sent an invalid response to the GET request with status 204 (NoContent): the request does not allow that status.");
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnexpectedStatus);
         exception.InnerException.ShouldBeNull();
     }
 
     [Fact]
-    public async Task GivenMalformedRepresentation_WhenGetEhr_ThenThrowsInvalidResponseWithInnerException()
+    public async Task GivenMalformedRepresentation_WhenGetEhr_ThenThrowsUnreadableBodyWithoutInnerException()
     {
         var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, """{"_type":"EHR","ehr_id":""");
 
         OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).GetEhrAsync(Fixtures.EhrId));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.OK);
-        exception.InnerException.ShouldNotBeNull();
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.Message.ShouldBe("The openEHR server sent an invalid response to the GET request with status 200 (OK): the body could not be read as the expected representation.");
+        exception.InnerException.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenRepresentationReflectingRequestTextAsUnknownProperty_WhenGetEhr_ThenDiagnosticsOmitIt()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, $$"""{"_type":"EHR","Bearer {{Token}} jane-doe-mrn-123":true}""");
+        OpenEhrClient client = TestClient.Create(handler, _ => ValueTask.FromResult<string?>(Token));
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => client.GetEhrAsync(Fixtures.EhrId));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.InnerException.ShouldBeNull();
+        string rendered = exception.ToString();
+        rendered.ShouldNotContain(Token);
+        rendered.ShouldNotContain("jane-doe-mrn-123");
     }
 
     [Fact]

@@ -36,7 +36,9 @@ The token provider runs before every request and receives the caller's cancellat
 
 Each write takes an `OpenEhrReturn`. The default, `Minimal`, sends `Prefer: return=minimal`. The response's `Representation` or `Identifier` is set according to what the server actually returned, and at most one of them is set. `ETag` is unwrapped, losing its `W/` prefix and its quotes. For versioned resources it is the version uid to pass as `precedingVersionUid` on the next update, which is sent as `If-Match: "{uid}"`.
 
-`OpenEhrCommitMetadata` fills the `openehr-version` and `openehr-audit-details` headers. Every value is checked to be printable ASCII when it is set, so a header cannot be split or injected. For multi-version commits, use `CreateContributionAsync` with an `OpenEhrNewContribution`.
+`OpenEhrCommitMetadata` fills the `openehr-version` and `openehr-audit-details` request headers. Every value is checked to be printable ASCII when it is set, so a header cannot be split or injected. For multi-version commits, use `CreateContributionAsync` with an `OpenEhrNewContribution`.
+
+Every successful response exposes the same two headers, unparsed, as `OpenEhrVersion` and `OpenEhrAuditDetails`. Header names are case-insensitive, so `openEHR-VERSION` is read too. The legacy `openEHR-AUDIT_DETAILS` (with an underscore) is read only when `openehr-audit-details` is absent.
 
 ## Errors
 
@@ -45,15 +47,16 @@ Each write takes an `OpenEhrReturn`. The default, `Minimal`, sends `Prefer: retu
   - `Errors` from its coded `errors` and plain `validationErrors`.
 
   A body that is not openEHR JSON yields no details.
-- An unexpected 2xx status also throws `OpenEhrApiException`, for example a 204 from a read or a 200 from a create. So does a body that does not parse; in that case the parse failure is the `InnerException`.
-- `Message` contains only the method and status. URIs, identifiers, tokens and server text can carry patient data or secrets, so they are kept out of `Message` and `ToString()`.
+- Error bodies depend on the write's `Prefer`. Under `return=minimal` or no `Prefer`, servers commonly answer a failed write with a status and an empty body, so a status-only exception with no `ServerMessage`, `Code` or `Errors` is ordinary and not a client fault. Sending `OpenEhrReturn.Representation` on a write may elicit the typed error body. The client does not change its `Minimal` default to get one.
+- An unexpected 2xx status also throws `OpenEhrApiException`, for example a 204 from a read or a 200 from a create. So does a body that cannot be read as the expected representation. `Reason` tells the three cases apart: `Rejected`, `UnexpectedStatus` or `UnreadableBody`.
+- `Message` contains only the method, the status and the reason. URIs, identifiers, tokens and server text can carry patient data or secrets, so they are kept out of `Message` and `ToString()`. That is why an unreadable body has no `InnerException`: the parser's message quotes the server's property names and values.
 - Transport failures (`HttpRequestException`) and cancellation propagate unchanged.
 - Each call sends exactly one request, with no retries. Resilience belongs in the `HttpClient` pipeline.
 
 ## Interpretations of the specification
 
 - `Location` is exposed only on 201 Created, the one status where the specification defines it. Relative values are resolved against the request URI.
-- The client reads only the `openehr-uri` metadata header (matched case-insensitively), not the older spellings.
+- The client reads the `openehr-uri` header case-insensitively, which also covers the legacy `openEHR-uri`.
 - POST AQL sends `ehr_id` as the `openehr-ehr-id` header. GET AQL sends it as a query parameter, followed by each parameter as its own query field. A parameter named `q`, `ehr_id`, `offset` or `fetch` cannot be told apart on GET, so it is refused.
 - AQL parameter values are limited to `string`, `bool`, `int`, `long`, finite `double`, `decimal` and `Guid`. These are the types with an unambiguous JSON and query-string form.
 - `DeleteCompositionAsync` sends no `Prefer` header, because the response to a delete has no body.
