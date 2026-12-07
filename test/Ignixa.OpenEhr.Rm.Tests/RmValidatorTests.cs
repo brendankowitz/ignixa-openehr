@@ -96,7 +96,7 @@ public class RmValidatorTests
 
         var issue = RmValidator.CheckMandatory(cluster).ShouldHaveSingleItem();
 
-        issue.ShouldBe(new RmValidationIssue("/items", "CLUSTER", "items", "Attribute 'items' of CLUSTER has 0 elements; at least 1 required."));
+        issue.ShouldBe(new RmValidationIssue("/items", "CLUSTER", "items", "Attribute 'items' of CLUSTER has 0 elements; at least 1 required.") { Rule = RmValidationRules.Cardinality });
     }
 
     [Fact]
