@@ -320,7 +320,7 @@ public static class TemplateValidator
             }
 
             var candidates = new List<List<int>>(list.Count);
-            var unique = cardinality?.IsUnique is true ? new HashSet<object>() : null;
+            var unique = cardinality?.IsUnique is true ? new RmUniqueness() : null;
             for (var i = 0; i < list.Count; i++)
             {
                 var item = list[i];
@@ -333,20 +333,24 @@ public static class TemplateValidator
                 var itemPath = PathId(item) is { } id
                     ? path + "[" + id + "]" + (idCounts[id] > 1 ? Position(i) : "")
                     : path + Position(i);
-                if (unique is not null && !unique.Add(item))
+                if (unique is not null)
                 {
-                    issues.Add(new(itemPath, "cardinality", "The collection does not permit duplicate members."));
+                    switch (unique.Add(item))
+                    {
+                        case false:
+                            issues.Add(new(itemPath, "cardinality", "The collection does not permit duplicate members."));
+                            break;
+                        case null:
+                            issues.Add(new(path, "unsupported-constraint", "RM uniqueness could not be established within the comparison limits."));
+                            unique = null;
+                            break;
+                    }
                 }
 
                 if (nodes.Count != 0)
                 {
                     candidates.Add(Match(item, nodes, itemPath, single: false, issues));
                 }
-            }
-
-            if (unique is { Count: > 1 } && unique.Any(item => RmTypeRegistry.TryGetByClrType(item.GetType(), out var type) && !type.IsEnumeration))
-            {
-                issues.Add(new(path, "unsupported-constraint", "Semantic uniqueness of RM objects cannot be established."));
             }
 
             if (nodes.Count != 0 && candidates.All(m => m.Count != 0) && !OccurrenceAssignment.IsFeasible(candidates, nodes))

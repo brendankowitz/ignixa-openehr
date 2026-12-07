@@ -217,6 +217,77 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenUniqueContent_WhenValidating_ThenSeparatelyAllocatedMembersAreComparedByRmValues()
+    {
+        var template = UniqueContent();
+        var composition = Root();
+        var first = NamedSection("same");
+        first.Items = [NamedSection("one"), NamedSection("two")];
+        var second = NamedSection("same");
+        second.Items = [NamedSection("two"), NamedSection("one")];
+        composition.Content = [first, second];
+
+        Validate(composition, template).ShouldBeEmpty();
+
+        second.Items.Reverse();
+        Validate(composition, template).ShouldBe([("/content[at0001][2]", "cardinality")]);
+    }
+
+    [Fact]
+    public void GivenUniqueContentWithSeparateCycles_WhenValidating_ThenUnprovenUniquenessIsReported()
+    {
+        var composition = Root();
+        var first = NamedSection("loop");
+        first.Items = [first];
+        var second = NamedSection("loop");
+        second.Items = [second];
+        composition.Content = [first, second];
+
+        Validate(composition, UniqueContent()).ShouldBe([("/content", "unsupported-constraint")]);
+    }
+
+    [Fact]
+    public void GivenUniqueContentWithQuantities_WhenValidating_ThenComparisonUsesExactNumericValues()
+    {
+        static Evaluation Entry(double magnitude) => new()
+        {
+            Data = new ItemSingle { Item = new Element { Value = new DvQuantity { Magnitude = magnitude, Units = "kg" } } },
+        };
+
+        var composition = Root();
+        composition.Content = [Entry(0), Entry(double.Epsilon)];
+        Validate(composition, UniqueContent()).ShouldBeEmpty();
+
+        composition.Content = [Entry(0), Entry(-0d)];
+        Validate(composition, UniqueContent()).ShouldBe([("/content[2]", "cardinality")]);
+    }
+
+    [Fact]
+    public void GivenDeepUniqueContent_WhenValidating_ThenComparisonStopsWithAnExplicitFinding()
+    {
+        static Section DeepSection()
+        {
+            var root = NamedSection("root");
+            var location = root;
+            for (var i = 0; i < 256; i++)
+            {
+                var next = NamedSection("nested");
+                location.Items = [next];
+                location = next;
+            }
+
+            return root;
+        }
+
+        var composition = Root();
+        composition.Content = [DeepSection(), DeepSection()];
+        Validate(composition, UniqueContent()).ShouldBe([("/content", "unsupported-constraint")]);
+    }
+
+    private static OperationalTemplate UniqueContent() =>
+        Fixtures.ParseXml(Template(Content().Replace("<is_unique>false</is_unique>", "<is_unique>true</is_unique>", StringComparison.Ordinal)));
+
+    [Fact]
     public void GivenCycleInConstrainedGraph_WhenValidating_ThenTheBackEdgeIsReported()
     {
         var items = Attribute("items", ComplexObject("SECTION", "at0001"));
