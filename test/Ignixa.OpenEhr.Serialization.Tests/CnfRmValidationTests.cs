@@ -19,13 +19,11 @@ public class CnfRmValidationTests
     private const string PlaceholderUid = "__THIS_SHOULD_BE_MODIFIED_BY_THE_TEST_::piri.ehrscape.com::1";
 
     /// <summary>
-    /// Fixtures whose <c>preceding_version_uid</c> is a template placeholder the upstream Robot suite replaces with the uid
-    /// of the version it committed first (the text says so). As written they are not OBJECT_VERSION_IDs (the object_id
-    /// must be a UID), so a server must reject them; they are expected failures, not a reason to narrow the rule.
+    /// These fixtures hold placeholder text that the upstream Robot suite is expected to replace before posting.
+    /// As written, the values are not OBJECT_VERSION_IDs, so validation rejects them.
     /// </summary>
     private static readonly Dictionary<string, (string Location, string Value)> PlaceholderPrecedingVersionUids = new()
     {
-        ["contributions/valid/minimal/folder.contribution.modification.json"] = ("$.versions[0]", string.Empty),
         ["contributions/valid/minimal/minimal_admin.contribution.amendment.complete.json"] = ("$.versions[0]", PlaceholderUid),
         ["contributions/valid/minimal/minimal_admin.contribution.amendment.incomplete.json"] = ("$.versions[0]", PlaceholderUid),
         ["contributions/valid/minimal/minimal_admin.contribution.creation_amendment.json"] = ("$.versions[1]", PlaceholderUid),
@@ -33,9 +31,21 @@ public class CnfRmValidationTests
         ["contributions/valid/minimal/minimal_admin.contribution.deleted.deleted.json"] = ("$.versions[0]", "__THIS_SHOULD_BE_MODIFIED_BY_THE_TEST_"),
         ["contributions/valid/minimal/minimal_admin.contribution.modification.complete.json"] = ("$.versions[0]", PlaceholderUid),
         ["contributions/valid/minimal/minimal_admin.contribution.modification.incomplete.json"] = ("$.versions[0]", PlaceholderUid),
-        ["contributions/valid/minimal/status.contribution.modification.json"] = ("$.versions[0]", string.Empty),
         ["contributions/valid/minimal_persistent/minimal_persistent.contribution.modification.json"] = ("$.versions[0]", "{{composition_version_uid}}"),
     };
+
+    /// <summary>
+    /// These vendored fixtures contain an empty <c>preceding_version_uid.value</c>. An empty string is not an
+    /// OBJECT_VERSION_ID, so the validation gate rejects it.
+    /// </summary>
+    private static readonly Dictionary<string, (string Location, string Value)> LiteralEmptyPrecedingVersionUids = new()
+    {
+        ["contributions/valid/minimal/folder.contribution.modification.json"] = ("$.versions[0]", string.Empty),
+        ["contributions/valid/minimal/status.contribution.modification.json"] = ("$.versions[0]", string.Empty),
+    };
+
+    private static readonly Dictionary<string, (string Location, string Value)> ExpectedPrecedingVersionUidRejections =
+        PlaceholderPrecedingVersionUids.Concat(LiteralEmptyPrecedingVersionUids).ToDictionary();
 
     public static TheoryData<string> Compositions => CnfFixtures.Compositions;
 
@@ -67,11 +77,11 @@ public class CnfRmValidationTests
 
     [Theory]
     [MemberData(nameof(Contributions))]
-    public void GivenContributionPayloadFixture_WhenItsVersionsAndAuditAreValidated_ThenOnlyListedPlaceholdersAreNewIssues(string path)
+    public void GivenContributionPayloadFixture_WhenItsVersionsAndAuditAreValidated_ThenOnlyListedPrecedingVersionUidsAreNewIssues(string path)
     {
         using var input = JsonDocument.Parse(CnfFixtures.ReadBytes(path));
-        string[] expected = PlaceholderPrecedingVersionUids.TryGetValue(path, out var placeholder)
-            ? [$"{placeholder.Location}/preceding_version_uid/value|{RmValidationRules.ObjectVersionIdValue}"]
+        string[] expected = ExpectedPrecedingVersionUidRejections.TryGetValue(path, out var precedingVersionUid)
+            ? [$"{precedingVersionUid.Location}/preceding_version_uid/value|{RmValidationRules.ObjectVersionIdValue}"]
             : [];
 
         var newIssues = new List<string>();
@@ -90,11 +100,11 @@ public class CnfRmValidationTests
     }
 
     [Fact]
-    public void GivenTheListedPlaceholders_WhenComparedWithTheFixtures_ThenEachIsAPositiveContributionHoldingThatValue()
+    public void GivenTheListedPrecedingVersionUids_WhenComparedWithTheFixtures_ThenEachIsAPositiveContributionHoldingThatValue()
     {
         var contributions = ((IEnumerable<object[]>)CnfFixtures.Contributions).Select(row => (string)row[0]).ToHashSet(StringComparer.Ordinal);
 
-        foreach (var (path, (location, value)) in PlaceholderPrecedingVersionUids)
+        foreach (var (path, (location, value)) in ExpectedPrecedingVersionUidRejections)
         {
             contributions.ShouldContain(path);
             using var input = JsonDocument.Parse(CnfFixtures.ReadBytes(path));
