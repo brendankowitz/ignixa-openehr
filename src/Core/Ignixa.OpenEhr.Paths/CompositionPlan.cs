@@ -42,7 +42,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             return Result(null);
         }
 
-        var root = new PlannedOccurrence("/", definition, new RmValueTypeResolution(type, type), null, null, null, DefaultName(definition));
+        var root = new PlannedOccurrence("/", definition, new RmValueTypeResolution(type, type), null, null, null, DefaultName(definition, "/"));
         var pending = new List<Route>();
         foreach (var request in requests)
         {
@@ -223,7 +223,24 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             return Error(route.Request.Path, issue.Message);
         }
 
-        var candidates = descent.Nodes.Where(n => IsSelectable(n, step, declarations)).ToList();
+        var candidates = descent.Nodes.Where(n => IsAdmitted(n, declarations)).ToList();
+        if (step.Name is { } selectedName)
+        {
+            foreach (var candidate in candidates.ToArray())
+            {
+                var names = Names(candidate, out var nameIssue);
+                if (nameIssue is not null)
+                {
+                    return Error(CompositionBuilder.Join(path, nameIssue.Path), nameIssue.Message);
+                }
+
+                if (!names.Contains(selectedName.Value, StringComparer.Ordinal))
+                {
+                    candidates.Remove(candidate);
+                }
+            }
+        }
+
         if (candidates.RemoveAll(n => n.Effective is ArchetypeSlot) != 0 && candidates.Count == 0)
         {
             return Error(route.Request.Path, "The path reaches an unfilled archetype slot. Supply a template with that slot filled.");
@@ -319,7 +336,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         }
 
         var childPath = OccurrencePath(route.Node, storage.Name, choice.Node, siblings, key);
-        var child = new PlannedOccurrence(childPath, choice.Node, choice.Type, storage, logical, key, selectedName ?? DefaultName(choice.Node));
+        var child = new PlannedOccurrence(childPath, choice.Node, choice.Type, storage, logical, key, selectedName ?? DefaultName(choice.Node, childPath));
         siblings.Add(child);
         route.Node.Children[storage.Name] = siblings;
         route.Node = child;
@@ -367,7 +384,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
     private bool IsSelectable(TemplateNode node, ArchetypePathSegment segment, IReadOnlyList<CAttribute> declarations) =>
         IsAdmitted(node, declarations)
-        && (segment.Name is null || Names(node).Contains(segment.Name.Value, StringComparer.Ordinal));
+        && (segment.Name is null || Names(node, out var issue).Contains(segment.Name.Value, StringComparer.Ordinal) || issue is not null);
 
     internal static bool IsAdmitted(TemplateNode node, IReadOnlyList<CAttribute> declarations) =>
         Upper(node.Occurrences) > 0 && declarations.Any(a => Upper(a.Existence) > 0 && Owns(a, node));
@@ -392,31 +409,61 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             _ => false,
         };
 
-    private string? DefaultName(TemplateNode? node)
+    private string? DefaultName(TemplateNode? node, string path)
     {
-        var names = Names(node);
+        var names = Names(node, out var issue);
+        if (issue is not null)
+        {
+            Error(CompositionBuilder.Join(path, issue.Path), issue.Message);
+        }
+
         return names.Count == 1 ? names[0] : null;
     }
 
-    private IReadOnlyList<string> Names(TemplateNode? node)
+    private IReadOnlyList<string> Names(TemplateNode? node, out BuildIssue? issue)
     {
+        issue = null;
         if (node is null)
         {
             return [];
         }
 
-        var explicitNames = AdmittedChildren(node, "name")
-            .Where(name => name.Effective.RmTypeName == "DV_TEXT")
-            .SelectMany(name => AdmittedChildren(name, "value"))
-            .SelectMany(value => value.Effective is CPrimitiveObject { Item: CString text } ? text.List : [])
-            .Distinct(StringComparer.Ordinal).ToArray();
-        return explicitNames.Length != 0 ? explicitNames : Term(node) is { } term ? [term] : [];
+        var names = AdmittedChildren(node, "name");
+        if (names.Issue is { } nameIssue)
+        {
+            issue = new BuildIssue("name", nameIssue.Message);
+            return [];
+        }
+
+        var explicitNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in names.Nodes.Where(name => name.Effective.RmTypeName == "DV_TEXT"))
+        {
+            var values = AdmittedChildren(name, "value");
+            if (values.Issue is { } valueIssue)
+            {
+                issue = new BuildIssue("name/value", valueIssue.Message);
+                return [];
+            }
+
+            foreach (var value in values.Nodes)
+            {
+                if (value.Effective is CPrimitiveObject { Item: CString text })
+                {
+                    explicitNames.UnionWith(text.List);
+                }
+            }
+        }
+
+        return explicitNames.Count != 0 ? [.. explicitNames] : Term(node) is { } term ? [term] : [];
     }
 
-    private static IEnumerable<TemplateNode> AdmittedChildren(TemplateNode node, string attribute)
+    private static TemplateDescent AdmittedChildren(TemplateNode node, string attribute)
     {
         var declarations = Declarations(node, attribute);
-        return TemplateConstraintResolver.Children(node, attribute, null).Nodes.Where(child => IsAdmitted(child, declarations));
+        var descent = TemplateConstraintResolver.Children(node, attribute, null);
+        return descent.Issue is not null
+            ? descent
+            : TemplateDescent.Success(descent.Nodes.Where(child => IsAdmitted(child, declarations)).ToArray());
     }
 
     private string? Term(TemplateNode node)

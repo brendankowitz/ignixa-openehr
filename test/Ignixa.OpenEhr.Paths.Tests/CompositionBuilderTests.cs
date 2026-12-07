@@ -85,6 +85,22 @@ public class CompositionBuilderTests
     }
 
     [Fact]
+    public void GivenR6bBrokenNameReference_WhenBuildingAnObservation_ThenItCannotFallBackToItsTerm()
+    {
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var observation = document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "rm_type_name") == "OBSERVATION");
+            var reference = ConstraintObject(ns, "ARCHETYPE_INTERNAL_REF", "DV_TEXT");
+            reference.Add(new XElement(ns + "target_path", "/data[at9999]/name"));
+            observation.Add(Member(ns, "name", 1, reference));
+        });
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+
+        FailsAt(builder, OriginalObservation + "/name");
+    }
+
+    [Fact]
     public void GivenUnappliedPositionOverride_WhenFinalizing_ThenTheParserWarningPreventsConstruction()
     {
         var template = ModifyOriginal((document, _) => document.Root!.Add(
