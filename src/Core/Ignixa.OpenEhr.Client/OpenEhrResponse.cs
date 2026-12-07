@@ -1,0 +1,88 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Net;
+using System.Net.Http.Headers;
+
+namespace Ignixa.OpenEhr.Client;
+
+/// <summary>The status and openEHR metadata headers of a successful response.</summary>
+public class OpenEhrResponse
+{
+    internal OpenEhrResponse(HttpResponseMessage response, Uri requestUri)
+    {
+        StatusCode = response.StatusCode;
+        ETag = ReadETag(response.Headers);
+        Location = response.StatusCode == HttpStatusCode.Created && response.Headers.Location is { } location
+            ? (location.IsAbsoluteUri ? location : new Uri(requestUri, location))
+            : null;
+        LastModified = response.Content.Headers.LastModified;
+        PreferenceApplied = Raw(response.Headers, "Preference-Applied");
+        OpenEhrUri = Raw(response.Headers, "openehr-uri");
+        OpenEhrVersion = Raw(response.Headers, "openehr-version");
+        OpenEhrAuditDetails = Raw(response.Headers, "openehr-audit-details") ?? Raw(response.Headers, "openEHR-AUDIT_DETAILS");
+    }
+
+    private protected OpenEhrResponse(OpenEhrResponse metadata)
+    {
+        StatusCode = metadata.StatusCode;
+        ETag = metadata.ETag;
+        Location = metadata.Location;
+        LastModified = metadata.LastModified;
+        PreferenceApplied = metadata.PreferenceApplied;
+        OpenEhrUri = metadata.OpenEhrUri;
+        OpenEhrVersion = metadata.OpenEhrVersion;
+        OpenEhrAuditDetails = metadata.OpenEhrAuditDetails;
+    }
+
+    public HttpStatusCode StatusCode { get; }
+
+    /// <summary>
+    /// The entity tag without its weak prefix and quotes: for versioned resources, the version uid
+    /// (<c>{object_id}::{creating_system_id}::{version_tree_id}</c>) to send as the next preceding version.
+    /// </summary>
+    public string? ETag { get; }
+
+    /// <summary>The absolute URI of the created resource; only set for 201 Created, the one status that defines it.</summary>
+    public Uri? Location { get; }
+
+    public DateTimeOffset? LastModified { get; }
+
+    public string? PreferenceApplied { get; }
+
+    /// <summary>The <c>openehr-uri</c> header (<c>ehr:/...</c>), matched case-insensitively.</summary>
+    public string? OpenEhrUri { get; }
+
+    /// <summary>
+    /// The raw <c>openehr-version</c> header. Header names are case-insensitive, so this also reads the legacy
+    /// spelling <c>openEHR-VERSION</c>.
+    /// </summary>
+    public string? OpenEhrVersion { get; }
+
+    /// <summary>
+    /// The raw <c>openehr-audit-details</c> header or, only when that is absent, its legacy spelling
+    /// <c>openEHR-AUDIT_DETAILS</c>.
+    /// </summary>
+    public string? OpenEhrAuditDetails { get; }
+
+    internal static string? ReadETag(HttpResponseHeaders headers)
+    {
+        string? value = Raw(headers, "ETag")?.Trim();
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (value.StartsWith("W/", StringComparison.Ordinal))
+        {
+            value = value[2..];
+        }
+
+        return value.Length >= 2 && value[0] == '"' && value[^1] == '"' ? value[1..^1] : value;
+    }
+
+    // Read without validation: servers send unquoted ETags and custom headers the typed parsers reject.
+    private static string? Raw(HttpResponseHeaders headers, string name)
+        => headers.NonValidated.TryGetValues(name, out HeaderStringValues values) ? values.ToString() : null;
+}

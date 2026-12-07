@@ -1,0 +1,512 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Buffers;
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
+
+namespace Ignixa.OpenEhr.Client;
+
+/// <summary>
+/// A typed client for the openEHR REST API 1.1: system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions,
+/// contributions and ad-hoc AQL.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Each call sends exactly one request: no retries, no redirects of its own and no caching. Transport failures and
+/// cancellation propagate unchanged. A non-2xx status throws <see cref="OpenEhrApiException"/>, as does a 2xx status
+/// or body the endpoint does not define.
+/// </para>
+/// <para>
+/// The client does not own <paramref name="httpClient"/>; its <see cref="HttpClient.BaseAddress"/> is ignored in favour
+/// of <paramref name="address"/>. Instances are thread-safe when the <see cref="HttpClient"/> and token provider are.
+/// </para>
+/// </remarks>
+/// <param name="httpClient">The transport, typically from <c>IHttpClientFactory</c>.</param>
+/// <param name="address">The openEHR base path to call.</param>
+/// <param name="accessTokenProvider">
+/// Called before every request with the caller's cancellation token; a non-null result is sent as a bearer token and
+/// takes precedence over <see cref="HttpClient.DefaultRequestHeaders"/>. A null result adds no <c>Authorization</c>
+/// header but does not suppress one either: an <c>Authorization</c> in the <see cref="HttpClient"/>'s
+/// <see cref="HttpClient.DefaultRequestHeaders"/>, or one added by a handler in its pipeline, is still sent.
+/// A non-null result is refused with <see cref="InvalidOperationException"/>, before anything is sent, when the request
+/// URI is not HTTPS, unless <paramref name="allowInsecureCredentialTransport"/> is set.
+/// </param>
+/// <param name="allowInsecureCredentialTransport">
+/// Sends the provider's token over plain HTTP too. For local development or a private network such as a Docker Compose
+/// network only: anyone who can observe the traffic can replay the token. It governs only the provider's token; an
+/// <c>Authorization</c> header from the <see cref="HttpClient"/>'s default headers or handlers is the caller's and is
+/// never inspected.
+/// </param>
+public sealed class OpenEhrClient(
+    HttpClient httpClient,
+    OpenEhrServiceAddress address,
+    Func<CancellationToken, ValueTask<string?>>? accessTokenProvider = null,
+    bool allowInsecureCredentialTransport = false)
+{
+    private const string Json = "application/json";
+    private const string Xml = "application/xml";
+    private const string VersionAtTimeFormat = "yyyy'-'MM'-'dd'T'HH':'mm':'ss.FFFFFFFzzz";
+
+    private static readonly HttpStatusCode[] Ok = [HttpStatusCode.OK];
+    private static readonly HttpStatusCode[] OkOrNoContent = [HttpStatusCode.OK, HttpStatusCode.NoContent];
+    private static readonly HttpStatusCode[] Created = [HttpStatusCode.Created];
+    private static readonly HttpStatusCode[] NoContent = [HttpStatusCode.NoContent];
+    private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+    private readonly OpenEhrServiceAddress _address = address ?? throw new ArgumentNullException(nameof(address));
+
+    /// <summary><c>OPTIONS /</c>: the server's conformance description.</summary>
+    public Task<OpenEhrResponse<OpenEhrSystemOptions>> GetSystemOptionsAsync(CancellationToken cancellationToken = default)
+        => ReadAsync(Request(HttpMethod.Options, string.Empty, Json), Ok, OpenEhrSystemOptions.Parse, cancellationToken);
+
+    /// <summary>
+    /// <c>POST /definition/template/adl1.4</c>: uploads an operational template. With <see cref="OpenEhrReturn.Representation"/>
+    /// the stored template comes back as XML; with <see cref="OpenEhrReturn.Identifier"/>, its template id.
+    /// </summary>
+    public Task<OpenEhrWriteResponse<string>> UploadTemplateAsync(string templateXml, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(templateXml);
+
+        // Checked before anything is sent; the parser's message is not kept because it quotes the template.
+        if (!XmlText.IsWellFormedDocument(templateXml))
+        {
+            throw new ArgumentException("The template is not a well-formed XML document without a DTD.", nameof(templateXml));
+        }
+
+        HttpRequestMessage request = WriteRequest(HttpMethod.Post, "definition/template/adl1.4", returnPreference, returnPreference == OpenEhrReturn.Representation ? Xml : Json);
+        request.Content = Content(Encoding.UTF8.GetBytes(templateXml), Xml);
+        return SendAsync(request, Created, ReadTemplateWrite, cancellationToken);
+    }
+
+    /// <summary><c>GET /definition/template/adl1.4</c>: every uploaded ADL 1.4 template.</summary>
+    public Task<OpenEhrResponse<IReadOnlyList<OpenEhrTemplateMetadata>>> ListTemplatesAsync(CancellationToken cancellationToken = default)
+        => ReadAsync(Request(HttpMethod.Get, "definition/template/adl1.4", Json), Ok, OpenEhrTemplateMetadata.ParseList, cancellationToken);
+
+    /// <summary><c>GET /definition/template/adl1.4/{template_id}</c>: the operational template XML.</summary>
+    public Task<OpenEhrResponse<string>> GetTemplateAsync(string templateId, CancellationToken cancellationToken = default)
+        => SendAsync(
+            Request(HttpMethod.Get, "definition/template/adl1.4/" + Segment(templateId, nameof(templateId)), Xml),
+            Ok,
+            (metadata, body, contentType) => new OpenEhrResponse<string>(metadata, XmlText.Read(body, contentType)),
+            cancellationToken);
+
+    /// <summary><c>POST /ehr</c>: creates an EHR, with the server's default EHR_STATUS when <paramref name="ehrStatus"/> is null.</summary>
+    public Task<OpenEhrWriteResponse<Ehr>> CreateEhrAsync(EhrStatus? ehrStatus = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+        => CreateEhrAsync(HttpMethod.Post, "ehr", ehrStatus, returnPreference, cancellationToken);
+
+    /// <summary><c>PUT /ehr/{ehr_id}</c>: creates an EHR with a client-chosen id.</summary>
+    public Task<OpenEhrWriteResponse<Ehr>> CreateEhrWithIdAsync(string ehrId, EhrStatus? ehrStatus = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+        => CreateEhrAsync(HttpMethod.Put, EhrPath(ehrId), ehrStatus, returnPreference, cancellationToken);
+
+    /// <summary><c>GET /ehr/{ehr_id}</c>.</summary>
+    public Task<OpenEhrResponse<Ehr>> GetEhrAsync(string ehrId, CancellationToken cancellationToken = default)
+        => GetRmAsync<Ehr>(EhrPath(ehrId), cancellationToken);
+
+    /// <summary><c>GET /ehr?subject_id=&amp;subject_namespace=</c>: the EHR of a subject.</summary>
+    public Task<OpenEhrResponse<Ehr>> GetEhrBySubjectAsync(string subjectId, string subjectNamespace, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(subjectId);
+        ArgumentNullException.ThrowIfNull(subjectNamespace);
+        return GetRmAsync<Ehr>($"ehr?subject_id={Uri.EscapeDataString(subjectId)}&subject_namespace={Uri.EscapeDataString(subjectNamespace)}", cancellationToken);
+    }
+
+    /// <summary><c>GET /ehr/{ehr_id}/ehr_status</c>: the latest EHR_STATUS, or the one current at <paramref name="versionAtTime"/>.</summary>
+    public Task<OpenEhrResponse<EhrStatus>> GetEhrStatusAsync(string ehrId, DateTimeOffset? versionAtTime = null, CancellationToken cancellationToken = default)
+        => GetRmAsync<EhrStatus>(EhrPath(ehrId) + "/ehr_status" + VersionAtTime(versionAtTime), cancellationToken);
+
+    /// <summary><c>GET /ehr/{ehr_id}/ehr_status/{version_uid}</c>.</summary>
+    public Task<OpenEhrResponse<EhrStatus>> GetEhrStatusByVersionAsync(string ehrId, string versionUid, CancellationToken cancellationToken = default)
+        => GetRmAsync<EhrStatus>(EhrPath(ehrId) + "/ehr_status/" + Segment(versionUid, nameof(versionUid)), cancellationToken);
+
+    /// <summary><c>PUT /ehr/{ehr_id}/ehr_status</c> with <c>If-Match: "{precedingVersionUid}"</c>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>.</exception>
+    public Task<OpenEhrWriteResponse<EhrStatus>> UpdateEhrStatusAsync(string ehrId, string precedingVersionUid, EhrStatus ehrStatus, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ehrStatus);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Put, EhrPath(ehrId) + "/ehr_status", returnPreference, Json);
+        IfMatch(request, precedingVersionUid);
+        Commit(request, commit);
+        request.Content = RmContent(ehrStatus);
+        return SendAsync(request, OkOrNoContent, ReadRmWrite<EhrStatus>, cancellationToken);
+    }
+
+    /// <summary><c>GET /ehr/{ehr_id}/versioned_ehr_status</c>.</summary>
+    public Task<OpenEhrResponse<VersionedEhrStatus>> GetVersionedEhrStatusAsync(string ehrId, CancellationToken cancellationToken = default)
+        => GetRmAsync<VersionedEhrStatus>(EhrPath(ehrId) + "/versioned_ehr_status", cancellationToken);
+
+    /// <summary><c>GET /ehr/{ehr_id}/versioned_ehr_status/revision_history</c>.</summary>
+    public Task<OpenEhrResponse<RevisionHistory>> GetEhrStatusRevisionHistoryAsync(string ehrId, CancellationToken cancellationToken = default)
+        => GetRmAsync<RevisionHistory>(EhrPath(ehrId) + "/versioned_ehr_status/revision_history", cancellationToken);
+
+    /// <summary><c>GET /ehr/{ehr_id}/versioned_ehr_status/version</c>: the latest version, or the one current at <paramref name="versionAtTime"/>.</summary>
+    public Task<OpenEhrResponse<Version<EhrStatus>>> GetEhrStatusVersionAsync(string ehrId, DateTimeOffset? versionAtTime = null, CancellationToken cancellationToken = default)
+        => GetRmAsync<Version<EhrStatus>>(EhrPath(ehrId) + "/versioned_ehr_status/version" + VersionAtTime(versionAtTime), cancellationToken);
+
+    /// <summary><c>GET /ehr/{ehr_id}/versioned_ehr_status/version/{version_uid}</c>.</summary>
+    public Task<OpenEhrResponse<Version<EhrStatus>>> GetEhrStatusVersionByIdAsync(string ehrId, string versionUid, CancellationToken cancellationToken = default)
+        => GetRmAsync<Version<EhrStatus>>(EhrPath(ehrId) + "/versioned_ehr_status/version/" + Segment(versionUid, nameof(versionUid)), cancellationToken);
+
+    /// <summary><c>POST /ehr/{ehr_id}/composition</c>.</summary>
+    public Task<OpenEhrWriteResponse<Composition>> CreateCompositionAsync(string ehrId, Composition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(composition);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Post, EhrPath(ehrId) + "/composition", returnPreference, Json);
+        Commit(request, commit);
+        request.Content = RmContent(composition);
+        return SendAsync(request, Created, ReadRmWrite<Composition>, cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>GET /ehr/{ehr_id}/composition/{uid_based_id}</c>: a version uid reads that version; a versioned object uid reads
+    /// the latest, or the one current at <paramref name="versionAtTime"/>. <see cref="OpenEhrResponse{T}.Value"/> is null
+    /// when the server answers 204 because the composition was deleted.
+    /// </summary>
+    public Task<OpenEhrResponse<Composition?>> GetCompositionAsync(string ehrId, string uidBasedId, DateTimeOffset? versionAtTime = null, CancellationToken cancellationToken = default)
+        => SendAsync(
+            Request(HttpMethod.Get, EhrPath(ehrId) + "/composition/" + Segment(uidBasedId, nameof(uidBasedId)) + VersionAtTime(versionAtTime), Json),
+            OkOrNoContent,
+            (metadata, body, _) => new OpenEhrResponse<Composition?>(metadata, metadata.StatusCode == HttpStatusCode.NoContent ? null : OpenEhrJson.Deserialize<Composition>(body)),
+            cancellationToken);
+
+    /// <summary><c>PUT /ehr/{ehr_id}/composition/{versioned_object_uid}</c> with <c>If-Match: "{precedingVersionUid}"</c>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>.</exception>
+    public Task<OpenEhrWriteResponse<Composition>> UpdateCompositionAsync(string ehrId, string versionedObjectUid, string precedingVersionUid, Composition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(composition);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Put, EhrPath(ehrId) + "/composition/" + Segment(versionedObjectUid, nameof(versionedObjectUid)), returnPreference, Json);
+        IfMatch(request, precedingVersionUid);
+        Commit(request, commit);
+        request.Content = RmContent(composition);
+        return SendAsync(request, OkOrNoContent, ReadRmWrite<Composition>, cancellationToken);
+    }
+
+    /// <summary><c>DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}</c>: logically deletes the composition.</summary>
+    public Task<OpenEhrResponse> DeleteCompositionAsync(string ehrId, string precedingVersionUid, OpenEhrCommitMetadata? commit = null, CancellationToken cancellationToken = default)
+    {
+        HttpRequestMessage request = Request(HttpMethod.Delete, EhrPath(ehrId) + "/composition/" + Segment(precedingVersionUid, nameof(precedingVersionUid)), Json);
+        Commit(request, commit);
+        return SendAsync(request, NoContent, (metadata, _, _) => metadata, cancellationToken);
+    }
+
+    /// <summary><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}</c>.</summary>
+    public Task<OpenEhrResponse<VersionedComposition>> GetVersionedCompositionAsync(string ehrId, string versionedObjectUid, CancellationToken cancellationToken = default)
+        => GetRmAsync<VersionedComposition>(VersionedCompositionPath(ehrId, versionedObjectUid), cancellationToken);
+
+    /// <summary><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/revision_history</c>.</summary>
+    public Task<OpenEhrResponse<RevisionHistory>> GetCompositionRevisionHistoryAsync(string ehrId, string versionedObjectUid, CancellationToken cancellationToken = default)
+        => GetRmAsync<RevisionHistory>(VersionedCompositionPath(ehrId, versionedObjectUid) + "/revision_history", cancellationToken);
+
+    /// <summary><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version</c>: the latest version, or the one current at <paramref name="versionAtTime"/>.</summary>
+    public Task<OpenEhrResponse<Version<Composition>>> GetCompositionVersionAsync(string ehrId, string versionedObjectUid, DateTimeOffset? versionAtTime = null, CancellationToken cancellationToken = default)
+        => GetRmAsync<Version<Composition>>(VersionedCompositionPath(ehrId, versionedObjectUid) + "/version" + VersionAtTime(versionAtTime), cancellationToken);
+
+    /// <summary><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version/{version_uid}</c>.</summary>
+    public Task<OpenEhrResponse<Version<Composition>>> GetCompositionVersionByIdAsync(string ehrId, string versionedObjectUid, string versionUid, CancellationToken cancellationToken = default)
+        => GetRmAsync<Version<Composition>>(VersionedCompositionPath(ehrId, versionedObjectUid) + "/version/" + Segment(versionUid, nameof(versionUid)), cancellationToken);
+
+    /// <summary><c>POST /ehr/{ehr_id}/contribution</c>: commits every version of <paramref name="contribution"/> atomically.</summary>
+    public Task<OpenEhrWriteResponse<Contribution>> CreateContributionAsync(string ehrId, OpenEhrNewContribution contribution, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(contribution);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Post, EhrPath(ehrId) + "/contribution", returnPreference, Json);
+        request.Content = JsonContent(contribution.WriteTo);
+        return SendAsync(request, Created, ReadRmWrite<Contribution>, cancellationToken);
+    }
+
+    /// <summary><c>GET /ehr/{ehr_id}/contribution/{contribution_uid}</c>.</summary>
+    public Task<OpenEhrResponse<Contribution>> GetContributionAsync(string ehrId, string contributionUid, CancellationToken cancellationToken = default)
+        => GetRmAsync<Contribution>(EhrPath(ehrId) + "/contribution/" + Segment(contributionUid, nameof(contributionUid)), cancellationToken);
+
+    /// <summary><c>POST /query/aql</c>: runs an ad-hoc query, scoped by the <c>openehr-ehr-id</c> header when <see cref="OpenEhrAqlQuery.EhrId"/> is set.</summary>
+    public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteAqlAsync(OpenEhrAqlQuery query, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        HttpRequestMessage request = Request(HttpMethod.Post, "query/aql", Json);
+        if (query.EhrId is not null)
+        {
+            request.Headers.TryAddWithoutValidation("openehr-ehr-id", query.EhrId);
+        }
+
+        request.Content = JsonContent(query.WriteTo);
+        return ReadAsync(request, Ok, OpenEhrResultSet.Parse, cancellationToken);
+    }
+
+    /// <summary><c>GET /query/aql</c>: runs an ad-hoc query with everything in the query string.</summary>
+    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>.</exception>
+    public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteAqlWithGetAsync(OpenEhrAqlQuery query, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return ReadAsync(Request(HttpMethod.Get, "query/aql" + query.ToQueryString(), Json), Ok, OpenEhrResultSet.Parse, cancellationToken);
+    }
+
+    private static string EhrPath(string ehrId) => "ehr/" + Segment(ehrId, nameof(ehrId));
+
+    private static string VersionedCompositionPath(string ehrId, string versionedObjectUid)
+        => EhrPath(ehrId) + "/versioned_composition/" + Segment(versionedObjectUid, nameof(versionedObjectUid));
+
+    // An escaped single path segment. Dot segments survive escaping and would be collapsed by URI normalisation,
+    // silently addressing a different resource, so they are refused.
+    private static string Segment(string value, string paramName)
+    {
+        ArgumentNullException.ThrowIfNull(value, paramName);
+        if (value.Length == 0 || value is "." or "..")
+        {
+            throw new ArgumentException("The value cannot be empty or a dot segment.", paramName);
+        }
+
+        return Uri.EscapeDataString(value);
+    }
+
+    private static string VersionAtTime(DateTimeOffset? versionAtTime)
+        => versionAtTime is { } time ? "?version_at_time=" + Uri.EscapeDataString(time.ToString(VersionAtTimeFormat, CultureInfo.InvariantCulture)) : string.Empty;
+
+    private static void IfMatch(HttpRequestMessage request, string precedingVersionUid)
+    {
+        ArgumentNullException.ThrowIfNull(precedingVersionUid);
+        if (!ObjectVersionId.TryParse(precedingVersionUid, out _) || !HeaderText.IsVisible(precedingVersionUid) || precedingVersionUid.AsSpan().IndexOfAny('"', '\\') >= 0)
+        {
+            throw new ArgumentException("The preceding version uid must be an OBJECT_VERSION_ID of visible ASCII without quotes or backslashes.", nameof(precedingVersionUid));
+        }
+
+        request.Headers.TryAddWithoutValidation("If-Match", "\"" + precedingVersionUid + "\"");
+    }
+
+    private static void Commit(HttpRequestMessage request, OpenEhrCommitMetadata? commit)
+    {
+        if (commit?.VersionHeader is { } version)
+        {
+            request.Headers.TryAddWithoutValidation("openehr-version", version);
+        }
+
+        if (commit?.AuditHeader is { } audit)
+        {
+            request.Headers.TryAddWithoutValidation("openehr-audit-details", audit);
+        }
+    }
+
+    private static ByteArrayContent RmContent(object rm) => Content(OpenEhrJson.SerializeToUtf8Bytes(rm), Json);
+
+    private static ByteArrayContent JsonContent(Action<Utf8JsonWriter> write)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
+        {
+            write(writer);
+        }
+
+        return Content(buffer.WrittenSpan.ToArray(), Json);
+    }
+
+    private static ByteArrayContent Content(byte[] bytes, string mediaType)
+    {
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
+        return content;
+    }
+
+    // RM writes answer with nothing (minimal), {"uid": "..."} (identifier) or the stored object (representation).
+    private static OpenEhrWriteResponse<T> ReadRmWrite<T>(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType)
+        where T : class
+    {
+        if (body.Length == 0)
+        {
+            return new OpenEhrWriteResponse<T>(metadata, null, null);
+        }
+
+        return RestJson.TryReadIdentifier(body, "uid") is { } identifier
+            ? new OpenEhrWriteResponse<T>(metadata, null, identifier)
+            : new OpenEhrWriteResponse<T>(metadata, OpenEhrJson.Deserialize<T>(body), null);
+    }
+
+    // Template uploads answer with nothing, {"template_id": "..."} or the stored template as XML.
+    private static OpenEhrWriteResponse<string> ReadTemplateWrite(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType)
+    {
+        if (body.Length == 0)
+        {
+            return new OpenEhrWriteResponse<string>(metadata, null, null);
+        }
+
+        return RestJson.TryReadIdentifier(body, "template_id") is { } identifier
+            ? new OpenEhrWriteResponse<string>(metadata, null, identifier)
+            : new OpenEhrWriteResponse<string>(metadata, XmlText.Read(body, contentType), null);
+    }
+
+    private Task<OpenEhrWriteResponse<Ehr>> CreateEhrAsync(HttpMethod method, string path, EhrStatus? ehrStatus, OpenEhrReturn returnPreference, CancellationToken cancellationToken)
+    {
+        HttpRequestMessage request = WriteRequest(method, path, returnPreference, Json);
+        if (ehrStatus is not null)
+        {
+            request.Content = RmContent(ehrStatus);
+        }
+
+        return SendAsync(request, Created, ReadRmWrite<Ehr>, cancellationToken);
+    }
+
+    private Task<OpenEhrResponse<T>> GetRmAsync<T>(string path, CancellationToken cancellationToken)
+        where T : class
+        => ReadAsync(Request(HttpMethod.Get, path, Json), Ok, body => OpenEhrJson.Deserialize<T>(body), cancellationToken);
+
+    private Task<OpenEhrResponse<T>> ReadAsync<T>(HttpRequestMessage request, HttpStatusCode[] expected, Func<byte[], T> parse, CancellationToken cancellationToken)
+        => SendAsync(request, expected, (metadata, body, _) => new OpenEhrResponse<T>(metadata, parse(body)), cancellationToken);
+
+    private HttpRequestMessage Request(HttpMethod method, string relativePathAndQuery, string accept)
+    {
+        // The base URI is absolute and ends in '/', and every relative part is escaped, so concatenation is exact;
+        // HttpClient.BaseAddress is never consulted.
+        var request = new HttpRequestMessage(method, new Uri(_address.BaseUri.AbsoluteUri + relativePathAndQuery));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+        return request;
+    }
+
+    private HttpRequestMessage WriteRequest(HttpMethod method, string relativePath, OpenEhrReturn returnPreference, string accept)
+    {
+        string prefer = returnPreference switch
+        {
+            OpenEhrReturn.Minimal => "return=minimal",
+            OpenEhrReturn.Representation => "return=representation",
+            OpenEhrReturn.Identifier => "return=identifier",
+            _ => throw new ArgumentOutOfRangeException(nameof(returnPreference)),
+        };
+        HttpRequestMessage request = Request(method, relativePath, accept);
+        request.Headers.TryAddWithoutValidation("Prefer", prefer);
+        return request;
+    }
+
+    private async Task<TResult> SendAsync<TResult>(
+        HttpRequestMessage request,
+        HttpStatusCode[] expected,
+        Func<OpenEhrResponse, byte[], MediaTypeHeaderValue?, TResult> complete,
+        CancellationToken cancellationToken)
+    {
+        using (request)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await AuthorizeAsync(request, cancellationToken).ConfigureAwait(false);
+
+            // HttpClient.Timeout covers only the headers under ResponseHeadersRead, so the same deadline, counted from the
+            // send, is applied to the body and reported the way HttpClient reports it.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(_httpClient.Timeout);
+
+            using HttpResponseMessage response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            var metadata = new OpenEhrResponse(response, request.RequestUri!);
+            byte[]? body;
+            try
+            {
+                body = await ReadBodyAsync(response.Content, _httpClient.MaxResponseContentBufferSize, deadline.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string timedOut = string.Create(CultureInfo.InvariantCulture, $"The request was canceled due to the configured HttpClient.Timeout of {_httpClient.Timeout.TotalSeconds} seconds elapsing.");
+                throw new TaskCanceledException(timedOut, new TimeoutException(timedOut));
+            }
+
+            if (body is null)
+            {
+                throw OpenEhrApiException.BodyTooLarge(request.Method, metadata);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                throw OpenEhrApiException.Rejected(request.Method, metadata, body);
+            }
+
+            if (!expected.Contains(response.StatusCode))
+            {
+                throw OpenEhrApiException.UnexpectedStatus(request.Method, metadata);
+            }
+
+            try
+            {
+                return complete(metadata, body, response.Content.Headers.ContentType);
+            }
+            catch (JsonException)
+            {
+                // The parse failure is dropped on purpose: its message quotes server-controlled names and values.
+                throw OpenEhrApiException.UnreadableBody(request.Method, metadata);
+            }
+        }
+    }
+
+    // The body, or null when it is longer than limit. Status and headers are already in hand (ResponseHeadersRead), and at
+    // most limit + 1 bytes are read, so a body of unknown length cannot exhaust memory. HttpClient enforces the same limit
+    // only when it buffers, and then without the status.
+    private static async Task<byte[]?> ReadBodyAsync(HttpContent content, long limit, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength > limit)
+        {
+            return null;
+        }
+
+        Stream stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using (stream.ConfigureAwait(false))
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            while (true)
+            {
+                int wanted = (int)Math.Min(16 * 1024, limit + 1 - buffer.WrittenCount);
+                int read;
+                try
+                {
+                    read = await stream.ReadAsync(buffer.GetMemory(wanted)[..wanted], cancellationToken).ConfigureAwait(false);
+                }
+                catch (IOException exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // A body that fails mid-read is a transport failure, reported as HttpClient reports it when it buffers.
+                    // Cancellation and timeout keep their own paths.
+                    HttpRequestError error = exception is HttpIOException http ? http.HttpRequestError : HttpRequestError.Unknown;
+                    throw new HttpRequestException(error, "The response body could not be read.", exception);
+                }
+
+                if (read == 0)
+                {
+                    return buffer.WrittenSpan.ToArray();
+                }
+
+                buffer.Advance(read);
+                if (buffer.WrittenCount > limit)
+                {
+                    return null;
+                }
+            }
+        }
+    }
+
+    private async ValueTask AuthorizeAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (accessTokenProvider is null)
+        {
+            return;
+        }
+
+        string? token = await accessTokenProvider(cancellationToken).ConfigureAwait(false);
+        if (token is null)
+        {
+            return;
+        }
+
+        // The initial request URI decides; redirects and the transport below are the HttpClient's.
+        if (request.RequestUri!.Scheme != Uri.UriSchemeHttps && !allowInsecureCredentialTransport)
+        {
+            throw new InvalidOperationException(
+                "The access token was not sent because the request is not HTTPS. Use an https server root, or allow insecure credential transport for development only.");
+        }
+
+        if (!HeaderText.IsVisible(token))
+        {
+            throw new InvalidOperationException("The access token provider returned a value that is not a valid bearer token.");
+        }
+
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+    }
+}
