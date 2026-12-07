@@ -1004,6 +1004,26 @@ public class CompositionBuilderTests
     }
 
     [Fact]
+    public void GivenInterleavedNodeIds_WhenValidating_ThenTheIssuePathReselectsTheBadSameIdSibling()
+    {
+        var builder = PinnedReading(out var reading);
+        builder.SetValue(reading, Parse(Systolic + "/value"), Quantity(120));
+        builder.SetValue(reading, Parse(Diastolic + "/value"), Quantity(80));
+        var composition = Successful(builder);
+        var data = PathReader.Select(composition, Parse(PinnedEvent + "/data[at0003]"))
+            .ShouldHaveSingleItem().Node.ShouldBeOfType<ItemTree>();
+        data.Items!.Select(item => item.ArchetypeNodeId).ShouldBe(["at0004", "at0005"]);
+        var bad = new DvQuantity { Magnitude = 120, Units = "kg" };
+        data.Items!.Add(new Element { ArchetypeNodeId = "at0004", Name = new DvText { Value = "Systolic" }, Value = bad });
+
+        var issue = TemplateValidator.Validate(composition, Pinned)
+            .Where(issue => issue.Code == "quantity").ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe(PinnedEvent + "/data[at0003]/items[at0004][2]/value");
+        PathReader.Select(composition, Parse(issue.Path)).ShouldHaveSingleItem().Node.ShouldBeSameAs(bad);
+    }
+
+    [Fact]
     public void GivenForbiddenCategory_WhenValidatingBuilderResult_ThenTheDefiningCodePathIsReported()
     {
         var builder = new CompositionBuilder(Pinned, Context(Pinned) with { Category = Coded("431", "persistent") });

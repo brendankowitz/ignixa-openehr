@@ -25,7 +25,8 @@ validation. Use `RmValidator.CheckMandatory` separately for general RM invariant
 
 An empty result means the supported constraints pass. Check `Code` in program logic and use
 `Message` for diagnostics. `Path` uses RM attribute names; it qualifies locatables by node id when
-possible and uses 1-based positions for repeated ids and members without an id. Collection-level
+possible and uses 1-based positions within the same-id siblings for repeated ids, or within the
+whole collection for members without an id. Collection-level
 issues use the attribute path. Parse warnings are findings at `/`, with the original warning code
 and OPT line and column; an incomplete OPT cannot pass silently.
 

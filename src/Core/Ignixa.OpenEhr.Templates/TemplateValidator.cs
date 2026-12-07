@@ -306,7 +306,7 @@ public static class TemplateValidator
             string path,
             List<TemplateValidationIssue> issues)
         {
-            var idCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var idCounts = new Dictionary<string, (int Total, int Seen)>(StringComparer.Ordinal);
             var memberCount = 0;
             foreach (var item in list)
             {
@@ -315,9 +315,9 @@ public static class TemplateValidator
                     memberCount++;
                 }
 
-                if (NodeId(item) is { } id)
+                if (item is not null && PathId(item) is { } id)
                 {
-                    idCounts[id] = idCounts.GetValueOrDefault(id) + 1;
+                    idCounts[id] = (idCounts.GetValueOrDefault(id).Total + 1, 0);
                 }
             }
 
@@ -337,9 +337,18 @@ public static class TemplateValidator
                     continue;
                 }
 
-                var itemPath = PathId(item) is { } id
-                    ? path + "[" + id + "]" + (idCounts[id] > 1 ? Position(i) : "")
-                    : path + Position(i);
+                string itemPath;
+                if (PathId(item) is { } id)
+                {
+                    var (total, seen) = idCounts[id];
+                    itemPath = path + "[" + id + "]" + (total > 1 ? Position(seen) : "");
+                    idCounts[id] = (total, seen + 1);
+                }
+                else
+                {
+                    itemPath = path + Position(i);
+                }
+
                 if (unique is not null)
                 {
                     switch (unique.Add(item))
