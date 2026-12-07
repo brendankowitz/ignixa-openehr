@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Model;
@@ -40,6 +41,7 @@ internal sealed partial class ToFhirRun
     private readonly string? _compositionUid;
     private readonly HashSet<(EffectiveModel Model, string Problem)> _reportedModelProblems = [];
     private readonly HashSet<(ResolvedContext Context, EffectiveModel Model, string Occurrence)> _enteredModels = [];
+    private readonly Dictionary<(string Mapping, string Source), int> _invocations = [];
     private readonly int _maxDepth;
     private int _depth;
     private bool _depthReported;
@@ -127,17 +129,18 @@ internal sealed partial class ToFhirRun
         }
 
         var bundle = new BundlePosition(BundleSite.Bundle);
-        ExecuteAll(model.Mappings, new MappingScope(context, archetype, archetype, bundle, bundle, OccurrenceBindings.None));
+        ExecuteAll(model.Mappings, new MappingScope(context, archetype, archetype, bundle, bundle, OccurrenceBindings.None, ModelIdentity(context, model)));
     }
 
     /// <summary>One top-level resource per hierarchy occurrence, or one for the archetype; false when the resource type is unknown (fatal).</summary>
     private bool RunResourceStart(ResolvedContext context, EffectiveModel model, RmSelection archetype, string resourceType)
     {
+        var identityPath = ModelIdentity(context, model);
         foreach (var occurrence in SplitOccurrences(model, archetype, OccurrenceBindings.None))
         {
             _context.CancellationToken.ThrowIfCancellationRequested();
             var occurrenceKey = (occurrence ?? archetype).Path.Text;
-            var (logicalId, fullUrl) = IdentityFor(model.Name, occurrenceKey);
+            var (logicalId, fullUrl) = IdentityFor(identityPath, occurrenceKey);
             var writer = _bundle.AddInlineEntry(resourceType, new FhirWriteOrigin($"model '{model.Name}'", model.Base.Location, model.Name, occurrenceKey), logicalId, fullUrl);
             if (writer is null)
             {
@@ -146,7 +149,7 @@ internal sealed partial class ToFhirRun
 
             var root = new WriterPosition(writer, writer.Root);
             var bindings = occurrence is null ? OccurrenceBindings.None : OccurrenceBindings.None.Bind(occurrence);
-            ExecuteAll(model.Mappings, new MappingScope(context, archetype, archetype, root, root, bindings));
+            ExecuteAll(model.Mappings, new MappingScope(context, archetype, archetype, root, root, bindings, identityPath));
         }
 
         return true;
@@ -221,9 +224,17 @@ internal sealed partial class ToFhirRun
     }
 
     /// <summary>The caller's id and fullUrl for a top-level resource; a UUID id without a fullUrl gets <c>urn:uuid:</c>.</summary>
-    private (string? LogicalId, string? FullUrl) IdentityFor(string mappingName, string occurrenceKey)
+    private (string? LogicalId, string? FullUrl) IdentityFor(string? mappingName, string sourcePath)
     {
-        if (_context.ResourceIdProvider?.Invoke(new ResourceIdRequest(_compositionUid, mappingName, occurrenceKey)) is not { } identity)
+        if (mappingName is null || _context.ResourceIdProvider is not { } provider)
+        {
+            return (null, null);
+        }
+
+        var key = (mappingName, sourcePath);
+        var ordinal = _invocations[key] = _invocations.GetValueOrDefault(key) + 1;
+        var occurrenceKey = $"{sourcePath}#{ordinal.ToString(CultureInfo.InvariantCulture)}";
+        if (provider(new ResourceIdRequest(_compositionUid, mappingName, occurrenceKey)) is not { } identity)
         {
             return (null, null);
         }
@@ -231,6 +242,9 @@ internal sealed partial class ToFhirRun
         var fullUrl = identity.FullUrl ?? (Guid.TryParseExact(identity.LogicalId, "D", out _) ? FhirBundleBuilder.UuidFullUrl(identity.LogicalId) : null);
         return (identity.LogicalId, fullUrl);
     }
+
+    private string? ModelIdentity(ResolvedContext context, EffectiveModel model) => _context.ResourceIdProvider is null
+        ? null : $"{Uri.EscapeDataString(context.Name)}/{Uri.EscapeDataString(model.Name)}/";
 
     private void ReportModelOnce(FhirConnectIssueSeverity severity, string code, EffectiveModel model, string message)
     {

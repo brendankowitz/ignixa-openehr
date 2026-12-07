@@ -17,10 +17,12 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// </param>
 /// <param name="FhirRoot"><c>$fhirRoot</c>: the preceding FHIR occurrence (the parent mapping's target, or the slot or resource root at a model's top level).</param>
 /// <param name="Bindings">The occurrences kept bound below the iterations above.</param>
+/// <param name="IdentityPath">Qualified path within the current effective model, or null when no ids are requested.</param>
 internal sealed record MappingScope(
     ResolvedContext Context,
     RmSelection Archetype,
     RmSelection OpenEhrRoot,
     FhirPosition Resource,
     FhirPosition FhirRoot,
-    OccurrenceBindings Bindings);
+    OccurrenceBindings Bindings,
+    string? IdentityPath);

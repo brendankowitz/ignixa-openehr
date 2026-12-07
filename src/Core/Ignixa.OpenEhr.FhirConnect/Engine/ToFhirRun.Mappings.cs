@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Model;
 using Ignixa.OpenEhr.FhirConnect.Writing;
@@ -14,11 +15,22 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// <summary>The mapping walk: openEHR matches, FHIR targets, references, slots and <c>followedBy</c>.</summary>
 internal sealed partial class ToFhirRun
 {
-    private void ExecuteAll(IReadOnlyList<Mapping> mappings, MappingScope scope)
+    private void ExecuteAll(IReadOnlyList<Mapping> mappings, MappingScope scope, string edge = "")
     {
+        Dictionary<string, int>? siblings = null;
         foreach (var mapping in mappings)
         {
-            Execute(mapping, scope);
+            var frame = scope;
+            if (scope.IdentityPath is { } parent)
+            {
+                siblings ??= new(StringComparer.Ordinal);
+                var ordinal = siblings[mapping.Name] = siblings.GetValueOrDefault(mapping.Name) + 1;
+                var name = Uri.EscapeDataString(mapping.Name).Replace(".", "%2E", StringComparison.Ordinal);
+                var suffix = ordinal == 1 ? string.Empty : $"[{ordinal.ToString(CultureInfo.InvariantCulture)}]";
+                frame = scope with { IdentityPath = parent + edge + name + suffix };
+            }
+
+            Execute(mapping, frame);
         }
     }
 
@@ -186,7 +198,7 @@ internal sealed partial class ToFhirRun
 
         if (runChildren)
         {
-            ExecuteAll(mapping.FollowedBy, inner);
+            ExecuteAll(mapping.FollowedBy, inner, ".followedBy.");
         }
     }
 
@@ -233,7 +245,7 @@ internal sealed partial class ToFhirRun
         {
             case BundlePosition { Site: BundleSite.EntryResource }:
                 _context.CancellationToken.ThrowIfCancellationRequested();
-                var (logicalId, fullUrl) = IdentityFor(mapping.Name, match.Path.Text);
+                var (logicalId, fullUrl) = IdentityFor(inner.IdentityPath, match.Path.Text);
                 if (_bundle.AddInlineEntry(reference.ResourceType, origin, logicalId, fullUrl) is not { } entry)
                 {
                     return;
@@ -255,7 +267,7 @@ internal sealed partial class ToFhirRun
                 return;
         }
 
-        ExecuteAll(reference.Mappings, inner with { FhirRoot = resource });
+        ExecuteAll(reference.Mappings, inner with { FhirRoot = resource }, ".reference.");
     }
 
     /// <summary>
@@ -315,7 +327,7 @@ internal sealed partial class ToFhirRun
 
         // openFHIR resolves $resource of a model entered through a slot at the slot's target (core ToFhirInstantiator.java:64-69
         // with HelpersCreator.java:192 at 554a83b5), which inside reference.mappings is the referenced resource.
-        ExecuteAll(model.Mappings, inner with { Context = context, Archetype = match, OpenEhrRoot = match, Resource = inner.FhirRoot, Bindings = bindings });
+        ExecuteAll(model.Mappings, inner with { Context = context, Archetype = match, OpenEhrRoot = match, Resource = inner.FhirRoot, Bindings = bindings, IdentityPath = ModelIdentity(context, model) });
     }
 
     /// <summary>

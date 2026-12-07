@@ -217,8 +217,8 @@ public class EngineResultTests
             """);
         requests.ShouldBe(
         [
-            new ResourceIdRequest(CompositionUid, "OBSERVATION.a", "/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][1]"),
-            new ResourceIdRequest(CompositionUid, "OBSERVATION.a", "/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][2]"),
+            new ResourceIdRequest(CompositionUid, "T/OBSERVATION.a/", "/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][1]#1"),
+            new ResourceIdRequest(CompositionUid, "T/OBSERVATION.a/", "/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][2]#1"),
         ]);
     }
 
@@ -227,7 +227,7 @@ public class EngineResultTests
     {
         var context = new ToFhirContext
         {
-            ResourceIdProvider = request => request.OccurrenceKey.EndsWith("[1]", StringComparison.Ordinal)
+            ResourceIdProvider = request => request.OccurrenceKey.EndsWith("[1]#1", StringComparison.Ordinal)
                 ? new ResourceIdentity("obs-1", "https://fhir.example.org/Observation/obs-1")
                 : null,
         };
@@ -237,6 +237,97 @@ public class EngineResultTests
         bundle["entry"]!.ToJsonString().ShouldBe("""
             [{"fullUrl":"https://fhir.example.org/Observation/obs-1","resource":{"resourceType":"Observation","id":"obs-1","code":{"text":"first"}}},{"resource":{"resourceType":"Observation","code":{"text":"second"}}}]
             """);
+    }
+
+    [Fact]
+    public void GivenSameNamedEntryMappingsInvokedAtTheSameSource_WhenHashingRequests_ThenIdsAreDistinctAndRepeatable()
+    {
+        var repository = Load(
+            MapModel("COMPOSITION.p", CompositionArchetype, "Bundle", """
+                - name: outer.group
+                  with:
+                    openehr: "$composition/content/data/events"
+                    fhir: "$resource.entry.resource"
+                  reference:
+                    resourceType: Observation
+                    mappings:
+                      - name: entry
+                        with:
+                          fhir: "$resource.entry.resource"
+                          openehr: "$composition"
+                        reference:
+                          resourceType: Observation
+                          mappings:
+                            - name: status
+                              with: { fhir: "$fhirRoot.status", value: final }
+                      - name: status
+                        with: { fhir: "$fhirRoot.status", value: final }
+                  followedBy:
+                    mappings:
+                      - name: entry
+                        with:
+                          fhir: "$resource.entry.resource"
+                          openehr: "$composition"
+                        reference:
+                          resourceType: Observation
+                          mappings:
+                            - name: status
+                              with: { fhir: "$fhirRoot.status", value: final }
+                """),
+            Context("COMPOSITION.p", ["COMPOSITION.p"]));
+        List<ResourceIdRequest> requests = [];
+        var context = new ToFhirContext
+        {
+            ResourceIdProvider = request =>
+            {
+                requests.Add(request);
+                var bytes = System.Text.Encoding.UTF8.GetBytes($"{request.CompositionUid}|{request.MappingName}|{request.OccurrenceKey}");
+                return new ResourceIdentity(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), null);
+            },
+        };
+
+        var first = Run(repository, TwoNotes(), context);
+
+        var bundle = first.Value.ShouldNotBeNull();
+        var ids = Resources(bundle).Select(resource => (string?)resource["id"]).ToArray();
+        ids.Length.ShouldBe(6);
+        ids.Distinct().Count().ShouldBe(6);
+        requests.Where(request => request.OccurrenceKey.StartsWith("/#", StringComparison.Ordinal))
+            .Select(request => (request.MappingName, request.OccurrenceKey)).ShouldBe(
+            [
+                ("T/COMPOSITION.p/outer%2Egroup.reference.entry", "/#1"),
+                ("T/COMPOSITION.p/outer%2Egroup.followedBy.entry", "/#1"),
+                ("T/COMPOSITION.p/outer%2Egroup.reference.entry", "/#2"),
+                ("T/COMPOSITION.p/outer%2Egroup.followedBy.entry", "/#2"),
+            ]);
+        first.Issues.ShouldBeEmpty();
+        Run(repository, TwoNotes(), context).Value.ShouldNotBeNull().ToJsonString().ShouldBe(bundle.ToJsonString());
+    }
+
+    [Fact]
+    public void GivenIdenticallyNamedSiblingEntries_WhenRequestingIds_ThenTheirQualifiedPathsAreDistinct()
+    {
+        const string Entry = """
+            - name: entry
+              with: { fhir: "$resource.entry.resource", openehr: "$composition" }
+              reference:
+                resourceType: Observation
+                mappings:
+                  - name: status
+                    with: { fhir: "$fhirRoot.status", value: final }
+            """;
+        var repository = Load(MapModel("COMPOSITION.p", CompositionArchetype, "Bundle", Entry + "\n" + Entry),
+            Context("COMPOSITION.p", ["COMPOSITION.p"]));
+        List<ResourceIdRequest> requests = [];
+        var context = new ToFhirContext { ResourceIdProvider = request => { requests.Add(request); return null; } };
+
+        var result = Run(repository, TwoNotes(), context);
+
+        requests.ShouldBe([
+            new ResourceIdRequest(CompositionUid, "T/COMPOSITION.p/entry", "/#1"),
+            new ResourceIdRequest(CompositionUid, "T/COMPOSITION.p/entry[2]", "/#1"),
+        ]);
+        result.Issues.ShouldBeEmpty();
     }
 
     [Fact]
