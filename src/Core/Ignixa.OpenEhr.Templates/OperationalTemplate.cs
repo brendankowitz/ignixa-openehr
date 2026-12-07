@@ -71,7 +71,9 @@ public sealed partial class OperationalTemplate
     /// A path is <c>/</c> (the definition itself) or a sequence of <c>/name</c> or <c>/name[predicate]</c>
     /// segments. <c>name</c> selects the RM attribute; without a predicate every child object of that
     /// attribute matches, in document order. A predicate is a single at-code (<c>at0001</c>, <c>at0001.1</c>)
-    /// or archetype id, and matches an archetype root's archetype id or any other node's at-code, ordinally.
+    /// or archetype id, optionally namespaced (<c>org.openehr::openEHR-EHR-OBSERVATION.blood_pressure.v1</c>),
+    /// and matches an archetype root's archetype id or any other node's at-code, ordinally; a namespaced
+    /// predicate matches only an archetype id written with the same namespace.
     /// Name predicates and other forms are not supported. <see cref="ArchetypeInternalRef"/> targets are not
     /// followed. The whole path is checked before any node is matched.
     /// </remarks>
@@ -184,9 +186,11 @@ public sealed partial class OperationalTemplate
     }
 
     // An at-code such as at0001 or at0001.1, or an archetype id such as openEHR-EHR-OBSERVATION.blood_pressure.v1
-    // (or .v1.0.2). Every node id and archetype id in the CNF corpus has one of these forms.
+    // (or .v1.0.2), optionally namespaced as org.openehr::openEHR-EHR-OBSERVATION.blood_pressure.v1. The
+    // namespace grammar (dot-separated labels, each a letter then letters, digits, '_', '-' or %xx escapes)
+    // follows the ADL 2 lexer and matches Ignixa.OpenEhr.Paths.
     [GeneratedRegex(
-        @"^(at[0-9]+(\.[0-9]+)*|[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_]+-[A-Za-z0-9_]+\.[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.v[0-9]+(\.[0-9]+)*)\z",
+        @"^(at[0-9]+(\.[0-9]+)*|(?:[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*(?:\.[A-Za-z](?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})*)*::)?[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_]+-[A-Za-z0-9_]+\.[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.v[0-9]+(\.[0-9]+)*)\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex SupportedPredicate();
 }
