@@ -225,6 +225,13 @@ internal sealed class ContributionCommitter
                 [$"The version changes a {kind}, but versioned object '{target:D}' holds {VersionedObjectReader.Describe(latest.Kind)} versions."]);
         }
 
+        // Plans whose target is known up front check the content uid when they are made; the EHR_STATUS route names
+        // no target, so its content uid is checked here against the EHR's own status, before the preceding version.
+        if (plan.TargetUid is null && plan.Data is { } data && VersionPlan.CheckDeclaredUid(data, target) is { } uidError)
+        {
+            return new OpenEhrProblem.Invalid([uidError]);
+        }
+
         // ITS-REST: a delete whose preceding version is not the latest is a conflict (409) even when the latest is
         // already a deletion; only a delete of the latest version that is itself a deletion is "already deleted" (400).
         if (!string.Equals(plan.PrecedingVersionUid!.Value, latest.Uid.Value, StringComparison.Ordinal))

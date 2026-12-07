@@ -61,6 +61,7 @@ internal sealed record VersionPlan(
         Composition data = ContentSnapshot.Of(composition);
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
+        AddError(errors, CheckDeclaredUid(data, targetUid));
         return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, data, null, a, KindFromRoute: true));
     }
@@ -101,8 +102,46 @@ internal sealed record VersionPlan(
         List<string> errors = [];
         Preceding? preceding = ReadContributionPreceding(operation, input.PrecedingVersionUid, errors);
         (VersionedObjectKind kind, Locatable? data, SubjectKey? subject) = ReadContributionData(operation, input.Data, errors);
+        if (operation == VersionOperation.Update && preceding is not null && data is not null)
+        {
+            AddError(errors, CheckDeclaredUid(data, preceding.ObjectUid));
+        }
+
         return Combine(errors, operation, input.Audit, a => new VersionPlan(
             operation, kind, preceding?.ObjectUid, preceding?.Uid, data, subject, a, KindFromRoute: false));
+    }
+
+    /// <summary>
+    /// ITS-REST: content sent to update a versioned object may carry a uid, but it must name that object, as the object
+    /// id of an OBJECT_VERSION_ID or the root of a HIER_OBJECT_ID (UUIDs compare case-insensitively). Returns the error,
+    /// or null when the content has no uid or names <paramref name="target"/>. The server replaces the uid either way.
+    /// </summary>
+    public static string? CheckDeclaredUid(Locatable data, Guid target)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (data.Uid is not { } uid)
+        {
+            return null;
+        }
+
+        string? objectId = uid switch
+        {
+            ObjectVersionId => ObjectVersionId.TryParse(uid.Value, out ObjectVersionId? version) ? version.ObjectIdPart : null,
+            HierObjectId => HierObjectId.TryParse(uid.Value, out HierObjectId? hierId) ? hierId.Root : null,
+            _ => null,
+        };
+        string type = data is EhrStatus ? "EHR_STATUS" : "COMPOSITION";
+        return Guid.TryParse(objectId, out Guid named) && named == target
+            ? null
+            : $"{type}.uid '{uid.Value}' does not name the versioned object '{target:D}' being updated.";
+    }
+
+    private static void AddError(List<string> errors, string? error)
+    {
+        if (error is not null)
+        {
+            errors.Add(error);
+        }
     }
 
     private static Preceding? ReadContributionPreceding(VersionOperation operation, ObjectVersionId? uid, List<string> errors)
