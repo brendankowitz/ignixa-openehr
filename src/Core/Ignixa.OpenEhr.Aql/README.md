@@ -87,7 +87,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - **Literals**
   - Strings in `'…'` or `"…"`, with `\'`, `\"` and `\\` escapes
   - Integers (`long`), decimals (`decimal`, held exactly) and booleans
-  - Dates and times are strings; `AqlStringLiteral.Temporal` classifies ISO 8601 date, time and date-time shapes.
+  - Dates and times are strings; `AqlStringLiteral.Temporal` classifies ISO 8601 date, time and date-time shapes without changing the literal text. Dates and date-time date parts must be valid Gregorian calendar dates. Time and date-time shapes allow leap-second `:60`, but not `:61` or `24:00:00`.
 - **ORDER BY** `path [ASC|ASCENDING|DESC|DESCENDING]`
 - **LIMIT** `n [OFFSET m]`
 - **Other syntax**

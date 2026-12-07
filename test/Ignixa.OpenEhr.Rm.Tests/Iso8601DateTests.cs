@@ -15,6 +15,12 @@ public class Iso8601DateTests
     [InlineData("2020-02-29", 2020, 2, 29, TemporalPrecision.Day)]
     [InlineData("2000-02-29", 2000, 2, 29, TemporalPrecision.Day)]
     [InlineData("1999-12", 1999, 12, null, TemporalPrecision.Month)]
+    [InlineData("202001", 2020, 1, null, TemporalPrecision.Month)]
+    [InlineData("0000", 0, null, null, TemporalPrecision.Year)]
+    [InlineData("0000-01", 0, 1, null, TemporalPrecision.Month)]
+    [InlineData("0000-01-01", 0, 1, 1, TemporalPrecision.Day)]
+    [InlineData("0000-02-29", 0, 2, 29, TemporalPrecision.Day)]
+    [InlineData("00000229", 0, 2, 29, TemporalPrecision.Day)]
     public void GivenValidDate_WhenParsed_ThenComponentsAndPrecisionMatch(
         string text, int year, int? month, int? day, TemporalPrecision precision)
     {
@@ -34,7 +40,8 @@ public class Iso8601DateTests
     [InlineData("99")]
     [InlineData("202")]
     [InlineData("20200")]
-    [InlineData("202001")]
+    [InlineData("202013")]
+    [InlineData("202000")]
     [InlineData("2020-1")]
     [InlineData("2020-1-1")]
     [InlineData("2020-13")]
@@ -48,7 +55,7 @@ public class Iso8601DateTests
     [InlineData("20201301")]
     [InlineData("2020-0131")]
     [InlineData("202001-31")]
-    [InlineData("0000-01-01")]
+    [InlineData("0000-02-30")]
     [InlineData("2020-01-01 ")]
     [InlineData(" 2020-01-01")]
     [InlineData("2020-01-01\n")]

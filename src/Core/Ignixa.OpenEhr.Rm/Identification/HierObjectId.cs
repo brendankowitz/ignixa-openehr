@@ -47,7 +47,7 @@ public partial class HierObjectId
         // a different root and extension instead of failing.
         string? error = CheckRoot(root) ?? (extension is null ? null : CheckExtension(extension));
         return error is null
-            ? new HierObjectId { Value = extension is null ? root : root + UidSyntax.Separator + extension }
+            ? new HierObjectId { Value = extension is null ? root : root + IdentifierSyntax.Separator + extension }
             : throw new FormatException($"Cannot create a HIER_OBJECT_ID: {error}.");
     }
 
@@ -68,9 +68,9 @@ public partial class HierObjectId
             return false;
         }
 
-        int separator = value.IndexOf(UidSyntax.Separator, StringComparison.Ordinal);
+        int separator = value.IndexOf(IdentifierSyntax.Separator, StringComparison.Ordinal);
         string root = separator < 0 ? value : value[..separator];
-        string? extension = separator < 0 ? null : value[(separator + UidSyntax.Separator.Length)..];
+        string? extension = separator < 0 ? null : value[(separator + IdentifierSyntax.Separator.Length)..];
         error = CheckRoot(root) ?? (extension is null ? null : CheckExtension(extension));
         if (error is not null)
         {
@@ -82,7 +82,7 @@ public partial class HierObjectId
     }
 
     private static string? CheckRoot(string root) =>
-        UidSyntax.IsValid(root) ? null : $"root '{root}' is not a UID";
+        IdentifierSyntax.IsUid(root) ? null : $"root '{root}' is not a UID";
 
     private static string? CheckExtension(string extension) =>
         extension.Length == 0 ? "extension must not be empty when '::' is present" : null;
