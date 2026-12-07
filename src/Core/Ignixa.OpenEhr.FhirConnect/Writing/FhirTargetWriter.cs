@@ -48,6 +48,9 @@ public sealed class FhirTargetWriter
     /// <summary>Gets the handle of the resource root.</summary>
     public FhirWriteTarget Root { get; }
 
+    /// <summary>Gets the undo log, for tests that inject a fault into a write.</summary>
+    internal WriteJournal Journal => _journal;
+
     /// <summary>
     /// Starts a resource of <paramref name="resourceType"/>. Returns null, with a fatal issue, when it is not a concrete
     /// FHIR R4 resource type.

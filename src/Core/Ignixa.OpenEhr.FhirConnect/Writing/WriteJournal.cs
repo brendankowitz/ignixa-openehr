@@ -15,7 +15,14 @@ internal sealed class WriteJournal
 {
     private readonly List<Action> _undo = [];
 
-    public void Record(Action undo) => _undo.Add(undo);
+    /// <summary>Gets or sets a test seam called before each change is recorded; a test injects a fault by throwing from it.</summary>
+    internal Action? BeforeRecord { get; set; }
+
+    public void Record(Action undo)
+    {
+        BeforeRecord?.Invoke();
+        _undo.Add(undo);
+    }
 
     public void Commit() => _undo.Clear();
 
