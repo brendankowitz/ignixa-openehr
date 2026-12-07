@@ -131,6 +131,11 @@ public class TemplateValueValidationTests
     }
 
     [Fact]
+    public void GivenOrdinaryTextEqualToThePatternSource_WhenValidating_ThenRegexMatchingIsStillRequired() =>
+        Check(new DvText { Value = @"example\.v1" }, ComplexObject("DV_TEXT", "", Attribute("value",
+            Primitive("STRING", "C_STRING", @"<pattern>example\.v1</pattern>"))), false, ValuePath + "/value", "primitive");
+
+    [Fact]
     public void GivenUnsupportedStringPattern_WhenValidating_ThenItDoesNotPassAsUnconstrained() =>
         Check(new DvText { Value = "x" }, ComplexObject("DV_TEXT", "", Attribute("value",
             Primitive("STRING", "C_STRING", "<pattern>[</pattern>"))), false, ValuePath + "/value", "unsupported-constraint");

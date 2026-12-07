@@ -120,7 +120,8 @@ public static class TemplateValidator
         private const int MaxDepth = 256;
         private readonly HashSet<object> _active = new(ReferenceEqualityComparer.Instance);
 
-        public void Visit(object value, TemplateNode node, string path, List<TemplateValidationIssue> issues)
+        public void Visit(
+            object value, TemplateNode node, string path, List<TemplateValidationIssue> issues, bool acceptPatternText = false)
         {
             RmTypeRegistry.TryGetByClrType(value.GetType(), out var type);
             if (!MatchesType(value, type, node))
@@ -137,7 +138,7 @@ public static class TemplateValidator
 
             if (type is null)
             {
-                CheckValue(value, node, path, issues);
+                CheckValue(value, node, path, issues, acceptPatternText);
                 return;
             }
 
@@ -181,7 +182,8 @@ public static class TemplateValidator
             }
         }
 
-        private static void CheckValue(object value, TemplateNode node, string path, List<TemplateValidationIssue> issues)
+        private static void CheckValue(
+            object value, TemplateNode node, string path, List<TemplateValidationIssue> issues, bool acceptPatternText = false)
         {
             if (node.Effective is ArchetypeSlot slot)
             {
@@ -189,7 +191,7 @@ public static class TemplateValidator
                 return;
             }
 
-            if (ConstraintValue.Check(value, node.Effective) is { } failure)
+            if (ConstraintValue.Check(value, node.Effective, acceptPatternText) is { } failure)
             {
                 issues.Add(new(path, failure.Code, failure.Message));
             }
@@ -284,7 +286,8 @@ public static class TemplateValidator
                 else if (descent.Nodes.Count != 0)
                 {
                     var valuePath = PathId(value) is { } id ? path + "[" + id + "]" : path;
-                    Match(value, descent.Nodes, valuePath, single: true, issues);
+                    Match(value, descent.Nodes, valuePath, single: true, issues,
+                        acceptPatternText: owner is Activity && member.Name == "action_archetype_id");
                 }
 
                 return;
@@ -376,7 +379,8 @@ public static class TemplateValidator
         }
 
         private List<int> Match(
-            object value, IReadOnlyList<TemplateNode> nodes, string path, bool single, List<TemplateValidationIssue> issues)
+            object value, IReadOnlyList<TemplateNode> nodes, string path, bool single, List<TemplateValidationIssue> issues,
+            bool acceptPatternText = false)
         {
             RmTypeRegistry.TryGetByClrType(value.GetType(), out var type);
             List<int> matches = [];
@@ -404,7 +408,7 @@ public static class TemplateValidator
                 }
 
                 var branch = new List<TemplateValidationIssue>();
-                Visit(value, node, path, branch);
+                Visit(value, node, path, branch, acceptPatternText);
                 if (branch.Count == 0)
                 {
                     matches.Add(i);

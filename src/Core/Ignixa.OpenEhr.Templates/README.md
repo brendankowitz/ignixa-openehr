@@ -46,7 +46,10 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
   specific include list but does not override it; a specific exclusion still denies a match,
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
-- String patterns match the whole string with a bounded .NET regex. Temporal checks use the RM ISO
+- String patterns match the whole string with a bounded .NET regex. Only `ACTIVITY.action_archetype_id`
+  also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
+  escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
+  Temporal checks use the RM ISO
   8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
   values from the beginning of their stated precision and normalize explicit offsets; mixed zoned
   and unzoned times are not comparable. Duration ranges use nominal openEHR magnitudes.
@@ -74,16 +77,15 @@ The matching query fixtures `minimal_evaluation_1`, `minimal_admin_1`, `minimal_
 `minimal_observation_1` pass unchanged. Mutating each entry's `archetype_details.archetype_id` produces
 an `archetype-id` finding at that entry's path.
 
-All four `minimal_instruction` query fixtures fail only at the activity's `action_archetype_id`.
-The JSON stores literal backslashes (`openEHR-EHR-ACTION\.minimal\.v1`), while the OPT regex uses
-those backslashes to escape dots. Substituting the literal archetype id in memory makes each pair
-pass without relaxing the regex.
+All four `minimal_instruction` query fixtures pass unchanged: the activity's `action_archetype_id`
+stores the exact escaped pattern (`openEHR-EHR-ACTION\.minimal\.v1`). The corresponding unescaped
+archetype id also passes by regex match; an unrelated id fails at that attribute.
 
 The `all_types` query fixture against `Test_all_types.opt` accepts the count, quantity, and date-time
-interval bounds and the action's `ISM_TRANSITION`. The unchanged pair has three findings: an external
-SNOMED-CT reference set on the observation's `at0006` code, the instruction's escaped action id,
-and the instruction description's `at0003` date (`2021-10-18` includes a day prohibited by
-`yyyy-??-XX`). Correcting the two instruction values in memory leaves only the unsupported
+interval bounds and the action's `ISM_TRANSITION`. The unchanged pair has two findings: an external
+SNOMED-CT reference set on the observation's `at0006` code and the instruction description's
+`at0003` date (`2021-10-18` includes a day prohibited by `yyyy-??-XX`). Correcting the date in
+memory leaves only the unsupported
 terminology check. No vendored fixtures are changed.
 
 The two `__invalid_wrong_structure` files in the canonical directory are malformed JSON and cannot

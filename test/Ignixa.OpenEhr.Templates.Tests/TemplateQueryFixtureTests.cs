@@ -34,17 +34,20 @@ public class TemplateQueryFixtureTests
     [InlineData("minimal_instruction_2")]
     [InlineData("minimal_instruction_3")]
     [InlineData("minimal_instruction_4")]
-    public void GivenCnfInstructionWithRegexEscapesInTheData_WhenValidating_ThenOnlyTheLiteralActionIdPasses(string fixture)
+    public void GivenCnfInstruction_WhenValidating_ThenTheExactPatternTextOrARegexMatchPasses(string fixture)
     {
         var template = Fixtures.Parse("valid_templates/minimal/minimal_instruction.opt");
         var composition = Load(fixture);
         const string path = "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/activities[at0001]/action_archetype_id";
         var activity = composition.Content!.OfType<Instruction>().Single().Activities!.Single();
         activity.ActionArchetypeId.ShouldBe(@"openEHR-EHR-ACTION\.minimal\.v1");
-        Findings(composition, template).ShouldBe([(path, "primitive")]);
+        Findings(composition, template).ShouldBeEmpty();
 
         activity.ActionArchetypeId = "openEHR-EHR-ACTION.minimal.v1";
         Findings(composition, template).ShouldBeEmpty();
+
+        activity.ActionArchetypeId = "openEHR-EHR-ACTION.other.v1";
+        Findings(composition, template).ShouldBe([(path, "primitive")]);
     }
 
     [Fact]
@@ -55,7 +58,6 @@ public class TemplateQueryFixtureTests
         const string activityPath = SectionEntries + "[openEHR-EHR-INSTRUCTION.test_all_types.v1]/activities[at0001]";
         const string terminologyPath = "/content[openEHR-EHR-OBSERVATION.test_all_types.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0006]/value/defining_code";
         const string datePath = activityPath + "/description[at0002]/items[at0003]/value/value";
-        const string actionIdPath = activityPath + "/action_archetype_id";
         var activity = SectionEntriesOf(composition).OfType<Instruction>().Single().Activities!.Single();
         var date = activity.Description.ShouldBeOfType<ItemList>().Items!
             .Single(item => item.ArchetypeNodeId == "at0003").Value.ShouldBeOfType<DvDate>();
@@ -63,11 +65,9 @@ public class TemplateQueryFixtureTests
         date.Value.ShouldBe("2021-10-18");
         Findings(composition, template).ShouldBe([
             (terminologyPath, "unsupported-constraint"),
-            (actionIdPath, "primitive"),
             (datePath, "temporal"),
         ]);
 
-        activity.ActionArchetypeId = "openEHR-EHR-ACTION.test_all_types.v1";
         date.Value = "2021-10";
         Findings(composition, template).ShouldBe([(terminologyPath, "unsupported-constraint")]);
     }

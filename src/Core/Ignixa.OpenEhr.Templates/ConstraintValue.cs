@@ -34,10 +34,10 @@ internal static class ConstraintValue
             _ => TemporalConstraint.IsNamedType(expected) && value is string,
         };
 
-    public static (string Code, string Message)? Check(object value, CObject constraint) =>
+    public static (string Code, string Message)? Check(object value, CObject constraint, bool acceptPatternText = false) =>
         (constraint, value) switch
         {
-            (CPrimitiveObject primitive, _) => CheckPrimitive(value, primitive.Item),
+            (CPrimitiveObject primitive, _) => CheckPrimitive(value, primitive.Item, acceptPatternText),
             (CCodePhrase { ReferenceSetUri: not null }, _) => Unsupported("Terminology reference sets require an external terminology service."),
             (CCodePhrase codes, RmCodePhrase code) => CheckCode(codes, code),
             (CDvQuantity quantity, DvQuantity dv) => CheckQuantity(quantity, dv),
@@ -111,12 +111,12 @@ internal static class ConstraintValue
         return failure?.Code != "unsupported-constraint";
     }
 
-    private static (string Code, string Message)? CheckPrimitive(object value, CPrimitive constraint)
+    private static (string Code, string Message)? CheckPrimitive(object value, CPrimitive constraint, bool acceptPatternText)
     {
         switch (constraint)
         {
             case CString text when value is string lexical:
-                return CheckString(lexical, text);
+                return CheckString(lexical, text, acceptPatternText);
             case CTemporal or CDuration when value is string lexical:
                 return TemporalConstraint.Check(lexical, constraint);
             case CInteger integer when TryInteger(value, out var number) && IntegerMatches(number, integer):
@@ -149,9 +149,9 @@ internal static class ConstraintValue
             && (range?.Upper is not { } upper || (range.UpperIncluded ? value <= upper : value < upper));
     }
 
-    private static (string Code, string Message)? CheckString(string value, CString constraint)
+    private static (string Code, string Message)? CheckString(string value, CString constraint, bool acceptPatternText = false)
     {
-        if (constraint.Pattern is { } pattern)
+        if (constraint.Pattern is { } pattern && !(acceptPatternText && value == pattern))
         {
             try
             {
