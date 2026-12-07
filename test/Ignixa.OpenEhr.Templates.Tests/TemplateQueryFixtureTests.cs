@@ -60,14 +60,17 @@ public class TemplateQueryFixtureTests
         Findings(composition, template).ShouldBe([(path, "primitive")]);
     }
 
-    [Fact]
-    public void GivenMalformedActionIdPattern_WhenActivityContainsItsText_ThenThePatternIsStillRejected()
+    [Theory]
+    [InlineData("[", "[")]
+    [InlineData(")(", ")(")]
+    [InlineData("zzz)|(.*", "unrelated")]
+    public void GivenMalformedActionIdPattern_WhenValidating_ThenThePatternIsRejected(string pattern, string value)
     {
         var xml = File.ReadAllText(Fixtures.FullPath("valid_templates/minimal/minimal_instruction.opt"));
         var template = Fixtures.ParseXml(xml.Replace(
-            @"<pattern>openEHR-EHR-ACTION\.minimal\.v1</pattern>", "<pattern>[</pattern>", StringComparison.Ordinal));
+            @"<pattern>openEHR-EHR-ACTION\.minimal\.v1</pattern>", $"<pattern>{pattern}</pattern>", StringComparison.Ordinal));
         var composition = Load("minimal_instruction_1");
-        composition.Content!.OfType<Instruction>().Single().Activities!.Single().ActionArchetypeId = "[";
+        composition.Content!.OfType<Instruction>().Single().Activities!.Single().ActionArchetypeId = value;
 
         Findings(composition, template).ShouldBe([
             ("/content[openEHR-EHR-INSTRUCTION.minimal.v1]/activities[at0001]/action_archetype_id", "unsupported-constraint"),
