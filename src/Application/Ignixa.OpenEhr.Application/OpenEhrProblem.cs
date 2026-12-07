@@ -15,71 +15,111 @@ namespace Ignixa.OpenEhr.Application;
 /// <remarks>
 /// <para>
 /// The status depends on the endpoint as well as the case, because the same store outcome means different things to a
-/// request with an <c>If-Match</c> precondition and to one without. Endpoints are relative to the tenant's openEHR base;
-/// every case not listed for an endpoint cannot occur there.
+/// request with an <c>If-Match</c> precondition and to one without. Endpoints are relative to the tenant's openEHR base.
+/// Each row lists every case its handler can return on a consistent store; a case not listed for an endpoint cannot occur
+/// there. Every write can also meet a collision of a server-generated uid (EHR id, versioned object uid, contribution uid)
+/// with an existing one, which is <see cref="AlreadyExists"/>: 409 like the collisions the rows name. No endpoint below
+/// returns <see cref="NotSupported"/>.
 /// </para>
 /// <list type="table">
 /// <listheader><term>Endpoint</term><description>Case: status (headers)</description></listheader>
 /// <item>
-/// <term>any endpoint under <c>/ehr/{ehr_id}</c></term>
-/// <description><see cref="EhrNotFound"/>: 404. <see cref="Invalid"/>: 400. <see cref="NotSupported"/>: 501.</description>
+/// <term><c>POST /ehr</c></term>
+/// <description>
+/// <see cref="Invalid"/> (the EHR_STATUS or the audit input is invalid): 400. <see cref="AlreadyExists"/> (the subject
+/// already has an EHR): 409.
+/// </description>
 /// </item>
 /// <item>
-/// <term><c>POST /ehr</c>, <c>PUT /ehr/{ehr_id}</c></term>
+/// <term><c>PUT /ehr/{ehr_id}</c></term>
 /// <description>
+/// <see cref="Invalid"/> (the nil UUID as EHR id, or the EHR_STATUS or the audit input is invalid): 400.
 /// <see cref="AlreadyExists"/> (the EHR id is taken, or the subject already has an EHR): 409.
 /// </description>
 /// </item>
 /// <item>
-/// <term><c>GET /ehr/{ehr_id}</c>, <c>GET /ehr?subject_id=...&amp;subject_namespace=...</c></term>
+/// <term><c>GET /ehr/{ehr_id}</c></term>
+/// <description><see cref="EhrNotFound"/>: 404.</description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr?subject_id=...&amp;subject_namespace=...</c></term>
 /// <description><see cref="NotFound"/> (no EHR for the subject): 404.</description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/ehr_status[?version_at_time=...]</c>, <c>GET /ehr/{ehr_id}/ehr_status/{version_uid}</c></term>
+/// <description>
+/// <see cref="Invalid"/> (a malformed version uid, or one together with <c>version_at_time</c>): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (no version with the uid, or none at the time): 404.
+/// </description>
 /// </item>
 /// <item>
 /// <term><c>PUT /ehr/{ehr_id}/ehr_status</c> (<c>If-Match</c>)</term>
 /// <description>
-/// <see cref="VersionConflict"/> (stale <c>If-Match</c>): 412, <c>ETag</c> = latest version uid.
-/// <see cref="AlreadyExists"/> (another EHR has the subject): 409. Allowed when the EHR is not modifiable.
+/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid EHR_STATUS or audit input, or a content uid
+/// that does not name the EHR's EHR_STATUS): 400. <see cref="EhrNotFound"/>: 404. <see cref="VersionConflict"/> (stale
+/// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid. <see cref="AlreadyExists"/> (another EHR has the subject):
+/// 409. Allowed when the EHR is not modifiable, so never <see cref="NotModifiable"/>.
 /// </description>
 /// </item>
 /// <item>
 /// <term><c>POST /ehr/{ehr_id}/composition</c></term>
-/// <description><see cref="NotModifiable"/>: 409. <see cref="AlreadyExists"/>: 409.</description>
+/// <description>
+/// <see cref="Invalid"/> (invalid COMPOSITION or audit input): 400. <see cref="EhrNotFound"/>: 404.
+/// <see cref="NotModifiable"/>: 409.
+/// </description>
 /// </item>
 /// <item>
 /// <term><c>PUT /ehr/{ehr_id}/composition/{versioned_object_uid}</c> (<c>If-Match</c>)</term>
 /// <description>
-/// <see cref="VersionConflict"/> (stale <c>If-Match</c>): 412, <c>ETag</c> = latest version uid.
-/// <see cref="NotFound"/>: 404. <see cref="NotModifiable"/>: 409.
+/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid COMPOSITION or audit input, or a content uid
+/// that does not name the versioned object): 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
+/// composition with the uid): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> (stale
+/// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid.
 /// </description>
 /// </item>
 /// <item>
 /// <term><c>DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}</c></term>
 /// <description>
-/// <see cref="NotLatest"/> (the uid is not the latest version, even when the latest is a deletion): 409, <c>ETag</c> =
-/// latest version uid. <see cref="Invalid"/> (the latest version is already a deletion): 400. <see cref="NotFound"/>:
-/// 404. <see cref="NotModifiable"/>: 409.
+/// <see cref="Invalid"/> (a malformed version uid, invalid audit input, or the latest version is already a deletion):
+/// 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the uid's object): 404.
+/// <see cref="NotModifiable"/>: 409. <see cref="NotLatest"/> (the uid is not the latest version, even when the latest is
+/// a deletion): 409, <c>ETag</c> = latest version uid.
 /// </description>
 /// </item>
 /// <item>
 /// <term><c>POST /ehr/{ehr_id}/contribution</c> (no <c>If-Match</c>)</term>
 /// <description>
-/// <see cref="VersionConflict"/> or <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the latest):
-/// 409, not 412, since the request carries no precondition header. <see cref="AlreadyExists"/> (the contribution uid is
-/// already used, or another EHR has the subject): 409. <see cref="NotFound"/>: 404. <see cref="NotModifiable"/>: 409.
+/// <see cref="Invalid"/> (any invalid version, audit or contribution uid, or a version whose content and preceding
+/// version are of different kinds): 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (a preceding version's
+/// object is not in the EHR): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> or
+/// <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the latest): 409, not 412, since the request
+/// carries no precondition header. <see cref="AlreadyExists"/> (the contribution uid is already used, or another EHR has
+/// the subject): 409.
 /// </description>
 /// </item>
 /// <item>
+/// <term><c>GET /ehr/{ehr_id}/composition/{uid_based_id}[?version_at_time=...]</c></term>
+/// <description>
+/// <see cref="Invalid"/> (a malformed <c>uid_based_id</c>, or a version uid together with <c>version_at_time</c>): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/>: 404. A deleted version is not a problem: it is answered 204
+/// with no body (see <see cref="Versioning.VersionView.IsDeleted"/>).
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/contribution/{contribution_uid}</c></term>
+/// <description><see cref="EhrNotFound"/>: 404. <see cref="NotFound"/>: 404.</description>
+/// </item>
+/// <item>
 /// <term>
-/// <c>GET /ehr/{ehr_id}/composition/{uid_based_id}</c>, <c>GET /ehr/{ehr_id}/ehr_status</c>,
-/// <c>GET /ehr/{ehr_id}/contribution/{uid}</c>, <c>GET /ehr/{ehr_id}/versioned_composition/{uid}[/...]</c>,
-/// <c>GET /ehr/{ehr_id}/versioned_ehr_status[/...]</c>
+/// <c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}[/revision_history | /version[?version_at_time=...] |
+/// /version/{version_uid}]</c>, <c>GET /ehr/{ehr_id}/versioned_ehr_status[/revision_history |
+/// /version[?version_at_time=...] | /version/{version_uid}]</c>
 /// </term>
 /// <description>
-/// <see cref="NotFound"/>: 404. Reading a deleted version is not a problem: only the COMPOSITION resource read
-/// (<c>GET /ehr/{ehr_id}/composition/{uid_based_id}</c>, with or without <c>version_at_time</c>) answers it 204 with no
-/// body; the versioned reads (<c>GET .../versioned_composition/{uid}/version[/{version_uid}]</c> and
-/// <c>GET .../versioned_ehr_status/version[/{version_uid}]</c>) answer 200 with the deleted VERSION (lifecycle state 523
-/// and its commit audit). See <see cref="Versioning.VersionView.IsDeleted"/>.
+/// <see cref="Invalid"/> (a malformed version uid, or one together with <c>version_at_time</c>): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/>: 404. A deleted COMPOSITION version is not a problem: these
+/// reads answer 200 with the deleted VERSION (lifecycle state 523 and its commit audit). An EHR_STATUS cannot be deleted,
+/// so the versioned EHR_STATUS reads never meet one.
 /// </description>
 /// </item>
 /// </list>
