@@ -194,7 +194,15 @@ public sealed class FhirTargetWriter
     /// <paramref name="contained"/>; <see cref="Build"/> writes <c>{"reference":"#n"}</c>. Returns false, with an issue,
     /// when the target cannot hold a Reference or already references something else.
     /// </summary>
-    public bool SetReference(FhirWriteTarget target, ContainedRef contained)
+    /// <param name="target">The Reference occurrence.</param>
+    /// <param name="contained">The contained resource it points at.</param>
+    /// <param name="replaceContent">
+    /// True discards whatever the Reference already holds (an identifier, a display, another reference) before linking,
+    /// as a FHIR Connect <c>reference</c> mapping supersedes an identifier-only Reference (openFHIR core
+    /// FhirInstanceCreator.java:275-301 at 554a83b5). Discarded content is reported with a warning. Handles to the
+    /// discarded occurrences must not be written through afterwards: their writes would not be emitted.
+    /// </param>
+    public bool SetReference(FhirWriteTarget target, ContainedRef contained, bool replaceContent = false)
     {
         EnsureOwned(target);
         ArgumentNullException.ThrowIfNull(contained);
@@ -204,7 +212,19 @@ public sealed class FhirTargetWriter
         }
 
         EnsureWritable();
-        return Atomically(() => SetReferenceCore(target, contained));
+        return Atomically(() => SetReferenceCore(target, contained, replaceContent));
+    }
+
+    /// <summary>
+    /// Returns whether element <paramref name="elementName"/> of the occurrence <paramref name="parent"/> repeats in the R4
+    /// schema; false when the occurrence has no such element, is a primitive, or is a choice whose type is not fixed yet.
+    /// The mapping engine asks it to give every repeating step of a path a new occurrence per source match.
+    /// </summary>
+    internal bool Repeats(FhirWriteTarget parent, string elementName)
+    {
+        EnsureOwned(parent);
+        ArgumentNullException.ThrowIfNull(elementName);
+        return parent.Node.DefinitionPath is { } definitionPath && R4Schema.Element(definitionPath, elementName) is { IsCollection: true };
     }
 
     /// <summary>
@@ -388,7 +408,7 @@ public sealed class FhirTargetWriter
             : Refuse(WriteFailure.InvalidValue(reason), target);
     }
 
-    private bool SetReferenceCore(FhirWriteTarget target, ContainedRef contained)
+    private bool SetReferenceCore(FhirWriteTarget target, ContainedRef contained, bool replaceContent)
     {
         var node = target.Node;
         var allowed = node.AllowedTypes;
@@ -403,11 +423,12 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Schema($"a {contained.ResourceType} is not a target of this Reference (allowed: {string.Join(", ", targets)})"), target);
         }
 
+        var discarded = replaceContent && node.Type == "Reference" && DiscardContent(node, contained);
         var slotElement = R4Schema.Element("Reference", "reference")!;
         var existing = node.Type is null ? null : node.FirstChild(slotElement, _ => true);
         if (existing?.Link == contained)
         {
-            return true;
+            return ReportDiscarded();
         }
 
         if (existing is { Populated: true })
@@ -418,7 +439,37 @@ public sealed class FhirTargetWriter
         node.Type ??= "Reference";
         var slot = existing ?? node.AddChild(slotElement, slotElement.Types[0], []);
         slot.Link = contained;
-        return TryPopulate(slot, target);
+        return TryPopulate(slot, target) && ReportDiscarded();
+
+        // Reported only once the write succeeded: a refused write rolls the discard back.
+        bool ReportDiscarded()
+        {
+            if (discarded)
+            {
+                Report(WriteFailure.Conflict($"the reference to the contained {contained.ResourceType} replaces content already written in this Reference, which is not written"), target.Origin, target.Path);
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Detaches every occurrence below a Reference occurrence except a reference slot already linked to
+    /// <paramref name="contained"/>; returns whether any of them had content.
+    /// </summary>
+    private static bool DiscardContent(WriteNode reference, ContainedRef contained)
+    {
+        var discarded = false;
+        foreach (var name in reference.ChildNames.ToList())
+        {
+            foreach (var child in reference.ChildrenOf(name).Where(child => child.Link != contained).ToList())
+            {
+                discarded |= child.Populated;
+                reference.Detach(child);
+            }
+        }
+
+        return discarded;
     }
 
     private bool SetPrimitiveValue(FhirWriteTarget target, string type, JsonNode value, JsonObject? primitiveElement)
