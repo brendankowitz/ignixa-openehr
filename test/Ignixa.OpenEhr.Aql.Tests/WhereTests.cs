@@ -101,12 +101,28 @@ public class WhereTests
     [InlineData("07:45", AqlTemporalKind.Time)]
     [InlineData("07:45:10.250+01:00", AqlTemporalKind.Time)]
     [InlineData("2024-02-29T07:45:10Z", AqlTemporalKind.DateTime)]
+    [InlineData("23:59:60", AqlTemporalKind.Time)]
+    [InlineData("23:59:60Z", AqlTemporalKind.Time)]
+    [InlineData("23:59:60.250", AqlTemporalKind.Time)]
+    [InlineData("23:59:60.250+00:00", AqlTemporalKind.Time)]
+    [InlineData("2016-12-31T23:59:60", AqlTemporalKind.DateTime)]
+    [InlineData("2016-12-31T23:59:60Z", AqlTemporalKind.DateTime)]
+    [InlineData("2016-12-31T23:59:60.250", AqlTemporalKind.DateTime)]
+    [InlineData("2016-12-31T23:59:60.250+00:00", AqlTemporalKind.DateTime)]
+    [InlineData("23:59:61.250Z", AqlTemporalKind.None)]
+    [InlineData("2016-12-31T23:59:61.250Z", AqlTemporalKind.None)]
+    [InlineData("24:00:00", AqlTemporalKind.None)]
+    [InlineData("2016-12-31T24:00:00", AqlTemporalKind.None)]
     [InlineData("2024-13-01", AqlTemporalKind.None)]
     [InlineData("week 7", AqlTemporalKind.None)]
     public void GivenStringLiteral_WhenParsed_ThenTemporalShapeIsClassified(string value, AqlTemporalKind expected)
     {
-        Aql.Where($"c/context/start_time/value >= '{value}'").ShouldBeOfType<AqlComparison>()
-            .Right.ShouldBeOfType<AqlStringLiteral>().Temporal.ShouldBe(expected);
+        var literal = Aql.Where($"c/context/start_time/value >= '{value}'").ShouldBeOfType<AqlComparison>()
+            .Right.ShouldBeOfType<AqlStringLiteral>();
+
+        literal.Temporal.ShouldBe(expected);
+        literal.Value.ShouldBe(value);
+        literal.ToString().ShouldBe($"'{value}'");
     }
 
     [Fact]
