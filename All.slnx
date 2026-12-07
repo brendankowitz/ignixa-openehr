@@ -22,10 +22,18 @@
   <Folder Name="/Solution Items/docs/">
     <File Path="docs/adr/adr-2612-ignixa-openehr-architecture.md" />
   </Folder>
+  <Folder Name="/src/Application/">
+    <Project Path="src/Application/Ignixa.OpenEhr.Api/Ignixa.OpenEhr.Api.csproj" />
+    <Project Path="src/Application/Ignixa.OpenEhr.Web/Ignixa.OpenEhr.Web.csproj" />
+  </Folder>
   <Folder Name="/test/">
     <Project Path="test/Ignixa.OpenEhr.RepoGuards.Tests/Ignixa.OpenEhr.RepoGuards.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Api.Tests/Ignixa.OpenEhr.Api.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Web.Tests/Ignixa.OpenEhr.Web.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Aql.Tests/Ignixa.OpenEhr.Aql.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Rm.Tests/Ignixa.OpenEhr.Rm.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Templates.Tests/Ignixa.OpenEhr.Templates.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Paths.Tests/Ignixa.OpenEhr.Paths.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Serialization.Tests/Ignixa.OpenEhr.Serialization.Tests.csproj" />
   </Folder>
   <Folder Name="/codegen/">
@@ -35,6 +43,8 @@
   <Folder Name="/src/Core/">
     <Project Path="src/Core/Ignixa.OpenEhr.Aql/Ignixa.OpenEhr.Aql.csproj" />
     <Project Path="src/Core/Ignixa.OpenEhr.Rm/Ignixa.OpenEhr.Rm.csproj" />
+    <Project Path="src/Core/Ignixa.OpenEhr.Templates/Ignixa.OpenEhr.Templates.csproj" />
+    <Project Path="src/Core/Ignixa.OpenEhr.Paths/Ignixa.OpenEhr.Paths.csproj" />
     <Project Path="src/Core/Ignixa.OpenEhr.Serialization/Ignixa.OpenEhr.Serialization.csproj" />
   </Folder>
 </Solution>

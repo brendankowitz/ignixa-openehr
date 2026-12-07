@@ -1,0 +1,19 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.Api.Routing;
+
+/// <summary>Base routes of the openEHR REST API.</summary>
+public static class OpenEhrRoutes
+{
+    /// <summary>The tenant-qualified base; the only form served in multi-tenant mode.</summary>
+    public const string TenantBase = "/tenant/{tenantId:" + OpenEhrTenantIdRouteConstraint.Name + "}/openehr/v1";
+
+    /// <summary>The unqualified base; mapped only in single-tenant mode.</summary>
+    public const string SingleTenantBase = "/openehr/v1";
+
+    /// <summary>The route value that carries the tenant id on <see cref="TenantBase"/>.</summary>
+    public const string TenantIdRouteKey = "tenantId";
+}
