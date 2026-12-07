@@ -4,14 +4,16 @@
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Application.Versioning;
 
 /// <summary>
 /// The merge rules between a caller's <see cref="AuditInput"/> and the server defaults. A supplied change type or
 /// lifecycle state must be coded in the <c>openehr</c> terminology with a code the operation allows, and its rubric is
-/// replaced by the canonical one; anything else is <see cref="OpenEhrProblem.Invalid"/>. Errors name the field and the
-/// rule, never the submitted code, rubric or terminology.
+/// replaced by the canonical one; a supplied committer or description must satisfy the RM and have a canonical JSON
+/// form, and the audit keeps its own copy; anything else is <see cref="OpenEhrProblem.Invalid"/>. Errors name the field
+/// and the rule (and a path within the field), never the submitted code, rubric, terminology or text.
 /// </summary>
 internal static class CommitAudits
 {
@@ -28,11 +30,13 @@ internal static class CommitAudits
     {
         ArgumentNullException.ThrowIfNull(input);
         List<string> errors = [];
+        PartyProxy? committer = ValidatedCopy(input.Committer, "committer", errors);
+        DvText? description = ValidatedCopy(input.Description, "description", errors);
         DvCodedText? changeType = ResolveChangeType(operation, input.ChangeType, errors);
         string? lifecycleState = ResolveLifecycleState(operation, input.LifecycleState, errors);
         return errors.Count > 0
             ? new OpenEhrProblem.Invalid(errors)
-            : new VersionAudit(new ResolvedAudit(input.Committer, input.Description, changeType!), lifecycleState!);
+            : new VersionAudit(new ResolvedAudit(committer, description, changeType!), lifecycleState!);
     }
 
     /// <summary>
@@ -43,6 +47,8 @@ internal static class CommitAudits
     {
         ArgumentNullException.ThrowIfNull(input);
         List<string> errors = [];
+        PartyProxy? committer = ValidatedCopy(input.Committer, "committer", errors);
+        DvText? description = ValidatedCopy(input.Description, "description", errors);
         DvCodedText? changeType = input.ChangeType is null ? Canonical(OpenEhrTerms.Creation) : null;
         if (input.ChangeType is not null && ReadOpenEhrCode(input.ChangeType, "change_type", errors) is { } code)
         {
@@ -63,7 +69,7 @@ internal static class CommitAudits
 
         return errors.Count > 0
             ? new OpenEhrProblem.Invalid(errors)
-            : new ResolvedAudit(input.Committer, input.Description, changeType!);
+            : new ResolvedAudit(committer, description, changeType!);
     }
 
     /// <summary>
@@ -92,6 +98,42 @@ internal static class CommitAudits
             _ => new OpenEhrProblem.Invalid(
                 ["change_type does not create (249), update (250, 251, 252) or delete (523) a version."]),
         };
+    }
+
+    /// <summary>
+    /// Checks a supplied committer or description as the RM requires and returns the audit's own copy of it, or null
+    /// (with the reasons in <paramref name="errors"/>, by field and path) when it is absent or invalid. Like content, it
+    /// is copied only once it passes, through its canonical JSON form, so the committed audit never shares an object
+    /// with the caller; one that passes but has no canonical JSON form is reported at the names-and-indices part of its
+    /// JSON path, since the serializer's reason may quote the value.
+    /// </summary>
+    private static T? ValidatedCopy<T>(T? value, string field, List<string> errors)
+        where T : class
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        List<string> missing = [.. RmValidator.CheckMandatory(value)
+            .Select(issue => $"{field}{(issue.Path == "/" ? string.Empty : issue.Path)}: {issue.Message}")];
+        if (missing.Count > 0)
+        {
+            errors.AddRange(missing);
+            return null;
+        }
+
+        try
+        {
+            return ContentSnapshot.Of(value);
+        }
+        catch (OpenEhrJsonException ex)
+        {
+            // "$.name.value" becomes "/name/value", the form the RM issues above use.
+            string path = ContentSnapshot.SafeJsonPath(ex.JsonPath)[1..].Replace('.', '/');
+            errors.Add($"{field}{path}: the value cannot be represented in canonical JSON.");
+            return null;
+        }
     }
 
     private static DvCodedText? ResolveChangeType(VersionOperation operation, DvCodedText? supplied, List<string> errors)

@@ -2,7 +2,6 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
-using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Domain;
@@ -31,7 +30,7 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// Whether the route asserted <paramref name="Kind"/> (a target of another kind is then "not found"), rather than the
 /// content implying it (a target of another kind is then invalid input).
 /// </param>
-internal sealed partial record VersionPlan(
+internal sealed record VersionPlan(
     VersionOperation Operation,
     VersionedObjectKind Kind,
     Guid? TargetUid,
@@ -180,7 +179,7 @@ internal sealed partial record VersionPlan(
         {
             // The serializer's reason may quote the offending value (a number, a string, a key), which can be patient
             // data, so the error names only where the problem is, never what the data is.
-            errors.Add($"{SafeJsonPath(ex.JsonPath)}: the content cannot be represented in canonical JSON.");
+            errors.Add($"{ContentSnapshot.SafeJsonPath(ex.JsonPath)}: the content cannot be represented in canonical JSON.");
             return null;
         }
 
@@ -209,17 +208,6 @@ internal sealed partial record VersionPlan(
 
     private static bool IsAtOrBelow(string path, string attributePath) =>
         path == attributePath || path.StartsWith(attributePath + "/", StringComparison.Ordinal);
-
-    // A JSON path is built from RM attribute names and list indices, but a Hash entry adds its key (['key']), which is
-    // data. Only the leading run of names and indices is reported, so a key never reaches the error.
-    private static string SafeJsonPath(string jsonPath)
-    {
-        Match names = SafeJsonPathPrefix().Match(jsonPath);
-        return names.Success ? names.Value : "$";
-    }
-
-    [GeneratedRegex(@"^\$(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[0-9]+\])*", RegexOptions.CultureInvariant)]
-    private static partial Regex SafeJsonPathPrefix();
 
     private static Preceding? ReadContributionPreceding(VersionOperation operation, ObjectVersionId? uid, List<string> errors)
     {
