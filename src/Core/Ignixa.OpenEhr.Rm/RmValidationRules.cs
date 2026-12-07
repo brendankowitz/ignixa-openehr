@@ -55,10 +55,16 @@ public static class RmValidationRules
     /// </summary>
     public const string Iso8601Duration = "iso8601_duration";
 
-    /// <summary><c>OBJECT_VERSION_ID.value</c> is not <c>object_id::creating_system_id::version_tree_id</c>; see <see cref="ObjectVersionId.Parse"/>.</summary>
+    /// <summary>
+    /// <c>OBJECT_VERSION_ID.value</c> is not the BASE lexical form <c>object_id::creating_system_id::version_tree_id</c>:
+    /// two UIDs (see <see cref="InternetIdValue"/>) and a <see cref="VersionTreeIdValue">VERSION_TREE_ID</see>.
+    /// <see cref="ObjectVersionId.Parse"/> additionally requires a canonical version tree id.
+    /// </summary>
     public const string ObjectVersionIdValue = "object_version_id.value";
 
-    /// <summary><c>HIER_OBJECT_ID.value</c> is not <c>root[::extension]</c> with a UID root; see <see cref="HierObjectId.Parse"/>.</summary>
+    /// <summary>
+    /// <c>HIER_OBJECT_ID.value</c> is not <c>root[::extension]</c> with a UID root and, after <c>::</c>, a non-empty extension.
+    /// </summary>
     public const string HierObjectIdValue = "hier_object_id.value";
 
     /// <summary>
@@ -75,8 +81,9 @@ public static class RmValidationRules
     public const string IsoOidValue = "iso_oid.value";
 
     /// <summary>
-    /// <c>INTERNET_ID.value</c> is not dot-separated labels of letters, digits, <c>_</c> or <c>-</c> starting with a
-    /// letter or digit (the UID rule of <see cref="HierObjectId"/>).
+    /// <c>INTERNET_ID.value</c> is not a reverse domain name: dot-separated labels that start and end with a letter or digit,
+    /// with hyphens (and, as real system ids use them, underscores) inside. This is also the UID rule, since UUIDs and ISO
+    /// OIDs are such names.
     /// </summary>
     public const string InternetIdValue = "internet_id.value";
 

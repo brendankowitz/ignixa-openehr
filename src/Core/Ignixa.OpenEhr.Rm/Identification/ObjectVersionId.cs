@@ -31,16 +31,16 @@ public partial class ObjectVersionId
     public bool IsBranch => ReadComponents().IsBranch;
 
     /// <summary>
-    /// Parses <c>object_id::creating_system_id::version_tree_id</c>. The object id must be a UID, the system id non-empty
-    /// without whitespace, control characters, <c>/</c>, <c>?</c> or <c>#</c>, that neither contains <c>::</c> nor starts
-    /// or ends with <c>:</c>, and the version tree id <c>trunk</c> or <c>trunk.branch.version</c> of positive integers
-    /// without leading zeros. A valid id is not necessarily safe to place raw in a URI or header; encode it for that context.
+    /// Parses <c>object_id::creating_system_id::version_tree_id</c>. The object id and the creating system id must be UIDs
+    /// (a UUID, an ISO OID, or dot-separated labels that start and end with a letter or digit), and the version tree id
+    /// <c>trunk</c> or <c>trunk.branch.version</c> of positive integers without leading zeros. A valid id is not necessarily
+    /// safe to place raw in a URI or header; encode it for that context.
     /// </summary>
     /// <remarks>
     /// This is the canonical form a server issues, stricter than the BASE lexical form <see cref="RmValidator.Validate"/>
-    /// checks for a <c>VERSION_TREE_ID</c> (<see cref="RmValidationRules.VersionTreeIdValue"/>): version tree components here
-    /// have no leading zeros and fit an <see cref="int"/>, so <c>2.01.1</c> or <c>2.2147483648.1</c> pass validation but not
-    /// this parser.
+    /// checks (<see cref="RmValidationRules.ObjectVersionIdValue"/>, <see cref="RmValidationRules.VersionTreeIdValue"/>):
+    /// version tree components here have no leading zeros and fit an <see cref="int"/>, so <c>2.01.1</c> or
+    /// <c>2.2147483648.1</c> pass validation but not this parser.
     /// </remarks>
     /// <exception cref="FormatException"><paramref name="s"/> is malformed; the message names the input and failing part.</exception>
     public static ObjectVersionId Parse(string s)
@@ -74,7 +74,7 @@ public partial class ObjectVersionId
             ? new ObjectVersionId
             {
                 Value = string.Join(
-                    UidSyntax.Separator, objectId, creatingSystemId, trunkVersion.ToString(CultureInfo.InvariantCulture)),
+                    IdentifierSyntax.Separator, objectId, creatingSystemId, trunkVersion.ToString(CultureInfo.InvariantCulture)),
             }
             : throw new FormatException($"Cannot create an OBJECT_VERSION_ID: {error}.");
     }
@@ -94,7 +94,7 @@ public partial class ObjectVersionId
             return false;
         }
 
-        string[] parts = value.Split(UidSyntax.Separator);
+        string[] parts = value.Split(IdentifierSyntax.Separator);
         if (parts.Length != 3)
         {
             error = "expected exactly two '::' separators (object_id::creating_system_id::version_tree_id)";
@@ -120,21 +120,13 @@ public partial class ObjectVersionId
     }
 
     private static string? CheckObjectId(string objectId) =>
-        UidSyntax.IsValid(objectId) ? null : $"object_id '{objectId}' is not a UID";
+        IdentifierSyntax.IsUid(objectId) ? null : $"object_id '{objectId}' is not a UID";
 
-    // A leading or trailing ':' would merge with the '::' separator and move the boundary on reparse, so it cannot round-trip.
-    // Control characters and '/', '?' and '#' are rejected to rule out the most obvious path, query and header splitting.
-    // That does not make a valid id safe to interpolate raw: other characters (for example '%', '"', non-ASCII) may still
-    // need URI encoding or be invalid in a quoted ETag, so callers must format and encode the id for their HTTP context.
+    // BASE types creating_system_id as a UID. A UID has no ':', whitespace, control characters, '/', '?' or '#', so the
+    // separator boundary always round-trips and the most obvious path, query and header splitting is ruled out. That does
+    // not make a valid id safe to interpolate raw: callers must still format and encode it for their HTTP context.
     private static string? CheckCreatingSystemId(string system) =>
-        system.Length == 0
-            || system.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '/' or '?' or '#')
-            || system.Contains(UidSyntax.Separator, StringComparison.Ordinal)
-            || system[0] == ':'
-            || system[^1] == ':'
-            ? $"creating_system_id '{system}' must be non-empty, without whitespace, control characters, '/', '?', '#' or '::', "
-                + "and must not start or end with ':'"
-            : null;
+        IdentifierSyntax.IsUid(system) ? null : $"creating_system_id '{system}' is not a UID";
 
     private static bool TryReadVersionTree(string tree, out int trunk, out bool isBranch)
     {

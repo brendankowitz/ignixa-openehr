@@ -13,6 +13,9 @@ public class RmValidatorIdentifierTests
     [InlineData(Uuid + "::ehrdb::1")]
     [InlineData(Uuid + "::openEHRSys.example.com::2.1.3")]
     [InlineData("1.2.840.113549::sys::10")]
+    [InlineData(Uuid + "::EMR_APP::1")]
+    [InlineData(Uuid + "::org.example-health::2.01.1")]
+    [InlineData(Uuid + "::sys::2.2147483648.1")]
     public void GivenValidObjectVersionId_WhenValidate_ThenNoIssues(string value)
     {
         RmValidator.Validate(new ObjectVersionId { Value = value }).ShouldBeEmpty();
@@ -26,6 +29,12 @@ public class RmValidatorIdentifierTests
     [InlineData(Uuid + "::ehrdb::1.2")]
     [InlineData("__THIS_SHOULD_BE_MODIFIED_BY_THE_TEST_::piri.ehrscape.com::1")]
     [InlineData("{{composition_version_uid}}")]
+    [InlineData(Uuid + "::not@uid::1")]
+    [InlineData(Uuid + "::sys:x::1")]
+    [InlineData(Uuid + "::-sys::1")]
+    [InlineData(Uuid + "::org.-bad::1")]
+    [InlineData("org.-bad::sys::1")]
+    [InlineData(Uuid + "::sys::1::2")]
     public void GivenInvalidObjectVersionId_WhenValidate_ThenReportsAtValue(string value)
     {
         var issue = RmValidator.Validate(new ObjectVersionId { Value = value }).ShouldHaveSingleItem();
@@ -42,6 +51,7 @@ public class RmValidatorIdentifierTests
     [InlineData(Uuid + "::ehrdb::1")]
     [InlineData("1.2.840.113549")]
     [InlineData("openEHRSys.example.com::ext")]
+    [InlineData("org.example-health::any text at all")]
     public void GivenValidHierObjectId_WhenValidate_ThenNoIssues(string value)
     {
         RmValidator.Validate(new HierObjectId { Value = value }).ShouldBeEmpty();
@@ -52,6 +62,8 @@ public class RmValidatorIdentifierTests
     [InlineData("has space")]
     [InlineData(Uuid + "::")]
     [InlineData("::ext")]
+    [InlineData("org.-bad::ext")]
+    [InlineData("bad-::ext")]
     public void GivenInvalidHierObjectId_WhenValidate_ThenReportsAtValue(string value)
     {
         Issues(new HierObjectId { Value = value }).ShouldBe(["/value|HIER_OBJECT_ID|value|hier_object_id.value"]);
@@ -130,6 +142,9 @@ public class RmValidatorIdentifierTests
     [InlineData("openEHRSys.example.com")]
     [InlineData("ehrdb")]
     [InlineData("my_host-1.example")]
+    [InlineData("org.example-health")]
+    [InlineData("EMR_APP")]
+    [InlineData("3m.com")]
     public void GivenValidInternetId_WhenValidate_ThenNoIssues(string value)
     {
         RmValidator.Validate(new InternetId { Value = value }).ShouldBeEmpty();
@@ -141,6 +156,11 @@ public class RmValidatorIdentifierTests
     [InlineData("a..b")]
     [InlineData("has space")]
     [InlineData("host/path")]
+    [InlineData("org.-invalid")]
+    [InlineData("org.invalid-")]
+    [InlineData("a-.b")]
+    [InlineData("_a")]
+    [InlineData("a_")]
     public void GivenInvalidInternetId_WhenValidate_ThenReportsAtValue(string value)
     {
         Issues(new InternetId { Value = value }).ShouldBe(["/value|INTERNET_ID|value|internet_id.value"]);

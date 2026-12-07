@@ -72,14 +72,16 @@ internal static class RmInvariants
         }
     }
 
+    // BASE lexical forms, all from IdentifierSyntax. The ObjectVersionId and HierObjectId parsers are not used: a
+    // server-issued id has a stricter canonical form than the lexical rules data must meet.
     private static IEnumerable<RmInvariant> Identifiers()
     {
         yield return RmInvariant.OnValue(
             RmValidationRules.ObjectVersionIdValue, "OBJECT_VERSION_ID", "value",
-            "is not a valid OBJECT_VERSION_ID (object_id::creating_system_id::version_tree_id)", Text(s => ObjectVersionId.TryParse(s, out _)));
+            "is not a valid OBJECT_VERSION_ID (object_id::creating_system_id::version_tree_id)", Text(IdentifierSyntax.IsObjectVersionId));
         yield return RmInvariant.OnValue(
             RmValidationRules.HierObjectIdValue, "HIER_OBJECT_ID", "value",
-            "is not a valid HIER_OBJECT_ID (root[::extension])", Text(s => HierObjectId.TryParse(s, out _)));
+            "is not a valid HIER_OBJECT_ID (root[::extension])", Text(IdentifierSyntax.IsHierObjectId));
         yield return RmInvariant.OnValue(
             RmValidationRules.VersionTreeIdValue, "VERSION_TREE_ID", "value",
             "is not a valid VERSION_TREE_ID (trunk[.branch.version] of positive integers)", Text(IdentifierSyntax.IsVersionTreeId));
@@ -88,7 +90,7 @@ internal static class RmInvariants
         yield return RmInvariant.OnValue(
             RmValidationRules.IsoOidValue, "ISO_OID", "value", "is not a valid ISO_OID (digits(.digits)+)", Text(IdentifierSyntax.IsIsoOid));
         yield return RmInvariant.OnValue(
-            RmValidationRules.InternetIdValue, "INTERNET_ID", "value", "is not a valid INTERNET_ID", Text(UidSyntax.IsValid));
+            RmValidationRules.InternetIdValue, "INTERNET_ID", "value", "is not a valid INTERNET_ID", Text(IdentifierSyntax.IsInternetId));
         yield return RmInvariant.OnValue(
             RmValidationRules.ArchetypeIdValue, "ARCHETYPE_ID", "value",
             "is not a valid ARCHETYPE_ID ([namespace::]publisher-package-class.concept{-specialisation}.vN[.minor.patch][-qualifier])",

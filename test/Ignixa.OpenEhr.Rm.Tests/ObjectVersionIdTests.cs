@@ -42,7 +42,8 @@ public class ObjectVersionIdTests
     [InlineData("1.2.840.113556.1.4::sys::12", "1.2.840.113556.1.4", "sys", 12)]
     [InlineData("ehr.example.org::EHR-1::1", "ehr.example.org", "EHR-1", 1)]
     [InlineData("8849182C-82AD-4088-A07F-48EAD4180515::s::7", "8849182C-82AD-4088-A07F-48EAD4180515", "s", 7)]
-    [InlineData("a::b:c::2", "a", "b:c", 2)]
+    [InlineData("a::EMR_APP::2", "a", "EMR_APP", 2)]
+    [InlineData("a::org.example-health::2", "a", "org.example-health", 2)]
     public void GivenValidIds_WhenParsed_ThenPartsAreExposed(string text, string objectId, string system, int trunk)
     {
         ObjectVersionId id = ObjectVersionId.Parse(text);
@@ -118,18 +119,21 @@ public class ObjectVersionIdTests
         exception.Message.ShouldContain("object_id");
     }
 
-    [Fact]
-    public void GivenSystemIdWithInnerColon_WhenCreatedAndReparsed_ThenComponentsSurvive()
+    [Theory]
+    [InlineData("a:b")]
+    [InlineData("not@uid")]
+    [InlineData("-sys")]
+    [InlineData("sys-")]
+    [InlineData("org.-bad")]
+    [InlineData("a..b")]
+    public void GivenSystemIdThatIsNotAUid_WhenCreatedOrParsed_ThenRejectedNamingCreatingSystemId(string system)
     {
-        ObjectVersionId created = ObjectVersionId.Create(Uuid, "a:b", 2);
+        FormatException created = Should.Throw<FormatException>(() => ObjectVersionId.Create(Uuid, system, 1));
+        FormatException parsed = Should.Throw<FormatException>(() => ObjectVersionId.Parse($"{Uuid}::{system}::1"));
 
-        ObjectVersionId reparsed = ObjectVersionId.Parse(created.Value!);
-
-        reparsed.CreatingSystemId.ShouldBe("a:b");
-        reparsed.TrunkVersion.ShouldBe(2);
-        reparsed.ObjectIdPart.ShouldBe(Uuid);
+        created.Message.ShouldContain("creating_system_id");
+        parsed.Message.ShouldContain("creating_system_id");
     }
-
     [Theory]
     [InlineData(null)]
     [InlineData("")]
