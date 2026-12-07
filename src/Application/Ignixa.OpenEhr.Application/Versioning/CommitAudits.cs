@@ -116,7 +116,7 @@ internal static class CommitAudits
         }
 
         List<string> missing = [.. RmValidator.CheckMandatory(value)
-            .Select(issue => $"{field}{(issue.Path == "/" ? string.Empty : issue.Path)}: {issue.Message}")];
+            .Select(issue => $"{FieldPath(field, issue.Path)}: {issue.Message}")];
         if (missing.Count > 0)
         {
             errors.AddRange(missing);
@@ -136,6 +136,10 @@ internal static class CommitAudits
         }
     }
 
+    // The field is the validated object's root ("/"), so its path within the field is appended only below the root, and
+    // only as far as it is safe to report (no Hash keys).
+    private static string FieldPath(string field, string rmPath) =>
+        ContentSnapshot.SafeRmPath(rmPath) is var path && path == "/" ? field : field + path;
     private static DvCodedText? ResolveChangeType(VersionOperation operation, DvCodedText? supplied, List<string> errors)
     {
         if (supplied is null)

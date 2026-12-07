@@ -22,6 +22,10 @@ public sealed class ProblemRedactionTests
     private const string Marker = "Zq7Secret";
     private static readonly TenantId Tenant = ApplicationHarness.TenantA;
     private static readonly Guid Elsewhere = Guid.Parse("5d0c2a8e-2f61-4b55-9a1e-7f3b9c4d2e10");
+    // DV_DATE_TIME.accuracy is typed Any, so an in-process caller can hang any RM object there and the validator walks it;
+    // TRANSLATION_DETAILS.author is a Hash, whose null entries the validator reports under their keys. The keys are the
+    // caller's data: one with path punctuation, one indistinguishable from a list index.
+    private static readonly string[] KeyedEntries = [Marker + "]/name[0", "4242424242"];
     private readonly ApplicationHarness _app = new();
 
     public static TheoryData<string> BodyUids => new()
@@ -345,6 +349,57 @@ public sealed class ProblemRedactionTests
 
         ShouldNotEcho(result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>(), ehr.EhrId.ToString("D"));
     }
+
+    [Fact]
+    public async Task GivenCompositionWithANullEntryUnderAKeyedAttribute_WhenCreating_ThenTheErrorNamesTheAttributeButNotTheKey()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.Context = new EventContext
+        {
+            StartTime = WithKeyedNullEntries(),
+            Setting = ApplicationHarness.OpenEhrCoded("238", "other care"),
+        };
+
+        OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
+            new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
+
+        OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
+        ShouldNotEcho(invalid, KeyedEntries);
+        invalid.Errors.ShouldContain(e => e.StartsWith("/context/start_time/accuracy/author: ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GivenEhrStatusWithANullEntryUnderAKeyedAttribute_WhenUpdating_ThenTheErrorKeepsTheIndexButNotTheKey()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.OtherDetails = new ItemTree
+        {
+            Name = new DvText { Value = "Tree" },
+            ArchetypeNodeId = "at0001",
+            Items = [new Element { Name = new DvText { Value = "When" }, ArchetypeNodeId = "at0002", Value = WithKeyedNullEntries() }],
+        };
+
+        OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
+            new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
+
+        OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
+        ShouldNotEcho(invalid, KeyedEntries);
+        invalid.Errors.ShouldContain(e => e.StartsWith("/other_details/items[0]/value/accuracy/author: ", StringComparison.Ordinal));
+    }
+
+
+    private static DvDateTime WithKeyedNullEntries() =>
+        new()
+        {
+            Value = "2026-01-01T00:00:00Z",
+            Accuracy = new TranslationDetails
+            {
+                Language = new CodePhrase { TerminologyId = new TerminologyId { Value = "ISO_639-1" }, CodeString = "en" },
+                Author = KeyedEntries.ToDictionary(key => key, string (_) => null!),
+            },
+        };
 
     private static DvCodedText Coded(string suffix) =>
         new()

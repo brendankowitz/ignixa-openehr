@@ -163,7 +163,7 @@ internal sealed record VersionPlan(
         bool defaultsSubject = content is EhrStatus { Subject: null };
         List<string> missing = [.. RmValidator.CheckMandatory(content)
             .Where(issue => !(replacesUid && IsAtOrBelow(issue.Path, "/uid")) && !(defaultsSubject && issue.Path == "/subject"))
-            .Select(issue => $"{issue.Path}: {issue.Message}")];
+            .Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];
         if (missing.Count > 0)
         {
             errors.AddRange(missing);
@@ -196,7 +196,7 @@ internal sealed record VersionPlan(
         // The check above skips what the server fills in, by path; but the validator visits a shared instance once, at
         // its first path, so an incomplete uid that is also used deeper in the graph is reported only under /uid and
         // skipped. The copy is a tree with the server's values in place, so checking it with nothing skipped catches that.
-        List<string> incomplete = [.. RmValidator.CheckMandatory(copy).Select(issue => $"{issue.Path}: {issue.Message}")];
+        List<string> incomplete = [.. RmValidator.CheckMandatory(copy).Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];
         if (incomplete.Count > 0)
         {
             errors.AddRange(incomplete);
