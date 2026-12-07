@@ -10,7 +10,8 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <summary>
 /// The merge rules between a caller's <see cref="AuditInput"/> and the server defaults. A supplied change type or
 /// lifecycle state must be coded in the <c>openehr</c> terminology with a code the operation allows, and its rubric is
-/// replaced by the canonical one; anything else is <see cref="OpenEhrProblem.Invalid"/>.
+/// replaced by the canonical one; anything else is <see cref="OpenEhrProblem.Invalid"/>. Errors name the field and the
+/// rule, never the submitted code, rubric or terminology.
 /// </summary>
 internal static class CommitAudits
 {
@@ -51,7 +52,7 @@ internal static class CommitAudits
             }
             else
             {
-                errors.Add($"change_type {code} is not an openEHR audit change type.");
+                errors.Add("change_type is not an openEHR audit change type.");
             }
         }
 
@@ -89,7 +90,7 @@ internal static class CommitAudits
             OpenEhrTerms.Amendment or OpenEhrTerms.Modification or OpenEhrTerms.Synthesis => VersionOperation.Update,
             OpenEhrTerms.Deleted => VersionOperation.Delete,
             _ => new OpenEhrProblem.Invalid(
-                [$"change_type {code} does not create (249), update (250, 251, 252) or delete (523) a version."]),
+                ["change_type does not create (249), update (250, 251, 252) or delete (523) a version."]),
         };
     }
 
@@ -121,7 +122,7 @@ internal static class CommitAudits
         };
         if (!allowed)
         {
-            errors.Add($"change_type {code} contradicts {Describe(operation)}.");
+            errors.Add($"change_type contradicts {Describe(operation)}.");
             return null;
         }
 
@@ -148,8 +149,8 @@ internal static class CommitAudits
         if (!allowed)
         {
             errors.Add(operation == VersionOperation.Delete
-                ? $"lifecycle_state {code} contradicts a delete; a deleted version is 523 (deleted)."
-                : $"lifecycle_state {code} is not allowed for {Describe(operation)}; use 532 (complete) or 553 (incomplete).");
+                ? "lifecycle_state contradicts a delete; a deleted version is 523 (deleted)."
+                : $"lifecycle_state is not allowed for {Describe(operation)}; use 532 (complete) or 553 (incomplete).");
             return null;
         }
 
@@ -162,7 +163,7 @@ internal static class CommitAudits
         string? code = coded.DefiningCode?.CodeString;
         if (!string.Equals(terminology, OpenEhrTerms.TerminologyId, StringComparison.Ordinal))
         {
-            errors.Add($"{name} must be coded in the '{OpenEhrTerms.TerminologyId}' terminology, not '{terminology}'.");
+            errors.Add($"{name} must be coded in the '{OpenEhrTerms.TerminologyId}' terminology.");
             return null;
         }
 

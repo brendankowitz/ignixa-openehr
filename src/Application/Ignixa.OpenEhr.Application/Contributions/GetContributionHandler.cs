@@ -29,7 +29,7 @@ public sealed class GetContributionHandler(IEhrStore ehrs, IContributionStore co
         ContributionRecord? contribution = await _contributions.GetAsync(
             request.TenantId, request.EhrId, request.ContributionUid, cancellationToken);
         return contribution is null
-            ? new OpenEhrProblem.NotFound($"EHR '{request.EhrId:D}' has no contribution '{request.ContributionUid:D}'.")
+            ? new OpenEhrProblem.NotFound("The EHR has no contribution with this uid.")
             : ContributionView.From(contribution);
     }
 }

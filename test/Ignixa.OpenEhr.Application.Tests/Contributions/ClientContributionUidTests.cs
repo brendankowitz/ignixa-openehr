@@ -48,7 +48,7 @@ public sealed class ClientContributionUidTests
 
         OpenEhrResult<ContributionView> replay = await _app.CommitContribution.HandleAsync(command, CancellationToken.None);
 
-        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldBe("The contribution uid is already used in the tenant.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
         (await GetCompositionAsync(ehr.EhrId, Guid.Parse(composition.Uid.ObjectIdPart))).Value.Uid.Value
             .ShouldBe(committed.Versions[1].Uid.Value);
@@ -64,7 +64,7 @@ public sealed class ClientContributionUidTests
 
         OpenEhrResult<ContributionView> otherEhr = await CommitAsync(other.EhrId, ClientUid);
 
-        otherEhr.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        otherEhr.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldBe("The contribution uid is already used in the tenant.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
@@ -81,7 +81,7 @@ public sealed class ClientContributionUidTests
         OpenEhrResult<ContributionView> result = await _app.CommitContribution.HandleAsync(
             new CommitContributionCommand(Tenant, other.EhrId, [Update(first.Uid)], AuditInput.Empty, ClientUid), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldBe("The contribution uid is already used in the tenant.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
         (await GetCompositionAsync(other.EhrId, Guid.Parse(first.Uid.ObjectIdPart))).Value.Uid.Value.ShouldBe(latest.Uid.Value);
     }
@@ -100,7 +100,7 @@ public sealed class ClientContributionUidTests
         OpenEhrResult<ContributionView> replay = await handler.HandleAsync(command, CancellationToken.None);
 
         concurrent.ShouldNotBeNull().Value.Uid.ShouldBe(ClientUid);
-        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldBe("The contribution uid is already used in the tenant.");
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class ClientContributionUidTests
 
         OpenEhrResult<ContributionView> replay = await handler.HandleAsync(command, CancellationToken.None);
 
-        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldBe("The contribution uid is already used in the tenant.");
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class ClientContributionUidTests
 
         OpenEhrResult<ContributionView> replay = await handler.HandleAsync(command, CancellationToken.None);
 
-        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        replay.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldBe("The contribution uid is already used in the tenant.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits + 1);
         ((EhrStatus)(await _app.GetEhrStatus.HandleAsync(new GetEhrStatusQuery(Tenant, ehr.EhrId, null, null), CancellationToken.None)).Value.Data!)
             .IsModifiable.ShouldBeFalse();
@@ -160,7 +160,7 @@ public sealed class ClientContributionUidTests
                 Tenant, ehr.EhrId, [Update(OpenEhrTestRm.VersionId(Guid.NewGuid(), 1, ApplicationHarness.SystemIdA))], AuditInput.Empty, ClientUid),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldBe("The contribution uid is already used in the tenant.");
     }
 
     [Fact]
@@ -176,7 +176,7 @@ public sealed class ClientContributionUidTests
         OpenEhrResult<ContributionView> result = await handler.HandleAsync(
             new CommitContributionCommand(Tenant, other.EhrId, [NewComposition()], AuditInput.Empty, ClientUid), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldContain(ClientUid.ToString("D"));
+        result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>().Message.ShouldBe("The contribution uid is already used in the tenant.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits + 2);
         Guid attempted = _app.UnitOfWork.Commits[^1].Versions[0].VersionedObjectUid;
         (await GetCompositionAsync(other.EhrId, attempted)).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();

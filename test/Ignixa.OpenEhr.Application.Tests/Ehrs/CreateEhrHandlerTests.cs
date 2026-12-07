@@ -193,7 +193,7 @@ public sealed class CreateEhrHandlerTests
             new CreateEhrWithIdCommand(ApplicationHarness.TenantA, ehrId, null, ApplicationHarness.ChangeType(code)),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain($"change_type {code} contradicts a create.");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain("change_type contradicts a create.");
         (await _app.GetEhr.HandleAsync(new GetEhrQuery(ApplicationHarness.TenantA, ehrId), CancellationToken.None))
             .Problem.ShouldBeOfType<OpenEhrProblem.EhrNotFound>();
     }

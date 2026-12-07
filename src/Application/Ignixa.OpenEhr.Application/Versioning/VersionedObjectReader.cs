@@ -12,7 +12,7 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <summary>
 /// The reads shared by the handlers: an EHR, its EHR_STATUS, a versioned object of the EHR and one of its versions.
 /// Every read is scoped to the request's tenant and EHR, as the ports are; something of another EHR or tenant is "not
-/// found".
+/// found". Problem messages name what is missing or malformed, never the uid or time the request gave.
 /// </summary>
 internal sealed class VersionedObjectReader
 {
@@ -36,7 +36,7 @@ internal sealed class VersionedObjectReader
         }
 
         return versionUid is not null && !ObjectVersionId.TryParse(versionUid.Value, out _)
-            ? new OpenEhrProblem.Invalid([$"'{versionUid.Value}' is not a valid OBJECT_VERSION_ID."])
+            ? new OpenEhrProblem.Invalid(["version_uid is not a valid OBJECT_VERSION_ID."])
             : null;
     }
 
@@ -91,7 +91,7 @@ internal sealed class VersionedObjectReader
             .GetVersionedObjectAsync(tenantId, ehr.EhrId, target, cancellationToken);
         return record is not null && record.Kind == kind
             ? record
-            : new OpenEhrProblem.NotFound($"EHR '{ehr.EhrId:D}' has no {Describe(kind)} '{target:D}'.");
+            : new OpenEhrProblem.NotFound($"The EHR has no {Describe(kind)} with this uid.");
     }
 
     /// <summary>
@@ -115,7 +115,7 @@ internal sealed class VersionedObjectReader
             VersionRecord? atVersion = await _versionedObjects
                 .GetVersionAtTimeAsync(tenantId, target.EhrId, target.Uid, time, cancellationToken);
             return atVersion is null
-                ? new OpenEhrProblem.NotFound($"{Describe(target.Kind)} '{target.Uid:D}' has no version at {time:O}.")
+                ? new OpenEhrProblem.NotFound($"The {Describe(target.Kind)} has no version at the given time.")
                 : VersionView.From(atVersion);
         }
 
@@ -130,7 +130,7 @@ internal sealed class VersionedObjectReader
     private async Task<OpenEhrResult<VersionView>> GetExactVersionAsync(
         TenantId tenantId, VersionedObjectRecord target, ObjectVersionId versionUid, CancellationToken cancellationToken)
     {
-        var notFound = new OpenEhrProblem.NotFound($"{Describe(target.Kind)} '{target.Uid:D}' has no version '{versionUid.Value}'.");
+        var notFound = new OpenEhrProblem.NotFound($"The {Describe(target.Kind)} has no version with this uid.");
         if (versionUid.IsBranch || !Guid.TryParse(versionUid.ObjectIdPart, out Guid objectUid) || objectUid != target.Uid)
         {
             return notFound;

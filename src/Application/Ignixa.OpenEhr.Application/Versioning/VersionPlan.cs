@@ -14,7 +14,7 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <summary>
 /// One version a request asks to commit, with its input validated but the store not yet consulted. The factories turn
 /// every user-input mistake into <see cref="OpenEhrProblem.Invalid"/>, so that <see cref="ContributionCommitter"/> only
-/// ever builds well-formed <c>VersionWrite</c>s. <see cref="Data"/> is the plan's own copy of the caller's content (see
+/// ever builds well-formed <c>VersionWrite</c>s. Errors name the field and the rule it breaks, never the submitted value. <see cref="Data"/> is the plan's own copy of the caller's content (see
 /// <see cref="ContentSnapshot"/>), so the server may complete it without touching the caller's object.
 /// </summary>
 /// <param name="Operation">What the version does.</param>
@@ -137,7 +137,7 @@ internal sealed partial record VersionPlan(
         string type = data is EhrStatus ? "EHR_STATUS" : "COMPOSITION";
         return Guid.TryParse(objectId, out Guid named) && named == target
             ? null
-            : $"{type}.uid '{uid.Value}' does not name the versioned object '{target:D}' being updated.";
+            : $"{type}.uid does not name the versioned object being updated.";
     }
 
     private static void AddError(List<string> errors, string? error)
@@ -261,7 +261,7 @@ internal sealed partial record VersionPlan(
                 errors.Add("data is required to create or update a version.");
                 break;
             default:
-                errors.Add($"data must be a COMPOSITION or an EHR_STATUS, not a {data.GetType().Name}.");
+                errors.Add("data must be a COMPOSITION or an EHR_STATUS.");
                 break;
         }
 
@@ -275,19 +275,19 @@ internal sealed partial record VersionPlan(
         ArgumentNullException.ThrowIfNull(uid);
         if (!ObjectVersionId.TryParse(uid.Value, out ObjectVersionId? parsed))
         {
-            errors.Add($"The preceding version uid '{uid.Value}' is not a valid OBJECT_VERSION_ID.");
+            errors.Add("preceding_version_uid is not a valid OBJECT_VERSION_ID.");
             return null;
         }
 
         if (parsed.IsBranch)
         {
-            errors.Add($"The preceding version uid '{parsed}' is a branch version; only trunk versions exist.");
+            errors.Add("preceding_version_uid is a branch version; only trunk versions exist.");
             return null;
         }
 
         if (!Guid.TryParse(parsed.ObjectIdPart, out Guid objectUid))
         {
-            errors.Add($"The preceding version uid '{parsed}' does not name a versioned object of this server (its object id is not a UUID).");
+            errors.Add("preceding_version_uid does not name a versioned object of this server (its object id is not a UUID).");
             return null;
         }
 

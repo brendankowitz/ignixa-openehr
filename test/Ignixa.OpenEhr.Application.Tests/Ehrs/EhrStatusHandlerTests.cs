@@ -145,7 +145,7 @@ public sealed class EhrStatusHandlerTests
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, OpenEhrTestRm.EhrStatus(), ApplicationHarness.ChangeType(code)),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain($"change_type {code} contradicts an update.");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain("change_type contradicts an update.");
     }
 
     [Fact]

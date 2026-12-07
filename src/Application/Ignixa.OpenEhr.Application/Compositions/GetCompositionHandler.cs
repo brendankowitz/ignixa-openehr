@@ -38,7 +38,7 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
 
         if (id.Value.ObjectUid is not { } objectUid)
         {
-            return new OpenEhrProblem.NotFound($"EHR '{request.EhrId:D}' has no composition version '{request.UidBasedId}'.");
+            return new OpenEhrProblem.NotFound("The EHR has no composition with this uid.");
         }
 
         OpenEhrResult<VersionedObjectRecord> composition = await _reader.GetVersionedObjectAsync(
@@ -60,7 +60,7 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
         {
             return ObjectVersionId.TryParse(uidBasedId, out ObjectVersionId? versionUid)
                 ? new CompositionId(Guid.TryParse(versionUid.ObjectIdPart, out Guid uid) ? uid : null, versionUid)
-                : new OpenEhrProblem.Invalid([$"'{uidBasedId}' is not a valid version uid (uuid::system_id::version)."]);
+                : new OpenEhrProblem.Invalid(["uid_based_id is not a valid version uid (uuid::system_id::version)."]);
         }
 
         if (Guid.TryParse(uidBasedId, out Guid objectUid)
@@ -70,7 +70,7 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
         }
 
         return new OpenEhrProblem.Invalid(
-            [$"'{uidBasedId}' is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."]);
+            ["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."]);
     }
 
     private sealed record CompositionId(Guid? ObjectUid, ObjectVersionId? VersionUid);

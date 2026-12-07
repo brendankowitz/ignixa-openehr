@@ -115,7 +115,7 @@ public sealed class CompositionCommitTests
             new CreateCompositionCommand(Tenant, ehr.EhrId, OpenEhrTestRm.Composition(), ApplicationHarness.ChangeType(code)),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain($"change_type {code} contradicts a create.");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain("change_type contradicts a create.");
     }
 
     [Theory]
@@ -132,7 +132,7 @@ public sealed class CompositionCommitTests
                 Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, OpenEhrTestRm.Composition(), ApplicationHarness.ChangeType(code)),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain($"change_type {code} contradicts an update.");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain("change_type contradicts an update.");
         (await GetAsync(ehr.EhrId, first.Uid.ObjectIdPart)).Value.Uid.Value.ShouldBe(first.Uid.Value);
     }
 
@@ -147,7 +147,7 @@ public sealed class CompositionCommitTests
         OpenEhrResult<VersionView> result = await _app.DeleteComposition.HandleAsync(
             new DeleteCompositionCommand(Tenant, ehr.EhrId, first.Uid, ApplicationHarness.ChangeType(code)), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain($"change_type {code} contradicts a delete.");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldContain("change_type contradicts a delete.");
         (await GetAsync(ehr.EhrId, first.Uid.ObjectIdPart)).Value.IsDeleted.ShouldBeFalse();
     }
 

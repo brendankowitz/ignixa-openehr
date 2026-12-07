@@ -58,7 +58,7 @@ public sealed class CommitContributionHandler(
         if (request.ContributionUid is { } contributionUid
             && await _contributions.ExistsAsync(request.TenantId, contributionUid, cancellationToken))
         {
-            return AlreadyExists(contributionUid);
+            return AlreadyExists();
         }
 
         OpenEhrResult<CommittedContribution> committed = await _committer.CommitAsync(
@@ -73,14 +73,13 @@ public sealed class CommitContributionHandler(
             && !committed.IsSuccess
             && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken))
         {
-            return AlreadyExists(uid);
+            return AlreadyExists();
         }
 
         return committed.Map(c => ContributionView.From(c.Record));
     }
 
-    private static OpenEhrProblem.AlreadyExists AlreadyExists(Guid contributionUid) =>
-        new($"Contribution '{contributionUid:D}' already exists.");
+    private static OpenEhrProblem.AlreadyExists AlreadyExists() => new(ContributionCommitter.ContributionUidInUse);
 
     private static List<VersionPlan> PlanVersions(IReadOnlyList<ContributionVersionInput> versions, List<string> errors)
     {
@@ -106,7 +105,7 @@ public sealed class CommitContributionHandler(
             {
                 errors.Add(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{label}: versioned object '{target:D}' is already changed by versions[{firstIndexByTarget[target]}]; a contribution holds one version per object."));
+                    $"{label}: its versioned object is already changed by versions[{firstIndexByTarget[target]}]; a contribution holds one version per object."));
                 continue;
             }
 

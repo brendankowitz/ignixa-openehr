@@ -14,10 +14,17 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// preconditions against the store (EHR, modifiability, target, latest version), stamps the audits with the tenant's
 /// system id and the clock, assigns the version uids (<c>uuid::system_id::N</c>, trunk only) to the content, commits
 /// once and maps the <see cref="CommitResult"/>. The store re-checks the preconditions atomically, so a concurrent
-/// writer surfaces as the same typed problem and nothing of a rejected contribution is stored.
+/// writer surfaces as the same typed problem and nothing of a rejected contribution is stored. Problem messages name the
+/// rule that failed, never a uid the request gave or the store resolved from it; the latest version uid a conflict needs
+/// travels as the problem's structured field (the ETag), not in the message.
 /// </summary>
 internal sealed class ContributionCommitter
 {
+    /// <summary>The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for a contribution uid already used in the tenant.</summary>
+    public const string ContributionUidInUse = "The contribution uid is already used in the tenant.";
+
+    private const string StaleMessage = "The preceding version is not the latest version of the versioned object.";
+
     private readonly VersionedObjectReader _reader;
     private readonly IVersionedObjectStore _versionedObjects;
     private readonly IOpenEhrUnitOfWork _unitOfWork;
@@ -161,27 +168,20 @@ internal sealed class ContributionCommitter
     private static OpenEhrResult<ContributionRecord> Map(CommitResult result) => result switch
     {
         CommitResult.Committed committed => committed.Contribution,
-        CommitResult.VersionConflict conflict => new OpenEhrProblem.VersionConflict(
-            conflict.LatestVersionUid,
-            $"The preceding version is not the latest version of '{conflict.VersionedObjectUid:D}'."),
-        CommitResult.NotLatest notLatest => new OpenEhrProblem.NotLatest(
-            notLatest.LatestVersionUid,
-            $"The preceding version is not the latest version of '{notLatest.VersionedObjectUid:D}'."),
-        CommitResult.VersionedObjectNotFound missing => new OpenEhrProblem.NotFound(
-            $"Versioned object '{missing.VersionedObjectUid:D}' does not exist in the EHR."),
-        CommitResult.VersionedObjectAlreadyExists exists => new OpenEhrProblem.AlreadyExists(
-            $"Versioned object '{exists.VersionedObjectUid:D}' already exists."),
+        CommitResult.VersionConflict conflict => new OpenEhrProblem.VersionConflict(conflict.LatestVersionUid, StaleMessage),
+        CommitResult.NotLatest notLatest => new OpenEhrProblem.NotLatest(notLatest.LatestVersionUid, StaleMessage),
+        CommitResult.VersionedObjectNotFound => new OpenEhrProblem.NotFound("A versioned object the contribution changes does not exist in the EHR."),
+        CommitResult.VersionedObjectAlreadyExists => new OpenEhrProblem.AlreadyExists("A versioned object the contribution creates already exists."),
         CommitResult.EhrNotFound missing => new OpenEhrProblem.EhrNotFound(missing.EhrId),
         CommitResult.EhrNotModifiable locked => new OpenEhrProblem.NotModifiable(locked.EhrId),
-        CommitResult.EhrAlreadyExists exists => new OpenEhrProblem.AlreadyExists($"EHR '{exists.EhrId:D}' already exists."),
+        CommitResult.EhrAlreadyExists => new OpenEhrProblem.AlreadyExists("The EHR id is already used in the tenant."),
         // The subject identifies a patient, so the message does not name it.
         CommitResult.SubjectAlreadyLinked => new OpenEhrProblem.AlreadyExists("The EHR_STATUS subject already has an EHR."),
-        CommitResult.KindMismatch mismatch => new OpenEhrProblem.Invalid(
-            [$"Versioned object '{mismatch.VersionedObjectUid:D}' is of another kind than the version written to it."]),
+        CommitResult.KindMismatch => new OpenEhrProblem.Invalid(
+            ["A version changes a versioned object of another kind than its content."]),
         CommitResult.ReceiptAlreadyCommitted receipt => throw new InvalidOperationException(
             $"The store reported ingestion receipt '{receipt.Key}' already committed, but no ingestion write was given."),
-        CommitResult.ContributionAlreadyExists exists => new OpenEhrProblem.AlreadyExists(
-            $"Contribution '{exists.ContributionUid:D}' already exists."),
+        CommitResult.ContributionAlreadyExists => new OpenEhrProblem.AlreadyExists(ContributionUidInUse),
         _ => throw new InvalidOperationException($"Unhandled commit result '{result.GetType().Name}'."),
     };
 
@@ -226,13 +226,13 @@ internal sealed class ContributionCommitter
         VersionRecord? latest = await _versionedObjects.GetLatestVersionAsync(tenantId, ehr.EhrId, target, cancellationToken);
         if (latest is null || (latest.Kind != plan.Kind && plan.KindFromRoute))
         {
-            return new OpenEhrProblem.NotFound($"EHR '{ehr.EhrId:D}' has no {kind} '{target:D}'.");
+            return new OpenEhrProblem.NotFound($"The EHR has no {kind} with this uid.");
         }
 
         if (latest.Kind != plan.Kind)
         {
             return new OpenEhrProblem.Invalid(
-                [$"The version changes a {kind}, but versioned object '{target:D}' holds {VersionedObjectReader.Describe(latest.Kind)} versions."]);
+                [$"The version's content and its preceding version are of different kinds ({kind}, {VersionedObjectReader.Describe(latest.Kind)})."]);
         }
 
         // Plans whose target is known up front check the content uid when they are made; the EHR_STATUS route names
@@ -248,15 +248,14 @@ internal sealed class ContributionCommitter
         // the store makes, ignores only how the client cased the object id.
         if (!string.Equals(plan.PrecedingVersionUid!.Value, latest.Uid.Value, StringComparison.Ordinal))
         {
-            string message = $"'{plan.PrecedingVersionUid.Value}' is not the latest version of {kind} '{target:D}'; the latest is '{latest.Uid.Value}'.";
             return plan.Operation == VersionOperation.Delete
-                ? new OpenEhrProblem.NotLatest(latest.Uid, message)
-                : new OpenEhrProblem.VersionConflict(latest.Uid, message);
+                ? new OpenEhrProblem.NotLatest(latest.Uid, StaleMessage)
+                : new OpenEhrProblem.VersionConflict(latest.Uid, StaleMessage);
         }
 
         if (plan.Operation == VersionOperation.Delete && latest.IsDeleted)
         {
-            return new OpenEhrProblem.Invalid([$"The {kind} '{target:D}' is already deleted."]);
+            return new OpenEhrProblem.Invalid([$"The {kind} is already deleted."]);
         }
 
         return latest;
