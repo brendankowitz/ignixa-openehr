@@ -420,30 +420,10 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         }
 
         var matches = names.Where(name => selectedName is null || string.Equals(name.Text, selectedName, StringComparison.Ordinal)).Take(2).ToArray();
-        if (matches.Length != 1)
-        {
-            return null;
-        }
-
-        var match = matches[0];
-        if (match.CodedConstraint is not { } coded)
-        {
-            return new PlannedOccurrence.LocatableName(match.Text);
-        }
-
-        var codes = AdmittedChildren(coded, "defining_code");
-        if (codes.Issue is null && codes.Nodes.Count == 1
-            && codes.Nodes[0].Effective is CCodePhrase { TerminologyId.Length: > 0, CodeList: [var code] } phrase)
-        {
-            return new PlannedOccurrence.LocatableName(match.Text, phrase.TerminologyId, code);
-        }
-
-        Error(CompositionBuilder.Join(path, "name/defining_code"), codes.Issue?.Message
-            ?? "The coded name requires exactly one explicit terminology and code.");
-        return null;
+        return matches.Length == 1 ? matches[0] : null;
     }
 
-    private IReadOnlyList<NameChoice> Names(TemplateNode? node, out BuildIssue? issue)
+    private IReadOnlyList<PlannedOccurrence.LocatableName> Names(TemplateNode? node, out BuildIssue? issue)
     {
         issue = null;
         if (node is null)
@@ -458,7 +438,8 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             return [];
         }
 
-        var explicitNames = new HashSet<NameChoice>();
+        var explicitNames = new HashSet<PlannedOccurrence.LocatableName>();
+        var hasCodedName = false;
         foreach (var name in names.Nodes.Where(name => name.Effective.RmTypeName is "DV_TEXT" or "DV_CODED_TEXT"))
         {
             var values = AdmittedChildren(name, "value");
@@ -468,17 +449,70 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
                 return [];
             }
 
-            foreach (var value in values.Nodes)
+            var labels = values.Nodes.SelectMany(value =>
+                value.Effective is CPrimitiveObject { Item: CString text } ? text.List : []).ToHashSet(StringComparer.Ordinal);
+            if (name.Effective.RmTypeName == "DV_TEXT")
             {
-                if (value.Effective is CPrimitiveObject { Item: CString text })
+                explicitNames.UnionWith(labels.Select(label => new PlannedOccurrence.LocatableName(label)));
+                continue;
+            }
+
+            hasCodedName = true;
+            var codes = AdmittedChildren(name, "defining_code");
+            if (codes.Issue is { } codeIssue)
+            {
+                issue = new BuildIssue("name", codeIssue.Message);
+                return [];
+            }
+
+            AddCodedNames(explicitNames, labels, codes.Nodes);
+        }
+
+        if (explicitNames.Count != 0)
+        {
+            return [.. explicitNames];
+        }
+
+        if (hasCodedName)
+        {
+            issue = new BuildIssue("name", "The coded name has no explicit label or scoped local term with a defining code.");
+            return [];
+        }
+
+        return Term(node) is { } term ? [new PlannedOccurrence.LocatableName(term)] : [];
+    }
+
+    private void AddCodedNames(
+        HashSet<PlannedOccurrence.LocatableName> choices, HashSet<string> labels, IReadOnlyList<TemplateNode> codes)
+    {
+        if (labels.Count != 0 && codes is [{ Effective: CCodePhrase { TerminologyId.Length: > 0, CodeList: [var code] } fixedCode }])
+        {
+            choices.UnionWith(labels.Select(label => new PlannedOccurrence.LocatableName(label, fixedCode.TerminologyId, code)));
+            return;
+        }
+
+        if (context.Language?.CodeString is not { } language)
+        {
+            return;
+        }
+
+        foreach (var codeNode in codes)
+        {
+            if (codeNode.Effective is not CCodePhrase { TerminologyId: "local" } local)
+            {
+                continue;
+            }
+
+            foreach (var localCode in local.CodeList)
+            {
+                // A node's own term labels the structural slot, not any of its allowed defining codes.
+                var label = template.TermText(codeNode.Archetype, localCode, language);
+                if (!string.IsNullOrWhiteSpace(label) && (labels.Count == 0 || labels.Contains(label)))
                 {
-                    explicitNames.UnionWith(text.List.Select(label =>
-                        new NameChoice(label, name.Effective.RmTypeName == "DV_CODED_TEXT" ? name : null)));
+                    choices.Add(new PlannedOccurrence.LocatableName(label, local.TerminologyId, localCode));
                 }
             }
         }
-
-        return explicitNames.Count != 0 ? [.. explicitNames] : Term(node) is { } term ? [new NameChoice(term, null)] : [];
     }
 
     private static TemplateDescent AdmittedChildren(TemplateNode node, string attribute)
@@ -630,8 +664,6 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             : attribute.ElementClrType == typeof(string) || attribute.ElementClrType.IsValueType);
 
     private sealed record Choice(TemplateNode? Node, RmValueTypeResolution? Type, bool IsUsable);
-
-    private sealed record NameChoice(string Text, TemplateNode? CodedConstraint);
 
     private sealed class Route(ConstructionRequest request, PlannedOccurrence root)
     {

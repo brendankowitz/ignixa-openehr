@@ -28,6 +28,65 @@ public class CompositionBuilderTests
     private static readonly OperationalTemplate Original = Load("TestData", "BloodPressurePosition.opt");
     private const string ValidationSection = "/content[openEHR-EHR-SECTION.validation_section_test.v0";
     private static readonly string[] SectionFixture = ["cnf", "valid_templates", "validation", "cardinality_of_section.opt"];
+    private const string PinnedPulse = "/content[openEHR-EHR-SECTION.vital_signs.v1]/items[openEHR-EHR-OBSERVATION.pulse.v1]";
+    private const string PinnedPulseEvent = PinnedPulse + "/data[at0002]/events[at0003]";
+    private const string PinnedPulseRate = PinnedPulseEvent + "/data[at0001]/items[at0004]";
+
+    [Theory]
+    [InlineData("Pulse Rate", "at1026")]
+    [InlineData("Heart Rate", "at1027")]
+    public void GivenPinnedCodeOnlyPulseName_WhenSelectingScopedLabel_ThenTheMatchingCodeIsMaterialized(string label, string code)
+    {
+        var path = $"{PinnedPulseRate}[name/value='{label}']";
+        var composition = Successful(BuildPulseRate(Pinned, path));
+        var name = PathReader.Select(composition, Parse(path)).ShouldHaveSingleItem().Node
+            .ShouldBeOfType<Element>().Name.ShouldBeOfType<DvCodedText>();
+
+        name.Value.ShouldBe(label);
+        name.DefiningCode!.TerminologyId!.Value.ShouldBe("local");
+        name.DefiningCode.CodeString.ShouldBe(code);
+    }
+
+    [Theory]
+    [InlineData("multiple labels")]
+    [InlineData("missing labels")]
+    [InlineData("external terminology")]
+    [InlineData("shared label")]
+    public void GivenPinnedCodeOnlyPulseName_WhenNoUniqueLabelCanBeDerived_ThenItDoesNotBecomePlainText(string scenario)
+    {
+        var template = scenario == "multiple labels" ? Pinned : ModifyFixture(PinnedFixture, (document, ns) =>
+        {
+            const string pulseId = "openEHR-EHR-OBSERVATION.pulse.v1";
+            var pulse = document.Descendants(ns + "children").Single(node =>
+                (string?)node.Element(ns + "archetype_id")?.Element(ns + "value") == pulseId);
+            if (scenario == "missing labels")
+            {
+                pulse.Elements(ns + "term_definitions").Where(term => (string?)term.Attribute("code") is "at1026" or "at1027").Remove();
+            }
+            else if (scenario == "external terminology")
+            {
+                pulse.Descendants(ns + "code_list").Single(code => code.Value == "at1026").Parent!
+                    .Element(ns + "terminology_id")!.Element(ns + "value")!.Value = "external";
+            }
+            else
+            {
+                pulse.Elements(ns + "term_definitions").Single(term => (string?)term.Attribute("code") == "at1027")
+                    .Elements(ns + "items").Single(item => (string?)item.Attribute("id") == "text").Value = "Pulse Rate";
+            }
+        });
+
+        var path = scenario == "shared label" ? PinnedPulseRate + "[name/value='Pulse Rate']" : PinnedPulseRate;
+        FailsAt(BuildPulseRate(template, path), PinnedPulseRate + "/name");
+    }
+
+    private static CompositionBuilder BuildPulseRate(OperationalTemplate template, string path)
+    {
+        var builder = new CompositionBuilder(template, Context(template));
+        builder.SetValue(builder.Bind(Parse(PinnedPulse + "/data[at0002]")), Parse("origin"), Time("2026-01-01T09:00:00Z"));
+        builder.SetValue(builder.Bind(Parse(PinnedPulseEvent)), Parse("time"), Time("2026-01-01T09:01:00Z"), "POINT_EVENT");
+        builder.SetValue(builder.Bind(Parse(path)), Parse("value"), new DvQuantity { Magnitude = 72, Units = "/min" });
+        return builder;
+    }
 
     [Theory]
     [InlineData("whole")]
