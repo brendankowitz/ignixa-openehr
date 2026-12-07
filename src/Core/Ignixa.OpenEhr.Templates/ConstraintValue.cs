@@ -24,7 +24,7 @@ internal static class ConstraintValue
             "STRING" => value is string,
             "INTEGER" => value is int or long,
             "INTEGER64" => value is long,
-            "REAL" => value is float or double,
+            "REAL" => value is double,
             "DOUBLE" => value is double,
             "BOOLEAN" => value is bool,
             "CHARACTER" => value is char,
@@ -120,7 +120,7 @@ internal static class ConstraintValue
             case CTemporal or CDuration when value is string lexical:
                 return TemporalConstraint.Check(lexical, constraint);
             case CInteger integer when TryInteger(value, out var number) && IntegerMatches(number, integer):
-            case CReal real when TryReal(value, out var realNumber) && double.IsFinite(realNumber)
+            case CReal real when value is double realNumber && double.IsFinite(realNumber)
                 && (real.List.Count == 0 || real.List.Contains(realNumber)) && InRange(realNumber, real.Range):
             case CBoolean boolean when value is bool flag && (flag ? boolean.TrueValid : boolean.FalseValid):
                 return null;
@@ -133,12 +133,6 @@ internal static class ConstraintValue
     {
         number = value switch { long large => large, int small => small, _ => 0 };
         return value is long or int;
-    }
-
-    private static bool TryReal(object value, out double number)
-    {
-        number = value switch { double large => large, float small => small, _ => 0 };
-        return value is double or float;
     }
 
     private static bool IntegerMatches(long value, CInteger constraint)
