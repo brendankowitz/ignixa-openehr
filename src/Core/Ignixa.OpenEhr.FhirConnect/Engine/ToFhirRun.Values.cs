@@ -62,12 +62,16 @@ internal sealed partial class ToFhirRun
     }
 
     /// <summary>
-    /// An ELEMENT with a null flavour: written as a data-absent reason only where the target is one fixed CodeableConcept
-    /// or Extension (Observation.dataAbsentReason); at a value or choice it would turn absence into a value, so it is reported.
+    /// An ELEMENT with a null flavour: written as a data-absent reason only where the destination's role is one, decided by
+    /// the element and not by its resolved type (a cast makes <c>value.ofType(CodeableConcept)</c> look fixed): a
+    /// <c>dataAbsentReason</c> (a CodeableConcept) or an <c>extension</c>/<c>modifierExtension</c> (the data-absent-reason
+    /// extension). Anywhere else it would turn absence into a value, so it is reported and nothing is written.
     /// </summary>
     private void WriteNullFlavour(Mapping mapping, RmSelection match, WriterPosition position, NullFlavour nullFlavour, IReadOnlyList<FhirElementType> allowed)
     {
-        if (allowed is [{ Code: "CodeableConcept" or "Extension" } only])
+        var role = position.Writer.ElementName(position.Target);
+        if (allowed is [{ Code: var type } only]
+            && ((type == "CodeableConcept" && role == "dataAbsentReason") || (type == "Extension" && role is "extension" or "modifierExtension")))
         {
             Convert(mapping, match, position, nullFlavour, only.Code);
             return;

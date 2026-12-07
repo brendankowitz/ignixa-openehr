@@ -91,6 +91,16 @@ public class EngineValueTests
     }
 
     [Fact]
+    public void GivenAnElementWithANullFlavourAtAValueCastToCodeableConcept_WhenMapping_ThenTheCastDoesNotMakeItADataAbsentReason()
+    {
+        var result = Run(SingleMapping("$resource.value.ofType(CodeableConcept)"), TestComposition(Observation(Event("2024-02-15T10:00:00Z", NullFlavourElement("at0004")))));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.NullFlavour, "Observation.value.ofType(CodeableConcept)"));
+    }
+
+    [Fact]
     public void GivenAnElementWithANullFlavourAtADataAbsentReason_WhenMapping_ThenItIsWrittenThroughTheConverter()
     {
         var result = Run(SingleMapping("$resource.dataAbsentReason"), TestComposition(Observation(Event("2024-02-15T10:00:00Z", NullFlavourElement("at0004")))));

@@ -217,6 +217,16 @@ public sealed class FhirTargetWriter
     }
 
     /// <summary>
+    /// Returns the R4 element name the occurrence <paramref name="target"/> is of (<c>dataAbsentReason</c>, <c>value</c>
+    /// for <c>valueQuantity</c>); null for a resource root. A cast in the path does not change it.
+    /// </summary>
+    internal string? ElementName(FhirWriteTarget target)
+    {
+        EnsureOwned(target);
+        return target.Node.Element?.Name;
+    }
+
+    /// <summary>
     /// Returns whether element <paramref name="elementName"/> of the occurrence <paramref name="parent"/> repeats in the R4
     /// schema; false when the occurrence has no such element, is a primitive, or is a choice whose type is not fixed yet.
     /// The mapping engine asks it to give every repeating step of a path a new occurrence per source match.

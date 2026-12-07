@@ -272,7 +272,7 @@ The FHIR type a value is converted to is, in order: the one type the target allo
 
 Every value goes through the converter. Its issues become `data-type` warnings with the converter issue attached; an unmapped pair (DV_ORDINAL or DV_SCALE to CodeableConcept, DV_CODED_TEXT to `code`, DV_TEXT to Identifier, ...) writes nothing and makes the result `Unmapped`. The engine builds no FHIR value itself.
 
-An ELEMENT with a null flavour instead of a value is written as a data-absent reason (through the converter's NullFlavour mapping) only where the target is one fixed CodeableConcept or Extension (such as `Observation.dataAbsentReason`); at a value or a choice it would turn absence into a value, so it is reported (`null-flavour`) and nothing is written. This matches the KDS goldens, which hold no value for an analyte with a null flavour.
+An ELEMENT with a null flavour instead of a value is written as a data-absent reason (through the converter's NullFlavour mapping) only where the destination's role is one: an element named `dataAbsentReason` of type CodeableConcept (such as `Observation.dataAbsentReason`), or an `extension`/`modifierExtension` (the data-absent-reason extension). The role is the element, not its resolved type, so `value.ofType(CodeableConcept)` does not qualify: at a value or a choice it would turn absence into a value, so it is reported (`null-flavour`) and nothing is written. This matches the KDS goldens, which hold no value for an analyte with a null flavour.
 
 ### Acceptance
 
