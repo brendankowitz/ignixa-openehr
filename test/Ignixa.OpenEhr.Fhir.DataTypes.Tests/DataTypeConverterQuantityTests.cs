@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json.Nodes;
 using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.Fhir.DataTypes.Tests.ConversionAssertions;
@@ -315,6 +316,25 @@ public class DataTypeConverterQuantityTests
         result.Fidelity.ShouldBe(Fidelity.Lossy);
         result.Value.ShouldBeOfType<DvQuantity>().Accuracy.ShouldBeNull();
         result.ShouldHaveIssues(Warning("Quantity.extension[quantity-accuracy].code", Row + "accuracy"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenCodeBuiltNonFiniteAccuracyWithoutAStringCode_WhenToOpenEhr_ThenUnmapped(bool numericCode)
+    {
+        var node = JsonNode.Parse($$$"""{"value":5,"system":"{{{Ucum}}}","code":"mg","extension":[{"url":"{{{AccuracyUrl}}}","valueQuantity":{"value":0}}]}""")!.AsObject();
+        var accuracy = node["extension"]![0]!["valueQuantity"]!.AsObject();
+        accuracy["value"] = JsonValue.Create(double.NaN);
+        if (numericCode)
+        {
+            accuracy["code"] = 7;
+        }
+
+        var result = _converter.ToOpenEhr(new FhirValue("Quantity", FhirVersion.R4, node, primitiveElement: null), "DV_QUANTITY", ConversionOptions.Default);
+
+        result.ShouldBeUnmapped();
+        result.ShouldHaveIssues(Fatal("Quantity.extension[quantity-accuracy].value", Row + "accuracy"));
     }
 
     [Theory]

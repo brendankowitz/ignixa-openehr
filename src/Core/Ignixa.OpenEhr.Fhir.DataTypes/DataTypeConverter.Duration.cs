@@ -255,17 +255,21 @@ public sealed partial class DataTypeConverter
     /// </summary>
     private static void ReadDurationAccuracy(JsonObject extension, string path, string? durationCode, DvDuration duration, List<ConversionIssue> issues)
     {
-        if (extension["valueQuantity"] is not JsonObject accuracy
-            || NumberText(accuracy["value"]) is not { } number
-            || !TryReadString(accuracy["code"], out var code))
+        if (extension["valueQuantity"] is not JsonObject accuracy || NumberText(accuracy["value"]) is not { } number)
         {
             AddWarning(issues, path, ledgerRow: null, "The quantity-accuracy extension has no numeric value with a code and was not carried.");
             return;
         }
 
-        // Read before the unit is judged, so a number no reader accepts is fatal even in an accuracy not carried.
+        // Read before the code is judged, so a number no reader accepts is fatal even in an accuracy not carried.
         if (ReadDouble(number, $"{path}.value", ledgerRow: null, issues) is not { } value)
         {
+            return;
+        }
+
+        if (!TryReadString(accuracy["code"], out var code))
+        {
+            AddWarning(issues, path, ledgerRow: null, "The quantity-accuracy extension has no numeric value with a code and was not carried.");
             return;
         }
 

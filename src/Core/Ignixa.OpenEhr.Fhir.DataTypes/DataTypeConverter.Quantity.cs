@@ -307,17 +307,21 @@ public sealed partial class DataTypeConverter
     private static void ReadAccuracyExtension(JsonObject extension, string path, QuantityProfile profile, DvQuantity quantity, List<ConversionIssue> issues)
     {
         var accuracyPath = $"{path}.extension[quantity-accuracy]";
-        if (extension["valueQuantity"] is not JsonObject accuracy
-            || NumberText(accuracy["value"]) is not { } number
-            || !TryReadString(accuracy["code"], out var code))
+        if (extension["valueQuantity"] is not JsonObject accuracy || NumberText(accuracy["value"]) is not { } number)
         {
             AddWarning(issues, accuracyPath, profile.Row("accuracy"), "The quantity-accuracy extension has no numeric value with a code and was not carried.");
             return;
         }
 
-        // Read before the unit is judged, so a number no reader accepts is fatal even in an accuracy not carried.
+        // Read before the code is judged, so a number no reader accepts is fatal even in an accuracy not carried.
         if (ReadDouble(number, $"{accuracyPath}.value", profile.Row("accuracy"), issues) is not { } value)
         {
+            return;
+        }
+
+        if (!TryReadString(accuracy["code"], out var code))
+        {
+            AddWarning(issues, accuracyPath, profile.Row("accuracy"), "The quantity-accuracy extension has no numeric value with a code and was not carried.");
             return;
         }
 
