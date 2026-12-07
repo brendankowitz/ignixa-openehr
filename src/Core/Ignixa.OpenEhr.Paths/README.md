@@ -1,6 +1,6 @@
 # Ignixa.OpenEhr.Paths
 
-Positioned openEHR archetype paths (ADR 2612, contract C-PATH@1): a parser that produces an immutable AST, and a reader that selects the values a path names in a typed RM object graph through the generated `RmTypeRegistry` getters (no reflection). It does not build compositions, validate against templates or follow `ARCHETYPE_INTERNAL_REF`.
+Positioned openEHR archetype paths (ADR 2612, contract C-PATH@1): a parser that produces an immutable AST, and a reader that selects the values a path names in a typed RM object graph through the generated `RmTypeRegistry` getters (no reflection). It does not yet build compositions or validate against templates. For the composition builder, an internal resolver (`TemplateConstraintResolver`) descends operational-template constraints and follows `ARCHETYPE_INTERNAL_REF` within the enclosing archetype instance; `OperationalTemplate.FindByPath` still stops at a reference.
 
 ## Parsing
 
