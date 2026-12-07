@@ -5,14 +5,16 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Xml;
 
 namespace Ignixa.OpenEhr.Client;
 
 /// <summary>
-/// Reads an XML response body (an ADL 1.4 operational template) as text. The body must be nonempty and labelled with an
-/// XML media type. It is decoded by its byte order mark, else the declared charset, else UTF-8 (RFC 7303), and bytes that
-/// the encoding cannot decode are rejected rather than replaced. Failures throw <see cref="JsonException"/> with a fixed
-/// message, which the client reports as an unreadable body. The XML itself is not parsed.
+/// Template XML at the client's boundary. A response body must be nonempty, labelled with an XML media type and a
+/// well-formed document without a DTD. It is decoded by its byte order mark, else the declared charset, else strict UTF-8
+/// (RFC 7303); the XML declaration's <c>encoding</c> is not consulted. Bytes the encoding cannot decode are rejected rather
+/// than replaced. Failures throw <see cref="JsonException"/> with a fixed message, which the client reports as an
+/// unreadable body; parser text is never kept, since it quotes the document.
 /// </summary>
 internal static class XmlText
 {
@@ -27,13 +29,43 @@ internal static class XmlText
 
         (Encoding? marked, int preambleLength) = ByteOrderMark(body);
         Encoding encoding = marked ?? Declared(contentType!.CharSet) ?? StrictUtf8;
+        string text;
         try
         {
-            return encoding.GetString(body, preambleLength, body.Length - preambleLength);
+            text = encoding.GetString(body, preambleLength, body.Length - preambleLength);
         }
         catch (DecoderFallbackException)
         {
             throw new JsonException("The XML body is not valid in its character encoding.");
+        }
+
+        return IsWellFormedDocument(text) ? text : throw new JsonException("The XML body is not a well-formed document without a DTD.");
+    }
+
+    /// <summary>
+    /// Whether <paramref name="xml"/> is exactly one well-formed XML document. DTDs are prohibited and no resolver is set, so
+    /// no entity is expanded and nothing outside the text is fetched. Whitespace-only text has no root element and fails.
+    /// </summary>
+    public static bool IsWellFormedDocument(string xml)
+    {
+        var settings = new XmlReaderSettings
+        {
+            ConformanceLevel = ConformanceLevel.Document,
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+        };
+        try
+        {
+            using var reader = XmlReader.Create(new StringReader(xml), settings);
+            while (reader.Read())
+            {
+            }
+
+            return true;
+        }
+        catch (XmlException)
+        {
+            return false;
         }
     }
 

@@ -222,6 +222,88 @@ public sealed class SystemAndTemplateEndpointTests
         response.Representation.ShouldBe(Latin1TemplateXml);
     }
 
+    [Theory]
+    [MemberData(nameof(MalformedXml))]
+    public async Task GivenMalformedTemplate_WhenUpload_ThenThrowsArgumentExceptionBeforeSending(string templateXml)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).UploadTemplateAsync(templateXml));
+
+        exception.ParamName.ShouldBe("templateXml");
+        exception.Message.ShouldStartWith("The template is not a well-formed XML document without a DTD.");
+        exception.InnerException.ShouldBeNull();
+        exception.Message.ShouldNotContain("line", Case.Insensitive);
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(MalformedXml))]
+    public async Task GivenMalformedXmlBody_WhenGetTemplate_ThenThrowsUnreadableBodyWithoutParserText(string xml)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, xml, "application/xml");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).GetTemplateAsync("IDCR - Vital Signs.v1"));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.InnerException.ShouldBeNull();
+        exception.Message.ShouldNotContain("line", Case.Insensitive);
+    }
+
+    [Theory]
+    [MemberData(nameof(MalformedNonEmptyXml))]
+    public async Task GivenMalformedXmlRepresentation_WhenUploadTemplate_ThenThrowsUnreadableBody(string xml)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created, xml, "application/xml");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).UploadTemplateAsync(TemplateXml, OpenEhrReturn.Representation));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.StatusCode.ShouldBe(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task GivenTemplateWithLoneSurrogate_WhenUpload_ThenThrowsArgumentExceptionBeforeSending()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+
+        await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).UploadTemplateAsync("<template>\uD800</template>"));
+
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenWellFormedTemplateWithDeclarationCommentAndWhitespace_WhenUploadAndGet_ThenRoundTrips()
+    {
+        const string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- exported -->\n<template xmlns=\"http://schemas.openehr.org/v1\"><concept>Résumé</concept></template>\n";
+        var handler = new FakeHttpMessageHandler()
+            .Respond(HttpStatusCode.Created, xml, "application/xml")
+            .Respond(HttpStatusCode.OK, xml, "application/xml");
+        OpenEhrClient client = TestClient.Create(handler);
+
+        OpenEhrWriteResponse<string> uploaded = await client.UploadTemplateAsync(xml, OpenEhrReturn.Representation);
+        OpenEhrResponse<string> downloaded = await client.GetTemplateAsync("t");
+
+        handler.Requests[0].Body.ShouldBe(xml);
+        uploaded.Representation.ShouldBe(xml);
+        downloaded.Value.ShouldBe(xml);
+    }
+
+    // A 201 with an empty body is a legitimate answer even to Prefer: return=representation, so "" is upload-only.
+    public static TheoryData<string> MalformedXml() => new(["", .. MalformedNonEmptyXmlValues]);
+
+    public static TheoryData<string> MalformedNonEmptyXml() => new(MalformedNonEmptyXmlValues);
+
+    private static readonly string[] MalformedNonEmptyXmlValues =
+    [
+        "   \n\t ",
+        "not xml at all",
+        "<template><concept>x</template>",
+        "<template/><template/>",
+        "<?xml version=\"1.0\"?><!DOCTYPE template [<!ENTITY e \"x\">]><template>&e;</template>",
+        "<!DOCTYPE template SYSTEM \"http://attacker.example/t.dtd\"><template/>",
+    ];
+
     [Fact]
     public async Task GivenInvalidUnicodeEscapeInEndpoint_WhenGetOptions_ThenThrowsUnreadableBody()
     {

@@ -60,6 +60,13 @@ public sealed class OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress a
     public Task<OpenEhrWriteResponse<string>> UploadTemplateAsync(string templateXml, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(templateXml);
+
+        // Checked before anything is sent; the parser's message is not kept because it quotes the template.
+        if (!XmlText.IsWellFormedDocument(templateXml))
+        {
+            throw new ArgumentException("The template is not a well-formed XML document without a DTD.", nameof(templateXml));
+        }
+
         HttpRequestMessage request = WriteRequest(HttpMethod.Post, "definition/template/adl1.4", returnPreference, returnPreference == OpenEhrReturn.Representation ? Xml : Json);
         request.Content = Content(Encoding.UTF8.GetBytes(templateXml), Xml);
         return SendAsync(request, Created, ReadTemplateWrite, cancellationToken);
