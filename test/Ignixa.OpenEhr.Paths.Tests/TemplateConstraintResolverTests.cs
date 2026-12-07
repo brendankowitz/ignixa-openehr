@@ -185,6 +185,45 @@ public class TemplateConstraintResolverTests
     }
 
     [Fact]
+    public void GivenAnonymousRefBesideTheClusterItsTargetPassesThrough_WhenDescendingToIt_ThenItResolvesWithTheTargetsId()
+    {
+        var template = WithProtocolItems(
+            Object("CLUSTER", "at0020", Attribute("items", Object("ELEMENT", "at0030"))),
+            Ref("ELEMENT", string.Empty, "/protocol[at0010]/items[at0020]/items[at0030]"));
+        var protocol = Descend(ObservationOf(template), ("protocol", "at0010")).Nodes.ShouldHaveSingleItem();
+
+        var node = TemplateConstraintResolver.Children(protocol, "items", "at0030").Nodes.ShouldHaveSingleItem();
+        var cluster = TemplateConstraintResolver.Children(protocol, "items", "at0020").Nodes.ShouldHaveSingleItem();
+
+        node.UseSite.ShouldBeOfType<ArchetypeInternalRef>();
+        node.Effective.ShouldBeSameAs(Child(cluster.Effective, "items", 0));
+        node.NodeId.ShouldBe("at0030");
+        cluster.UseSite.ShouldBeOfType<CComplexObject>();
+    }
+
+    [Fact]
+    public void GivenAnonymousRefBesideTheClusterItTargets_WhenDescendingToIt_ThenItsTargetIsAmbiguous()
+    {
+        var template = WithProtocolItems(Object("CLUSTER", "at0020"), Ref("CLUSTER", string.Empty, "/protocol[at0010]/items[at0020]"));
+
+        var descent = Descend(ObservationOf(template), ("protocol", "at0010"), ("items", "at0020"));
+
+        descent.Issue.ShouldNotBeNull().Kind.ShouldBe(TemplateReferenceIssueKind.AmbiguousTarget);
+        descent.Issue.Reference.NodeId.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenAnonymousRefWhoseTargetIdOnlyItWouldHave_WhenDescendingToASibling_ThenACycleIsReported()
+    {
+        var template = WithProtocolItems(Object("CLUSTER", "at0020"), Ref("CLUSTER", string.Empty, "/protocol[at0010]/items[at0021]"));
+
+        var descent = Descend(ObservationOf(template), ("protocol", "at0010"), ("items", "at0020"));
+
+        descent.Issue.ShouldNotBeNull().Kind.ShouldBe(TemplateReferenceIssueKind.Cycle);
+        descent.Issue.Reference.NodeId.ShouldBeNull();
+    }
+
+    [Fact]
     public void GivenChainOfRefsAtTheHopLimit_WhenDescendingToItsStart_ThenTheFinalTargetIsReached()
     {
         var template = Chain(TemplateConstraintResolver.MaxHops);

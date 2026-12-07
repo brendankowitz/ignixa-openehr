@@ -25,8 +25,10 @@ namespace Ignixa.OpenEhr.Paths;
 /// </para>
 /// <para>
 /// Resolving one reference follows at most <see cref="MaxHops"/> references, counting itself and every
-/// reference its target path passes through or ends at. Re-entering a reference that is still being resolved
-/// in the same archetype instance is a cycle. Both are reported rather than thrown, so a broken template
+/// reference its target path passes through or ends at. A reference still being resolved in the same
+/// archetype instance is not resolved again: the walk skips it when its eventual id (its own, or the last node
+/// id of its target path) cannot match the step, and otherwise reports a cycle, or an ambiguous target when
+/// something else matches the step too. Every failure is reported rather than thrown, so a broken template
 /// fails the descent step that needs it without stopping descent elsewhere. Stateless and thread-safe; the
 /// template model is immutable.
 /// </para>
@@ -45,13 +47,23 @@ internal static class TemplateConstraintResolver
     /// An attribute the constraint does not mention has no children.
     /// </summary>
     public static TemplateDescent Children(TemplateNode parent, string attribute, string? nodeId) =>
-        Children(parent, attribute, nodeId, resolution: null);
+        Children(parent, attribute, nodeId, resolution: null, reentered: null);
 
     /// <param name="resolution">
     /// The reference resolution this step belongs to, which keeps the step inside the archetype instance;
     /// null for a caller's own descent, where each reference starts a resolution of its own.
     /// </param>
-    private static TemplateDescent Children(TemplateNode parent, string attribute, string? nodeId, Resolution? resolution)
+    /// <param name="reentered">
+    /// Collects the references still being resolved that this step would select if they resolved; non-null
+    /// exactly when <paramref name="resolution"/> is. They are left out of the result because their targets
+    /// depend on this step.
+    /// </param>
+    private static TemplateDescent Children(
+        TemplateNode parent,
+        string attribute,
+        string? nodeId,
+        Resolution? resolution,
+        List<ArchetypeInternalRef>? reentered)
     {
         var nodes = new List<TemplateNode>();
         foreach (var constraint in parent.Effective.Children)
@@ -68,6 +80,20 @@ internal static class TemplateConstraintResolver
                 {
                     if (reference.NodeId is not null && nodeId is not null && !string.Equals(reference.NodeId, nodeId, StringComparison.Ordinal))
                     {
+                        continue;
+                    }
+
+                    // Re-entering a reference cannot resolve it, but its id is known without resolving: a target is
+                    // selected by its path's last node id. A reference that would not match is skipped; one that
+                    // would is a cycle, or an ambiguity when something else matches too (decided by the caller).
+                    if (resolution is not null && resolution.Active.Contains((reference, parent.Archetype)))
+                    {
+                        var prospectiveId = ProspectiveNodeId(reference);
+                        if (nodeId is null || prospectiveId is null || string.Equals(prospectiveId, nodeId, StringComparison.Ordinal))
+                        {
+                            reentered!.Add(reference);
+                        }
+
                         continue;
                     }
 
@@ -105,12 +131,7 @@ internal static class TemplateConstraintResolver
         [NotNullWhen(false)] out TemplateReferenceIssue? issue)
     {
         node = null;
-        if (!resolution.Active.Add((reference, scope)))
-        {
-            issue = Issue(TemplateReferenceIssueKind.Cycle, reference, scope, "resolving it re-enters it");
-            return false;
-        }
-
+        resolution.Active.Add((reference, scope));
         try
         {
             if (++resolution.Hops > MaxHops)
@@ -130,19 +151,27 @@ internal static class TemplateConstraintResolver
             var target = TemplateNode.Direct(scope, scope);
             foreach (var segment in path.Segments)
             {
-                var descent = Children(target, segment.Attribute!, segment.NodeId?.Value, resolution);
+                var reentered = new List<ArchetypeInternalRef>();
+                var descent = Children(target, segment.Attribute!, segment.NodeId?.Value, resolution, reentered);
                 if (descent.Issue is not null)
                 {
                     issue = descent.Issue;
                     return false;
                 }
 
-                if (descent.Nodes.Count != 1)
+                var candidates = descent.Nodes.Count + reentered.Count;
+                if (candidates != 1)
                 {
                     var prefix = path.Text[..segment.Span.End];
-                    issue = descent.Nodes.Count == 0
+                    issue = candidates == 0
                         ? Issue(TemplateReferenceIssueKind.MissingTarget, reference, scope, $"no constraint is at '{prefix}'")
-                        : Issue(TemplateReferenceIssueKind.AmbiguousTarget, reference, scope, $"{descent.Nodes.Count} constraints are at '{prefix}'");
+                        : Issue(TemplateReferenceIssueKind.AmbiguousTarget, reference, scope, $"{candidates} constraints are at '{prefix}'");
+                    return false;
+                }
+
+                if (reentered.Count == 1)
+                {
+                    issue = Issue(TemplateReferenceIssueKind.Cycle, reentered[0], scope, "resolving it re-enters it");
                     return false;
                 }
 
@@ -164,6 +193,11 @@ internal static class TemplateConstraintResolver
             resolution.Active.Remove((reference, scope));
         }
     }
+
+    // The id the reference has once resolved (TemplateNode.Reference); null when that depends on the target.
+    private static string? ProspectiveNodeId(ArchetypeInternalRef reference) =>
+        reference.NodeId
+        ?? (ArchetypePath.TryParse(reference.TargetPath, out var path) && !path.Segments.IsEmpty ? path.Segments[^1].NodeId?.Value : null);
 
     // A type the registry does not know (the template parser does not check RM names) conforms only to itself.
     private static bool Conforms(string targetType, string referenceType) =>
