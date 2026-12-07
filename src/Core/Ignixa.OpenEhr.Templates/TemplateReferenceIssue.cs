@@ -3,9 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using Ignixa.OpenEhr.Templates;
-
-namespace Ignixa.OpenEhr.Paths;
+namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>
 /// An ARCHETYPE_INTERNAL_REF that could not be followed. <see cref="Reference"/> is the innermost reference

@@ -3,7 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-namespace Ignixa.OpenEhr.Paths;
+namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>
 /// The result of one descent step: the matching child nodes in document order, or the reference issue that

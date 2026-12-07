@@ -3,7 +3,13 @@
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Description>openEHR operational template (OPT 1.4 XML) parser and constraint model.</Description>
+    <Description>openEHR operational template (OPT 1.4 XML) parser, constraint model and composition validator.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Paths" />
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Paths.Tests" />
+  </ItemGroup>
 
 </Project>
