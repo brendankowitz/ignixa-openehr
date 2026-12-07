@@ -14,3 +14,11 @@ A FHIR JSON number is arbitrary-precision decimal text. The RM holds some number
 - **Negative zero** (`-0`) is the same value as zero and reads with no issue.
 
 Whole numbers (`Count`, `integer`, precision, attachment size) are read exactly and are not rounded.
+
+## FHIR `code` (local addition)
+
+The IG has no row for a bare FHIR `code` primitive, so `code` ↔ `CODE_PHRASE` and `code` ↔ `DV_CODED_TEXT` are a local, additive mapping (for example the KDS Laborbericht `DiagnosticReport.status`). Its issues carry no ledger row, except the raw-code warning below, which reuses the existing `DV_CODED_TEXT.value` row.
+
+- **To FHIR** writes the actual `code_string`. It must be a valid FHIR code: non-empty, no leading or trailing whitespace, and only single ASCII spaces between tokens; anything else is fatal. A `code` holds nothing else, so each of the terminology id, preferred term, `DV_CODED_TEXT.value`, mappings and the other text attributes that is present is its own warning. The result is lossless only when the code was all there was. The terminology id is dropped whole, whatever `TerminologyIdVersionFormat` is.
+- **To openEHR** needs the terminology from the caller, since a `code` has no system: `ConversionOptions.TemplateTerminologyId` is used verbatim as `terminology_id` (never split by `TerminologyIdVersionFormat`). Without it the conversion is unmapped; one is never supplied. For `DV_CODED_TEXT`, `ConversionOptions.PrimitiveCodeText` is the `value`; when it is null or empty the code is written as the text and reported, as for a Coding. `CODE_PHRASE` ignores it. A non-string JSON value or an invalid code is fatal, and a primitive's `id` and `extension` are warned as not carried.
+- **Out of scope:** the Laborbericht value table between FHIR status codes (`final`, ...) and the template's local `atNNNN` codes. Supply the openEHR code or text through the options and the FHIR code as given.
