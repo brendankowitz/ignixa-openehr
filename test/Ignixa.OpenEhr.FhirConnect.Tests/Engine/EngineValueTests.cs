@@ -147,6 +147,52 @@ public class EngineValueTests
         issue.ToString().ShouldNotContain("2024-99-99");
     }
 
+    [Theory]
+    [InlineData(null, new[] { "seen" })]
+    [InlineData("$archetype/data[at0001]/events[at0002]", new[] { "seen", "seen" })]
+    [InlineData("$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]", new[] { "seen" })]
+    public void GivenAWithValueConstant_WhenMapping_ThenItIsWrittenAsOpenFhirsManualFhirValueOncePerMatchOrOnceWithoutData(string? openEhrPath, string[] expected)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: "constant"
+                  with:
+                    fhir: "$resource.note.text"
+                {{(openEhrPath is null ? string.Empty : $"    openehr: \"{openEhrPath}\"\n")}}    value: "seen"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(
+            Event("2024-02-15T10:00:00Z", Element("at0004", DvText("first"))),
+            Event("2024-02-15T11:00:00Z", Element("at0004", DvText("second"))))));
+
+        Items(SingleResource(result), "note").Select(note => (string?)note!["text"]).ShouldBe(expected);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAWithValueConstantOnAFhirToOpenEhrMapping_WhenMapping_ThenItDoesNotApply()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: "constant"
+                  with:
+                    fhir: "$resource.status"
+                    value: "final"
+                  unidirectional: "fhir->openehr"
+                - name: "code"
+                  with:
+                    fhir: "$resource.code.text"
+                    openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, WithElement("""{"_type":"DV_TEXT","value":"code"}"""));
+
+        SingleResource(result).ContainsKey("status").ShouldBeFalse();
+        result.Issues.ShouldBeEmpty();
+    }
+
     private static FhirConnectRepository SingleMapping(string fhirPath, string? type = null) => Load(
         MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
             - name: "value"

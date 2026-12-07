@@ -50,13 +50,23 @@ internal sealed partial class ToFhirRun
         try
         {
             using var attribution = Issues.Attribute(mapping.Name, null);
-            foreach (var match in Matches(mapping, scope))
+            var matches = Matches(mapping, scope);
+            foreach (var match in matches)
             {
                 if (Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
                 {
                     using var occurrence = Issues.Attribute(mapping.Name, match.Path.Text);
                     ExecuteOccurrence(mapping, match, scope);
                 }
+            }
+
+            // openFHIR writes a with.value constant of a leaf mapping once even when its path finds no data
+            // (core ToFhirMappingEngine.java:243-246 and 412-415, handleHardcodedIteration, at 554a83b5).
+            if (matches.Count == 0 && mapping.With.Value is not null && mapping.FollowedBy.Count == 0
+                && Holds(mapping.OpenEhrCondition, scope.OpenEhrRoot, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
+            {
+                using var occurrence = Issues.Attribute(mapping.Name, scope.OpenEhrRoot.Path.Text);
+                ExecuteOccurrence(mapping, scope.OpenEhrRoot, scope);
             }
         }
         finally
@@ -119,6 +129,10 @@ internal sealed partial class ToFhirRun
         else if (mapping.Manual.Count > 0)
         {
             WriteManual(mapping, match, target, inner);
+        }
+        else if (mapping.With.Value is { } constant)
+        {
+            WriteWithValue(mapping, constant, target, match.Path.Text);
         }
         else if (mapping.Type != MappingType.None)
         {

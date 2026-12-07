@@ -134,6 +134,22 @@ internal sealed partial class ToFhirRun
         }
     }
 
+    /// <summary>
+    /// A <c>with.value</c> constant, openFHIR's manual FHIR value (core HelpersCreator.java:251-258 at 554a83b5): written
+    /// at the mapping's target, converted to its primitive type, in place of the matched value.
+    /// </summary>
+    private void WriteWithValue(Mapping mapping, string constant, FhirPosition target, string openEhrPath)
+    {
+        if (target is WriterPosition position)
+        {
+            position.Writer.SetPrimitive(position.Target, constant);
+        }
+        else
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, $"a with.value constant cannot be written at {target.PathText}", target.PathText, openEhrPath);
+        }
+    }
+
     private void WriteConstant(Mapping mapping, ManualMapping item, ManualEntry entry, RmSelection match, MappingScope inner, Dictionary<string, FhirWriteTarget> shared)
     {
         if (entry.Value is null)
