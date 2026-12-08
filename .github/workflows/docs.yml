@@ -16,13 +16,14 @@ on:
 permissions:
   contents: read
 
-# Pull requests have separate concurrency groups so they don't queue behind or cancel Pages deployments.
+# pushes to main share the "pages" group and never cancel an in-flight deploy; pull requests and manual runs get their own group and cancel superseded runs.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('docs-pr-{0}', github.event.pull_request.number) || 'pages' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'push' && 'pages' || format('docs-{0}-{1}', github.event_name, github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   build:
+    name: Build docs
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -60,6 +61,9 @@ jobs:
 
   deploy:
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    name: Deploy to GitHub Pages
     # Manual dispatch builds and validates docs, but only pushes to main deploy.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
