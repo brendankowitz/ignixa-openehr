@@ -11,10 +11,11 @@ namespace Ignixa.OpenEhr.Application;
 /// Registers the openEHR application layer: every <see cref="IRequestHandler{TRequest, TResponse}"/> in this assembly,
 /// and, unless the host registered its own, <see cref="OpenEhrApplicationOptions"/> (defaults), the
 /// <see cref="ConfiguredSystemIdProvider"/> as <see cref="ISystemIdProvider"/> and <see cref="TimeProvider.System"/>.
-/// The storage ports come from a data layer module; a host's own registrations count only when made before this module
-/// is registered (Autofac's <c>IfNotRegistered</c>). The configured provider is activated when the container is built,
-/// so invalid system ids fail <c>Build()</c> (with the provider's <see cref="ArgumentException"/> inside Autofac's
-/// exception) rather than the first write; a host that registers its own provider first skips it entirely.
+/// The storage ports come from a data layer module; a host's own registration made before this module is registered
+/// replaces the default (Autofac's <c>IfNotRegistered</c>), and one made after it wins as Autofac's last registration.
+/// The <see cref="ISystemIdProvider"/> the container selects, whichever it is, is resolved once when the container is
+/// built, so invalid system ids fail <c>Build()</c> (with the provider's <see cref="ArgumentException"/> inside
+/// Autofac's exception) rather than the first write, while a configured provider the host replaced is never built.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -30,8 +31,8 @@ public sealed class OpenEhrApplicationModule : Module
         builder.RegisterType<ConfiguredSystemIdProvider>()
             .As<ISystemIdProvider>()
             .SingleInstance()
-            .AutoActivate()
             .IfNotRegistered(typeof(ISystemIdProvider));
+        builder.RegisterBuildCallback(scope => scope.Resolve<ISystemIdProvider>());
         builder.RegisterInstance(TimeProvider.System)
             .As<TimeProvider>()
             .IfNotRegistered(typeof(TimeProvider));

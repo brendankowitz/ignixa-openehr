@@ -102,7 +102,7 @@ public sealed class OpenEhrApplicationModuleTests
     }
 
     [Fact]
-    public void GivenTheHostsOwnSystemIdProvider_WhenBuildingWithInvalidOptions_ThenTheConfiguredProviderIsNeitherRegisteredNorBuilt()
+    public void GivenTheHostsOwnSystemIdProviderRegisteredBeforeTheModule_WhenBuildingWithInvalidOptions_ThenBuildSucceedsWithTheHostProvider()
     {
         var hostProvider = new FixedSystemIdProvider();
         var builder = new ContainerBuilder();
@@ -110,6 +110,23 @@ public sealed class OpenEhrApplicationModuleTests
         builder.RegisterInstance(hostProvider).As<ISystemIdProvider>();
         builder.RegisterModule<OpenEhrApplicationModule>();
         builder.RegisterModule<InMemoryDataLayerModule>();
+
+        using IContainer container = builder.Build();
+
+        container.Resolve<ISystemIdProvider>().ShouldBeSameAs(hostProvider);
+    }
+
+    // A later registration wins in Autofac, so the configured provider is registered but never selected: it must not be
+    // built, or its unused invalid options would abort Build().
+    [Fact]
+    public void GivenTheHostsOwnSystemIdProviderRegisteredAfterTheModule_WhenBuildingWithInvalidOptions_ThenBuildSucceedsWithTheHostProvider()
+    {
+        var hostProvider = new FixedSystemIdProvider();
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(new OpenEhrApplicationOptions { DefaultSystemId = "not a uid" });
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+        builder.RegisterInstance(hostProvider).As<ISystemIdProvider>();
 
         using IContainer container = builder.Build();
 
