@@ -181,6 +181,35 @@ public sealed class UnprocessableContentTests
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task GivenTwoUpdatesOfOneCompositionOneNamingABranchPredecessor_WhenCommittingAContribution_ThenInvalidReportsTheBranchAndTheDuplicateTargetBeforeContentErrors(
+        int branchIndex)
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        ObjectVersionId branch = ObjectVersionId.Parse($"{first.Uid.ObjectIdPart}::{first.Uid.CreatingSystemId}::{first.Uid.TrunkVersion}.1.1");
+        int commits = _app.UnitOfWork.Commits.Count;
+        int trunkIndex = 1 - branchIndex;
+        ContributionVersionInput[] versions =
+        [
+            .. Enumerable.Range(0, 2).Select(i => i == branchIndex
+                ? new ContributionVersionInput(OpenEhrTestRm.Composition(), branch, ApplicationHarness.ChangeType("251"))
+                : new ContributionVersionInput(WithQuantityPrecision(-2), first.Uid, ApplicationHarness.ChangeType("251"))),
+        ];
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(ehr.EhrId, AuditInput.Empty, versions);
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.Count.ShouldBe(3);
+        errors[0].ShouldBe($"versions[{branchIndex}]: preceding_version_uid is a branch version; only trunk versions exist.");
+        errors[1].ShouldBe("versions[1]: its versioned object is already changed by versions[0]; a contribution holds one version per object.");
+        errors[2].ShouldStartWith($"versions[{trunkIndex}]: {PrecisionPath}");
+        errors.ShouldAllBe(e => !e.Contains(first.Uid.ObjectIdPart, StringComparison.OrdinalIgnoreCase));
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
     [Fact]
     public async Task GivenVersionsWithRequestAndContentErrors_WhenCommittingAContribution_ThenEveryRequestErrorPrecedesEveryContentError()
     {
