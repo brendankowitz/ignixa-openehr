@@ -12,8 +12,9 @@ using Ignixa.OpenEhr.Domain;
 namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 
 /// <summary>
-/// A new version is always committed strictly after the version it follows, whatever the clock says, so version N+1
-/// is the one current at its own commit time and version N is current until just before it.
+/// A new version is always committed strictly after the version it follows, and strictly after its EHR was created,
+/// whatever the clock says, so version N+1 is the one current at its own commit time, version N is current until just
+/// before it, and nothing of the EHR is current before the EHR existed.
 /// </summary>
 public sealed class CommitTimeTests
 {
@@ -111,6 +112,40 @@ public sealed class CommitTimeTests
 
         second.TimeCommitted.ShouldBe(Noon.AddMilliseconds(1));
         (second.TimeCommitted.Ticks % TimeSpan.TicksPerMillisecond).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenAClockRolledBackBeforeTheEhrWasCreated_WhenCreatingAComposition_ThenItIsCommittedAfterTheEhr()
+    {
+        _app.Time.Now = Noon;
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        _app.Time.Now = Noon.AddHours(-1);
+
+        VersionView composition = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+
+        composition.TimeCommitted.ShouldBe(Noon.AddMilliseconds(1));
+        composition.TimeCommitted.ShouldBeGreaterThan(ehr.TimeCreated);
+        (await _app.GetComposition.HandleAsync(
+                new GetCompositionQuery(Tenant, ehr.EhrId, composition.Uid.ObjectIdPart, Noon.AddMinutes(-30)), CancellationToken.None))
+            .Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+    }
+
+    [Fact]
+    public async Task GivenAClockRolledBackBeforeTheEhrWasCreated_WhenAContributionCreatesAComposition_ThenItIsCommittedAfterTheEhr()
+    {
+        _app.Time.Now = Noon;
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        _app.Time.Now = Noon.AddDays(-1);
+
+        ContributionView contribution = (await _app.CommitContribution.HandleAsync(
+            new CommitContributionCommand(
+                Tenant,
+                ehr.EhrId,
+                [new ContributionVersionInput(OpenEhrTestRm.Composition(), null, ApplicationHarness.ChangeType("249"))],
+                AuditInput.Empty),
+            CancellationToken.None)).Value;
+
+        contribution.Audit.TimeCommitted!.Value.ShouldBe("2026-12-07T12:00:00.251+00:00");
     }
 
     private async Task<VersionView> AtAsync(EhrView ehr, VersionView any, DateTimeOffset time) =>

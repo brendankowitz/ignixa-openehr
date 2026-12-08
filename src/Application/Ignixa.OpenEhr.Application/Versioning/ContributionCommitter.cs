@@ -124,7 +124,8 @@ internal sealed class ContributionCommitter
             return new OpenEhrProblem.NotModifiable(ehrId);
         }
 
-        // Every version this contribution follows is read first, so the commit time can be placed after all of them.
+        // Every version this contribution follows is read first, so the commit time can be placed after all of them, and
+        // after the EHR's creation (its first contribution), which bounds a version with no predecessor.
         List<VersionRecord?> latests = new(plans.Count);
         foreach (VersionPlan plan in plans)
         {
@@ -139,7 +140,9 @@ internal sealed class ContributionCommitter
             latests.Add(latest?.Value);
         }
 
-        Stamp stamp = NewStamp(tenantId, latests.Max(l => l?.TimeCommitted));
+        DateTimeOffset? latestPreceding = latests.Max(l => l?.TimeCommitted);
+        Stamp stamp = NewStamp(
+            tenantId, latestPreceding > ehr.Value.TimeCreated ? latestPreceding.Value : ehr.Value.TimeCreated);
         List<VersionWrite> writes = [.. plans.Select((plan, i) => latests[i] is { } latest
             ? NextVersion(plan, latest, stamp)
             : NewVersion(plan, stamp))];
@@ -282,16 +285,18 @@ internal sealed class ContributionCommitter
 
     // One time for the whole contribution: the clock cut to whole milliseconds (the precision of the audit's
     // time_committed, so the recorded TimeCommitted and the rendered audit name the same instant and a version_at_time
-    // read with the rendered time finds the version), but never earlier than a millisecond after the latest of the
-    // versions the contribution follows, so each new version is strictly after its predecessor even when the clock
-    // repeats a reading or goes backwards. The store verifies every preceding version, so that bound still holds when
-    // the contribution applies.
-    private Stamp NewStamp(TenantId tenantId, DateTimeOffset? latestPreceding = null)
+    // read with the rendered time finds the version), but never earlier than a millisecond after strictlyAfter: for a
+    // write to an existing EHR, the later of the EHR's creation and the latest of
+    // the versions the contribution follows. So each new version is strictly after its predecessor, and every version
+    // (a first composition version included) strictly after its EHR was created, even when the clock repeats a reading or
+    // goes backwards; an at-time read before the EHR existed finds nothing. The store verifies every preceding version,
+    // so that bound still holds when the contribution applies; an EHR's creation time never changes.
+    private Stamp NewStamp(TenantId tenantId, DateTimeOffset? strictlyAfter = null)
     {
         DateTimeOffset time = WholeMilliseconds(_timeProvider.GetUtcNow());
-        if (latestPreceding is { } preceding && time <= preceding)
+        if (strictlyAfter is { } bound && time <= bound)
         {
-            time = WholeMilliseconds(preceding).AddMilliseconds(1);
+            time = WholeMilliseconds(bound).AddMilliseconds(1);
         }
 
         return new Stamp(_systemIds.GetSystemId(tenantId), time);
