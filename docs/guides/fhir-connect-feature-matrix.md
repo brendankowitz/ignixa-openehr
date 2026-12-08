@@ -297,17 +297,18 @@ An ELEMENT with a null flavour instead of a value is written as a data-absent re
 
 | List | Entries | Status |
 | --- | --- | --- |
-| Approved representation differences | none | |
-| Pending parent decision | 214, below | **Not approved.** These fall in categories the acceptance rules never except (codes and systems, units, temporal values, converter failures) or that need approval (Coding.display). They are pinned so that any other difference fails; the decision is the parent's. |
+| Approved exceptions | 2, both in `KDS_Laborbericht_bundle.json`: `/entry/0/resource/contained/1/receivedTime` and `/entry/0/resource/contained/2/issued` | **Decision R4 (2026-12-09):** golden is invalid FHIR R4: dateTime/instant with time requires an offset. Both fields are omitted; no offset is invented. |
+| Remaining pins | 212, below | **Not approved.** These stay pinned until Merlin's p8c is merged and the KDS mapping is rechecked. |
 
-Pending parent decision, per category:
+The approval test checks the complete two-entry list. The offset guard still checks both `dateTime` and `instant`, and the stale-entry test still requires both differences to occur.
+
+Not approved, by category:
 
 | Category | Pointers | Count | Cause |
 | --- | --- | --- | --- |
 | Encounter identifier | `/entry/0/resource/contained/0/identifier/0/system` and `/value` in every pair | 22 | The case-identification DV_CODED_TEXT maps to `Encounter.identifier`; the converter has no DV_CODED_TEXT to Identifier mapping (openFHIR copies the coding's system and code). |
 | Coding.display | `.../coding/N/display` of DiagnosticReport.code and of every contained CodeableConcept (Specimen type, collection method, body site and fasting status; analyte code, interpretation and method) | 156 | openFHIR copies DV_CODED_TEXT.value into each Coding.display; the converter writes display only from CODE_PHRASE.preferred_term. CodeableConcept.text holds the value and matches. |
 | Quantity.unit | `/entry/0/resource/contained/N/valueQuantity/unit` of every analyte with a quantity | 34 | openFHIR copies DV_QUANTITY.units into Quantity.unit; the converter writes unit only from units_display_name. Quantity.code and system match. |
-| Date-time without offset | `KDS_Laborbericht_bundle.json`: `/entry/0/resource/contained/1/receivedTime`, `/entry/0/resource/contained/2/issued` | 2 | The golden holds a time without an offset, which R4 dateTime and instant forbid; the converter refuses it. |
 
 `DiagnosticReport.status` matches in all 11 pairs with **zero status exceptions**: `final` in patients 1–10 and `registered` in the bundle fixture. `items[at0005]` selects the status ELEMENT; its `defining_code.code_string` already contains the FHIR status. Each conversion reports the dropped `DV_CODED_TEXT.defining_code.terminology_id` and `DV_CODED_TEXT.value`. Status alone is `Lossy`; the full KDS result is still `Unmapped` because other conversions, including Encounter.identifier, are unmapped.
 

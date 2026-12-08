@@ -8,8 +8,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <summary>
 /// The differences from the KDS goldens the parity test tolerates, mirrored in docs/guides/fhir-connect-feature-matrix.md
 /// ("openEHR to FHIR engine (v0.1)"). Every entry is pinned to its file, pointer and both values, and the parity test fails
-/// when an entry no longer occurs. Each reason names the <see cref="DataTypeGapGuardTests"/> guard that fails once the
-/// data-type converter behaves differently, which forces the entry's removal.
+/// when an entry no longer occurs. <see cref="DataTypeGapGuardTests"/> checks the converter behaviour behind each category.
 /// </summary>
 internal static class KdsParityExceptions
 {
@@ -22,17 +21,17 @@ internal static class KdsParityExceptions
     private const string QuantityUnit =
         "NOT APPROVED (units): openFHIR copies DV_QUANTITY.units into Quantity.unit; the data-type converter writes unit only from units_display_name (Quantity.code and system carry the unit and match); guard: GivenAQuantityWithoutUnitsDisplayName_WhenConvertingToQuantity_ThenItHasNoUnit";
 
-    private const string NoOffsetDateTime =
-        "NOT APPROVED (temporal, converter refusal): the golden holds a date-time with a time but no offset, which FHIR R4 dateTime and instant forbid; the data-type converter refuses it; guard: GivenADateTimeWithoutOffset_WhenConvertingToDateTimeOrInstant_ThenItIsStillUnmapped";
+    private const string NoOffsetDateTime = "golden is invalid FHIR R4: dateTime/instant with time requires an offset";
 
-    /// <summary>Approved representation differences: none.</summary>
-    public static readonly IReadOnlyList<ParityException> Approved = [];
+    /// <summary>Decision R4: omit these invalid golden timestamps rather than inventing an offset.</summary>
+    public static readonly IReadOnlyList<ParityException> Approved =
+    [
+        new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/1/receivedTime", "\"2022-02-03T05:05:06\"", null, NoOffsetDateTime),
+        new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/2/issued", "\"2022-02-03T05:05:06\"", null, NoOffsetDateTime),
+    ];
 
     /// <summary>
-    /// NOT APPROVED: data-type converter policy and coverage differences outside the permitted lists (units, codes and
-    /// systems, temporal values, converter failures, and Coding.display). They are tolerated only so the parity test pins
-    /// them and fails on any other difference; the parent decides whether the converter changes or the entries are
-    /// approved (task 10.3 report, NEEDS_CONTEXT).
+    /// NOT APPROVED: the 212 Encounter identifier, Coding.display and Quantity.unit differences stay pinned pending p8c.
     /// </summary>
     public static readonly IReadOnlyList<ParityException> PendingParentDecision =
     [
@@ -241,11 +240,9 @@ internal static class KdsParityExceptions
         new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/0/identifier/0/system", "\"http://hospital.smarthealthit.org\"", null, CodedTextIdentifier),
         new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/0/identifier/0/value", "\"encounter-id-1245\"", null, CodedTextIdentifier),
         new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/1/type/coding/0/display", "\"Venous blood specimen\"", null, CodingDisplay),
-        new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/1/receivedTime", "\"2022-02-03T05:05:06\"", null, NoOffsetDateTime),
         new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/1/collection/method/coding/0/display", "\"Aspiration\"", null, CodingDisplay),
         new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/1/collection/bodySite/coding/0/display", "\"Right arm\"", null, CodingDisplay),
         new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/2/code/coding/0/display", "\"Hemoglobin [Mass/volume] in Blood\"", null, CodingDisplay),
-        new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/2/issued", "\"2022-02-03T05:05:06\"", null, NoOffsetDateTime),
         new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/2/valueQuantity/unit", "\"g/dL\"", null, QuantityUnit),
         new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/2/interpretation/0/coding/0/display", "\"Interpretation description\"", null, CodingDisplay),
         new("KDS_Laborbericht_bundle.json", "/entry/0/resource/contained/2/method/coding/0/display", "\"Blood test using standard laboratory methods\"", null, CodingDisplay),

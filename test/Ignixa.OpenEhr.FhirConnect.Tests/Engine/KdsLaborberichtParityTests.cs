@@ -77,6 +77,20 @@ public class KdsLaborberichtParityTests
     }
 
     [Fact]
+    public void GivenTheApprovedKdsExceptions_WhenListed_ThenOnlyTheTwoOffsetlessGoldenTimestampsAreApproved()
+    {
+        const string Golden = "KDS_Laborbericht_bundle.json";
+        const string Timestamp = "\"2022-02-03T05:05:06\"";
+        const string Reason = "golden is invalid FHIR R4: dateTime/instant with time requires an offset";
+
+        KdsParityExceptions.Approved.OrderBy(exception => exception.Pointer, StringComparer.Ordinal).ShouldBe(
+        [
+            new ParityException(Golden, "/entry/0/resource/contained/1/receivedTime", Timestamp, null, Reason),
+            new ParityException(Golden, "/entry/0/resource/contained/2/issued", Timestamp, null, Reason),
+        ]);
+    }
+
+    [Fact]
     public void GivenTheParityExceptionLists_WhenListingTheirFiles_ThenEachNamesOneOfThePairs()
     {
         var goldens = Pairs().Select(pair => (string)pair[1]).ToHashSet();
