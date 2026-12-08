@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { buildAdrIndex, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
+
+const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
+const synced = new Set([
+  'docs/adr/adr-1.md',
+  'docs/adr/adr-2.md',
+  'docs/guides/matrix.md',
+  'docs/guides/sub/index.md',
+]);
+const transform = (source, repoRelativePath = 'docs/adr/adr-1.md') =>
+  transformMarkdown(source, { repoRelativePath, syncedPaths: synced });
+
+describe('routeFor', () => {
+  it('lower-cases the path and drops .md', () => {
+    assert.equal(routeFor('docs/adr/ADR-2612-Name.md'), '/ignixa-openehr/adr/adr-2612-name/');
+    assert.equal(routeFor('docs/guides/sub/Page.md'), '/ignixa-openehr/guides/sub/page/');
+  });
+
+  it('maps index.md to its directory', () => {
+    assert.equal(routeFor('docs/guides/sub/index.md'), '/ignixa-openehr/guides/sub/');
+  });
+});
+
+describe('transformMarkdown frontmatter', () => {
+  it('extracts the title, adds editUrl and removes the H1', () => {
+    const out = transform('# ADR 1: A "quoted" title  \n\nBody text.\n');
+    assert.equal(
+      out,
+      [
+        '---',
+        'title: "ADR 1: A \\"quoted\\" title"',
+        `editUrl: "${REPO}/edit/main/docs/adr/adr-1.md"`,
+        '---',
+        '',
+        'Body text.',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('builds the editUrl from the repo-relative path for guides', () => {
+    const out = transform('# T\n\nx\n', 'docs/guides/sub/index.md');
+    assert.match(out, new RegExp(`editUrl: "${REPO}/edit/main/docs/guides/sub/index.md"`));
+  });
+
+  it('keeps later H1 lines and ignores a # line inside a code fence', () => {
+    const out = transform('```sh\n# not a title\n```\n\n# Real title\n\ntext\n\n# Second\n');
+    assert.match(out, /title: "Real title"/);
+    assert.match(out, /# not a title/);
+    assert.match(out, /^# Second$/m);
+  });
+
+  it('handles CRLF input', () => {
+    const out = transform('# Title\r\n\r\nBody\r\n');
+    assert.match(out, /title: "Title"/);
+    assert.ok(!out.includes('\r'));
+  });
+
+  it('throws naming the file when there is no H1', () => {
+    assert.throws(() => transform('## Only H2\n'), /docs\/adr\/adr-1\.md.*H1/s);
+  });
+
+  it('throws naming the file when frontmatter already exists', () => {
+    assert.throws(() => transform('---\ntitle: x\n---\n# T\n'), /docs\/adr\/adr-1\.md.*frontmatter/s);
+  });
+});
+
+describe('transformMarkdown links', () => {
+  it('rewrites a link to another synced ADR to its site route', () => {
+    const out = transform('# T\n\nSee [two](adr-2.md).\n');
+    assert.match(out, /See \[two\]\(\/ignixa-openehr\/adr\/adr-2\/\)\./);
+  });
+
+  it('rewrites a cross-folder link to a synced guide and preserves the anchor', () => {
+    const out = transform('# T\n\n[m](../guides/matrix.md#some-heading)\n');
+    assert.match(out, /\[m\]\(\/ignixa-openehr\/guides\/matrix\/#some-heading\)/);
+  });
+
+  it('rewrites a link to a synced index.md to the directory route', () => {
+    const out = transform('# T\n\n[s](../guides/sub/index.md)\n');
+    assert.match(out, /\[s\]\(\/ignixa-openehr\/guides\/sub\/\)/);
+  });
+
+  it('rewrites a link to a non-synced file to a GitHub blob URL', () => {
+    const out = transform('# T\n\n[src](../../src/Core/Foo.cs#L10)\n');
+    assert.match(out, new RegExp(`\\[src\\]\\(${REPO}/blob/main/src/Core/Foo\\.cs#L10\\)`));
+  });
+
+  it('rewrites a link to an unsynced markdown file to a GitHub blob URL', () => {
+    const out = transform('# T\n\n[a](../../AGENTS.md)\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/AGENTS\\.md\\)`));
+  });
+
+  it('leaves http(s), mailto and pure anchor links untouched', () => {
+    const src = '# T\n\n[a](https://example.com/x.md) [b](http://e.com) [c](mailto:a@b.c) [d](#local)\n';
+    const out = transform(src);
+    assert.match(out, /\[a\]\(https:\/\/example\.com\/x\.md\) \[b\]\(http:\/\/e\.com\) \[c\]\(mailto:a@b\.c\) \[d\]\(#local\)/);
+  });
+
+  it('leaves links inside fenced code blocks and inline code untouched', () => {
+    const src = '# T\n\n```md\n[x](adr-2.md)\n```\n\n~~~\n[y](adr-2.md)\n~~~\n\nInline `[z](adr-2.md)` and [w](adr-2.md).\n';
+    const out = transform(src);
+    assert.match(out, /\n\[x\]\(adr-2\.md\)\n/);
+    assert.match(out, /\n\[y\]\(adr-2\.md\)\n/);
+    assert.match(out, /`\[z\]\(adr-2\.md\)`/);
+    assert.match(out, /\[w\]\(\/ignixa-openehr\/adr\/adr-2\/\)/);
+  });
+
+  it('rewrites several links on one line and keeps link titles', () => {
+    const out = transform('# T\n\n[a](adr-2.md) and [b](adr-2.md "Title")\n');
+    assert.match(out, /\[a\]\(\/ignixa-openehr\/adr\/adr-2\/\) and \[b\]\(\/ignixa-openehr\/adr\/adr-2\/ "Title"\)/);
+  });
+
+  it('rewrites reference-style link definitions', () => {
+    const out = transform('# T\n\n[ref]: adr-2.md\n');
+    assert.match(out, /^\[ref\]: \/ignixa-openehr\/adr\/adr-2\/$/m);
+  });
+
+  it('throws when a relative link escapes the repository', () => {
+    assert.throws(() => transform('# T\n\n[x](../../../outside.md)\n'), /docs\/adr\/adr-1\.md.*outside/s);
+  });
+});
+
+describe('buildAdrIndex', () => {
+  it('lists every ADR sorted by file name with title and site route', () => {
+    const out = buildAdrIndex([
+      { repoRelativePath: 'docs/adr/b.md', title: 'Second' },
+      { repoRelativePath: 'docs/adr/a.md', title: 'First "one"' },
+    ]);
+    assert.match(out, /^---\ntitle: "Architecture Decision Records"\n/);
+    const first = out.indexOf('[First "one"](/ignixa-openehr/adr/a/)');
+    const second = out.indexOf('[Second](/ignixa-openehr/adr/b/)');
+    assert.ok(first > 0 && second > first);
+  });
+});
+
+describe('syncDocs', () => {
+  const write = async (root, rel, text) => {
+    const file = path.join(root, rel);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text);
+  };
+
+  const fixture = async () => {
+    const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-'));
+    await write(repoRoot, 'docs/adr/b.md', '# Second\n\n[a](a.md)\n');
+    await write(repoRoot, 'docs/adr/a.md', '# First\n\nbody\n');
+    await write(repoRoot, 'docs/guides/.gitkeep', '');
+    await write(repoRoot, 'docs/guides/sub/g.md', '# Guide\n\n[adr](../../adr/a.md) [src](../../../src/x.cs)\n');
+    return repoRoot;
+  };
+
+  it('mirrors docs/adr and docs/guides, generates the index and clears stale output', async () => {
+    const repoRoot = await fixture();
+    const siteRoot = path.join(repoRoot, 'docs', 'site');
+    await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
+    try {
+      const result = await syncDocs({ repoRoot, siteRoot });
+      const out = path.join(siteRoot, 'src', 'content', 'docs');
+
+      assert.deepEqual((await readdir(path.join(out, 'adr'))).sort(), ['a.md', 'b.md', 'index.md']);
+      assert.deepEqual(await readdir(path.join(out, 'guides', 'sub')), ['g.md']);
+      assert.deepEqual(await readdir(path.join(out, 'guides')), ['sub']);
+
+      assert.match(await readFile(path.join(out, 'adr', 'b.md'), 'utf8'), /\[a\]\(\/ignixa-openehr\/adr\/a\/\)/);
+      const guide = await readFile(path.join(out, 'guides', 'sub', 'g.md'), 'utf8');
+      assert.match(guide, /\[adr\]\(\/ignixa-openehr\/adr\/a\/\)/);
+      assert.match(guide, new RegExp(`\\[src\\]\\(${REPO}/blob/main/src/x\\.cs\\)`));
+      const index = await readFile(path.join(out, 'adr', 'index.md'), 'utf8');
+      assert.match(index, /\[First\]\(\/ignixa-openehr\/adr\/a\/\)/);
+      assert.ok(!index.includes('Guide'));
+      assert.equal(result.length, 3);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('does not depend on the working directory', async () => {
+    const repoRoot = await fixture();
+    const siteRoot = path.join(repoRoot, 'docs', 'site');
+    const cwd = process.cwd();
+    try {
+      process.chdir(tmpdir());
+      await syncDocs({ repoRoot, siteRoot });
+      assert.ok((await readdir(path.join(siteRoot, 'src', 'content', 'docs', 'adr'))).includes('a.md'));
+    } finally {
+      process.chdir(cwd);
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('fails and names the offending file when a source has no H1', async () => {
+    const repoRoot = await fixture();
+    await write(repoRoot, 'docs/adr/bad.md', 'no heading\n');
+    try {
+      await assert.rejects(
+        syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
+        /docs\/adr\/bad\.md/,
+      );
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a source docs/adr/index.md that would collide with the generated index', async () => {
+    const repoRoot = await fixture();
+    await write(repoRoot, 'docs/adr/index.md', '# Idx\n');
+    try {
+      await assert.rejects(
+        syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
+        /docs\/adr\/index\.md.*index/s,
+      );
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+});

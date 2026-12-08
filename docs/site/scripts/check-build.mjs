@@ -1,0 +1,65 @@
+// Post-build assertion: the synced canonical docs and every sidebar page made it into dist/.
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sidebar } from '../sidebar.mjs';
+
+const siteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = path.join(siteRoot, 'dist');
+const syncedDocsRoot = path.join(siteRoot, 'src', 'content', 'docs');
+
+const SYNCED_PAGES = ['adr/adr-2612-ignixa-openehr-architecture', 'guides/fhir-connect-feature-matrix'];
+
+const decodeEntities = (html) =>
+  html
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+
+const sidebarRoutes = (items) =>
+  items.flatMap((item) => {
+    if (item.slug !== undefined) return [item.slug];
+    if (item.autogenerate) return [`${item.autogenerate.directory}`];
+    return sidebarRoutes(item.items ?? []);
+  });
+
+const readIfPresent = async (file) => {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+};
+
+const problems = [];
+
+for (const route of new Set(sidebarRoutes(sidebar))) {
+  if ((await readIfPresent(path.join(dist, route, 'index.html'))) === undefined) {
+    problems.push(`missing page for sidebar entry "${route}": dist/${route}/index.html`);
+  }
+}
+
+for (const route of SYNCED_PAGES) {
+  const html = await readIfPresent(path.join(dist, route, 'index.html'));
+  const source = await readIfPresent(path.join(syncedDocsRoot, `${route}.md`));
+  if (html === undefined) {
+    problems.push(`missing synced page dist/${route}/index.html`);
+  } else if (source === undefined) {
+    problems.push(`missing synced source src/content/docs/${route}.md; run "npm run sync"`);
+  } else {
+    const title = JSON.parse(/^title: (.*)$/m.exec(source)[1]);
+    if (!decodeEntities(html).includes(title)) {
+      problems.push(`dist/${route}/index.html does not contain its title "${title}"`);
+    }
+  }
+}
+
+if (problems.length > 0) {
+  console.error(`check-build: ${problems.length} problem(s):\n- ${problems.join('\n- ')}`);
+  process.exit(1);
+}
+console.log(`check-build: ok (${SYNCED_PAGES.length} synced pages and all sidebar entries present in dist/)`);

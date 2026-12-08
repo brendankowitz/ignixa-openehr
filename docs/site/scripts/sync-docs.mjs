@@ -1,0 +1,194 @@
+// Mirrors docs/adr/** and docs/guides/** (the single source of truth) into the Starlight content
+// collection as generated, gitignored pages. See ../README.md.
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
+const SITE_BASE = '/ignixa-openehr/';
+const SOURCE_DIRS = ['adr', 'guides'];
+const CONTENT_SUBPATH = ['src', 'content', 'docs'];
+
+const posixRelative = (from, to) => path.relative(from, to).split(path.sep).join('/');
+
+/** Site route for a synced source file, e.g. `docs/adr/Foo.md` -> `/ignixa-openehr/adr/foo/`. */
+export function routeFor(repoRelativePath) {
+  const withoutDocs = repoRelativePath.replace(/^docs\//, '').replace(/\.md$/i, '').toLowerCase();
+  const slug = withoutDocs.replace(/(^|\/)index$/, '');
+  return slug === '' ? SITE_BASE : `${SITE_BASE}${slug}/`;
+}
+
+/** Offsets of inline code spans in a line, as [start, end) pairs. */
+function codeSpanRanges(line) {
+  return [...line.matchAll(/(`+)(.+?)(?<!`)\1(?!`)/g)].map((m) => [m.index, m.index + m[0].length]);
+}
+
+function resolveTarget(target, { repoRelativePath, syncedPaths }) {
+  if (/^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) {
+    return target;
+  }
+  const suffixAt = target.search(/[#?]/);
+  const rawPath = suffixAt === -1 ? target : target.slice(0, suffixAt);
+  const suffix = suffixAt === -1 ? '' : target.slice(suffixAt);
+  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodeURI(rawPath)));
+  if (resolved === '..' || resolved.startsWith('../')) {
+    throw new Error(`${repoRelativePath}: link "${target}" points outside the repository`);
+  }
+  return syncedPaths.has(resolved)
+    ? `${routeFor(resolved)}${suffix}`
+    : `${REPO_URL}/blob/main/${encodeURI(resolved)}${suffix}`;
+}
+
+const INLINE_LINK = /(!?)\[((?:[^[\]]|\[[^\]]*\])*)\]\(\s*(<[^>]*>|[^)\s]*)((?:\s+(?:"[^"]*"|'[^']*'))?)\s*\)/g;
+const REFERENCE_DEFINITION = /^(\s{0,3}\[[^\]]+\]:\s*)(<[^>]*>|\S+)/;
+
+function rewriteLinks(line, context) {
+  const code = codeSpanRanges(line);
+  const inCode = (offset) => code.some(([start, end]) => offset >= start && offset < end);
+  const unwrap = (destination) => destination.replace(/^<|>$/g, '');
+
+  const inline = line.replace(INLINE_LINK, (match, bang, text, destination, title, offset) =>
+    inCode(offset) ? match : `${bang}[${text}](${resolveTarget(unwrap(destination), context)}${title})`,
+  );
+  // Inline rewriting never moves a reference definition, which starts at column 0 outside any code span.
+  return inline.replace(REFERENCE_DEFINITION, (_, head, destination) => `${head}${resolveTarget(unwrap(destination), context)}`);
+}
+
+/**
+ * Turns one canonical markdown file into a Starlight page: the first H1 becomes the frontmatter title
+ * (and is removed from the body), an editUrl points back at the source, and relative links are rewritten.
+ *
+ * @param {string} source markdown text of the canonical file
+ * @param {{ repoRelativePath: string, syncedPaths: ReadonlySet<string> }} options
+ *   `repoRelativePath` is the posix path from the repo root; `syncedPaths` holds the repo-relative paths of
+ *   every file the sync publishes, so links between them can become site routes.
+ * @returns {string} the generated page
+ * @throws {Error} naming the file if it already has frontmatter or has no H1 outside a code fence
+ */
+export function transformMarkdown(source, options) {
+  return transformWithTitle(source, options).page;
+}
+
+function transformWithTitle(source, { repoRelativePath, syncedPaths }) {
+  const text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (/^---[ \t]*\n/.test(text)) {
+    throw new Error(`${repoRelativePath}: canonical docs must not have frontmatter (the sync generates it); remove it from the source file`);
+  }
+
+  const context = { repoRelativePath, syncedPaths };
+  const body = [];
+  let title;
+  let fence = null;
+  for (const line of text.split('\n')) {
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) {
+        fence = null;
+      }
+      body.push(line);
+    } else if (fenceMatch) {
+      fence = fenceMatch[1];
+      body.push(line);
+    } else if (title === undefined && /^# \S/.test(line)) {
+      title = line.slice(2).trim();
+    } else {
+      body.push(rewriteLinks(line, context));
+    }
+  }
+  if (title === undefined) {
+    throw new Error(`${repoRelativePath}: no H1 ("# Title") found; the sync takes the page title from it`);
+  }
+
+  const frontmatter = ['---', `title: ${JSON.stringify(title)}`, `editUrl: ${JSON.stringify(`${REPO_URL}/edit/main/${repoRelativePath}`)}`, '---'];
+  return { title, page: `${frontmatter.join('\n')}\n\n${body.join('\n').replace(/^\n+/, '')}` };
+}
+
+/**
+ * Generates `adr/index.md`.
+ * @param {{ repoRelativePath: string, title: string }[]} adrs every synced ADR
+ */
+export function buildAdrIndex(adrs) {
+  const items = [...adrs]
+    .sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath))
+    .map(({ repoRelativePath, title }) => `- [${title.replace(/[[\]]/g, '\\$&')}](${routeFor(repoRelativePath)})`);
+  return [
+    '---',
+    'title: "Architecture Decision Records"',
+    'description: "Architecture decisions for Ignixa openEHR."',
+    '---',
+    '',
+    'Architecture decisions are recorded as ADRs in the repository under `docs/adr`. This site renders them from there, so the repository is the single source of truth.',
+    '',
+    ...items,
+    '',
+  ].join('\n');
+}
+
+async function listMarkdown(directory) {
+  let entries;
+  try {
+    entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return [];
+    }
+    throw error;
+  }
+  return entries
+    .filter((entry) => entry.isFile() && /\.md$/i.test(entry.name))
+    .map((entry) => path.join(entry.parentPath, entry.name));
+}
+
+/**
+ * Regenerates `<siteRoot>/src/content/docs/{adr,guides}` from `<repoRoot>/docs/{adr,guides}`.
+ * Every source is transformed before anything is deleted, so a failing file leaves the previous output intact.
+ * @returns the synced files with their title and site route, sorted by repo-relative path
+ */
+export async function syncDocs({ repoRoot, siteRoot }) {
+  const sources = [];
+  for (const dir of SOURCE_DIRS) {
+    for (const file of await listMarkdown(path.join(repoRoot, 'docs', dir))) {
+      sources.push({ repoRelativePath: posixRelative(repoRoot, file), file });
+    }
+  }
+  sources.sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath));
+
+  const collision = sources.find((s) => routeFor(s.repoRelativePath) === routeFor('docs/adr/index.md'));
+  if (collision) {
+    throw new Error(`${collision.repoRelativePath}: collides with the generated ADR index page (adr/index.md); rename it`);
+  }
+
+  const syncedPaths = new Set(sources.map((s) => s.repoRelativePath));
+  const outputs = [];
+  const synced = [];
+  for (const { repoRelativePath, file } of sources) {
+    const { page, title } = transformWithTitle(await readFile(file, 'utf8'), { repoRelativePath, syncedPaths });
+    outputs.push({ relativeOutput: repoRelativePath.replace(/^docs\//, ''), page });
+    synced.push({ repoRelativePath, title, route: routeFor(repoRelativePath) });
+  }
+  const adrs = synced.filter((s) => s.repoRelativePath.startsWith('docs/adr/'));
+  outputs.push({ relativeOutput: 'adr/index.md', page: buildAdrIndex(adrs) });
+
+  const contentRoot = path.join(siteRoot, ...CONTENT_SUBPATH);
+  for (const dir of SOURCE_DIRS) {
+    await rm(path.join(contentRoot, dir), { recursive: true, force: true });
+  }
+  for (const { relativeOutput, page } of outputs) {
+    const target = path.join(contentRoot, relativeOutput);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, page);
+  }
+  return synced;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const siteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const repoRoot = path.resolve(siteRoot, '..', '..');
+  try {
+    const synced = await syncDocs({ repoRoot, siteRoot });
+    console.log(`sync-docs: wrote ${synced.length} page(s) plus the ADR index from docs/adr and docs/guides`);
+  } catch (error) {
+    console.error(`sync-docs: ${error.message}`);
+    process.exit(1);
+  }
+}
