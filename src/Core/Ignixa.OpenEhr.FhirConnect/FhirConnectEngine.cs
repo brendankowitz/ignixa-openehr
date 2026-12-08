@@ -27,11 +27,15 @@ public sealed class FhirConnectEngine(FhirConnectRepository repository, IDataTyp
     private readonly IDataTypeConverter _converter = converter ?? new DataTypeConverter();
 
     /// <summary>
-    /// Maps <paramref name="composition"/> with the root context of <paramref name="templateId"/> to a collection Bundle
-    /// (JSON). A template no root context maps, or several do, is fatal; so is a resource type the R4 schema does not
-    /// have, or conversion options requesting a version other than R4. Anything else that cannot be carried is a
-    /// warning, and the Bundle holds the rest.
+    /// Maps <paramref name="composition"/> with the root context of <paramref name="templateId"/> to a FHIR R4 collection Bundle.
     /// </summary>
+    /// <returns>
+    /// The Bundle, possibly empty, with the worst fidelity and all issues. A per-value C-DT fatal (an
+    /// <see cref="Fidelity.Unmapped"/> conversion) or a writer refusal of a converted value or primitive constant
+    /// is reported as a positioned warning without the clinical value. Fidelity is <see cref="Fidelity.Unmapped"/>;
+    /// other values are still mapped. Only an engine-level fatal, such as failure to resolve the root context,
+    /// makes the returned result's <see cref="FhirConnectResult{T}.Value"/> null.
+    /// </returns>
     /// <exception cref="OperationCanceledException"><see cref="ToFhirContext.CancellationToken"/> was cancelled.</exception>
     public FhirConnectResult<JsonObject> ToFhir(Composition composition, string templateId, ToFhirContext context)
     {

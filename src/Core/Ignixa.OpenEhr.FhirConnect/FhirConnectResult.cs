@@ -10,11 +10,12 @@ namespace Ignixa.OpenEhr.FhirConnect;
 /// <summary>The outcome of one FHIR Connect conversion: the value produced (if any), its fidelity and every issue.</summary>
 /// <typeparam name="T">The produced value's type (a FHIR Bundle as JSON for <see cref="FhirConnectEngine.ToFhir"/>).</typeparam>
 /// <remarks>
-/// The constructor enforces the result's invariants, so every instance is consistent: <see cref="Value"/> is null exactly
-/// when an issue is <see cref="FhirConnectIssueSeverity.Fatal"/>, and then <see cref="Fidelity"/> is
-/// <see cref="Fidelity.Unmapped"/>; <see cref="Fidelity.Lossless"/> exactly when there is no issue. With a value,
-/// <see cref="Fidelity.Unmapped"/> means the converter could not represent a source value, or the writer refused a
-/// converted value or primitive constant outright; the Bundle still contains the successful writes.
+/// Only an engine-level <see cref="FhirConnectIssueSeverity.Fatal"/> issue makes <see cref="Value"/> null.
+/// A per-value <see cref="Fidelity.Unmapped"/> converter result (with a <see cref="ConversionIssueSeverity.Fatal"/>
+/// issue), or a writer refusal of a converted value or primitive constant, makes the overall fidelity
+/// <see cref="Fidelity.Unmapped"/> but does not stop conversion. The engine reports a positioned warning without
+/// the clinical value and returns the Bundle with the successful writes. The converter's severity is preserved
+/// in <see cref="FhirConnectIssue.DataTypeIssue"/>.
 /// </remarks>
 public sealed class FhirConnectResult<T>
     where T : class
@@ -42,7 +43,7 @@ public sealed class FhirConnectResult<T>
         Issues = copied;
     }
 
-    /// <summary>Gets the produced value; null exactly when an issue is fatal.</summary>
+    /// <summary>Gets the produced value; null exactly when an engine-level issue is fatal.</summary>
     public T? Value { get; }
 
     /// <summary>Gets the worst fidelity of every contribution: each converted value, each refused write and each skipped mapping.</summary>
