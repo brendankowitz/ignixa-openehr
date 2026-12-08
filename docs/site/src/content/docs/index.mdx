@@ -13,4 +13,89 @@ hero:
       variant: minimal
 ---
 
-Content in progress.
+import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Status: v0.1 in development">
+Today the repository contains the eight Core SDK libraries and the server host skeleton: the openEHR route groups,
+tenancy, authentication, the openEHR error body, content negotiation, health endpoints and one endpoint, `OPTIONS /`
+(system information). The Domain, Application and DataLayer projects, the other openEHR REST endpoints, AQL execution,
+the FHIR Connect engine, the FHIR operations, the sync job, the docker compose deployment and the conformance runner are
+planned and not yet present. Each page marks what is implemented and what is planned.
+</Aside>
+
+## What it is
+
+Ignixa openEHR is a native openEHR Clinical Data Repository (CDR) for .NET, built on the
+[Ignixa](https://github.com/brendankowitz/ignixa-fhir) libraries and conventions. Of the options compared for openEHR
+support in Ignixa, it is option **D** (a native openEHR server) with option **B** (FHIR Connect support) inside it. The
+design is [ADR 2612](/ignixa-openehr/adr/adr-2612-ignixa-openehr-architecture/).
+
+- **openEHR system of record.** The server stores openEHR data natively in its own SQL Server store and serves the
+  openEHR REST API 1.1.0. It needs no EHRbase or openFHIR deployment.
+- **FHIR stays in Ignixa FHIR.** The Ignixa FHIR server remains the FHIR system of record. Nothing changes in ignixa-fhir.
+- **One-way sync.** Automatic sync runs one way, from Ignixa FHIR to openEHR. openEHR to FHIR runs on demand through
+  `$tofhir`.
+- **Lossy mappings are reported.** Every conversion between FHIR and openEHR reports its fidelity and its issues.
+
+## Architecture
+
+The server mirrors Ignixa's clean architecture. The reusable libraries come first, and the server builds on them.
+
+```text
+openEHR client ── openEHR REST 1.1  /tenant/{tenantId}/openehr/v1 ──┐
+FHIR client ───── $toopenehr / $tofhir / $commit ───────────────────┤
+                                                                    ▼
+┌──────────────────────── Ignixa openEHR server ────────────────────────┐
+│  Ignixa.OpenEhr.Api          Minimal API endpoints                     │
+│        │                                                               │
+│        ▼                                                               │
+│  Ignixa.OpenEhr.Application  Medino CQRS handlers, AQL, FHIR, sync job │
+│        │                                                               │
+│        ▼                                                               │
+│  Ignixa.OpenEhr.Domain       EHR, versions, contributions, store ports │
+│        ▲                                                               │
+│        │ implements                                                    │
+│  Ignixa.OpenEhr.DataLayer    SQL Server: versions, node index, AQL     │
+└───────────────────────────────────────────────────────────────────────┘
+        │                                    │
+        ▼                                    ▼
+   SQL Server                 Ignixa FHIR server (FHIR REST _history)
+```
+
+`Ignixa.OpenEhr.Web` hosts the Api. The Core SDK libraries (`src/Core`) depend on nothing in the server. Of the server
+layers, only Api and Web exist today.
+
+## FHIR integration built in
+
+The data-type converters (the HL7 openEHR data-type mapping IG) and the FHIR Connect loader are already in the Core SDK.
+The FHIR Connect engine, the `$toopenehr`, `$tofhir` and `$commit` operations, subject linkage and the sync job are
+planned. See [FHIR integration](/ignixa-openehr/fhir-integration/overview/).
+
+## Explore the docs
+
+<CardGrid>
+  <Card title="Getting Started" icon="rocket">
+    Build from source and run the host locally.
+    <LinkCard title="Getting Started" href="/ignixa-openehr/getting-started/" />
+  </Card>
+  <Card title="Server" icon="laptop">
+    Host, REST API, tenancy, authentication and errors.
+    <LinkCard title="Server overview" href="/ignixa-openehr/server/overview/" />
+  </Card>
+  <Card title="Core SDK" icon="puzzle">
+    Reference Model, canonical JSON, templates, paths, AQL, client and data types.
+    <LinkCard title="Core SDK overview" href="/ignixa-openehr/core-sdk/overview/" />
+  </Card>
+  <Card title="FHIR Integration" icon="random">
+    FHIR Connect mappings, data-type fidelity and the FHIR operations.
+    <LinkCard title="FHIR integration overview" href="/ignixa-openehr/fhir-integration/overview/" />
+  </Card>
+  <Card title="ADRs" icon="document">
+    The architecture decisions behind the design.
+    <LinkCard title="Architecture Decision Records" href="/ignixa-openehr/adr/" />
+  </Card>
+  <Card title="Conformance" icon="approve-check">
+    Results of the official openEHR conformance suite.
+    <LinkCard title="Conformance" href="/ignixa-openehr/conformance/" />
+  </Card>
+</CardGrid>
