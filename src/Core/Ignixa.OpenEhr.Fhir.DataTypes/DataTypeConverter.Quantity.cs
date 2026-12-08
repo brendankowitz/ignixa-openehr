@@ -59,7 +59,7 @@ public sealed partial class DataTypeConverter
     private static ConversionResult<FhirValue> QuantityToFhir(DvQuantity source, QuantityProfile profile, ConversionOptions options)
     {
         List<ConversionIssue> issues = [];
-        var json = QuantityJson(source, RmDvQuantity, profile, issues);
+        var json = QuantityJson(source, RmDvQuantity, profile, options.QuantityUnit, issues);
         return FhirOutcome(profile.FhirType, options, issues, () => json!);
     }
 
@@ -72,9 +72,10 @@ public sealed partial class DataTypeConverter
 
     /// <summary>
     /// The FHIR (Simple)Quantity JSON for <paramref name="source"/>, reporting at <paramref name="path"/>;
-    /// <see langword="null"/> when a fatal issue was added.
+    /// <see langword="null"/> when a fatal issue was added. <paramref name="unitPolicy"/> decides whether a
+    /// missing display name leaves <c>unit</c> absent or takes the coded units.
     /// </summary>
-    private static JsonObject? QuantityJson(DvQuantity source, string path, QuantityProfile profile, List<ConversionIssue> issues)
+    private static JsonObject? QuantityJson(DvQuantity source, string path, QuantityProfile profile, QuantityUnitPolicy unitPolicy, List<ConversionIssue> issues)
     {
         if (!double.IsFinite(source.Magnitude))
         {
@@ -158,9 +159,13 @@ public sealed partial class DataTypeConverter
             json["comparator"] = comparator;
         }
 
-        if (source.UnitsDisplayName is not null)
+        // The fallback is lossless: units stay in code, so unit is only a second, readable copy of them.
+        var unit = unitPolicy == QuantityUnitPolicy.FallbackToUnits && string.IsNullOrWhiteSpace(source.UnitsDisplayName)
+            ? source.Units
+            : source.UnitsDisplayName;
+        if (unit is not null)
         {
-            json["unit"] = source.UnitsDisplayName;
+            json["unit"] = unit;
         }
 
         json["system"] = system;
