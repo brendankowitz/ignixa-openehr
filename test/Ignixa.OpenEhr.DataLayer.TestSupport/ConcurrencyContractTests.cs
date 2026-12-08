@@ -6,6 +6,7 @@
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
 using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
 using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
 
@@ -15,7 +16,8 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// Contract of <see cref="IOpenEhrUnitOfWork"/> under contention: when parallel commits race for the same precondition
 /// (an object's latest version, a subject, a contribution uid, a source version's receipt), exactly one is committed and
 /// every other one fails that precondition as a result, never as an exception. The contenders are admitted together once
-/// every one of them is ready. Each round races fresh data in <see cref="OpenEhrStoreContractTestBase.Tenant1"/>, so the
+/// every one of them is ready. A caller changing an EHR_STATUS while it is committed never splits the stored status from
+/// its subject link. Each round races fresh data in <see cref="OpenEhrStoreContractTestBase.Tenant1"/>, so the
 /// rounds share one allocation.
 /// </summary>
 public abstract class ConcurrencyContractTests : OpenEhrStoreContractTestBase
@@ -141,6 +143,30 @@ public abstract class ConcurrencyContractTests : OpenEhrStoreContractTestBase
         }
     }
 
+    // A caller that changes the status while the store captures it must not split the stored status from the subject
+    // link: the store derives the subject from the very snapshot it stores, so whichever subject the snapshot caught is
+    // the linked one. Each round flips the subject id continuously on another thread for the whole commit.
+    [Fact]
+    public async Task GivenEhrStatusWhoseSubjectIsChangedDuringTheCommit_WhenCommitted_ThenTheLinkIsTheSubjectTheStoredStatusNames()
+    {
+        OpenEhrStoreSet stores = await CreateRaceStoresAsync();
+
+        for (int round = 0; round < Rounds; round++)
+        {
+            var first = new SubjectKey("test-ns", $"flip-a-{Guid.NewGuid():N}");
+            var second = new SubjectKey("test-ns", $"flip-b-{Guid.NewGuid():N}");
+            var ehrId = Guid.NewGuid();
+            var statusUid = Guid.NewGuid();
+            ContributionWrite write = TestWrites.NewEhr(ehrId, statusUid, first, TestRm.At(0));
+            ObjectId subjectId = write.Versions[0].Data.ShouldBeOfType<EhrStatus>().Subject!.ExternalRef!.Id!;
+
+            CommitResult result = await CommitWhileFlippingAsync(stores, write, subjectId, first.Id, second.Id);
+
+            result.ShouldBeOfType<CommitResult.Committed>($"round {round}");
+            await AssertLinkFollowsTheStoredStatusAsync(stores, Tenant1, ehrId, statusUid, first, second);
+        }
+    }
+
     // A race needs at least one round of at least two contenders; a subclass that configures less would pass vacuously.
     private async Task<OpenEhrStoreSet> CreateRaceStoresAsync()
     {
@@ -176,5 +202,34 @@ public abstract class ConcurrencyContractTests : OpenEhrStoreContractTestBase
         await allReady.Task;
         start.SetResult();
         return await Task.WhenAll(commits);
+    }
+
+    // The flipper starts before the commit and stops only after it, so the subject id keeps changing for the whole commit.
+    // Any exception from either side fails the test.
+    private async Task<CommitResult> CommitWhileFlippingAsync(
+        OpenEhrStoreSet stores, ContributionWrite write, ObjectId subjectId, string firstId, string secondId)
+    {
+        using var stop = new CancellationTokenSource();
+        var flipping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task flipper = Task.Run(() =>
+        {
+            flipping.SetResult();
+            while (!stop.IsCancellationRequested)
+            {
+                subjectId.Value = secondId;
+                subjectId.Value = firstId;
+            }
+        });
+
+        await flipping.Task;
+        try
+        {
+            return await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await flipper;
+        }
     }
 }

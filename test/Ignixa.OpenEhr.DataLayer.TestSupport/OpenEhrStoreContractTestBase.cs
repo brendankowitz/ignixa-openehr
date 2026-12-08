@@ -6,6 +6,7 @@
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 
@@ -79,6 +80,22 @@ public abstract class OpenEhrStoreContractTestBase
             stores,
             tenantId,
             OpenEhrTestWrites.CreateComposition(ehrId, compositionUid, OpenEhrTestRm.At(minutes)));
+
+    /// <summary>
+    /// Asserts the subject link of the EHR agrees with its stored latest EHR_STATUS, which names <paramref name="first"/>
+    /// or <paramref name="second"/>: the EHR is found by the subject the stored status names, and not by the other one.
+    /// </summary>
+    protected static async Task AssertLinkFollowsTheStoredStatusAsync(
+        OpenEhrStoreSet stores, TenantId tenantId, Guid ehrId, Guid statusUid, SubjectKey first, SubjectKey second)
+    {
+        VersionRecord latest = (await stores.VersionedObjects.GetLatestVersionAsync(tenantId, ehrId, statusUid, CancellationToken.None))
+            .ShouldNotBeNull();
+        SubjectKey.TryFromEhrStatus(latest.Data.ShouldBeOfType<EhrStatus>(), out SubjectKey? stored).ShouldBeTrue();
+        stored.ShouldNotBeNull().ShouldBeOneOf(first, second);
+        SubjectKey other = stored == first ? second : first;
+        (await stores.Subjects.FindEhrIdAsync(tenantId, stored, CancellationToken.None)).ShouldBe(ehrId);
+        (await stores.Subjects.FindEhrIdAsync(tenantId, other, CancellationToken.None)).ShouldBeNull();
+    }
 
     /// <summary>The ids of an EHR created by <see cref="CreateEhrAsync"/>.</summary>
     protected sealed record EhrIds(Guid EhrId, Guid StatusUid);

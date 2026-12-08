@@ -88,22 +88,6 @@ public sealed class VersionWriteTests
             () => Create(VersionOperation.Create, Version(1), null, new EhrStatus(), kind: VersionedObjectKind.Composition));
     }
 
-    [Fact]
-    public void GivenEhrStatusNamingASubject_WhenConstructed_ThenTheSubjectIsReadFromTheStatus()
-    {
-        VersionWrite write = Create(VersionOperation.Create, Version(1), null, Status("patients", "p-1"));
-
-        write.Subject.ShouldBe(new SubjectKey("patients", "p-1"));
-    }
-
-    [Fact]
-    public void GivenEhrStatusWithoutAnExternalRef_WhenConstructed_ThenThereIsNoSubject()
-    {
-        VersionWrite write = Create(VersionOperation.Create, Version(1), null, new EhrStatus { Subject = new PartySelf() });
-
-        write.Subject.ShouldBeNull();
-    }
-
     [Theory]
     [InlineData("patients", null)]
     [InlineData(null, "p-1")]
@@ -113,23 +97,6 @@ public sealed class VersionWriteTests
     {
         Should.Throw<ArgumentException>(() => Create(VersionOperation.Create, Version(1), null, Status(@namespace, id)))
             .ParamName.ShouldBe("data");
-    }
-
-    [Fact]
-    public void GivenTheStatusSubjectChangedAfterConstruction_WhenTheSubjectIsRead_ThenItIsTheOneTheDataNowNames()
-    {
-        EhrStatus status = Status("patients", "p-1");
-        VersionWrite write = Create(VersionOperation.Create, Version(1), null, status);
-
-        status.Subject!.ExternalRef!.Id!.Value = "p-2";
-
-        write.Subject.ShouldBe(new SubjectKey("patients", "p-2"));
-    }
-
-    [Fact]
-    public void GivenCompositionWrite_WhenConstructed_ThenThereIsNoSubject()
-    {
-        Create(VersionOperation.Create, Version(1), null, new Composition()).Subject.ShouldBeNull();
     }
 
     [Fact]

@@ -13,10 +13,10 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// <summary>
 /// A version as held in memory. RM payloads (audit and data) are kept as canonical JSON and the version uid as text, so
 /// neither the writer's objects nor a reader's objects can alias stored state: every <see cref="ToRecord"/> call
-/// builds fresh instances. <see cref="EhrIsModifiable"/> is the EHR_STATUS <c>is_modifiable</c> of a status version,
-/// captured with the JSON so the commit check does not deserialise the status; it is false for compositions.
-/// <see cref="Subject"/> is the subject the status names (<see cref="VersionWrite.Subject"/>), captured together with the
-/// JSON, so the subject link is set from the same content that is stored; it is null for compositions.
+/// builds fresh instances. <see cref="EhrIsModifiable"/> (the EHR_STATUS <c>is_modifiable</c>, false for compositions)
+/// and <see cref="Subject"/> (the subject the status names, null for compositions) are read from the stored JSON
+/// itself, not from the writer's data object, which the caller may still change: the modifiability check, the subject
+/// uniqueness check and the subject link therefore always agree with the status that is stored.
 /// </summary>
 internal sealed record StoredVersion(
     string Uid,
@@ -35,8 +35,27 @@ internal sealed record StoredVersion(
 {
     /// <summary>Captures <paramref name="write"/> as part of the contribution <paramref name="contributionUid"/>.</summary>
     /// <exception cref="OpenEhrJsonException">The audit or data has no canonical JSON form.</exception>
-    public static StoredVersion From(Guid contributionUid, Guid ehrId, VersionWrite write) =>
-        new(
+    /// <exception cref="ArgumentException">
+    /// The status was changed after the write was built so that its subject external reference lacks a namespace or
+    /// id value.
+    /// </exception>
+    public static StoredVersion From(Guid contributionUid, Guid ehrId, VersionWrite write)
+    {
+        // The data is read once and serialised once; everything else about it is read back from that JSON.
+        Locatable? data = write.Data;
+        string? dataJson = data is null ? null : OpenEhrJson.Serialize(data);
+        EhrStatus? status = write.Kind == VersionedObjectKind.EhrStatus && dataJson is not null
+            ? OpenEhrJson.Deserialize<EhrStatus>(dataJson)
+            : null;
+        SubjectKey? subject = null;
+        if (status is not null && !SubjectKey.TryFromEhrStatus(status, out subject))
+        {
+            throw new ArgumentException(
+                "The EHR_STATUS subject external reference was changed after the write was built and no longer has both a namespace and an id value.",
+                nameof(write));
+        }
+
+        return new(
             write.Uid.Value!,
             write.VersionedObjectUid,
             ehrId,
@@ -47,9 +66,10 @@ internal sealed record StoredVersion(
             OpenEhrJson.Serialize(write.CommitAudit),
             write.LifecycleState,
             write.TimeCommitted,
-            write.Data is null ? null : OpenEhrJson.Serialize(write.Data),
-            write.Data is EhrStatus { IsModifiable: true },
-            write.Subject);
+            dataJson,
+            status is { IsModifiable: true },
+            subject);
+    }
 
     /// <summary>Builds a <see cref="VersionRecord"/> of fresh objects.</summary>
     public VersionRecord ToRecord() =>

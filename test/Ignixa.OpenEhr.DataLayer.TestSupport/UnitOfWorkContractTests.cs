@@ -170,6 +170,37 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(firstEhrId);
     }
 
+    [Fact]
+    public async Task GivenEhrStatusChangedToAnotherSubjectAfterTheWriteWasBuilt_WhenCommitted_ThenTheLinkIsTheSubjectTheStoredStatusNames()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        EhrStatus status = TestRm.EhrStatus(SubjectA);
+        ContributionWrite write = NewEhrWithStatus(ehrId, status);
+
+        status.Subject!.ExternalRef!.Id!.Value = SubjectB.Id;
+        await CommitAsync(stores, Tenant1, write);
+
+        await AssertLinkFollowsTheStoredStatusAsync(
+            stores, Tenant1, ehrId, write.Versions[0].VersionedObjectUid, SubjectA, SubjectB);
+    }
+
+    [Fact]
+    public async Task GivenEhrStatusSubjectMadeHalfSpecifiedAfterTheWriteWasBuilt_WhenCommitted_ThenThrowsArgumentExceptionAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        EhrStatus status = TestRm.EhrStatus(SubjectA);
+        ContributionWrite write = NewEhrWithStatus(ehrId, status);
+
+        status.Subject!.ExternalRef!.Namespace = null;
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None));
+        (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBeNull();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBeNull();
+    }
+
     // SQL Server's '=' ignores trailing spaces (even under a BIN2 collation), so a SQL store must compare these keys
     // another way (a length check, or a varbinary or hash column).
     [Theory]

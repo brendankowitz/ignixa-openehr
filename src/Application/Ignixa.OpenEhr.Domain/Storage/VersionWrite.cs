@@ -18,8 +18,10 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// latest is decided by the store at commit time, comparing the uids ordinally, as whole strings: callers pass object ids
 /// in their canonical lower-case <c>D</c> form (as the server assigns them), and an expected preceding version that
 /// differs from the latest only in case (of the object id or the creating system id) is a conflict. The subject an
-/// EHR_STATUS write links its EHR to is not a separate input: it is read from the status itself (see
-/// <see cref="Subject"/>), so a store can never index a subject other than the one the stored status names.
+/// EHR_STATUS write links its EHR to is not a separate input: it is the subject the status names (see
+/// <see cref="SubjectKey.TryFromEhrStatus"/>). <see cref="Data"/> is the caller's object and may still change after
+/// construction, so a store derives the subject (and any other fact it checks or indexes) from the one snapshot of the
+/// data it stores, never by reading <see cref="Data"/> again; the stored status and its subject link then cannot disagree.
 /// </summary>
 public sealed record VersionWrite
 {
@@ -111,33 +113,11 @@ public sealed record VersionWrite
     /// <summary>Gets when the version is committed.</summary>
     public DateTimeOffset TimeCommitted { get; }
 
-    /// <summary>Gets the content; null exactly for a delete.</summary>
-    public Locatable? Data { get; }
-
     /// <summary>
-    /// Gets the subject an EHR_STATUS write links its EHR to, read from <see cref="Data"/> on every access (see
-    /// <see cref="SubjectKey.TryFromEhrStatus"/>): null when the status names no subject external reference (the link is
-    /// removed), and always null for a composition. Being derived rather than stored, it names the subject of the data
-    /// as it is when the store captures it, even if the caller changed the data after construction.
+    /// Gets the content; null exactly for a delete. This is the caller's object, not a copy: a store reads it once,
+    /// when it captures the version, and derives everything it checks or indexes from that capture.
     /// </summary>
-    /// <exception cref="InvalidOperationException">
-    /// The status was changed after construction so that its external reference lacks a namespace or id value.
-    /// </exception>
-    public SubjectKey? Subject
-    {
-        get
-        {
-            if (Data is not EhrStatus status)
-            {
-                return null;
-            }
-
-            return SubjectKey.TryFromEhrStatus(status, out SubjectKey? subject)
-                ? subject
-                : throw new InvalidOperationException(
-                    "The EHR_STATUS subject external reference was changed after the write was built and no longer has both a namespace and an id value.");
-        }
-    }
+    public Locatable? Data { get; }
 
     private static ObjectVersionId TrunkCopy(ObjectVersionId id, string paramName)
     {

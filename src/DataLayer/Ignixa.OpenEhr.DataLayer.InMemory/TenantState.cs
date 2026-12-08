@@ -37,13 +37,21 @@ internal sealed class TenantState
         lock (_gate)
         {
             ValidateAssociation(contribution, ingestion);
-            CommitResult? failure = CheckContributionUid(contribution) ?? CheckEhr(contribution) ?? CheckModifiable(contribution);
+
+            // Every version is captured before any precondition is checked, and every check that reads content (the
+            // new EHR's modifiability, the subjects) reads the captured snapshot: the caller's data objects are not read
+            // again, so a change to them cannot make a check disagree with what is stored. A payload that cannot be
+            // captured is a programmer error, so it throws before any precondition is looked at.
+            List<StoredVersion> versions =
+                [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
+            CommitResult? failure = CheckContributionUid(contribution)
+                ?? CheckEhr(contribution)
+                ?? CheckModifiable(contribution, versions);
             if (failure is not null)
             {
                 return failure;
             }
 
-            List<StoredVersion> versions = new(contribution.Versions.Count);
             foreach (VersionWrite write in contribution.Versions)
             {
                 failure = CheckVersion(contribution, write);
@@ -51,8 +59,6 @@ internal sealed class TenantState
                 {
                     return failure;
                 }
-
-                versions.Add(StoredVersion.From(contribution.Uid, contribution.EhrId, write));
             }
 
             failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion);
@@ -267,9 +273,9 @@ internal sealed class TenantState
     }
 
     // Runs before any version of the contribution is looked at, so the status the EHR had before this contribution
-    // decides, even when the contribution itself changes the status. A new EHR has no earlier status: the one it is
-    // created with decides, read from the write as StoredVersion.From reads it.
-    private CommitResult? CheckModifiable(ContributionWrite contribution)
+    // decides, even when the contribution itself changes the status. A new EHR has no earlier status: the captured
+    // snapshot of the one it is created with decides.
+    private CommitResult? CheckModifiable(ContributionWrite contribution, List<StoredVersion> versions)
     {
         if (!contribution.RequiresModifiableEhr)
         {
@@ -278,10 +284,23 @@ internal sealed class TenantState
 
         bool modifiable = contribution.NewEhr is null
             ? _objects[_ehrs[contribution.EhrId].EhrStatusUid].Latest.EhrIsModifiable
-            : contribution.Versions
-                .Single(v => v.Kind == VersionedObjectKind.EhrStatus && v.Operation == VersionOperation.Create)
-                .Data is EhrStatus { IsModifiable: true };
+            : versions[NewEhrStatusIndex(contribution)].EhrIsModifiable;
         return modifiable ? null : new CommitResult.EhrNotModifiable(contribution.EhrId);
+    }
+
+    // ContributionWrite guarantees a new EHR's contribution creates exactly one EHR_STATUS.
+    private static int NewEhrStatusIndex(ContributionWrite contribution)
+    {
+        for (int i = 0; i < contribution.Versions.Count; i++)
+        {
+            VersionWrite write = contribution.Versions[i];
+            if (write.Kind == VersionedObjectKind.EhrStatus && write.Operation == VersionOperation.Create)
+            {
+                return i;
+            }
+        }
+
+        throw new InvalidOperationException("A new EHR's contribution creates no EHR_STATUS.");
     }
 
     private CommitResult? CheckVersion(ContributionWrite contribution, VersionWrite write)

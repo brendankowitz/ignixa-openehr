@@ -27,8 +27,8 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// </param>
 /// <param name="PrecedingVersionUid">The version the caller says is the latest; null exactly for a create.</param>
 /// <param name="Data">
-/// The content; null exactly for a delete. For an EHR_STATUS, the subject the EHR is linked to is the one this copy names
-/// (see <c>VersionWrite.Subject</c>); it is not carried separately.
+/// The content; null exactly for a delete. For an EHR_STATUS, the subject the EHR is linked to is the one the stored
+/// status names (the store derives it from the snapshot it stores); it is not carried separately.
 /// </param>
 /// <param name="Audit">The resolved commit audit and lifecycle state.</param>
 /// <param name="KindFromRoute">

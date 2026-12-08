@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Rm;
+
 namespace Ignixa.OpenEhr.Domain.Tests;
 
 public sealed class SubjectKeyTests
@@ -42,4 +44,41 @@ public sealed class SubjectKeyTests
     {
         new SubjectKey("ns", "ID").ShouldNotBe(new SubjectKey("ns", "id"));
     }
+
+    [Fact]
+    public void GivenEhrStatusNamingASubject_WhenItsSubjectIsRead_ThenItIsTheExternalRefNamespaceAndIdValue()
+    {
+        SubjectKey.TryFromEhrStatus(Status("patients", "p-1"), out SubjectKey? subject).ShouldBeTrue();
+
+        subject.ShouldBe(new SubjectKey("patients", "p-1"));
+    }
+
+    [Fact]
+    public void GivenEhrStatusWithoutAnExternalRef_WhenItsSubjectIsRead_ThenThereIsNoSubject()
+    {
+        SubjectKey.TryFromEhrStatus(new EhrStatus { Subject = new PartySelf() }, out SubjectKey? subject).ShouldBeTrue();
+
+        subject.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("patients", null)]
+    [InlineData(null, "p-1")]
+    [InlineData("patients", "")]
+    [InlineData("", "p-1")]
+    public void GivenEhrStatusWithAHalfSpecifiedExternalRef_WhenItsSubjectIsRead_ThenItIsRejected(string? @namespace, string? id)
+    {
+        SubjectKey.TryFromEhrStatus(Status(@namespace, id), out SubjectKey? subject).ShouldBeFalse();
+
+        subject.ShouldBeNull();
+    }
+
+    private static EhrStatus Status(string? @namespace, string? id) =>
+        new()
+        {
+            Subject = new PartySelf
+            {
+                ExternalRef = new PartyRef { Namespace = @namespace, Type = "PERSON", Id = new GenericId { Value = id, Scheme = "test" } },
+            },
+        };
 }
