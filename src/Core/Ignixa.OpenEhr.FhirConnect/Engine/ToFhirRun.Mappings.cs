@@ -214,7 +214,8 @@ internal sealed partial class ToFhirRun
         const string Suffix = ".reference";
         var fhirPath = mapping.With.Fhir;
         if (fhirPath is null || !fhirPath.EndsWith(Suffix, StringComparison.Ordinal)
-            || FhirPathSpec.Parse(fhirPath, out _) is not { Chunks: [.., { Element: "reference", Text: "reference" }] })
+            || FhirPathSpec.Parse(fhirPath, out _) is not { Chunks: [.., { Element: "reference", Text: "reference" }] } spec
+            || (spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot) is BundlePosition)
         {
             return ResolveTarget(fhirPath, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null);
         }

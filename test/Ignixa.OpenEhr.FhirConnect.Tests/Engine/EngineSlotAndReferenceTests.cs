@@ -11,6 +11,30 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <summary>slotArchetype, slotContext and reference: contained resources and Bundle entries.</summary>
 public class EngineSlotAndReferenceTests
 {
+    [Theory]
+    [InlineData("$resource.entry.resource.reference")]
+    [InlineData("$fhirRoot.entry.resource.reference")]
+    public void GivenABundleEntryResourceWithReferenceSuffix_WhenResolvingTheReference_ThenTheFullPathIsRefused(string path)
+    {
+        var repository = Load(
+            MapModel("COMPOSITION.p", CompositionArchetype, "Bundle", $$"""
+                - name: invalidEntry
+                  with: { fhir: "{{path}}", openehr: "$composition" }
+                  reference:
+                    resourceType: Observation
+                    mappings:
+                      - name: status
+                        with: { fhir: "$fhirRoot.status", value: final }
+                """),
+            Context("COMPOSITION.p", ["COMPOSITION.p"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.FhirPath, issue.MappingName).ShouldBe((FhirConnectIssueCodes.UnsupportedConstruct, path, "invalidEntry"));
+    }
+
     [Fact]
     public void GivenANestedRootStart_WhenItSlotsAComposition_ThenNeitherTheSlotNorItsDescendantsAreEvaluated()
     {
