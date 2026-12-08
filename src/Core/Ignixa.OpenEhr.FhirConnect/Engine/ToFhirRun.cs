@@ -93,7 +93,8 @@ internal sealed partial class ToFhirRun
 
         foreach (var archetype in archetypes)
         {
-            if (!Holds(model.Preprocessor?.OpenEhrCondition, archetype, archetype, archetype, OccurrenceBindings.None, model.Name, fhirPath: null))
+            var startBindings = OccurrenceBindings.None.Bind(archetype);
+            if (!Holds(model.Preprocessor?.OpenEhrCondition, archetype, archetype, archetype, startBindings, model.Name, fhirPath: null))
             {
                 continue;
             }
@@ -106,9 +107,9 @@ internal sealed partial class ToFhirRun
             {
                 if (resourceType == "Bundle")
                 {
-                    RunBundleStart(context, model, archetype);
+                    RunBundleStart(context, model, archetype, startBindings);
                 }
-                else if (!RunResourceStart(context, model, archetype, resourceType))
+                else if (!RunResourceStart(context, model, archetype, resourceType, startBindings))
                 {
                     return;
                 }
@@ -121,7 +122,7 @@ internal sealed partial class ToFhirRun
     }
 
     /// <summary>A Bundle start model (blood pressure): its <c>reference</c> mappings add the Bundle's entries.</summary>
-    private void RunBundleStart(ResolvedContext context, EffectiveModel model, RmSelection archetype)
+    private void RunBundleStart(ResolvedContext context, EffectiveModel model, RmSelection archetype, OccurrenceBindings startBindings)
     {
         if (model.Preprocessor?.Hierarchy is not null)
         {
@@ -129,14 +130,14 @@ internal sealed partial class ToFhirRun
         }
 
         var bundle = new BundlePosition(BundleSite.Bundle);
-        ExecuteAll(model.Mappings, new MappingScope(context, archetype, archetype, bundle, bundle, OccurrenceBindings.None, ModelIdentity(context, model)));
+        ExecuteAll(model.Mappings, new MappingScope(context, archetype, archetype, bundle, bundle, startBindings, ModelIdentity(context, model)));
     }
 
     /// <summary>One top-level resource per hierarchy occurrence, or one for the archetype; false when the resource type is unknown (fatal).</summary>
-    private bool RunResourceStart(ResolvedContext context, EffectiveModel model, RmSelection archetype, string resourceType)
+    private bool RunResourceStart(ResolvedContext context, EffectiveModel model, RmSelection archetype, string resourceType, OccurrenceBindings startBindings)
     {
         var identityPath = ModelIdentity(context, model);
-        foreach (var occurrence in SplitOccurrences(model, archetype, OccurrenceBindings.None))
+        foreach (var occurrence in SplitOccurrences(model, archetype, startBindings))
         {
             _context.CancellationToken.ThrowIfCancellationRequested();
             var occurrenceKey = (occurrence ?? archetype).Path.Text;
@@ -148,7 +149,7 @@ internal sealed partial class ToFhirRun
             }
 
             var root = new WriterPosition(writer, writer.Root);
-            var bindings = occurrence is null ? OccurrenceBindings.None : OccurrenceBindings.None.Bind(occurrence);
+            var bindings = occurrence is null ? startBindings : startBindings.Bind(occurrence);
             ExecuteAll(model.Mappings, new MappingScope(context, archetype, archetype, root, root, bindings, identityPath));
         }
 

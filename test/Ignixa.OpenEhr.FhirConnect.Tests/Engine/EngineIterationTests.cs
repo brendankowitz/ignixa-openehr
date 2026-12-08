@@ -11,6 +11,45 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <summary>Iteration: followedBy occurrences, the hierarchy split, type NONE, unidirectional mappings and manual constants.</summary>
 public class EngineIterationTests
 {
+    [Theory]
+    [InlineData("Observation", false)]
+    [InlineData("Observation", true)]
+    [InlineData("Bundle", false)]
+    public void GivenTwoStartOccurrences_WhenReadingFromComposition_ThenEachStartSeesOnlyItsOwnData(string resourceType, bool split)
+    {
+        const string ResourceMapping = """
+            - name: note
+              with: { fhir: "$resource.identifier.value", openehr: "$composition/content/data/events/data/items" }
+            """;
+        const string BundleMapping = """
+            - name: entry
+              with: { fhir: "$resource.entry.resource", openehr: "$composition/content/data/events" }
+              reference:
+                resourceType: Observation
+                mappings:
+                  - name: note
+                    with: { fhir: "$fhirRoot.identifier.value", openehr: "data/items" }
+            """;
+        const string AbsoluteSplit = """
+            preprocessor:
+              hierarchy:
+                with: { fhir: "$resource", openehr: "$composition/content/data/events" }
+                split: { fhir: { create: resource } }
+            """;
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, resourceType,
+            resourceType == "Bundle" ? BundleMapping : ResourceMapping, split ? AbsoluteSplit : null),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+        var composition = TestComposition(
+            Observation(Event("2024-02-15T10:00:00Z", Element("at0004", DvText("first")))),
+            Observation(Event("2024-02-15T11:00:00Z", Element("at0004", DvText("second")))));
+
+        var result = Run(repository, composition);
+
+        Resources(result.Value.ShouldNotBeNull()).Select(resource => resource["identifier"]!.ToJsonString()).ShouldBe(
+            ["""[{"value":"first"}]""", """[{"value":"second"}]"""]);
+        result.Issues.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenAFollowedByParentMatchingTwoEvents_WhenMapping_ThenEachMatchGetsItsOwnComponentAndSiblingsShareIt()
     {
