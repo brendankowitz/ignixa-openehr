@@ -295,14 +295,31 @@ export async function listSyncedSources(repoRoot) {
   return sources.sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath));
 }
 
+const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9._-]*$/;
+
+/**
+ * Fails closed on source names the site cannot route predictably. Astro slugifies each path segment
+ * (`my file.md` becomes `my-file`), and `routeFor` deliberately does not re-implement that, so only names
+ * the slugger leaves alone are accepted.
+ */
+function assertCanonicalSourceNames(sources) {
+  for (const { repoRelativePath } of sources) {
+    const segment = repoRelativePath.split('/').slice(2).find((s) => !CANONICAL_SEGMENT.test(s));
+    if (segment !== undefined) {
+      throw new Error(`${repoRelativePath}: path segment "${segment}" is not allowed; the canonical file name must be lower-case [a-z0-9._-] segments (each matching ${CANONICAL_SEGMENT}); rename it`);
+    }
+  }
+}
+
 /**
  * Regenerates `<siteRoot>/src/content/docs/{adr,guides}` from `<repoRoot>/docs/{adr,guides}`.
  * Every source is transformed before anything is deleted, so a failing file leaves the previous output intact.
  * @returns the synced files with their title and site route, sorted by repo-relative path
- * @throws {Error} if a generated directory, or any directory above it inside the site, is a link
+ * @throws {Error} if a source name is not canonical, or a generated directory, or any directory above it inside the site, is a link
  */
 export async function syncDocs({ repoRoot, siteRoot }) {
   const sources = await listSyncedSources(repoRoot);
+  assertCanonicalSourceNames(sources);
 
   const collision = sources.find((s) => routeFor(s.repoRelativePath) === routeFor('docs/adr/index.md'));
   if (collision) {
