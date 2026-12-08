@@ -9,8 +9,10 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 
 /// <summary>
 /// A CONTRIBUTION: its audit, when it was committed and the versions it committed, in commit order. Each version
-/// carries the kind of its versioned object, so the Api can render the OBJECT_REF type (VERSIONED_COMPOSITION or
-/// VERSIONED_EHR_STATUS).
+/// carries the kind of its versioned object, so the Api can render each <c>versions[]</c> OBJECT_REF as ITS-REST does:
+/// <c>id</c> the version uid (an OBJECT_VERSION_ID), <c>namespace</c> <c>local</c> and <c>type</c> the type of the
+/// versioned content, <c>COMPOSITION</c> or <c>EHR_STATUS</c>, not the VERSIONED_* container type (see
+/// <see cref="ContributionVersionRef"/>).
 /// </summary>
 /// <param name="TimeCommitted">The commit instant, the instant the audit's <c>time_committed</c> renders.</param>
 public sealed record ContributionView(
