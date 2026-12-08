@@ -321,9 +321,15 @@ export async function syncDocs({ repoRoot, siteRoot }) {
   const sources = await listSyncedSources(repoRoot);
   assertCanonicalSourceNames(sources);
 
-  const collision = sources.find((s) => routeFor(s.repoRelativePath) === routeFor('docs/adr/index.md'));
-  if (collision) {
-    throw new Error(`${collision.repoRelativePath}: collides with the generated ADR index page (adr/index.md); rename it`);
+  const GENERATED_ADR_INDEX = 'the generated ADR index page (adr/index.md)';
+  const owners = new Map([[routeFor('docs/adr/index.md'), GENERATED_ADR_INDEX]]);
+  for (const { repoRelativePath } of sources) {
+    const route = routeFor(repoRelativePath);
+    const other = owners.get(route);
+    if (other !== undefined) {
+      throw new Error(`${repoRelativePath} and ${other} map to the same route ${route}; rename or remove one of them`);
+    }
+    owners.set(route, repoRelativePath);
   }
 
   const syncedPaths = new Set(sources.map((s) => s.repoRelativePath));

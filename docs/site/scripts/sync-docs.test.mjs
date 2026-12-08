@@ -458,4 +458,27 @@ describe('syncDocs', () => {
       }
     });
   });
+
+  describe('route collisions', () => {
+    const expectCollision = async (rels, first, second) => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
+      for (const rel of rels) await write(repoRoot, rel, '# X\n');
+      try {
+        await assert.rejects(
+          syncDocs({ repoRoot, siteRoot }),
+          (error) => error.message.includes(first) && error.message.includes(second) && /same route/.test(error.message),
+        );
+        // Rejected before anything is deleted or written.
+        assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/adr/stale.md'), 'utf8'), 'stale');
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    };
+
+    it('rejects foo.md next to foo/index.md, naming both files', async () => {
+      await expectCollision(['docs/guides/foo.md', 'docs/guides/foo/index.md'], 'docs/guides/foo.md', 'docs/guides/foo/index.md');
+    });
+  });
 });
