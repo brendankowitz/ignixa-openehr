@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
+const RAW_URL = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
 const SITE_BASE = '/ignixa-openehr/';
 const SOURCE_DIRS = ['adr', 'guides'];
 const CONTENT_SUBPATH = ['src', 'content', 'docs'];
@@ -39,7 +40,7 @@ const encodePath = (resolved) =>
     .map((segment) => encodeURIComponent(segment).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
     .join('/');
 
-function resolveTarget(target, { repoRelativePath, syncedPaths }) {
+function resolveTarget(target, { repoRelativePath, syncedPaths }, isImage = false) {
   if (/^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) {
     return target;
   }
@@ -49,6 +50,10 @@ function resolveTarget(target, { repoRelativePath, syncedPaths }) {
   const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, repoRelativePath)));
   if (resolved === '..' || resolved.startsWith('../')) {
     throw new Error(`${repoRelativePath}: link "${target}" points outside the repository`);
+  }
+  if (isImage) {
+    // Images must load inline, so they point at the raw file rather than GitHub's HTML blob page.
+    return `${RAW_URL}/${encodePath(resolved)}${suffix}`;
   }
   return syncedPaths.has(resolved)
     ? `${routeFor(resolved)}${suffix}`
@@ -68,14 +73,14 @@ function rewriteLinks(line, context) {
   const inCode = (offset) => code.some(([start, end]) => offset >= start && offset < end);
   const unwrap = (destination) => destination.replace(/^<|>$/g, '');
   // An untouched destination keeps its original spelling, including angle brackets.
-  const rewrite = (destination) => {
+  const rewrite = (destination, isImage = false) => {
     const target = unwrap(destination);
-    const resolved = resolveTarget(target, context);
+    const resolved = resolveTarget(target, context, isImage);
     return resolved === target ? destination : resolved;
   };
 
   const inline = line.replace(INLINE_LINK, (match, bang, text, destination, title, offset) =>
-    inCode(offset) ? match : `${bang}[${text}](${rewrite(destination)}${title})`,
+    inCode(offset) ? match : `${bang}[${text}](${rewrite(destination, bang === '!')}${title})`,
   );
   // Inline rewriting never moves a reference definition, which starts at column 0 outside any code span.
   return inline.replace(REFERENCE_DEFINITION, (_, head, destination) => `${head}${rewrite(destination)}`);

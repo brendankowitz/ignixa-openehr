@@ -121,6 +121,17 @@ describe('transformMarkdown links', () => {
     assert.match(out, /^\[ref\]: \/ignixa-openehr\/adr\/adr-2\/$/m);
   });
 
+  it('rewrites a relative image of a non-synced file to a raw.githubusercontent.com URL', () => {
+    const out = transform('# T\n\n![diagram](../../images/my%20pic.png "cap") and [page](../../images/x.png)\n');
+    assert.match(out, /!\[diagram\]\(https:\/\/raw\.githubusercontent\.com\/brendankowitz\/ignixa-openehr\/main\/images\/my%20pic\.png "cap"\)/);
+    assert.match(out, new RegExp(`\\[page\\]\\(${REPO}/blob/main/images/x\\.png\\)`));
+  });
+
+  it('keeps the query or anchor of a relative image', () => {
+    const out = transform('# T\n\n![d](../../a.svg?sanitize=true)\n');
+    assert.match(out, /!\[d\]\(https:\/\/raw\.githubusercontent\.com\/brendankowitz\/ignixa-openehr\/main\/a\.svg\?sanitize=true\)/);
+  });
+
   it('throws when a relative link escapes the repository', () => {
     assert.throws(() => transform('# T\n\n[x](../../../outside.md)\n'), /docs\/adr\/adr-1\.md.*outside/s);
   });
