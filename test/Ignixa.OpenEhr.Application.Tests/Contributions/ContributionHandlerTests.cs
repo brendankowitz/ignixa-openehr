@@ -190,6 +190,23 @@ public sealed class ContributionHandlerTests
     }
 
     [Fact]
+    public async Task GivenTwoVersionsOfTheSameObjectOneWithAnUnknownChangeType_WhenCommittingContribution_ThenInvalidReportsBoth()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView a = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new ContributionVersionInput(OpenEhrTestRm.Composition(), a.Uid, Audit("251")),
+            new ContributionVersionInput(OpenEhrTestRm.Composition(), a.Uid, Audit("253")));
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.Count.ShouldBe(2);
+        errors[0].ShouldStartWith("versions[1]: change_type");
+        errors[1].ShouldStartWith("versions[1]: its versioned object is already changed by versions[0]");
+    }
+
+    [Fact]
     public async Task GivenNoVersions_WhenCommittingContribution_ThenInvalid()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);

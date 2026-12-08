@@ -158,6 +158,50 @@ public sealed class UnprocessableContentTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task GivenTwoUpdatesOfOneCompositionAndOneBodyBreakingAnRmInvariant_WhenCommittingAContribution_ThenInvalidListsTheDuplicateTargetFirst(
+        int invalidIndex)
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        int commits = _app.UnitOfWork.Commits.Count;
+        ContributionVersionInput[] versions =
+        [
+            .. Enumerable.Range(0, 2).Select(i => new ContributionVersionInput(
+                i == invalidIndex ? WithQuantityPrecision(-2) : OpenEhrTestRm.Composition(), first.Uid, ApplicationHarness.ChangeType("251"))),
+        ];
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(ehr.EhrId, AuditInput.Empty, versions);
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.Count.ShouldBe(2);
+        errors[0].ShouldBe("versions[1]: its versioned object is already changed by versions[0]; a contribution holds one version per object.");
+        errors[1].ShouldStartWith($"versions[{invalidIndex}]: {PrecisionPath}");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenVersionsWithRequestAndContentErrors_WhenCommittingAContribution_ThenEveryRequestErrorPrecedesEveryContentError()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        var badLifecycle = new AuditInput(
+            ChangeType: ApplicationHarness.OpenEhrCoded("249", "creation"), LifecycleState: ApplicationHarness.OpenEhrCoded("523", "deleted"));
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            AuditInput.Empty,
+            new ContributionVersionInput(WithQuantityPrecision(-2), null, badLifecycle),
+            new ContributionVersionInput(OpenEhrTestRm.Composition(), null, badLifecycle));
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.Count.ShouldBe(3);
+        errors[0].ShouldStartWith("versions[0]: lifecycle_state");
+        errors[1].ShouldStartWith("versions[1]: lifecycle_state");
+        errors[2].ShouldStartWith("versions[0]: " + PrecisionPath);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task GivenEhrStatusUidNotNamingTheStatusAndMissingAMandatoryAttribute_WhenUpdatingIt_ThenInvalidListsTheUidErrorFirst(

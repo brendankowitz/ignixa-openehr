@@ -11,9 +11,11 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 
 /// <summary>
 /// Handles <see cref="CommitContributionCommand"/>: every version and the contribution audit are validated first (all
-/// errors are reported together, each version's prefixed with its <c>versions[i]</c>): any request error makes the
-/// command <see cref="OpenEhrProblem.Invalid"/>, listing the request errors and then any content errors; content errors
-/// alone make it <see cref="OpenEhrProblem.Unprocessable"/>. Then the versions are committed in one unit of work. A
+/// errors are reported together, each version's prefixed with its <c>versions[i]</c>): any request error, including two
+/// versions of one versioned object (detected even when a body is invalid), makes the command
+/// <see cref="OpenEhrProblem.Invalid"/>, listing the request errors of the audit and of every version first and then the
+/// content errors; content errors alone make it <see cref="OpenEhrProblem.Unprocessable"/>. Then the versions are
+/// committed in one unit of work. A
 /// client contribution uid already
 /// used in the tenant is answered before every state-dependent precondition, and again if the commit fails for any of
 /// them (a replay racing the command it replays), so a replayed command is <see cref="OpenEhrProblem.AlreadyExists"/>
@@ -53,7 +55,12 @@ public sealed class CommitContributionHandler(
         }
 
         OpenEhrResult<ResolvedAudit> audit = CommitAudits.ForContribution(request.Audit);
-        AddErrors(errors, contentErrors, "audit", audit.IsSuccess ? null : audit.Problem);
+        if (!audit.IsSuccess)
+        {
+            // CommitAudits reports only invalid input.
+            errors.AddRange(((OpenEhrProblem.Invalid)audit.Problem).Errors.Select(e => $"audit: {e}"));
+        }
+
         List<VersionPlan> plans = PlanVersions(request.Versions, errors, contentErrors);
         if (errors.Count > 0)
         {
@@ -93,6 +100,9 @@ public sealed class CommitContributionHandler(
 
     private static OpenEhrProblem.AlreadyExists AlreadyExists() => new(ContributionCommitter.ContributionUidInUse);
 
+    // Every version is planned, and its target checked against the earlier versions', whatever errors it has: a
+    // duplicate target is a request error, so it is reported even next to content errors, and each version's request
+    // errors go to the request list (listed first) and its content errors to the content list.
     private static List<VersionPlan> PlanVersions(
         IReadOnlyList<ContributionVersionInput> versions, List<string> errors, List<string> contentErrors)
     {
@@ -107,42 +117,22 @@ public sealed class CommitContributionHandler(
                 continue;
             }
 
-            OpenEhrResult<VersionPlan> plan = VersionPlan.ContributionVersion(versions[i]);
-            if (!plan.IsSuccess)
-            {
-                AddErrors(errors, contentErrors, label, plan.Problem);
-                continue;
-            }
-
-            if (plan.Value.TargetUid is { } target && !firstIndexByTarget.TryAdd(target, i))
+            VersionPlanning planning = VersionPlan.ContributionVersion(versions[i]);
+            errors.AddRange(planning.RequestErrors.Select(e => $"{label}: {e}"));
+            contentErrors.AddRange(planning.ContentErrors.Select(e => $"{label}: {e}"));
+            if (planning.TargetUid is { } target && !firstIndexByTarget.TryAdd(target, i))
             {
                 errors.Add(string.Create(
                     CultureInfo.InvariantCulture,
                     $"{label}: its versioned object is already changed by versions[{firstIndexByTarget[target]}]; a contribution holds one version per object."));
-                continue;
             }
 
-            plans.Add(plan.Value);
+            if (planning.Plan is { } plan)
+            {
+                plans.Add(plan);
+            }
         }
 
         return plans;
-    }
-
-    // Planning reports only invalid input (Invalid) or unacceptable content (Unprocessable).
-    private static void AddErrors(List<string> errors, List<string> contentErrors, string label, OpenEhrProblem? problem)
-    {
-        switch (problem)
-        {
-            case null:
-                break;
-            case OpenEhrProblem.Invalid invalid:
-                errors.AddRange(invalid.Errors.Select(e => $"{label}: {e}"));
-                break;
-            case OpenEhrProblem.Unprocessable unprocessable:
-                contentErrors.AddRange(unprocessable.Errors.Select(e => $"{label}: {e}"));
-                break;
-            default:
-                throw new InvalidOperationException($"Planning reported an unexpected problem '{problem.GetType().Name}'.");
-        }
     }
 }
