@@ -1,6 +1,6 @@
 // Mirrors docs/adr/** and docs/guides/** (the single source of truth) into the Starlight content
 // collection as generated, gitignored pages. See ../README.md.
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -140,9 +140,40 @@ async function listMarkdown(directory) {
 }
 
 /**
+ * Refuses to delete or write through a link. Walks `src/content/docs/<dir>` component by component under
+ * the site root and throws if any existing component is a symlink, junction or other reparse point, then
+ * confirms the generated directory really resolves inside the real content root.
+ */
+async function assertGeneratedDirIsNotLinked(siteRoot, dir) {
+  const components = [...CONTENT_SUBPATH, dir];
+  let current = siteRoot;
+  for (const component of components) {
+    current = path.join(current, component);
+    let stats;
+    try {
+      stats = await lstat(current);
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        return; // nothing exists from here down, so there is nothing to delete through
+      }
+      throw error;
+    }
+    if (stats.isSymbolicLink()) {
+      throw new Error(`refusing to clear "${current}": it is a symbolic link, junction or reparse point, so deleting it could remove files outside the generated folder; remove the link and re-run`);
+    }
+  }
+  const realContentRoot = await realpath(path.join(siteRoot, ...CONTENT_SUBPATH));
+  const realGenerated = await realpath(current);
+  if (path.relative(realContentRoot, realGenerated).split(path.sep)[0] !== dir) {
+    throw new Error(`refusing to clear "${current}": it resolves to "${realGenerated}", outside "${realContentRoot}"`);
+  }
+}
+
+/**
  * Regenerates `<siteRoot>/src/content/docs/{adr,guides}` from `<repoRoot>/docs/{adr,guides}`.
  * Every source is transformed before anything is deleted, so a failing file leaves the previous output intact.
  * @returns the synced files with their title and site route, sorted by repo-relative path
+ * @throws {Error} if a generated directory, or any directory above it inside the site, is a link
  */
 export async function syncDocs({ repoRoot, siteRoot }) {
   const sources = [];
@@ -170,6 +201,9 @@ export async function syncDocs({ repoRoot, siteRoot }) {
   outputs.push({ relativeOutput: 'adr/index.md', page: buildAdrIndex(adrs) });
 
   const contentRoot = path.join(siteRoot, ...CONTENT_SUBPATH);
+  for (const dir of SOURCE_DIRS) {
+    await assertGeneratedDirIsNotLinked(siteRoot, dir);
+  }
   for (const dir of SOURCE_DIRS) {
     await rm(path.join(contentRoot, dir), { recursive: true, force: true });
   }

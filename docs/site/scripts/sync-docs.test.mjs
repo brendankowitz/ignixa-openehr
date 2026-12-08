@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -205,6 +205,87 @@ describe('syncDocs', () => {
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
+  });
+
+  describe('refuses linked generated paths', () => {
+    // A 'junction' needs no elevation on Windows. Skip visibly only when the OS refuses to create it.
+    const tryLink = async (target, linkPath, t) => {
+      try {
+        await symlink(target, linkPath, 'junction');
+        return true;
+      } catch (error) {
+        if (['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(error.code)) {
+          t.skip(`SKIPPED: cannot create a symlink/junction here (${error.code})`);
+          return false;
+        }
+        throw error;
+      }
+    };
+
+    const victim = async () => {
+      const outside = await mkdtemp(path.join(tmpdir(), 'sync-docs-outside-'));
+      await write(outside, 'precious.txt', 'keep me');
+      await write(outside, 'adr/precious.md', 'keep me too');
+      return outside;
+    };
+
+    const expectRefused = async (repoRoot, outside, message) => {
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      await assert.rejects(syncDocs({ repoRoot, siteRoot }), message);
+      assert.equal(await readFile(path.join(outside, 'precious.txt'), 'utf8'), 'keep me');
+      assert.equal(await readFile(path.join(outside, 'adr', 'precious.md'), 'utf8'), 'keep me too');
+    };
+
+    it('when the generated adr dir is a junction', async (t) => {
+      const repoRoot = await fixture();
+      const outside = await victim();
+      try {
+        const contentRoot = path.join(repoRoot, 'docs', 'site', 'src', 'content', 'docs');
+        await mkdir(contentRoot, { recursive: true });
+        if (!(await tryLink(path.join(outside, 'adr'), path.join(contentRoot, 'adr'), t))) return;
+        await expectRefused(repoRoot, outside, /symbolic link|junction|reparse/i);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('when an ancestor of the generated dir is a junction', async (t) => {
+      const repoRoot = await fixture();
+      const outside = await victim();
+      try {
+        const content = path.join(repoRoot, 'docs', 'site', 'src', 'content');
+        await mkdir(path.join(repoRoot, 'docs', 'site', 'src'), { recursive: true });
+        // outside/docs/adr and outside/docs/guides stand in for the generated dirs behind the link.
+        await write(outside, 'docs/adr/precious.md', 'keep me too');
+        await write(outside, 'docs/guides/precious.md', 'keep me too');
+        if (!(await tryLink(outside, content, t))) return;
+        await assert.rejects(
+          syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
+          /symbolic link|junction|reparse/i,
+        );
+        assert.equal(await readFile(path.join(outside, 'precious.txt'), 'utf8'), 'keep me');
+        assert.equal(await readFile(path.join(outside, 'docs', 'adr', 'precious.md'), 'utf8'), 'keep me too');
+        assert.equal(await readFile(path.join(outside, 'docs', 'guides', 'precious.md'), 'utf8'), 'keep me too');
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('when the generated guides dir is a junction', async (t) => {
+      const repoRoot = await fixture();
+      const outside = await victim();
+      try {
+        const contentRoot = path.join(repoRoot, 'docs', 'site', 'src', 'content', 'docs');
+        await mkdir(contentRoot, { recursive: true });
+        if (!(await tryLink(outside, path.join(contentRoot, 'guides'), t))) return;
+        await expectRefused(repoRoot, outside, /symbolic link|junction|reparse/i);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
   });
 
   it('rejects a source docs/adr/index.md that would collide with the generated index', async () => {
