@@ -295,18 +295,21 @@ export async function listSyncedSources(repoRoot) {
   return sources.sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath));
 }
 
-const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9._-]*$/;
+const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
 
 /**
  * Fails closed on source names the site cannot route predictably. Astro slugifies each path segment
  * (`my file.md` becomes `my-file`), and `routeFor` deliberately does not re-implement that, so only names
- * the slugger leaves alone are accepted.
+ * the slugger leaves alone are accepted. The `.md` extension is excluded from the filename check.
  */
 function assertCanonicalSourceNames(sources) {
   for (const { repoRelativePath } of sources) {
-    const segment = repoRelativePath.split('/').slice(2).find((s) => !CANONICAL_SEGMENT.test(s));
+    const segments = repoRelativePath.split('/').slice(2);
+    const segment = segments.find((s, index) =>
+      !CANONICAL_SEGMENT.test(index === segments.length - 1 ? s.replace(/\.md$/, '') : s),
+    );
     if (segment !== undefined) {
-      throw new Error(`${repoRelativePath}: path segment "${segment}" is not allowed; the canonical file name must be lower-case [a-z0-9._-] segments (each matching ${CANONICAL_SEGMENT}); rename it`);
+      throw new Error(`${repoRelativePath}: path segment "${segment}" is not allowed; canonical names must use lower-case [a-z0-9_-] path segments and a .md extension (each name matching ${CANONICAL_SEGMENT}); rename it`);
     }
   }
 }

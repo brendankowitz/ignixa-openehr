@@ -441,18 +441,26 @@ describe('syncDocs', () => {
       }
     };
 
-    for (const rel of ['docs/adr/my file.md', 'docs/adr/My-File.md', 'docs/guides/Other/g.md', 'docs/guides/_x.md', 'docs/guides/a+b.md']) {
+    for (const rel of [
+      'docs/adr/my file.md',
+      'docs/adr/My-File.md',
+      'docs/guides/Other/g.md',
+      'docs/guides/_x.md',
+      'docs/guides/a+b.md',
+      'docs/guides/v1.2-notes.md',
+      'docs/guides/v1.2/file.md',
+    ]) {
       it(`rejects "${rel}", naming the file and the canonical name rule`, async () => {
-        await expectRejected([rel], new RegExp(`${rel.replace(/[+.]/g, '\\$&')}.*lower-case \\[a-z0-9\\._-\\]`, 's'));
+        await expectRejected([rel], new RegExp(`${rel.replace(/[+.]/g, '\\$&')}.*lower-case \\[a-z0-9_-\\].*\\.md extension`, 's'));
       });
     }
 
-    it('accepts lower-case digits, dots, hyphens and underscores', async () => {
+    it('accepts lower-case digits, hyphens and underscores', async () => {
       const repoRoot = await fixture();
-      await write(repoRoot, 'docs/guides/v1.2_notes-x.md', '# X\n');
+      await write(repoRoot, 'docs/guides/v12_notes-x.md', '# X\n');
       try {
         const result = await syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') });
-        assert.ok(result.some((s) => s.repoRelativePath === 'docs/guides/v1.2_notes-x.md'));
+        assert.ok(result.some((s) => s.repoRelativePath === 'docs/guides/v12_notes-x.md'));
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
       }
