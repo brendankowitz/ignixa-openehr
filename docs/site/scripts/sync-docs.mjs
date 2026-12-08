@@ -165,8 +165,11 @@ function transformWithTitle(source, { repoRelativePath, syncedPaths }) {
   }
 
   const tree = fromMarkdown(text, { mdastExtensions: [recordSpans] });
-  // The parser decides what is a heading, so a `# ` line inside code, HTML or a container never counts.
-  const h1 = tree.children.find((node) => node.type === 'heading' && node.depth === 1 && /^# \S/.test(text.slice(node.position.start.offset)));
+  // The parser decides what is a heading, so a `# ` line inside code, HTML or a container never counts; an
+  // indented heading (its `#` past column 1) does not count either.
+  const h1 = tree.children.find(
+    (node) => node.type === 'heading' && node.depth === 1 && node.position.start.column === 1 && /^# \S/.test(text.slice(node.position.start.offset)),
+  );
   if (h1 === undefined) {
     throw new Error(`${repoRelativePath}: no H1 ("# Title") found; the sync takes the page title from it`);
   }

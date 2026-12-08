@@ -331,6 +331,13 @@ describe('transformMarkdown links', () => {
       assert.match(out, /title: "Real"/);
       assert.ok(out.includes('> # Quoted\n\n<div>\n# In html\n</div>\n\n\n[a](/ignixa-openehr/adr/adr-2/)\n'), out);
     });
+
+    it('takes the title from a column-zero H1, not an earlier indented one, and keeps the indented heading', () => {
+      const out = transform('   # Indented\n\n# Real\n\nText\n');
+      assert.match(out, /title: "Real"/);
+      assert.ok(out.endsWith('---\n\n   # Indented\n\n\nText\n'), out);
+      assert.throws(() => transform('  # Only indented\n'), /docs\/adr\/adr-1\.md: no H1/);
+    });
   });
 
   it('throws when a relative link escapes the repository', () => {
