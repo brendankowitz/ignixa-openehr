@@ -103,4 +103,16 @@ describe('summarizeReport', () => {
     delete report.server;
     assert.throws(() => summarizeReport(report), /server/);
   });
+
+  it('accepts ISO 8601 date-times with seconds, fractions and offsets', () => {
+    for (const generatedAt of ['2026-12-09T00:00Z', '2026-12-09T00:00:00Z', '2026-12-09T11:52:31.257+13:00', '2026-12-09T00:00:00.5-05:30']) {
+      assert.equal(summarizeReport({ ...validReport(), generatedAt }).generatedAt, generatedAt);
+    }
+  });
+
+  it('rejects a generatedAt that is not an ISO 8601 date-time with a clear error', () => {
+    for (const generatedAt of ['yesterday', '2026-12-09', '2026-12-09 00:00:00Z', '2026-12-09T00:00:00', 'Dec 9 2026', '2026-13-40T00:00:00Z', '2026-02-30T00:00:00Z', '2026-12-09T25:00:00Z']) {
+      assert.throws(() => summarizeReport({ ...validReport(), generatedAt }), /generatedAt.*ISO 8601/, generatedAt);
+    }
+  });
 });

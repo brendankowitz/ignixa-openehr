@@ -31,6 +31,26 @@ const requireString = (value, where) => {
   return value;
 };
 
+const ISO_8601_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+// Date.parse alone rolls impossible days over (Feb 30 becomes Mar 2), so the calendar day is checked too.
+const isIsoDateTime = (value) => {
+  const match = ISO_8601_DATE_TIME.exec(value);
+  if (match === null || Number.isNaN(Date.parse(value))) {
+    return false;
+  }
+  const [year, month, day] = match.slice(1).map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day;
+};
+
+const requireIsoDateTime = (value, where) => {
+  requireString(value, where);
+  if (!isIsoDateTime(value)) {
+    fail(`${where} must be an ISO 8601 date-time such as 2026-12-09T00:00:00Z (got ${JSON.stringify(value)})`);
+  }
+  return value;
+};
+
 const requireCount = (value, where) => {
   if (!Number.isInteger(value) || value < 0) {
     fail(`${where} must be a non-negative integer (got ${JSON.stringify(value)})`);
@@ -97,7 +117,7 @@ export function summarizeReport(report) {
   if (report.schemaVersion !== SUPPORTED_SCHEMA_VERSION) {
     fail(`unsupported schemaVersion ${JSON.stringify(report.schemaVersion)} (this site supports ${SUPPORTED_SCHEMA_VERSION})`);
   }
-  const generatedAt = requireString(report.generatedAt, 'generatedAt');
+  const generatedAt = requireIsoDateTime(report.generatedAt, 'generatedAt');
   const server = requireObject(report.server, 'server');
   const suite = requireObject(report.suite, 'suite');
   const profiles = requireArray(report.profiles, 'profiles').map(summarizeProfile);
