@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineFixtures;
 using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineHarness;
 
@@ -12,6 +13,43 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class EngineRecursionTests
 {
     private const string Time = "2024-02-15T10:00:00Z";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenDeepSections_WhenDiscoveringStarts_ThenOnlyInBudgetStartsAreMappedInDocumentOrder(bool includeReachable)
+    {
+        var load = FhirConnectRepository.Load(
+            [MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: text
+                  with: { fhir: "$resource.code.text", openehr: "$archetype/name" }
+                """), Context("OBSERVATION.a", ["OBSERVATION.a"])],
+            new FhirConnectLoadOptions { MaxDepth = 8 });
+        load.HasFatal.ShouldBeFalse(string.Join("\n", load.Issues));
+        var composition = TestComposition();
+        ContentItem deep = NestedSections(160, "too deep");
+        composition.Content = includeReachable ? [NestedSections(7, "boundary"), deep, NestedSections(0, "last")] : [deep];
+
+        var result = Run(load.Repository, composition);
+
+        Resources(result.Value.ShouldNotBeNull()).Select(resource => Text(resource, "code", "text")).ShouldBe(
+            includeReachable ? ["boundary", "last"] : Array.Empty<string>());
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName).ShouldBe((FhirConnectIssueCodes.MappingSkipped, "OBSERVATION.a"));
+        issue.Message.ShouldContain("MaxDepth (8)");
+        issue.OpenEhrPath.ShouldNotBeNull().ShouldEndWith("/items[at0001][1]");
+    }
+
+    private static ContentItem NestedSections(int count, string label)
+    {
+        ContentItem item = new Observation { ArchetypeNodeId = ObservationArchetype, Name = new DvText { Value = label } };
+        for (var i = 0; i < count; i++)
+        {
+            item = new Section { ArchetypeNodeId = "at0001", Items = [item] };
+        }
+
+        return item;
+    }
 
     [Fact]
     public void GivenASlotThatReentersItsModelAtTheSameNode_WhenMapping_ThenTheReentryIsAPositionedIssueAndTheRestIsMapped()

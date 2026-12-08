@@ -84,14 +84,7 @@ internal sealed partial class ToFhirRun
         }
 
         var resourceType = structureDefinition[(structureDefinition.LastIndexOf('/') + 1)..];
-        var archetypes = StartArchetypes(model);
-        if (archetypes.Count == 0)
-        {
-            ReportModel(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, model, "the composition holds no node of the start model's archetype, so nothing is converted");
-            return;
-        }
-
-        foreach (var archetype in archetypes)
+        foreach (var archetype in StartArchetypes(model))
         {
             var startBindings = OccurrenceBindings.None.Bind(archetype);
             if (!Holds(model.Preprocessor?.OpenEhrCondition, archetype, archetype, archetype, startBindings, model.Name, fhirPath: null))
@@ -205,21 +198,44 @@ internal sealed partial class ToFhirRun
         }
 
         List<RmSelection> found = [];
-        Collect(_root, ContentPath);
+        Stack<RmSelection> pending = [];
+        var truncated = false;
+        PushChildren(_root, ContentPath);
+        while (pending.TryPop(out var child))
+        {
+            _context.CancellationToken.ThrowIfCancellationRequested();
+            if (child.Node is Locatable locatable && locatable.ArchetypeNodeId == archetypeId)
+            {
+                found.Add(child);
+            }
+            else if (child.Node is Section { Items.Count: > 0 })
+            {
+                if (child.Path.Segments.Length < _maxDepth)
+                {
+                    PushChildren(child, ItemsPath);
+                }
+                else if (!truncated)
+                {
+                    truncated = true;
+                    Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, model.Name, model.Base.Location,
+                        $"start discovery skips section contents past MaxDepth ({_maxDepth})", fhirPath: null, child.Path.Text);
+                }
+            }
+        }
+
+        if (found.Count == 0 && !truncated)
+        {
+            ReportModel(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedPath, model, "the composition holds no node of the start model's archetype, so nothing is converted");
+        }
+
         return found;
 
-        void Collect(RmSelection parent, ArchetypePath attribute)
+        void PushChildren(RmSelection parent, ArchetypePath attribute)
         {
-            foreach (var child in PathReader.Select(parent, attribute))
+            var children = PathReader.Select(parent, attribute);
+            for (var i = children.Count - 1; i >= 0; i--)
             {
-                if (child.Node is Locatable locatable && locatable.ArchetypeNodeId == archetypeId)
-                {
-                    found.Add(child);
-                }
-                else if (child.Node is Section)
-                {
-                    Collect(child, ItemsPath);
-                }
+                pending.Push(children[i]);
             }
         }
     }
