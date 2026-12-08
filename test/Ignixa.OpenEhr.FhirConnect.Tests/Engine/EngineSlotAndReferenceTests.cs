@@ -12,6 +12,46 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class EngineSlotAndReferenceTests
 {
     [Fact]
+    public void GivenANestedRootStart_WhenItSlotsAComposition_ThenNeitherTheSlotNorItsDescendantsAreEvaluated()
+    {
+        var repository = Load(
+            MapModel("COMPOSITION.outer", CompositionArchetype, "Observation", """
+                - name: enter
+                  with: { fhir: "$resource", openehr: "$composition/content" }
+                  slotContext: S
+                """),
+            MapModel("OBSERVATION.inner", ObservationArchetype, "Observation", """
+                - name: parent
+                  with: { fhir: "$resource", type: NONE }
+                  followedBy:
+                    mappings:
+                      - name: composition
+                        with: { fhir: "$resource", openehr: "$composition" }
+                        slotArchetype: COMPOSITION.extras
+                        followedBy:
+                          mappings:
+                            - name: descendant
+                              with: { fhir: "$resource.id", value: unexpected }
+                      - name: neverResolve
+                        with: { fhir: "$resource.noSuchElement", openehr: "$archetype/no_such_attribute" }
+                        slotArchetype: COMPOSITION.extras
+                      - name: keep
+                        with: { fhir: "$resource.status", value: final }
+                """),
+            MapModel("COMPOSITION.extras", CompositionArchetype, "Observation", """
+                - name: extra
+                  with: { fhir: "$resource.code.text", value: unexpected }
+                """),
+            Context("COMPOSITION.outer", ["COMPOSITION.outer"], contexts: ["S"]),
+            Context("OBSERVATION.inner", ["OBSERVATION.inner", "COMPOSITION.extras"], name: "S"));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","status":"final"}""");
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenASlotArchetype_WhenMapping_ThenTheSlottedModelRunsWithArchetypeAtTheSlotNodeAndFhirRootAtTheSlotTarget()
     {
         var repository = Load(

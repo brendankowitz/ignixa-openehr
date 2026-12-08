@@ -18,6 +18,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// <param name="FhirRoot"><c>$fhirRoot</c>: the preceding FHIR occurrence (the parent mapping's target, or the slot or resource root at a model's top level).</param>
 /// <param name="Bindings">The occurrences kept bound below the iterations above.</param>
 /// <param name="IdentityPath">Qualified path within the current effective model, or null when no ids are requested.</param>
+/// <param name="NestedRootStart">Whether these mappings belong to the start model of a root context entered by slotContext.</param>
 internal sealed record MappingScope(
     ResolvedContext Context,
     RmSelection Archetype,
@@ -25,4 +26,5 @@ internal sealed record MappingScope(
     FhirPosition Resource,
     FhirPosition FhirRoot,
     OccurrenceBindings Bindings,
-    string? IdentityPath);
+    string? IdentityPath,
+    bool NestedRootStart = false);

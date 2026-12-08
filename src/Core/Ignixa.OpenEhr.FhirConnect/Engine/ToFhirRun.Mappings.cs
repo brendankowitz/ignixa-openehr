@@ -6,6 +6,7 @@
 using System.Globalization;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Model;
+using Ignixa.OpenEhr.FhirConnect.Resolution;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 using Ignixa.OpenEhr.Paths;
 using Ignixa.OpenEhr.Rm;
@@ -42,7 +43,8 @@ internal sealed partial class ToFhirRun
     /// </summary>
     private void Execute(Mapping mapping, MappingScope scope)
     {
-        if (mapping.Unidirectional == MappingDirection.FhirToOpenEhr)
+        if (mapping.Unidirectional == MappingDirection.FhirToOpenEhr
+            || CompositionSlot.ShouldSkip(scope.NestedRootStart, mapping, scope.Context.Models))
         {
             return;
         }
@@ -327,7 +329,12 @@ internal sealed partial class ToFhirRun
 
         // openFHIR resolves $resource of a model entered through a slot at the slot's target (core ToFhirInstantiator.java:64-69
         // with HelpersCreator.java:192 at 554a83b5), which inside reference.mappings is the referenced resource.
-        ExecuteAll(model.Mappings, inner with { Context = context, Archetype = match, OpenEhrRoot = match, Resource = inner.FhirRoot, Bindings = bindings, IdentityPath = ModelIdentity(context, model) });
+        ExecuteAll(model.Mappings, inner with
+        {
+            Context = context, Archetype = match, OpenEhrRoot = match, Resource = inner.FhirRoot, Bindings = bindings,
+            IdentityPath = ModelIdentity(context, model),
+            NestedRootStart = slot.SlotContext is not null && context.Document.Scope == ContextScope.Root,
+        });
     }
 
     /// <summary>

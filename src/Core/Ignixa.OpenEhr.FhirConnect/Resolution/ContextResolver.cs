@@ -111,13 +111,6 @@ internal sealed class ContextResolver
             : throw new InvalidOperationException("context ordering left contexts unordered although every cycle was cut");
     }
 
-    private static bool IsCompositionArchetype(string? archetypeId)
-    {
-        // openEHR-EHR-COMPOSITION.report.v1: the RM type is the last '-' part before the first '.'.
-        var head = archetypeId?.Split('.')[0];
-        return head is not null && head[(head.LastIndexOf('-') + 1)..] == "COMPOSITION";
-    }
-
     private static List<(int Index, string Name)> Distinct(IReadOnlyList<string> names, SourceFile file, string key, string contextName, List<FhirConnectIssue> problems)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -369,7 +362,7 @@ internal sealed class ContextResolver
         }
 
         const string Rule = "a sub-context must not create a composition";
-        if (IsCompositionArchetype(start.Spec.OpenEhrArchetype))
+        if (CompositionSlot.IsCompositionArchetype(start.Spec.OpenEhrArchetype))
         {
             problems.Add(file.Fatal(FhirConnectIssueCodes.ContextRule, "/context/start", $"{prefix}: {Rule}, but its start '{MessageText.Excerpt(start.Name)}' is a COMPOSITION model"));
             return;
@@ -400,7 +393,7 @@ internal sealed class ContextResolver
         if (context.Document.Scope == ContextScope.Root)
         {
             var start = context.Start;
-            reach = IsCompositionArchetype(start.Spec.OpenEhrArchetype)
+            reach = CompositionSlot.IsCompositionArchetype(start.Spec.OpenEhrArchetype)
                 ? new CompositionReach(new PathWitness(start.Name, null), [start.Name])
                 : WalkForComposition(start, context.Models, skipsStartCompositionSlots: true, onFound: (_, _, _) => false)?.ToReach();
         }
@@ -431,7 +424,7 @@ internal sealed class ContextResolver
             {
                 if (mapping.SlotArchetype is { } archetype && step.Models.TryGetValue(archetype, out var slotted))
                 {
-                    if (!IsCompositionArchetype(slotted.Spec.OpenEhrArchetype))
+                    if (!CompositionSlot.IsCompositionArchetype(slotted.Spec.OpenEhrArchetype))
                     {
                         Visit(step.Next(slotted, slotted.Name));
                     }
@@ -495,10 +488,7 @@ internal sealed class ContextResolver
         var pending = new Stack<Mapping>(step.Model.Mappings.Reverse());
         while (pending.TryPop(out var mapping))
         {
-            if (step.SkipsCompositionSlots
-                && mapping.SlotArchetype is { } archetype
-                && step.Models.TryGetValue(archetype, out var slotted)
-                && IsCompositionArchetype(slotted.Spec.OpenEhrArchetype))
+            if (CompositionSlot.ShouldSkip(step.SkipsCompositionSlots, mapping, step.Models))
             {
                 continue;
             }
