@@ -11,7 +11,10 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 
 /// <summary>
 /// Handles <see cref="CommitContributionCommand"/>: every version and the contribution audit are validated first (all
-/// errors are reported together), then the versions are committed in one unit of work. A client contribution uid already
+/// errors are reported together, each version's prefixed with its <c>versions[i]</c>): any request error makes the
+/// command <see cref="OpenEhrProblem.Invalid"/>, listing the request errors and then any content errors; content errors
+/// alone make it <see cref="OpenEhrProblem.Unprocessable"/>. Then the versions are committed in one unit of work. A
+/// client contribution uid already
 /// used in the tenant is answered before every state-dependent precondition, and again if the commit fails for any of
 /// them (a replay racing the command it replays), so a replayed command is <see cref="OpenEhrProblem.AlreadyExists"/>
 /// rather than a conflict with the versions, or the EHR lock, it committed itself. The unit of work's own uid check
@@ -43,17 +46,23 @@ public sealed class CommitContributionHandler(
         }
 
         List<string> errors = [];
+        List<string> contentErrors = [];
         if (request.ContributionUid == Guid.Empty)
         {
             errors.Add("The nil UUID is not a valid contribution uid.");
         }
 
         OpenEhrResult<ResolvedAudit> audit = CommitAudits.ForContribution(request.Audit);
-        AddErrors(errors, "audit", audit.IsSuccess ? null : audit.Problem);
-        List<VersionPlan> plans = PlanVersions(request.Versions, errors);
+        AddErrors(errors, contentErrors, "audit", audit.IsSuccess ? null : audit.Problem);
+        List<VersionPlan> plans = PlanVersions(request.Versions, errors, contentErrors);
         if (errors.Count > 0)
         {
-            return new OpenEhrProblem.Invalid(errors);
+            return new OpenEhrProblem.Invalid([.. errors, .. contentErrors]);
+        }
+
+        if (contentErrors.Count > 0)
+        {
+            return new OpenEhrProblem.Unprocessable(contentErrors);
         }
 
         // Contribution uids are unique per tenant, so the lookup is tenant-wide: a uid already used in another EHR is
@@ -84,7 +93,8 @@ public sealed class CommitContributionHandler(
 
     private static OpenEhrProblem.AlreadyExists AlreadyExists() => new(ContributionCommitter.ContributionUidInUse);
 
-    private static List<VersionPlan> PlanVersions(IReadOnlyList<ContributionVersionInput> versions, List<string> errors)
+    private static List<VersionPlan> PlanVersions(
+        IReadOnlyList<ContributionVersionInput> versions, List<string> errors, List<string> contentErrors)
     {
         List<VersionPlan> plans = new(versions.Count);
         Dictionary<Guid, int> firstIndexByTarget = [];
@@ -100,7 +110,7 @@ public sealed class CommitContributionHandler(
             OpenEhrResult<VersionPlan> plan = VersionPlan.ContributionVersion(versions[i]);
             if (!plan.IsSuccess)
             {
-                AddErrors(errors, label, plan.Problem);
+                AddErrors(errors, contentErrors, label, plan.Problem);
                 continue;
             }
 
@@ -118,12 +128,21 @@ public sealed class CommitContributionHandler(
         return plans;
     }
 
-    // Planning reports only invalid input.
-    private static void AddErrors(List<string> errors, string label, OpenEhrProblem? problem)
+    // Planning reports only invalid input (Invalid) or unacceptable content (Unprocessable).
+    private static void AddErrors(List<string> errors, List<string> contentErrors, string label, OpenEhrProblem? problem)
     {
-        if (problem is not null)
+        switch (problem)
         {
-            errors.AddRange(((OpenEhrProblem.Invalid)problem).Errors.Select(e => $"{label}: {e}"));
+            case null:
+                break;
+            case OpenEhrProblem.Invalid invalid:
+                errors.AddRange(invalid.Errors.Select(e => $"{label}: {e}"));
+                break;
+            case OpenEhrProblem.Unprocessable unprocessable:
+                contentErrors.AddRange(unprocessable.Errors.Select(e => $"{label}: {e}"));
+                break;
+            default:
+                throw new InvalidOperationException($"Planning reported an unexpected problem '{problem.GetType().Name}'.");
         }
     }
 }

@@ -373,9 +373,9 @@ public sealed class ProblemRedactionTests
         OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
             new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
 
-        OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
-        ShouldNotEcho(invalid, KeyedEntries);
-        invalid.Errors.ShouldHaveSingleItem().ShouldStartWith("/context/start_time/accuracy: ");
+        OpenEhrProblem.Unprocessable unprocessable = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>();
+        ShouldNotEcho(unprocessable, KeyedEntries);
+        unprocessable.Errors.ShouldHaveSingleItem().ShouldStartWith("/context/start_time/accuracy: ");
     }
 
     [Fact]
@@ -393,9 +393,9 @@ public sealed class ProblemRedactionTests
         OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
 
-        OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
-        ShouldNotEcho(invalid, KeyedEntries);
-        invalid.Errors.ShouldHaveSingleItem().ShouldStartWith("/other_details/items[0]/value/accuracy: ");
+        OpenEhrProblem.Unprocessable unprocessable = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>();
+        ShouldNotEcho(unprocessable, KeyedEntries);
+        unprocessable.Errors.ShouldHaveSingleItem().ShouldStartWith("/other_details/items[0]/value/accuracy: ");
     }
 
     [Fact]
@@ -416,11 +416,11 @@ public sealed class ProblemRedactionTests
         OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
 
-        OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
-        ShouldNotEcho(invalid, NumericKey.ToString(CultureInfo.InvariantCulture), TextKey);
-        invalid.Errors.Count.ShouldBe(2);
-        invalid.Errors[0].ShouldStartWith("/other_details/items[0]/name: ");
-        invalid.Errors[1].ShouldStartWith("/other_details/items[1]/name: ");
+        OpenEhrProblem.Unprocessable unprocessable = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>();
+        ShouldNotEcho(unprocessable, NumericKey.ToString(CultureInfo.InvariantCulture), TextKey);
+        unprocessable.Errors.Count.ShouldBe(2);
+        unprocessable.Errors[0].ShouldStartWith("/other_details/items[0]/name: ");
+        unprocessable.Errors[1].ShouldStartWith("/other_details/items[1]/name: ");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
@@ -484,6 +484,7 @@ public sealed class ProblemRedactionTests
         IReadOnlyList<string> texts = problem switch
         {
             OpenEhrProblem.Invalid invalid => invalid.Errors,
+            OpenEhrProblem.Unprocessable unprocessable => unprocessable.Errors,
             OpenEhrProblem.NotFound notFound => [notFound.Message],
             OpenEhrProblem.AlreadyExists exists => [exists.Message],
             OpenEhrProblem.VersionConflict conflict => [conflict.Message],

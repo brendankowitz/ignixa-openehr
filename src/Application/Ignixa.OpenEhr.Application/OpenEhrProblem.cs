@@ -19,7 +19,8 @@ namespace Ignixa.OpenEhr.Application;
 /// Each row lists every case its handler can return on a consistent store; a case not listed for an endpoint cannot occur
 /// there. Every write can also meet a collision of a server-generated uid (EHR id, versioned object uid, contribution uid)
 /// with an existing one, which is <see cref="AlreadyExists"/>: 409 like the collisions the rows name. No endpoint below
-/// returns <see cref="NotSupported"/>. The <c>versioned_composition</c> routes always carry the versioned object uid, so
+/// returns <see cref="NotSupported"/>. A request error is <see cref="Invalid"/> (400) and a content error
+/// <see cref="Unprocessable"/> (422); a request with both is Invalid (see those cases for the exact split). The <c>versioned_composition</c> routes always carry the versioned object uid, so
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
 /// <para>
@@ -32,15 +33,15 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>POST /ehr</c></term>
 /// <description>
-/// <see cref="Invalid"/> (the EHR_STATUS or the audit input is invalid): 400. <see cref="AlreadyExists"/> (the subject
-/// already has an EHR): 409.
+/// <see cref="Invalid"/> (invalid audit input): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule):
+/// 422. <see cref="AlreadyExists"/> (the subject already has an EHR): 409.
 /// </description>
 /// </item>
 /// <item>
 /// <term><c>PUT /ehr/{ehr_id}</c></term>
 /// <description>
-/// <see cref="Invalid"/> (the nil UUID as EHR id, or the EHR_STATUS or the audit input is invalid): 400.
-/// <see cref="AlreadyExists"/> (the EHR id is taken, or the subject already has an EHR): 409.
+/// <see cref="Invalid"/> (the nil UUID as EHR id, or invalid audit input): 400. <see cref="Unprocessable"/> (the
+/// EHR_STATUS breaks an RM rule): 422. <see cref="AlreadyExists"/> (the EHR id is taken, or the subject already has an EHR): 409.
 /// </description>
 /// </item>
 /// <item>
@@ -61,9 +62,10 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>PUT /ehr/{ehr_id}/ehr_status</c> (<c>If-Match</c>)</term>
 /// <description>
-/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid EHR_STATUS or audit input, or a content uid
-/// that does not name the EHR's EHR_STATUS: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not
-/// its bare UUID, extensions included): 400. <see cref="EhrNotFound"/>: 404. <see cref="VersionConflict"/> (stale
+/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid audit input, or a content uid that does not
+/// name the EHR's EHR_STATUS: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
+/// extensions included): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422.
+/// <see cref="EhrNotFound"/>: 404. <see cref="VersionConflict"/> (stale
 /// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid. <see cref="AlreadyExists"/> (another EHR has the subject):
 /// 409. Allowed when the EHR is not modifiable, so never <see cref="NotModifiable"/>.
 /// </description>
@@ -71,16 +73,18 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>POST /ehr/{ehr_id}/composition</c></term>
 /// <description>
-/// <see cref="Invalid"/> (invalid COMPOSITION or audit input): 400. <see cref="EhrNotFound"/>: 404.
+/// <see cref="Invalid"/> (invalid audit input): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule):
+/// 422. <see cref="EhrNotFound"/>: 404.
 /// <see cref="NotModifiable"/>: 409.
 /// </description>
 /// </item>
 /// <item>
 /// <term><c>PUT /ehr/{ehr_id}/composition/{versioned_object_uid}</c> (<c>If-Match</c>)</term>
 /// <description>
-/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid COMPOSITION or audit input, or a content uid
-/// that does not name the versioned object: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its
-/// bare UUID, extensions included): 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
+/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid audit input, or a content uid that does not
+/// name the versioned object: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
+/// extensions included): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule): 422.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
 /// composition with the uid): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> (stale
 /// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid.
 /// </description>
@@ -98,7 +102,9 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>POST /ehr/{ehr_id}/contribution</c> (no <c>If-Match</c>)</term>
 /// <description>
 /// <see cref="Invalid"/> (any invalid version, audit or contribution uid, or a version whose content and preceding
-/// version are of different kinds): 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (a preceding version's
+/// version are of different kinds): 400; it also lists any content errors when there are both kinds.
+/// <see cref="Unprocessable"/> (only content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, each
+/// error prefixed with its <c>versions[i]</c>): 422. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (a preceding version's
 /// object is not in the EHR): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> or
 /// <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the latest): 409, not 412, since the request
 /// carries no precondition header. <see cref="AlreadyExists"/> (the contribution uid is already used, or another EHR has
@@ -227,7 +233,26 @@ public abstract record OpenEhrProblem
     /// content of the wrong kind, or a delete of a composition whose latest version is already a deletion). HTTP 400 on
     /// every endpoint; <paramref name="Errors"/> become the body's <c>errors</c>.
     /// </summary>
+    /// <remarks>
+    /// Invalid is for the request around the content: malformed or contradictory parameters and preconditions (uids,
+    /// <c>If-Match</c>, a version uid with <c>version_at_time</c>), the audit inputs (change type, lifecycle state,
+    /// committer, description, the contribution audit, even when they break an RM rule), a content uid that does not name
+    /// the target, a missing contribution version or content of the wrong kind for the operation. Content that is the
+    /// right kind but breaks an RM rule is <see cref="Unprocessable"/>. When a request has both kinds of error, Invalid
+    /// wins and lists all of them: the request errors first, then the content errors (a contribution keeps each error's
+    /// <c>versions[i]</c> prefix).
+    /// </remarks>
     public sealed record Invalid(IReadOnlyList<string> Errors) : OpenEhrProblem;
+
+    /// <summary>
+    /// The request is well formed, but its content (a COMPOSITION or EHR_STATUS body) is not acceptable openEHR: it
+    /// decoded, but breaks an RM rule (a missing mandatory attribute or a violated invariant, see
+    /// <see cref="RmValidator.Validate"/>), names its EHR_STATUS subject with an incomplete external reference, is not of a
+    /// registered RM type, or has no canonical JSON form. HTTP 422 on every endpoint that takes content;
+    /// <paramref name="Errors"/> become the body's <c>errors</c>, by path and rule, never the value. In a contribution each
+    /// error is prefixed with its <c>versions[i]</c>. Request errors take precedence (see <see cref="Invalid"/>).
+    /// </summary>
+    public sealed record Unprocessable(IReadOnlyList<string> Errors) : OpenEhrProblem;
 
     /// <summary>The server does not support the request. HTTP 501 on every endpoint.</summary>
     public sealed record NotSupported(string Message) : OpenEhrProblem;

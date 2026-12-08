@@ -1,0 +1,191 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.DataLayer.TestSupport;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Application.Tests.Versioning;
+
+/// <summary>
+/// Content (a COMPOSITION or EHR_STATUS body) that decodes but breaks an RM rule is <see cref="OpenEhrProblem.Unprocessable"/>
+/// (422) on every write that carries it; a malformed request (audit input, uids, a missing version) stays
+/// <see cref="OpenEhrProblem.Invalid"/> (400), and wins when a contribution has both kinds of error.
+/// </summary>
+public sealed class UnprocessableContentTests
+{
+    private const string PrecisionPath = "/context/other_context/items[0]/value";
+    private static readonly TenantId Tenant = ApplicationHarness.TenantA;
+    private readonly ApplicationHarness _app = new();
+
+    [Fact]
+    public async Task GivenCompositionBreakingAnRmInvariant_WhenCreatingIt_ThenUnprocessableAtItsPathAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
+            new CreateCompositionCommand(Tenant, ehr.EhrId, WithQuantityPrecision(-2), AuditInput.Empty), CancellationToken.None);
+
+        ShouldBeUnprocessable(result.Problem).ShouldHaveSingleItem().ShouldStartWith(PrecisionPath);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenCompositionBreakingAnRmInvariant_WhenUpdatingIt_ThenUnprocessableAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.UpdateComposition.HandleAsync(
+            new UpdateCompositionCommand(
+                Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, WithQuantityPrecision(-2), AuditInput.Empty),
+            CancellationToken.None);
+
+        ShouldBeUnprocessable(result.Problem).ShouldHaveSingleItem().ShouldStartWith(PrecisionPath);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenContributionVersionBreakingAnRmInvariant_WhenCommitting_ThenUnprocessableForThatVersionAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            AuditInput.Empty,
+            new ContributionVersionInput(OpenEhrTestRm.Composition(), null, ApplicationHarness.ChangeType("249")),
+            new ContributionVersionInput(WithQuantityPrecision(-2), null, ApplicationHarness.ChangeType("249")));
+
+        ShouldBeUnprocessable(result.Problem).ShouldHaveSingleItem().ShouldStartWith("versions[1]: " + PrecisionPath);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenEhrStatusMissingAMandatoryAttribute_WhenCreatingAnEhr_ThenUnprocessableAndNoEhrIsCreated()
+    {
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.Name = null;
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<EhrView> result = await _app.CreateEhr.HandleAsync(
+            new CreateEhrCommand(Tenant, status, AuditInput.Empty), CancellationToken.None);
+
+        ShouldBeUnprocessable(result.Problem).ShouldHaveSingleItem().ShouldStartWith("/name: ");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenEhrStatusWithAHalfSpecifiedSubjectReference_WhenUpdatingIt_ThenUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        EhrStatus status = OpenEhrTestRm.EhrStatus(new SubjectKey("patients", "p-1"));
+        status.Subject!.ExternalRef!.Namespace = string.Empty;
+
+        OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
+            new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
+
+        ShouldBeUnprocessable(result.Problem).ShouldContain("EHR_STATUS.subject.external_ref needs both a namespace and an id value.");
+    }
+
+    [Fact]
+    public async Task GivenValidContentAndAnInvalidAuditInput_WhenCreatingAComposition_ThenInvalidNotUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+
+        OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
+            new CreateCompositionCommand(Tenant, ehr.EhrId, OpenEhrTestRm.Composition(), ApplicationHarness.ChangeType("251")),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldBe("change_type contradicts a create.");
+    }
+
+    [Fact]
+    public async Task GivenInvalidContentAndAnInvalidAuditInput_WhenUpdatingAComposition_ThenInvalidListsBoth()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+
+        OpenEhrResult<VersionView> result = await _app.UpdateComposition.HandleAsync(
+            new UpdateCompositionCommand(
+                Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, WithQuantityPrecision(-2), ApplicationHarness.ChangeType("249")),
+            CancellationToken.None);
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.Count.ShouldBe(2);
+        errors.ShouldContain("change_type contradicts an update.");
+        errors.ShouldContain(e => e.StartsWith(PrecisionPath, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GivenOneVersionWithInvalidContentAndAnotherWithAnInvalidAudit_WhenCommittingAContribution_ThenInvalidListsBoth()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            AuditInput.Empty,
+            new ContributionVersionInput(WithQuantityPrecision(-2), null, ApplicationHarness.ChangeType("249")),
+            new ContributionVersionInput(
+                OpenEhrTestRm.Composition(),
+                null,
+                new AuditInput(ChangeType: ApplicationHarness.OpenEhrCoded("249", "creation"), LifecycleState: ApplicationHarness.OpenEhrCoded("523", "deleted"))));
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.Count.ShouldBe(2);
+        errors.ShouldContain(e => e.StartsWith("versions[0]: " + PrecisionPath, StringComparison.Ordinal));
+        errors.ShouldContain(e => e.StartsWith("versions[1]: lifecycle_state", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GivenInvalidContentAndAnInvalidContributionAudit_WhenCommittingAContribution_ThenInvalid()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new AuditInput(LifecycleState: ApplicationHarness.OpenEhrCoded("532", "complete")),
+            new ContributionVersionInput(WithQuantityPrecision(-2), null, ApplicationHarness.ChangeType("249")));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.Count.ShouldBe(2);
+    }
+
+    private static IReadOnlyList<string> ShouldBeUnprocessable(OpenEhrProblem problem) =>
+        problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors;
+
+    // DV_QUANTITY.precision below -1 breaks an RM invariant; the composition is otherwise valid and serialisable.
+    private static Composition WithQuantityPrecision(int precision)
+    {
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.Context = new EventContext
+        {
+            StartTime = new DvDateTime { Value = "2026-12-07T10:00:00Z" },
+            Setting = ApplicationHarness.OpenEhrCoded("238", "other care"),
+            OtherContext = new ItemTree
+            {
+                Name = new DvText { Value = "context" },
+                ArchetypeNodeId = "at0001",
+                Items =
+                [
+                    new Element
+                    {
+                        Name = new DvText { Value = "measure" },
+                        ArchetypeNodeId = "at0002",
+                        Value = new DvQuantity { Magnitude = 1, Units = "kg", Precision = precision },
+                    },
+                ],
+            },
+        };
+        return composition;
+    }
+
+    private Task<OpenEhrResult<ContributionView>> CommitAsync(Guid ehrId, AuditInput audit, params ContributionVersionInput[] versions) =>
+        _app.CommitContribution.HandleAsync(new CommitContributionCommand(Tenant, ehrId, versions, audit), CancellationToken.None);
+}

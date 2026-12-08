@@ -141,7 +141,7 @@ public sealed class CreateEhrHandlerTests
     }
 
     [Fact]
-    public async Task GivenStatusWithoutArchetypeNodeIdOrName_WhenCreatingEhr_ThenInvalidListsBoth()
+    public async Task GivenStatusWithoutArchetypeNodeIdOrName_WhenCreatingEhr_ThenUnprocessableListsBoth()
     {
         EhrStatus status = OpenEhrTestRm.EhrStatus();
         status.ArchetypeNodeId = null;
@@ -150,11 +150,11 @@ public sealed class CreateEhrHandlerTests
         OpenEhrResult<EhrView> result = await _app.CreateEhr.HandleAsync(
             new CreateEhrCommand(ApplicationHarness.TenantA, status, AuditInput.Empty), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.Count.ShouldBe(2);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.Count.ShouldBe(2);
     }
 
     [Fact]
-    public async Task GivenSubjectExternalRefWithoutNamespace_WhenCreatingEhr_ThenInvalid()
+    public async Task GivenSubjectExternalRefWithoutNamespace_WhenCreatingEhr_ThenUnprocessable()
     {
         EhrStatus status = OpenEhrTestRm.EhrStatus(new SubjectKey("patients", "p-1"));
         status.Subject!.ExternalRef!.Namespace = null;
@@ -162,7 +162,7 @@ public sealed class CreateEhrHandlerTests
         OpenEhrResult<EhrView> result = await _app.CreateEhr.HandleAsync(
             new CreateEhrCommand(ApplicationHarness.TenantA, status, AuditInput.Empty), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>();
     }
 
     [Fact]

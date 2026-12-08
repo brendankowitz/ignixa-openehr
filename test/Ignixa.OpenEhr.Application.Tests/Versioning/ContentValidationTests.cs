@@ -13,9 +13,9 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 
 /// <summary>
-/// Content that breaks an RM rule (a missing mandatory attribute or a violated RM invariant), and a missing contribution
-/// version, are invalid input: they are reported with their paths and rules, never their values, and never reach the
-/// unit of work.
+/// Content that breaks an RM rule (a missing mandatory attribute or a violated RM invariant) or has no canonical JSON
+/// form is unprocessable (422); a missing contribution version is invalid input (400). Either way the errors are
+/// reported with their paths and rules, never their values, and never reach the unit of work.
 /// </summary>
 public sealed class ContentValidationTests
 {
@@ -24,7 +24,7 @@ public sealed class ContentValidationTests
     private readonly ApplicationHarness _app = new();
 
     [Fact]
-    public async Task GivenCompositionMissingMandatoryAttributes_WhenCreatingIt_ThenInvalidListsThePathsAndNothingIsCommitted()
+    public async Task GivenCompositionMissingMandatoryAttributes_WhenCreatingIt_ThenUnprocessableListsThePathsAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         Composition composition = OpenEhrTestRm.Composition();
@@ -35,7 +35,7 @@ public sealed class ContentValidationTests
         OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
             new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
 
-        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors;
         errors.Count.ShouldBe(2);
         errors.ShouldContain(e => e.StartsWith("/category: ", StringComparison.Ordinal));
         errors.ShouldContain(e => e.StartsWith("/composer: ", StringComparison.Ordinal));
@@ -43,7 +43,7 @@ public sealed class ContentValidationTests
     }
 
     [Fact]
-    public async Task GivenCompositionMissingANestedMandatoryAttribute_WhenUpdatingIt_ThenInvalidAndNothingIsCommitted()
+    public async Task GivenCompositionMissingANestedMandatoryAttribute_WhenUpdatingIt_ThenUnprocessableAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
@@ -55,12 +55,12 @@ public sealed class ContentValidationTests
             new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, composition, AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("/language/terminology_id: ");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldStartWith("/language/terminology_id: ");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
-    public async Task GivenEhrStatusWhoseSubjectReferenceHasNoType_WhenUpdatingIt_ThenInvalidAndNothingIsCommitted()
+    public async Task GivenEhrStatusWhoseSubjectReferenceHasNoType_WhenUpdatingIt_ThenUnprocessableAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         EhrStatus status = OpenEhrTestRm.EhrStatus(new SubjectKey("patients", "p-1"));
@@ -70,7 +70,7 @@ public sealed class ContentValidationTests
         OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("/subject/external_ref/type: ");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldStartWith("/subject/external_ref/type: ");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
@@ -114,7 +114,7 @@ public sealed class ContentValidationTests
 
         OpenEhrProblem problem = await CreateProblemAsync(ehr.EhrId, composition, viaContribution);
 
-        problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+        problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem()
             .ShouldBe(expectedPath + "Mandatory attribute 'composer' of COMPOSITION is missing.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
         composition.Uid.ShouldBeSameAs(uid);
@@ -125,7 +125,7 @@ public sealed class ContentValidationTests
     [Theory]
     [InlineData(false, "/composer/external_ref/id/value: ")]
     [InlineData(true, "versions[0]: /composer/external_ref/id/value: ")]
-    public async Task GivenCompositionWhoseIncompleteUidIsAlsoTheComposerReferenceId_WhenCreatingIt_ThenInvalidAtTheReferencePathAndNothingIsCommitted(
+    public async Task GivenCompositionWhoseIncompleteUidIsAlsoTheComposerReferenceId_WhenCreatingIt_ThenUnprocessableAtTheReferencePathAndNothingIsCommitted(
         bool viaContribution, string expectedPath)
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
@@ -142,7 +142,7 @@ public sealed class ContentValidationTests
 
         OpenEhrProblem problem = await CreateProblemAsync(ehr.EhrId, composition, viaContribution);
 
-        problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith(expectedPath);
+        problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldStartWith(expectedPath);
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
         composition.Uid.ShouldBeSameAs(incomplete);
         composition.Composer.ExternalRef!.Id.ShouldBeSameAs(incomplete);
@@ -150,7 +150,7 @@ public sealed class ContentValidationTests
     }
 
     [Fact]
-    public async Task GivenContributionVersionMissingMandatoryAttributes_WhenCommitting_ThenInvalidForThatVersionAndNothingIsCommitted()
+    public async Task GivenContributionVersionMissingMandatoryAttributes_WhenCommitting_ThenUnprocessableForThatVersionAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         Composition composition = OpenEhrTestRm.Composition();
@@ -162,12 +162,12 @@ public sealed class ContentValidationTests
             new ContributionVersionInput(OpenEhrTestRm.Composition(), null, ApplicationHarness.ChangeType("249")),
             new ContributionVersionInput(composition, null, ApplicationHarness.ChangeType("249")));
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("versions[1]: /territory: ");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldStartWith("versions[1]: /territory: ");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
-    public async Task GivenCompositionWithANullContentItem_WhenCreatingIt_ThenInvalidAtTheItemPathAndNothingIsCommitted()
+    public async Task GivenCompositionWithANullContentItem_WhenCreatingIt_ThenUnprocessableAtTheItemPathAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         Composition composition = OpenEhrTestRm.Composition();
@@ -177,12 +177,12 @@ public sealed class ContentValidationTests
         OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
             new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("/content[0]: ");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldStartWith("/content[0]: ");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
-    public async Task GivenCompositionWithANullContentItem_WhenUpdatingIt_ThenInvalidAtTheItemPathAndNothingIsCommitted()
+    public async Task GivenCompositionWithANullContentItem_WhenUpdatingIt_ThenUnprocessableAtTheItemPathAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
@@ -194,12 +194,12 @@ public sealed class ContentValidationTests
             new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, composition, AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("/content[0]: ");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldStartWith("/content[0]: ");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
-    public async Task GivenContributionVersionWithANullContentItem_WhenCommitting_ThenInvalidAtTheItemPathOfThatVersionAndNothingIsCommitted()
+    public async Task GivenContributionVersionWithANullContentItem_WhenCommitting_ThenUnprocessableAtTheItemPathOfThatVersionAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         Composition composition = OpenEhrTestRm.Composition();
@@ -211,12 +211,12 @@ public sealed class ContentValidationTests
             new ContributionVersionInput(OpenEhrTestRm.Composition(), null, ApplicationHarness.ChangeType("249")),
             new ContributionVersionInput(composition, null, ApplicationHarness.ChangeType("249")));
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("versions[1]: /content[0]: ");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldStartWith("versions[1]: /content[0]: ");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
-    public async Task GivenCompositionWithTextThatHasNoJsonForm_WhenCreatingIt_ThenInvalidAtItsJsonPathAndNothingIsCommitted()
+    public async Task GivenCompositionWithTextThatHasNoJsonForm_WhenCreatingIt_ThenUnprocessableAtItsJsonPathAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         Composition composition = OpenEhrTestRm.Composition();
@@ -228,13 +228,13 @@ public sealed class ContentValidationTests
         OpenEhrResult<VersionView> result = await _app.CreateComposition.HandleAsync(
             new CreateCompositionCommand(Tenant, ehr.EhrId, composition, AuditInput.Empty), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem()
             .ShouldBe("/name/value: " + CanonicalJsonError);
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
-    public async Task GivenEhrStatusWithAValueTheSerializerCannotWrite_WhenUpdatingIt_ThenInvalidAtItsJsonPathWithoutTheValue()
+    public async Task GivenEhrStatusWithAValueTheSerializerCannotWrite_WhenUpdatingIt_ThenUnprocessableAtItsJsonPathWithoutTheValue()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         EhrStatus status = OpenEhrTestRm.EhrStatus();
@@ -260,7 +260,7 @@ public sealed class ContentValidationTests
         OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
 
-        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem();
         error.ShouldBe("/other_details/items[0]/value/accuracy: " + CanonicalJsonError);
         error.ShouldNotContain(Inexact.ToString(System.Globalization.CultureInfo.InvariantCulture));
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
@@ -271,7 +271,7 @@ public sealed class ContentValidationTests
     [Theory]
     [InlineData(false, "/composer/external_ref/id/value: ")]
     [InlineData(true, "versions[0]: /composer/external_ref/id/value: ")]
-    public async Task GivenCompositionWhoseComposerReferenceIdIsNotAHierObjectId_WhenCreatingIt_ThenInvalidByRuleWithoutTheValueAndNothingIsCommitted(
+    public async Task GivenCompositionWhoseComposerReferenceIdIsNotAHierObjectId_WhenCreatingIt_ThenUnprocessableByRuleWithoutTheValueAndNothingIsCommitted(
         bool viaContribution, string expectedPath)
     {
         const string Malformed = "Zq7 not a uid";
@@ -286,7 +286,7 @@ public sealed class ContentValidationTests
 
         OpenEhrProblem problem = await CreateProblemAsync(ehr.EhrId, composition, viaContribution);
 
-        string error = problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        string error = problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem();
         error.ShouldBe(expectedPath + "Attribute 'value' of HIER_OBJECT_ID is not a valid HIER_OBJECT_ID (root[::extension]).");
         error.ShouldNotContain("Zq7");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
@@ -297,7 +297,7 @@ public sealed class ContentValidationTests
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
-    public async Task GivenEhrStatusWithABlankArchetypeNodeId_WhenUpdatingIt_ThenOneInvalidAtItsPathAndNothingIsCommitted(string archetypeNodeId)
+    public async Task GivenEhrStatusWithABlankArchetypeNodeId_WhenUpdatingIt_ThenOneUnprocessableAtItsPathAndNothingIsCommitted(string archetypeNodeId)
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         EhrStatus status = OpenEhrTestRm.EhrStatus();
@@ -307,7 +307,7 @@ public sealed class ContentValidationTests
         OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem()
             .ShouldBe("/archetype_node_id: Attribute 'archetype_node_id' of EHR_STATUS must not be empty or whitespace.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }

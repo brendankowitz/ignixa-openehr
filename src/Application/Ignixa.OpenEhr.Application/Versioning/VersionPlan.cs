@@ -12,8 +12,11 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 
 /// <summary>
 /// One version a request asks to commit, with its input validated but the store not yet consulted. The factories turn
-/// every user-input mistake into <see cref="OpenEhrProblem.Invalid"/>, so that <see cref="ContributionCommitter"/> only
-/// ever builds well-formed <c>VersionWrite</c>s. Errors name the field and the rule it breaks, never the submitted value. <see cref="Data"/> is the plan's own copy of the caller's content (see
+/// every user-input mistake into a problem, so that <see cref="ContributionCommitter"/> only ever builds well-formed
+/// <c>VersionWrite</c>s: a request error (uids, audit input, the operation's shape) is <see cref="OpenEhrProblem.Invalid"/>,
+/// content that decodes but breaks an RM rule is <see cref="OpenEhrProblem.Unprocessable"/>, and a plan with both is
+/// Invalid listing the request errors, then the content errors. Errors name the field and the rule it breaks, never the
+/// submitted value. <see cref="Data"/> is the plan's own copy of the caller's content (see
 /// <see cref="ContentSnapshot"/>), so the server may complete it without touching the caller's object.
 /// </summary>
 /// <param name="Operation">What the version does.</param>
@@ -44,17 +47,19 @@ internal sealed record VersionPlan(
     public static OpenEhrResult<VersionPlan> NewComposition(Composition composition, AuditInput audit)
     {
         List<string> errors = [];
-        Composition? data = ValidatedCopy(composition, VersionOperation.Create, errors);
-        return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
+        List<string> contentErrors = [];
+        Composition? data = ValidatedCopy(composition, VersionOperation.Create, contentErrors);
+        return Combine(errors, contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
             VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> NewEhrStatus(EhrStatus status, AuditInput audit)
     {
         List<string> errors = [];
-        EhrStatusRules.Check(status, errors);
-        EhrStatus? data = ValidatedCopy(status, VersionOperation.Create, errors);
-        return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
+        List<string> contentErrors = [];
+        EhrStatusRules.Check(status, contentErrors);
+        EhrStatus? data = ValidatedCopy(status, VersionOperation.Create, contentErrors);
+        return Combine(errors, contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
             VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, data, a, KindFromRoute: true));
     }
 
@@ -63,10 +68,11 @@ internal sealed record VersionPlan(
     {
         ArgumentNullException.ThrowIfNull(composition);
         List<string> errors = [];
+        List<string> contentErrors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
         AddError(errors, CheckDeclaredUid(composition, targetUid));
-        Composition? data = ValidatedCopy(composition, VersionOperation.Update, errors);
-        return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
+        Composition? data = ValidatedCopy(composition, VersionOperation.Update, contentErrors);
+        return Combine(errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, data, a, KindFromRoute: true));
     }
 
@@ -74,17 +80,18 @@ internal sealed record VersionPlan(
     {
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
-        return Combine(errors, VersionOperation.Delete, audit, a => new VersionPlan(
+        return Combine(errors, [], VersionOperation.Delete, audit, a => new VersionPlan(
             VersionOperation.Delete, VersionedObjectKind.Composition, preceding!.ObjectUid, preceding.Uid, null, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> EhrStatusUpdate(ObjectVersionId precedingVersionUid, EhrStatus status, AuditInput audit)
     {
         List<string> errors = [];
+        List<string> contentErrors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
-        EhrStatusRules.Check(status, errors);
-        EhrStatus? data = ValidatedCopy(status, VersionOperation.Update, errors);
-        return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
+        EhrStatusRules.Check(status, contentErrors);
+        EhrStatus? data = ValidatedCopy(status, VersionOperation.Update, contentErrors);
+        return Combine(errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.EhrStatus, null, preceding!.Uid, data, a, KindFromRoute: true));
     }
 
@@ -104,14 +111,15 @@ internal sealed record VersionPlan(
 
         VersionOperation operation = operationResult.Value;
         List<string> errors = [];
+        List<string> contentErrors = [];
         Preceding? preceding = ReadContributionPreceding(operation, input.PrecedingVersionUid, errors);
         if (operation == VersionOperation.Update && preceding is not null && input.Data is Composition or EhrStatus)
         {
             AddError(errors, CheckDeclaredUid(input.Data, preceding.ObjectUid));
         }
 
-        (VersionedObjectKind kind, Locatable? data) = ReadContributionData(operation, input.Data, errors);
-        return Combine(errors, operation, input.Audit, a => new VersionPlan(
+        (VersionedObjectKind kind, Locatable? data) = ReadContributionData(operation, input.Data, errors, contentErrors);
+        return Combine(errors, contentErrors, operation, input.Audit, a => new VersionPlan(
             operation, kind, preceding?.ObjectUid, preceding?.Uid, data, a, KindFromRoute: false));
     }
 
@@ -236,18 +244,19 @@ internal sealed record VersionPlan(
         return ReadPreceding(uid, errors);
     }
 
+    // The content's kind for the operation is a request error; what the content itself says is a content error.
     private static (VersionedObjectKind Kind, Locatable? Data) ReadContributionData(
-        VersionOperation operation, Locatable? data, List<string> errors)
+        VersionOperation operation, Locatable? data, List<string> errors, List<string> contentErrors)
     {
         switch (operation, data)
         {
             case (VersionOperation.Delete, _):
                 return (VersionedObjectKind.Composition, null);
             case (_, Composition composition):
-                return (VersionedObjectKind.Composition, ValidatedCopy(composition, operation, errors));
+                return (VersionedObjectKind.Composition, ValidatedCopy(composition, operation, contentErrors));
             case (VersionOperation.Update, EhrStatus status):
-                EhrStatusRules.Check(status, errors);
-                return (VersionedObjectKind.EhrStatus, ValidatedCopy(status, operation, errors));
+                EhrStatusRules.Check(status, contentErrors);
+                return (VersionedObjectKind.EhrStatus, ValidatedCopy(status, operation, contentErrors));
             case (_, EhrStatus):
                 errors.Add("An EHR_STATUS is created only with its EHR; a contribution can only update it.");
                 break;
@@ -288,8 +297,14 @@ internal sealed record VersionPlan(
         return new Preceding(CanonicalVersionUid.Of(objectUid, parsed), objectUid);
     }
 
+    // Request errors (including the audit's) make the plan Invalid, listing any content errors after them; content errors
+    // alone make it Unprocessable.
     private static OpenEhrResult<VersionPlan> Combine(
-        List<string> errors, VersionOperation operation, AuditInput audit, Func<VersionAudit, VersionPlan> create)
+        List<string> errors,
+        List<string> contentErrors,
+        VersionOperation operation,
+        AuditInput audit,
+        Func<VersionAudit, VersionPlan> create)
     {
         OpenEhrResult<VersionAudit> resolved = CommitAudits.ForVersion(operation, audit);
         if (!resolved.IsSuccess)
@@ -298,7 +313,12 @@ internal sealed record VersionPlan(
             errors.AddRange(((OpenEhrProblem.Invalid)resolved.Problem).Errors);
         }
 
-        return errors.Count > 0 ? new OpenEhrProblem.Invalid(errors) : create(resolved.Value);
+        if (errors.Count > 0)
+        {
+            return new OpenEhrProblem.Invalid([.. errors, .. contentErrors]);
+        }
+
+        return contentErrors.Count > 0 ? new OpenEhrProblem.Unprocessable(contentErrors) : create(resolved.Value);
     }
 
     private sealed record Preceding(ObjectVersionId Uid, Guid ObjectUid);

@@ -14,8 +14,9 @@ namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 
 /// <summary>
 /// An in-process caller can pass a CLR subclass of an RM type that the registry does not know, as content or as an
-/// audit's committer or description. It is invalid input, reported by field alone (never by value), and nothing reaches
-/// the unit of work; an unknown type nested deeper is reported at its path, since it has no canonical JSON form.
+/// audit's committer or description. In an audit it is invalid input (400); as content it is unprocessable (422). It is
+/// reported by field alone (never by value), and nothing reaches the unit of work; an unknown type nested deeper is
+/// reported at its path, since it has no canonical JSON form.
 /// </summary>
 public sealed class UnregisteredRmSubtypeTests
 {
@@ -79,20 +80,20 @@ public sealed class UnregisteredRmSubtypeTests
     }
 
     [Fact]
-    public async Task GivenCompositionOfAnUnregisteredSubtype_WhenCreatingIt_ThenInvalidAndNothingIsCommitted()
+    public async Task GivenCompositionOfAnUnregisteredSubtype_WhenCreatingIt_ThenUnprocessableAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         int commits = _app.UnitOfWork.Commits.Count;
 
         OpenEhrResult<VersionView> result = await CreateCompositionAsync(ehr.EhrId, CompositionOfAnUnregisteredSubtype(), AuditInput.Empty);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem()
             .ShouldBe("/: the content is not of a registered RM type.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
-    public async Task GivenCompositionOfAnUnregisteredSubtype_WhenCommittingItInAContribution_ThenInvalidAndNothingIsCommitted()
+    public async Task GivenCompositionOfAnUnregisteredSubtype_WhenCommittingItInAContribution_ThenUnprocessableAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         int commits = _app.UnitOfWork.Commits.Count;
@@ -105,13 +106,13 @@ public sealed class UnregisteredRmSubtypeTests
                 AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem()
             .ShouldBe("versions[0]: /: the content is not of a registered RM type.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
-    public async Task GivenEhrStatusOfAnUnregisteredSubtype_WhenCreatingAnEhrWithIt_ThenInvalidAndNothingIsCommitted()
+    public async Task GivenEhrStatusOfAnUnregisteredSubtype_WhenCreatingAnEhrWithIt_ThenUnprocessableAndNothingIsCommitted()
     {
         int commits = _app.UnitOfWork.Commits.Count;
         var status = new UnregisteredEhrStatus
@@ -126,13 +127,13 @@ public sealed class UnregisteredRmSubtypeTests
         OpenEhrResult<EhrView> result = await _app.CreateEhr.HandleAsync(
             new CreateEhrCommand(Tenant, status, AuditInput.Empty), CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem()
             .ShouldBe("/: the content is not of a registered RM type.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
-    public async Task GivenCompositionWithAnUnregisteredSubtypeNestedInIt_WhenCreatingIt_ThenInvalidAtItsPathAndNothingIsCommitted()
+    public async Task GivenCompositionWithAnUnregisteredSubtypeNestedInIt_WhenCreatingIt_ThenUnprocessableAtItsPathAndNothingIsCommitted()
     {
         // The serializer reports an object of an unregistered type at its path, so a nested one needs no check of its own.
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
@@ -142,7 +143,7 @@ public sealed class UnregisteredRmSubtypeTests
 
         OpenEhrResult<VersionView> result = await CreateCompositionAsync(ehr.EhrId, composition, AuditInput.Empty);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem()
             .ShouldBe("/name: the content cannot be represented in canonical JSON.");
         _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
