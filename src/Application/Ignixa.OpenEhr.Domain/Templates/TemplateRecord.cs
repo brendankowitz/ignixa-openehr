@@ -26,7 +26,7 @@ public sealed record TemplateRecord
         CreatedTimestamp = createdTimestamp;
     }
 
-    /// <summary>Gets the template id; the key within a tenant, compared ordinally.</summary>
+    /// <summary>Gets the template id; the key within a tenant, compared ordinally (trailing whitespace included).</summary>
     public string TemplateId { get; }
 
     /// <summary>Gets the OPT 1.4 XML as uploaded.</summary>

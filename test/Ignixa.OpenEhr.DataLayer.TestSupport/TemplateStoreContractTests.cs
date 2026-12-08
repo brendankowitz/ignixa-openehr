@@ -57,6 +57,21 @@ public abstract class TemplateStoreContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenTemplateIdsDifferingByATrailingSpace_WhenAdded_ThenBothAreStoredAndEachIsReadExactly()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+
+        (await stores.Templates.AddAsync(Tenant1, Template("vitals", "<plain/>"), CancellationToken.None)).ShouldBeTrue();
+        (await stores.Templates.GetAsync(Tenant1, "vitals ", CancellationToken.None)).ShouldBeNull();
+        (await stores.Templates.AddAsync(Tenant1, Template("vitals ", "<trailing/>"), CancellationToken.None)).ShouldBeTrue();
+
+        (await stores.Templates.GetAsync(Tenant1, "vitals", CancellationToken.None))!.OptXml.ShouldBe("<plain/>");
+        (await stores.Templates.GetAsync(Tenant1, "vitals ", CancellationToken.None))!.OptXml.ShouldBe("<trailing/>");
+        (await stores.Templates.GetAsync(Tenant1, "vitals  ", CancellationToken.None)).ShouldBeNull();
+        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).Select(t => t.TemplateId).ShouldBe(["vitals", "vitals "]);
+    }
+
+    [Fact]
     public async Task GivenTemplates_WhenListed_ThenTheyAreOrderedByOrdinalTemplateId()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();

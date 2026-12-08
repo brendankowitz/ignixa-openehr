@@ -170,6 +170,25 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(firstEhrId);
     }
 
+    // SQL Server's '=' ignores trailing spaces (even under a BIN2 collation), so a SQL store must compare these keys
+    // another way (a length check, or a varbinary or hash column).
+    [Theory]
+    [InlineData("test-ns", "subject-a ")]
+    [InlineData("test-ns ", "subject-a")]
+    public async Task GivenSubjectKeysDifferingOnlyByATrailingSpace_WhenEachIsLinkedToAnEhr_ThenEachIsFoundAsItsOwnSubject(
+        string @namespace, string id)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var spaced = new SubjectKey(@namespace, id);
+        EhrIds plain = await CreateEhrAsync(stores, Tenant1, SubjectA);
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, spaced, CancellationToken.None)).ShouldBeNull();
+
+        EhrIds other = await CreateEhrAsync(stores, Tenant1, spaced, minutes: 1);
+
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(plain.EhrId);
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, spaced, CancellationToken.None)).ShouldBe(other.EhrId);
+    }
+
     [Fact]
     public async Task GivenCompositionVersions_WhenUpdatedTwice_ThenTheChainRunsOneToThree()
     {

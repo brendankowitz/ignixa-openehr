@@ -9,7 +9,7 @@ namespace Ignixa.OpenEhr.Domain;
 
 /// <summary>
 /// The identity of an EHR subject: <c>EHR_STATUS.subject.external_ref.namespace</c> and
-/// <c>.id.value</c>. Both parts are non-empty and compare ordinally.
+/// <c>.id.value</c>. Both parts are non-empty and compare ordinally, including trailing whitespace.
 /// </summary>
 public sealed record SubjectKey
 {

@@ -7,7 +7,11 @@ using Ignixa.OpenEhr.Domain.Templates;
 
 namespace Ignixa.OpenEhr.Domain.Storage;
 
-/// <summary>Stores operational templates per tenant.</summary>
+/// <summary>
+/// Stores operational templates per tenant. Template ids are compared ordinally, including trailing whitespace:
+/// <c>"vitals"</c> and <c>"vitals "</c> are different templates. (A SQL Server store must not rely on <c>=</c>, which
+/// ignores trailing spaces even under a binary collation.)
+/// </summary>
 public interface ITemplateStore
 {
     /// <summary>Adds <paramref name="templateRecord"/>; returns false, changing nothing, if its template id already exists.</summary>
