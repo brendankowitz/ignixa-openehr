@@ -60,7 +60,9 @@ function resolveTarget(target, { repoRelativePath, syncedPaths }, isImage = fals
 // Raw destinations cannot hold whitespace or unbalanced parentheses, so such a URL is written as `<...>`.
 const formatDestination = (url) => (/[\s()<>\\]/.test(url) ? `<${url.replace(/[\\<>]/g, '\\$&')}>` : url);
 // The decoded title is re-escaped (`&` too, so no entity re-forms) because it is written away from its definition.
-const formatTitle = (title) => (title ? ` "${title.replace(/["\\&]/g, '\\$&')}"` : '');
+// Line endings become character references: a raw one could start a new block (a heading, say) mid-image.
+const formatTitle = (title) =>
+  title ? ` "${title.replace(/["\\&]/g, '\\$&').replace(/\n/g, '&#10;').replace(/\r/g, '&#13;')}"` : '';
 
 // Records on each link, image and definition node the source span of its destination (`<` `>` included) and
 // where its label ends. `afterExit` runs after the parser's own handlers, so it only adds data.

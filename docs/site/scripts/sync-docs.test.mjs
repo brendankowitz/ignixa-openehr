@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, readdir } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { fromMarkdown } from 'mdast-util-from-markdown';
 import { buildAdrIndex, distPageFor, listSyncedSources, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
@@ -14,6 +15,19 @@ const synced = new Set([
 ]);
 const transform = (source, repoRelativePath = 'docs/adr/adr-1.md') =>
   transformMarkdown(source, { repoRelativePath, syncedPaths: synced });
+
+/** Every node of `type` in the parsed markdown, in document order; a generated page's frontmatter is dropped first. */
+const parsedNodes = (markdown, type) => {
+  const found = [];
+  const walk = (node) => {
+    if (node.type === type) {
+      found.push(node);
+    }
+    node.children?.forEach(walk);
+  };
+  walk(fromMarkdown(markdown.replace(/^---\n[\s\S]*?\n---\n/, '')));
+  return found;
+};
 
 describe('listSyncedSources', () => {
   it('enumerates every markdown file under docs/adr and docs/guides, sorted, and nothing else', async () => {
@@ -224,6 +238,17 @@ describe('transformMarkdown links', () => {
       const out = transform('# T\n\n![A [nested] *caption*][pic] and [page][pic]\n\n[pic]: ../../images/p.png "cap"\n');
       assert.ok(out.includes(`![A [nested] *caption*](${RAW}/images/p.png "cap") and [page][pic]`), out);
       assert.ok(out.includes(`[pic]: ${REPO}/blob/main/images/p.png "cap"\n`), out);
+    });
+
+    it('inlines a shared image use whose definition title spans lines as one image with the same title', () => {
+      const source = '# T\n\n![d][pic] and [page][pic]\n\n[pic]: ../../images/p.png "line one\nline two&#10;# not a heading&#13;end"\n';
+      const [definition] = parsedNodes(source, 'definition');
+      const out = transform(source);
+      const images = parsedNodes(out, 'image');
+      assert.equal(images.length, 1, out);
+      assert.equal(images[0].url, `${RAW}/images/p.png`, out);
+      assert.equal(images[0].title, definition.title, out);
+      assert.deepEqual(parsedNodes(out, 'heading'), [], out);
     });
 
     it('counts an escaped \\![pic] as a link use, so a shared definition keeps the blob URL', () => {
