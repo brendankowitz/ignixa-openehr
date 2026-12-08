@@ -17,6 +17,21 @@ public class FhirTargetWriterContainedTests
 {
     private readonly WriterSession _session = new();
 
+    [Theory]
+    [InlineData("Binary")]
+    [InlineData("Bundle")]
+    public void GivenAnOwnerWithoutContained_WhenCreatingAContainedPatient_ThenCreationIsRefused(string owner)
+    {
+        var writer = _session.Create(owner);
+
+        writer.CreateContained("Patient", WriterSession.Origin).ShouldBeNull();
+
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirSchema, owner + ".contained"));
+        writer.Build().ShouldBeJson($$"""{"resourceType":"{{owner}}"}""");
+        _session.Issues.Count.ShouldBe(1);
+    }
+
     [Fact]
     public void GivenLabReportGraphWithAnEmptyContained_WhenBuilding_ThenIdsFollowTheKdsGoldenPatternAndTheEmptyOneIsStripped()
     {

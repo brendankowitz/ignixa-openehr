@@ -176,7 +176,7 @@ public sealed class FhirTargetWriter
     /// <summary>
     /// Starts a contained resource of the resource this writer builds (contained resources never nest in FHIR, so one
     /// referenced from another contained resource is contained here too). Returns null, with an issue, when
-    /// <paramref name="resourceType"/> is not a concrete FHIR R4 resource type.
+    /// <paramref name="resourceType"/> is not a concrete FHIR R4 resource type or the owner has no <c>contained</c> element.
     /// </summary>
     public ContainedRef? CreateContained(string resourceType, FhirWriteOrigin origin)
     {
@@ -186,6 +186,12 @@ public sealed class FhirTargetWriter
         if (!R4Schema.IsConcreteResource(resourceType))
         {
             Report(WriteFailure.Schema($"'{resourceType}' is not a concrete FHIR R4 resource type"), origin, resourceType);
+            return null;
+        }
+
+        if (R4Schema.Element(ResourceType, "contained") is null)
+        {
+            Report(WriteFailure.Schema($"'{ResourceType}' has no contained element"), origin, ResourceType + ".contained");
             return null;
         }
 
