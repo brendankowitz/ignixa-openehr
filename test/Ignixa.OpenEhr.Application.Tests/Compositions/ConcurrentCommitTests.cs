@@ -8,6 +8,7 @@ using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
 
 namespace Ignixa.OpenEhr.Application.Tests.Compositions;
@@ -140,6 +141,23 @@ public sealed class ConcurrentCommitTests
             .Value.Uid.Value.ShouldBe(concurrent.Uid.Value);
     }
 
+    // A store whose reads lag its writes (a replica) can let the handler's own check pass; the store's atomic check is
+    // authoritative and its AlreadyDeleted is answered as the handler's check would answer it.
+    [Fact]
+    public async Task GivenTheStoreFindsTheLatestAlreadyDeleted_WhenDeleting_ThenInvalidAlreadyDeleted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        var unitOfWork = new AlreadyDeletedUnitOfWork();
+        var handler = new DeleteCompositionHandler(_app.Store, _app.Store, unitOfWork, _app.SystemIds, _app.Options, _app.Time);
+
+        OpenEhrResult<VersionView> result = await handler.HandleAsync(
+            new DeleteCompositionCommand(Tenant, ehr.EhrId, first.Uid, AuditInput.Empty), CancellationToken.None);
+
+        unitOfWork.Calls.ShouldBe(1);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldContain("already deleted");
+    }
+
     // A concurrent writer sets is_modifiable false right after the handler has read the status to check it.
     private void LockAfterNextStatusRead(EhrView ehr) =>
         _interleaving.AfterNextLatestRead(
@@ -147,4 +165,18 @@ public sealed class ConcurrentCommitTests
             async () => (await _app.UpdateEhrStatus.HandleAsync(
                 new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, OpenEhrTestRm.EhrStatus(isModifiable: false), AuditInput.Empty),
                 CancellationToken.None)).IsSuccess.ShouldBeTrue());
+
+    // Answers every commit as a delete whose latest version the store found already deleted.
+    private sealed class AlreadyDeletedUnitOfWork : IOpenEhrUnitOfWork
+    {
+        public int Calls { get; private set; }
+
+        public Task<CommitResult> CommitAsync(
+            TenantId tenantId, ContributionWrite contribution, IngestionWrite? ingestion, CancellationToken cancellationToken)
+        {
+            Calls++;
+            VersionWrite write = contribution.Versions[0];
+            return Task.FromResult<CommitResult>(new CommitResult.AlreadyDeleted(write.VersionedObjectUid, write.ExpectedPrecedingVersionUid!));
+        }
+    }
 }

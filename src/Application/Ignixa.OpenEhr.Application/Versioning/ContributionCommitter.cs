@@ -25,6 +25,8 @@ internal sealed class ContributionCommitter
 
     private const string StaleMessage = "The preceding version is not the latest version of the versioned object.";
 
+    private const string AlreadyDeletedMessage = "The composition is already deleted.";
+
     private readonly VersionedObjectReader _reader;
     private readonly IVersionedObjectStore _versionedObjects;
     private readonly IOpenEhrUnitOfWork _unitOfWork;
@@ -170,6 +172,8 @@ internal sealed class ContributionCommitter
         CommitResult.Committed committed => committed.Contribution,
         CommitResult.VersionConflict conflict => new OpenEhrProblem.VersionConflict(conflict.LatestVersionUid, StaleMessage),
         CommitResult.NotLatest notLatest => new OpenEhrProblem.NotLatest(notLatest.LatestVersionUid, StaleMessage),
+        // Only a composition can be deleted; the handler's own check normally answers this first (see GetPrecedingAsync).
+        CommitResult.AlreadyDeleted => new OpenEhrProblem.Invalid([AlreadyDeletedMessage]),
         CommitResult.VersionedObjectNotFound => new OpenEhrProblem.NotFound("A versioned object the contribution changes does not exist in the EHR."),
         CommitResult.VersionedObjectAlreadyExists => new OpenEhrProblem.AlreadyExists("A versioned object the contribution creates already exists."),
         CommitResult.EhrNotFound missing => new OpenEhrProblem.EhrNotFound(missing.EhrId),
@@ -243,6 +247,7 @@ internal sealed class ContributionCommitter
 
         // ITS-REST: a delete whose preceding version is not the latest is a conflict (409) even when the latest is
         // already a deletion; only a delete of the latest version that is itself a deletion is "already deleted" (400).
+        // The store makes the same two checks in the same order (NotLatest, then AlreadyDeleted), atomically.
         // The planned preceding version is canonical (see CanonicalVersionUid), so the ordinal comparison, the same one
         // the store makes, ignores only how the client cased the object id.
         if (!string.Equals(plan.PrecedingVersionUid!.Value, latest.Uid.Value, StringComparison.Ordinal))
@@ -254,7 +259,7 @@ internal sealed class ContributionCommitter
 
         if (plan.Operation == VersionOperation.Delete && latest.IsDeleted)
         {
-            return new OpenEhrProblem.Invalid([$"The {kind} is already deleted."]);
+            return new OpenEhrProblem.Invalid([AlreadyDeletedMessage]);
         }
 
         return latest;

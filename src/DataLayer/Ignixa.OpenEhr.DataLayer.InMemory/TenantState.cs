@@ -313,6 +313,13 @@ internal sealed class TenantState
                 : new CommitResult.VersionConflict(write.VersionedObjectUid, latestUid);
         }
 
+        // Only after the stale check: a delete following a version other than the latest is NotLatest even when the
+        // latest is a deletion.
+        if (write.Operation == VersionOperation.Delete && latest.LifecycleState == OpenEhrTerms.LifecycleDeleted)
+        {
+            return new CommitResult.AlreadyDeleted(write.VersionedObjectUid, ObjectVersionId.Parse(latest.Uid));
+        }
+
         // A programmer error, not a precondition: the caller built the new uid from the latest version it just matched.
         return write.Uid.TrunkVersion == latest.Version + 1
             ? null

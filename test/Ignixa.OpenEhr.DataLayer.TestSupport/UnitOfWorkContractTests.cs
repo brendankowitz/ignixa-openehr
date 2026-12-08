@@ -274,6 +274,45 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenDeletedComposition_WhenDeletedAgainWithItsLatestUid_ThenAlreadyDeletedAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        await CommitAsync(stores, Tenant1, TestWrites.DeleteComposition(ehr.EhrId, compositionUid, 2, TestRm.At(2)));
+        ContributionWrite again = TestWrites.DeleteComposition(ehr.EhrId, compositionUid, 3, TestRm.At(3));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, again, null, CancellationToken.None);
+
+        AlreadyDeletedLatestUid(result, compositionUid).ShouldBe(VersionText(compositionUid, 2));
+        IReadOnlyList<VersionRecord> versions = await stores.VersionedObjects.GetVersionsAsync(
+            Tenant1, ehr.EhrId, compositionUid, CancellationToken.None);
+        versions.Select(v => v.Uid.Value).ShouldBe([VersionText(compositionUid, 1), VersionText(compositionUid, 2)]);
+        (await stores.Contributions.GetAsync(Tenant1, ehr.EhrId, again.Uid, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenDeletedComposition_WhenDeletedAgainWithAStaleUid_ThenNotLatestRatherThanAlreadyDeleted()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        await CommitAsync(stores, Tenant1, TestWrites.DeleteComposition(ehr.EhrId, compositionUid, 2, TestRm.At(2)));
+        ContributionWrite stale = TestWrites.Contribution(
+            ehr.EhrId,
+            TestRm.At(3),
+            [TestWrites.DeleteCompositionVersion(compositionUid, 2, TestRm.At(3), TestRm.VersionId(compositionUid, 1))]);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, stale, null, CancellationToken.None);
+
+        CommitResult.NotLatest notLatest = result.ShouldBeOfType<CommitResult.NotLatest>();
+        notLatest.LatestVersionUid.Value.ShouldBe(VersionText(compositionUid, 2));
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).Count.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task GivenComposition_WhenDeleted_ThenADeletedVersionWithoutDataIsAdded()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();
@@ -780,6 +819,13 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
                 ehr2.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(Guid.NewGuid(), TestRm.At(2))], uid: first.Uid));
 
         committed.Contribution.Uid.ShouldBe(first.Uid);
+    }
+
+    private static string AlreadyDeletedLatestUid(CommitResult result, Guid versionedObjectUid)
+    {
+        CommitResult.AlreadyDeleted deleted = result.ShouldBeOfType<CommitResult.AlreadyDeleted>();
+        deleted.VersionedObjectUid.ShouldBe(versionedObjectUid);
+        return deleted.LatestVersionUid.Value!;
     }
 
     // The status version is built from the content alone: the subject link must come from what the stored status names.

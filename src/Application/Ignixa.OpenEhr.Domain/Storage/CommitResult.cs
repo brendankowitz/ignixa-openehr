@@ -31,9 +31,18 @@ public abstract record CommitResult
 
     /// <summary>
     /// A delete's expected preceding version is not the latest. <paramref name="LatestVersionUid"/> is the latest
-    /// version.
+    /// version. This is checked before <see cref="AlreadyDeleted"/>: a stale delete is NotLatest even when the latest
+    /// version is itself a deletion.
     /// </summary>
     public sealed record NotLatest(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
+
+    /// <summary>
+    /// A delete names the latest version as its expected preceding version, but that version is already a deletion
+    /// (lifecycle state <see cref="OpenEhrTerms.LifecycleDeleted"/>), so there is nothing to delete.
+    /// <paramref name="LatestVersionUid"/> is that deleted latest version. Checked after the stale check (see
+    /// <see cref="NotLatest"/>). The Application answers it as invalid input (HTTP 400, "already deleted").
+    /// </summary>
+    public sealed record AlreadyDeleted(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
 
     /// <summary>An update or delete targets a versioned object that does not exist in the EHR.</summary>
     public sealed record VersionedObjectNotFound(Guid VersionedObjectUid) : CommitResult;

@@ -101,8 +101,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>POST /ehr/{ehr_id}/contribution</c> (no <c>If-Match</c>)</term>
 /// <description>
-/// <see cref="Invalid"/> (any invalid version, audit or contribution uid, or a version whose content and preceding
-/// version are of different kinds): 400; it also lists any content errors when there are both kinds.
+/// <see cref="Invalid"/> (any invalid version, audit or contribution uid, a version whose content and preceding version
+/// are of different kinds, or a delete whose preceding version is the latest and already a deletion): 400; it also lists any content errors when there are both kinds.
 /// <see cref="Unprocessable"/> (only content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, each
 /// error prefixed with its <c>versions[i]</c>): 422. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (a preceding version's
 /// object is not in the EHR): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> or
