@@ -161,6 +161,55 @@ describe('transformMarkdown links', () => {
     assert.match(out, /!\[d\]\(https:\/\/raw\.githubusercontent\.com\/brendankowitz\/ignixa-openehr\/main\/a\.svg\?sanitize=true\)/);
   });
 
+  describe('reference-style images', () => {
+    const RAW = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
+
+    it('resolves a full reference image definition to the raw URL', () => {
+      const out = transform('# T\n\n![diagram][pic]\n\n[pic]: ../../images/my%20pic.png "cap"\n');
+      assert.match(out, /^!\[diagram\]\[pic\]$/m);
+      assert.match(out, new RegExp(`^\\[pic\\]: ${RAW}/images/my%20pic\\.png "cap"$`, 'm'));
+    });
+
+    it('resolves a collapsed reference image definition to the raw URL', () => {
+      const out = transform('# T\n\n![pic][]\n\n[pic]: ../../images/p.png\n');
+      assert.match(out, new RegExp(`^\\[pic\\]: ${RAW}/images/p\\.png$`, 'm'));
+    });
+
+    it('resolves a shortcut reference image definition to the raw URL (label match is case-insensitive)', () => {
+      const out = transform('# T\n\n![Pic]\n\n[pic]: ../../images/p.png\n');
+      assert.match(out, new RegExp(`^\\[pic\\]: ${RAW}/images/p\\.png$`, 'm'));
+    });
+
+    it('resolves a definition that precedes its image use', () => {
+      const out = transform('# T\n\n[pic]: ../../images/p.png\n\n![d][pic]\n');
+      assert.match(out, new RegExp(`^\\[pic\\]: ${RAW}/images/p\\.png$`, 'm'));
+    });
+
+    it('keeps the blob URL for a definition used only by links', () => {
+      const out = transform('# T\n\n[see][doc] and [doc][] and [doc]\n\n[doc]: ../../images/x.png\n');
+      assert.match(out, new RegExp(`^\\[doc\\]: ${REPO}/blob/main/images/x\\.png$`, 'm'));
+    });
+
+    it('ignores a reference image inside a code span or fence', () => {
+      const out = transform('# T\n\n`![d][pic]` [pic]\n\n```\n![d][pic]\n```\n\n[pic]: ../../images/p.png\n');
+      assert.match(out, new RegExp(`^\\[pic\\]: ${REPO}/blob/main/images/p\\.png$`, 'm'));
+    });
+
+    for (const [form, imageUse, linkUse] of [
+      ['full', '![diagram][pic]', '[page][pic]'],
+      ['collapsed', '![pic][]', '[pic][]'],
+      ['shortcut', '![pic]', '[pic]'],
+    ]) {
+      it(`rewrites the ${form} image use inline when its definition is shared with a link use`, () => {
+        const out = transform(`# T\n\n${imageUse} and ${linkUse}\n\n[pic]: ../../images/p.png "cap"\n`);
+        const alt = form === 'full' ? 'diagram' : 'pic';
+        assert.ok(out.includes(`![${alt}](${RAW}/images/p.png "cap")`), out);
+        assert.ok(out.includes(`${linkUse}`), out);
+        assert.match(out, new RegExp(`^\\[pic\\]: ${REPO}/blob/main/images/p\\.png "cap"$`, 'm'));
+      });
+    }
+  });
+
   it('throws when a relative link escapes the repository', () => {
     assert.throws(() => transform('# T\n\n[x](../../../outside.md)\n'), /docs\/adr\/adr-1\.md.*outside/s);
   });

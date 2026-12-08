@@ -66,15 +66,67 @@ const INLINE_LINK = new RegExp(
   String.raw`(!?)\[((?:[^[\]]|\[[^\]]*\])*)\]\(\s*(${DESTINATION})((?:\s+(?:"[^"]*"|'[^']*'))?)\s*\)`,
   'g',
 );
-const REFERENCE_DEFINITION = /^(\s{0,3}\[[^\]]+\]:\s*)(<[^>]*>|\S+)/;
+const REFERENCE_DEFINITION = /^(\s{0,3}\[([^\]]+)\]:\s*)(<[^>]*>|\S+)/;
+// `![alt][ref]`, `![ref][]`, `![ref]` and the link equivalents; a bracket pair followed by `(` is an inline link.
+const REFERENCE_USE = /(!?)\[((?:[^[\]]|\\.)*)\](?:\[([^[\]]*)\])?(?!\()/g;
 
-function rewriteLinks(line, context) {
+const normalizeLabel = (label) => label.trim().replace(/\s+/g, ' ').toLowerCase();
+const unwrapDestination = (destination) => destination.replace(/^<|>$/g, '');
+
+/** Calls `visit(key, match, offset)` for every reference use on a line that is not in a code span or escaped. */
+function forEachReferenceUse(line, references, visit) {
+  const code = codeSpanRanges(line);
+  for (const match of line.matchAll(REFERENCE_USE)) {
+    const [, , text, label] = match;
+    const key = normalizeLabel(label ? label : text);
+    const escaped = match.index > 0 && line[match.index - 1] === '\\';
+    if (!escaped && references.has(key) && !code.some(([start, end]) => match.index >= start && match.index < end)) {
+      visit(key, match);
+    }
+  }
+}
+
+/**
+ * Indexes the reference definitions of a document and how each is used. A definition used only by images
+ * resolves to the raw URL; one shared by an image and a link cannot serve both, so it keeps the link
+ * destination and its image uses are rewritten inline (`split`).
+ */
+function collectReferences(lines, context) {
+  const references = new Map();
+  for (const line of lines) {
+    const definition = REFERENCE_DEFINITION.exec(line);
+    if (definition && !references.has(normalizeLabel(definition[2]))) {
+      const target = unwrapDestination(definition[3]);
+      const title = /^\s+("[^"]*"|'[^']*')\s*$/.exec(line.slice(definition[0].length))?.[1] ?? '';
+      references.set(normalizeLabel(definition[2]), {
+        target,
+        title,
+        imageDestination: resolveTarget(target, context, true),
+        linkDestination: resolveTarget(target, context, false),
+        usedAsImage: false,
+        usedAsLink: false,
+      });
+    }
+  }
+  for (const line of lines) {
+    if (!REFERENCE_DEFINITION.test(line)) {
+      forEachReferenceUse(line, references, (key, match) => {
+        references.get(key)[match[1] ? 'usedAsImage' : 'usedAsLink'] = true;
+      });
+    }
+  }
+  for (const reference of references.values()) {
+    reference.split = reference.usedAsImage && reference.usedAsLink && reference.imageDestination !== reference.linkDestination;
+  }
+  return references;
+}
+
+function rewriteLinks(line, context, references) {
   const code = codeSpanRanges(line);
   const inCode = (offset) => code.some(([start, end]) => offset >= start && offset < end);
-  const unwrap = (destination) => destination.replace(/^<|>$/g, '');
   // An untouched destination keeps its original spelling, including angle brackets.
   const rewrite = (destination, isImage = false) => {
-    const target = unwrap(destination);
+    const target = unwrapDestination(destination);
     const resolved = resolveTarget(target, context, isImage);
     return resolved === target ? destination : resolved;
   };
@@ -82,8 +134,27 @@ function rewriteLinks(line, context) {
   const inline = line.replace(INLINE_LINK, (match, bang, text, destination, title, offset) =>
     inCode(offset) ? match : `${bang}[${text}](${rewrite(destination, bang === '!')}${title})`,
   );
-  // Inline rewriting never moves a reference definition, which starts at column 0 outside any code span.
-  return inline.replace(REFERENCE_DEFINITION, (_, head, destination) => `${head}${rewrite(destination)}`);
+  const definition = REFERENCE_DEFINITION.exec(inline);
+  if (definition) {
+    // Inline rewriting never moves a reference definition, which starts at column 0 outside any code span.
+    const reference = references.get(normalizeLabel(definition[2]));
+    const imageOnly = reference.usedAsImage && !reference.usedAsLink;
+    return inline.replace(REFERENCE_DEFINITION, (_, head, __, destination) => `${head}${rewrite(destination, imageOnly)}`);
+  }
+
+  const uses = [];
+  forEachReferenceUse(inline, references, (key, match) => {
+    if (match[1] && references.get(key).split) {
+      uses.push({ match, reference: references.get(key) });
+    }
+  });
+  let rewritten = inline;
+  for (const { match, reference } of uses.reverse()) {
+    const title = reference.title === '' ? '' : ` ${reference.title}`;
+    const image = `![${match[2]}](${reference.imageDestination}${title})`;
+    rewritten = rewritten.slice(0, match.index) + image + rewritten.slice(match.index + match[0].length);
+  }
+  return rewritten;
 }
 
 /**
@@ -109,6 +180,7 @@ function transformWithTitle(source, { repoRelativePath, syncedPaths }) {
 
   const context = { repoRelativePath, syncedPaths };
   const body = [];
+  const rewritable = new Set(); // indexes into `body` of lines outside code fences
   let title;
   let fence = null;
   for (const line of text.split('\n')) {
@@ -124,15 +196,18 @@ function transformWithTitle(source, { repoRelativePath, syncedPaths }) {
     } else if (title === undefined && /^# \S/.test(line)) {
       title = line.slice(2).trim();
     } else {
-      body.push(rewriteLinks(line, context));
+      rewritable.add(body.length);
+      body.push(line);
     }
   }
   if (title === undefined) {
     throw new Error(`${repoRelativePath}: no H1 ("# Title") found; the sync takes the page title from it`);
   }
+  const references = collectReferences(body.filter((_, index) => rewritable.has(index)), context);
+  const rewrittenBody = body.map((line, index) => (rewritable.has(index) ? rewriteLinks(line, context, references) : line));
 
   const frontmatter = ['---', `title: ${JSON.stringify(title)}`, `editUrl: ${JSON.stringify(`${REPO_URL}/edit/main/${repoRelativePath}`)}`, '---'];
-  return { title, page: `${frontmatter.join('\n')}\n\n${body.join('\n').replace(/^\n+/, '')}` };
+  return { title, page: `${frontmatter.join('\n')}\n\n${rewrittenBody.join('\n').replace(/^\n+/, '')}` };
 }
 
 /**
