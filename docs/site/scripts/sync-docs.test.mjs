@@ -301,6 +301,16 @@ describe('transformMarkdown links', () => {
       assert.ok(out.includes(`[a](${REPO}/blob/main/src/Foo%28Bar.cs) and [b](${REPO}/blob/main/src/x%29.cs#L1)`), out);
     });
 
+    it('keeps a rewritten query that was written with character references when the output is parsed again', () => {
+      const source = '# T\n\n[t](a.md?x=1&amp;copy;) [u](<a.md?y=&amp;amp; z>) ![i](../../p.png?q=&amp;lt;)\n';
+      const query = (node) => node.url.slice(node.url.indexOf('?'));
+      const before = [...parsedNodes(source, 'link'), ...parsedNodes(source, 'image')].map(query);
+      const out = transform(source);
+      const after = [...parsedNodes(out, 'link'), ...parsedNodes(out, 'image')].map(query);
+      assert.deepEqual(after, before, out);
+      assert.deepEqual(before, ['?x=1&copy;', '?y=&amp; z', '?q=&lt;']);
+    });
+
     it('wraps a rewritten destination whose anchor contains a space in angle brackets', () => {
       const out = transform('# T\n\n[a](<adr-2.md#a b>)\n');
       assert.ok(out.includes(`[a](<${ROUTE}#a b>)`), out);
