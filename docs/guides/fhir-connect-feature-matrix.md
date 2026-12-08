@@ -286,7 +286,7 @@ The FHIR type a value is converted to is, in order: the one type the target allo
 | CODE_PHRASE | Coding, code |
 | Integer (an RM integer attribute) | integer, unsignedInt, positiveInt |
 
-Every value goes through the converter. Its issues become `data-type` warnings with the converter issue attached; an unmapped pair (for example DV_CODED_TEXT to Identifier) writes nothing and makes the result `Unmapped`. The engine builds no FHIR value itself.
+Every value goes through the converter. Its issues become `data-type` warnings with the converter issue attached; an unmapped value is not written and makes the result `Unmapped`. The engine builds no FHIR value itself. When the schema fixes the target as `Identifier`, C-DT maps DV_CODED_TEXT to `Identifier.system` from the terminology system and `Identifier.value` from the code string. Plain DV_TEXT supplies only `Identifier.value`; the missing system is reported. Neither pair requires a type hint or display fallback.
 
 For DV_CODED_TEXT or CODE_PHRASE → FHIR `code`, the converter writes the actual `code_string`, not the display text or the ELEMENT's at-code. A bare code cannot retain the terminology, a preferred term, or the DV_CODED_TEXT value text; each loss is reported separately. A populated coded text therefore contributes `Lossy` fidelity even when the code matches the golden exactly. `TemplateTerminologyId` and `PrimitiveCodeText` are not needed in this direction: they supply missing information when reading a FHIR `code` back into openEHR.
 
@@ -295,26 +295,22 @@ An ELEMENT with a null flavour instead of a value is written as a data-absent re
 ### Acceptance
 
 - **Blood pressure.** The canonical derivative `vendor/openfhir-fixtures/ported/blood_pressure/blood-pressure.composition.json` (validated against `Blood Pressure.opt` with no issue) mapped with template `Blood Pressure` satisfies every assertion of openFHIR's `BloodPressureToFhirTest` (3 Observations, body site, component counts and LOINC codes, quantities, interpretations, performer), with one approved representation difference: openFHIR asserts the six quantity values with `BigDecimal.toPlainString()` as "501.0" etc. (core BloodPressureToFhirTest.java:105-141 at 554a83b5), and the engine writes 501. The ".0" comes from Java printing a double, not from the source: the derivative declares no DV_QUANTITY.precision, and the values are asserted exactly equal. When DV_QUANTITY.precision is absent the engine places no requirement on the decimal scale of `Quantity.value`; a test fails if a precision is ever added to the fixture. No assertion is excluded for the removed `feederAudit` mappings: none depends on them. The Bundle serializes through Ignixa (`FhirJson.ToJson`).
-- **KDS Laborbericht parity.** The 11 pairs of openFHIR's `LaborberichtToFHIRTest` are mapped with `vendor/openfhir-fixtures/ported/kds-laborbericht` (conversion option `TerminologyIdVersionFormat.Parenthetical`, as the fixtures write `system (version)`) and compared strictly with the goldens: lines whose first token is `//` are removed, key order is ignored, arrays are ordered, numbers compare by exact value (from their JSON text: 17 equals 17.0, 1e-400 is not 0), nulls equal nulls, and every missing or extra member is a difference with its JSON pointer. The structure matches in all 11 pairs (resource types and counts, contained numbering, every reference, every analyte, specimen and encounter). The remaining differences all come from the data-type converter and are listed in `test/Ignixa.OpenEhr.FhirConnect.Tests/Engine/KdsParityExceptions.cs`, entry by entry (file, pointer, expected, actual, reason). An entry that no longer occurs fails the test, and each category has a guard in `DataTypeGapGuardTests` that fails once the converter changes.
+- **KDS Laborbericht parity.** The 11 pairs of openFHIR's `LaborberichtToFHIRTest` are mapped with `vendor/openfhir-fixtures/ported/kds-laborbericht` and compared strictly with the goldens: lines whose first token is `//` are removed, key order is ignored, arrays are ordered, numbers compare by exact value, and every missing or extra member is a difference with its JSON pointer.
 
-| List | Entries | Status |
+**Decision R3: openFHIR-compatible output is a configuration choice.** Only the KDS acceptance context opts into the two fallbacks through `ToFhirContext.ConversionOptions`. It also keeps `TerminologyIdVersionFormat.Parenthetical` because the fixtures use `system (version)`. The engine defaults remain the IG defaults.
+
+| Option | IG default | KDS acceptance |
 | --- | --- | --- |
-| Approved exceptions | 2, both in `KDS_Laborbericht_bundle.json`: `/entry/0/resource/contained/1/receivedTime` and `/entry/0/resource/contained/2/issued` | **Decision R4 (2026-12-09):** golden is invalid FHIR R4: dateTime/instant with time requires an offset. Both fields are omitted; no offset is invented. |
-| Remaining pins | 212, below | **Not approved.** These stay pinned until Merlin's p8c is merged and the KDS mapping is rechecked. |
+| `CodingDisplay` | `PreferredTermOnly`: without a preferred term, the defining coding of a CodeableConcept has no `display`. | `FallbackToValue`: if the preferred term is absent or empty, use non-empty `DV_CODED_TEXT.value` as the display. The value also remains in `CodeableConcept.text`. Other codings are unchanged. |
+| `QuantityUnit` | `DisplayNameOnly`: without `units_display_name`, a Quantity has no `unit`. | `FallbackToUnits`: if the display name is absent or blank, also write the coded `units` as `unit`. `Quantity.code` and `system` are unchanged. This applies to Quantity, SimpleQuantity and Range bounds. |
 
-The approval test checks the complete two-entry list. The offset guard still checks both `dateTime` and `instant`, and the stale-entry test still requires both differences to occur.
+The Encounter case identifier matches without either fallback: `Encounter.identifier` is already an `Identifier` target, so the engine selects the coded-text conversion from the schema. There are **zero pending pins**.
 
-Not approved, by category:
+**Decision R4 (2026-12-09):** the only approved differences are `/entry/0/resource/contained/1/receivedTime` and `/entry/0/resource/contained/2/issued` in `KDS_Laborbericht_bundle.json`. The golden is invalid FHIR R4: dateTime/instant with time requires an offset. Both fields are omitted; no offset is invented. The approval test checks the exact two entries, the offset guard covers both types, and the stale-entry test requires both differences to occur.
 
-| Category | Pointers | Count | Cause |
-| --- | --- | --- | --- |
-| Encounter identifier | `/entry/0/resource/contained/0/identifier/0/system` and `/value` in every pair | 22 | The case-identification DV_CODED_TEXT maps to `Encounter.identifier`; the converter has no DV_CODED_TEXT to Identifier mapping (openFHIR copies the coding's system and code). |
-| Coding.display | `.../coding/N/display` of DiagnosticReport.code and of every contained CodeableConcept (Specimen type, collection method, body site and fasting status; analyte code, interpretation and method) | 156 | openFHIR copies DV_CODED_TEXT.value into each Coding.display; the converter writes display only from CODE_PHRASE.preferred_term. CodeableConcept.text holds the value and matches. |
-| Quantity.unit | `/entry/0/resource/contained/N/valueQuantity/unit` of every analyte with a quantity | 34 | openFHIR copies DV_QUANTITY.units into Quantity.unit; the converter writes unit only from units_display_name. Quantity.code and system match. |
+`DiagnosticReport.status` matches in all 11 pairs with **zero status exceptions**: `final` in patients 1–10 and `registered` in the bundle fixture. Each conversion reports the dropped `DV_CODED_TEXT.defining_code.terminology_id` and `DV_CODED_TEXT.value`. The ten patient results are `Lossy` despite matching the FHIR goldens; the aggregate result is `Unmapped` because its two timestamps cannot be written.
 
-`DiagnosticReport.status` matches in all 11 pairs with **zero status exceptions**: `final` in patients 1–10 and `registered` in the bundle fixture. `items[at0005]` selects the status ELEMENT; its `defining_code.code_string` already contains the FHIR status. Each conversion reports the dropped `DV_CODED_TEXT.defining_code.terminology_id` and `DV_CODED_TEXT.value`. Status alone is `Lossy`; the full KDS result is still `Unmapped` because other conversions, including Encounter.identifier, are unmapped.
-
-Remaining differences per pair: patient-1 28, patient-2 21, patient-5 20, patients 3, 4, 6, 7, 8, 9 and 10 19 each, `KDS_Laborbericht_bundle.json` 12.
+Differences per pair with the KDS options: patients 1–10 **0 each**; `KDS_Laborbericht_bundle.json` **2**, both approved.
 
 ### Not supported in v0.1
 
@@ -324,5 +320,4 @@ Remaining differences per pair: patient-1 28, patient-2 21, patient-5 20, patien
 - Writes into a Bundle start model other than `Bundle.entry.resource` through a `reference`.
 - `as(ResourceType)` on a Reference element (`performer.as(Organization)`), a cast to the referenced resource's type: it is not treated as a reference-target cast. The writer refuses the step (`fhir-schema`, the issue's FHIR path ends at the cast) and the engine surfaces that issue; nothing below it is written. Use `as(Reference)` or `reference` with `resourceType`.
 - Everything the loader rejects (`link`, `mappingCode`, `conceptmap`, operational mappings, `DOSAGE`, `with.value` with a reference, slot or manual).
-- Value shaping the data-type converter does not do: the engine builds no FHIR value itself, so openFHIR's cross-type population (a coded text into an Identifier, a display copied from the text, a unit copied from the units) does not happen.
 - Known limitation: a DV_QUANTITY that carries `precision` does not set the decimal scale of `Quantity.value` (the converter writes the RM double, so 501 with precision 1 is still 501; it records the precision in an extension). Honouring precision in `Quantity.value` is the data-type converter's job (C-DT, Merlin), not the engine's.
