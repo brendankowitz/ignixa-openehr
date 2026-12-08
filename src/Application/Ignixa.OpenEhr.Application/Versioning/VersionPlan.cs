@@ -23,7 +23,7 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <param name="Kind">The kind the target must have.</param>
 /// <param name="TargetUid">
 /// The versioned object to version: null for a create, and for an update of the EHR's own EHR_STATUS through its route
-/// (the committer resolves it from the EHR).
+/// when the EHR was not found while planning (the committer then resolves it from the EHR).
 /// </param>
 /// <param name="PrecedingVersionUid">The version the caller says is the latest; null exactly for a create.</param>
 /// <param name="Data">
@@ -84,15 +84,23 @@ internal sealed record VersionPlan(
             VersionOperation.Delete, VersionedObjectKind.Composition, preceding!.ObjectUid, preceding.Uid, null, a, KindFromRoute: true));
     }
 
-    public static OpenEhrResult<VersionPlan> EhrStatusUpdate(ObjectVersionId precedingVersionUid, EhrStatus status, AuditInput audit)
+    /// <summary>
+    /// Plans an update of the EHR's own EHR_STATUS through its route. <paramref name="statusUid"/> is the EHR's status
+    /// (null when the EHR was not found): the declared uid is checked against it here, with the other request errors,
+    /// so a uid that does not name the status is invalid input even when the content is also unprocessable.
+    /// </summary>
+    public static OpenEhrResult<VersionPlan> EhrStatusUpdate(
+        Guid? statusUid, ObjectVersionId precedingVersionUid, EhrStatus status, AuditInput audit)
     {
+        ArgumentNullException.ThrowIfNull(status);
         List<string> errors = [];
         List<string> contentErrors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
+        AddError(errors, CheckDeclaredUid(status, statusUid));
         EhrStatusRules.Check(status, contentErrors);
         EhrStatus? data = ValidatedCopy(status, VersionOperation.Update, contentErrors);
         return Combine(errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.EhrStatus, null, preceding!.Uid, data, a, KindFromRoute: true));
+            VersionOperation.Update, VersionedObjectKind.EhrStatus, statusUid, preceding!.Uid, data, a, KindFromRoute: true));
     }
 
     /// <summary>
@@ -128,9 +136,10 @@ internal sealed record VersionPlan(
     /// OBJECT_VERSION_ID whose object id is the object, or a HIER_OBJECT_ID that is the object's bare UUID (UUIDs compare
     /// case-insensitively). A HIER_OBJECT_ID with an extension is rejected even when its root is the object, since this
     /// server mints versioned object uids without one, so <c>uuid::ext</c> names a different object. Returns the error,
-    /// or null when the content has no uid or names <paramref name="target"/>. The server replaces the uid either way.
+    /// or null when the content has no uid or names <paramref name="target"/>. When the target is not known (null), only
+    /// a uid that can name no object of this server is an error. The server replaces the uid either way.
     /// </summary>
-    public static string? CheckDeclaredUid(Locatable data, Guid target)
+    public static string? CheckDeclaredUid(Locatable data, Guid? target)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (data.Uid is not { } uid)
@@ -145,7 +154,7 @@ internal sealed record VersionPlan(
             _ => null,
         };
         string type = data is EhrStatus ? "EHR_STATUS" : "COMPOSITION";
-        return Guid.TryParse(objectId, out Guid named) && named == target
+        return Guid.TryParse(objectId, out Guid named) && (target is null || named == target)
             ? null
             : $"{type}.uid does not name the versioned object being updated.";
     }

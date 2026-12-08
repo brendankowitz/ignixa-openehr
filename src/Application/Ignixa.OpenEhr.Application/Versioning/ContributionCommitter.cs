@@ -241,8 +241,9 @@ internal sealed class ContributionCommitter
                 [$"The version's content and its preceding version are of different kinds ({kind}, {VersionedObjectReader.Describe(latest.Kind)})."]);
         }
 
-        // Plans whose target is known up front check the content uid when they are made; the EHR_STATUS route names
-        // no target, so its content uid is checked here against the EHR's own status, before the preceding version.
+        // Plans whose target is known up front check the content uid when they are made (the EHR_STATUS route reads its
+        // EHR's status for that). Only an EHR_STATUS route plan made while the EHR did not exist yet names no target: its
+        // content uid is checked here against the status of the EHR created since, before the preceding version.
         if (plan.TargetUid is null && plan.Data is { } data && VersionPlan.CheckDeclaredUid(data, target) is { } uidError)
         {
             return new OpenEhrProblem.Invalid([uidError]);

@@ -157,6 +157,64 @@ public sealed class UnprocessableContentTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.Count.ShouldBe(2);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenEhrStatusUidNotNamingTheStatusAndMissingAMandatoryAttribute_WhenUpdatingIt_ThenInvalidListsTheUidErrorFirst(
+        bool withExtension)
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        int commits = _app.UnitOfWork.Commits.Count;
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.Name = null;
+        status.Uid = withExtension
+            ? HierObjectId.Parse($"{ehr.EhrStatus.Uid.ObjectIdPart}::some-extension")
+            : HierObjectId.Parse("5d0c2a8e-2f61-4b55-9a1e-7f3b9c4d2e10");
+
+        OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
+            new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.Count.ShouldBe(2);
+        errors[0].ShouldStartWith("EHR_STATUS.uid");
+        errors[1].ShouldStartWith("/name: ");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenEhrStatusUidNamingTheStatusAndMissingAMandatoryAttribute_WhenUpdatingIt_ThenUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.Name = null;
+        status.Uid = HierObjectId.Parse(ehr.EhrStatus.Uid.ObjectIdPart);
+
+        OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
+            new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
+
+        ShouldBeUnprocessable(result.Problem).ShouldHaveSingleItem().ShouldStartWith("/name: ");
+    }
+
+    // Without the EHR the uid cannot be compared with its status, but a uid that names no object of this server is
+    // malformed whatever the EHR, and a request error.
+    [Fact]
+    public async Task GivenUnknownEhrAndAnExtendedEhrStatusUidAndMissingAMandatoryAttribute_WhenUpdatingIt_ThenInvalidListsTheUidErrorFirst()
+    {
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.Name = null;
+        var statusUid = Guid.NewGuid();
+        status.Uid = HierObjectId.Parse($"{statusUid:D}::some-extension");
+
+        OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
+            new UpdateEhrStatusCommand(Tenant, Guid.NewGuid(), OpenEhrTestRm.VersionId(statusUid, 1), status, AuditInput.Empty),
+            CancellationToken.None);
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.Count.ShouldBe(2);
+        errors[0].ShouldStartWith("EHR_STATUS.uid");
+        errors[1].ShouldStartWith("/name: ");
+    }
+
     private static IReadOnlyList<string> ShouldBeUnprocessable(OpenEhrProblem problem) =>
         problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors;
 
