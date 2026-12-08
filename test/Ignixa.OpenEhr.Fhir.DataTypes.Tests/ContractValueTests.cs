@@ -64,6 +64,20 @@ public class ContractValueTests
         new ConversionOptions().FhirVersion.ShouldBe(FhirVersion.R4);
     }
 
+    [Fact]
+    public void GivenDefaultOptions_WhenRead_ThenCodingDisplayAndQuantityUnitKeepTheStrictForms()
+    {
+        ConversionOptions.Default.CodingDisplay.ShouldBe(CodingDisplayPolicy.PreferredTermOnly);
+        ConversionOptions.Default.QuantityUnit.ShouldBe(QuantityUnitPolicy.DisplayNameOnly);
+    }
+
+    [Fact]
+    public void GivenUndefinedPolicyValue_WhenSettingCodingDisplayOrQuantityUnit_ThenArgumentOutOfRangeIsThrown()
+    {
+        Should.Throw<ArgumentOutOfRangeException>(() => ConversionOptions.Default with { CodingDisplay = (CodingDisplayPolicy)42 });
+        Should.Throw<ArgumentOutOfRangeException>(() => ConversionOptions.Default with { QuantityUnit = (QuantityUnitPolicy)42 });
+    }
+
     [Theory]
     [InlineData(FhirVersion.Stu3)]
     [InlineData(FhirVersion.R4B)]
