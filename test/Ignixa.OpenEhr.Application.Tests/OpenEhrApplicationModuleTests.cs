@@ -79,11 +79,74 @@ public sealed class OpenEhrApplicationModuleTests
         container.Resolve<ISystemIdProvider>().GetSystemId(new TenantId(3)).ShouldBe("configured");
     }
 
+    [Fact]
+    public void GivenAnInvalidDefaultSystemId_WhenBuildingTheContainer_ThenBuildThrowsBeforeAnyHandlerIsResolved()
+    {
+        ContainerBuilder builder = BuilderWith(new OpenEhrApplicationOptions { DefaultSystemId = "not a uid" });
+
+        ArgumentException invalid = InnermostArgumentException(Should.Throw<Exception>(() => builder.Build()));
+
+        invalid.Message.ShouldContain(nameof(OpenEhrApplicationOptions.DefaultSystemId));
+    }
+
+    [Fact]
+    public void GivenAnInvalidTenantSystemId_WhenBuildingTheContainer_ThenBuildThrowsBeforeAnyHandlerIsResolved()
+    {
+        var options = new OpenEhrApplicationOptions();
+        options.TenantSystemIds[3] = "tenant::with-extension";
+        ContainerBuilder builder = BuilderWith(options);
+
+        ArgumentException invalid = InnermostArgumentException(Should.Throw<Exception>(() => builder.Build()));
+
+        invalid.Message.ShouldContain("TenantSystemIds[3]");
+    }
+
+    [Fact]
+    public void GivenTheHostsOwnSystemIdProvider_WhenBuildingWithInvalidOptions_ThenTheConfiguredProviderIsNeitherRegisteredNorBuilt()
+    {
+        var hostProvider = new FixedSystemIdProvider();
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(new OpenEhrApplicationOptions { DefaultSystemId = "not a uid" });
+        builder.RegisterInstance(hostProvider).As<ISystemIdProvider>();
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+
+        using IContainer container = builder.Build();
+
+        container.Resolve<ISystemIdProvider>().ShouldBeSameAs(hostProvider);
+    }
+
+    private static ContainerBuilder BuilderWith(OpenEhrApplicationOptions options)
+    {
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(options);
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+        return builder;
+    }
+
+    // Autofac wraps an activation failure; the provider's own ArgumentException is the innermost one.
+    private static ArgumentException InnermostArgumentException(Exception exception)
+    {
+        ArgumentException? found = null;
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            found = current as ArgumentException ?? found;
+        }
+
+        return found.ShouldNotBeNull();
+    }
+
     private static IContainer BuildContainer()
     {
         var builder = new ContainerBuilder();
         builder.RegisterModule<OpenEhrApplicationModule>();
         builder.RegisterModule<InMemoryDataLayerModule>();
         return builder.Build();
+    }
+
+    private sealed class FixedSystemIdProvider : ISystemIdProvider
+    {
+        public string GetSystemId(TenantId tenantId) => "host-system";
     }
 }
