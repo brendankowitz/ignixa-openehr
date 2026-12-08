@@ -3,8 +3,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sidebar } from '../sidebar.mjs';
+import { distPageFor, listSyncedSources } from './sync-docs.mjs';
 
 const siteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = path.resolve(siteRoot, '..', '..');
 const dist = path.join(siteRoot, 'dist');
 const syncedDocsRoot = path.join(siteRoot, 'src', 'content', 'docs');
 
@@ -43,6 +45,16 @@ for (const route of new Set(sidebarRoutes(sidebar))) {
   }
 }
 
+for (const { repoRelativePath } of await listSyncedSources(repoRoot)) {
+  const page = distPageFor(repoRelativePath);
+  if ((await readIfPresent(path.join(dist, page))) === undefined) {
+    problems.push(`missing page for synced source ${repoRelativePath}: dist/${page}`);
+  }
+}
+if ((await readIfPresent(path.join(dist, 'adr', 'index.html'))) === undefined) {
+  problems.push('missing generated ADR index: dist/adr/index.html');
+}
+
 for (const route of SYNCED_PAGES) {
   const html = await readIfPresent(path.join(dist, route, 'index.html'));
   const source = await readIfPresent(path.join(syncedDocsRoot, `${route}.md`));
@@ -62,4 +74,4 @@ if (problems.length > 0) {
   console.error(`check-build: ${problems.length} problem(s):\n- ${problems.join('\n- ')}`);
   process.exit(1);
 }
-console.log(`check-build: ok (${SYNCED_PAGES.length} synced pages and all sidebar entries present in dist/)`);
+console.log(`check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc, and all sidebar entries present in dist/)`);

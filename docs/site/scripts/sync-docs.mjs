@@ -201,6 +201,25 @@ async function assertGeneratedDirIsNotLinked(siteRoot, dir) {
   }
 }
 
+/** Path (relative to `dist/`) of the page the build writes for a synced source, e.g. `adr/foo/index.html`. */
+export function distPageFor(repoRelativePath) {
+  return `${routeFor(repoRelativePath).slice(SITE_BASE.length)}index.html`;
+}
+
+/**
+ * Every markdown file the sync publishes (docs/adr/** and docs/guides/**), sorted by repo-relative path.
+ * @returns {Promise<{ repoRelativePath: string, file: string }[]>} posix repo-relative path plus absolute file path
+ */
+export async function listSyncedSources(repoRoot) {
+  const sources = [];
+  for (const dir of SOURCE_DIRS) {
+    for (const file of await listMarkdown(path.join(repoRoot, 'docs', dir))) {
+      sources.push({ repoRelativePath: posixRelative(repoRoot, file), file });
+    }
+  }
+  return sources.sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath));
+}
+
 /**
  * Regenerates `<siteRoot>/src/content/docs/{adr,guides}` from `<repoRoot>/docs/{adr,guides}`.
  * Every source is transformed before anything is deleted, so a failing file leaves the previous output intact.
@@ -208,13 +227,7 @@ async function assertGeneratedDirIsNotLinked(siteRoot, dir) {
  * @throws {Error} if a generated directory, or any directory above it inside the site, is a link
  */
 export async function syncDocs({ repoRoot, siteRoot }) {
-  const sources = [];
-  for (const dir of SOURCE_DIRS) {
-    for (const file of await listMarkdown(path.join(repoRoot, 'docs', dir))) {
-      sources.push({ repoRelativePath: posixRelative(repoRoot, file), file });
-    }
-  }
-  sources.sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath));
+  const sources = await listSyncedSources(repoRoot);
 
   const collision = sources.find((s) => routeFor(s.repoRelativePath) === routeFor('docs/adr/index.md'));
   if (collision) {

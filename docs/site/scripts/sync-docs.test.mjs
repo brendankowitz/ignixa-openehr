@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, readdir } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { buildAdrIndex, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
+import { buildAdrIndex, distPageFor, listSyncedSources, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
 const synced = new Set([
@@ -14,6 +14,35 @@ const synced = new Set([
 ]);
 const transform = (source, repoRelativePath = 'docs/adr/adr-1.md') =>
   transformMarkdown(source, { repoRelativePath, syncedPaths: synced });
+
+describe('listSyncedSources', () => {
+  it('enumerates every markdown file under docs/adr and docs/guides, sorted, and nothing else', async () => {
+    const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-list-'));
+    try {
+      for (const rel of ['docs/adr/b.md', 'docs/adr/A.MD', 'docs/guides/sub/g.md', 'docs/guides/note.txt', 'docs/other/x.md', 'docs/adr/deep/d.md']) {
+        const file = path.join(repoRoot, rel);
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, '# x\n');
+      }
+      const sources = await listSyncedSources(repoRoot);
+      assert.deepEqual(
+        sources.map((s) => s.repoRelativePath),
+        ['docs/adr/A.MD', 'docs/adr/b.md', 'docs/adr/deep/d.md', 'docs/guides/sub/g.md'],
+      );
+      assert.equal(sources[0].file, path.join(repoRoot, 'docs', 'adr', 'A.MD'));
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('distPageFor', () => {
+  it('maps a synced source to the page file the build writes', () => {
+    assert.equal(distPageFor('docs/adr/ADR-1-Name.md'), 'adr/adr-1-name/index.html');
+    assert.equal(distPageFor('docs/guides/sub/index.md'), 'guides/sub/index.html');
+    assert.equal(distPageFor('docs/guides/Matrix.md'), 'guides/matrix/index.html');
+  });
+});
 
 describe('routeFor', () => {
   it('lower-cases the path and drops .md', () => {
