@@ -143,6 +143,34 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenEhrStatusNamingASubject_WhenTheNewEhrIsCommitted_ThenItIsLinkedToTheSubjectTheStatusNamesAndNoOther()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+
+        await CommitAsync(stores, Tenant1, NewEhrWithStatus(ehrId, TestRm.EhrStatus(SubjectA)));
+
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(ehrId);
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectB, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenSubjectLinkedToAnotherEhr_WhenANewEhrIsCommittedWithAStatusNamingIt_ThenSubjectAlreadyLinkedAndNoEhrIsCreated()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var firstEhrId = Guid.NewGuid();
+        var secondEhrId = Guid.NewGuid();
+        await CommitAsync(stores, Tenant1, NewEhrWithStatus(firstEhrId, TestRm.EhrStatus(SubjectA)));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(
+            Tenant1, NewEhrWithStatus(secondEhrId, TestRm.EhrStatus(SubjectA)), null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectAlreadyLinked(SubjectA, firstEhrId));
+        (await stores.Ehrs.GetAsync(Tenant1, secondEhrId, CancellationToken.None)).ShouldBeNull();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(firstEhrId);
+    }
+
+    [Fact]
     public async Task GivenCompositionVersions_WhenUpdatedTwice_ThenTheChainRunsOneToThree()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();
@@ -752,5 +780,25 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
                 ehr2.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(Guid.NewGuid(), TestRm.At(2))], uid: first.Uid));
 
         committed.Contribution.Uid.ShouldBe(first.Uid);
+    }
+
+    // The status version is built from the content alone: the subject link must come from what the stored status names.
+    private static ContributionWrite NewEhrWithStatus(Guid ehrId, EhrStatus status)
+    {
+        var statusUid = Guid.NewGuid();
+        ObjectVersionId uid = TestRm.VersionId(statusUid, 1);
+        status.Uid = uid;
+        DateTimeOffset time = TestRm.At(1);
+        var version = new VersionWrite(
+            VersionedObjectKind.EhrStatus,
+            statusUid,
+            VersionOperation.Create,
+            uid,
+            null,
+            TestRm.Audit(time),
+            OpenEhrTerms.Complete,
+            time,
+            status);
+        return TestWrites.Contribution(ehrId, time, [version], new NewEhrWrite(ehrId, TestRm.SystemId, time));
     }
 }

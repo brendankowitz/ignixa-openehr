@@ -55,7 +55,7 @@ internal sealed class TenantState
                 versions.Add(StoredVersion.From(contribution.Uid, contribution.EhrId, write));
             }
 
-            failure = CheckSubjects(contribution) ?? CheckReceipt(ingestion);
+            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion);
             if (failure is not null)
             {
                 return failure;
@@ -321,16 +321,16 @@ internal sealed class TenantState
                 nameof(contribution));
     }
 
-    private CommitResult? CheckSubjects(ContributionWrite contribution)
+    // The subjects are the ones captured with the versions' JSON, so the link checked and set is the one the stored status names.
+    private CommitResult? CheckSubjects(Guid ehrId, List<StoredVersion> versions)
     {
-        foreach (VersionWrite write in contribution.Versions)
+        foreach (StoredVersion version in versions)
         {
-            if (write.Kind == VersionedObjectKind.EhrStatus
-                && write.Subject is not null
-                && _ehrBySubject.TryGetValue(write.Subject, out Guid linkedEhrId)
-                && linkedEhrId != contribution.EhrId)
+            if (version.Subject is not null
+                && _ehrBySubject.TryGetValue(version.Subject, out Guid linkedEhrId)
+                && linkedEhrId != ehrId)
             {
-                return new CommitResult.SubjectAlreadyLinked(write.Subject, linkedEhrId);
+                return new CommitResult.SubjectAlreadyLinked(version.Subject, linkedEhrId);
             }
         }
 
@@ -380,7 +380,7 @@ internal sealed class TenantState
 
         if (write.Kind == VersionedObjectKind.EhrStatus)
         {
-            SetSubject(version.EhrId, write.Subject);
+            SetSubject(version.EhrId, version.Subject);
         }
     }
 

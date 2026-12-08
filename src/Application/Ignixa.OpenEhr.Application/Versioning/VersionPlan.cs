@@ -23,8 +23,10 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// (the committer resolves it from the EHR).
 /// </param>
 /// <param name="PrecedingVersionUid">The version the caller says is the latest; null exactly for a create.</param>
-/// <param name="Data">The content; null exactly for a delete.</param>
-/// <param name="Subject">For an EHR_STATUS, the subject to link the EHR to; null removes the link.</param>
+/// <param name="Data">
+/// The content; null exactly for a delete. For an EHR_STATUS, the subject the EHR is linked to is the one this copy names
+/// (see <c>VersionWrite.Subject</c>); it is not carried separately.
+/// </param>
 /// <param name="Audit">The resolved commit audit and lifecycle state.</param>
 /// <param name="KindFromRoute">
 /// Whether the route asserted <paramref name="Kind"/> (a target of another kind is then "not found"), rather than the
@@ -36,7 +38,6 @@ internal sealed record VersionPlan(
     Guid? TargetUid,
     ObjectVersionId? PrecedingVersionUid,
     Locatable? Data,
-    SubjectKey? Subject,
     VersionAudit Audit,
     bool KindFromRoute)
 {
@@ -45,16 +46,16 @@ internal sealed record VersionPlan(
         List<string> errors = [];
         Composition? data = ValidatedCopy(composition, VersionOperation.Create, errors);
         return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
-            VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, null, a, KindFromRoute: true));
+            VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> NewEhrStatus(EhrStatus status, AuditInput audit)
     {
         List<string> errors = [];
-        SubjectKey? subject = EhrStatusRules.Check(status, errors);
+        EhrStatusRules.Check(status, errors);
         EhrStatus? data = ValidatedCopy(status, VersionOperation.Create, errors);
         return Combine(errors, VersionOperation.Create, audit, a => new VersionPlan(
-            VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, data, subject, a, KindFromRoute: true));
+            VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, data, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> CompositionUpdate(
@@ -66,7 +67,7 @@ internal sealed record VersionPlan(
         AddError(errors, CheckDeclaredUid(composition, targetUid));
         Composition? data = ValidatedCopy(composition, VersionOperation.Update, errors);
         return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, data, null, a, KindFromRoute: true));
+            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, data, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> CompositionDelete(ObjectVersionId precedingVersionUid, AuditInput audit)
@@ -74,17 +75,17 @@ internal sealed record VersionPlan(
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
         return Combine(errors, VersionOperation.Delete, audit, a => new VersionPlan(
-            VersionOperation.Delete, VersionedObjectKind.Composition, preceding!.ObjectUid, preceding.Uid, null, null, a, KindFromRoute: true));
+            VersionOperation.Delete, VersionedObjectKind.Composition, preceding!.ObjectUid, preceding.Uid, null, a, KindFromRoute: true));
     }
 
     public static OpenEhrResult<VersionPlan> EhrStatusUpdate(ObjectVersionId precedingVersionUid, EhrStatus status, AuditInput audit)
     {
         List<string> errors = [];
         Preceding? preceding = ReadPreceding(precedingVersionUid, errors);
-        SubjectKey? subject = EhrStatusRules.Check(status, errors);
+        EhrStatusRules.Check(status, errors);
         EhrStatus? data = ValidatedCopy(status, VersionOperation.Update, errors);
         return Combine(errors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.EhrStatus, null, preceding!.Uid, data, subject, a, KindFromRoute: true));
+            VersionOperation.Update, VersionedObjectKind.EhrStatus, null, preceding!.Uid, data, a, KindFromRoute: true));
     }
 
     /// <summary>
@@ -109,9 +110,9 @@ internal sealed record VersionPlan(
             AddError(errors, CheckDeclaredUid(input.Data, preceding.ObjectUid));
         }
 
-        (VersionedObjectKind kind, Locatable? data, SubjectKey? subject) = ReadContributionData(operation, input.Data, errors);
+        (VersionedObjectKind kind, Locatable? data) = ReadContributionData(operation, input.Data, errors);
         return Combine(errors, operation, input.Audit, a => new VersionPlan(
-            operation, kind, preceding?.ObjectUid, preceding?.Uid, data, subject, a, KindFromRoute: false));
+            operation, kind, preceding?.ObjectUid, preceding?.Uid, data, a, KindFromRoute: false));
     }
 
     /// <summary>
@@ -233,18 +234,18 @@ internal sealed record VersionPlan(
         return ReadPreceding(uid, errors);
     }
 
-    private static (VersionedObjectKind Kind, Locatable? Data, SubjectKey? Subject) ReadContributionData(
+    private static (VersionedObjectKind Kind, Locatable? Data) ReadContributionData(
         VersionOperation operation, Locatable? data, List<string> errors)
     {
         switch (operation, data)
         {
             case (VersionOperation.Delete, _):
-                return (VersionedObjectKind.Composition, null, null);
+                return (VersionedObjectKind.Composition, null);
             case (_, Composition composition):
-                return (VersionedObjectKind.Composition, ValidatedCopy(composition, operation, errors), null);
+                return (VersionedObjectKind.Composition, ValidatedCopy(composition, operation, errors));
             case (VersionOperation.Update, EhrStatus status):
-                SubjectKey? subject = EhrStatusRules.Check(status, errors);
-                return (VersionedObjectKind.EhrStatus, ValidatedCopy(status, operation, errors), subject);
+                EhrStatusRules.Check(status, errors);
+                return (VersionedObjectKind.EhrStatus, ValidatedCopy(status, operation, errors));
             case (_, EhrStatus):
                 errors.Add("An EHR_STATUS is created only with its EHR; a contribution can only update it.");
                 break;
@@ -256,7 +257,7 @@ internal sealed record VersionPlan(
                 break;
         }
 
-        return (VersionedObjectKind.Composition, null, null);
+        return (VersionedObjectKind.Composition, null);
     }
 
     // The uid is rebuilt into a private, canonical copy (see CanonicalVersionUid), so later changes to the caller's object

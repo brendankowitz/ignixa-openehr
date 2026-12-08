@@ -5,7 +5,11 @@
 
 namespace Ignixa.OpenEhr.Domain.Storage;
 
-/// <summary>Reads the subject links of EHRs (EHR_STATUS subject to EHR id). Links change through EHR_STATUS writes.</summary>
+/// <summary>
+/// Reads the subject links of EHRs (EHR_STATUS subject to EHR id). Links change through EHR_STATUS writes: an EHR is
+/// linked to the subject its latest EHR_STATUS names (<see cref="VersionWrite.Subject"/>, derived from the stored status),
+/// never to a key given separately.
+/// </summary>
 public interface ISubjectLinkStore
 {
     /// <summary>Gets the id of the tenant's EHR linked to <paramref name="subject"/>, or null if none is.</summary>

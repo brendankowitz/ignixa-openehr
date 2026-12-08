@@ -88,8 +88,7 @@ public static class OpenEhrTestWrites
             OpenEhrTestRm.Audit(time),
             OpenEhrTerms.Complete,
             time,
-            WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable), uid),
-            subject);
+            WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable), uid));
     }
 
     public static VersionWrite UpdateEhrStatusVersion(
@@ -110,8 +109,7 @@ public static class OpenEhrTestWrites
             OpenEhrTestRm.Audit(time, OpenEhrTerms.Modification, OpenEhrTerms.ModificationRubric),
             OpenEhrTerms.Complete,
             time,
-            WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable), uid),
-            subject);
+            WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable), uid));
     }
 
     /// <summary>Wraps <paramref name="versions"/> in a contribution to <paramref name="ehrId"/>.</summary>

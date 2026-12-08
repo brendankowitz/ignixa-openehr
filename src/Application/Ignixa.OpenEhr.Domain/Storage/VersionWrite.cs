@@ -17,7 +17,9 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// objects or the objects a reader gets does not affect the write. Whether the expected preceding version is still the
 /// latest is decided by the store at commit time, comparing the uids ordinally, as whole strings: callers pass object ids
 /// in their canonical lower-case <c>D</c> form (as the server assigns them), and an expected preceding version that
-/// differs from the latest only in case (of the object id or the creating system id) is a conflict.
+/// differs from the latest only in case (of the object id or the creating system id) is a conflict. The subject an
+/// EHR_STATUS write links its EHR to is not a separate input: it is read from the status itself (see
+/// <see cref="Subject"/>), so a store can never index a subject other than the one the stored status names.
 /// </summary>
 public sealed record VersionWrite
 {
@@ -35,8 +37,10 @@ public sealed record VersionWrite
     /// <param name="commitAudit">The version's commit audit.</param>
     /// <param name="lifecycleState">The version lifecycle state code.</param>
     /// <param name="timeCommitted">When the version is committed.</param>
-    /// <param name="data">The content; null exactly for a delete.</param>
-    /// <param name="subject">For an EHR_STATUS write, the subject the EHR is to be linked to; null removes the link.</param>
+    /// <param name="data">
+    /// The content; null exactly for a delete. An EHR_STATUS's subject external reference, when present, must have both
+    /// a namespace and an id value (see <see cref="SubjectKey.TryFromEhrStatus"/>).
+    /// </param>
     /// <exception cref="ArgumentException">The arguments are inconsistent.</exception>
     public VersionWrite(
         VersionedObjectKind kind,
@@ -47,8 +51,7 @@ public sealed record VersionWrite
         AuditDetails commitAudit,
         string lifecycleState,
         DateTimeOffset timeCommitted,
-        Locatable? data,
-        SubjectKey? subject = null)
+        Locatable? data)
     {
         ArgumentNullException.ThrowIfNull(uid);
         ArgumentNullException.ThrowIfNull(commitAudit);
@@ -61,7 +64,7 @@ public sealed record VersionWrite
             ? null
             : TrunkCopy(expectedPrecedingVersionUid, nameof(expectedPrecedingVersionUid));
         ValidateOperationShape(operation, versionUid, precedingUid, lifecycleState, data);
-        ValidateKind(kind, operation, data, subject);
+        ValidateKind(kind, operation, data);
         if (!Guid.TryParse(versionUid.ObjectIdPart, out Guid uidObject) || uidObject != versionedObjectUid)
         {
             throw new ArgumentException(
@@ -78,7 +81,6 @@ public sealed record VersionWrite
         LifecycleState = lifecycleState;
         TimeCommitted = timeCommitted;
         Data = data;
-        Subject = subject;
     }
 
     /// <summary>Gets the kind of the versioned object.</summary>
@@ -112,8 +114,30 @@ public sealed record VersionWrite
     /// <summary>Gets the content; null exactly for a delete.</summary>
     public Locatable? Data { get; }
 
-    /// <summary>Gets the subject link to set for an EHR_STATUS write; null removes the link.</summary>
-    public SubjectKey? Subject { get; }
+    /// <summary>
+    /// Gets the subject an EHR_STATUS write links its EHR to, read from <see cref="Data"/> on every access (see
+    /// <see cref="SubjectKey.TryFromEhrStatus"/>): null when the status names no subject external reference (the link is
+    /// removed), and always null for a composition. Being derived rather than stored, it names the subject of the data
+    /// as it is when the store captures it, even if the caller changed the data after construction.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The status was changed after construction so that its external reference lacks a namespace or id value.
+    /// </exception>
+    public SubjectKey? Subject
+    {
+        get
+        {
+            if (Data is not EhrStatus status)
+            {
+                return null;
+            }
+
+            return SubjectKey.TryFromEhrStatus(status, out SubjectKey? subject)
+                ? subject
+                : throw new InvalidOperationException(
+                    "The EHR_STATUS subject external reference was changed after the write was built and no longer has both a namespace and an id value.");
+        }
+    }
 
     private static ObjectVersionId TrunkCopy(ObjectVersionId id, string paramName)
     {
@@ -162,7 +186,7 @@ public sealed record VersionWrite
         }
     }
 
-    private static void ValidateKind(VersionedObjectKind kind, VersionOperation operation, Locatable? data, SubjectKey? subject)
+    private static void ValidateKind(VersionedObjectKind kind, VersionOperation operation, Locatable? data)
     {
         bool dataMatchesKind = kind switch
         {
@@ -180,9 +204,12 @@ public sealed record VersionWrite
             throw new ArgumentException("An EHR_STATUS cannot be deleted; it lives as long as its EHR.", nameof(operation));
         }
 
-        if (subject is not null && kind != VersionedObjectKind.EhrStatus)
+        // A half-specified external reference is rejected rather than read as "no subject": the Application reports it
+        // as invalid input, so only a caller bypassing it reaches here, and silently unlinking would hide that.
+        if (data is EhrStatus status && !SubjectKey.TryFromEhrStatus(status, out _))
         {
-            throw new ArgumentException("Only an EHR_STATUS write has a subject.", nameof(subject));
+            throw new ArgumentException(
+                "The EHR_STATUS subject external reference needs both a namespace and an id value.", nameof(data));
         }
     }
 }

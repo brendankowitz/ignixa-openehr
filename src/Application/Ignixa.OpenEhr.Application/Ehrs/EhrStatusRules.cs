@@ -25,35 +25,25 @@ internal static class EhrStatusRules
         };
 
     /// <summary>
-    /// Checks the status without changing it (adding to <paramref name="errors"/>) and returns the subject the EHR is
-    /// linked to: the external reference's namespace and id, or null without one (a status without a subject is given a
-    /// PARTY_SELF one when it is committed). An external reference must have both, since a partial one could never be
-    /// found again by subject. RM rules (a missing mandatory attribute, a blank archetype_node_id or name) are left to
-    /// the RM validation of the committed copy.
+    /// Checks the status without changing it (adding to <paramref name="errors"/>). An external reference must have both
+    /// a namespace and an id value, since a partial one could never be found again by subject (the storage port rejects
+    /// it too, see <see cref="SubjectKey.TryFromEhrStatus"/>). The subject the EHR is linked to is not returned: the store
+    /// reads it from the committed copy of the status. RM rules (a missing mandatory attribute, a blank archetype_node_id
+    /// or name) are left to the RM validation of the committed copy.
     /// </summary>
-    public static SubjectKey? Check(EhrStatus status, List<string> errors)
+    public static void Check(EhrStatus status, List<string> errors)
     {
         ArgumentNullException.ThrowIfNull(status);
-        SubjectKey? subject = SubjectOf(status);
-        if (subject is null && status.Subject?.ExternalRef is not null)
+        if (!SubjectKey.TryFromEhrStatus(status, out _))
         {
             errors.Add("EHR_STATUS.subject.external_ref needs both a namespace and an id value.");
         }
-
-        return subject;
     }
 
     /// <summary>
     /// Gets the subject an EHR with this status is linked to: the subject's external reference namespace and id, or
     /// null when it has no complete external reference.
     /// </summary>
-    public static SubjectKey? SubjectOf(EhrStatus status)
-    {
-        ArgumentNullException.ThrowIfNull(status);
-        PartyRef? externalRef = status.Subject?.ExternalRef;
-        string? id = externalRef?.Id?.Value;
-        return externalRef is null || string.IsNullOrEmpty(externalRef.Namespace) || string.IsNullOrEmpty(id)
-            ? null
-            : new SubjectKey(externalRef.Namespace, id);
-    }
+    public static SubjectKey? SubjectOf(EhrStatus status) =>
+        SubjectKey.TryFromEhrStatus(status, out SubjectKey? subject) ? subject : null;
 }

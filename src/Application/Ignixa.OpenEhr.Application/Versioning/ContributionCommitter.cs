@@ -210,8 +210,7 @@ internal sealed class ContributionCommitter
             ToAuditDetails(plan.Audit.Audit, stamp),
             plan.Audit.LifecycleState,
             stamp.Time,
-            plan.Data,
-            plan.Subject);
+            plan.Data);
     }
 
     // The preceding version is compared here as well as by the store: the new uid and commit time are built from the
@@ -271,8 +270,7 @@ internal sealed class ContributionCommitter
             ToAuditDetails(plan.Audit.Audit, stamp),
             plan.Audit.LifecycleState,
             stamp.Time,
-            plan.Data,
-            plan.Subject);
+            plan.Data);
 
     private AuditDetails ToAuditDetails(ResolvedAudit audit, Stamp stamp) =>
         audit.ToAuditDetails(stamp.SystemId, stamp.Time, _defaultCommitterName);

@@ -89,10 +89,47 @@ public sealed class VersionWriteTests
     }
 
     [Fact]
-    public void GivenSubjectOnACompositionWrite_WhenConstructed_ThenThrows()
+    public void GivenEhrStatusNamingASubject_WhenConstructed_ThenTheSubjectIsReadFromTheStatus()
     {
-        Should.Throw<ArgumentException>(
-            () => Create(VersionOperation.Create, Version(1), null, new Composition(), subject: new SubjectKey("ns", "1")));
+        VersionWrite write = Create(VersionOperation.Create, Version(1), null, Status("patients", "p-1"));
+
+        write.Subject.ShouldBe(new SubjectKey("patients", "p-1"));
+    }
+
+    [Fact]
+    public void GivenEhrStatusWithoutAnExternalRef_WhenConstructed_ThenThereIsNoSubject()
+    {
+        VersionWrite write = Create(VersionOperation.Create, Version(1), null, new EhrStatus { Subject = new PartySelf() });
+
+        write.Subject.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("patients", null)]
+    [InlineData(null, "p-1")]
+    [InlineData("patients", "")]
+    [InlineData("", "p-1")]
+    public void GivenEhrStatusWithAHalfSpecifiedExternalRef_WhenConstructed_ThenThrows(string? @namespace, string? id)
+    {
+        Should.Throw<ArgumentException>(() => Create(VersionOperation.Create, Version(1), null, Status(@namespace, id)))
+            .ParamName.ShouldBe("data");
+    }
+
+    [Fact]
+    public void GivenTheStatusSubjectChangedAfterConstruction_WhenTheSubjectIsRead_ThenItIsTheOneTheDataNowNames()
+    {
+        EhrStatus status = Status("patients", "p-1");
+        VersionWrite write = Create(VersionOperation.Create, Version(1), null, status);
+
+        status.Subject!.ExternalRef!.Id!.Value = "p-2";
+
+        write.Subject.ShouldBe(new SubjectKey("patients", "p-2"));
+    }
+
+    [Fact]
+    public void GivenCompositionWrite_WhenConstructed_ThenThereIsNoSubject()
+    {
+        Create(VersionOperation.Create, Version(1), null, new Composition()).Subject.ShouldBeNull();
     }
 
     [Fact]
@@ -174,18 +211,26 @@ public sealed class VersionWriteTests
 
     private static ObjectVersionId Version(int trunk) => ObjectVersionId.Create(ObjectUid.ToString("D"), "sys", trunk);
 
+    private static EhrStatus Status(string? @namespace, string? id) =>
+        new()
+        {
+            Subject = new PartySelf
+            {
+                ExternalRef = new PartyRef { Namespace = @namespace, Type = "PERSON", Id = new GenericId { Value = id, Scheme = "test" } },
+            },
+        };
+
     private static VersionWrite Create(
         VersionOperation operation,
         ObjectVersionId uid,
         ObjectVersionId? expectedPreceding,
         Locatable? data,
         string lifecycleState = OpenEhrTerms.Complete,
-        SubjectKey? subject = null,
         VersionedObjectKind? kind = null)
     {
         VersionedObjectKind effectiveKind =
             kind ?? (data is EhrStatus ? VersionedObjectKind.EhrStatus : VersionedObjectKind.Composition);
         return new VersionWrite(
-            effectiveKind, ObjectUid, operation, uid, expectedPreceding, new AuditDetails(), lifecycleState, Time, data, subject);
+            effectiveKind, ObjectUid, operation, uid, expectedPreceding, new AuditDetails(), lifecycleState, Time, data);
     }
 }
