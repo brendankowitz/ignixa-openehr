@@ -33,12 +33,12 @@ The dev server does not re-run the sync. After you edit `docs/adr` or `docs/guid
 
 ## How the sync works
 
-`docs/adr` and `docs/guides` are the single source of truth. `scripts/sync-docs.mjs` (no dependencies) runs automatically before `dev` and `build` and:
+`docs/adr` and `docs/guides` are the single source of truth. `scripts/sync-docs.mjs` (which parses markdown with `mdast-util-from-markdown`) runs automatically before `dev` and `build` and:
 
 1. Reads every `*.md` under `docs/adr` and `docs/guides`, recursively. Paths are resolved relative to the script, never the working directory.
 2. Writes each file to `src/content/docs/adr/` or `src/content/docs/guides/` with the same relative path. These two folders are generated: they are cleared and rewritten on every run and are gitignored, so never edit or add files there.
 3. Takes the page `title` from the first `# ` H1 and removes that H1 (Starlight renders the title). It adds an `editUrl` pointing at the source file on GitHub.
-4. Rewrites relative links. A link to another synced file becomes a site route, anchors included. Any other relative link becomes a `https://github.com/brendankowitz/ignixa-openehr/blob/main/...` URL. Links in code fences and inline code, external links, `mailto:` links and `#anchor` links are left alone.
+4. Rewrites relative links. A link to another synced file becomes a site route, anchors included. Any other relative link becomes a `https://github.com/brendankowitz/ignixa-openehr/blob/main/...` URL. Relative images become `https://raw.githubusercontent.com/...` URLs. Apart from the H1 and those destinations, the markdown is copied unchanged. Text the CommonMark parser treats as code or HTML is never rewritten, nor are external, `mailto:` or `#anchor` links.
 5. Generates `src/content/docs/adr/index.md` (an index of every ADR, sorted by file name).
 
 The sync fails, naming the file, if a source has no H1, already has frontmatter, links outside the repository, or is itself `docs/adr/index.md`. Source files must therefore be plain markdown with an H1 and no frontmatter. Nothing is deleted if any file fails.

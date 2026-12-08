@@ -210,6 +210,94 @@ describe('transformMarkdown links', () => {
     }
   });
 
+  describe('CommonMark edge cases', () => {
+    const RAW = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
+    const ROUTE = '/ignixa-openehr/adr/adr-2/';
+
+    it('treats an image reference whose alt has nested brackets as an image use', () => {
+      const out = transform('# T\n\n![A [nested] caption][pic]\n\n[pic]: ../../images/p.png\n');
+      assert.match(out, /^!\[A \[nested\] caption\]\[pic\]$/m);
+      assert.ok(out.includes(`[pic]: ${RAW}/images/p.png\n`), out);
+    });
+
+    it('inlines a shared nested-bracket image use with its raw alt text', () => {
+      const out = transform('# T\n\n![A [nested] *caption*][pic] and [page][pic]\n\n[pic]: ../../images/p.png "cap"\n');
+      assert.ok(out.includes(`![A [nested] *caption*](${RAW}/images/p.png "cap") and [page][pic]`), out);
+      assert.ok(out.includes(`[pic]: ${REPO}/blob/main/images/p.png "cap"\n`), out);
+    });
+
+    it('counts an escaped \\![pic] as a link use, so a shared definition keeps the blob URL', () => {
+      const out = transform('# T\n\n\\![pic] and ![d][pic]\n\n[pic]: ../../images/p.png\n');
+      assert.ok(out.includes(`\\![pic] and ![d](${RAW}/images/p.png)`), out);
+      assert.ok(out.includes(`[pic]: ${REPO}/blob/main/images/p.png\n`), out);
+    });
+
+    it('ignores a definition inside an HTML comment and leaves the comment byte-identical', () => {
+      const out = transform('# T\n\n<!--\n[pic]: ../../old.png\n[a](adr-2.md)\n-->\n\n![d][pic]\n\n[pic]: ../../images/p.png\n');
+      assert.ok(out.includes('<!--\n[pic]: ../../old.png\n[a](adr-2.md)\n-->\n'), out);
+      assert.ok(out.includes(`\n[pic]: ${RAW}/images/p.png\n`), out);
+    });
+
+    it('leaves reference-like text and links inside an indented code block unchanged', () => {
+      const code = '    ![d][pic]\n    [a](adr-2.md)\n    [pic]: ../../x.png\n';
+      const out = transform(`# T\n\nText\n\n${code}\n[see][pic]\n\n[pic]: ../../images/p.png\n`);
+      assert.ok(out.includes(code), out);
+      assert.ok(out.includes(`[pic]: ${REPO}/blob/main/images/p.png\n`), out);
+    });
+
+    it('does not replace reference-like text inside an inline link destination', () => {
+      const out = transform('# T\n\n[ext](https://example.com/![pic]) ![pic] [pic]\n\n[pic]: ../../images/p.png\n');
+      assert.ok(out.includes(`[ext](https://example.com/![pic]) ![pic](${RAW}/images/p.png) [pic]`), out);
+    });
+
+    it('rewrites a reference definition that spans several lines and keeps its title', () => {
+      const out = transform('# T\n\n![d][pic] [r]\n\n[pic]:\n  ../../images/p.png\n  "cap"\n\n[r]:\n<adr-2.md>\n');
+      assert.ok(out.includes(`[pic]:\n  ${RAW}/images/p.png\n  "cap"\n`), out);
+      assert.ok(out.includes(`[r]:\n${ROUTE}\n`), out);
+    });
+
+    it('leaves a link inside a fence in a blockquote untouched', () => {
+      const out = transform('# T\n\n> ```md\n> [x](adr-2.md)\n> ```\n');
+      assert.ok(out.includes('> ```md\n> [x](adr-2.md)\n> ```\n'), out);
+    });
+
+    it('leaves a link inside inline code that spans lines untouched', () => {
+      const out = transform('# T\n\nSee `code\n[x](adr-2.md)` and [y](adr-2.md).\n');
+      assert.ok(out.includes(`See \`code\n[x](adr-2.md)\` and [y](${ROUTE}).`), out);
+    });
+
+    it('keeps a parenthesized link title', () => {
+      const out = transform('# T\n\n[t](adr-2.md (the title))\n');
+      assert.ok(out.includes(`[t](${ROUTE} (the title))`), out);
+    });
+
+    it('decodes escaped parentheses in a destination and encodes them once', () => {
+      const out = transform('# T\n\n[a](../../src/Foo\\(Bar.cs) and [b](../../src/x\\).cs#L1)\n');
+      assert.ok(out.includes(`[a](${REPO}/blob/main/src/Foo%28Bar.cs) and [b](${REPO}/blob/main/src/x%29.cs#L1)`), out);
+    });
+
+    it('wraps a rewritten destination whose anchor contains a space in angle brackets', () => {
+      const out = transform('# T\n\n[a](<adr-2.md#a b>)\n');
+      assert.ok(out.includes(`[a](<${ROUTE}#a b>)`), out);
+    });
+
+    it('rewrites an image nested in link text and the link around it', () => {
+      const out = transform('# T\n\n[![badge](../../b.svg)](adr-2.md)\n');
+      assert.ok(out.includes(`[![badge](${RAW}/b.svg)](${ROUTE})`), out);
+    });
+
+    it('leaves an empty destination, an autolink and raw HTML untouched', () => {
+      const body = '[a]() [b](<>) <https://example.com/x.md> <a href="adr-2.md">c</a>\n';
+      assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+    });
+
+    it('takes the title from the first top-level H1, not one inside a blockquote or HTML block', () => {
+      const out = transform('> # Quoted\n\n<div>\n# In html\n</div>\n\n# Real\n\n[a](adr-2.md)\n');
+      assert.match(out, /title: "Real"/);
+      assert.ok(out.includes('> # Quoted\n\n<div>\n# In html\n</div>\n\n\n[a](/ignixa-openehr/adr/adr-2/)\n'), out);
+    });
+  });
+
   it('throws when a relative link escapes the repository', () => {
     assert.throws(() => transform('# T\n\n[x](../../../outside.md)\n'), /docs\/adr\/adr-1\.md.*outside/s);
   });
