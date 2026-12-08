@@ -116,6 +116,32 @@ public class PrimitiveRestrictionTests
         Item<CDuration>("duration").ShouldBe(new CDuration("PYMWD", null, "P1D"));
     }
 
+    [Theory]
+    [InlineData("TIME", "23:59:60.5Z", true)]
+    [InlineData("TIME", "235960Z", true)]
+    [InlineData("DATE_TIME", "2016-12-31T23:59:60Z", true)]
+    [InlineData("DATE_TIME", "20161231T235960Z", true)]
+    [InlineData("TIME", "23:59:61Z", false)]
+    [InlineData("TIME", "24:00:00Z", false)]
+    [InlineData("DATE_TIME", "2016-12-31T23:59:61Z", false)]
+    [InlineData("DATE_TIME", "2016-12-31T24:00:00Z", false)]
+    public void GivenTimeLexicalValue_WhenParsingTemporalConstraint_ThenLeapSecondsAreSupported(string type, string value, bool valid)
+    {
+        var rangeXml = Template(Attribute("test", Primitive(type, $"C_{type}", Range("range", value, value))));
+        var assumedXml = Template(Attribute("test", Primitive(type, $"C_{type}", $"<assumed_value>{value}</assumed_value>")));
+        if (!valid)
+        {
+            Should.Throw<OperationalTemplateParseException>(() => Fixtures.ParseXml(rangeXml));
+            Should.Throw<OperationalTemplateParseException>(() => Fixtures.ParseXml(assumedXml));
+            return;
+        }
+
+        var range = TemplateWalker.Single<CPrimitiveObject>(Fixtures.ParseXml(rangeXml), "/test").Item.ShouldBeAssignableTo<CTemporal>();
+        range.Range.ShouldBe(new Iso8601Interval(value, true, value, true));
+        var assumed = TemplateWalker.Single<CPrimitiveObject>(Fixtures.ParseXml(assumedXml), "/test").Item.ShouldBeAssignableTo<CTemporal>();
+        assumed.AssumedValue.ShouldBe(value);
+    }
+
     [Fact]
     public void GivenCodePhraseAssumedValue_WhenParsing_ThenItIsRead()
     {

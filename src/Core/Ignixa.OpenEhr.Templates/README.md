@@ -56,7 +56,12 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   values from the beginning of their stated precision and normalize explicit offsets. If only one
   operand has an offset, the comparison reports `unsupported-constraint`: a date-time without a time
   component has no offset, and the validator does not assume UTC or a local zone for it. This applies
-  whether the value or the bound is partial. Duration ranges use nominal openEHR magnitudes.
+  whether the value or the bound is partial. Time and date-time constraints accept second `60`,
+  but not `61` or hour `24`. Range comparisons order the leap second (including fractions) after
+  `:59` and before the next minute's `:00`, including across midnight for date-times. For `C_TIME`,
+  if normalizing the value or either bound to UTC moves it to another day, the range reports
+  `unsupported-constraint` rather than assuming a date or wrapping the clock. A leap second
+  belongs to its containing minute. Duration ranges use nominal openEHR magnitudes.
 - Unsupported applicable forms produce `unsupported-constraint`, including external constraint or
   terminology-set references, negated attributes, unsupported assertion expressions, constrained
   keyed containers, and uniqueness comparisons that cannot be completed. Unique collections compare
