@@ -14,7 +14,8 @@ namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 
 /// <summary>
 /// ITS-REST: content sent to update a versioned object may carry a uid, but it must name that object (the object id of
-/// an OBJECT_VERSION_ID, or the root of a HIER_OBJECT_ID). The server replaces it with the new version uid.
+/// an OBJECT_VERSION_ID, or a HIER_OBJECT_ID that is the object's bare UUID, with no extension). The server replaces it
+/// with the new version uid.
 /// </summary>
 public sealed class PayloadUidTests
 {
@@ -39,7 +40,6 @@ public sealed class PayloadUidTests
     [InlineData("{0}::ignixa-openehr::1")]
     [InlineData("{0}::another-system::7")]
     [InlineData("{0}")]
-    [InlineData("{0}::some-extension")]
     public async Task GivenCompositionUidNamingTheTargetObject_WhenUpdatingComposition_ThenTheServerUidReplacesIt(string format)
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
@@ -49,6 +49,55 @@ public sealed class PayloadUidTests
         OpenEhrResult<VersionView> result = await UpdateCompositionAsync(ehr, first, WithUid(OpenEhrTestRm.Composition(), uid));
 
         result.Value.Data.ShouldBeOfType<Composition>().Uid!.Value.ShouldBe($"{first.Uid.ObjectIdPart}::ignixa-openehr::2");
+    }
+
+    [Fact]
+    public async Task GivenCompositionUidOfTheTargetWithAnExtension_WhenUpdatingComposition_ThenInvalidAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await UpdateCompositionAsync(
+            ehr, first, WithUid(OpenEhrTestRm.Composition(), $"{first.Uid.ObjectIdPart}::some-extension"));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldContain("COMPOSITION.uid");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenCompositionUidOfTheTargetWithAnExtension_WhenUpdatingThroughAContribution_ThenInvalidForThatVersion()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+
+        OpenEhrResult<ContributionView> result = await _app.CommitContribution.HandleAsync(
+            new CommitContributionCommand(
+                Tenant,
+                ehr.EhrId,
+                [
+                    new ContributionVersionInput(
+                        WithUid(OpenEhrTestRm.Composition(), $"{first.Uid.ObjectIdPart}::some-extension"), first.Uid, ApplicationHarness.ChangeType("251")),
+                ],
+                AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldStartWith("versions[0]: COMPOSITION.uid");
+    }
+
+    [Fact]
+    public async Task GivenEhrStatusUidOfTheStatusWithAnExtension_WhenUpdatingEhrStatus_ThenInvalidAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
+            new UpdateEhrStatusCommand(
+                Tenant, ehr.EhrId, ehr.EhrStatus.Uid, WithUid(OpenEhrTestRm.EhrStatus(), $"{ehr.EhrStatus.Uid.ObjectIdPart}::some-extension"), AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldContain("EHR_STATUS.uid");
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]

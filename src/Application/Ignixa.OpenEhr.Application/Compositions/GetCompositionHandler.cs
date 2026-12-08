@@ -50,9 +50,11 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
     }
 
     // A value with two (or more) '::' separators can only be an OBJECT_VERSION_ID (uuid::system_id::version) and names
-    // one version; if it does not parse as one it is invalid, never a HIER_OBJECT_ID read of the latest version. A GUID,
-    // or a HIER_OBJECT_ID with at most one separator whose root is a GUID, names the versioned object. A version uid
-    // whose object id is not a GUID is well formed but can never exist here, so its object uid is null.
+    // one version; if it does not parse as one it is invalid, never a HIER_OBJECT_ID read of the latest version. Only a
+    // bare UUID names a versioned object: this server mints composition uids as UUIDs without an extension, so a
+    // well-formed HIER_OBJECT_ID with a UUID root and an extension (uuid::ext) is a uid that cannot exist here, which is
+    // "not found" (like a version uid whose object id is not a UUID), never the composition its root names. Both are
+    // carried as a null object uid, so the EHR is still checked first.
     private static OpenEhrResult<CompositionId> Parse(string uidBasedId)
     {
         ArgumentNullException.ThrowIfNull(uidBasedId);
@@ -63,10 +65,14 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
                 : new OpenEhrProblem.Invalid(["uid_based_id is not a valid version uid (uuid::system_id::version)."]);
         }
 
-        if (Guid.TryParse(uidBasedId, out Guid objectUid)
-            || (HierObjectId.TryParse(uidBasedId, out HierObjectId? hierId) && Guid.TryParse(hierId.Root, out objectUid)))
+        if (Guid.TryParse(uidBasedId, out Guid objectUid))
         {
             return new CompositionId(objectUid, null);
+        }
+
+        if (HierObjectId.TryParse(uidBasedId, out HierObjectId? hierId) && hierId.Extension is not null && Guid.TryParse(hierId.Root, out _))
+        {
+            return new CompositionId(null, null);
         }
 
         return new OpenEhrProblem.Invalid(

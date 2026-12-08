@@ -116,8 +116,10 @@ internal sealed record VersionPlan(
     }
 
     /// <summary>
-    /// ITS-REST: content sent to update a versioned object may carry a uid, but it must name that object, as the object
-    /// id of an OBJECT_VERSION_ID or the root of a HIER_OBJECT_ID (UUIDs compare case-insensitively). Returns the error,
+    /// ITS-REST: content sent to update a versioned object may carry a uid, but it must name that object: an
+    /// OBJECT_VERSION_ID whose object id is the object, or a HIER_OBJECT_ID that is the object's bare UUID (UUIDs compare
+    /// case-insensitively). A HIER_OBJECT_ID with an extension is rejected even when its root is the object, since this
+    /// server mints versioned object uids without one, so <c>uuid::ext</c> names a different object. Returns the error,
     /// or null when the content has no uid or names <paramref name="target"/>. The server replaces the uid either way.
     /// </summary>
     public static string? CheckDeclaredUid(Locatable data, Guid target)
@@ -131,7 +133,7 @@ internal sealed record VersionPlan(
         string? objectId = uid switch
         {
             ObjectVersionId => ObjectVersionId.TryParse(uid.Value, out ObjectVersionId? version) ? version.ObjectIdPart : null,
-            HierObjectId => HierObjectId.TryParse(uid.Value, out HierObjectId? hierId) ? hierId.Root : null,
+            HierObjectId => HierObjectId.TryParse(uid.Value, out HierObjectId? hierId) && hierId.Extension is null ? hierId.Root : null,
             _ => null,
         };
         string type = data is EhrStatus ? "EHR_STATUS" : "COMPOSITION";

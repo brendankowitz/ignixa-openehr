@@ -22,7 +22,6 @@ public sealed class GetCompositionHandlerTests
 
         (await GetAsync(ehr.EhrId, first.Uid.ObjectIdPart)).Value.Uid.Value.ShouldBe(second.Uid.Value);
         (await GetAsync(ehr.EhrId, first.Uid.ObjectIdPart.ToUpperInvariant())).Value.Uid.Value.ShouldBe(second.Uid.Value);
-        (await GetAsync(ehr.EhrId, $"{first.Uid.ObjectIdPart}::ignixa-openehr")).Value.Uid.Value.ShouldBe(second.Uid.Value);
     }
 
     [Fact]
@@ -97,13 +96,27 @@ public sealed class GetCompositionHandlerTests
     }
 
     [Fact]
-    public async Task GivenVersionedObjectIdWithOneExtension_WhenGetting_ThenTheLatestVersionIsReturned()
+    public async Task GivenVersionedObjectIdWithAnExtension_WhenGetting_ThenNotFoundSinceOnlyABareUuidNamesAComposition()
     {
-        (EhrView ehr, _, VersionView second) = await CreateTwoVersionsAsync();
+        (EhrView ehr, VersionView first, VersionView second) = await CreateTwoVersionsAsync();
 
-        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, $"{second.Uid.ObjectIdPart}::some-extension");
+        OpenEhrResult<VersionView> latest = await GetAsync(ehr.EhrId, $"{second.Uid.ObjectIdPart}::some-extension");
+        OpenEhrResult<VersionView> systemIdAsExtension = await GetAsync(ehr.EhrId, $"{first.Uid.ObjectIdPart}::ignixa-openehr");
+        OpenEhrResult<VersionView> atTime = await _app.GetComposition.HandleAsync(
+            new GetCompositionQuery(Tenant, ehr.EhrId, $"{first.Uid.ObjectIdPart}::some-extension", first.TimeCommitted),
+            CancellationToken.None);
 
-        result.Value.Uid.Value.ShouldBe(second.Uid.Value);
+        latest.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        systemIdAsExtension.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        atTime.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+    }
+
+    [Fact]
+    public async Task GivenVersionedObjectIdWithAnExtensionAndAnUnknownEhr_WhenGetting_ThenEhrNotFound()
+    {
+        var ehrId = Guid.Parse("0f8a3a43-60c7-4a25-9b4b-2a6b6b1bd4f9");
+
+        (await GetAsync(ehrId, "a3c2f4e1-5b7d-4f6a-8e9c-0d1b2a3c4e5f::some-extension")).Problem.ShouldBe(new OpenEhrProblem.EhrNotFound(ehrId));
     }
 
     [Fact]

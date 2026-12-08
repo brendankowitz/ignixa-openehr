@@ -62,7 +62,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>PUT /ehr/{ehr_id}/ehr_status</c> (<c>If-Match</c>)</term>
 /// <description>
 /// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid EHR_STATUS or audit input, or a content uid
-/// that does not name the EHR's EHR_STATUS): 400. <see cref="EhrNotFound"/>: 404. <see cref="VersionConflict"/> (stale
+/// that does not name the EHR's EHR_STATUS: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not
+/// its bare UUID, extensions included): 400. <see cref="EhrNotFound"/>: 404. <see cref="VersionConflict"/> (stale
 /// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid. <see cref="AlreadyExists"/> (another EHR has the subject):
 /// 409. Allowed when the EHR is not modifiable, so never <see cref="NotModifiable"/>.
 /// </description>
@@ -78,7 +79,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>PUT /ehr/{ehr_id}/composition/{versioned_object_uid}</c> (<c>If-Match</c>)</term>
 /// <description>
 /// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid COMPOSITION or audit input, or a content uid
-/// that does not name the versioned object): 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
+/// that does not name the versioned object: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its
+/// bare UUID, extensions included): 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
 /// composition with the uid): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> (stale
 /// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid.
 /// </description>
@@ -107,7 +109,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>GET /ehr/{ehr_id}/composition/{uid_based_id}[?version_at_time=...]</c></term>
 /// <description>
 /// <see cref="Invalid"/> (a malformed <c>uid_based_id</c>, or a version uid together with <c>version_at_time</c>): 400.
-/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/>: 404. A deleted version is not a problem: it is answered 204
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (including a <c>uuid::extension</c> HIER_OBJECT_ID, which
+/// this server never mints): 404. A deleted version is not a problem: it is answered 204
 /// with no body (see <see cref="Versioning.VersionView.IsDeleted"/>).
 /// </description>
 /// </item>
