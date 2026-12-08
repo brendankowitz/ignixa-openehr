@@ -23,6 +23,22 @@ function codeSpanRanges(line) {
   return [...line.matchAll(/(`+)(.+?)(?<!`)\1(?!`)/g)].map((m) => [m.index, m.index + m[0].length]);
 }
 
+const decodePath = (rawPath, repoRelativePath) => {
+  try {
+    return rawPath.split('/').map(decodeURIComponent).join('/');
+  } catch {
+    throw new Error(`${repoRelativePath}: link path "${rawPath}" contains an invalid percent-escape`);
+  }
+};
+
+// Each segment is encoded exactly once (the path was decoded first); parentheses are encoded too so the
+// emitted destination never needs balancing.
+const encodePath = (resolved) =>
+  resolved
+    .split('/')
+    .map((segment) => encodeURIComponent(segment).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
+    .join('/');
+
 function resolveTarget(target, { repoRelativePath, syncedPaths }) {
   if (/^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) {
     return target;
@@ -30,28 +46,39 @@ function resolveTarget(target, { repoRelativePath, syncedPaths }) {
   const suffixAt = target.search(/[#?]/);
   const rawPath = suffixAt === -1 ? target : target.slice(0, suffixAt);
   const suffix = suffixAt === -1 ? '' : target.slice(suffixAt);
-  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodeURI(rawPath)));
+  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, repoRelativePath)));
   if (resolved === '..' || resolved.startsWith('../')) {
     throw new Error(`${repoRelativePath}: link "${target}" points outside the repository`);
   }
   return syncedPaths.has(resolved)
     ? `${routeFor(resolved)}${suffix}`
-    : `${REPO_URL}/blob/main/${encodeURI(resolved)}${suffix}`;
+    : `${REPO_URL}/blob/main/${encodePath(resolved)}${suffix}`;
 }
 
-const INLINE_LINK = /(!?)\[((?:[^[\]]|\[[^\]]*\])*)\]\(\s*(<[^>]*>|[^)\s]*)((?:\s+(?:"[^"]*"|'[^']*'))?)\s*\)/g;
+// A destination is `<...>` (may contain spaces) or a run without whitespace whose parentheses balance (two levels deep).
+const DESTINATION = String.raw`<[^<>\n]*>|(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))*`;
+const INLINE_LINK = new RegExp(
+  String.raw`(!?)\[((?:[^[\]]|\[[^\]]*\])*)\]\(\s*(${DESTINATION})((?:\s+(?:"[^"]*"|'[^']*'))?)\s*\)`,
+  'g',
+);
 const REFERENCE_DEFINITION = /^(\s{0,3}\[[^\]]+\]:\s*)(<[^>]*>|\S+)/;
 
 function rewriteLinks(line, context) {
   const code = codeSpanRanges(line);
   const inCode = (offset) => code.some(([start, end]) => offset >= start && offset < end);
   const unwrap = (destination) => destination.replace(/^<|>$/g, '');
+  // An untouched destination keeps its original spelling, including angle brackets.
+  const rewrite = (destination) => {
+    const target = unwrap(destination);
+    const resolved = resolveTarget(target, context);
+    return resolved === target ? destination : resolved;
+  };
 
   const inline = line.replace(INLINE_LINK, (match, bang, text, destination, title, offset) =>
-    inCode(offset) ? match : `${bang}[${text}](${resolveTarget(unwrap(destination), context)}${title})`,
+    inCode(offset) ? match : `${bang}[${text}](${rewrite(destination)}${title})`,
   );
   // Inline rewriting never moves a reference definition, which starts at column 0 outside any code span.
-  return inline.replace(REFERENCE_DEFINITION, (_, head, destination) => `${head}${resolveTarget(unwrap(destination), context)}`);
+  return inline.replace(REFERENCE_DEFINITION, (_, head, destination) => `${head}${rewrite(destination)}`);
 }
 
 /**

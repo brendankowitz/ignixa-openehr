@@ -124,6 +124,46 @@ describe('transformMarkdown links', () => {
   it('throws when a relative link escapes the repository', () => {
     assert.throws(() => transform('# T\n\n[x](../../../outside.md)\n'), /docs\/adr\/adr-1\.md.*outside/s);
   });
+
+  it('keeps a link whose path has balanced parentheses in one piece and encodes the parentheses', () => {
+    const out = transform('# T\n\n[a](../../src/Foo(Bar).cs) after\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/src/Foo%28Bar%29\\.cs\\) after`));
+  });
+
+  it('supports balanced parentheses followed by an anchor and a title', () => {
+    const out = transform('# T\n\n[a](../../src/Foo(Bar).cs#L3 "the title")\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/src/Foo%28Bar%29\\.cs#L3 "the title"\\)`));
+  });
+
+  it('supports angle-bracket destinations with spaces and encodes the spaces once', () => {
+    const out = transform('# T\n\n[a](<../../docs/my file.md>) and [b](<adr-2.md> "T2")\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/docs/my%20file\\.md\\)`));
+    assert.match(out, /\[b\]\(\/ignixa-openehr\/adr\/adr-2\/ "T2"\)/);
+  });
+
+  it('percent-decodes the path before resolving and does not double-encode', () => {
+    const out = transform('# T\n\n[a](../../docs/my%20file.md#frag)\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/docs/my%20file\\.md#frag\\)`));
+    assert.ok(!out.includes('%2520'));
+  });
+
+  it('percent-decodes a path to a synced file before matching it', () => {
+    const out = transformMarkdown('# T\n\n[a](a%2Db.md)\n', {
+      repoRelativePath: 'docs/adr/adr-1.md',
+      syncedPaths: new Set(['docs/adr/a-b.md']),
+    });
+    assert.match(out, /\[a\]\(\/ignixa-openehr\/adr\/a-b\/\)/);
+  });
+
+  it('keeps an encoded reserved character such as %23 encoded exactly once', () => {
+    const out = transform('# T\n\n[a](../../docs/a%23b%25c.md)\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/docs/a%23b%25c\\.md\\)`));
+  });
+
+  it('leaves an absolute destination written in angle brackets exactly as written', () => {
+    const out = transform('# T\n\n[a](<https://example.com/a b>)\n');
+    assert.match(out, /\[a\]\(<https:\/\/example\.com\/a b>\)/);
+  });
 });
 
 describe('buildAdrIndex', () => {
