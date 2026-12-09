@@ -113,6 +113,32 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     [SqlServerFact]
+    public async Task GivenADeployment_WhenItRecordsTheLedger_ThenItRunsWithXactAbortOn()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await XactAbortProbe.InstallAsync(database);
+
+        // The deployer creates the ledger only when it is missing, so a ledger created here, with the same shape and a
+        // constraint added, makes the deployer's own ledger inserts observe the session.
+        await TestSql.ExecuteAsync(
+            database,
+            """
+            CREATE TABLE dbo.SchemaVersion
+            (
+                Version      int           NOT NULL,
+                Name         nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
+                AppliedAtUtc datetime2(7)  NOT NULL CONSTRAINT DF_SchemaVersion_AppliedAtUtc DEFAULT SYSUTCDATETIME(),
+                CONSTRAINT PK_SchemaVersion PRIMARY KEY CLUSTERED (Version)
+            );
+            """);
+        await XactAbortProbe.RequireOnAsync(database, "dbo.SchemaVersion");
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+    }
+
+    [SqlServerFact]
     public async Task GivenDatabaseAtLatest_WhenDeployingAnOlderVersion_ThenItThrowsAndLeavesTheLedgerUnchanged()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);

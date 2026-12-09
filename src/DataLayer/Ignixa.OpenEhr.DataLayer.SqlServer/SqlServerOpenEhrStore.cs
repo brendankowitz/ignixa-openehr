@@ -81,8 +81,8 @@ public sealed partial class SqlServerOpenEhrStore :
     /// still hold when it writes. If <paramref name="work"/> throws, nothing it wrote is kept.
     /// </summary>
     /// <remarks>
-    /// The lock is a transaction-owned <c>sp_getapplock</c> on a per-tenant resource; <c>XACT_ABORT</c> is on for
-    /// the session. The lock wait is bounded by the command timeout and <paramref name="cancellationToken"/>.
+    /// The lock is a transaction-owned <c>sp_getapplock</c> on a per-tenant resource, taken after <c>XACT_ABORT</c> is
+    /// turned on for the session. The lock wait is bounded by the command timeout and <paramref name="cancellationToken"/>.
     /// </remarks>
     private async Task<T> RunInWriteTransactionAsync<T>(
         TenantId tenantId,
@@ -91,6 +91,7 @@ public sealed partial class SqlServerOpenEhrStore :
     {
         await using SqlConnection connection = await OpenConnectionAsync(tenantId, cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        await TransactionSession.EnableXactAbortAsync(transaction, cancellationToken);
         await AcquireTenantWriteLockAsync(transaction, tenantId, cancellationToken);
         T result = await work(transaction, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -104,7 +105,6 @@ public sealed partial class SqlServerOpenEhrStore :
             transaction,
             tenantId,
             """
-            SET XACT_ABORT ON;
             DECLARE @result int;
             EXEC @result = sys.sp_getapplock
                 @Resource = @resource, @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = -1;

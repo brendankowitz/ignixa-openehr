@@ -59,6 +59,7 @@ public static class SchemaDeployer
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
 
+        await TransactionSession.EnableXactAbortAsync(transaction, cancellationToken);
         await AcquireDeploymentLockAsync(transaction, cancellationToken);
         int currentVersion = await ReadCurrentVersionAsync(transaction, cancellationToken);
         if (currentVersion > targetVersion)
@@ -86,7 +87,6 @@ public static class SchemaDeployer
         object? result = await ExecuteScalarAsync(
             transaction,
             """
-            SET XACT_ABORT ON;
             DECLARE @result int;
             EXEC @result = sys.sp_getapplock
                 @Resource = @resource, @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = -1;
