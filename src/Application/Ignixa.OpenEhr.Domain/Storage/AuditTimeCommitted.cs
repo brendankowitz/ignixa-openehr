@@ -11,8 +11,10 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// <summary>
 /// The rule tying an AUDIT_DETAILS <c>time_committed</c> to the <c>TimeCommitted</c> a store records and indexes with it
 /// (<see cref="VersionWrite.TimeCommitted"/>, <see cref="ContributionWrite.TimeCommitted"/>), so the audit a reader sees
-/// and the instant the store orders and finds versions by (version at time) are one instant. Every store applies it, on
-/// its own snapshot of the audit, before any precondition.
+/// and the instant the store orders and finds versions by (version at time) are one instant. Every
+/// <see cref="IOpenEhrUnitOfWork"/> implementation must apply it, on its own snapshot of each audit, before any
+/// precondition: a requirement of <see cref="IOpenEhrUnitOfWork.CommitAsync"/>, pinned by the shared unit-of-work
+/// contract tests.
 /// </summary>
 public static class AuditTimeCommitted
 {
@@ -32,9 +34,10 @@ public static class AuditTimeCommitted
     /// names <c>0001-01-01T00:00:00Z</c>). A leap second (second <c>60</c>) is normalised as the RM's ISO 8601 types
     /// normalise it before the instant is compared: <see cref="DateTimeOffset"/> has no leap seconds, so it rolls over
     /// into the next minute, keeping its fraction (<c>2016-12-31T23:59:60.500Z</c> names <c>2017-01-01T00:00:00.500Z</c>,
-    /// the same instant as that minute's own second 0 and fraction). The SQL stores (task 16) apply this same helper, so
-    /// every store agrees on which <c>time_committed</c> names which <c>TimeCommitted</c>. Because the text names at most
-    /// milliseconds, a <paramref name="timeCommitted"/> with sub-millisecond ticks never matches. A missing or
+    /// the same instant as that minute's own second 0 and fraction). The SQL stores (task 16) must apply this same helper
+    /// to the audits they capture, before any precondition, as every <see cref="IOpenEhrUnitOfWork"/> implementation must,
+    /// so that every store agrees on which <c>time_committed</c> names which <c>TimeCommitted</c>. Because the text names
+    /// at most milliseconds, a <paramref name="timeCommitted"/> with sub-millisecond ticks never matches. A missing or
     /// unparsable value, a partial date or time, a fraction finer than milliseconds (even <c>.0010</c>) and a value with
     /// no offset (whose instant would have to be assumed) do not match. Never throws for any text.
     /// </summary>

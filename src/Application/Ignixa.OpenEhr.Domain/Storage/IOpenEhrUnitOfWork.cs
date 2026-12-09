@@ -38,7 +38,10 @@ public interface IOpenEhrUnitOfWork
     /// commit time: each version's <see cref="VersionWrite.CommitAudit"/> <c>time_committed</c> names
     /// <see cref="VersionWrite.TimeCommitted"/>, and the contribution's <see cref="ContributionWrite.Audit"/> names
     /// <see cref="ContributionWrite.TimeCommitted"/>, as <see cref="AuditTimeCommitted.Matches"/> defines (the same instant,
-    /// to the millisecond, with a zone offset); this is checked on the captures before any precondition. A failed
+    /// to the millisecond, with a zone offset); this is checked on the captures before any precondition. Every
+    /// implementation, the SQL stores (task 16) included, must make this check by applying
+    /// <see cref="AuditTimeCommitted.Matches"/> itself rather than restating the rule, so that every store agrees on which
+    /// <c>time_committed</c> names which <c>TimeCommitted</c>; the shared unit-of-work contract tests pin it. A failed
     /// precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception (including one from
     /// serialising the payloads) applies nothing either.
     /// </summary>
