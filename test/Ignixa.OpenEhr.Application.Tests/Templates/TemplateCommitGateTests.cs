@@ -67,7 +67,7 @@ public sealed class TemplateCommitGateTests
 
         // Ten SECTIONs where the OPT's content cardinality is 1..1.
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
-            .ShouldBe(["/content: The collection size is outside the OPT cardinality. (cardinality)"]);
+            .ShouldBe(["/content: The collection does not satisfy the OPT cardinality. (cardinality)"]);
         _app.UnitOfWork.Commits.Count.ShouldBe(1);
     }
 
@@ -104,7 +104,7 @@ public sealed class TemplateCommitGateTests
         OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load("canonical:clinical_content_validation__full"));
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
-            .ShouldContain(e => e.StartsWith("/: OPT 382:5: ", StringComparison.Ordinal) && e.EndsWith("(unaddressable-children)", StringComparison.Ordinal));
+            .ShouldContain("/: OPT line 382, position 5: The template has a constraint outside any attribute, which is not applied. (unaddressable-children)");
     }
 
     [Theory]
@@ -326,10 +326,62 @@ public sealed class TemplateCommitGateTests
 
         IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors;
         errors.ShouldBe([
-            "versions[0]: /content: The node id does not match any permitted alternative. (node-id)",
+            "versions[0]: /content: The node id does not match the OPT constraint. (node-id)",
             "versions[1]: /content[openEHR-EHR-EVALUATION.minimal.v1]/data[at0001]/items[at0002]/value: The quantity units, magnitude or precision are not permitted together. (quantity)",
         ]);
         errors.ShouldAllBe(e => !e.Contains(Marker, StringComparison.Ordinal));
+    }
+
+    // A parser warning names the constraint it dropped (its RM type and node id), which is text from an uploaded OPT;
+    // the error keeps only the warning's position and code.
+    [Fact]
+    public async Task GivenTemplateWhoseParserWarningQuotesItsText_WhenCreatingACompositionOfIt_ThenTheErrorHasOnlyThePositionAndCode()
+    {
+        const string templateId = "ignixa_warning.en.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        string xml = OptText.TestTemplate(
+            templateId,
+            $"<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>DV_TEXT_{Marker}</rm_type_name>"
+            + $"<occurrences>{OptText.Interval(1, 1)}</occurrences><node_id>at0001{Marker}</node_id></children>");
+        await ProvisionXmlAsync(Tenant, xml);
+        (int line, int position) = OptText.PositionOf(xml, "children xsi:type=\"C_COMPLEX_OBJECT\"");
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Named(templateId));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([
+            $"/: OPT line {line}, position {position}: The template has a constraint outside any attribute, which is not applied. (unaddressable-children)",
+        ]);
+    }
+
+    // The validator's messages can quote the OPT: the RM type a constraint names, an internal reference's target path.
+    [Theory]
+    [InlineData("rm type", "/: The RM type is not one the OPT permits. (rm-type)")]
+    [InlineData("internal reference", "/context: The template has an internal reference that cannot be resolved. (internal-reference)")]
+    public async Task GivenTemplateTextInAValidatorMessage_WhenCreatingACompositionOfIt_ThenTheErrorIsTheCodesFixedSentence(
+        string constraint, string expected)
+    {
+        const string templateId = "ignixa_quoted.en.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        string xml = constraint == "rm type"
+            ? OptText.ReplaceFirst(
+                OptText.TestTemplate(templateId, string.Empty), "<rm_type_name>COMPOSITION</rm_type_name>", $"<rm_type_name>{Marker}</rm_type_name>")
+            : OptText.TestTemplate(
+                templateId,
+                $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>context</rm_attribute_name><existence>{OptText.Interval(0, 1)}</existence>"
+                + "<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>EVENT_CONTEXT</rm_type_name>"
+                + $"<occurrences>{OptText.Interval(0, 1)}</occurrences><node_id/><target_path>/{Marker}</target_path></children></attributes>");
+        await ProvisionXmlAsync(Tenant, xml);
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Named(templateId));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([expected]);
+    }
+
+    private static Composition Named(string templateId)
+    {
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.ArchetypeDetails!.TemplateId = new TemplateId { Value = templateId };
+        return composition;
     }
 
     private static Composition PersistentCategory(Composition composition)
@@ -346,10 +398,12 @@ public sealed class TemplateCommitGateTests
 
     private static AuditInput Audit(string changeType) => ApplicationHarness.ChangeType(changeType);
 
-    private async Task ProvisionAsync(TenantId tenantId, string template)
+    private Task ProvisionAsync(TenantId tenantId, string template) => ProvisionXmlAsync(tenantId, CnfFixtures.TemplateXml(template));
+
+    private async Task ProvisionXmlAsync(TenantId tenantId, string optXml)
     {
         OpenEhrResult<TemplateView> result = await _app.UploadTemplate.HandleAsync(
-            new UploadTemplateCommand(tenantId, CnfFixtures.TemplateXml(template)), CancellationToken.None);
+            new UploadTemplateCommand(tenantId, optXml), CancellationToken.None);
         result.IsSuccess.ShouldBeTrue();
     }
 

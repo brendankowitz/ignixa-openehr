@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
@@ -19,15 +20,21 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// delete) have nothing to check.
 /// </summary>
 /// <remarks>
-/// A validator issue is reported as <c>{path}: {message} ({code})</c>. Its message is the validator's fixed text, or text
-/// taken from the template or the RM type registry, never from the composition. Its path, however, locates a list member
-/// by the member's own <c>archetype_node_id</c> whenever that reads as a node id, and that is client data; so the
-/// reported path is the leading run of attribute names, list positions and predicates that occur in the template, cut
-/// before anything else. Neither the template id the client sent nor any other submitted value is echoed.
+/// A validator issue is reported as <c>{path}: {message} ({code})</c>. The validator's own message is never reported: it
+/// can carry text an uploaded OPT supplied (an RM type name, a node id, an internal reference's target path, a parser
+/// warning naming the dropped constraint), and an OPT is submitted data too. The message is instead a fixed sentence
+/// chosen by the issue's code (<see cref="Sentence"/>), a generic one for a code this table does not know. A parser
+/// warning about the template itself, which the validator reports at <c>/</c>, also names its line and position in the
+/// OPT, numbers taken from the parsed <see cref="OperationalTemplateIssue"/>. The path locates a list member by the
+/// member's own <c>archetype_node_id</c> whenever that reads as a node id, and that is client data; so the reported path
+/// is the leading run of attribute names, list positions and predicates that occur in the template, cut before anything
+/// else. Neither the template id the client sent nor any other submitted value is echoed.
 /// </remarks>
 internal sealed partial class TemplateGate(TemplateCatalog templates)
 {
     private const string TemplateIdPath = "/archetype_details/template_id";
+
+    private const string UnaddressableChildrenCode = "unaddressable-children";
 
     private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));
 
@@ -59,8 +66,60 @@ internal sealed partial class TemplateGate(TemplateCatalog templates)
         }
 
         HashSet<string> templateIds = TemplateIds(template);
-        return [.. issues.Select(issue => $"{SafePath(issue.Path, templateIds)}: {issue.Message} ({issue.Code})")];
+        return [.. issues.Select(issue => Describe(issue, template, templateIds))];
     }
+
+    private static string Describe(TemplateValidationIssue issue, OperationalTemplate template, HashSet<string> templateIds)
+    {
+        // The validator reports each parser warning at "/" as "OPT {line}:{position}: {message}". The warning is
+        // recognised by that exact text, so only its numbers are reported; were the format to change, the warning would
+        // still be reported by its code alone.
+        if (issue.Path == "/"
+            && template.Issues.FirstOrDefault(own => own.Code == issue.Code && issue.Message == ValidatorText(own)) is { } warning)
+        {
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"/: OPT line {warning.LineNumber}, position {warning.LinePosition}: {TemplateWarning(warning.Code)} ({warning.Code})");
+        }
+
+        return $"{SafePath(issue.Path, templateIds)}: {Sentence(issue.Code)} ({issue.Code})";
+    }
+
+    private static string ValidatorText(OperationalTemplateIssue warning) => $"OPT {warning.LineNumber}:{warning.LinePosition}: {warning.Message}";
+
+    private static string TemplateWarning(string code) => code switch
+    {
+        UnaddressableChildrenCode => "The template has a constraint outside any attribute, which is not applied.",
+        OperationalTemplateIssue.UnappliedTemplateConstraintCode => "The template has a template-level constraint that is not applied to its definition.",
+        _ => "The template has an issue that makes it unusable for validation.",
+    };
+
+    /// <summary>The fixed message of a validator issue with <paramref name="code"/>; never text from the OPT or the composition.</summary>
+    private static string Sentence(string code) => code switch
+    {
+        "archetype-details" => "The archetype details are missing or incomplete.",
+        "archetype-id" => "The archetype details do not identify the expected archetype.",
+        "cardinality" => "The collection does not satisfy the OPT cardinality.",
+        "code-phrase" => "The terminology or code is not permitted.",
+        "cycle" => "The constrained graph contains a cycle.",
+        "depth-limit" => "The constrained graph exceeds the maximum validation depth.",
+        "existence" => "The presence of the attribute does not satisfy the OPT existence.",
+        "internal-reference" => "The template has an internal reference that cannot be resolved.",
+        "node-id" => "The node id does not match the OPT constraint.",
+        "null-member" => "A collection member must not be null.",
+        "occurrences" => "The members do not satisfy the OPT occurrence bounds.",
+        "ordinal" => "The ordinal value and symbol are not permitted together.",
+        "primitive" => "The value does not satisfy the OPT primitive constraint.",
+        "quantity" => "The quantity units, magnitude or precision are not permitted together.",
+        "rm-type" => "The RM type is not one the OPT permits.",
+        "slot" => "The archetype is not permitted in this slot.",
+        "temporal" => "The value is not valid ISO 8601 text or does not satisfy the OPT date and time constraint.",
+        "template-id" => "The template id does not match the OPT.",
+        "unknown-attribute" => "The OPT constrains an attribute the RM type does not have.",
+        "unsupported-constraint" => "The OPT uses a constraint this server cannot validate.",
+        UnaddressableChildrenCode or OperationalTemplateIssue.UnappliedTemplateConstraintCode => TemplateWarning(code),
+        _ => "The composition does not satisfy the template.",
+    };
 
     /// <summary>
     /// Returns the leading run of <paramref name="path"/> made of attribute names, list positions and predicates in

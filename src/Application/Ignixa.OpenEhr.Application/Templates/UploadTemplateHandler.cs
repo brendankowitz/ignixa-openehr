@@ -13,7 +13,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// <summary>
 /// Handles <see cref="UploadTemplateCommand"/>. The OPT is parsed (UTF-8, within the parser's default size limit; the
 /// parser rejects a blank template id) and must name a non-blank concept; otherwise the command is
-/// <see cref="OpenEhrProblem.Invalid"/>. The XML is
+/// <see cref="OpenEhrProblem.Invalid"/> with a fixed message, naming only the line and position of a parse failure, never
+/// the parser's reason, which quotes the document. The XML is
 /// stored exactly as received. A template the parser reads with warnings (<see cref="OperationalTemplate.Issues"/>, for
 /// example children outside any attribute) is accepted, as the CNF corpus requires of its valid templates; its warnings are
 /// reported by <see cref="TemplateValidator"/>, so every composition commit against it is
@@ -37,10 +38,13 @@ public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider
         }
         catch (OperationalTemplateParseException ex)
         {
-            // An OPT is not patient data, so the parser's reason may be reported; it names the element and rule.
-            return new OpenEhrProblem.Invalid([string.Create(
-                CultureInfo.InvariantCulture,
-                $"The template is not a valid OPT 1.4 document (line {ex.LineNumber}, position {ex.LinePosition}): {ex.Reason}")]);
+            // The parser's reason quotes the document (element names, rejected values), and an OPT is submitted data, so
+            // only the position is reported; it is 0 when the reader has none (no root element, or over the size limit).
+            return new OpenEhrProblem.Invalid([ex.LineNumber > 0
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"The template is not a valid OPT 1.4 document (line {ex.LineNumber}, position {ex.LinePosition}).")
+                : "The template is not a valid OPT 1.4 document."]);
         }
 
         // The parser rejects a blank template id; a blank concept is left to the caller (CNF counts it invalid).

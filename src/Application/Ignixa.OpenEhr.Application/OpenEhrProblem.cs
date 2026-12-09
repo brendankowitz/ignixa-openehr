@@ -239,7 +239,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>POST /definition/template/adl1.4</c></term>
 /// <description>
 /// 201 with the template's metadata. <see cref="Invalid"/> (not a syntactically valid OPT 1.4 document, named by line
-/// and position; or a blank concept): 400. A template the parser reads with warnings is accepted, and every composition
+/// and position alone, since the parser's reason quotes the document; or a blank concept): 400. A template the parser
+/// reads with warnings is accepted, and every composition
 /// commit against it is then 422. <see cref="AlreadyExists"/> (the tenant has a template with the template id): 409.
 /// </description>
 /// </item>
@@ -328,7 +329,8 @@ public abstract record OpenEhrProblem
     /// names no template, the tenant has not provisioned the one it names, or the template validator reports a finding,
     /// an unsupported constraint included). HTTP 422 on every endpoint that takes content;
     /// <paramref name="Errors"/> become the body's <c>errors</c>, by path and rule, never the value: a template finding
-    /// reads <c>{path}: {message} ({code})</c>, its path cut before any predicate that is not in the template, and the
+    /// reads <c>{path}: {message} ({code})</c>, its message a fixed sentence chosen by its code (never the validator's
+    /// text, which can quote the uploaded OPT), its path cut before any predicate that is not in the template, and the
     /// template id the content names is not repeated. In a contribution each
     /// error is prefixed with its <c>versions[i]</c>. Request errors found while planning take precedence (see
     /// <see cref="Invalid"/>); the template check runs only for a plan without errors, and the checks that need the

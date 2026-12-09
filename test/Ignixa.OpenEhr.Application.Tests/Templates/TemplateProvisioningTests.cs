@@ -65,6 +65,43 @@ public sealed class TemplateProvisioningTests
         error.ShouldStartWith("The template is not a valid OPT 1.4 document (line 2, position ");
     }
 
+    // The parser's reason quotes the document: an element it did not expect or did not find closed, a value it could not
+    // read, the root's name, an xsi:type. None of that may reach the client; only the position does.
+    [Theory]
+    [InlineData("unclosed element")]
+    [InlineData("unexpected element")]
+    [InlineData("malformed value")]
+    [InlineData("foreign root")]
+    [InlineData("unknown xsi:type")]
+    public async Task GivenInvalidOptQuotingAMarker_WhenUploading_ThenTheErrorHasOnlyThePosition(string defect)
+    {
+        string xml = CnfFixtures.TemplateXml(MinimalEvaluation);
+        string invalid = defect switch
+        {
+            "unclosed element" => $"<template xmlns=\"http://schemas.openehr.org/v1\"><{Marker}>",
+            "unexpected element" => OptText.ReplaceFirst(xml, "</concept>", $"</concept><{Marker}/>"),
+            "malformed value" => OptText.ReplaceFirst(xml, "<lower>1</lower>", $"<lower>{Marker}</lower>"),
+            "foreign root" => $"<{Marker} xmlns=\"http://schemas.openehr.org/v1\"/>",
+            _ => OptText.ReplaceFirst(xml, "xsi:type=\"C_SINGLE_ATTRIBUTE\"", $"xsi:type=\"{Marker}\""),
+        };
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, invalid);
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldMatch(@"^The template is not a valid OPT 1\.4 document \(line [1-9][0-9]*, position [1-9][0-9]*\)\.$");
+        error.ShouldNotContain(Marker);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<?xml version=\"1.0\"?>")]
+    public async Task GivenDocumentWithoutRootElement_WhenUploading_ThenTheErrorNamesNoPosition(string xml)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["The template is not a valid OPT 1.4 document."]);
+    }
+
     [Theory]
     [InlineData("<value>minimal_evaluation.en.v1</value>", "<value>   </value>")]
     [InlineData("<concept>Minimal evaluation</concept>", "<concept> </concept>")]
