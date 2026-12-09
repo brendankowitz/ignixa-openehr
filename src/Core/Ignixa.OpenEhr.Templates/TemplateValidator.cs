@@ -12,12 +12,20 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>Validates an existing typed composition against an OPT without modifying either input or consulting external services.</summary>
 public static class TemplateValidator
 {
+    private static readonly TemplateValidationOptions DefaultOptions = new();
+
     /// <summary>Returns deterministic, path-bearing findings. An empty result means the supported constraints pass.</summary>
     /// <remarks>Keep the RM graph unchanged during validation. Use <see cref="RmValidator"/> separately for general RM invariants.</remarks>
-    public static IReadOnlyList<TemplateValidationIssue> Validate(Composition composition, OperationalTemplate template)
+    public static IReadOnlyList<TemplateValidationIssue> Validate(Composition composition, OperationalTemplate template) =>
+        Validate(composition, template, DefaultOptions);
+
+    /// <summary>Validates a composition using the specified resource limits.</summary>
+    public static IReadOnlyList<TemplateValidationIssue> Validate(
+        Composition composition, OperationalTemplate template, TemplateValidationOptions options)
     {
         ArgumentNullException.ThrowIfNull(composition);
         ArgumentNullException.ThrowIfNull(template);
+        ArgumentNullException.ThrowIfNull(options);
         var issues = new List<TemplateValidationIssue>();
         foreach (var issue in template.Issues)
         {
@@ -30,7 +38,17 @@ public static class TemplateValidator
         }
 
         CheckReferences(template.Definition, issues);
-        new Walk(template.TemplateId).Visit(composition, TemplateNode.Root(template), "/", issues);
+        try
+        {
+            new Walk(template.TemplateId, options.MaxMatchAttempts).Visit(composition, TemplateNode.Root(template), "/", issues);
+        }
+        catch (MatchBudgetExceededException e)
+        {
+            return Array.AsReadOnly<TemplateValidationIssue>([
+                new(e.Path, "unsupported-constraint", "The template validation match budget was exceeded."),
+            ]);
+        }
+
         return issues.AsReadOnly();
     }
 
@@ -115,10 +133,18 @@ public static class TemplateValidator
         node.Effective is ArchetypeSlot || node.NodeId is null || value is not Locatable locatable
         || locatable.ArchetypeNodeId == node.NodeId;
 
-    private sealed class Walk(string templateId)
+#pragma warning disable CA1064 // Internal unwind caught by Validate and converted to a finding.
+    private sealed class MatchBudgetExceededException(string path) : Exception
+    {
+        public string Path { get; } = path;
+    }
+#pragma warning restore CA1064
+
+    private sealed class Walk(string templateId, int maxMatchAttempts)
     {
         private const int MaxDepth = 256;
         private readonly HashSet<object> _active = new(ReferenceEqualityComparer.Instance);
+        private int _remainingMatchAttempts = maxMatchAttempts;
 
         public void Visit(
             object value, TemplateNode node, string path, List<TemplateValidationIssue> issues, bool acceptPatternText = false)
@@ -392,6 +418,13 @@ public static class TemplateValidator
             var idMatched = false;
             for (var i = 0; i < nodes.Count; i++)
             {
+                if (_remainingMatchAttempts == 0)
+                {
+                    // Unwind the whole walk so an incomplete branch cannot be mistaken for a match.
+                    throw new MatchBudgetExceededException(path);
+                }
+
+                _remainingMatchAttempts--;
                 var node = nodes[i];
                 if (!MatchesType(value, type, node))
                 {

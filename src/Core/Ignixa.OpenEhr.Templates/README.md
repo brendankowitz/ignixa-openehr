@@ -30,6 +30,11 @@ whole collection for members without an id. Collection-level
 issues use the attribute path. Parse warnings are findings at `/`, with the original warning code
 and OPT line and column; an incomplete OPT cannot pass silently.
 
+Each validation allows 100,000 alternative match attempts by default, shared across the entire
+composition and including alternatives that do not match. Override the limit using
+`TemplateValidationOptions.MaxMatchAttempts`. If the limit is exceeded, validation stops and returns
+one `unsupported-constraint` finding at the path being matched, instead of partial findings.
+
 - Validation covers archetype-root identity and metadata, RM type conformance, existence,
   cardinality size and occurrences. An attribute not mentioned in the OPT remains unrestricted;
   an explicit `0..0` existence prohibits it. A null attribute is absent; a non-null empty list is

@@ -105,6 +105,21 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenValidOverlappingAlternatives_WhenTheSharedMatchBudgetIsExhausted_ThenValidationStops()
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("both|first"), Branch("both"))));
+        var composition = Root();
+        composition.Content = [NamedSection("both"), NamedSection("first")];
+        TemplateValidator.Validate(composition, template).ShouldBeEmpty();
+
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxMatchAttempts = 3 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content[at0001][1]");
+        issue.Code.ShouldBe("unsupported-constraint");
+        issue.Message.ShouldBe("The template validation match budget was exceeded.");
+    }
+
+    [Fact]
     public void GivenPresentEmptyCollection_WhenBelowCardinality_ThenItIsNotTreatedAsAbsent()
     {
         var template = Fixtures.ParseXml(Template(Content(Branch("first"))));
