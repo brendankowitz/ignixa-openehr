@@ -18,19 +18,47 @@ public class FhirBundleBuilderTests
 
     private readonly WriterSession _session = new();
 
-    [Fact]
-    public void GivenAFilePathAndAnExplicitFileUri_WhenBuilding_ThenOnlyTheUriIsEmittedAsFullUrl()
+    [Theory]
+    [InlineData("file:/C:/fixtures/sample.json")]
+    [InlineData("file:/fixtures/sample.json")]
+    [InlineData("file:///C:/fixtures/sample.json")]
+    [InlineData("file://host/fixtures/sample.json")]
+    public void GivenAnExplicitFileUri_WhenBuilding_ThenItsOriginalSpellingIsPreserved(string fullUrl)
     {
-        const string FileUri = "file:///C:/fixtures/patient.json";
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","active":true}"""), WriterSession.Origin, fullUrl: fullUrl);
+
+        ((string?)bundle.Build()["entry"]![0]!["fullUrl"]).ShouldBe(fullUrl);
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenUnicodeInAFullUrl_WhenBuilding_ThenOnlyThePercentEncodedSpellingIsAccepted()
+    {
+        const string Encoded = "https://example.org/caf%C3%A9";
         var bundle = new FhirBundleBuilder(_session.Issues);
         var resource = Resource("""{"resourceType":"Patient","active":true}""");
-        bundle.AddEntry(resource, WriterSession.Origin, fullUrl: @"C:\fixtures\patient.json");
-        bundle.AddEntry(resource, WriterSession.Origin, fullUrl: FileUri);
+        bundle.AddEntry(resource, WriterSession.Origin, fullUrl: "https://example.org/café");
+        bundle.AddEntry(resource, WriterSession.Origin, fullUrl: Encoded);
 
         var entries = bundle.Build()["entry"]!.AsArray();
-
         entries[0]!.AsObject().ContainsKey("fullUrl").ShouldBeFalse();
-        entries[1]!["fullUrl"]!.GetValue<string>().ShouldBe(FileUri);
+        ((string?)entries[1]!["fullUrl"]).ShouldBe(Encoded);
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry.fullUrl"));
+    }
+
+    [Theory]
+    [InlineData(@"C:\path")]
+    [InlineData("C:/path")]
+    [InlineData(@"\\host\share\sample.json")]
+    [InlineData("//host/share/sample.json")]
+    public void GivenABareWindowsPath_WhenBuilding_ThenTheEntryIsKeptWithoutAFullUrl(string path)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","active":true}"""), WriterSession.Origin, fullUrl: path);
+
+        bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Patient","active":true}}]}""");
         var issue = _session.SingleIssue();
         (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry.fullUrl"));
     }
@@ -70,6 +98,9 @@ public class FhirBundleBuilderTests
     [InlineData("a0123456789012345678901234567890123456789012345678901234567890123", null)]
     [InlineData(null, "Patient/p1")]
     [InlineData(null, "not a uri")]
+    [InlineData(null, "https://example.org/bad%")]
+    [InlineData(null, "https://example.org/bad%2G")]
+    [InlineData(null, "https://example.org/{unescaped}")]
     [InlineData(null, "https://example.org/fhir/Patient/p 1")]
     [InlineData(null, "https://example.org/fhir/Patient/p1/_history/2")]
     [InlineData(null, "https://example.org/fhir/Patient/p1/%5Fhistory/2")]

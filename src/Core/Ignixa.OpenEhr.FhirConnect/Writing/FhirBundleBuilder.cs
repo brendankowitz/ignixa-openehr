@@ -128,14 +128,14 @@ public sealed partial class FhirBundleBuilder
 
             var final = entry.LogicalId is null ? resource : WithId(resource, entry.LogicalId, entry.Origin);
             var fullUrl = entry.FullUrl;
-            if (fullUrl is not null && !NamesResource(fullUrl, final))
+            if (fullUrl is not null && !NamesResource(fullUrl.Parsed, final))
             {
                 ReportFullUrl(WriteFailure.Conflict("the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl"), entry.Origin);
                 fullUrl = null;
             }
 
             // R4 bdl-7: fullUrl is unique per resource version, so entries with distinct meta.versionId may share it.
-            if (fullUrl is not null && !fullUrls.Add((fullUrl.OriginalString, versionId)))
+            if (fullUrl is not null && !fullUrls.Add((fullUrl.Text, versionId)))
             {
                 ReportFullUrl(WriteFailure.Conflict("another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl"), entry.Origin);
                 fullUrl = null;
@@ -144,7 +144,7 @@ public sealed partial class FhirBundleBuilder
             var json = new JsonObject();
             if (fullUrl is not null)
             {
-                json["fullUrl"] = fullUrl.OriginalString;
+                json["fullUrl"] = fullUrl.Text;
             }
 
             json["resource"] = final;
@@ -258,21 +258,18 @@ public sealed partial class FhirBundleBuilder
         return null;
     }
 
-    private Uri? ValidFullUrl(string? fullUrl, FhirWriteOrigin origin)
+    private BundleFullUrl? ValidFullUrl(string? fullUrl, FhirWriteOrigin origin)
     {
         if (fullUrl is null)
         {
             return null;
         }
 
-        Uri? uri = null;
-        var problem = fullUrl.Any(char.IsWhiteSpace) ? "contains whitespace"
-            : !Uri.TryCreate(fullUrl, UriKind.Absolute, out uri) ? "is not an absolute URI"
-            : !uri.IsWellFormedOriginalString() ? "is not a well-formed URI as written"
-            : FullUrlProblem(uri);
+        var parsed = BundleFullUrl.Parse(fullUrl);
+        var problem = parsed is null ? "is not a well-formed absolute URI as written" : FullUrlProblem(parsed.Parsed);
         if (problem is null)
         {
-            return uri;
+            return parsed;
         }
 
         ReportFullUrl(WriteFailure.InvalidValue($"the fullUrl {problem}, so the entry gets no fullUrl"), origin);
