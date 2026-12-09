@@ -17,13 +17,26 @@ internal sealed partial record BundleFullUrl(string Text, Uri Parsed)
             return null;
         }
 
-        // RFC 8089 allows the authority to be absent. System.Uri expects an empty authority for local files;
-        // supply it only to the parser, never to the Bundle or its duplicate check.
-        var parserText = text.StartsWith("file:/", StringComparison.OrdinalIgnoreCase) && !text.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
-            ? text.Insert("file:".Length, "//")
-            : text;
+        const string FileScheme = "file:";
+        var parserText = text;
+        var isFile = text.StartsWith(FileScheme, StringComparison.OrdinalIgnoreCase);
+        if (isFile)
+        {
+            var hierarchy = text.AsSpan(FileScheme.Length);
+            if (!IsFileHierarchy(hierarchy))
+            {
+                return null;
+            }
+
+            // System.Uri expects an authority for local files. Supply an empty one only to the parser.
+            if (!hierarchy.StartsWith("//", StringComparison.Ordinal))
+            {
+                parserText = text.Insert(FileScheme.Length, "//");
+            }
+        }
+
         if (!Uri.TryCreate(parserText, UriKind.Absolute, out var uri)
-            || (uri.IsFile && !text.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            || (uri.IsFile && !isFile)
             || !uri.IsWellFormedOriginalString())
         {
             return null;
@@ -31,6 +44,37 @@ internal sealed partial record BundleFullUrl(string Text, Uri Parsed)
 
         return new BundleFullUrl(text, uri);
     }
+
+    // RFC 8089 §2: [ "//" [ host ] ] path-absolute, with no query or fragment. Check the original
+    // characters: UriSpellingPattern has validated %HH, so %3F and %23 are path data, not delimiters.
+    private static bool IsFileHierarchy(ReadOnlySpan<char> path)
+    {
+        if (path.ContainsAny('?', '#'))
+        {
+            return false;
+        }
+
+        if (path.StartsWith("//", StringComparison.Ordinal))
+        {
+            var authorityAndPath = path[2..];
+            var slash = authorityAndPath.IndexOf('/');
+            if (slash < 0 || !IsFileHost(authorityAndPath[..slash]))
+            {
+                return false;
+            }
+
+            path = authorityAndPath[slash..];
+        }
+
+        // path-absolute starts with a single slash; later segments may be empty.
+        return path is ['/', ..] and not ['/', '/', ..] && !path.ContainsAny('[', ']');
+    }
+
+    // A file authority has neither userinfo nor a port. Brackets enclose an IP literal,
+    // which System.Uri parses on the unchanged authority.
+    private static bool IsFileHost(ReadOnlySpan<char> host) => host is ['[', .. var literal, ']']
+        ? !literal.IsEmpty && !literal.ContainsAny("[]@%")
+        : !host.ContainsAny("[]@:");
 
     // RFC 3986: an explicit scheme, then only unreserved characters, reserved delimiters and %HH octets.
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9+.-]*:(?:[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]

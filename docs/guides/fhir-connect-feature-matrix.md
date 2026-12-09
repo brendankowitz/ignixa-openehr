@@ -218,6 +218,8 @@ An absent optional element is not an issue. An openEHR path (of a mapping or a c
 
   `ResourceIdentity(LogicalId, FullUrl)` sets the resource `id` (it wins over an id a mapping writes) and the entry `fullUrl`; when `FullUrl` is null and the id is a UUID the entry gets `urn:uuid:{id}`, otherwise no fullUrl. Returning null supplies neither id nor fullUrl.
 
+  For a `file:` fullUrl, the builder uses the [RFC 8089 §2 file-URI grammar](https://www.rfc-editor.org/rfc/rfc8089#section-2): an optional host and a required absolute path, with **no query or fragment**. A raw `?` or `#` causes the fullUrl to be omitted with an `invalid-value` warning; the Bundle entry stays. `%3F` and `%23` in the path are accepted and preserved as written. This restriction does not apply to HTTP(S) queries or fragments.
+
 ### Variables
 
 | Variable | Meaning |

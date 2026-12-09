@@ -23,6 +23,10 @@ public class FhirBundleBuilderTests
     [InlineData("file:/fixtures/sample.json")]
     [InlineData("file:///C:/fixtures/sample.json")]
     [InlineData("file://host/fixtures/sample.json")]
+    [InlineData("file:/C:/fixtures/sample%3Fcache=1.json")]
+    [InlineData("file://host/fixtures/sample%23part.json")]
+    [InlineData("file:///")]
+    [InlineData("file://[::1]/fixtures/sample.json")]
     public void GivenAnExplicitFileUri_WhenBuilding_ThenItsOriginalSpellingIsPreserved(string fullUrl)
     {
         var bundle = new FhirBundleBuilder(_session.Issues);
@@ -30,6 +34,25 @@ public class FhirBundleBuilderTests
 
         ((string?)bundle.Build()["entry"]![0]!["fullUrl"]).ShouldBe(fullUrl);
         _session.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("file:/C:/fixtures/sample.json?cache=1")]
+    [InlineData("file:/C:/fixtures/sample.json#part")]
+    [InlineData("file:///C:/fixtures/sample.json?")]
+    [InlineData("FILE://host/fixtures/sample.json#")]
+    [InlineData("file://host")]
+    [InlineData("file://user@host/fixtures/sample.json")]
+    [InlineData("file://host:80/fixtures/sample.json")]
+    [InlineData("file://host//fixtures/sample.json")]
+    public void GivenAFullUrlOutsideTheFileUriGrammar_WhenBuilding_ThenOnlyTheFullUrlIsOmitted(string fullUrl)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","active":true}"""), WriterSession.Origin, fullUrl: fullUrl);
+
+        bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Patient","active":true}}]}""");
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath, issue.File, issue.Line).ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry.fullUrl", "test.yml", 3));
     }
 
     [Fact]
