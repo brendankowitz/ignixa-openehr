@@ -38,8 +38,8 @@ const encodePath = (resolved) =>
     .join('/');
 
 function resolveTarget(target, { repoRelativePath, syncedPaths, exists }, isImage = false) {
-  // Empty (`[a]()`, the current page), absolute, protocol-relative and `#anchor` targets are left alone.
-  if (/^(?:$|[a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) {
+  // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone.
+  if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target)) {
     return target;
   }
   const suffixAt = target.search(/[#?]/);

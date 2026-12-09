@@ -149,6 +149,11 @@ describe('transformMarkdown links', () => {
     assert.match(out, /\[a\]\(https:\/\/example\.com\/x\.md\) \[b\]\(http:\/\/e\.com\) \[c\]\(mailto:a@b\.c\) \[d\]\(#local\)/);
   });
 
+  it('leaves a query-only destination unchanged, like a #fragment', () => {
+    const out = transform('# T\n\n[q](?view=full#results) [r][q]\n\n[q]: ?tab=2\n', 'docs/guides/g.md');
+    assert.ok(out.endsWith('[q](?view=full#results) [r][q]\n\n[q]: ?tab=2\n'), out);
+  });
+
   it('leaves links inside fenced code blocks and inline code untouched', () => {
     const src = '# T\n\n```md\n[x](adr-2.md)\n```\n\n~~~\n[y](adr-2.md)\n~~~\n\nInline `[z](adr-2.md)` and [w](adr-2.md).\n';
     const out = transform(src);
