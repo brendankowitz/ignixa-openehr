@@ -72,8 +72,8 @@ public sealed partial class DataTypeConverter
         }
 
         var period = targetFhirType == FhirPeriod;
-        var low = IntervalBound(source.Lower, source.LowerUnbounded, source.LowerIncluded, "lower", period, issues);
-        var high = IntervalBound(source.Upper, source.UpperUnbounded, source.UpperIncluded, "upper", period, issues);
+        var low = IntervalBound(source.Lower, source.LowerUnbounded, source.LowerIncluded, "lower", period, options, issues);
+        var high = IntervalBound(source.Upper, source.UpperUnbounded, source.UpperIncluded, "upper", period, options, issues);
         return FhirOutcome(targetFhirType, options, issues, () =>
         {
             JsonObject json = new();
@@ -95,7 +95,7 @@ public sealed partial class DataTypeConverter
     /// The FHIR form of one side of an interval; <see langword="null"/> when the side is unbounded or a
     /// fatal issue was added.
     /// </summary>
-    private static JsonNode? IntervalBound(DvOrdered? bound, bool unbounded, bool included, string side, bool period, List<ConversionIssue> issues)
+    private static JsonNode? IntervalBound(DvOrdered? bound, bool unbounded, bool included, string side, bool period, ConversionOptions options, List<ConversionIssue> issues)
     {
         var path = $"{RmDvInterval}.{side}";
         if (bound is null)
@@ -114,7 +114,7 @@ public sealed partial class DataTypeConverter
             return null;
         }
 
-        var node = BoundJson(bound, path, side, period, issues);
+        var node = BoundJson(bound, path, side, period, options, issues);
 
         // The IG row is unmapped in both directions and the reference implementation reports the flag
         // whenever it is present, whatever its value: FHIR has no element that states it. The RM always
@@ -133,12 +133,12 @@ public sealed partial class DataTypeConverter
         return node;
     }
 
-    private static JsonNode? BoundJson(DvOrdered bound, string path, string side, bool period, List<ConversionIssue> issues)
+    private static JsonNode? BoundJson(DvOrdered bound, string path, string side, bool period, ConversionOptions options, List<ConversionIssue> issues)
     {
         switch (bound, period)
         {
             case (DvQuantity quantity, false):
-                return QuantityJson(quantity, path, SimpleQuantity, issues);
+                return QuantityJson(quantity, path, SimpleQuantity, options.QuantityUnit, issues);
             case (DvCount count, false):
                 return CountJson(count, path, rangeBound: true, issues);
             case (DvDateTime dateTime, true):
