@@ -107,6 +107,31 @@ public sealed class VersionWriteTests
         Should.Throw<ArgumentException>(() => Create(VersionOperation.Create, other, null, new Composition()));
     }
 
+    // The same UUID spelled otherwise: the RM reads the hyphenless N form as an internet id, and stores compare uids
+    // ordinally, so only the canonical lower-case D form may become a stored version uid.
+    [Theory]
+    [InlineData("N")]
+    [InlineData("upper-D")]
+    public void GivenVersionUidWhoseObjectIdIsNotTheCanonicalDForm_WhenConstructed_ThenThrowsArgumentException(string spelling)
+    {
+        var objectUid = Guid.Parse("abcdef01-2345-6789-abcd-ef0123456789");
+        string objectId = spelling == "N" ? objectUid.ToString("N") : objectUid.ToString("D").ToUpperInvariant();
+        ObjectVersionId uid = ObjectVersionId.Create(objectId, "sys", 1);
+
+        Should.Throw<ArgumentException>(
+                () => new VersionWrite(
+                    VersionedObjectKind.Composition,
+                    objectUid,
+                    VersionOperation.Create,
+                    uid,
+                    null,
+                    new AuditDetails(),
+                    OpenEhrTerms.Complete,
+                    Time,
+                    new Composition()))
+            .ParamName.ShouldBe("uid");
+    }
+
     [Fact]
     public void GivenBranchVersionUid_WhenConstructed_ThenThrows()
     {

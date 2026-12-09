@@ -26,11 +26,12 @@ public interface IVersionedObjectStore
     /// <summary>
     /// Gets the version whose uid equals <paramref name="versionUid"/> exactly, or null if there is none in the EHR.
     /// Uids are compared ordinally, as whole strings: the object id and the creating system id must match the stored
-    /// uid character for character, so callers pass the object id in its canonical lower-case <c>D</c> form (as the
-    /// server assigns it), and a creating system id in another case names no version. <paramref name="versionUid"/>'s
-    /// value is read once. A valid OBJECT_VERSION_ID that cannot name a stored version is not an error but null: one whose
-    /// object id is not a UUID (an ISO OID or internet id), or that is a branch version (<c>trunk.branch.version</c>),
-    /// since only trunk versions of UUID-identified objects are stored.
+    /// uid character for character. Every stored object id is the canonical lower-case <c>D</c> form of a UUID
+    /// (<see cref="VersionWrite"/> accepts no other), so callers pass that form, and a creating system id in another case
+    /// names no version. <paramref name="versionUid"/>'s value is read once. A valid OBJECT_VERSION_ID that cannot name a
+    /// stored version is not an error but null: one whose object id is not a lower-case <c>D</c>-form UUID (an ISO OID,
+    /// an internet id, which is how the RM reads the hyphenless <c>N</c> form, or a UUID in upper case), or that is a
+    /// branch version (<c>trunk.branch.version</c>), since only trunk versions of UUID-identified objects are stored.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// <paramref name="tenantId"/> is the default value; or <paramref name="versionUid"/>'s value is null or not a valid

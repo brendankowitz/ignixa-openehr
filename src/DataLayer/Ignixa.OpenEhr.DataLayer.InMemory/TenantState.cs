@@ -117,13 +117,16 @@ internal sealed class TenantState
         }
     }
 
-    // The selector is a valid OBJECT_VERSION_ID (checked by the caller). One whose object id is not a UUID names no
-    // stored object; a branch version matches no stored uid, since only trunk versions are stored.
+    // The selector is a valid OBJECT_VERSION_ID (checked by the caller). Every stored uid's object id is a lower-case
+    // D-form UUID (VersionWrite enforces it), so a selector spelled any other way (not a UUID, the N form, upper case)
+    // names no stored object; a branch version matches no stored uid, since only trunk versions are stored.
     public VersionRecord? GetVersion(Guid ehrId, ObjectVersionId versionUid)
     {
         lock (_gate)
         {
-            if (!Guid.TryParse(versionUid.ObjectIdPart, out Guid uid))
+            string objectId = versionUid.ObjectIdPart;
+            if (!Guid.TryParseExact(objectId, "D", out Guid uid)
+                || !string.Equals(objectId, uid.ToString("D"), StringComparison.Ordinal))
             {
                 return null;
             }
