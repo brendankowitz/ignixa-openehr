@@ -111,6 +111,7 @@ public sealed class TemplateProvisioningTests
     [InlineData("<?xml version='1.0' encoding='ISO-8859-1' standalone='yes'?>")]
     [InlineData("<?xml version=\"1.0\"\n  encoding=\"windows-1252\"\n?>")]
     [InlineData("<?xml version=\"1.0\" encoding=\"utf-8\"?>")]
+    [InlineData("\uFEFF<?xml version=\"1.0\" encoding=\"UTF-16\"?>")]
     public async Task GivenDocumentDeclaringAnyEncoding_WhenUploadingAndGettingIt_ThenItsCharactersAreReadStoredAndReturnedUnchanged(string declaration)
     {
         const string concept = "Évaluation minimale ✓ 😀";
@@ -148,21 +149,56 @@ public sealed class TemplateProvisioningTests
     }
 
     // A lone surrogate is no character, so no XML can contain it; encoding it would replace it, and the template then
-    // read would not be the one stored.
+    // read would not be the one stored. That holds inside the XML declaration too, whose encoding name the parse ignores.
     [Theory]
-    [InlineData(0xD800)]
-    [InlineData(0xDC00)]
-    public async Task GivenDocumentWithAnUnpairedSurrogate_WhenUploading_ThenInvalidAndNothingIsStored(int surrogate)
+    [InlineData(0xD800, false)]
+    [InlineData(0xDC00, false)]
+    [InlineData(0xD800, true)]
+    [InlineData(0xDC00, true)]
+    public async Task GivenDocumentWithAnUnpairedSurrogate_WhenUploading_ThenInvalidAndNothingIsStored(int surrogate, bool inDeclaredEncoding)
     {
         // The code unit is passed as a number: test case serialization would replace a lone surrogate in a string.
-        string xml = CnfFixtures.TemplateXml(MinimalEvaluation)
-            .Replace("<concept>Minimal evaluation</concept>", $"<concept>Minimal{(char)surrogate}evaluation</concept>", StringComparison.Ordinal);
+        string xml = inDeclaredEncoding
+            ? WithDeclaration(CnfFixtures.TemplateXml(MinimalEvaluation), $"<?xml version=\"1.0\" encoding=\"UTF-{(char)surrogate}8\"?>")
+            : CnfFixtures.TemplateXml(MinimalEvaluation)
+                .Replace("<concept>Minimal evaluation</concept>", $"<concept>Minimal{(char)surrogate}evaluation</concept>", StringComparison.Ordinal);
 
         OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
             .ShouldBe(["The template is not a valid OPT 1.4 document: it has an unpaired surrogate, which is not a character."]);
         (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    // The declaration is validated as it is stored, though the encoding it names is ignored: a malformed one is not
+    // hidden by ignoring its encoding name.
+    [Theory]
+    [InlineData("<?xml version=\"1.0\" encoding=\"UTF&amp;8\"?>")]
+    [InlineData("<?xml version=\"1.0\" encoding=\"UTF&8\"?>")]
+    [InlineData("<?xml version=\"1.0\" encoding=\"UTF-8\" encoding=\"UTF-8\"?>")]
+    [InlineData("<?xml version=\"1.0\" encoding=\"UTF-8\"standalone=\"yes\"?>")]
+    [InlineData("<?xml version=\"1.0\" encoding=\"\"?>")]
+    [InlineData("<?xml version=\"1.0\" encoding=\"UTF 8\"?>")]
+    public async Task GivenDocumentWithAMalformedDeclaration_WhenUploading_ThenInvalidAndNothingIsStored(string declaration)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, WithDeclaration(CnfFixtures.TemplateXml(MinimalEvaluation), declaration));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+            .ShouldMatch(@"^The template is not a valid OPT 1\.4 document \(line 1, position [1-9][0-9]*\)\.$");
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    // A reader over text does not check the encoding name; the upload does, and names where the name starts.
+    [Theory]
+    [InlineData("<?xml version=\"1.0\"\r\n  encoding=\"UTF 8\"?>", 2, 13)]
+    [InlineData("\uFEFF<?xml version=\"1.0\" encoding=''?>", 1, 31)]
+    public async Task GivenDeclarationWithAMalformedEncodingName_WhenUploading_ThenTheErrorNamesItsPosition(
+        string declaration, int line, int position)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, WithDeclaration(CnfFixtures.TemplateXml(MinimalEvaluation), declaration));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([string.Create(
+            CultureInfo.InvariantCulture, $"The template is not a valid OPT 1.4 document (line {line}, position {position}).")]);
     }
 
     [Theory]

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
 using System.Text;
+using System.Xml;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Templates;
@@ -13,10 +14,11 @@ namespace Ignixa.OpenEhr.Application.Templates;
 
 /// <summary>
 /// Handles <see cref="UploadTemplateCommand"/>. The OPT is parsed as text (see <see cref="TemplateCatalog"/>: the
-/// encoding its XML declaration names is ignored, since the text is already decoded; within the parser's default size
-/// limit; the parser rejects a blank template id) and must name a non-blank concept; otherwise the command is
+/// encoding its XML declaration names is ignored, since the text is already decoded, but the declaration and the rest of
+/// the text as stored must be well-formed XML; within the parser's default size limit; the parser rejects a blank
+/// template id) and must name a non-blank concept; otherwise the command is
 /// <see cref="OpenEhrProblem.Invalid"/> with a fixed message, naming only the line and position of a parse failure, never
-/// the parser's reason, which quotes the document. Text with an unpaired surrogate is no XML and is Invalid too. The
+/// the reader's or parser's reason, which quotes the document. Text with an unpaired surrogate is no XML and is Invalid too. The
 /// characters parsed are the characters stored, exactly as received, and the ones a later read returns. A template the
 /// parser reads with warnings (<see cref="OperationalTemplate.Issues"/>, for
 /// example children outside any attribute) is accepted, as the CNF corpus requires of its valid templates; its warnings are
@@ -43,11 +45,12 @@ public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider
         {
             // The parser's reason quotes the document (element names, rejected values), and an OPT is submitted data, so
             // only the position is reported; it is 0 when the reader has none (no root element, or over the size limit).
-            return new OpenEhrProblem.Invalid([ex.LineNumber > 0
-                ? string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The template is not a valid OPT 1.4 document (line {ex.LineNumber}, position {ex.LinePosition}).")
-                : "The template is not a valid OPT 1.4 document."]);
+            return NotAnOpt(ex.LineNumber, ex.LinePosition);
+        }
+        catch (XmlException ex)
+        {
+            // Not well-formed XML; the reader's reason quotes the document too.
+            return NotAnOpt(ex.LineNumber, ex.LinePosition);
         }
         catch (EncoderFallbackException)
         {
@@ -66,4 +69,10 @@ public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider
             ? TemplateView.From(record)
             : new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant.");
     }
+
+    private static OpenEhrProblem.Invalid NotAnOpt(int lineNumber, int linePosition) => new([lineNumber > 0
+        ? string.Create(
+            CultureInfo.InvariantCulture,
+            $"The template is not a valid OPT 1.4 document (line {lineNumber}, position {linePosition}).")
+        : "The template is not a valid OPT 1.4 document."]);
 }
