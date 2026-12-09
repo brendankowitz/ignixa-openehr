@@ -40,9 +40,12 @@ clipped to 128. Excerpts do not change the stored OPT, parsed path text, predica
 
 The producer measures the path, code, message and optional warning node id before rendering any
 of them. A propagated parser warning is charged in full, with its position prefix, to the receiving
-operation. Formatting a speculative validation finding also spends allowance even if a different
-alternative ultimately matches. Each `Finalize()` starts with a snapshot of staging findings
-**and their debits**; planning, copying and mandatory checks share the remainder. Diagnostics
+operation. The validator reserves text when a finding reaches the result, not when it tries an
+alternative. Each match keeps structured findings for the current candidate and, until one
+matches, the closest failure so far. Candidate and attribute visits and collection traversal
+spend work units, bounding the number of speculative findings. Nested failures stay structured
+until adopted; discarded alternatives spend no text. Each `Finalize()` starts with a snapshot of
+staging findings **and their debits**; planning, copying and mandatory checks share the remainder. Diagnostics
 are not refunded on deduplication. Mandatory checks use registry metadata during the build rather
 than collecting an unbounded RM issue list and clipping it afterwards.
 
@@ -64,8 +67,11 @@ attribute index and inspects only declarations for that name. Alternatives under
 declarations still require scanning.
 Override the limit using
 `TemplateValidationOptions.MaxWorkUnits`. If the limit is exceeded, validation stops and returns
-one `unsupported-constraint` finding at the affected path, instead of partial findings. The
-options overload also accepts a cancellation token; cancellation propagates as `OperationCanceledException`.
+one `unsupported-constraint` finding instead of partial findings. This replacement can use the
+entire text allowance, including the terminal reserve, because earlier findings have not been
+rendered. It reports the affected path, or `/` if that path would put the replacement over the
+allowance. The options overload also accepts a cancellation token; cancellation propagates as
+`OperationCanceledException`.
 For a batch, pass the same `TemplateValidationWorkBudget` to each sequential validation. That
 budget adds a cumulative limit without removing the per-composition limit.
 

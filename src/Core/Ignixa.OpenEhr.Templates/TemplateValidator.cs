@@ -42,7 +42,7 @@ public static class TemplateValidator
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(options);
         cancellationToken.ThrowIfCancellationRequested();
-        var issues = new Findings(diagnosticBudget ?? new DiagnosticBudget());
+        var issues = new ReportedFindings(diagnosticBudget ?? new DiagnosticBudget());
         var walk = new Walk(template.TemplateId, options.MaxWorkUnits, sharedBudget, cancellationToken);
         try
         {
@@ -57,24 +57,19 @@ public static class TemplateValidator
                 issues.Add(DiagnosticPath.Root, "occurrences", "The composition does not satisfy the root occurrence bound.");
             }
 
-            try
-            {
-                CheckReferences(template.Definition, issues, walk.SpendWork);
-                walk.Visit(composition, TemplateNode.Root(template), DiagnosticPath.Root, issues);
-            }
-            catch (WorkBudgetExceededException e)
-            {
-                issues.Clear();
-                issues.Add(e.Path, "unsupported-constraint", "The template validation work budget was exceeded.");
-            }
+            CheckReferences(template.Definition, issues, walk.SpendWork);
+            walk.Visit(composition, TemplateNode.Root(template), DiagnosticPath.Root, issues);
+        }
+        catch (WorkBudgetExceededException e)
+        {
+            issues.ReplaceWithWorkLimit(e.Path);
         }
         catch (DiagnosticLimitException)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             issues.Truncate();
         }
 
-        return issues.Result();
+        return issues.Result(cancellationToken);
     }
 
     private static void CheckReferences(
@@ -166,33 +161,63 @@ public static class TemplateValidator
     private sealed class DiagnosticLimitException : Exception;
 #pragma warning restore CA1064
 
-    private sealed class Findings(DiagnosticBudget budget)
+    // A candidate or attribute visit emits a bounded number of descriptors; all such visits share
+    // the walk's work limit. A Match retains only its current candidate and its closest failure.
+    private class Findings
     {
-        private readonly List<(DiagnosticPath Location, TemplateValidationIssue Issue)> _items = [];
+        protected List<(DiagnosticPath Path, string Code, DiagnosticText Message)> Items { get; } = [];
 
-        public int Count => _items.Count;
+        public int Count => Items.Count;
 
-        public Findings Branch() => new(budget);
+        public virtual void Add(DiagnosticPath path, string code, DiagnosticText message) => Items.Add((path, code, message));
 
-        public void Add(DiagnosticPath path, string code, DiagnosticText message)
+        public bool ContainsPath(DiagnosticPath path) => Items.Exists(item => path.SameLocation(item.Path));
+
+        public void Adopt(Findings branch, CancellationToken cancellationToken)
         {
-            if (!budget.TryRender(path, code, message, out var location, out var description))
+            foreach (var (path, code, message) in branch.Items)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Add(path, code, message);
+            }
+        }
+    }
+
+    private sealed class ReportedFindings(DiagnosticBudget budget) : Findings
+    {
+        public override void Add(DiagnosticPath path, string code, DiagnosticText message)
+        {
+            if (!budget.TrySpend(path.Length + code.Length + message.Length))
             {
                 throw new DiagnosticLimitException();
             }
 
-            _items.Add((path, new TemplateValidationIssue(location, code, description)));
+            base.Add(path, code, message);
         }
 
-        public void Truncate() => _items.Add((DiagnosticPath.Root, new TemplateValidationIssue("/", DiagnosticBudget.Code, DiagnosticBudget.Truncated)));
+        public void Truncate() => base.Add(DiagnosticPath.Root, DiagnosticBudget.Code, DiagnosticBudget.Truncated);
 
-        public bool ContainsPath(DiagnosticPath path) => _items.Exists(item => path.SameLocation(item.Location));
+        public void ReplaceWithWorkLimit(DiagnosticPath path)
+        {
+            const string code = "unsupported-constraint";
+            const string message = "The template validation work budget was exceeded.";
+            Items.Clear();
+            base.Add(budget.FitsAsOnlyFinding(path.Length + code.Length + message.Length) ? path : DiagnosticPath.Root, code, message);
+        }
 
-        public void AddRange(Findings other) => _items.AddRange(other._items);
+        public IReadOnlyList<TemplateValidationIssue> Result(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = new TemplateValidationIssue[Count];
+            for (int i = 0; i < result.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (path, code, message) = Items[i];
+                result[i] = new TemplateValidationIssue(DiagnosticBudget.RenderReserved(path), code, DiagnosticBudget.RenderReserved(message));
+            }
 
-        public void Clear() => _items.Clear();
-
-        public IReadOnlyList<TemplateValidationIssue> Result() => _items.Select(item => item.Issue).ToReadOnlyList();
+            return Array.AsReadOnly(result);
+        }
     }
 
     private sealed class Walk(
@@ -505,7 +530,7 @@ public static class TemplateValidator
                     continue;
                 }
 
-                var branch = issues.Branch();
+                var branch = new Findings();
                 Visit(value, node, path, branch, acceptPatternText);
                 if (branch.Count == 0)
                 {
@@ -514,8 +539,10 @@ public static class TemplateValidator
                     {
                         return matches;
                     }
+
+                    closest = null;
                 }
-                else if (closest is null || branch.Count < closest.Count)
+                else if (matches.Count == 0 && (closest is null || branch.Count < closest.Count))
                 {
                     closest = branch;
                 }
@@ -525,7 +552,7 @@ public static class TemplateValidator
             {
                 if (closest is not null)
                 {
-                    issues.AddRange(closest);
+                    issues.Adopt(closest, cancellationToken);
                 }
                 else
                 {

@@ -119,6 +119,69 @@ public class TemplateValidatorTests
         issue.Message.ShouldBe("The template validation work budget was exceeded.");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenANestedRejection_WhenAnotherCandidateMatches_ThenNoDiagnosticTextIsNeeded(bool validFirst)
+    {
+        var rejected = ComplexObject("SECTION", "at0001", Attribute("name",
+            ComplexObject("DV_TEXT", "", Attribute("unknown", ""))));
+        var valid = ComplexObject("SECTION", "at0001");
+        var template = Fixtures.ParseXml(Template(validFirst ? Content(valid, rejected) : Content(rejected, valid)));
+        var composition = Root();
+        composition.Content = [NamedSection("one")];
+
+        var findings = TemplateValidator.ValidateCore(composition, template, new(), null, CancellationToken.None,
+            new DiagnosticBudget(DiagnosticBudget.Reserve));
+
+        findings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenFailedCandidates_WhenOnlyTheClosestFits_ThenItsFindingIsReported()
+    {
+        var first = ComplexObject("SECTION", "at0001", Attribute("first", "") + Attribute("second", ""));
+        var second = ComplexObject("SECTION", "at0001", Attribute("third", ""));
+        var template = Fixtures.ParseXml(Template(Content(first, second)));
+        var composition = Root();
+        composition.Content = [NamedSection("one")];
+        var expected = new TemplateValidationIssue("/content[at0001]/third", "unknown-attribute", "No such RM attribute exists on SECTION.");
+        int cost = expected.Path.Length + expected.Code.Length + expected.Message.Length;
+
+        var findings = TemplateValidator.ValidateCore(composition, template, new(), null, CancellationToken.None,
+            new DiagnosticBudget(DiagnosticBudget.Reserve + cost));
+
+        findings.ShouldBe([expected]);
+    }
+
+    [Fact]
+    public void GivenAPriorWarning_WhenWorkRunsOut_ThenOnlyThePositionedWorkFindingIsReported()
+    {
+        var template = Fixtures.ParseXml(Template(StrayElement("at0001") + Attribute("content", "")));
+        var warning = template.Issues.Single();
+        int cost = 1 + warning.Code.Length + $"OPT {warning.LineNumber}:{warning.LinePosition}: {warning.Message}".Length;
+
+        var findings = TemplateValidator.ValidateCore(Root(), template, new() { MaxWorkUnits = 1 }, null, CancellationToken.None,
+            new DiagnosticBudget(DiagnosticBudget.Reserve + cost));
+
+        findings.ShouldBe([new TemplateValidationIssue("/content", "unsupported-constraint", "The template validation work budget was exceeded.")]);
+    }
+
+    [Theory]
+    [InlineData(88, true)]
+    [InlineData(89, false)]
+    public void GivenOnlyTheTerminalReserve_WhenTheWorkFindingIsAtItsBoundary_ThenTheWorkCodeIsPreserved(int nameLength, bool positioned)
+    {
+        string name = new('a', nameLength);
+        var template = Fixtures.ParseXml(Template(Attribute(name, "")));
+
+        var findings = TemplateValidator.ValidateCore(Root(), template, new() { MaxWorkUnits = 1 }, null, CancellationToken.None,
+            new DiagnosticBudget(DiagnosticBudget.Reserve));
+
+        findings.ShouldBe([new TemplateValidationIssue(positioned ? "/" + name : "/", "unsupported-constraint",
+            "The template validation work budget was exceeded.")]);
+    }
+
     [Fact]
     public void GivenMatchingCollectionMembers_WhenOccurrenceAssignmentExhaustsTheBudget_ThenValidationStops()
     {

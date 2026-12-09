@@ -5,7 +5,7 @@
 
 namespace Ignixa.OpenEhr.Templates;
 
-/// <summary>One allowance per operation, including speculative diagnostics and a reserved terminal issue.</summary>
+/// <summary>One allowance per operation for reported diagnostics, including a reserved terminal issue.</summary>
 internal sealed class DiagnosticBudget(int limit = DiagnosticBudget.DefaultLimit)
 {
     internal const int DefaultLimit = 256 * 1024;
@@ -16,6 +16,9 @@ internal sealed class DiagnosticBudget(int limit = DiagnosticBudget.DefaultLimit
     private int _remaining = limit - Reserve;
 
     public DiagnosticBudget Snapshot() => new(_remaining + Reserve);
+
+    // A replacement discards all prior reservations and is terminal: it can also use the reserve.
+    public bool FitsAsOnlyFinding(long characters) => characters <= limit;
 
     public bool TrySpend(long characters)
     {
@@ -38,10 +41,13 @@ internal sealed class DiagnosticBudget(int limit = DiagnosticBudget.DefaultLimit
             return false;
         }
 
-        renderedPath = string.Create((int)path.Length, path, static (span, value) => value.Write(span));
+        renderedPath = RenderReserved(path);
         renderedMessage = RenderReserved(message);
         return true;
     }
+
+    internal static string RenderReserved(DiagnosticPath path) =>
+        string.Create((int)path.Length, path, static (span, value) => value.Write(span));
 
     internal static string RenderReserved(DiagnosticText text) =>
         string.Create((int)text.Length, text, static (span, value) => value.Write(span));

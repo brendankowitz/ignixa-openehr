@@ -5,6 +5,7 @@
 
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
 
@@ -18,16 +19,19 @@ public class DiagnosticSinkTests
     [Fact]
     public void GivenOwnedAssemblies_WhenEmittingIssues_ThenOnlyBudgetedFactoriesConstructThem()
     {
-        var sinks = new Dictionary<Type, Type>
-        {
-            [typeof(BuildIssue)] = typeof(BuildDiagnostics),
-            [typeof(ArchetypePathIssue)] = typeof(ArchetypePathParser),
-            [typeof(TemplateValidationIssue)] = typeof(TemplateValidator),
-            [typeof(OperationalTemplateIssue)] = typeof(ParserDiagnostics),
-            [typeof(OperationalTemplateParseException)] = typeof(ParserDiagnostics),
-        };
         const BindingFlags members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
             | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+        var reported = typeof(TemplateValidator).GetNestedType("ReportedFindings", BindingFlags.NonPublic)!;
+        var warn = typeof(ParserDiagnostics).GetMethod(nameof(ParserDiagnostics.Warn), members)!;
+        var sinks = new Dictionary<Type, MethodBase[]>
+        {
+            [typeof(BuildIssue)] = [typeof(BuildDiagnostics).GetMethod(nameof(BuildDiagnostics.Add), members)!],
+            [typeof(ArchetypePathIssue)] = [typeof(ArchetypePathParser).GetMethod("Issue", members)!],
+            [typeof(TemplateValidationIssue)] = [reported.GetMethod("Result", members)!],
+            [typeof(OperationalTemplateIssue)] = [warn],
+            [typeof(OperationalTemplateParseException)] = [warn, typeof(ParserDiagnostics).GetMethod(nameof(ParserDiagnostics.Error),
+                [typeof(DiagnosticBudget), typeof(DiagnosticText), typeof(int), typeof(int), typeof(Exception)])!],
+        };
         foreach (var assembly in new[] { typeof(BuildIssue).Assembly, typeof(TemplateValidator).Assembly })
         {
             foreach (var type in assembly.GetTypes())
@@ -36,11 +40,13 @@ public class DiagnosticSinkTests
                 {
                     foreach (var target in Calls(method))
                     {
-                        if (target is ConstructorInfo && sinks.TryGetValue(target.DeclaringType!, out var factory))
+                        if (target is ConstructorInfo ctor && sinks.TryGetValue(ctor.DeclaringType!, out var factories))
                         {
-                            // Exclude the public records' compiler-generated clone/copy machinery.
-                            (type == target.DeclaringType || type == factory || type.DeclaringType == factory)
-                                .ShouldBeTrue($"{type.Name}.{method.Name} constructs {target.DeclaringType!.Name}");
+                            // Only the synthesized record clone may call its own copy constructor.
+                            bool recordClone = type == ctor.DeclaringType && method.Name == "<Clone>$"
+                                && method.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false)
+                                && ctor.GetParameters() is [{ ParameterType: var parameter }] && parameter == type;
+                            (recordClone || factories.Contains(method)).ShouldBeTrue($"{type.Name}.{method.Name} constructs {ctor.DeclaringType!.Name}");
                         }
 
                         (target.DeclaringType == typeof(RmValidator) && target.Name == nameof(RmValidator.CheckMandatory))
