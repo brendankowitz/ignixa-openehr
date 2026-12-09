@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Aql\Ignixa.OpenEhr.Aql.csproj" />
+    <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
   </ItemGroup>
 
   <ItemGroup>

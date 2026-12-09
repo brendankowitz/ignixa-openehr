@@ -44,9 +44,40 @@ public sealed record ConversionOptions
     /// <summary>
     /// The terminology the target template binds a DV_CODED_TEXT to, if any. The first CodeableConcept coding
     /// whose system equals it (ordinally) becomes defining_code, ahead of a <c>userSelected</c> coding and the
-    /// first coding. Default: none.
+    /// first coding. A bare FHIR <c>code</c> primitive carries no system, so reading one as a CODE_PHRASE or
+    /// DV_CODED_TEXT uses this value, verbatim, as terminology_id; without it that conversion is unmapped.
+    /// Default: none.
     /// </summary>
     public string? TemplateTerminologyId { get; init; }
+
+    /// <summary>
+    /// The text a bare FHIR <c>code</c> primitive, or an <c>Identifier</c>, becomes as <c>DV_CODED_TEXT.value</c>,
+    /// which neither can carry itself. Used only for DV_CODED_TEXT; when null or empty the code (or
+    /// Identifier.value) is written as the text and reported. Default: none.
+    /// </summary>
+    public string? PrimitiveCodeText { get; init; }
+
+    /// <summary>
+    /// Whether a CodeableConcept's defining coding takes <c>DV_CODED_TEXT.value</c> as its display when
+    /// defining_code has no preferred term. Default: preferred term only.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Set to an undefined value.</exception>
+    public CodingDisplayPolicy CodingDisplay
+    {
+        get;
+        init => field = Defined(value);
+    } = CodingDisplayPolicy.PreferredTermOnly;
+
+    /// <summary>
+    /// Whether <c>Quantity.unit</c> takes the coded <c>units</c> when <c>units_display_name</c> is absent or blank.
+    /// Default: display name only.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Set to an undefined value.</exception>
+    public QuantityUnitPolicy QuantityUnit
+    {
+        get;
+        init => field = Defined(value);
+    } = QuantityUnitPolicy.DisplayNameOnly;
 
     /// <summary>The null flavour data-absent-reason <c>asked-declined</c> becomes. Default: masked (272).</summary>
     /// <exception cref="ArgumentOutOfRangeException">Set to an undefined value.</exception>

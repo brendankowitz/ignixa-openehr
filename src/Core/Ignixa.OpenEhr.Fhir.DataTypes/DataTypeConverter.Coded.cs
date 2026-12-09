@@ -65,6 +65,15 @@ public sealed partial class DataTypeConverter
         ReportUncarriedTextAttributes(source, path, issues);
         var defining = DefiningCodingOf(source, options, issues);
 
+        // value is also written to CodeableConcept.text below, so using it as the display loses nothing.
+        if (options.CodingDisplay == CodingDisplayPolicy.FallbackToValue
+            && defining is not null
+            && !defining.ContainsKey("display")
+            && !string.IsNullOrEmpty(source.Value))
+        {
+            defining["display"] = source.Value;
+        }
+
         JsonArray codings = [];
         if (defining is not null)
         {
