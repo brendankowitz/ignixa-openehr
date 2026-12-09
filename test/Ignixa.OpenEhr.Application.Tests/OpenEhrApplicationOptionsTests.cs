@@ -1,0 +1,40 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+namespace Ignixa.OpenEhr.Application.Tests;
+
+/// <summary>The template validation work limits of <see cref="OpenEhrApplicationOptions"/>: defaults, and positive only.</summary>
+public sealed class OpenEhrApplicationOptionsTests
+{
+    [Fact]
+    public void GivenNewOptions_WhenReadingTheWorkLimits_ThenTheyAreTheDefaults()
+    {
+        var options = new OpenEhrApplicationOptions();
+
+        options.TemplateValidationMaxWorkUnitsPerComposition.ShouldBe(100_000);
+        options.TemplateValidationMaxWorkUnitsPerCommand.ShouldBe(1_000_000);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void GivenANonPositiveValue_WhenSettingThePerCompositionLimit_ThenItIsRejected(int value)
+    {
+        var options = new OpenEhrApplicationOptions();
+
+        Should.Throw<ArgumentOutOfRangeException>(() => options.TemplateValidationMaxWorkUnitsPerComposition = value);
+        options.TemplateValidationMaxWorkUnitsPerComposition.ShouldBe(100_000);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void GivenANonPositiveValue_WhenSettingThePerCommandLimit_ThenItIsRejected(int value)
+    {
+        var options = new OpenEhrApplicationOptions();
+
+        Should.Throw<ArgumentOutOfRangeException>(() => options.TemplateValidationMaxWorkUnitsPerCommand = value);
+        options.TemplateValidationMaxWorkUnitsPerCommand.ShouldBe(1_000_000);
+    }
+}

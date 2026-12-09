@@ -45,7 +45,14 @@ namespace Ignixa.OpenEhr.Application;
 /// planning, and before anything else in the store. No template id, a template the tenant has not provisioned, or any
 /// finding of the template validator (an <c>unsupported-constraint</c> included, and the parser's warnings about the
 /// template itself) is <see cref="Unprocessable"/> (422), listing every finding of every version (a contribution
-/// prefixes each with its <c>versions[i]</c>). One exception: an update, a direct <c>PUT</c> or a contribution update
+/// prefixes each with its <c>versions[i]</c>). The validator's work is bounded per COMPOSITION
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition"/>) and per command, a direct
+/// <c>POST</c> or <c>PUT</c> or a whole contribution sharing one budget
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>): a COMPOSITION that exhausts either
+/// is reported as <c>unsupported-constraint</c> alone, and once the command's budget is spent so is every later
+/// COMPOSITION of the command, so the command is 422 and nothing is committed. Findings beyond the validator's
+/// diagnostic text limit are not listed; a <c>diagnostic-limit</c> finding at <c>/</c> says so. One exception: an
+/// update, a direct <c>PUT</c> or a contribution update
 /// version, whose preceding version is numbered <c>int.MaxValue</c> is not template-checked, since no version can follow it
 /// and the update can never commit (its version uid does not exist). It is answered from the store alone, as in (c): even
 /// a COMPOSITION that names no template, or breaks its template, gets <see cref="NotFound"/> when the target is missing,

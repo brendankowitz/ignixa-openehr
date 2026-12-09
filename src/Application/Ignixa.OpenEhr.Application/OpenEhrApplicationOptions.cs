@@ -2,14 +2,50 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Templates;
+
 namespace Ignixa.OpenEhr.Application;
 
 /// <summary>
 /// Configuration of the openEHR application layer. <see cref="ConfiguredSystemIdProvider"/> validates and snapshots
-/// the system ids when it is constructed.
+/// the system ids when it is constructed; the template validation work limits are validated when they are set.
 /// </summary>
 public sealed class OpenEhrApplicationOptions
 {
+    /// <summary>
+    /// Gets or sets the most work units the template check may spend validating one COMPOSITION against its template
+    /// (<see cref="TemplateValidationOptions.MaxWorkUnits"/>). Default: the validator's own default, 100,000. A
+    /// COMPOSITION that needs more is <see cref="OpenEhrProblem.Unprocessable"/> (<c>unsupported-constraint</c>).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxWorkUnitsPerComposition
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = new TemplateValidationOptions().MaxWorkUnits;
+
+    /// <summary>
+    /// Gets or sets the most work units the template check may spend on one command: every COMPOSITION of a direct
+    /// <c>POST</c> or <c>PUT</c>, or of a contribution, shares this budget, each also within
+    /// <see cref="TemplateValidationMaxWorkUnitsPerComposition"/>. Default 1,000,000. Once it is spent, the COMPOSITION
+    /// being validated and every later one in the command are <see cref="OpenEhrProblem.Unprocessable"/>
+    /// (<c>unsupported-constraint</c>), so nothing is committed.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxWorkUnitsPerCommand
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 1_000_000;
+
     /// <summary>
     /// Gets or sets the system id of tenants without an entry in <see cref="TenantSystemIds"/>. It becomes the
     /// <c>creating_system_id</c> of every version uid the server mints, so it must be what Rm accepts there: a

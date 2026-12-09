@@ -28,9 +28,17 @@ public sealed class ApplicationHarness
     public static readonly TenantId TenantB = new(2);
 
     public ApplicationHarness()
+        : this(_ => { })
     {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="ApplicationHarness"/> class with options <paramref name="configure"/> changes before any handler is built.</summary>
+    public ApplicationHarness(Action<OpenEhrApplicationOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
         Options = new OpenEhrApplicationOptions();
         Options.TenantSystemIds[TenantB.Value] = SystemIdB;
+        configure(Options);
         SystemIds = new ConfiguredSystemIdProvider(Options);
         Store = new InMemoryOpenEhrStore();
         UnitOfWork = new RecordingUnitOfWork(Store);

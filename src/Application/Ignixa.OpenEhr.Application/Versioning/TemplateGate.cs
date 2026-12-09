@@ -14,7 +14,7 @@ using Ignixa.OpenEhr.Templates;
 namespace Ignixa.OpenEhr.Application.Versioning;
 
 /// <summary>
-/// Validates the COMPOSITION of a planned create or update against the operational template it names
+/// Validates the COMPOSITION of each planned create or update of one command against the operational template it names
 /// (<c>archetype_details.template_id</c>), as provisioned in the tenant (ADR 2612 decision 3). It runs on the plan's own
 /// validated copy, with the version uid the commit assigns, after planning succeeded and before any check that needs the
 /// store. Every finding is a content error:
@@ -23,6 +23,15 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// delete) have nothing to check, and neither has an update whose preceding version is numbered <c>int.MaxValue</c>: it
 /// can never commit, so the committer answers it from the store (see <see cref="OpenEhrProblem"/>), even when its
 /// content would fail the template.
+/// The validator's work is bounded twice: each COMPOSITION within
+/// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition"/>, and all the COMPOSITIONs of one
+/// command (a direct <c>POST</c> or <c>PUT</c>, or a contribution) within one
+/// <see cref="TemplateValidationWorkBudget"/> of
+/// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, created by each
+/// <see cref="CheckAsync"/> call and used by it alone. A COMPOSITION that exhausts either is reported, in place of any
+/// other finding of its own, as <c>unsupported-constraint</c>, so the command is <see cref="OpenEhrProblem.Unprocessable"/>
+/// and nothing is committed; once the command's budget is spent, so is every later COMPOSITION of the command.
+/// Cancellation is observed while validating, as <see cref="OperationCanceledException"/>, never as a finding.
 /// </summary>
 /// <remarks>
 /// A validator issue is reported as <c>{path}: {message} ({code})</c>. The validator's own message is never reported: it
@@ -39,11 +48,13 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// archetype id, which the composition and the template both supply) is dropped, so neither the template id the client
 /// sent nor any other submitted value is echoed.
 /// </remarks>
-internal sealed partial class TemplateGate(TemplateCatalog templates)
+internal sealed partial class TemplateGate
 {
     private const string TemplateIdPath = "/archetype_details/template_id";
 
     private const string UnaddressableChildrenCode = "unaddressable-children";
+
+    private const string DiagnosticLimitCode = "diagnostic-limit";
 
     // The attribute names of every registered RM type: fixed vocabulary, the only names a reported path may contain. An
     // OPT's rm_attribute_name outside it is template text.
@@ -52,22 +63,54 @@ internal sealed partial class TemplateGate(TemplateCatalog templates)
         .ToFrozenSet(StringComparer.Ordinal);
 
     // Findings whose path includes raw OPT text (internal-reference, unknown-attribute), about the constrained graph as
-    // a whole, or about parser warnings, are reported at the template level.
+    // a whole, about parser warnings, or about the findings themselves (diagnostic-limit), are reported at the template
+    // level.
     private static readonly FrozenSet<string> TemplateLevelCodes = new[]
     {
-        "internal-reference", "unknown-attribute", "cycle", "depth-limit", UnaddressableChildrenCode, OperationalTemplateIssue.UnappliedTemplateConstraintCode,
+        "internal-reference", "unknown-attribute", "cycle", "depth-limit", DiagnosticLimitCode, UnaddressableChildrenCode,
+        OperationalTemplateIssue.UnappliedTemplateConstraintCode,
     }.ToFrozenSet(StringComparer.Ordinal);
 
-    private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));
+    private readonly TemplateCatalog _templates;
+    private readonly TemplateValidationOptions _perComposition;
+    private readonly int _maxWorkUnitsPerCommand;
+
+    /// <summary>Initializes a new instance of the <see cref="TemplateGate"/> class with the work limits of <paramref name="options"/>.</summary>
+    public TemplateGate(TemplateCatalog templates, OpenEhrApplicationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(templates);
+        ArgumentNullException.ThrowIfNull(options);
+        _templates = templates;
+        _perComposition = new TemplateValidationOptions { MaxWorkUnits = options.TemplateValidationMaxWorkUnitsPerComposition };
+        _maxWorkUnitsPerCommand = options.TemplateValidationMaxWorkUnitsPerCommand;
+    }
 
     /// <summary>
-    /// Returns the content errors of <paramref name="plan"/>'s COMPOSITION; empty when it conforms or has none. The
-    /// COMPOSITION is validated as it will be stored: its uid is first set to the version uid the commit assigns
-    /// (<see cref="VersionPlan.VersionUid"/> with <paramref name="systemId"/>, the tenant's system id read once for the
-    /// command and given to the committer too), replacing an absent uid (a create) or the caller's (an update). A plan with
-    /// no such uid (its preceding version is the last a version uid can number) is not checked, since it never commits.
+    /// Returns the content errors of each of <paramref name="plans"/>' COMPOSITIONs, the plans of one command, in their
+    /// order: one list per plan, empty when its COMPOSITION conforms or it has none. The plans share one work budget,
+    /// spent in their order. Each COMPOSITION is validated as it will be stored: its uid is first set to the version uid
+    /// the commit assigns (<see cref="VersionPlan.VersionUid"/> with <paramref name="systemId"/>, the tenant's system id
+    /// read once for the command and given to the committer too), replacing an absent uid (a create) or the caller's (an
+    /// update). A plan with no such uid (its preceding version is the last a version uid can number) is not checked, since
+    /// it never commits.
     /// </summary>
-    public async Task<IReadOnlyList<string>> CheckAsync(TenantId tenantId, string systemId, VersionPlan plan, CancellationToken cancellationToken)
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public async Task<IReadOnlyList<string>[]> CheckAsync(
+        TenantId tenantId, string systemId, IReadOnlyList<VersionPlan> plans, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(plans);
+        var commandBudget = new TemplateValidationWorkBudget(_maxWorkUnitsPerCommand);
+        var errors = new IReadOnlyList<string>[plans.Count];
+        for (int i = 0; i < plans.Count; i++)
+        {
+            errors[i] = await CheckOneAsync(tenantId, systemId, plans[i], commandBudget, cancellationToken);
+        }
+
+        return errors;
+    }
+
+    private async Task<IReadOnlyList<string>> CheckOneAsync(
+        TenantId tenantId, string systemId, VersionPlan plan, TemplateValidationWorkBudget commandBudget, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(plan);
         if (plan.Data is not Composition composition)
@@ -96,7 +139,8 @@ internal sealed partial class TemplateGate(TemplateCatalog templates)
             return [$"{TemplateIdPath}: The composition's template is not known."];
         }
 
-        IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(composition, template);
+        IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(
+            commandBudget, composition, template, _perComposition, cancellationToken);
         if (issues.Count == 0)
         {
             return [];
@@ -153,6 +197,7 @@ internal sealed partial class TemplateGate(TemplateCatalog templates)
         "code-phrase" => "The terminology or code is not permitted.",
         "cycle" => "The constrained graph contains a cycle.",
         "depth-limit" => "The constrained graph exceeds the maximum validation depth.",
+        DiagnosticLimitCode => "The findings exceed the diagnostic text limit; the remaining findings are not reported.",
         "existence" => "The presence of the attribute does not satisfy the OPT existence.",
         "internal-reference" => "The template has an internal reference that cannot be resolved.",
         "node-id" => "The node id does not match the OPT constraint.",

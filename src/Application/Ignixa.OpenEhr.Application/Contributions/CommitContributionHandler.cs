@@ -50,7 +50,7 @@ public sealed class CommitContributionHandler(
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
-    private readonly TemplateGate _templateGate = new(templates);
+    private readonly TemplateGate _templateGate = new(templates, options);
 
     public async Task<OpenEhrResult<ContributionView>> HandleAsync(CommitContributionCommand request, CancellationToken cancellationToken)
     {
@@ -126,15 +126,16 @@ public sealed class CommitContributionHandler(
 
     private static string Label(int index) => string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
 
-    // Called only when planning found no error, so there is one plan per version, in request order.
+    // Called only when planning found no error, so there is one plan per version, in request order. The versions are
+    // checked in one call, so they share the command's template validation work budget.
     private async Task<List<string>> CheckTemplatesAsync(
         TenantId tenantId, string systemId, List<VersionPlan> plans, CancellationToken cancellationToken)
     {
+        IReadOnlyList<string>[] found = await _templateGate.CheckAsync(tenantId, systemId, plans, cancellationToken);
         List<string> errors = [];
-        for (int i = 0; i < plans.Count; i++)
+        for (int i = 0; i < found.Length; i++)
         {
-            IReadOnlyList<string> found = await _templateGate.CheckAsync(tenantId, systemId, plans[i], cancellationToken);
-            errors.AddRange(found.Select(e => $"{Label(i)}: {e}"));
+            errors.AddRange(found[i].Select(e => $"{Label(i)}: {e}"));
         }
 
         return errors;
