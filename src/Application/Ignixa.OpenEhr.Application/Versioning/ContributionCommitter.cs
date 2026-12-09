@@ -11,8 +11,9 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 
 /// <summary>
 /// Commits validated <see cref="VersionPlan"/>s as one contribution; shared by every write handler. It checks the
-/// preconditions against the store (EHR, modifiability, target, latest version), stamps the audits with the tenant's
-/// system id and the clock, assigns the version uids (<c>uuid::system_id::N</c>, trunk only) to the content, commits
+/// preconditions against the store (EHR, modifiability, target, latest version), stamps the audits with the system id
+/// the caller read once for the command (the one the template check derived the version uids from) and the clock,
+/// assigns the version uids (<c>uuid::system_id::N</c>, trunk only) to the content, commits
 /// once and maps the <see cref="CommitResult"/>. The store re-checks the preconditions atomically, so a concurrent
 /// writer surfaces as the same typed problem and nothing of a rejected contribution is stored. Problem messages name the
 /// rule that failed, never a uid the request gave or the store resolved from it; the latest version uid a conflict needs
@@ -32,7 +33,6 @@ internal sealed class ContributionCommitter
     private readonly VersionedObjectReader _reader;
     private readonly IVersionedObjectStore _versionedObjects;
     private readonly IOpenEhrUnitOfWork _unitOfWork;
-    private readonly ISystemIdProvider _systemIds;
     private readonly TimeProvider _timeProvider;
     private readonly string _defaultCommitterName;
 
@@ -41,30 +41,27 @@ internal sealed class ContributionCommitter
         IEhrStore ehrs,
         IVersionedObjectStore versionedObjects,
         IOpenEhrUnitOfWork unitOfWork,
-        ISystemIdProvider systemIds,
         OpenEhrApplicationOptions options,
         TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(versionedObjects);
         ArgumentNullException.ThrowIfNull(unitOfWork);
-        ArgumentNullException.ThrowIfNull(systemIds);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.DefaultCommitterName, nameof(options));
         _reader = new VersionedObjectReader(ehrs, versionedObjects);
         _versionedObjects = versionedObjects;
         _unitOfWork = unitOfWork;
-        _systemIds = systemIds;
         _timeProvider = timeProvider;
         _defaultCommitterName = options.DefaultCommitterName;
     }
 
     /// <summary>
     /// Creates an EHR with the planned EHR_STATUS as version 1, in one contribution whose audit is the status's. A plan
-    /// that failed validation is returned as is.
+    /// that failed validation is returned as is. <paramref name="systemId"/> is the tenant's, read once for the command.
     /// </summary>
     public async Task<OpenEhrResult<EhrView>> CreateEhrAsync(
-        TenantId tenantId, Guid ehrId, OpenEhrResult<VersionPlan> plan, CancellationToken cancellationToken)
+        TenantId tenantId, string systemId, Guid ehrId, OpenEhrResult<VersionPlan> plan, CancellationToken cancellationToken)
     {
         if (!plan.IsSuccess)
         {
@@ -72,7 +69,7 @@ internal sealed class ContributionCommitter
         }
 
         VersionPlan statusPlan = plan.Value;
-        Stamp stamp = NewStamp(tenantId);
+        Stamp stamp = NewStamp(systemId);
         VersionWrite write = NewVersion(statusPlan, stamp);
         AssignUid(write);
         var contribution = new ContributionWrite(
@@ -86,9 +83,12 @@ internal sealed class ContributionCommitter
         return committed.Map(record => new EhrView(ehrId, stamp.SystemId, stamp.Time, VersionView.From(write, record.Uid)));
     }
 
-    /// <summary>Commits one planned version as a contribution whose audit is the version's own (a direct write).</summary>
+    /// <summary>
+    /// Commits one planned version as a contribution whose audit is the version's own (a direct write).
+    /// <paramref name="systemId"/> is the tenant's, read once for the command.
+    /// </summary>
     public async Task<OpenEhrResult<VersionView>> CommitVersionAsync(
-        TenantId tenantId, Guid ehrId, OpenEhrResult<VersionPlan> plan, CancellationToken cancellationToken)
+        TenantId tenantId, string systemId, Guid ehrId, OpenEhrResult<VersionPlan> plan, CancellationToken cancellationToken)
     {
         if (!plan.IsSuccess)
         {
@@ -96,17 +96,19 @@ internal sealed class ContributionCommitter
         }
 
         OpenEhrResult<CommittedContribution> committed =
-            await CommitAsync(tenantId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], cancellationToken);
+            await CommitAsync(tenantId, systemId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], cancellationToken);
         return committed.Map(c => VersionView.From(c.Writes[0], c.Record.Uid));
     }
 
     /// <summary>
     /// Commits <paramref name="plans"/> to an existing EHR as one contribution with <paramref name="contributionAudit"/>
     /// and <paramref name="contributionUid"/> (a new uid when null). The first failing precondition rejects the whole
-    /// contribution.
+    /// contribution. <paramref name="systemId"/> is the tenant's, read once for the command: the one the template check
+    /// derived the version uids from.
     /// </summary>
     public async Task<OpenEhrResult<CommittedContribution>> CommitAsync(
         TenantId tenantId,
+        string systemId,
         Guid ehrId,
         Guid? contributionUid,
         ResolvedAudit contributionAudit,
@@ -144,7 +146,7 @@ internal sealed class ContributionCommitter
 
         DateTimeOffset? latestPreceding = latests.Max(l => l?.TimeCommitted);
         Stamp stamp = NewStamp(
-            tenantId, latestPreceding > ehr.Value.TimeCreated ? latestPreceding.Value : ehr.Value.TimeCreated);
+            systemId, latestPreceding > ehr.Value.TimeCreated ? latestPreceding.Value : ehr.Value.TimeCreated);
         List<VersionWrite> writes = [.. plans.Select((plan, i) => latests[i] is { } latest
             ? NextVersion(plan, latest, stamp)
             : NewVersion(plan, stamp))];
@@ -303,7 +305,7 @@ internal sealed class ContributionCommitter
     // (a first composition version included) strictly after its EHR was created, even when the clock repeats a reading or
     // goes backwards; an at-time read before the EHR existed finds nothing. The store verifies every preceding version,
     // so that bound still holds when the contribution applies; an EHR's creation time never changes.
-    private Stamp NewStamp(TenantId tenantId, DateTimeOffset? strictlyAfter = null)
+    private Stamp NewStamp(string systemId, DateTimeOffset? strictlyAfter = null)
     {
         DateTimeOffset time = WholeMilliseconds(_timeProvider.GetUtcNow());
         if (strictlyAfter is { } bound && time <= bound)
@@ -311,7 +313,7 @@ internal sealed class ContributionCommitter
             time = WholeMilliseconds(bound).AddMilliseconds(1);
         }
 
-        return new Stamp(_systemIds.GetSystemId(tenantId), time);
+        return new Stamp(systemId, time);
     }
 
     private static DateTimeOffset WholeMilliseconds(DateTimeOffset time) =>

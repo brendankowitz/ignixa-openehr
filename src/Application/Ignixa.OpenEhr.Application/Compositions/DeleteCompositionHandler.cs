@@ -18,12 +18,13 @@ public sealed class DeleteCompositionHandler(
     TimeProvider timeProvider)
     : IRequestHandler<DeleteCompositionCommand, OpenEhrResult<VersionView>>
 {
-    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, systemIds, options, timeProvider);
+    private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
 
     public Task<OpenEhrResult<VersionView>> HandleAsync(DeleteCompositionCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         OpenEhrResult<VersionPlan> plan = VersionPlan.CompositionDelete(request.PrecedingVersionUid, request.Audit);
-        return _committer.CommitVersionAsync(request.TenantId, request.EhrId, plan, cancellationToken);
+        return _committer.CommitVersionAsync(request.TenantId, _systemIds.GetSystemId(request.TenantId), request.EhrId, plan, cancellationToken);
     }
 }

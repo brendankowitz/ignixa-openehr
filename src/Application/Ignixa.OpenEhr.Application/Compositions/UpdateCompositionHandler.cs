@@ -23,19 +23,21 @@ public sealed class UpdateCompositionHandler(
     TemplateCatalog templates)
     : IRequestHandler<UpdateCompositionCommand, OpenEhrResult<VersionView>>
 {
-    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, systemIds, options, timeProvider);
-    private readonly TemplateGate _templateGate = new(templates, systemIds);
+    private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
+    private readonly TemplateGate _templateGate = new(templates);
 
     public async Task<OpenEhrResult<VersionView>> HandleAsync(UpdateCompositionCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        string systemId = _systemIds.GetSystemId(request.TenantId);
         OpenEhrResult<VersionPlan> plan = VersionPlan.CompositionUpdate(
             request.VersionedObjectUid, request.PrecedingVersionUid, request.Composition, request.Audit);
-        if (plan.IsSuccess && await _templateGate.CheckAsync(request.TenantId, plan.Value, cancellationToken) is { Count: > 0 } errors)
+        if (plan.IsSuccess && await _templateGate.CheckAsync(request.TenantId, systemId, plan.Value, cancellationToken) is { Count: > 0 } errors)
         {
             return new OpenEhrProblem.Unprocessable(errors);
         }
 
-        return await _committer.CommitVersionAsync(request.TenantId, request.EhrId, plan, cancellationToken);
+        return await _committer.CommitVersionAsync(request.TenantId, systemId, request.EhrId, plan, cancellationToken);
     }
 }

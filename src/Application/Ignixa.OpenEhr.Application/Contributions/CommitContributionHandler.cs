@@ -48,8 +48,9 @@ public sealed class CommitContributionHandler(
     : IRequestHandler<CommitContributionCommand, OpenEhrResult<ContributionView>>
 {
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
-    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, systemIds, options, timeProvider);
-    private readonly TemplateGate _templateGate = new(templates, systemIds);
+    private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
+    private readonly TemplateGate _templateGate = new(templates);
 
     public async Task<OpenEhrResult<ContributionView>> HandleAsync(CommitContributionCommand request, CancellationToken cancellationToken)
     {
@@ -86,8 +87,10 @@ public sealed class CommitContributionHandler(
         }
 
         // Each version's COMPOSITION against its provisioned template: content errors too, all versions reported, and
-        // before the store-dependent checks (the contribution uid lookup included), so nothing is committed.
-        List<string> templateErrors = await CheckTemplatesAsync(request.TenantId, plans, cancellationToken);
+        // before the store-dependent checks (the contribution uid lookup included), so nothing is committed. The system
+        // id is read once: the version uids the check validates are the ones the commit stores, under one audit.
+        string systemId = _systemIds.GetSystemId(request.TenantId);
+        List<string> templateErrors = await CheckTemplatesAsync(request.TenantId, systemId, plans, cancellationToken);
         if (templateErrors.Count > 0)
         {
             return new OpenEhrProblem.Unprocessable(templateErrors);
@@ -102,7 +105,7 @@ public sealed class CommitContributionHandler(
         }
 
         OpenEhrResult<CommittedContribution> committed = await _committer.CommitAsync(
-            request.TenantId, request.EhrId, request.ContributionUid, audit.Value, plans, cancellationToken);
+            request.TenantId, systemId, request.EhrId, request.ContributionUid, audit.Value, plans, cancellationToken);
 
         // The committer checks the EHR, its modifiability and the versions before the store sees the uid, so a replay
         // that lost the race to the command it replays (committed after the lookup above) finds the state already moved
@@ -124,12 +127,13 @@ public sealed class CommitContributionHandler(
     private static string Label(int index) => string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
 
     // Called only when planning found no error, so there is one plan per version, in request order.
-    private async Task<List<string>> CheckTemplatesAsync(TenantId tenantId, List<VersionPlan> plans, CancellationToken cancellationToken)
+    private async Task<List<string>> CheckTemplatesAsync(
+        TenantId tenantId, string systemId, List<VersionPlan> plans, CancellationToken cancellationToken)
     {
         List<string> errors = [];
         for (int i = 0; i < plans.Count; i++)
         {
-            IReadOnlyList<string> found = await _templateGate.CheckAsync(tenantId, plans[i], cancellationToken);
+            IReadOnlyList<string> found = await _templateGate.CheckAsync(tenantId, systemId, plans[i], cancellationToken);
             errors.AddRange(found.Select(e => $"{Label(i)}: {e}"));
         }
 

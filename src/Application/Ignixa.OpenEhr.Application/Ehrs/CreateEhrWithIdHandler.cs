@@ -18,7 +18,8 @@ public sealed class CreateEhrWithIdHandler(
     TimeProvider timeProvider)
     : IRequestHandler<CreateEhrWithIdCommand, OpenEhrResult<EhrView>>
 {
-    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, systemIds, options, timeProvider);
+    private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
 
     public async Task<OpenEhrResult<EhrView>> HandleAsync(CreateEhrWithIdCommand request, CancellationToken cancellationToken)
     {
@@ -31,6 +32,6 @@ public sealed class CreateEhrWithIdHandler(
         }
 
         OpenEhrResult<VersionPlan> plan = VersionPlan.NewEhrStatus(request.EhrStatus ?? EhrStatusRules.CreateDefault(), request.Audit);
-        return await _committer.CreateEhrAsync(request.TenantId, request.EhrId, plan, cancellationToken);
+        return await _committer.CreateEhrAsync(request.TenantId, _systemIds.GetSystemId(request.TenantId), request.EhrId, plan, cancellationToken);
     }
 }
