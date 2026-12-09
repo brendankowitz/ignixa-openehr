@@ -24,7 +24,7 @@ public sealed class UpdateCompositionHandler(
     : IRequestHandler<UpdateCompositionCommand, OpenEhrResult<VersionView>>
 {
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, systemIds, options, timeProvider);
-    private readonly TemplateGate _templateGate = new(templates);
+    private readonly TemplateGate _templateGate = new(templates, systemIds);
 
     public async Task<OpenEhrResult<VersionView>> HandleAsync(UpdateCompositionCommand request, CancellationToken cancellationToken)
     {

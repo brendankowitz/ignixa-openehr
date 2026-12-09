@@ -39,7 +39,9 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="Unprocessable"/> (422), listing the content errors alone. (b2) Then, for a plan without errors, the
 /// template check: each COMPOSITION that a create or update writes, directly or as a contribution version (not an
 /// EHR_STATUS, not a delete), is validated against the operational template its <c>archetype_details.template_id</c>
-/// names, as provisioned in the tenant. So the composition routes and contributions read the template store after
+/// names, as provisioned in the tenant, and as it will be stored: with the version uid the commit assigns (version 1 of a
+/// new object, or the version after the preceding one), whatever uid the content carried. So the composition routes and
+/// contributions read the template store after
 /// planning, and before anything else in the store. No template id, a template the tenant has not provisioned, or any
 /// finding of the template validator (an <c>unsupported-constraint</c> included, and the parser's warnings about the
 /// template itself) is <see cref="Unprocessable"/> (422), listing every finding of every version (a contribution

@@ -49,7 +49,7 @@ public sealed class CommitContributionHandler(
 {
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, systemIds, options, timeProvider);
-    private readonly TemplateGate _templateGate = new(templates);
+    private readonly TemplateGate _templateGate = new(templates, systemIds);
 
     public async Task<OpenEhrResult<ContributionView>> HandleAsync(CommitContributionCommand request, CancellationToken cancellationToken)
     {

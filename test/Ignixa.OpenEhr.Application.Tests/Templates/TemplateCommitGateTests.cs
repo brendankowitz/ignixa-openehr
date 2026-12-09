@@ -377,12 +377,84 @@ public sealed class TemplateCommitGateTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([expected]);
     }
 
+    // An OPT may constrain COMPOSITION.uid. The server assigns the uid, so the template judges the uid that is stored:
+    // a create's content has none and a client's update may carry another form of it.
+    [Fact]
+    public async Task GivenTemplateRequiringTheUid_WhenCreatingACompositionWithoutOne_ThenItCommitsWithTheAssignedUid()
+    {
+        const string templateId = "ignixa_uid_required.en.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionXmlAsync(Tenant, OptText.TestTemplate(templateId, UidConstraint(1, 1)));
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Named(templateId));
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : string.Join(Environment.NewLine, ((OpenEhrProblem.Unprocessable)result.Problem).Errors));
+        VersionView stored = await GetLatestAsync(ehr.EhrId, result.Value.Uid.ObjectIdPart);
+        stored.Data.ShouldNotBeNull().Uid.ShouldNotBeNull().Value.ShouldBe(result.Value.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenTemplateRequiringTheUid_WhenCreatingACompositionInAContribution_ThenItCommits()
+    {
+        const string templateId = "ignixa_uid_required.en.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionXmlAsync(Tenant, OptText.TestTemplate(templateId, UidConstraint(1, 1)));
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(ehr.EhrId, new ContributionVersionInput(Named(templateId), null, Audit("249")));
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : string.Join(Environment.NewLine, ((OpenEhrProblem.Unprocessable)result.Problem).Errors));
+    }
+
+    [Fact]
+    public async Task GivenTemplateForbiddingTheUid_WhenCreatingAComposition_ThenUnprocessableAndNothingIsCommitted()
+    {
+        const string templateId = "ignixa_uid_forbidden.en.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionXmlAsync(Tenant, OptText.TestTemplate(templateId, UidConstraint(0, 0)));
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Named(templateId));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldBe(["/uid: The presence of the attribute does not satisfy the OPT existence. (existence)"]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    // ITS-REST lets an update name its object by the bare object uid (a HIER_OBJECT_ID); the server stores the new
+    // version's OBJECT_VERSION_ID, and that is what the template requires.
+    [Fact]
+    public async Task GivenTemplateRequiringAVersionUid_WhenUpdatingWithTheBareObjectUid_ThenItCommitsTheNextVersion()
+    {
+        const string templateId = "ignixa_uid_version.en.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionXmlAsync(Tenant, OptText.TestTemplate(templateId, UidConstraint(1, 1, "OBJECT_VERSION_ID")));
+        VersionView first = (await CreateAsync(ehr.EhrId, Named(templateId))).Value;
+        Composition update = Named(templateId);
+        update.Uid = HierObjectId.Parse(first.Uid.ObjectIdPart);
+
+        OpenEhrResult<VersionView> result = await _app.UpdateComposition.HandleAsync(
+            new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, update, AuditInput.Empty),
+            CancellationToken.None);
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : string.Join(Environment.NewLine, ((OpenEhrProblem.Unprocessable)result.Problem).Errors));
+        result.Value.Uid.TrunkVersion.ShouldBe(2);
+        (await GetLatestAsync(ehr.EhrId, first.Uid.ObjectIdPart)).Data!.Uid!.Value.ShouldBe(result.Value.Uid.Value);
+    }
+
     private static Composition Named(string templateId)
     {
         Composition composition = OpenEhrTestRm.Composition();
         composition.ArchetypeDetails!.TemplateId = new TemplateId { Value = templateId };
         return composition;
     }
+
+    // COMPOSITION.uid with the existence lower..upper and, given rmType, a 1..1 object of that type.
+    private static string UidConstraint(int lower, int upper, string? rmType = null) =>
+        $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>uid</rm_attribute_name><existence>{OptText.Interval(lower, upper)}</existence>"
+        + (rmType is null
+            ? string.Empty
+            : $"<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{rmType}</rm_type_name><occurrences>{OptText.Interval(1, 1)}</occurrences><node_id/></children>")
+        + "</attributes>";
 
     private static Composition PersistentCategory(Composition composition)
     {

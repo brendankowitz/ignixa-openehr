@@ -46,6 +46,21 @@ internal sealed record VersionPlan(
     VersionAudit Audit,
     bool KindFromRoute)
 {
+    /// <summary>
+    /// Gets the uid of the versioned object this plan creates, minted with the plan so that its version uid
+    /// (<see cref="VersionUid"/>) is known before the commit. Plans that do not create ignore it.
+    /// </summary>
+    public Guid NewObjectUid { get; } = Guid.NewGuid();
+
+    /// <summary>
+    /// Returns the uid the committed version has when <paramref name="systemId"/> is the tenant's system id: version 1 of
+    /// <see cref="NewObjectUid"/> for a create, otherwise the version after <see cref="PrecedingVersionUid"/>. The commit
+    /// succeeds only while the preceding version is the latest (the committer checks it, and the store again atomically),
+    /// so a committed version always has this uid.
+    /// </summary>
+    public ObjectVersionId VersionUid(string systemId) => Operation == VersionOperation.Create
+        ? ObjectVersionId.Create(NewObjectUid.ToString("D"), systemId, 1)
+        : ObjectVersionId.Create(PrecedingVersionUid!.ObjectIdPart, systemId, PrecedingVersionUid.TrunkVersion + 1);
     public static OpenEhrResult<VersionPlan> NewComposition(Composition composition, AuditInput audit)
     {
         List<string> errors = [];

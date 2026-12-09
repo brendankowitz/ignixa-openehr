@@ -14,7 +14,8 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <summary>
 /// Validates the COMPOSITION of a planned create or update against the operational template it names
 /// (<c>archetype_details.template_id</c>), as provisioned in the tenant (ADR 2612 decision 3). It runs on the plan's own
-/// validated copy, after planning succeeded and before any check that needs the store. Every finding is a content error:
+/// validated copy, with the version uid the commit assigns, after planning succeeded and before any check that needs the
+/// store. Every finding is a content error:
 /// a missing template id, a template the tenant has not provisioned, and each <see cref="TemplateValidator"/> issue,
 /// including <c>unsupported-constraint</c> (F27) and the template's own parser warnings. Other plans (an EHR_STATUS, a
 /// delete) have nothing to check.
@@ -30,15 +31,20 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// is the leading run of attribute names, list positions and predicates that occur in the template, cut before anything
 /// else. Neither the template id the client sent nor any other submitted value is echoed.
 /// </remarks>
-internal sealed partial class TemplateGate(TemplateCatalog templates)
+internal sealed partial class TemplateGate(TemplateCatalog templates, ISystemIdProvider systemIds)
 {
     private const string TemplateIdPath = "/archetype_details/template_id";
 
     private const string UnaddressableChildrenCode = "unaddressable-children";
 
     private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));
+    private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
 
-    /// <summary>Returns the content errors of <paramref name="plan"/>'s COMPOSITION; empty when it conforms or has none.</summary>
+    /// <summary>
+    /// Returns the content errors of <paramref name="plan"/>'s COMPOSITION; empty when it conforms or has none. The
+    /// COMPOSITION is validated as it will be stored: its uid is first set to the version uid the commit assigns
+    /// (<see cref="VersionPlan.VersionUid"/>), replacing an absent uid (a create) or the caller's (an update).
+    /// </summary>
     public async Task<IReadOnlyList<string>> CheckAsync(TenantId tenantId, VersionPlan plan, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(plan);
@@ -47,6 +53,9 @@ internal sealed partial class TemplateGate(TemplateCatalog templates)
             return [];
         }
 
+        // The plan's own copy, which the committer gives this same uid; so a template constraint on COMPOSITION.uid
+        // judges the stored uid.
+        composition.Uid = plan.VersionUid(_systemIds.GetSystemId(tenantId));
         string? templateId = composition.ArchetypeDetails?.TemplateId?.Value;
         if (string.IsNullOrWhiteSpace(templateId))
         {

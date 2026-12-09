@@ -147,7 +147,8 @@ internal sealed class ContributionCommitter
             ? NextVersion(plan, latest, stamp)
             : NewVersion(plan, stamp))];
 
-        // Only now, with every version planned, are the new uids assigned to the plans' copies of the content.
+        // Only now, with every version planned, are the version uids assigned to the plans' copies of the content. A
+        // COMPOSITION's copy already has its uid, the same one: the template check validated it as it is stored.
         writes.ForEach(AssignUid);
 
         // The check above answers early; the store repeats it atomically (a contribution with a composition always
@@ -205,20 +206,17 @@ internal sealed class ContributionCommitter
         return ((EhrStatus)status.Data!).IsModifiable;
     }
 
-    private VersionWrite NewVersion(VersionPlan plan, Stamp stamp)
-    {
-        var uid = Guid.NewGuid();
-        return new VersionWrite(
+    private VersionWrite NewVersion(VersionPlan plan, Stamp stamp) =>
+        new(
             plan.Kind,
-            uid,
+            plan.NewObjectUid,
             VersionOperation.Create,
-            ObjectVersionId.Create(uid.ToString("D"), stamp.SystemId, 1),
+            plan.VersionUid(stamp.SystemId),
             null,
             ToAuditDetails(plan.Audit.Audit, stamp),
             plan.Audit.LifecycleState,
             stamp.Time,
             plan.Data);
-    }
 
     // The preceding version is compared here as well as by the store: the new uid and commit time are built from the
     // latest version read here, so a write must only be built when the caller's preceding version is that latest one. A
@@ -269,12 +267,14 @@ internal sealed class ContributionCommitter
         return latest;
     }
 
+    // The uid is the plan's (VersionPlan.VersionUid), the one the template check validated the content with: the preceding
+    // version was just found to be the latest, so it is latest's object and version + 1.
     private VersionWrite NextVersion(VersionPlan plan, VersionRecord latest, Stamp stamp) =>
         new(
             plan.Kind,
             latest.VersionedObjectUid,
             plan.Operation,
-            ObjectVersionId.Create(latest.VersionedObjectUid.ToString("D"), stamp.SystemId, latest.Version + 1),
+            plan.VersionUid(stamp.SystemId),
             plan.PrecedingVersionUid,
             ToAuditDetails(plan.Audit.Audit, stamp),
             plan.Audit.LifecycleState,
