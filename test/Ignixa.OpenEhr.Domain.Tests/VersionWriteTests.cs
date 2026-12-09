@@ -186,6 +186,31 @@ public sealed class VersionWriteTests
     }
 
     [Fact]
+    public void GivenMalformedVersionUid_WhenConstructed_ThenTheMessageDoesNotEchoTheUid()
+    {
+        var malformed = new ObjectVersionId { Value = "secret-malformed-uid" };
+
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => Create(VersionOperation.Create, malformed, null, new Composition()));
+
+        exception.ParamName.ShouldBe("uid");
+        exception.Message.ShouldNotContain("secret-malformed-uid");
+    }
+
+    [Fact]
+    public void GivenBranchVersionUid_WhenConstructed_ThenTheMessageDoesNotEchoTheUid()
+    {
+        ObjectVersionId branch = ObjectVersionId.Parse($"{ObjectUid:D}::sys-secret::1.1.1");
+
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => Create(VersionOperation.Create, branch, null, new Composition()));
+
+        exception.ParamName.ShouldBe("uid");
+        exception.Message.ShouldNotContain("sys-secret");
+        exception.Message.ShouldNotContain(ObjectUid.ToString("D"));
+    }
+
+    [Fact]
     public void GivenUpdateWithoutExpectedPreceding_WhenConstructed_ThenTheParameterNameIsThePublicOne()
     {
         Should.Throw<ArgumentException>(() => Create(VersionOperation.Update, Version(2), null, new Composition()))

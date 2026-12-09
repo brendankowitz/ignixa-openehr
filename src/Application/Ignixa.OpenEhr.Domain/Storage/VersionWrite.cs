@@ -150,11 +150,11 @@ public sealed record VersionWrite
     {
         if (!ObjectVersionId.TryParse(id.Value, out ObjectVersionId? copy))
         {
-            throw new ArgumentException($"'{id.Value}' is not a valid OBJECT_VERSION_ID.", paramName);
+            throw new ArgumentException("The version uid is not a valid OBJECT_VERSION_ID.", paramName);
         }
 
         return copy.IsBranch
-            ? throw new ArgumentException($"The version uid '{copy}' is a branch version; only trunk versions are stored.", paramName)
+            ? throw new ArgumentException("The version uid is a branch version; only trunk versions are stored.", paramName)
             : copy;
     }
 
