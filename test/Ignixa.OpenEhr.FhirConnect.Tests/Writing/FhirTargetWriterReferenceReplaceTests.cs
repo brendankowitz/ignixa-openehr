@@ -17,6 +17,26 @@ public class FhirTargetWriterReferenceReplaceTests
     private readonly WriterSession _session = new();
 
     [Fact]
+    public void GivenAReplacedReference_WhenSelectingItsDiscardedIdentifier_ThenANewReferenceIsWritten()
+    {
+        const string Path = "result.where(identifier.value='old')";
+        var writer = _session.Create("DiagnosticReport");
+        var result = _session.Resolve(writer, writer.Root, Path);
+        _session.Write(writer, result, "display", "before");
+        var contained = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
+        _session.Write(writer, contained.Root, "status", "final");
+        writer.SetReference(result, contained, replaceContent: true).ShouldBeTrue();
+
+        _session.Write(writer, writer.Root, Path + ".display", "after");
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"DiagnosticReport","contained":[{"resourceType":"Observation","id":"1","status":"final"}],
+             "result":[{"reference":"#1"},{"identifier":{"value":"old"},"display":"after"}]}
+            """);
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirConflict);
+    }
+
+    [Fact]
     public void GivenHandlesIntoContentAReplacementDiscarded_WhenWritingThroughThem_ThenEveryWriteIsRefusedWithAConflictAndNothingIsLost()
     {
         var writer = _session.Create("DiagnosticReport");
