@@ -1,5 +1,6 @@
 // Mirrors docs/adr/** and docs/guides/** (the single source of truth) into the Starlight content
 // collection as generated, gitignored pages. See ../README.md.
+import { existsSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -36,7 +37,7 @@ const encodePath = (resolved) =>
     .map((segment) => encodeURIComponent(segment).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
     .join('/');
 
-function resolveTarget(target, { repoRelativePath, syncedPaths }, isImage = false) {
+function resolveTarget(target, { repoRelativePath, syncedPaths, exists }, isImage = false) {
   // Empty (`[a]()`, the current page), absolute, protocol-relative and `#anchor` targets are left alone.
   if (/^(?:$|[a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) {
     return target;
@@ -48,13 +49,15 @@ function resolveTarget(target, { repoRelativePath, syncedPaths }, isImage = fals
   if (resolved === '..' || resolved.startsWith('../')) {
     throw new Error(`${repoRelativePath}: link "${target}" points outside the repository`);
   }
-  if (isImage) {
-    // Images must load inline, so they point at the raw file rather than GitHub's HTML blob page.
-    return `${RAW_URL}/${encodePath(resolved)}${suffix}`;
+  if (!isImage && syncedPaths.has(resolved)) {
+    return `${routeFor(resolved)}${suffix}`;
   }
-  return syncedPaths.has(resolved)
-    ? `${routeFor(resolved)}${suffix}`
-    : `${REPO_URL}/blob/main/${encodePath(resolved)}${suffix}`;
+  // GitHub URLs are not checked by the site's link validator, so a typo here would only surface as a 404.
+  if (!exists(resolved)) {
+    throw new Error(`${repoRelativePath}: link "${target}" resolves to "${resolved}", which does not exist in the repository; fix the path`);
+  }
+  // Images must load inline, so they point at the raw file rather than GitHub's HTML blob page.
+  return isImage ? `${RAW_URL}/${encodePath(resolved)}${suffix}` : `${REPO_URL}/blob/main/${encodePath(resolved)}${suffix}`;
 }
 
 // Raw destinations cannot hold whitespace or unbalanced parentheses, so such a URL is written as `<...>`.
@@ -147,18 +150,19 @@ function linkEdits(text, nodes, context) {
  * Only destinations are replaced, so the rest of the markdown is byte-identical.
  *
  * @param {string} source markdown text of the canonical file
- * @param {{ repoRelativePath: string, syncedPaths: ReadonlySet<string> }} options
+ * @param {{ repoRelativePath: string, syncedPaths: ReadonlySet<string>, exists: (repoRelativePath: string) => boolean }} options
  *   `repoRelativePath` is the posix path from the repo root; `syncedPaths` holds the repo-relative paths of
- *   every file the sync publishes, so links between them can become site routes.
+ *   every file the sync publishes, so links between them can become site routes; `exists` reports whether a
+ *   decoded posix repo-relative path (file or directory) exists, and is asked about every other relative target.
  * @returns {string} the generated page
  * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading, or links
- *   outside the repository
+ *   outside the repository or to a path that does not exist
  */
 export function transformMarkdown(source, options) {
   return transformWithTitle(source, options).page;
 }
 
-function transformWithTitle(source, { repoRelativePath, syncedPaths }) {
+function transformWithTitle(source, { repoRelativePath, syncedPaths, exists }) {
   const text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   if (/^---[ \t]*\n/.test(text)) {
     throw new Error(`${repoRelativePath}: canonical docs must not have frontmatter (the sync generates it); remove it from the source file`);
@@ -178,7 +182,7 @@ function transformWithTitle(source, { repoRelativePath, syncedPaths }) {
   const h1End = h1LineEnd === -1 ? text.length : h1LineEnd + 1;
   const title = text.slice(h1Start, h1End).slice(2).trim();
 
-  const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, collectNodes(tree, h1), { repoRelativePath, syncedPaths })];
+  const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, collectNodes(tree, h1), { repoRelativePath, syncedPaths, exists })];
   let body = text;
   for (const { span: [start, end], replacement } of edits.sort((a, b) => b.span[0] - a.span[0])) {
     body = body.slice(0, start) + replacement + body.slice(end);
@@ -314,10 +318,11 @@ export async function syncDocs({ repoRoot, siteRoot }) {
   }
 
   const syncedPaths = new Set(sources.map((s) => s.repoRelativePath));
+  const exists = (repoRelativePath) => existsSync(path.join(repoRoot, repoRelativePath));
   const outputs = [];
   const synced = [];
   for (const { repoRelativePath, file } of sources) {
-    const { page, title } = transformWithTitle(await readFile(file, 'utf8'), { repoRelativePath, syncedPaths });
+    const { page, title } = transformWithTitle(await readFile(file, 'utf8'), { repoRelativePath, syncedPaths, exists });
     outputs.push({ relativeOutput: repoRelativePath.replace(/^docs\//, ''), page });
     synced.push({ repoRelativePath, title, route: routeFor(repoRelativePath) });
   }

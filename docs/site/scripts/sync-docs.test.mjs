@@ -13,8 +13,12 @@ const synced = new Set([
   'docs/guides/matrix.md',
   'docs/guides/sub/index.md',
 ]);
+// Most tests are about rewriting, so every unsynced target exists unless a test says otherwise.
 const transform = (source, repoRelativePath = 'docs/adr/adr-1.md') =>
-  transformMarkdown(source, { repoRelativePath, syncedPaths: synced });
+  transformMarkdown(source, { repoRelativePath, syncedPaths: synced, exists: () => true });
+/** Transforms `source` in a repository holding only the `existing` repo-relative paths (plus the synced docs). */
+const transformIn = (existing, source, repoRelativePath = 'docs/guides/g.md') =>
+  transformMarkdown(source, { repoRelativePath, syncedPaths: synced, exists: (p) => existing.includes(p) });
 
 /** Every node of `type` in the parsed markdown, in document order; a generated page's frontmatter is dropped first. */
 const parsedNodes = (markdown, type) => {
@@ -344,6 +348,34 @@ describe('transformMarkdown links', () => {
     assert.throws(() => transform('# T\n\n[x](../../../outside.md)\n'), /docs\/adr\/adr-1\.md.*outside/s);
   });
 
+  describe('targets that are not synced docs must exist', () => {
+    const missing = (destination) => (error) =>
+      error.message.includes('docs/guides/g.md') && error.message.includes(destination) && /does not exist/.test(error.message);
+
+    it('throws naming the source file and destination for a link to a missing file', () => {
+      assert.throws(() => transformIn([], '# T\n\n[m](fhir-connect-feature-matix.md)\n'), missing('fhir-connect-feature-matix.md'));
+    });
+
+    it('throws naming the source file and destination for a missing image', () => {
+      assert.throws(() => transformIn([], '# T\n\n![i](missing.png)\n'), missing('missing.png'));
+    });
+
+    it('throws for a reference definition to a missing file, used by a link or an image', () => {
+      assert.throws(() => transformIn([], '# T\n\n[r]\n\n[r]: ../../src/Nope.cs\n'), missing('../../src/Nope.cs'));
+      assert.throws(() => transformIn([], '# T\n\n![r]\n\n[r]: gone.png\n'), missing('gone.png'));
+    });
+
+    it('still rewrites links and images whose decoded target exists', () => {
+      const out = transformIn(['src/Core/Foo.cs', 'docs/guides/my pic.png'], '# T\n\n[s](../../src/Core/Foo.cs#L3) ![p](my%20pic.png)\n');
+      assert.ok(out.includes(`[s](${REPO}/blob/main/src/Core/Foo.cs#L3) ![p](https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main/docs/guides/my%20pic.png)`), out);
+    });
+
+    it('does not ask about synced docs or absolute destinations', () => {
+      const out = transformIn([], '# T\n\n[a](../adr/adr-2.md) [b](https://example.com/x.md)\n');
+      assert.ok(out.includes('[a](/ignixa-openehr/adr/adr-2/) [b](https://example.com/x.md)'), out);
+    });
+  });
+
   it('keeps a link whose path has balanced parentheses in one piece and encodes the parentheses', () => {
     const out = transform('# T\n\n[a](../../src/Foo(Bar).cs) after\n');
     assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/src/Foo%28Bar%29\\.cs\\) after`));
@@ -411,6 +443,7 @@ describe('syncDocs', () => {
     await write(repoRoot, 'docs/adr/a.md', '# First\n\nbody\n');
     await write(repoRoot, 'docs/guides/.gitkeep', '');
     await write(repoRoot, 'docs/guides/sub/g.md', '# Guide\n\n[adr](../../adr/a.md) [src](../../../src/x.cs)\n');
+    await write(repoRoot, 'src/x.cs', '');
     return repoRoot;
   };
 
@@ -449,6 +482,19 @@ describe('syncDocs', () => {
       assert.ok((await readdir(path.join(siteRoot, 'src', 'content', 'docs', 'adr'))).includes('a.md'));
     } finally {
       process.chdir(cwd);
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('checks link targets against the repository on disk, leaving the output intact on failure', async () => {
+    const repoRoot = await fixture();
+    const siteRoot = path.join(repoRoot, 'docs', 'site');
+    await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
+    await write(repoRoot, 'docs/guides/typo.md', '# Typo\n\n[m](../../src/y.cs)\n');
+    try {
+      await assert.rejects(syncDocs({ repoRoot, siteRoot }), /docs\/guides\/typo\.md.*\.\.\/\.\.\/src\/y\.cs.*does not exist/s);
+      assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/adr/stale.md'), 'utf8'), 'stale');
+    } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
   });

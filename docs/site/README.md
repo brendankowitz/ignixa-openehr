@@ -41,7 +41,7 @@ The dev server does not re-run the sync. After you edit `docs/adr` or `docs/guid
 4. Rewrites relative links. A link to another synced file becomes a site route, anchors included. Any other relative link becomes a `https://github.com/brendankowitz/ignixa-openehr/blob/main/...` URL. Relative images become `https://raw.githubusercontent.com/...` URLs. Apart from the H1 and those destinations, the markdown is copied unchanged. Text the CommonMark parser treats as code or HTML is never rewritten, nor are external, `mailto:` or `#anchor` links.
 5. Generates `src/content/docs/adr/index.md` (an index of every ADR, sorted by file name).
 
-The sync fails, naming the file, if a source has no H1, already has frontmatter, links outside the repository, or is itself `docs/adr/index.md`. Source files must therefore be plain markdown with an H1 and no frontmatter. Nothing is deleted if any file fails.
+The sync fails, naming the file, if a source has no H1, already has frontmatter, links outside the repository or to a repository path that does not exist (GitHub URLs are not covered by the link validator, so the sync checks them), or is itself `docs/adr/index.md`. Source files must therefore be plain markdown with an H1 and no frontmatter. Nothing is deleted if any file fails.
 
 Mermaid blocks in the ADRs render as plain code blocks; the site has no Mermaid plugin.
 
