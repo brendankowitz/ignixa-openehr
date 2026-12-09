@@ -145,6 +145,32 @@ public class ParserBoundaryTests
     }
 
     [Fact]
+    public void GivenIndividuallyPermittedDefaults_WhenCombinedSizeExceedsTheBudget_ThenParsingFails()
+    {
+        var text = new string('a', 2 * 1024 * 1024);
+        var value = DefaultValue("DV_TEXT", $"<value>{text}</value>");
+        var oneDefault = ConstraintAttribute("value", "/a", value);
+        Fixtures.ParseXml(Template(afterDefinition: $"<constraints>{oneDefault}</constraints>"))
+            .DefaultValues.ShouldHaveSingleItem();
+
+        var twoDefaults = oneDefault + ConstraintAttribute("value", "/b", value);
+        var issue = Fixtures.ParseXmlFails(Template(afterDefinition: $"<constraints>{twoDefaults}</constraints>"));
+
+        issue.Reason.ShouldBe("Template default values exceed the retained XML character limit.");
+        issue.LineNumber.ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public void GivenTooManyNamespacesInScope_WhenRetainingADefault_ThenParsingFails()
+    {
+        var declarations = string.Concat(Enumerable.Range(0, 129).Select(i => $" xmlns:n{i}=\"urn:test:{i}\""));
+        var attribute = ConstraintAttribute("value", "/a", DefaultValue("DV_TEXT", "<value>example</value>"));
+        var xml = Template(afterDefinition: $"<constraints{declarations}>{attribute}</constraints>");
+
+        Fixtures.ParseXmlFails(xml).Reason.ShouldBe("A template default value exceeds the in-scope namespace limit.");
+    }
+
+    [Fact]
     public void GivenSeveralDefaultValues_WhenParsing_ThenTheyAreSelfContainedAndInDocumentOrder()
     {
         var xml = Template(afterDefinition:
