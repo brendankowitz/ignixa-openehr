@@ -8,6 +8,10 @@ using Medino;
 
 namespace Ignixa.OpenEhr.Application.Ehrs;
 
-/// <summary>Creates an EHR with the given id (<c>PUT /ehr/{ehr_id}</c>); otherwise as <see cref="CreateEhrCommand"/>.</summary>
+/// <summary>
+/// Creates an EHR with the given id (<c>PUT /ehr/{ehr_id}</c>); otherwise as <see cref="CreateEhrCommand"/>. A nil
+/// <c>EhrId</c> is <see cref="OpenEhrProblem.Invalid"/> (400) on its own: it is rejected before the
+/// EHR_STATUS and audit are planned, so their errors are not listed with it.
+/// </summary>
 public sealed record CreateEhrWithIdCommand(TenantId TenantId, Guid EhrId, EhrStatus? EhrStatus, AuditInput Audit)
     : IRequest<OpenEhrResult<EhrView>>;

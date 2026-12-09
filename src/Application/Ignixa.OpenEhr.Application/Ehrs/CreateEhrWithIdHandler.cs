@@ -23,6 +23,8 @@ public sealed class CreateEhrWithIdHandler(
     public async Task<OpenEhrResult<EhrView>> HandleAsync(CreateEhrWithIdCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // A nil id is answered alone, before planning: the EHR_STATUS and audit errors are not listed with it.
         if (request.EhrId == Guid.Empty)
         {
             return new OpenEhrProblem.Invalid(["The nil UUID is not a valid EHR id."]);

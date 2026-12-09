@@ -68,7 +68,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>PUT /ehr/{ehr_id}</c></term>
 /// <description>
-/// <see cref="Invalid"/> (the nil UUID as EHR id, or invalid audit input): 400. <see cref="Unprocessable"/> (the
+/// <see cref="Invalid"/> (the nil UUID as EHR id, or invalid audit input): 400; a nil EHR id is answered on its own,
+/// before the EHR_STATUS and audit are planned, so their errors are not listed with it. <see cref="Unprocessable"/> (the
 /// EHR_STATUS breaks an RM rule): 422. <see cref="AlreadyExists"/> (the EHR id is taken, or the subject already has an EHR): 409.
 /// </description>
 /// </item>

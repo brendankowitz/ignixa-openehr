@@ -296,7 +296,7 @@ internal sealed record VersionPlan(
     }
 
     // The uid is rebuilt into a private, canonical copy (see CanonicalVersionUid), so later changes to the caller's object
-    // cannot affect the plan and the store's ordinal comparison does not depend on how the caller cased the object id.
+    // cannot affect the plan and the store's ordinal comparison does not depend on how the caller spelled the object id.
     // target is the object the uid names whenever its object id is a UUID, even when the uid is not a valid predecessor
     // (a branch version), so that a contribution still detects two versions of one object.
     private static Preceding? ReadPreceding(ObjectVersionId uid, List<string> errors, out Guid? target)

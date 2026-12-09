@@ -253,7 +253,7 @@ internal sealed class ContributionCommitter
         // already a deletion; only a delete of the latest version that is itself a deletion is "already deleted" (400).
         // The store makes the same two checks in the same order (NotLatest, then AlreadyDeleted), atomically.
         // The planned preceding version is canonical (see CanonicalVersionUid), so the ordinal comparison, the same one
-        // the store makes, ignores only how the client cased the object id.
+        // the store makes, ignores how the client spelled the object id (its case, or the hyphenless N form).
         if (!string.Equals(plan.PrecedingVersionUid!.Value, latest.Uid.Value, StringComparison.Ordinal))
         {
             return plan.Operation == VersionOperation.Delete
