@@ -191,6 +191,20 @@ public class ParserBoundaryTests
     }
 
     [Fact]
+    public void GivenDefaultsInDifferentNamespaceScopes_WhenParsing_ThenEachUsesItsNearestDeclaration()
+    {
+        var shared = DefaultValue("DV_TEXT", "<value>shared</value>");
+        var shadowed = DefaultValue("DV_TEXT", "<value>shadowed</value>")
+            .Replace("<children>", "<children xmlns:local=\"urn:inner\">", StringComparison.Ordinal);
+        var attribute = ConstraintAttribute("value", "/a", shared + shadowed + shared);
+        var xml = Template(afterDefinition: $"<constraints xmlns:local=\"urn:outer\">{attribute}</constraints>");
+
+        Fixtures.ParseXml(xml).DefaultValues
+            .Select(value => XElement.Parse(value.Xml).GetNamespaceOfPrefix("local")?.NamespaceName)
+            .ShouldBe(["urn:outer", "urn:inner", "urn:outer"]);
+    }
+
+    [Fact]
     public void GivenDefaultValueTextWithCarriageReturnReferences_WhenParsing_ThenTheXmlRoundTripsThemExactly()
     {
         var xml = Template(afterDefinition:

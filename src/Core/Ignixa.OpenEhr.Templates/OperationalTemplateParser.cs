@@ -119,6 +119,7 @@ public static class OperationalTemplateParser
         XElement element, List<OperationalTemplateIssue> issues, int remainingCharacters)
     {
         var values = new List<TemplateDefaultValue>();
+        var inheritedDeclarations = new Dictionary<XElement, XAttribute[]>();
         foreach (var attribute in new OptElement(element, ConstraintsShape).Many("attributes").Select(a => new OptElement(a, ConstraintAttributeShape)))
         {
             var rmAttributeName = attribute.RequiredText("rm_attribute_name").Trim();
@@ -128,7 +129,7 @@ public static class OperationalTemplateParser
                 if (ConstraintReader.ReadTemplateObject(child, rmAttributeName, differentialPath, issues) is { } value)
                 {
                     var type = XsiType.Resolve(value);
-                    var xml = SelfContainedXml(value, remainingCharacters);
+                    var xml = SelfContainedXml(value, remainingCharacters, inheritedDeclarations);
                     remainingCharacters -= xml.Length;
                     values.Add(new TemplateDefaultValue(differentialPath, rmAttributeName, type, xml));
                 }
@@ -142,18 +143,28 @@ public static class OperationalTemplateParser
     // prefixed xsi:type still resolve when the XML is read on its own. The nearest declaration of a prefix wins.
     // Line breaks are entitized so that a carriage return the source wrote as a character reference survives
     // a reparse instead of being normalized to a line feed.
-    private static string SelfContainedXml(XElement element, int remainingCharacters)
+    private static string SelfContainedXml(
+        XElement element, int remainingCharacters, Dictionary<XElement, XAttribute[]> inheritedDeclarations)
     {
         var copy = new XElement(element);
-        var namespaceCount = copy.Attributes().Count(a => a.IsNamespaceDeclaration);
-        CheckNamespaceCount();
-        foreach (var declaration in element.Ancestors().SelectMany(a => a.Attributes()).Where(a => a.IsNamespaceDeclaration))
+        var prefixes = copy.Attributes().Where(a => a.IsNamespaceDeclaration).Select(a => a.Name).ToHashSet();
+        CheckNamespaceCount(prefixes.Count);
+        foreach (var ancestor in element.Ancestors())
         {
-            if (copy.Attribute(declaration.Name) is null)
+            if (!inheritedDeclarations.TryGetValue(ancestor, out var declarations))
             {
-                namespaceCount++;
-                CheckNamespaceCount();
-                copy.Add(new XAttribute(declaration.Name, declaration.Value));
+                declarations = ancestor.Attributes().Where(a => a.IsNamespaceDeclaration).Take(MaxDefaultNamespaces + 1).ToArray();
+                CheckNamespaceCount(declarations.Length);
+                inheritedDeclarations.Add(ancestor, declarations);
+            }
+
+            foreach (var declaration in declarations)
+            {
+                if (prefixes.Add(declaration.Name))
+                {
+                    CheckNamespaceCount(prefixes.Count);
+                    copy.Add(new XAttribute(declaration.Name, declaration.Value));
+                }
             }
         }
 
@@ -166,9 +177,9 @@ public static class OperationalTemplateParser
 
         return text.ToString();
 
-        void CheckNamespaceCount()
+        void CheckNamespaceCount(int count)
         {
-            if (namespaceCount > MaxDefaultNamespaces)
+            if (count > MaxDefaultNamespaces)
             {
                 throw OptElement.Error(element, "A template default value exceeds the in-scope namespace limit.");
             }
