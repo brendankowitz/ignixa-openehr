@@ -43,7 +43,7 @@ internal static partial class TemporalConstraint
         spendWork(TextWork.Units(value));
         if (constraint is CDuration duration)
         {
-            return CheckDuration(value, duration, spendWork);
+            return CheckDuration(value, duration);
         }
 
         var temporal = (CTemporal)constraint;
@@ -175,7 +175,7 @@ internal static partial class TemporalConstraint
         }
     }
 
-    private static (string Code, string Message)? CheckDuration(string value, CDuration constraint, Action<long> spendWork)
+    private static (string Code, string Message)? CheckDuration(string value, CDuration constraint)
     {
         if (!Iso8601Duration.TryParse(value, out var duration))
         {
@@ -189,17 +189,16 @@ internal static partial class TemporalConstraint
                 return Unsupported("The OPT uses an unsupported ISO 8601 duration pattern.");
             }
 
-            // Reserve the delimiter search, slicing, and component scan before reading the text again.
-            spendWork(3 * TextWork.Units(value));
-            var lexical = value.TrimStart('-');
-            var timeIndex = lexical.IndexOf('T', StringComparison.Ordinal);
-            var date = timeIndex < 0 ? lexical : lexical[..timeIndex];
-            var time = timeIndex < 0 ? "" : lexical[timeIndex..];
             var split = pattern.IndexOf('T', StringComparison.Ordinal);
-            var allowedDate = split < 0 ? pattern : pattern[..split];
-            var allowedTime = split < 0 ? "" : pattern[split..];
-            if (date.Any(c => char.IsAsciiLetter(c) && !allowedDate.Contains(c, StringComparison.Ordinal))
-                || time.Any(c => char.IsAsciiLetter(c) && !allowedTime.Contains(c, StringComparison.Ordinal)))
+            var allowedDate = split < 0 ? pattern.AsSpan() : pattern.AsSpan(0, split);
+            var allowedTime = split < 0 ? ReadOnlySpan<char>.Empty : pattern.AsSpan(split);
+            if ((duration.Years.HasValue && !allowedDate.Contains('Y'))
+                || (duration.Months.HasValue && !allowedDate.Contains('M'))
+                || (duration.Weeks.HasValue && !allowedDate.Contains('W'))
+                || (duration.Days.HasValue && !allowedDate.Contains('D'))
+                || (duration.Hours.HasValue && !allowedTime.Contains('H'))
+                || (duration.Minutes.HasValue && !allowedTime.Contains('M'))
+                || (duration.Seconds.HasValue && !allowedTime.Contains('S')))
             {
                 return ("temporal", "The duration contains components prohibited by the OPT pattern.");
             }

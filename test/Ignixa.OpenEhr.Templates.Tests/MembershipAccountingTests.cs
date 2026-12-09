@@ -21,6 +21,21 @@ public class MembershipAccountingTests
 
     public static TheoryData<string> Kinds => ["string", "integer", "real", "code", "ordinal"];
 
+    [Theory]
+    [InlineData("PTS", null)]
+    [InlineData("PTM", "temporal")]
+    public void GivenLongNegativeDuration_WhenCheckingAComponentPattern_ThenOnlyParsingReadsTheText(string pattern, string? issueCode)
+    {
+        var text = "-PT0." + new string('0', 4096) + "S";
+        var constraint = new CPrimitiveObject("DURATION", null, new(1, true, 1, true), new CDuration(pattern, null, null));
+        long spent = 0;
+
+        var issue = ConstraintValue.Check(text, constraint, units => spent += units);
+
+        issue?.Code.ShouldBe(issueCode);
+        spent.ShouldBe(65);
+    }
+
     [Fact]
     public void GivenLongFractionalTime_WhenParsingFitsButComparisonDoesNot_ThenTheBudgetStopsTheCheck()
     {
