@@ -1,10 +1,22 @@
 ---
 title: Conformance
-description: Results of the openEHR conformance suite against the Ignixa openEHR server.
+description: Results of the official openEHR conformance suite against the Ignixa openEHR server.
 ---
 
 import ConformanceReport from '../../components/ConformanceReport.astro';
 
-Content in progress.
+Conformance is measured, not claimed. The server is tested with the official openEHR conformance (CNF) suite, the
+Robot Framework tests in [`openEHR/specifications-CNF`](https://github.com/openEHR/specifications-CNF), against the
+**CORE** profile.
+
+For v0.1 the target is that the CNF suites for template provisioning, EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION
+pass, or that each failure is recorded as a named exception with a reason (ADR 2612, Appendix B). Tenant 0 must be
+unreachable.
+
+The runner (`test/conformance`) is not in the repository yet, and the server does not yet implement the endpoints the
+suites exercise. Once the runner lands, CI publishes its report here: totals per profile and suite, and each documented
+exception. Until then this page shows that no report has been published.
+
+## Latest report
 
 <ConformanceReport />
