@@ -30,6 +30,51 @@ whole collection for members without an id. Collection-level
 issues use the attribute path. Parse warnings are findings at `/`, with the original warning code
 and OPT line and column; an incomplete OPT cannot pass silently.
 
+### Diagnostic text limits (Templates and Paths)
+
+Each parse, validation or composition build has a **256 Ki UTF-16 code-unit allowance** for
+diagnostic text. An input field (attribute, node id, quoted value, type, target, etc.) contributes
+at most 128 code units, including `...` when clipped. A cut does not split a surrogate pair.
+Path segments are measured separately: a long path made up of ordinary short fields is not
+clipped to 128. Excerpts do not change the stored OPT, parsed path text, predicate values or spans.
+
+The producer measures the path, code, message and optional warning node id before rendering any
+of them. A propagated parser warning is charged in full, with its position prefix, to the receiving
+operation. The validator reserves text when a finding reaches the result, not when it tries an
+alternative. Each match keeps structured findings for the current candidate and, until one
+matches, the closest failure so far. Candidate and attribute visits and collection traversal
+spend work units, bounding the number of speculative findings. Nested failures stay structured
+until adopted; discarded alternatives spend no text. Each `Finalize()` starts with a snapshot of
+staging findings **and their debits**; planning, copying and mandatory checks share the remainder. Diagnostics
+are not refunded on deduplication. Mandatory checks use registry metadata during the build rather
+than collecting an unbounded RM issue list and clipping it afterwards.
+
+160 code units of the allowance are reserved for termination (including the parse exception's
+position prefix). On the first finding that will not fit, validation returns a final
+`diagnostic-limit` at `/`; build returns a final issue at `/` and no composition. The fixed message
+is `The diagnostic text limit was exceeded.` The OPT parser instead throws with that reason at
+the triggering XML node. Parse errors account for both `Reason` and its copy in `Message`, and any
+retained inner message. XML reader error text is opaque and treated as one field; this contract
+does not govern the framework's own allocation of an exception before the parser catches it.
+
+Each validation allows 100,000 work units by default, shared across constraint attributes,
+collection traversal, alternative match attempts, and occurrence assignment (setup, graph
+allocation, and searches). Reference preflight and on-demand resolution use the same limit:
+one unit per declaration visited in preflight, reference followed, target path step, and
+candidate attribute or child inspected, plus one unit per character of each target path parsed.
+Attribute descent uses the selected declaration directly; by-name descent uses an immutable
+attribute index and inspects only declarations for that name. Alternatives under those
+declarations still require scanning.
+Override the limit using
+`TemplateValidationOptions.MaxWorkUnits`. If the limit is exceeded, validation stops and returns
+one `unsupported-constraint` finding instead of partial findings. This replacement can use the
+entire text allowance, including the terminal reserve, because earlier findings have not been
+rendered. It reports the affected path, or `/` if that path would put the replacement over the
+allowance. The options overload also accepts a cancellation token; cancellation propagates as
+`OperationCanceledException`.
+For a batch, pass the same `TemplateValidationWorkBudget` to each sequential validation. That
+budget adds a cumulative limit without removing the per-composition limit.
+
 - Validation covers archetype-root identity and metadata, RM type conformance, existence,
   cardinality size and occurrences. An attribute not mentioned in the OPT remains unrestricted;
   an explicit `0..0` existence prohibits it. A null attribute is absent; a non-null empty list is
@@ -207,6 +252,13 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
 - `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on);
   the parser does not materialize it as an RM value. Line breaks are written as character references
   where needed, so text containing a carriage return (written in the OPT as `&#xD;`) reads back exactly.
+
+The parser allows at most 128 in-scope namespace declarations per retained default and at most
+4 Mi characters of serialized default XML in total (or the document character limit, if lower).
+Exceeding either limit raises a positioned parse exception. The parser retains up to 1,024
+warnings across both the definition and the override section. Text from the OPT in warning
+messages and warning node IDs follows the diagnostic text limits above. A warning beyond the
+count limit raises a positioned parse exception.
 
 Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name
 `T_COMPLEX_OBJECT` (in an openEHR namespace); any other type, including the base `C_COMPLEX_OBJECT`, is

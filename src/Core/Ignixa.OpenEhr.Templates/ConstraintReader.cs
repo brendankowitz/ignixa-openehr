@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Xml;
 using System.Xml.Linq;
 
 namespace Ignixa.OpenEhr.Templates;
@@ -184,31 +183,25 @@ internal static class ConstraintReader
         }
 
         var (rmTypeName, nodeId, _) = ReadObjectHeader(templateObject);
-        var owner = $"{rmTypeName} {nodeId ?? "without node id"} (T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}')";
         var attributes = templateObject.Many("attributes");
         var value = templateObject.Optional("default_value");
         if (attributes.Count == 0 && value is null)
         {
-            issues.Add(Unapplied(element, $"template constraint {owner} has no attributes or default value and is not applied", nodeId));
+            ParserDiagnostics.Warn(issues, element, OperationalTemplateIssue.UnappliedTemplateConstraintCode, nodeId,
+                $"template constraint {Owner()} has no attributes or default value and is not applied");
         }
 
         foreach (var attributeElement in attributes)
         {
             var attribute = ReadAttribute(attributeElement, issues, depth: 1);
-            issues.Add(Unapplied(
-                attributeElement,
-                $"template constraint on '{attribute.RmAttributeName}' of {owner} is not applied to the definition",
-                nodeId));
+            ParserDiagnostics.Warn(issues, attributeElement, OperationalTemplateIssue.UnappliedTemplateConstraintCode, nodeId,
+                $"template constraint on '{attribute.RmAttributeName}' of {Owner()} is not applied to the definition");
         }
 
         return value is null ? null : CheckValueDepth(value);
-    }
 
-    private static OperationalTemplateIssue Unapplied(XElement at, string message, string? nodeId)
-    {
-        var info = (IXmlLineInfo)at;
-        return new OperationalTemplateIssue(
-            OperationalTemplateIssueSeverity.Warning, OperationalTemplateIssue.UnappliedTemplateConstraintCode, message, info.LineNumber, info.LinePosition, nodeId);
+        DiagnosticText Owner() =>
+            $"{rmTypeName} {nodeId ?? "without node id"} (T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}')";
     }
 
     private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues, int depth)
@@ -276,15 +269,8 @@ internal static class ConstraintReader
         foreach (var child in element.Many("children"))
         {
             var dropped = ReadObject(child, issues, depth + 1);
-            var info = (IXmlLineInfo)child;
-            issues.Add(new OperationalTemplateIssue(
-                OperationalTemplateIssueSeverity.Warning,
-                UnaddressableChildrenCode,
-                $"'children' ({dropped.RmTypeName} {dropped.NodeId ?? "without node id"}) outside any C_ATTRIBUTE in object " +
-                    $"{ownerNodeId ?? "without node id"} is not addressable by path and was dropped",
-                info.LineNumber,
-                info.LinePosition,
-                dropped.NodeId));
+            ParserDiagnostics.Warn(issues, child, UnaddressableChildrenCode, dropped.NodeId,
+                $"'children' ({dropped.RmTypeName} {dropped.NodeId ?? "without node id"}) outside any C_ATTRIBUTE in object {ownerNodeId ?? "without node id"} is not addressable by path and was dropped");
         }
     }
 

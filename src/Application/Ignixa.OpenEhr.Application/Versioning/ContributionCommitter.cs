@@ -1,0 +1,310 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Application.Versioning;
+
+/// <summary>
+/// Commits validated <see cref="VersionPlan"/>s as one contribution; shared by every write handler. It checks the
+/// preconditions against the store (EHR, modifiability, target, latest version), stamps the audits with the tenant's
+/// system id and the clock, assigns the version uids (<c>uuid::system_id::N</c>, trunk only) to the content, commits
+/// once and maps the <see cref="CommitResult"/>. The store re-checks the preconditions atomically, so a concurrent
+/// writer surfaces as the same typed problem and nothing of a rejected contribution is stored. Problem messages name the
+/// rule that failed, never a uid the request gave or the store resolved from it; the latest version uid a conflict needs
+/// travels as the problem's structured field (the ETag), not in the message.
+/// </summary>
+internal sealed class ContributionCommitter
+{
+    /// <summary>The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for a contribution uid already used in the tenant.</summary>
+    public const string ContributionUidInUse = "The contribution uid is already used in the tenant.";
+
+    private const string StaleMessage = "The preceding version is not the latest version of the versioned object.";
+
+    private const string AlreadyDeletedMessage = "The composition is already deleted.";
+
+    private readonly VersionedObjectReader _reader;
+    private readonly IVersionedObjectStore _versionedObjects;
+    private readonly IOpenEhrUnitOfWork _unitOfWork;
+    private readonly ISystemIdProvider _systemIds;
+    private readonly TimeProvider _timeProvider;
+    private readonly string _defaultCommitterName;
+
+    /// <exception cref="ArgumentException"><see cref="OpenEhrApplicationOptions.DefaultCommitterName"/> is empty.</exception>
+    public ContributionCommitter(
+        IEhrStore ehrs,
+        IVersionedObjectStore versionedObjects,
+        IOpenEhrUnitOfWork unitOfWork,
+        ISystemIdProvider systemIds,
+        OpenEhrApplicationOptions options,
+        TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(versionedObjects);
+        ArgumentNullException.ThrowIfNull(unitOfWork);
+        ArgumentNullException.ThrowIfNull(systemIds);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.DefaultCommitterName, nameof(options));
+        _reader = new VersionedObjectReader(ehrs, versionedObjects);
+        _versionedObjects = versionedObjects;
+        _unitOfWork = unitOfWork;
+        _systemIds = systemIds;
+        _timeProvider = timeProvider;
+        _defaultCommitterName = options.DefaultCommitterName;
+    }
+
+    /// <summary>
+    /// Creates an EHR with the planned EHR_STATUS as version 1, in one contribution whose audit is the status's. A plan
+    /// that failed validation is returned as is.
+    /// </summary>
+    public async Task<OpenEhrResult<EhrView>> CreateEhrAsync(
+        TenantId tenantId, Guid ehrId, OpenEhrResult<VersionPlan> plan, CancellationToken cancellationToken)
+    {
+        if (!plan.IsSuccess)
+        {
+            return plan.Problem;
+        }
+
+        VersionPlan statusPlan = plan.Value;
+        Stamp stamp = NewStamp(tenantId);
+        VersionWrite write = NewVersion(statusPlan, stamp);
+        AssignUid(write);
+        var contribution = new ContributionWrite(
+            Guid.NewGuid(),
+            ehrId,
+            ToAuditDetails(statusPlan.Audit.Audit, stamp),
+            stamp.Time,
+            [write],
+            new NewEhrWrite(ehrId, stamp.SystemId, stamp.Time));
+        OpenEhrResult<ContributionRecord> committed = await CommitAsync(tenantId, contribution, cancellationToken);
+        return committed.Map(record => new EhrView(ehrId, stamp.SystemId, stamp.Time, VersionView.From(write, record.Uid)));
+    }
+
+    /// <summary>Commits one planned version as a contribution whose audit is the version's own (a direct write).</summary>
+    public async Task<OpenEhrResult<VersionView>> CommitVersionAsync(
+        TenantId tenantId, Guid ehrId, OpenEhrResult<VersionPlan> plan, CancellationToken cancellationToken)
+    {
+        if (!plan.IsSuccess)
+        {
+            return plan.Problem;
+        }
+
+        OpenEhrResult<CommittedContribution> committed =
+            await CommitAsync(tenantId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], cancellationToken);
+        return committed.Map(c => VersionView.From(c.Writes[0], c.Record.Uid));
+    }
+
+    /// <summary>
+    /// Commits <paramref name="plans"/> to an existing EHR as one contribution with <paramref name="contributionAudit"/>
+    /// and <paramref name="contributionUid"/> (a new uid when null). The first failing precondition rejects the whole
+    /// contribution.
+    /// </summary>
+    public async Task<OpenEhrResult<CommittedContribution>> CommitAsync(
+        TenantId tenantId,
+        Guid ehrId,
+        Guid? contributionUid,
+        ResolvedAudit contributionAudit,
+        IReadOnlyList<VersionPlan> plans,
+        CancellationToken cancellationToken)
+    {
+        OpenEhrResult<EhrRecord> ehr = await _reader.GetEhrAsync(tenantId, ehrId, cancellationToken);
+        if (!ehr.IsSuccess)
+        {
+            return ehr.Problem;
+        }
+
+        // is_modifiable governs everything in the EHR but its EHR_STATUS.
+        bool writesCompositions = plans.Any(p => p.Kind == VersionedObjectKind.Composition);
+        if (writesCompositions && !await IsModifiableAsync(tenantId, ehr.Value, cancellationToken))
+        {
+            return new OpenEhrProblem.NotModifiable(ehrId);
+        }
+
+        // Every version this contribution follows is read first, so the commit time can be placed after all of them, and
+        // after the EHR's creation (its first contribution), which bounds a version with no predecessor.
+        List<VersionRecord?> latests = new(plans.Count);
+        foreach (VersionPlan plan in plans)
+        {
+            OpenEhrResult<VersionRecord>? latest = plan.Operation == VersionOperation.Create
+                ? null
+                : await GetPrecedingAsync(tenantId, ehr.Value, plan, cancellationToken);
+            if (latest is { IsSuccess: false })
+            {
+                return latest.Problem;
+            }
+
+            latests.Add(latest?.Value);
+        }
+
+        DateTimeOffset? latestPreceding = latests.Max(l => l?.TimeCommitted);
+        Stamp stamp = NewStamp(
+            tenantId, latestPreceding > ehr.Value.TimeCreated ? latestPreceding.Value : ehr.Value.TimeCreated);
+        List<VersionWrite> writes = [.. plans.Select((plan, i) => latests[i] is { } latest
+            ? NextVersion(plan, latest, stamp)
+            : NewVersion(plan, stamp))];
+
+        // Only now, with every version planned, are the new uids assigned to the plans' copies of the content.
+        writes.ForEach(AssignUid);
+
+        // The check above answers early; the store repeats it atomically (a contribution with a composition always
+        // requires a modifiable EHR), so a status change since then is still caught.
+        var contribution = new ContributionWrite(
+            contributionUid ?? Guid.NewGuid(),
+            ehrId,
+            ToAuditDetails(contributionAudit, stamp),
+            stamp.Time,
+            writes);
+        OpenEhrResult<ContributionRecord> committed = await CommitAsync(tenantId, contribution, cancellationToken);
+        return committed.Map(record => new CommittedContribution(record, writes));
+    }
+
+    private static void AssignUid(VersionWrite write)
+    {
+        if (write.Data is not null)
+        {
+            write.Data.Uid = ObjectVersionId.Parse(write.Uid.ToString());
+        }
+    }
+
+    private static OpenEhrResult<ContributionRecord> Map(CommitResult result) => result switch
+    {
+        CommitResult.Committed committed => committed.Contribution,
+        CommitResult.VersionConflict conflict => new OpenEhrProblem.VersionConflict(conflict.LatestVersionUid, StaleMessage),
+        CommitResult.NotLatest notLatest => new OpenEhrProblem.NotLatest(notLatest.LatestVersionUid, StaleMessage),
+        // Only a composition can be deleted; the handler's own check normally answers this first (see GetPrecedingAsync).
+        CommitResult.AlreadyDeleted => new OpenEhrProblem.Invalid([AlreadyDeletedMessage]),
+        CommitResult.VersionedObjectNotFound => new OpenEhrProblem.NotFound("A versioned object the contribution changes does not exist in the EHR."),
+        CommitResult.VersionedObjectAlreadyExists => new OpenEhrProblem.AlreadyExists("A versioned object the contribution creates already exists."),
+        CommitResult.EhrNotFound missing => new OpenEhrProblem.EhrNotFound(missing.EhrId),
+        CommitResult.EhrNotModifiable locked => new OpenEhrProblem.NotModifiable(locked.EhrId),
+        CommitResult.EhrAlreadyExists => new OpenEhrProblem.AlreadyExists("The EHR id is already used in the tenant."),
+        // The subject identifies a patient, so the message does not name it.
+        CommitResult.SubjectAlreadyLinked => new OpenEhrProblem.AlreadyExists("The EHR_STATUS subject already has an EHR."),
+        CommitResult.KindMismatch => new OpenEhrProblem.Invalid(
+            ["A version changes a versioned object of another kind than its content."]),
+        CommitResult.ReceiptAlreadyCommitted receipt => throw new InvalidOperationException(
+            $"The store reported ingestion receipt '{receipt.Key}' already committed, but no ingestion write was given."),
+        CommitResult.ContributionAlreadyExists => new OpenEhrProblem.AlreadyExists(ContributionUidInUse),
+        _ => throw new InvalidOperationException($"Unhandled commit result '{result.GetType().Name}'."),
+    };
+
+    private async Task<OpenEhrResult<ContributionRecord>> CommitAsync(
+        TenantId tenantId, ContributionWrite contribution, CancellationToken cancellationToken)
+    {
+        CommitResult result = await _unitOfWork.CommitAsync(tenantId, contribution, null, cancellationToken);
+        return Map(result);
+    }
+
+    private async Task<bool> IsModifiableAsync(TenantId tenantId, EhrRecord ehr, CancellationToken cancellationToken)
+    {
+        VersionRecord status = await _reader.GetLatestStatusAsync(tenantId, ehr, cancellationToken);
+        return ((EhrStatus)status.Data!).IsModifiable;
+    }
+
+    private VersionWrite NewVersion(VersionPlan plan, Stamp stamp)
+    {
+        var uid = Guid.NewGuid();
+        return new VersionWrite(
+            plan.Kind,
+            uid,
+            VersionOperation.Create,
+            ObjectVersionId.Create(uid.ToString("D"), stamp.SystemId, 1),
+            null,
+            ToAuditDetails(plan.Audit.Audit, stamp),
+            plan.Audit.LifecycleState,
+            stamp.Time,
+            plan.Data);
+    }
+
+    // The preceding version is compared here as well as by the store: the new uid and commit time are built from the
+    // latest version read here, so a write must only be built when the caller's preceding version is that latest one. A
+    // concurrent commit after this read makes the caller's preceding version stale, which the store reports as a typed
+    // conflict; so the latest returned here is still the latest when the write applies.
+    private async Task<OpenEhrResult<VersionRecord>> GetPrecedingAsync(
+        TenantId tenantId, EhrRecord ehr, VersionPlan plan, CancellationToken cancellationToken)
+    {
+        Guid target = plan.TargetUid ?? ehr.EhrStatusUid;
+        string kind = VersionedObjectReader.Describe(plan.Kind);
+        VersionRecord? latest = await _versionedObjects.GetLatestVersionAsync(tenantId, ehr.EhrId, target, cancellationToken);
+        if (latest is null || (latest.Kind != plan.Kind && plan.KindFromRoute))
+        {
+            return new OpenEhrProblem.NotFound($"The EHR has no {kind} with this uid.");
+        }
+
+        if (latest.Kind != plan.Kind)
+        {
+            return new OpenEhrProblem.Invalid(
+                [$"The version's content and its preceding version are of different kinds ({kind}, {VersionedObjectReader.Describe(latest.Kind)})."]);
+        }
+
+        // Plans whose target is known up front check the content uid when they are made (the EHR_STATUS route reads its
+        // EHR's status for that). Only an EHR_STATUS route plan made while the EHR did not exist yet names no target: its
+        // content uid is checked here against the status of the EHR created since, before the preceding version.
+        if (plan.TargetUid is null && plan.Data is { } data && VersionPlan.CheckDeclaredUid(data, target) is { } uidError)
+        {
+            return new OpenEhrProblem.Invalid([uidError]);
+        }
+
+        // ITS-REST: a delete whose preceding version is not the latest is a conflict (409) even when the latest is
+        // already a deletion; only a delete of the latest version that is itself a deletion is "already deleted" (400).
+        // The store makes the same two checks in the same order (NotLatest, then AlreadyDeleted), atomically.
+        // The planned preceding version is canonical (see CanonicalVersionUid), so the ordinal comparison, the same one
+        // the store makes, ignores how the client spelled the object id (its case, or the hyphenless N form).
+        if (!string.Equals(plan.PrecedingVersionUid!.Value, latest.Uid.Value, StringComparison.Ordinal))
+        {
+            return plan.Operation == VersionOperation.Delete
+                ? new OpenEhrProblem.NotLatest(latest.Uid, StaleMessage)
+                : new OpenEhrProblem.VersionConflict(latest.Uid, StaleMessage);
+        }
+
+        if (plan.Operation == VersionOperation.Delete && latest.IsDeleted)
+        {
+            return new OpenEhrProblem.Invalid([AlreadyDeletedMessage]);
+        }
+
+        return latest;
+    }
+
+    private VersionWrite NextVersion(VersionPlan plan, VersionRecord latest, Stamp stamp) =>
+        new(
+            plan.Kind,
+            latest.VersionedObjectUid,
+            plan.Operation,
+            ObjectVersionId.Create(latest.VersionedObjectUid.ToString("D"), stamp.SystemId, latest.Version + 1),
+            plan.PrecedingVersionUid,
+            ToAuditDetails(plan.Audit.Audit, stamp),
+            plan.Audit.LifecycleState,
+            stamp.Time,
+            plan.Data);
+
+    private AuditDetails ToAuditDetails(ResolvedAudit audit, Stamp stamp) =>
+        audit.ToAuditDetails(stamp.SystemId, stamp.Time, _defaultCommitterName);
+
+    // One time for the whole contribution: the clock cut to whole milliseconds (the precision of the audit's
+    // time_committed, so the recorded TimeCommitted and the rendered audit name the same instant and a version_at_time
+    // read with the rendered time finds the version), but never earlier than a millisecond after strictlyAfter: for a
+    // write to an existing EHR, the later of the EHR's creation and the latest of
+    // the versions the contribution follows. So each new version is strictly after its predecessor, and every version
+    // (a first composition version included) strictly after its EHR was created, even when the clock repeats a reading or
+    // goes backwards; an at-time read before the EHR existed finds nothing. The store verifies every preceding version,
+    // so that bound still holds when the contribution applies; an EHR's creation time never changes.
+    private Stamp NewStamp(TenantId tenantId, DateTimeOffset? strictlyAfter = null)
+    {
+        DateTimeOffset time = WholeMilliseconds(_timeProvider.GetUtcNow());
+        if (strictlyAfter is { } bound && time <= bound)
+        {
+            time = WholeMilliseconds(bound).AddMilliseconds(1);
+        }
+
+        return new Stamp(_systemIds.GetSystemId(tenantId), time);
+    }
+
+    private static DateTimeOffset WholeMilliseconds(DateTimeOffset time) =>
+        time.AddTicks(-(time.Ticks % TimeSpan.TicksPerMillisecond));
+
+    private sealed record Stamp(string SystemId, DateTimeOffset Time);
+}

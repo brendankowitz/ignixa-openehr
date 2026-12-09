@@ -1,0 +1,99 @@
+---
+import { Aside } from '@astrojs/starlight/components';
+import { summarizeReport } from '../lib/conformance.mjs';
+
+// CI drops report.json here (gitignored). Without it the page shows a "not yet published" state.
+const reports = import.meta.glob('../data/conformance/report.json', { eager: true, import: 'default' });
+const report = Object.values(reports)[0];
+// Throws on an unknown schema or wrong shape, which fails the build instead of rendering wrong numbers.
+const summary = report === undefined ? undefined : summarizeReport(report);
+---
+
+{
+  summary === undefined ? (
+    <Aside type="note" title="Not yet published">
+      No conformance report has been published for this build. When one is, the results of the openEHR conformance suite
+      appear here.
+    </Aside>
+  ) : (
+    <>
+      <p>
+        <strong>{summary.server.name}</strong> {summary.server.version} (<code>{summary.server.commit}</code>) against{' '}
+        {summary.suite.name} (<code>{summary.suite.commit}</code>), generated{' '}
+        <time datetime={summary.generatedAt}>{summary.generatedAt}</time>.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Profile</th>
+            <th>Passed</th>
+            <th>Failed</th>
+            <th>Skipped</th>
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {summary.profiles.map((profile) => (
+            <tr>
+              <td>{profile.name}</td>
+              <td>{profile.passed}</td>
+              <td>{profile.failed}</td>
+              <td>{profile.skipped}</td>
+              <td>{profile.total}</td>
+            </tr>
+          ))}
+          <tr>
+            <th>All profiles</th>
+            <th>{summary.totals.passed}</th>
+            <th>{summary.totals.failed}</th>
+            <th>{summary.totals.skipped}</th>
+            <th>{summary.totals.total}</th>
+          </tr>
+        </tbody>
+      </table>
+      {summary.profiles.map((profile) => (
+        <section>
+          <h3>{profile.name}</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Suite</th>
+                <th>Passed</th>
+                <th>Failed</th>
+                <th>Skipped</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {profile.suites.map((suite) => (
+                <tr>
+                  <td>{suite.name}</td>
+                  <td>{suite.passed}</td>
+                  <td>{suite.failed}</td>
+                  <td>{suite.skipped}</td>
+                  <td>{suite.total}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {profile.suites
+            .filter((suite) => suite.exceptions.length > 0)
+            .map((suite) => (
+              <details>
+                <summary>
+                  {suite.name}: {suite.exceptions.length} documented exception(s)
+                </summary>
+                <ul>
+                  {suite.exceptions.map((exception) => (
+                    <li>
+                      <code>{exception.test}</code>: {exception.reason}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ))}
+        </section>
+      ))}
+    </>
+  )
+}

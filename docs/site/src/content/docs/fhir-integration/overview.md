@@ -1,0 +1,108 @@
+---
+title: FHIR integration overview
+description: How Ignixa openEHR relates FHIR and openEHR data, and what of the FHIR Connect integration exists today.
+---
+
+Two FHIR integration libraries exist today: the data-type converters (`Ignixa.OpenEhr.Fhir.DataTypes`), which convert
+single values and report the fidelity and issues of every conversion, and the FHIR Connect loader
+(`Ignixa.OpenEhr.FhirConnect`), which reads and validates mapping files. The engine, the operations and the sync job that
+use them are planned.
+
+:::note[Planned]
+ADR 2612 builds FHIR integration into the openEHR server rather than running a separate bridge. Ignixa FHIR stays the
+FHIR system of record and the openEHR server will be the openEHR system of record. Automatic sync will run one way, from
+Ignixa FHIR to openEHR; openEHR to FHIR will run on demand through `$tofhir`. Mappings are lossy, so every conversion
+will report its fidelity and issues, as the data-type converters already do.
+:::
+
+| Piece | What it does | Status |
+| --- | --- | --- |
+| [Data-type converters](/ignixa-openehr/fhir-integration/data-types/) | Single values: `DV_*` ↔ FHIR data types, per the HL7 data-type mapping IG. | Implemented (`Ignixa.OpenEhr.Fhir.DataTypes`) |
+| FHIR Connect loader | Reads, validates and resolves FHIR Connect mapping files. | Implemented (`Ignixa.OpenEhr.FhirConnect`) |
+| FHIR Connect engine | Transforms whole resources and compositions, both directions. | Planned |
+| [Operations](/ignixa-openehr/fhir-integration/operations/) | `$toopenehr`, `$tofhir`, `$commit`; subject linkage; sync job. | Planned |
+
+## FHIR Connect
+
+FHIR Connect is a YAML mapping language (grammar `FHIRConnect/v1.0.0`, Apache-2.0) that maps FHIR resources to openEHR
+archetypes and templates. A mapping set has three kinds of file:
+
+- **model** files map one archetype to FHIR;
+- **extension** files add to, append to or overwrite a model's mappings;
+- **context** files bind a template and FHIR profile to a start model, the models and extensions they use, and any
+  sub-contexts.
+
+The [FHIR Connect feature matrix](/ignixa-openehr/guides/fhir-connect-feature-matrix/) lists every construct and whether
+v0.1 supports it.
+
+## The loader
+
+`Ignixa.OpenEhr.FhirConnect` loads mapping files, validates them and resolves contexts. Contract: C-FC@1.
+
+```csharp
+FhirConnectLoadResult result = FhirConnectRepository.LoadDirectory("mappings");
+foreach (FhirConnectIssue issue in result.Issues)
+{
+    Console.WriteLine($"{issue.Severity} {issue.Code} {issue.File}:{issue.Line}:{issue.Column} {issue.Pointer} {issue.Message}");
+}
+
+if (result.Repository.TryGetRootContextByTemplateId(templateId, out ResolvedContext? context, out FhirConnectIssue? ambiguity))
+{
+    EffectiveModel start = context.Start;   // the start model, with the context's extensions merged
+}
+```
+
+- **Entry points.** `FhirConnectRepository.Load(sources, options)` loads `FhirConnectSource` values (a path and YAML
+  text) from memory. `FhirConnectRepository.LoadDirectory(path, options)` loads every `*.yml` and `*.yaml` file under a
+  directory, recursively, in ordinal path order. The root itself may be a link, which is resolved once; below the root
+  no link is followed, and each link is reported as a fatal `unsupported-path` issue. A missing root throws
+  `DirectoryNotFoundException`, and a failure to list the root propagates unchanged (for example
+  `UnauthorizedAccessException` when access is denied); a child directory that cannot be listed is reported as a fatal
+  `file-unreadable` issue instead.
+- **Result.** `FhirConnectLoadResult` holds the `Repository` (accepted models, extensions and fully resolved contexts)
+  and every `Issues` entry. `HasFatal` tells whether any file or context was rejected.
+- **Lookups.** `TryGetContext(name)`, `FindRootContextsByTemplateId(templateId)` and
+  `TryGetRootContextByTemplateId(templateId, ...)`, which chooses none and reports `ambiguous-template` when several root
+  contexts map one template. A `ResolvedContext` exposes its `Models` (each an `EffectiveModel` with extensions merged),
+  `Start` and `SubContexts`.
+- **Validation.** Each file is read as safe YAML (one document; no anchors, aliases or custom tags), validated against
+  the pinned FHIR Connect JSON Schemas, scanned for constructs v0.1 rejects, and checked against a typed model. Contexts
+  are then resolved: references, extension merge (`add`, `append`, `overwrite`) and slot rules.
+- **Limits.** `FhirConnectLoadOptions` caps each file (`MaxFileBytes` 1 MiB, `MaxDepth` 64, `MaxNodes` 100,000).
+  `MaxFiles` (10,000) bounds two separate counts in `LoadDirectory`: the mapping files, and the links plus child
+  directories that cannot be listed. Passing either bound loads nothing: the result has an empty repository and one
+  fatal `yaml-limit` issue whose file is the directory path.
+
+### Issues
+
+Every `FhirConnectIssue` has a `Severity`, a `Code` (one of `FhirConnectIssueCodes`), a `Message`, the `File`, a 1-based
+`Line` and `Column`, a JSON `Pointer` to the offending node and, for `unsupported-feature`, a `FeatureId`.
+
+| `FhirConnectIssueSeverity` | Effect |
+| --- | --- |
+| `Fatal` | The file (or context) is rejected: it is not registered and yields no document. A context that depends on a rejected file is rejected too. |
+| `Warning` | The file is accepted; something was tolerated or ignored. |
+
+Apart from the `LoadDirectory` bounds above, which reject the whole load, rejection is per file, and nothing is skipped
+silently. Constructs rejected at load in v0.1 (`FhirConnectFeatures`):
+`link`, `mappingCode`, `conceptmap`, operational mappings and `$context`, the `DOSAGE` type, and any grammar other than
+`FHIRConnect/v1.0.0`.
+
+## The engine
+
+:::note[Planned]
+The FHIR Connect engine is not implemented. ADR 2612 (decision 9, contract C-FC@1) specifies `FhirConnectEngine` with
+`ToFhir(Composition, templateId, ToFhirContext)`, returning a FHIR Bundle, and `ToOpenEhr(ResourceJsonNode, templateId,
+ConstructionContext)`, returning a composition. Both results carry `fatal` or `warning` issues.
+:::
+
+The design:
+
+- **openEHR → FHIR.** The [path reader](/ignixa-openehr/core-sdk/paths/) and `openehrCondition` select the source data.
+  A schema-aware FHIR target writer produces the output, and `followedBy` binds repetitions.
+- **FHIR → openEHR.** `Ignixa.FhirPath` reads the source with the `Ignixa.Specification` R4 schemas, `fhirCondition`
+  filters it, and the [composition builder](/ignixa-openehr/core-sdk/paths/#building-compositions) writes the
+  composition.
+- **v0.1 coverage.** One R4 vertical slice, blood pressure (`Observation` to `OBSERVATION.blood_pressure.v2`), plus one
+  lab-result case (KDS Laborbericht) for repetition and slots. The ported mapping sets for both slices are vendored; the
+  feature matrix lists them.

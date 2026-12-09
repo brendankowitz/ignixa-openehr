@@ -1,0 +1,447 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.DataLayer.InMemory;
+
+/// <summary>
+/// All data of one tenant. Every public member holds the tenant's lock for its whole duration, so a read sees a commit
+/// entirely or not at all and concurrent commits are serialised. A commit first captures every serialised artefact
+/// (versions, contribution) from the caller's objects, then validates against those captures alone and builds its
+/// result before it changes anything, so a failed precondition or an exception leaves the state untouched. The lock is
+/// reentrant on its thread, so code run by reading a caller's object can commit to the same tenant during the capture;
+/// the checks that follow see what it committed.
+/// </summary>
+internal sealed class TenantState
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<Guid, EhrRecord> _ehrs = [];
+    private readonly Dictionary<SubjectKey, Guid> _ehrBySubject = [];
+    private readonly Dictionary<Guid, SubjectKey> _subjectByEhr = [];
+
+    // Versioned object uids are unique within a tenant (a primary key), whichever EHR owns the object.
+    private readonly Dictionary<Guid, StoredVersionedObject> _objects = [];
+    private readonly Dictionary<Guid, StoredContribution> _contributions = [];
+    private readonly Dictionary<string, TemplateRecord> _templates = new(StringComparer.Ordinal);
+    private readonly Dictionary<SourceVersionKey, SourceReceipt> _receipts = [];
+    private readonly Dictionary<SourceResourceKey, SourceAssociation> _associations = [];
+    private readonly Dictionary<string, DateTimeOffset> _checkpoints = new(StringComparer.Ordinal);
+
+    public CommitResult Commit(ContributionWrite contribution, IngestionWrite? ingestion)
+    {
+        lock (_gate)
+        {
+            ValidateAssociation(contribution, ingestion);
+
+            // Everything the commit reads from the caller's RM objects (the versions' data and audits, the contribution
+            // audit) is captured before any precondition is checked, and every check that reads content (the new EHR's
+            // modifiability, the subjects) reads the captured snapshot: from the first check to the last assignment only
+            // store-owned snapshots and the writes' immutable fields are read, so neither a change to the caller's
+            // objects nor code their reads run (which may even commit to this store, the lock being reentrant on its
+            // thread) can make a check disagree with what is stored. A payload that cannot be captured is a programmer
+            // error, so it throws before any precondition is looked at.
+            List<StoredVersion> versions =
+                [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
+            StoredContribution stored = StoredContribution.From(contribution, versions);
+            CommitResult? failure = CheckContributionUid(contribution)
+                ?? CheckEhr(contribution)
+                ?? CheckModifiable(contribution, versions);
+            if (failure is not null)
+            {
+                return failure;
+            }
+
+            foreach (VersionWrite write in contribution.Versions)
+            {
+                failure = CheckVersion(contribution, write);
+                if (failure is not null)
+                {
+                    return failure;
+                }
+            }
+
+            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion);
+            if (failure is not null)
+            {
+                return failure;
+            }
+
+            // The last step that can throw: after it, Apply only assigns into the dictionaries.
+            var committed = new CommitResult.Committed(stored.ToRecord());
+            Apply(contribution, ingestion, versions, stored);
+            return committed;
+        }
+    }
+
+    public EhrRecord? GetEhr(Guid ehrId)
+    {
+        lock (_gate)
+        {
+            return _ehrs.GetValueOrDefault(ehrId);
+        }
+    }
+
+    public Guid? FindEhrId(SubjectKey subject)
+    {
+        lock (_gate)
+        {
+            return _ehrBySubject.TryGetValue(subject, out Guid ehrId) ? ehrId : null;
+        }
+    }
+
+    public VersionedObjectRecord? GetVersionedObject(Guid ehrId, Guid uid)
+    {
+        lock (_gate)
+        {
+            return FindObject(ehrId, uid)?.ToRecord();
+        }
+    }
+
+    public VersionRecord? GetLatestVersion(Guid ehrId, Guid uid)
+    {
+        lock (_gate)
+        {
+            return FindObject(ehrId, uid)?.Latest.ToRecord();
+        }
+    }
+
+    public VersionRecord? GetVersion(Guid ehrId, ObjectVersionId versionUid)
+    {
+        lock (_gate)
+        {
+            if (!Guid.TryParse(versionUid.ObjectIdPart, out Guid uid))
+            {
+                return null;
+            }
+
+            return FindObject(ehrId, uid)?.Versions
+                .FirstOrDefault(v => string.Equals(v.Uid, versionUid.Value, StringComparison.Ordinal))
+                ?.ToRecord();
+        }
+    }
+
+    public VersionRecord? GetVersionAtTime(Guid ehrId, Guid uid, DateTimeOffset time)
+    {
+        lock (_gate)
+        {
+            return FindObject(ehrId, uid)?.Versions
+                .Where(v => v.TimeCommitted <= time)
+                .MaxBy(v => (v.TimeCommitted, v.Version))
+                ?.ToRecord();
+        }
+    }
+
+    public IReadOnlyList<VersionRecord> GetVersions(Guid ehrId, Guid uid)
+    {
+        lock (_gate)
+        {
+            return FindObject(ehrId, uid)?.Versions.Select(v => v.ToRecord()).ToArray() ?? [];
+        }
+    }
+
+    public ContributionRecord? GetContribution(Guid ehrId, Guid contributionUid)
+    {
+        lock (_gate)
+        {
+            return _contributions.TryGetValue(contributionUid, out StoredContribution? contribution) && contribution.EhrId == ehrId
+                ? contribution.ToRecord()
+                : null;
+        }
+    }
+
+    // Contribution uids are unique within the tenant, whichever EHR holds the contribution.
+    public bool ContributionExists(Guid contributionUid)
+    {
+        lock (_gate)
+        {
+            return _contributions.ContainsKey(contributionUid);
+        }
+    }
+
+    public bool AddTemplate(TemplateRecord template)
+    {
+        lock (_gate)
+        {
+            return _templates.TryAdd(template.TemplateId, template);
+        }
+    }
+
+    public TemplateRecord? GetTemplate(string templateId)
+    {
+        lock (_gate)
+        {
+            return _templates.GetValueOrDefault(templateId);
+        }
+    }
+
+    public IReadOnlyList<TemplateRecord> ListTemplates()
+    {
+        lock (_gate)
+        {
+            return _templates.Values.OrderBy(t => t.TemplateId, StringComparer.Ordinal).ToArray();
+        }
+    }
+
+    public SourceReceipt? GetReceipt(SourceVersionKey key)
+    {
+        lock (_gate)
+        {
+            return _receipts.GetValueOrDefault(key);
+        }
+    }
+
+    public SourceReceipt RecordFailure(SourceVersionKey key, string errorMessage, int maxAttempts)
+    {
+        lock (_gate)
+        {
+            SourceReceipt? existing = _receipts.GetValueOrDefault(key);
+            if (existing?.State == ReceiptState.Committed)
+            {
+                return existing;
+            }
+
+            int attempts = (existing?.Attempts ?? 0) + 1;
+            var updated = new SourceReceipt(
+                key,
+                attempts >= maxAttempts ? ReceiptState.Failed : ReceiptState.Pending,
+                attempts,
+                errorMessage,
+                null);
+            _receipts[key] = updated;
+            return updated;
+        }
+    }
+
+    public SourceAssociation? GetAssociation(SourceResourceKey key)
+    {
+        lock (_gate)
+        {
+            return _associations.GetValueOrDefault(key);
+        }
+    }
+
+    public DateTimeOffset? GetCheckpoint(string sourceEndpoint)
+    {
+        lock (_gate)
+        {
+            return _checkpoints.TryGetValue(sourceEndpoint, out DateTimeOffset checkpoint) ? checkpoint : null;
+        }
+    }
+
+    private StoredVersionedObject? FindObject(Guid ehrId, Guid uid) =>
+        _objects.TryGetValue(uid, out StoredVersionedObject? stored) && stored.EhrId == ehrId ? stored : null;
+
+    // Programmer errors, so they throw before any precondition is looked at.
+    private void ValidateAssociation(ContributionWrite contribution, IngestionWrite? ingestion)
+    {
+        SourceAssociation? association = ingestion?.Association;
+        if (association is null)
+        {
+            return;
+        }
+
+        if (association.EhrId != contribution.EhrId)
+        {
+            throw new ArgumentException(
+                $"The association is for EHR '{association.EhrId:D}', not the contribution's EHR '{contribution.EhrId:D}'.",
+                nameof(ingestion));
+        }
+
+        bool inContribution = contribution.Versions.Any(v => v.VersionedObjectUid == association.VersionedObjectUid);
+        if (!inContribution && FindObject(contribution.EhrId, association.VersionedObjectUid) is null)
+        {
+            throw new ArgumentException(
+                $"The association targets versioned object '{association.VersionedObjectUid:D}', which is neither in the contribution nor in EHR '{contribution.EhrId:D}'.",
+                nameof(ingestion));
+        }
+    }
+
+    private CommitResult? CheckContributionUid(ContributionWrite contribution) =>
+        _contributions.ContainsKey(contribution.Uid) ? new CommitResult.ContributionAlreadyExists(contribution.Uid) : null;
+
+    private CommitResult? CheckEhr(ContributionWrite contribution)
+    {
+        bool exists = _ehrs.ContainsKey(contribution.EhrId);
+        if (contribution.NewEhr is not null)
+        {
+            return exists ? new CommitResult.EhrAlreadyExists(contribution.EhrId) : null;
+        }
+
+        return exists ? null : new CommitResult.EhrNotFound(contribution.EhrId);
+    }
+
+    // Runs before any version of the contribution is looked at, so the status the EHR had before this contribution
+    // decides, even when the contribution itself changes the status. A new EHR has no earlier status: the captured
+    // snapshot of the one it is created with decides.
+    private CommitResult? CheckModifiable(ContributionWrite contribution, List<StoredVersion> versions)
+    {
+        if (!contribution.RequiresModifiableEhr)
+        {
+            return null;
+        }
+
+        bool modifiable = contribution.NewEhr is null
+            ? _objects[_ehrs[contribution.EhrId].EhrStatusUid].Latest.EhrIsModifiable
+            : versions[NewEhrStatusIndex(contribution)].EhrIsModifiable;
+        return modifiable ? null : new CommitResult.EhrNotModifiable(contribution.EhrId);
+    }
+
+    // ContributionWrite guarantees a new EHR's contribution creates exactly one EHR_STATUS.
+    private static int NewEhrStatusIndex(ContributionWrite contribution)
+    {
+        for (int i = 0; i < contribution.Versions.Count; i++)
+        {
+            VersionWrite write = contribution.Versions[i];
+            if (write.Kind == VersionedObjectKind.EhrStatus && write.Operation == VersionOperation.Create)
+            {
+                return i;
+            }
+        }
+
+        throw new InvalidOperationException("A new EHR's contribution creates no EHR_STATUS.");
+    }
+
+    private CommitResult? CheckVersion(ContributionWrite contribution, VersionWrite write)
+    {
+        if (write.Operation == VersionOperation.Create)
+        {
+            return _objects.ContainsKey(write.VersionedObjectUid)
+                ? new CommitResult.VersionedObjectAlreadyExists(write.VersionedObjectUid)
+                : null;
+        }
+
+        StoredVersionedObject? stored = FindObject(contribution.EhrId, write.VersionedObjectUid);
+        if (stored is null)
+        {
+            return new CommitResult.VersionedObjectNotFound(write.VersionedObjectUid);
+        }
+
+        if (stored.Kind != write.Kind)
+        {
+            return new CommitResult.KindMismatch(write.VersionedObjectUid);
+        }
+
+        StoredVersion latest = stored.Latest;
+        if (!string.Equals(latest.Uid, write.ExpectedPrecedingVersionUid!.Value, StringComparison.Ordinal))
+        {
+            ObjectVersionId latestUid = ObjectVersionId.Parse(latest.Uid);
+            return write.Operation == VersionOperation.Delete
+                ? new CommitResult.NotLatest(write.VersionedObjectUid, latestUid)
+                : new CommitResult.VersionConflict(write.VersionedObjectUid, latestUid);
+        }
+
+        // Only after the stale check: a delete following a version other than the latest is NotLatest even when the
+        // latest is a deletion.
+        if (write.Operation == VersionOperation.Delete && latest.LifecycleState == OpenEhrTerms.LifecycleDeleted)
+        {
+            return new CommitResult.AlreadyDeleted(write.VersionedObjectUid, ObjectVersionId.Parse(latest.Uid));
+        }
+
+        // A programmer error, not a precondition: the caller built the new uid from the latest version it just matched.
+        return write.Uid.TrunkVersion == latest.Version + 1
+            ? null
+            : throw new ArgumentException(
+                $"Version '{write.Uid}' must be trunk version {latest.Version + 1}, the one after '{latest.Uid}'.",
+                nameof(contribution));
+    }
+
+    // The subjects are the ones captured with the versions' JSON, so the link checked and set is the one the stored status names.
+    private CommitResult? CheckSubjects(Guid ehrId, List<StoredVersion> versions)
+    {
+        foreach (StoredVersion version in versions)
+        {
+            if (version.Subject is not null
+                && _ehrBySubject.TryGetValue(version.Subject, out Guid linkedEhrId)
+                && linkedEhrId != ehrId)
+            {
+                return new CommitResult.SubjectAlreadyLinked(version.Subject, linkedEhrId);
+            }
+        }
+
+        return null;
+    }
+
+    private CommitResult? CheckReceipt(IngestionWrite? ingestion) =>
+        ingestion is not null && _receipts.GetValueOrDefault(ingestion.Receipt)?.State == ReceiptState.Committed
+            ? new CommitResult.ReceiptAlreadyCommitted(ingestion.Receipt)
+            : null;
+
+    // Nothing below can fail: every check, every serialisation and the result were produced before the first mutation.
+    private void Apply(
+        ContributionWrite contribution, IngestionWrite? ingestion, List<StoredVersion> versions, StoredContribution stored)
+    {
+        if (contribution.NewEhr is { } newEhr)
+        {
+            Guid statusUid = contribution.Versions
+                .Single(v => v.Kind == VersionedObjectKind.EhrStatus && v.Operation == VersionOperation.Create)
+                .VersionedObjectUid;
+            _ehrs[newEhr.EhrId] = new EhrRecord(newEhr.EhrId, newEhr.SystemId, newEhr.TimeCreated, statusUid);
+        }
+
+        for (int i = 0; i < versions.Count; i++)
+        {
+            ApplyVersion(contribution.Versions[i], versions[i]);
+        }
+
+        _contributions[stored.Uid] = stored;
+        if (ingestion is not null)
+        {
+            ApplyIngestion(ingestion, contribution.Uid);
+        }
+    }
+
+    private void ApplyVersion(VersionWrite write, StoredVersion version)
+    {
+        if (write.Operation == VersionOperation.Create)
+        {
+            _objects[write.VersionedObjectUid] =
+                new StoredVersionedObject(write.VersionedObjectUid, version.EhrId, write.Kind, version);
+        }
+        else
+        {
+            _objects[write.VersionedObjectUid].Add(version);
+        }
+
+        if (write.Kind == VersionedObjectKind.EhrStatus)
+        {
+            SetSubject(version.EhrId, version.Subject);
+        }
+    }
+
+    private void SetSubject(Guid ehrId, SubjectKey? subject)
+    {
+        if (_subjectByEhr.Remove(ehrId, out SubjectKey? previous))
+        {
+            _ehrBySubject.Remove(previous);
+        }
+
+        if (subject is not null)
+        {
+            _ehrBySubject[subject] = ehrId;
+            _subjectByEhr[ehrId] = subject;
+        }
+    }
+
+    private void ApplyIngestion(IngestionWrite ingestion, Guid contributionUid)
+    {
+        int priorAttempts = _receipts.GetValueOrDefault(ingestion.Receipt)?.Attempts ?? 0;
+        _receipts[ingestion.Receipt] = new SourceReceipt(
+            ingestion.Receipt, ReceiptState.Committed, priorAttempts, null, contributionUid);
+        if (ingestion.Association is not null)
+        {
+            _associations[ingestion.Association.Key] = ingestion.Association;
+        }
+
+        if (ingestion.Checkpoint is { } checkpoint)
+        {
+            _checkpoints[ingestion.Receipt.Resource.SourceEndpoint] = checkpoint;
+        }
+    }
+}

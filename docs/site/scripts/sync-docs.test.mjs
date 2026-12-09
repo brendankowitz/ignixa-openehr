@@ -1,0 +1,766 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { buildAdrIndex, distPageFor, listSyncedSources, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
+
+const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
+const synced = new Set([
+  'docs/adr/adr-1.md',
+  'docs/adr/adr-2.md',
+  'docs/guides/matrix.md',
+  'docs/guides/sub/index.md',
+]);
+// Most tests are about rewriting, so every unsynced target exists unless a test says otherwise.
+const transform = (source, repoRelativePath = 'docs/adr/adr-1.md') =>
+  transformMarkdown(source, { repoRelativePath, syncedPaths: synced, exists: () => true });
+/** Transforms `source` in a repository holding only the `existing` repo-relative paths (plus the synced docs). */
+const transformIn = (existing, source, repoRelativePath = 'docs/guides/g.md') =>
+  transformMarkdown(source, { repoRelativePath, syncedPaths: synced, exists: (p) => existing.includes(p) });
+
+/** Every node of `type` in the parsed markdown, in document order; a generated page's frontmatter is dropped first. */
+const parsedNodes = (markdown, type) => {
+  const found = [];
+  const walk = (node) => {
+    if (node.type === type) {
+      found.push(node);
+    }
+    node.children?.forEach(walk);
+  };
+  walk(fromMarkdown(markdown.replace(/^---\n[\s\S]*?\n---\n/, '')));
+  return found;
+};
+
+describe('listSyncedSources', () => {
+  it('enumerates every markdown file under docs/adr and docs/guides, sorted, and nothing else', async () => {
+    const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-list-'));
+    try {
+      for (const rel of ['docs/adr/b.md', 'docs/adr/A.MD', 'docs/guides/sub/g.md', 'docs/guides/note.txt', 'docs/other/x.md', 'docs/adr/deep/d.md']) {
+        const file = path.join(repoRoot, rel);
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, '# x\n');
+      }
+      const sources = await listSyncedSources(repoRoot);
+      assert.deepEqual(
+        sources.map((s) => s.repoRelativePath),
+        ['docs/adr/A.MD', 'docs/adr/b.md', 'docs/adr/deep/d.md', 'docs/guides/sub/g.md'],
+      );
+      assert.equal(sources[0].file, path.join(repoRoot, 'docs', 'adr', 'A.MD'));
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('distPageFor', () => {
+  it('maps a synced source to the page file the build writes', () => {
+    assert.equal(distPageFor('docs/adr/ADR-1-Name.md'), 'adr/adr-1-name/index.html');
+    assert.equal(distPageFor('docs/guides/sub/index.md'), 'guides/sub/index.html');
+    assert.equal(distPageFor('docs/guides/Matrix.md'), 'guides/matrix/index.html');
+  });
+});
+
+describe('routeFor', () => {
+  it('lower-cases the path and drops .md', () => {
+    assert.equal(routeFor('docs/adr/ADR-2612-Name.md'), '/ignixa-openehr/adr/adr-2612-name/');
+    assert.equal(routeFor('docs/guides/sub/Page.md'), '/ignixa-openehr/guides/sub/page/');
+  });
+
+  it('maps index.md to its directory', () => {
+    assert.equal(routeFor('docs/guides/sub/index.md'), '/ignixa-openehr/guides/sub/');
+  });
+});
+
+describe('transformMarkdown frontmatter', () => {
+  it('extracts the title, adds editUrl and removes the H1', () => {
+    const out = transform('# ADR 1: A "quoted" title  \n\nBody text.\n');
+    assert.equal(
+      out,
+      [
+        '---',
+        'title: "ADR 1: A \\"quoted\\" title"',
+        `editUrl: "${REPO}/edit/main/docs/adr/adr-1.md"`,
+        '---',
+        '',
+        'Body text.',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('builds the editUrl from the repo-relative path for guides', () => {
+    const out = transform('# T\n\nx\n', 'docs/guides/sub/index.md');
+    assert.match(out, new RegExp(`editUrl: "${REPO}/edit/main/docs/guides/sub/index.md"`));
+  });
+
+  it('keeps later H1 lines and ignores a # line inside a code fence', () => {
+    const out = transform('```sh\n# not a title\n```\n\n# Real title\n\ntext\n\n# Second\n');
+    assert.match(out, /title: "Real title"/);
+    assert.match(out, /# not a title/);
+    assert.match(out, /^# Second$/m);
+  });
+
+  it('handles CRLF input', () => {
+    const out = transform('# Title\r\n\r\nBody\r\n');
+    assert.match(out, /title: "Title"/);
+    assert.ok(!out.includes('\r'));
+  });
+
+  it('throws naming the file when there is no H1', () => {
+    assert.throws(() => transform('## Only H2\n'), /docs\/adr\/adr-1\.md.*H1/s);
+  });
+
+  it('throws naming the file when frontmatter already exists', () => {
+    assert.throws(() => transform('---\ntitle: x\n---\n# T\n'), /docs\/adr\/adr-1\.md.*frontmatter/s);
+  });
+});
+
+describe('transformMarkdown links', () => {
+  it('rewrites a link to another synced ADR to its site route', () => {
+    const out = transform('# T\n\nSee [two](adr-2.md).\n');
+    assert.match(out, /See \[two\]\(\/ignixa-openehr\/adr\/adr-2\/\)\./);
+  });
+
+  it('rewrites a cross-folder link to a synced guide and preserves the anchor', () => {
+    const out = transform('# T\n\n[m](../guides/matrix.md#some-heading)\n');
+    assert.match(out, /\[m\]\(\/ignixa-openehr\/guides\/matrix\/#some-heading\)/);
+  });
+
+  it('rewrites a link to a synced index.md to the directory route', () => {
+    const out = transform('# T\n\n[s](../guides/sub/index.md)\n');
+    assert.match(out, /\[s\]\(\/ignixa-openehr\/guides\/sub\/\)/);
+  });
+
+  it('rewrites a link to a non-synced file to a GitHub blob URL', () => {
+    const out = transform('# T\n\n[src](../../src/Core/Foo.cs#L10)\n');
+    assert.match(out, new RegExp(`\\[src\\]\\(${REPO}/blob/main/src/Core/Foo\\.cs#L10\\)`));
+  });
+
+  it('rewrites a link to an unsynced markdown file to a GitHub blob URL', () => {
+    const out = transform('# T\n\n[a](../../AGENTS.md)\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/AGENTS\\.md\\)`));
+  });
+
+  it('leaves http(s), mailto and pure anchor links untouched', () => {
+    const src = '# T\n\n[a](https://example.com/x.md) [b](http://e.com) [c](mailto:a@b.c) [d](#local)\n';
+    const out = transform(src);
+    assert.match(out, /\[a\]\(https:\/\/example\.com\/x\.md\) \[b\]\(http:\/\/e\.com\) \[c\]\(mailto:a@b\.c\) \[d\]\(#local\)/);
+  });
+
+  it('leaves a query-only destination unchanged, like a #fragment', () => {
+    const out = transform('# T\n\n[q](?view=full#results) [r][q]\n\n[q]: ?tab=2\n', 'docs/guides/g.md');
+    assert.ok(out.endsWith('[q](?view=full#results) [r][q]\n\n[q]: ?tab=2\n'), out);
+  });
+
+  it('leaves links inside fenced code blocks and inline code untouched', () => {
+    const src = '# T\n\n```md\n[x](adr-2.md)\n```\n\n~~~\n[y](adr-2.md)\n~~~\n\nInline `[z](adr-2.md)` and [w](adr-2.md).\n';
+    const out = transform(src);
+    assert.match(out, /\n\[x\]\(adr-2\.md\)\n/);
+    assert.match(out, /\n\[y\]\(adr-2\.md\)\n/);
+    assert.match(out, /`\[z\]\(adr-2\.md\)`/);
+    assert.match(out, /\[w\]\(\/ignixa-openehr\/adr\/adr-2\/\)/);
+  });
+
+  it('rewrites several links on one line and keeps link titles', () => {
+    const out = transform('# T\n\n[a](adr-2.md) and [b](adr-2.md "Title")\n');
+    assert.match(out, /\[a\]\(\/ignixa-openehr\/adr\/adr-2\/\) and \[b\]\(\/ignixa-openehr\/adr\/adr-2\/ "Title"\)/);
+  });
+
+  it('rewrites reference-style link definitions', () => {
+    const out = transform('# T\n\n[ref]: adr-2.md\n');
+    assert.match(out, /^\[ref\]: \/ignixa-openehr\/adr\/adr-2\/$/m);
+  });
+
+  it('rewrites a relative image of a non-synced file to a raw.githubusercontent.com URL', () => {
+    const out = transform('# T\n\n![diagram](../../images/my%20pic.png "cap") and [page](../../images/x.png)\n');
+    assert.match(out, /!\[diagram\]\(https:\/\/raw\.githubusercontent\.com\/brendankowitz\/ignixa-openehr\/main\/images\/my%20pic\.png "cap"\)/);
+    assert.match(out, new RegExp(`\\[page\\]\\(${REPO}/blob/main/images/x\\.png\\)`));
+  });
+
+  it('keeps the query or anchor of a relative image', () => {
+    const out = transform('# T\n\n![d](../../a.svg?sanitize=true)\n');
+    assert.match(out, /!\[d\]\(https:\/\/raw\.githubusercontent\.com\/brendankowitz\/ignixa-openehr\/main\/a\.svg\?sanitize=true\)/);
+  });
+
+  describe('reference-style images', () => {
+    const RAW = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
+
+    it('resolves a full reference image definition to the raw URL', () => {
+      const out = transform('# T\n\n![diagram][pic]\n\n[pic]: ../../images/my%20pic.png "cap"\n');
+      assert.match(out, /^!\[diagram\]\[pic\]$/m);
+      assert.match(out, new RegExp(`^\\[pic\\]: ${RAW}/images/my%20pic\\.png "cap"$`, 'm'));
+    });
+
+    it('resolves a collapsed reference image definition to the raw URL', () => {
+      const out = transform('# T\n\n![pic][]\n\n[pic]: ../../images/p.png\n');
+      assert.match(out, new RegExp(`^\\[pic\\]: ${RAW}/images/p\\.png$`, 'm'));
+    });
+
+    it('resolves a shortcut reference image definition to the raw URL (label match is case-insensitive)', () => {
+      const out = transform('# T\n\n![Pic]\n\n[pic]: ../../images/p.png\n');
+      assert.match(out, new RegExp(`^\\[pic\\]: ${RAW}/images/p\\.png$`, 'm'));
+    });
+
+    it('resolves a definition that precedes its image use', () => {
+      const out = transform('# T\n\n[pic]: ../../images/p.png\n\n![d][pic]\n');
+      assert.match(out, new RegExp(`^\\[pic\\]: ${RAW}/images/p\\.png$`, 'm'));
+    });
+
+    it('keeps the blob URL for a definition used only by links', () => {
+      const out = transform('# T\n\n[see][doc] and [doc][] and [doc]\n\n[doc]: ../../images/x.png\n');
+      assert.match(out, new RegExp(`^\\[doc\\]: ${REPO}/blob/main/images/x\\.png$`, 'm'));
+    });
+
+    it('ignores a reference image inside a code span or fence', () => {
+      const out = transform('# T\n\n`![d][pic]` [pic]\n\n```\n![d][pic]\n```\n\n[pic]: ../../images/p.png\n');
+      assert.match(out, new RegExp(`^\\[pic\\]: ${REPO}/blob/main/images/p\\.png$`, 'm'));
+    });
+
+    for (const [form, imageUse, linkUse] of [
+      ['full', '![diagram][pic]', '[page][pic]'],
+      ['collapsed', '![pic][]', '[pic][]'],
+      ['shortcut', '![pic]', '[pic]'],
+    ]) {
+      it(`rewrites the ${form} image use inline when its definition is shared with a link use`, () => {
+        const out = transform(`# T\n\n${imageUse} and ${linkUse}\n\n[pic]: ../../images/p.png "cap"\n`);
+        const alt = form === 'full' ? 'diagram' : 'pic';
+        assert.ok(out.includes(`![${alt}](${RAW}/images/p.png "cap")`), out);
+        assert.ok(out.includes(`${linkUse}`), out);
+        assert.match(out, new RegExp(`^\\[pic\\]: ${REPO}/blob/main/images/p\\.png "cap"$`, 'm'));
+      });
+    }
+  });
+
+  describe('CommonMark edge cases', () => {
+    const RAW = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
+    const ROUTE = '/ignixa-openehr/adr/adr-2/';
+
+    it('treats an image reference whose alt has nested brackets as an image use', () => {
+      const out = transform('# T\n\n![A [nested] caption][pic]\n\n[pic]: ../../images/p.png\n');
+      assert.match(out, /^!\[A \[nested\] caption\]\[pic\]$/m);
+      assert.ok(out.includes(`[pic]: ${RAW}/images/p.png\n`), out);
+    });
+
+    it('inlines a shared nested-bracket image use with its raw alt text', () => {
+      const out = transform('# T\n\n![A [nested] *caption*][pic] and [page][pic]\n\n[pic]: ../../images/p.png "cap"\n');
+      assert.ok(out.includes(`![A [nested] *caption*](${RAW}/images/p.png "cap") and [page][pic]`), out);
+      assert.ok(out.includes(`[pic]: ${REPO}/blob/main/images/p.png "cap"\n`), out);
+    });
+
+    it('inlines a shared image use whose definition title spans lines as one image with the same title', () => {
+      const source = '# T\n\n![d][pic] and [page][pic]\n\n[pic]: ../../images/p.png "line one\nline two&#10;# not a heading&#13;end"\n';
+      const [definition] = parsedNodes(source, 'definition');
+      const out = transform(source);
+      const images = parsedNodes(out, 'image');
+      assert.equal(images.length, 1, out);
+      assert.equal(images[0].url, `${RAW}/images/p.png`, out);
+      assert.equal(images[0].title, definition.title, out);
+      assert.deepEqual(parsedNodes(out, 'heading'), [], out);
+    });
+
+    it('counts an escaped \\![pic] as a link use, so a shared definition keeps the blob URL', () => {
+      const out = transform('# T\n\n\\![pic] and ![d][pic]\n\n[pic]: ../../images/p.png\n');
+      assert.ok(out.includes(`\\![pic] and ![d](${RAW}/images/p.png)`), out);
+      assert.ok(out.includes(`[pic]: ${REPO}/blob/main/images/p.png\n`), out);
+    });
+
+    it('ignores a definition inside an HTML comment and leaves the comment byte-identical', () => {
+      const out = transform('# T\n\n<!--\n[pic]: ../../old.png\n[a](adr-2.md)\n-->\n\n![d][pic]\n\n[pic]: ../../images/p.png\n');
+      assert.ok(out.includes('<!--\n[pic]: ../../old.png\n[a](adr-2.md)\n-->\n'), out);
+      assert.ok(out.includes(`\n[pic]: ${RAW}/images/p.png\n`), out);
+    });
+
+    it('leaves reference-like text and links inside an indented code block unchanged', () => {
+      const code = '    ![d][pic]\n    [a](adr-2.md)\n    [pic]: ../../x.png\n';
+      const out = transform(`# T\n\nText\n\n${code}\n[see][pic]\n\n[pic]: ../../images/p.png\n`);
+      assert.ok(out.includes(code), out);
+      assert.ok(out.includes(`[pic]: ${REPO}/blob/main/images/p.png\n`), out);
+    });
+
+    it('does not replace reference-like text inside an inline link destination', () => {
+      const out = transform('# T\n\n[ext](https://example.com/![pic]) ![pic] [pic]\n\n[pic]: ../../images/p.png\n');
+      assert.ok(out.includes(`[ext](https://example.com/![pic]) ![pic](${RAW}/images/p.png) [pic]`), out);
+    });
+
+    it('rewrites a reference definition that spans several lines and keeps its title', () => {
+      const out = transform('# T\n\n![d][pic] [r]\n\n[pic]:\n  ../../images/p.png\n  "cap"\n\n[r]:\n<adr-2.md>\n');
+      assert.ok(out.includes(`[pic]:\n  ${RAW}/images/p.png\n  "cap"\n`), out);
+      assert.ok(out.includes(`[r]:\n${ROUTE}\n`), out);
+    });
+
+    it('leaves a link inside a fence in a blockquote untouched', () => {
+      const out = transform('# T\n\n> ```md\n> [x](adr-2.md)\n> ```\n');
+      assert.ok(out.includes('> ```md\n> [x](adr-2.md)\n> ```\n'), out);
+    });
+
+    it('leaves a link inside inline code that spans lines untouched', () => {
+      const out = transform('# T\n\nSee `code\n[x](adr-2.md)` and [y](adr-2.md).\n');
+      assert.ok(out.includes(`See \`code\n[x](adr-2.md)\` and [y](${ROUTE}).`), out);
+    });
+
+    it('keeps a parenthesized link title', () => {
+      const out = transform('# T\n\n[t](adr-2.md (the title))\n');
+      assert.ok(out.includes(`[t](${ROUTE} (the title))`), out);
+    });
+
+    it('decodes escaped parentheses in a destination and encodes them once', () => {
+      const out = transform('# T\n\n[a](../../src/Foo\\(Bar.cs) and [b](../../src/x\\).cs#L1)\n');
+      assert.ok(out.includes(`[a](${REPO}/blob/main/src/Foo%28Bar.cs) and [b](${REPO}/blob/main/src/x%29.cs#L1)`), out);
+    });
+
+    it('keeps a rewritten query that was written with character references when the output is parsed again', () => {
+      const source = '# T\n\n[t](a.md?x=1&amp;copy;) [u](<a.md?y=&amp;amp; z>) ![i](../../p.png?q=&amp;lt;)\n';
+      const query = (node) => node.url.slice(node.url.indexOf('?'));
+      const before = [...parsedNodes(source, 'link'), ...parsedNodes(source, 'image')].map(query);
+      const out = transform(source);
+      const after = [...parsedNodes(out, 'link'), ...parsedNodes(out, 'image')].map(query);
+      assert.deepEqual(after, before, out);
+      assert.deepEqual(before, ['?x=1&copy;', '?y=&amp; z', '?q=&lt;']);
+    });
+
+    it('wraps a rewritten destination whose anchor contains a space in angle brackets', () => {
+      const out = transform('# T\n\n[a](<adr-2.md#a b>)\n');
+      assert.ok(out.includes(`[a](<${ROUTE}#a b>)`), out);
+    });
+
+    it('rewrites an image nested in link text and the link around it', () => {
+      const out = transform('# T\n\n[![badge](../../b.svg)](adr-2.md)\n');
+      assert.ok(out.includes(`[![badge](${RAW}/b.svg)](${ROUTE})`), out);
+    });
+
+    it('leaves an empty destination and an autolink untouched', () => {
+      const body = '[a]() [b](<>) <https://example.com/x.md>\n';
+      assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+    });
+
+    describe('raw HTML', () => {
+      const rejected = (url) => (error) =>
+        error.message.includes('docs/adr/adr-1.md') && error.message.includes(url) && /raw HTML/.test(error.message) && /Markdown link/.test(error.message);
+
+      it('rejects a relative href in inline HTML, whatever its case or quoting', () => {
+        assert.throws(() => transform('# T\n\nSee <a href="adr-2.md">c</a>.\n'), rejected('adr-2.md'));
+        assert.throws(() => transform('# T\n\nSee <A HREF=other.md>c</A>.\n'), rejected('other.md'));
+      });
+
+      it('rejects a relative img src in an HTML block', () => {
+        assert.throws(() => transform('# T\n\n<p align="center">\n  <img alt="x" src=\'../../images/p.png\'>\n</p>\n'), rejected('../../images/p.png'));
+      });
+
+      it('rejects a relative URL in srcset, and one that looks absolute only after a comma', () => {
+        assert.throws(() => transform('# T\n\n<img src="https://e.com/a.png" srcset="https://e.com/a.png 1x, b.png 2x">\n'), rejected('b.png'));
+        assert.throws(() => transform('# T\n\n<img srcset="c.png,https://e.com/d.png 2x">\n'), rejected('c.png'));
+      });
+
+      it('accepts absolute https, mailto, protocol-relative and data URLs, leaving the HTML byte-identical', () => {
+        const body = [
+          '<a href="https://example.com/x">x</a> <a href=\'mailto:a@b.c\'>m</a> <a href=HTTP://e.com>h</a>',
+          '<img src="//cdn.example.com/i.png" srcset="data:image/png;base64,AA,BB 1x, https://e.com/b.png 2x">',
+          '',
+        ].join('\n');
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('rejects an entity-decoded https scheme without an explicit authority', () => {
+        assert.throws(() => transform('# T\n\n<a href="https&#58;manual.md">x</a>\n'), rejected('https:manual.md'));
+      });
+
+      it('rejects an http scheme without an explicit authority', () => {
+        assert.throws(() => transform('# T\n\n<a href="http:manual.md">x</a>\n'), rejected('http:manual.md'));
+      });
+
+      it('accepts an uppercase https scheme with an explicit authority', () => {
+        const body = '<a href="HTTPS://example.org/x">x</a>\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('accepts a #fragment href', () => {
+        const body = '<a href="#local">x</a>\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('accepts any URL with a scheme, and a fragment written as a character reference', () => {
+        const body = '<a href="tel:+123456789">t</a> <a href="&#35;local">f</a> <a href="urn:isbn:0451450523">u</a> <img src="blob:https://e.com/1">\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('rejects site-absolute, query-only and entity-encoded relative URLs', () => {
+        assert.throws(() => transform('# T\n\n<a href="/ignixa-openehr/adr/">x</a>\n'), rejected('/ignixa-openehr/adr/'));
+        assert.throws(() => transform('# T\n\n<a href="?page=2">x</a>\n'), rejected('?page=2'));
+        assert.throws(() => transform('# T\n\n<a href="adr&#45;2.md">x</a>\n'), rejected('adr-2.md'));
+      });
+
+      it('ignores URLs inside HTML comments', () => {
+        const body = '<!-- <a href="old.md">x</a> -->\n\n<div>\n<!-- <img src="x.png"> -->\n</div>\n\nText <!-- href=y.md --> here.\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('checks a real attribute even when another attribute value looks like a comment opener', () => {
+        assert.throws(() => transform('# T\n\n<img alt="<!--" src="missing.png">\n'), rejected('missing.png'));
+      });
+
+      it('rejects a relative URL inside a template', () => {
+        assert.throws(() => transform('# T\n\n<template><a href="t.md">x</a></template>\n'), rejected('t.md'));
+      });
+
+      it('accepts attribute-like text that is not an attribute', () => {
+        const body = '<pre>example href="manual.md"</pre>\n\nInline <code>src=x.png</code> too.\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+    });
+
+    it('takes the title from the first top-level H1, not one inside a blockquote or HTML block', () => {
+      const out = transform('> # Quoted\n\n<div>\n# In html\n</div>\n\n# Real\n\n[a](adr-2.md)\n');
+      assert.match(out, /title: "Real"/);
+      assert.ok(out.includes('> # Quoted\n\n<div>\n# In html\n</div>\n\n\n[a](/ignixa-openehr/adr/adr-2/)\n'), out);
+    });
+
+    it('takes the title from a column-zero H1, not an earlier indented one, and keeps the indented heading', () => {
+      const out = transform('   # Indented\n\n# Real\n\nText\n');
+      assert.match(out, /title: "Real"/);
+      assert.ok(out.endsWith('---\n\n   # Indented\n\n\nText\n'), out);
+      assert.throws(() => transform('  # Only indented\n'), /docs\/adr\/adr-1\.md: no H1/);
+    });
+  });
+
+  it('throws when a relative link escapes the repository', () => {
+    assert.throws(() => transform('# T\n\n[x](../../../outside.md)\n'), /docs\/adr\/adr-1\.md.*outside/s);
+  });
+
+  describe('targets that are not synced docs must exist', () => {
+    const missing = (destination) => (error) =>
+      error.message.includes('docs/guides/g.md') && error.message.includes(destination) && /does not exist/.test(error.message);
+
+    it('throws naming the source file and destination for a link to a missing file', () => {
+      assert.throws(() => transformIn([], '# T\n\n[m](fhir-connect-feature-matix.md)\n'), missing('fhir-connect-feature-matix.md'));
+    });
+
+    it('throws naming the source file and destination for a missing image', () => {
+      assert.throws(() => transformIn([], '# T\n\n![i](missing.png)\n'), missing('missing.png'));
+    });
+
+    it('throws for a reference definition to a missing file, used by a link or an image', () => {
+      assert.throws(() => transformIn([], '# T\n\n[r]\n\n[r]: ../../src/Nope.cs\n'), missing('../../src/Nope.cs'));
+      assert.throws(() => transformIn([], '# T\n\n![r]\n\n[r]: gone.png\n'), missing('gone.png'));
+    });
+
+    it('still rewrites links and images whose decoded target exists', () => {
+      const out = transformIn(['src/Core/Foo.cs', 'docs/guides/my pic.png'], '# T\n\n[s](../../src/Core/Foo.cs#L3) ![p](my%20pic.png)\n');
+      assert.ok(out.includes(`[s](${REPO}/blob/main/src/Core/Foo.cs#L3) ![p](https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main/docs/guides/my%20pic.png)`), out);
+    });
+
+    it('does not ask about synced docs or absolute destinations', () => {
+      const out = transformIn([], '# T\n\n[a](../adr/adr-2.md) [b](https://example.com/x.md)\n');
+      assert.ok(out.includes('[a](/ignixa-openehr/adr/adr-2/) [b](https://example.com/x.md)'), out);
+    });
+  });
+
+  it('keeps a link whose path has balanced parentheses in one piece and encodes the parentheses', () => {
+    const out = transform('# T\n\n[a](../../src/Foo(Bar).cs) after\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/src/Foo%28Bar%29\\.cs\\) after`));
+  });
+
+  it('supports balanced parentheses followed by an anchor and a title', () => {
+    const out = transform('# T\n\n[a](../../src/Foo(Bar).cs#L3 "the title")\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/src/Foo%28Bar%29\\.cs#L3 "the title"\\)`));
+  });
+
+  it('supports angle-bracket destinations with spaces and encodes the spaces once', () => {
+    const out = transform('# T\n\n[a](<../../docs/my file.md>) and [b](<adr-2.md> "T2")\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/docs/my%20file\\.md\\)`));
+    assert.match(out, /\[b\]\(\/ignixa-openehr\/adr\/adr-2\/ "T2"\)/);
+  });
+
+  it('percent-decodes the path before resolving and does not double-encode', () => {
+    const out = transform('# T\n\n[a](../../docs/my%20file.md#frag)\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/docs/my%20file\\.md#frag\\)`));
+    assert.ok(!out.includes('%2520'));
+  });
+
+  it('percent-decodes a path to a synced file before matching it', () => {
+    const out = transformMarkdown('# T\n\n[a](a%2Db.md)\n', {
+      repoRelativePath: 'docs/adr/adr-1.md',
+      syncedPaths: new Set(['docs/adr/a-b.md']),
+    });
+    assert.match(out, /\[a\]\(\/ignixa-openehr\/adr\/a-b\/\)/);
+  });
+
+  it('keeps an encoded reserved character such as %23 encoded exactly once', () => {
+    const out = transform('# T\n\n[a](../../docs/a%23b%25c.md)\n');
+    assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/docs/a%23b%25c\\.md\\)`));
+  });
+
+  it('leaves an absolute destination written in angle brackets exactly as written', () => {
+    const out = transform('# T\n\n[a](<https://example.com/a b>)\n');
+    assert.match(out, /\[a\]\(<https:\/\/example\.com\/a b>\)/);
+  });
+});
+
+describe('buildAdrIndex', () => {
+  it('lists every ADR sorted by file name with title and site route', () => {
+    const out = buildAdrIndex([
+      { repoRelativePath: 'docs/adr/b.md', title: 'Second' },
+      { repoRelativePath: 'docs/adr/a.md', title: 'First "one"' },
+    ]);
+    assert.match(out, /^---\ntitle: "Architecture Decision Records"\n/);
+    const first = out.indexOf('[First "one"](/ignixa-openehr/adr/a/)');
+    const second = out.indexOf('[Second](/ignixa-openehr/adr/b/)');
+    assert.ok(first > 0 && second > first);
+  });
+});
+
+describe('syncDocs', () => {
+  const write = async (root, rel, text) => {
+    const file = path.join(root, rel);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text);
+  };
+
+  const fixture = async () => {
+    const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-'));
+    await write(repoRoot, 'docs/adr/b.md', '# Second\n\n[a](a.md)\n');
+    await write(repoRoot, 'docs/adr/a.md', '# First\n\nbody\n');
+    await write(repoRoot, 'docs/guides/.gitkeep', '');
+    await write(repoRoot, 'docs/guides/sub/g.md', '# Guide\n\n[adr](../../adr/a.md) [src](../../../src/x.cs)\n');
+    await write(repoRoot, 'src/x.cs', '');
+    return repoRoot;
+  };
+
+  it('mirrors docs/adr and docs/guides, generates the index and clears stale output', async () => {
+    const repoRoot = await fixture();
+    const siteRoot = path.join(repoRoot, 'docs', 'site');
+    await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
+    try {
+      const result = await syncDocs({ repoRoot, siteRoot });
+      const out = path.join(siteRoot, 'src', 'content', 'docs');
+
+      assert.deepEqual((await readdir(path.join(out, 'adr'))).sort(), ['a.md', 'b.md', 'index.md']);
+      assert.deepEqual(await readdir(path.join(out, 'guides', 'sub')), ['g.md']);
+      assert.deepEqual(await readdir(path.join(out, 'guides')), ['sub']);
+
+      assert.match(await readFile(path.join(out, 'adr', 'b.md'), 'utf8'), /\[a\]\(\/ignixa-openehr\/adr\/a\/\)/);
+      const guide = await readFile(path.join(out, 'guides', 'sub', 'g.md'), 'utf8');
+      assert.match(guide, /\[adr\]\(\/ignixa-openehr\/adr\/a\/\)/);
+      assert.match(guide, new RegExp(`\\[src\\]\\(${REPO}/blob/main/src/x\\.cs\\)`));
+      const index = await readFile(path.join(out, 'adr', 'index.md'), 'utf8');
+      assert.match(index, /\[First\]\(\/ignixa-openehr\/adr\/a\/\)/);
+      assert.ok(!index.includes('Guide'));
+      assert.equal(result.length, 3);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('does not depend on the working directory', async () => {
+    const repoRoot = await fixture();
+    const siteRoot = path.join(repoRoot, 'docs', 'site');
+    const cwd = process.cwd();
+    try {
+      process.chdir(tmpdir());
+      await syncDocs({ repoRoot, siteRoot });
+      assert.ok((await readdir(path.join(siteRoot, 'src', 'content', 'docs', 'adr'))).includes('a.md'));
+    } finally {
+      process.chdir(cwd);
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('checks link targets against the repository on disk, leaving the output intact on failure', async () => {
+    const repoRoot = await fixture();
+    const siteRoot = path.join(repoRoot, 'docs', 'site');
+    await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
+    await write(repoRoot, 'docs/guides/typo.md', '# Typo\n\n[m](../../src/y.cs)\n');
+    try {
+      await assert.rejects(syncDocs({ repoRoot, siteRoot }), /docs\/guides\/typo\.md.*\.\.\/\.\.\/src\/y\.cs.*does not exist/s);
+      assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/adr/stale.md'), 'utf8'), 'stale');
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  for (const [root, replacement] of [['docs/guides', null], ['docs/adr', null], ['docs/adr', 'a file, not a directory']]) {
+    it(`fails naming ${root} when it is ${replacement === null ? 'missing' : 'a file'}, leaving the output intact`, async () => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
+      await rm(path.join(repoRoot, root), { recursive: true, force: true });
+      if (replacement !== null) {
+        await write(repoRoot, root, replacement);
+      }
+      try {
+        await assert.rejects(syncDocs({ repoRoot, siteRoot }), new RegExp(`source root ${root} .*(missing|not a directory)`));
+        assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/adr/stale.md'), 'utf8'), 'stale');
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it('fails and names the offending file when a source has no H1', async () => {
+    const repoRoot = await fixture();
+    await write(repoRoot, 'docs/adr/bad.md', 'no heading\n');
+    try {
+      await assert.rejects(
+        syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
+        /docs\/adr\/bad\.md/,
+      );
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  describe('refuses linked generated paths', () => {
+    // A 'junction' needs no elevation on Windows. Skip visibly only when the OS refuses to create it.
+    const tryLink = async (target, linkPath, t) => {
+      try {
+        await symlink(target, linkPath, 'junction');
+        return true;
+      } catch (error) {
+        if (['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(error.code)) {
+          t.skip(`SKIPPED: cannot create a symlink/junction here (${error.code})`);
+          return false;
+        }
+        throw error;
+      }
+    };
+
+    const victim = async () => {
+      const outside = await mkdtemp(path.join(tmpdir(), 'sync-docs-outside-'));
+      await write(outside, 'precious.txt', 'keep me');
+      await write(outside, 'adr/precious.md', 'keep me too');
+      return outside;
+    };
+
+    const expectRefused = async (repoRoot, outside, message) => {
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      await assert.rejects(syncDocs({ repoRoot, siteRoot }), message);
+      assert.equal(await readFile(path.join(outside, 'precious.txt'), 'utf8'), 'keep me');
+      assert.equal(await readFile(path.join(outside, 'adr', 'precious.md'), 'utf8'), 'keep me too');
+    };
+
+    it('when the generated adr dir is a junction', async (t) => {
+      const repoRoot = await fixture();
+      const outside = await victim();
+      try {
+        const contentRoot = path.join(repoRoot, 'docs', 'site', 'src', 'content', 'docs');
+        await mkdir(contentRoot, { recursive: true });
+        if (!(await tryLink(path.join(outside, 'adr'), path.join(contentRoot, 'adr'), t))) return;
+        await expectRefused(repoRoot, outside, /symbolic link|junction|reparse/i);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('when an ancestor of the generated dir is a junction', async (t) => {
+      const repoRoot = await fixture();
+      const outside = await victim();
+      try {
+        const content = path.join(repoRoot, 'docs', 'site', 'src', 'content');
+        await mkdir(path.join(repoRoot, 'docs', 'site', 'src'), { recursive: true });
+        // outside/docs/adr and outside/docs/guides stand in for the generated dirs behind the link.
+        await write(outside, 'docs/adr/precious.md', 'keep me too');
+        await write(outside, 'docs/guides/precious.md', 'keep me too');
+        if (!(await tryLink(outside, content, t))) return;
+        await assert.rejects(
+          syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
+          /symbolic link|junction|reparse/i,
+        );
+        assert.equal(await readFile(path.join(outside, 'precious.txt'), 'utf8'), 'keep me');
+        assert.equal(await readFile(path.join(outside, 'docs', 'adr', 'precious.md'), 'utf8'), 'keep me too');
+        assert.equal(await readFile(path.join(outside, 'docs', 'guides', 'precious.md'), 'utf8'), 'keep me too');
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('when the generated guides dir is a junction', async (t) => {
+      const repoRoot = await fixture();
+      const outside = await victim();
+      try {
+        const contentRoot = path.join(repoRoot, 'docs', 'site', 'src', 'content', 'docs');
+        await mkdir(contentRoot, { recursive: true });
+        if (!(await tryLink(outside, path.join(contentRoot, 'guides'), t))) return;
+        await expectRefused(repoRoot, outside, /symbolic link|junction|reparse/i);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('rejects a source docs/adr/index.md that would collide with the generated index', async () => {
+    const repoRoot = await fixture();
+    await write(repoRoot, 'docs/adr/index.md', '# Idx\n');
+    try {
+      await assert.rejects(
+        syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
+        /docs\/adr\/index\.md.*index/s,
+      );
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  describe('canonical source names', () => {
+    const expectRejected = async (rels, pattern) => {
+      const repoRoot = await fixture();
+      for (const rel of rels) await write(repoRoot, rel, '# X\n');
+      try {
+        await assert.rejects(syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }), pattern);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    };
+
+    for (const rel of [
+      'docs/adr/my file.md',
+      'docs/adr/My-File.md',
+      'docs/guides/Other/g.md',
+      'docs/guides/_x.md',
+      'docs/guides/a+b.md',
+      'docs/guides/v1.2-notes.md',
+      'docs/guides/v1.2/file.md',
+    ]) {
+      it(`rejects "${rel}", naming the file and the canonical name rule`, async () => {
+        await expectRejected([rel], new RegExp(`${rel.replace(/[+.]/g, '\\$&')}.*lower-case \\[a-z0-9_-\\].*\\.md extension`, 's'));
+      });
+    }
+
+    it('accepts lower-case digits, hyphens and underscores', async () => {
+      const repoRoot = await fixture();
+      await write(repoRoot, 'docs/guides/v12_notes-x.md', '# X\n');
+      try {
+        const result = await syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') });
+        assert.ok(result.some((s) => s.repoRelativePath === 'docs/guides/v12_notes-x.md'));
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('route collisions', () => {
+    const expectCollision = async (rels, first, second) => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
+      for (const rel of rels) await write(repoRoot, rel, '# X\n');
+      try {
+        await assert.rejects(
+          syncDocs({ repoRoot, siteRoot }),
+          (error) => error.message.includes(first) && error.message.includes(second) && /same route/.test(error.message),
+        );
+        // Rejected before anything is deleted or written.
+        assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/adr/stale.md'), 'utf8'), 'stale');
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    };
+
+    it('rejects foo.md next to foo/index.md, naming both files', async () => {
+      await expectCollision(['docs/guides/foo.md', 'docs/guides/foo/index.md'], 'docs/guides/foo.md', 'docs/guides/foo/index.md');
+    });
+  });
+});

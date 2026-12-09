@@ -25,6 +25,8 @@
   <Folder Name="/src/Application/">
     <Project Path="src/Application/Ignixa.OpenEhr.Api/Ignixa.OpenEhr.Api.csproj" />
     <Project Path="src/Application/Ignixa.OpenEhr.Web/Ignixa.OpenEhr.Web.csproj" />
+    <Project Path="src/Application/Ignixa.OpenEhr.Domain/Ignixa.OpenEhr.Domain.csproj" />
+    <Project Path="src/Application/Ignixa.OpenEhr.Application/Ignixa.OpenEhr.Application.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Ignixa.OpenEhr.RepoGuards.Tests/Ignixa.OpenEhr.RepoGuards.Tests.csproj" />
@@ -36,6 +38,10 @@
     <Project Path="test/Ignixa.OpenEhr.Paths.Tests/Ignixa.OpenEhr.Paths.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.FhirConnect.Tests/Ignixa.OpenEhr.FhirConnect.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Serialization.Tests/Ignixa.OpenEhr.Serialization.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Domain.Tests/Ignixa.OpenEhr.Domain.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.DataLayer.TestSupport/Ignixa.OpenEhr.DataLayer.TestSupport.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.DataLayer.InMemory.Tests/Ignixa.OpenEhr.DataLayer.InMemory.Tests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Application.Tests/Ignixa.OpenEhr.Application.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Client.Tests/Ignixa.OpenEhr.Client.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.Fhir.DataTypes.Tests/Ignixa.OpenEhr.Fhir.DataTypes.Tests.csproj" />
   </Folder>
@@ -52,5 +58,8 @@
     <Project Path="src/Core/Ignixa.OpenEhr.Serialization/Ignixa.OpenEhr.Serialization.csproj" />
     <Project Path="src/Core/Ignixa.OpenEhr.Client/Ignixa.OpenEhr.Client.csproj" />
     <Project Path="src/Core/Ignixa.OpenEhr.Fhir.DataTypes/Ignixa.OpenEhr.Fhir.DataTypes.csproj" />
+  </Folder>
+  <Folder Name="/src/DataLayer/">
+    <Project Path="src/DataLayer/Ignixa.OpenEhr.DataLayer.InMemory/Ignixa.OpenEhr.DataLayer.InMemory.csproj" />
   </Folder>
 </Solution>
