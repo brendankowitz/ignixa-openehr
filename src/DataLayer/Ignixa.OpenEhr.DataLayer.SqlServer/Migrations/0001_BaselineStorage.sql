@@ -9,7 +9,9 @@
 --     DATALENGTH.
 --   * Identifier strings without a domain length bound are nvarchar(max). Tables keyed by such
 --     strings use a surrogate key and a nonunique index over SHA2_256 hashes of the key strings.
---     The hashes narrow lookups only; the store enforces uniqueness under UPDLOCK/HOLDLOCK.
+--     The hashes only narrow lookups. The store enforces the logical uniqueness of those keys by
+--     checking before it writes, while holding the tenant's exclusive, transaction-owned
+--     sp_getapplock that every store writer takes.
 --   * JSON payloads are written by the store. This script does not parse or validate them.
 --
 -- Single batch: the deployer runs this script without GO splitting inside its transaction.
