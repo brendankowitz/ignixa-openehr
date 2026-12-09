@@ -14,6 +14,24 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class EngineValueTests
 {
     [Fact]
+    public void GivenARejectedChoiceSuffix_WhenWritingAnUncastValue_ThenTheSourceSelectsTheType()
+    {
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+            - name: pending
+              with: { fhir: "$resource.value", type: NONE }
+            - name: rejected
+              with: { fhir: "$resource.value.as(Quantity).unknown", value: "unused" }
+            - name: accepted
+              with: { fhir: "$resource.value", openehr: "$archetype/data/events/data/items[at0004]" }
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, WithElement(DvText("accepted")));
+
+        Text(SingleResource(result), "valueString").ShouldBe("accepted");
+        result.Issues.ShouldHaveSingleItem().MappingName.ShouldBe("rejected");
+    }
+
+    [Fact]
     public void GivenAYearZeroDateTime_WhenMappingToFhir_ThenTheValueIsAbsentAndFidelityIsUnmapped()
     {
         var result = Run(SingleMapping("$resource.effective.as(dateTime)"), WithElement(DvDateTime("0000-01-01T10:00:00Z")));

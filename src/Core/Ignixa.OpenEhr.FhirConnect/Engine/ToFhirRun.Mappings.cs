@@ -159,9 +159,8 @@ internal sealed partial class ToFhirRun
             return;
         }
 
-        var target = mapping.Reference is null
-            ? ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null)
-            : ResolveReferenceTarget(mapping, match, scope);
+        var target = ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null,
+            referenceLeaf: mapping.Reference is not null && mapping.With.Fhir?.EndsWith(".reference", StringComparison.Ordinal) == true);
         if (target is null)
         {
             return;
@@ -202,34 +201,6 @@ internal sealed partial class ToFhirRun
         {
             ExecuteAll(mapping.FollowedBy, inner, ".followedBy.");
         }
-    }
-
-    /// <summary>
-    /// The target of a <c>reference</c> mapping. The spec's examples spell it with a trailing <c>.reference</c>
-    /// (<c>$resource.specimen.reference</c>): on a Reference element that step names the element itself, whose
-    /// <c>reference</c> the contained resource then fills.
-    /// </summary>
-    private FhirPosition? ResolveReferenceTarget(Mapping mapping, RmSelection match, MappingScope scope)
-    {
-        const string Suffix = ".reference";
-        var fhirPath = mapping.With.Fhir;
-        if (fhirPath is null || !fhirPath.EndsWith(Suffix, StringComparison.Ordinal)
-            || FhirPathSpec.Parse(fhirPath, out _) is not { Chunks: [.., { Element: "reference", Text: "reference" }] } spec
-            || (spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot) is BundlePosition)
-        {
-            return ResolveTarget(fhirPath, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null);
-        }
-
-        var enclosing = ResolveTarget(fhirPath[..^Suffix.Length], scope, mapping.Name, mapping.Location, match.Path.Text, cache: null);
-        if (enclosing is not WriterPosition position || position.Writer.ElementTypes(position.Target).Any(type => type.Code == "Reference"))
-        {
-            return enclosing;
-        }
-
-        var origin = OriginOf(mapping.Name, mapping.Location, match.Path.Text);
-        return position.Writer.Resolve(position.Target, "reference", createNewOccurrence: false, origin) is { } leaf
-            ? new WriterPosition(position.Writer, leaf)
-            : null;
     }
 
     /// <summary>
@@ -370,7 +341,7 @@ internal sealed partial class ToFhirRun
     /// The handle returned always carries this mapping's origin, also for an anchor-only path (<c>$fhirRoot</c>), so a
     /// later refusal names this mapping and occurrence, not the parent's.
     /// </summary>
-    private FhirPosition? ResolveTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, string openEhrPath, Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>? cache)
+    private FhirPosition? ResolveTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, string openEhrPath, Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>? cache, bool referenceLeaf = false)
     {
         if (FhirPathSpec.Parse(fhirPath, out var error) is not { } spec)
         {
@@ -386,35 +357,9 @@ internal sealed partial class ToFhirRun
 
         var position = (WriterPosition)start;
         var origin = OriginOf(name, location, openEhrPath);
-        if (spec.Chunks.Count == 0)
-        {
-            return position.Writer.Resolve(position.Target, string.Empty, createNewOccurrence: false, origin) is { } reissued
-                ? new WriterPosition(position.Writer, reissued)
-                : null;
-        }
-
-        var current = position.Target;
-        foreach (var chunk in spec.Chunks)
-        {
-            var definition = chunk.Element is { } element ? position.Writer.ChildElement(current, element) : null;
-            var key = (current.Node, cache is null ? chunk.Text : chunk.CacheKey(definition));
-            if (cache is not null && cache.TryGetValue(key, out var cached))
-            {
-                current = cached;
-                continue;
-            }
-
-            var createNew = definition is { IsCollection: true };
-            if (position.Writer.Resolve(current, chunk.Text, createNew, origin) is not { } next)
-            {
-                return null;
-            }
-
-            cache?.Add(key, next);
-            current = next;
-        }
-
-        return new WriterPosition(position.Writer, current);
+        return position.Writer.ResolveMappingTarget(position.Target, spec.Chunks, origin, cache, referenceLeaf) is { } target
+            ? new WriterPosition(position.Writer, target)
+            : null;
     }
 
     private BundlePosition? ResolveInBundle(BundlePosition start, IReadOnlyList<FhirPathChunk> chunks, string? fhirPath, string name, SourceLocation location, string openEhrPath)

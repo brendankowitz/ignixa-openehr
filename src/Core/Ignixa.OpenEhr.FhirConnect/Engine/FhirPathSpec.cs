@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.FhirConnect.Writing;
+
 namespace Ignixa.OpenEhr.FhirConnect.Engine;
 
 /// <summary>

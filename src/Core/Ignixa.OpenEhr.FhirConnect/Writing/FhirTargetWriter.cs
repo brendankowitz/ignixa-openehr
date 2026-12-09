@@ -90,6 +90,62 @@ public sealed class FhirTargetWriter
     /// </param>
     /// <param name="origin">The mapping asking; it positions issues of this resolve and of writes through the handle.</param>
     public FhirWriteTarget? Resolve(FhirWriteTarget parent, string fhirPath, bool createNewOccurrence, FhirWriteOrigin origin)
+        => ResolveAtomically(() => ResolveCore(parent, fhirPath, createNewOccurrence, origin));
+
+    internal FhirWriteTarget? ResolveMappingTarget(FhirWriteTarget parent, IReadOnlyList<FhirPathChunk> chunks, FhirWriteOrigin origin,
+        Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>? cache, bool referenceLeaf)
+        => ResolveAtomically(() =>
+        {
+            var current = parent;
+            for (var index = 0; index < chunks.Count; index++)
+            {
+                var chunk = chunks[index];
+                // In reference mappings a trailing ".reference" on a Reference names its enclosing occurrence.
+                if (referenceLeaf && index == chunks.Count - 1 && chunk.Text == "reference" && ElementTypes(current).Any(type => type.Code == "Reference"))
+                {
+                    break;
+                }
+
+                var definition = chunk.Element is { } element ? ChildElement(current, element) : null;
+                var key = (current.Node, cache is null ? chunk.Text : chunk.CacheKey(definition));
+                if (cache is not null && cache.TryGetValue(key, out var cached))
+                {
+                    current = cached;
+                    continue;
+                }
+
+                if (ResolveCore(current, chunk.Text, definition is { IsCollection: true }, origin) is not { } next)
+                {
+                    return null;
+                }
+
+                if (cache is not null)
+                {
+                    _journal.Record(() => cache.Remove(key));
+                    cache.Add(key, next);
+                }
+
+                current = next;
+            }
+
+            return current == parent ? ResolveCore(parent, string.Empty, false, origin) : current;
+        });
+
+    private FhirWriteTarget? ResolveAtomically(Func<FhirWriteTarget?> resolve)
+    {
+        FhirWriteTarget? result = null;
+        try
+        {
+            result = resolve();
+            return result;
+        }
+        finally
+        {
+            Finish(result is not null);
+        }
+    }
+
+    private FhirWriteTarget? ResolveCore(FhirWriteTarget parent, string fhirPath, bool createNewOccurrence, FhirWriteOrigin origin)
     {
         EnsureOwned(parent);
         ArgumentNullException.ThrowIfNull(fhirPath);
@@ -113,19 +169,7 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        // A failed or throwing resolve undoes the pending occurrences it created and any choice type it fixed.
-        WriteNode? node = null;
-        WriteFailure failure;
-        try
-        {
-            node = PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out failure);
-        }
-        finally
-        {
-            Finish(node is not null);
-        }
-
-        if (node is null)
+        if (PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure) is not { } node)
         {
             Report(failure, origin, path);
             return null;
