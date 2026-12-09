@@ -33,7 +33,6 @@ public sealed class FhirTargetWriter
     private readonly WriteNode _root;
     private readonly List<ContainedRef> _contained = [];
     private readonly ContainedIdentities _identities = new();
-    private List<ContainedRef>? _beforeReplacement;
     private bool _built;
 
     private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
@@ -292,17 +291,9 @@ public sealed class FhirTargetWriter
         var displaced = replaceContent && target.Node.Type == "Reference" ? DisplacedTargets(target.Node, contained, removedLiterals) : [];
         var order = displaced.Count == 0 && removedLiterals.Count == 0 ? null : PopulatedReferenceOrder(displaced);
         var discarded = false;
-        _beforeReplacement = order;
-        try
+        if (!Atomically(target, () => SetReferenceCore(target, contained, replaceContent, out discarded), deferOrdinals: true))
         {
-            if (!Atomically(target, () => SetReferenceCore(target, contained, replaceContent, out discarded)))
-            {
-                return false;
-            }
-        }
-        finally
-        {
-            _beforeReplacement = null;
+            return false;
         }
 
         if (order is not null)
@@ -406,7 +397,7 @@ public sealed class FhirTargetWriter
     /// the first reference to each contained resource in output order, recursively. Unlike openFHIR, whose counter runs
     /// across the whole Bundle (line 227), ids restart for every top-level resource, and a contained resource referenced
     /// twice keeps the id of its first reference instead of being renumbered. A literal that can resolve, or an
-    /// impending retirement, pins the observable populated-reference order. Retirements leave permanent gaps.
+    /// impending displacement, pins the observable populated-reference order. Retirements leave permanent gaps.
     /// </remarks>
     public JsonObject? Build() => Build(bundleEntry: null);
 
@@ -1082,7 +1073,7 @@ public sealed class FhirTargetWriter
     /// Runs one write as a unit: its changes are committed only when it succeeds, and rolled back when it is refused or
     /// throws (an unexpected exception still propagates, after the rollback).
     /// </summary>
-    private bool Atomically(FhirWriteTarget target, Func<bool> write, bool carriesSecurity = false)
+    private bool Atomically(FhirWriteTarget target, Func<bool> write, bool carriesSecurity = false, bool deferOrdinals = false)
     {
         var succeeded = false;
         try
@@ -1093,14 +1084,14 @@ public sealed class FhirTargetWriter
         finally
         {
             Finish(succeeded);
-            if (succeeded && _beforeReplacement is null)
+            if (succeeded && !deferOrdinals)
             {
                 PinObservedOrdinals();
             }
 
             if (!succeeded && (carriesSecurity || IsSecurityTarget(target.Node)))
             {
-                Withhold(target.Node, target.Origin, target.Path);
+                WithholdOwner(target.Origin, target.Path);
             }
         }
     }
@@ -1154,7 +1145,7 @@ public sealed class FhirTargetWriter
     {
         if (IsSecurityTarget(parent.Node) || EntersSecurity(parent.Node, path))
         {
-            Withhold(parent.Node, origin, path.Length == 0 ? parent.Path : parent.Path + "." + path);
+            WithholdOwner(origin, path.Length == 0 ? parent.Path : parent.Path + "." + path);
         }
 
         static bool EntersSecurity(WriteNode start, string path)
@@ -1187,34 +1178,11 @@ public sealed class FhirTargetWriter
         }
     }
 
-    internal void Withhold(WriteNode node, FhirWriteOrigin origin, string path)
+    internal void WithholdOwner(FhirWriteOrigin origin, string path)
     {
-        while (node.Parent is { } parent)
-        {
-            node = parent;
-        }
-
-        if (!node.IsWithheld && node != _root && _contained.Find(child => child.Node == node) is { } target)
-        {
-            var pinned = false;
-            try
-            {
-                _identities.Pin(_beforeReplacement ?? PopulatedReferenceOrder([target]));
-                _identities.RetireName(target);
-                pinned = true;
-            }
-            finally
-            {
-                // A caller can catch a write failure and still Build. Without a retirement checkpoint
-                // this owner's literal aliases can no longer be proved safe.
-                if (!pinned && _root.TryWithholdResource())
-                {
-                    Report(WriteFailure.ResourceWithheld, origin, path);
-                }
-            }
-        }
-
-        if (node.TryWithholdResource())
+        // A contained frame can write the same source into the owning resource. Dropping just the child
+        // cannot undo those writes. Keep the failed write's position but withhold the publication unit.
+        if (_root.TryWithholdResource())
         {
             Report(WriteFailure.ResourceWithheld, origin, path);
         }

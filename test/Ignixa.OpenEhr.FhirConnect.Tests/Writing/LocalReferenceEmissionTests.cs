@@ -33,6 +33,13 @@ public class LocalReferenceEmissionTests
         var second = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
         _session.Write(writer, second.Root, "status", "registered");
         writer.SetReference(link, second, replaceContent: true).ShouldBeTrue();
+        if (withholdBeforeReplacement)
+        {
+            writer.Build().ShouldBeNull(); // A replacement cannot reinstate the withdrawn top-level owner.
+            _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(1);
+            return;
+        }
+
         writer.Build().ShouldBeJson("""
             {"resourceType":"Observation","contained":[{"resourceType":"Observation","id":"2","status":"registered"}],"hasMember":[{"reference":"#2"}]}
             """);
@@ -52,6 +59,7 @@ public class LocalReferenceEmissionTests
             var writer = _session.Create("Observation");
             var link = _session.Resolve(writer, writer.Root, "hasMember");
             var count = random.Next(2, 8);
+            var labelFailure = trial % 3 == 0 ? random.Next(1, count) : 0;
             var drops = 0;
             var kept = 0;
             for (var ordinal = 1; ordinal <= count; ordinal++)
@@ -70,11 +78,18 @@ public class LocalReferenceEmissionTests
                 if (ordinal != count)
                 {
                     drops += kept + 1;
-                    if (random.Next(2) == 0)
+                    if (ordinal == labelFailure)
                     {
                         writer.SetPrimitive(_session.Resolve(writer, target.Root, "meta.security"), "TEST").ShouldBeFalse();
                     }
                 }
+            }
+
+            if (labelFailure != 0)
+            {
+                writer.Build().ShouldBeNull();
+                _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(1);
+                continue;
             }
 
             var resource = writer.Build().ShouldNotBeNull();
@@ -90,32 +105,33 @@ public class LocalReferenceEmissionTests
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(false, true)]
-    public void GivenTwoContainedTargets_WhenOneIsWithheld_ThenALiteralCannotBeRedirectedToTheOther(bool withholdFirst, bool conflictingWrittenId)
+    public void GivenTwoContainedTargets_WhenOneIsDisplaced_ThenALiteralCannotBeRedirectedToTheOther(bool displaceFirst, bool conflictingWrittenId)
     {
         var writer = _session.Create("Observation");
         _session.Write(writer, writer.Root, "focus.reference", "#1");
         for (var i = 0; i < 2; i++)
         {
             var child = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
-            writer.SetReference(_session.Resolve(writer, writer.Root, "hasMember", createNew: true), child).ShouldBeTrue();
+            var link = _session.Resolve(writer, writer.Root, "hasMember", createNew: true);
+            writer.SetReference(link, child).ShouldBeTrue();
             _session.Write(writer, child.Root, "status", "final");
-            if ((i == 0) == withholdFirst)
+            if ((i == 0) == displaceFirst)
             {
                 if (conflictingWrittenId)
                 {
                     _session.Write(writer, child.Root, "id", "1");
                 }
 
-                writer.SetPrimitive(_session.Resolve(writer, child.Root, "meta.security"), "TEST").ShouldBeFalse();
+                writer.SetReference(link, writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull(), replaceContent: true).ShouldBeTrue();
             }
         }
 
         var resource = writer.Build().ShouldNotBeNull();
-        resource.ContainsKey("focus").ShouldBe(!withholdFirst && !conflictingWrittenId);
-        var id = withholdFirst ? "2" : "1";
+        resource.ContainsKey("focus").ShouldBe(!displaceFirst && !conflictingWrittenId);
+        var id = displaceFirst ? "2" : "1";
         ((string?)resource["contained"]![0]!["id"]).ShouldBe(id);
         ((string?)resource["hasMember"]![0]!["reference"]).ShouldBe("#" + id);
-        _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(withholdFirst || conflictingWrittenId ? 2 : 1);
+        _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(displaceFirst || conflictingWrittenId ? 2 : 1);
     }
 
     [Fact]
@@ -124,12 +140,13 @@ public class LocalReferenceEmissionTests
         var writer = _session.Create("Observation");
         var first = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
         _session.Write(writer, first.Root, "status", "final");
-        writer.SetReference(_session.Resolve(writer, writer.Root, "derivedFrom"), first).ShouldBeTrue();
+        var original = _session.Resolve(writer, writer.Root, "derivedFrom");
+        writer.SetReference(original, first).ShouldBeTrue();
         _session.Write(writer, writer.Root, "focus.reference", "#1");
         var second = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
         _session.Write(writer, second.Root, "status", "registered");
         writer.SetReference(_session.Resolve(writer, writer.Root, "hasMember"), second).ShouldBeTrue();
-        writer.SetPrimitive(_session.Resolve(writer, first.Root, "meta.security"), "TEST").ShouldBeFalse();
+        writer.SetReference(original, writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull(), replaceContent: true).ShouldBeTrue();
 
         writer.Build().ShouldBeJson("""
             {"resourceType":"Observation","contained":[{"resourceType":"Observation","id":"2","status":"registered"}],"hasMember":[{"reference":"#2"}]}
@@ -212,7 +229,7 @@ public class LocalReferenceEmissionTests
     }
 
     [Fact]
-    public void GivenAFaultDuringRetirementNumbering_WhenTheCallerLaterBuilds_ThenTheEntireOwnerStaysWithheld()
+    public void GivenAFaultDuringAContainedLabelWrite_WhenTheCallerLaterBuilds_ThenTheEntireOwnerStaysWithheld()
     {
         var writer = _session.Create("Observation");
         var target = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
@@ -221,7 +238,7 @@ public class LocalReferenceEmissionTests
         writer.SetReference(_session.Resolve(writer, writer.Root, "hasMember"), target).ShouldBeTrue();
         var label = _session.Resolve(writer, target.Root, "meta.security");
         writer.Journal.BeforeRecord = () => throw new InvalidOperationException("injected");
-        Should.Throw<InvalidOperationException>(() => writer.SetPrimitive(label, "TEST"));
+        Should.Throw<InvalidOperationException>(() => writer.SetValue(label, "Coding", new JsonObject { ["code"] = "TEST" }, null));
         writer.Journal.BeforeRecord = null;
 
         writer.Build().ShouldBeNull();
@@ -309,17 +326,19 @@ public class LocalReferenceEmissionTests
     }
 
     [Fact]
-    public void GivenAnExtensionWithAWriterLink_WhenTheLinkedTargetIsWithheld_ThenNoUrlOnlyExtensionIsEmitted()
+    public void GivenAnExtensionWithAWriterLink_WhenTheLinkedTargetIsDisplaced_ThenNoUrlOnlyExtensionIsEmitted()
     {
         var writer = _session.Create("Observation");
         _session.Write(writer, writer.Root, "status", "final");
         var refValue = _session.Resolve(writer, writer.Root, "extension.where(url='urn:sample').value.ofType(Reference)");
         var child = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
         writer.SetReference(refValue, child).ShouldBeTrue();
-        writer.SetPrimitive(_session.Resolve(writer, child.Root, "meta.security"), "TEST").ShouldBeFalse();
+        var member = _session.Resolve(writer, writer.Root, "hasMember");
+        writer.SetReference(member, child).ShouldBeTrue();
+        writer.SetReference(member, writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull(), replaceContent: true).ShouldBeTrue();
 
         writer.Build().ShouldBeJson("""{"resourceType":"Observation","status":"final"}""");
-        _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(1);
+        _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(2);
     }
 
     [Fact]

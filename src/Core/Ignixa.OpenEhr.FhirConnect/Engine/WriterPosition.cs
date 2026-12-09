@@ -14,5 +14,5 @@ internal sealed record WriterPosition(FhirTargetWriter Writer, FhirWriteTarget T
 
     public override SecuritySite SecuritySite => SecurityTarget.SiteOf(Target.Node);
 
-    public override void Withhold(FhirWriteOrigin origin, string path) => Writer.Withhold(Target.Node, origin, path);
+    public override void Withhold(FhirWriteOrigin origin, string path) => Writer.WithholdOwner(origin, path);
 }

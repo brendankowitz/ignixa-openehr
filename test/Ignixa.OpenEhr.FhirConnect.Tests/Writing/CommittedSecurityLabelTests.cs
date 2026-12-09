@@ -23,11 +23,13 @@ public class CommittedSecurityLabelTests
         session.Write(writer, writer.Root, "status", "final");
         var target = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
         session.Write(writer, target.Root, "status", "final");
-        writer.SetReference(session.Resolve(writer, writer.Root, "hasMember"), target).ShouldBeTrue();
+        var member = session.Resolve(writer, writer.Root, "hasMember");
+        writer.SetReference(member, target).ShouldBeTrue();
         Commit(writer, writer.Root, JsonNode.Parse(ReferenceLabel)!.AsObject());
         if (!live)
         {
-            writer.SetPrimitive(session.Resolve(writer, target.Root, "meta.security"), "refused").ShouldBeFalse();
+            // Displacement, not a failed label write: the final comparison must detect the lost Coding.
+            writer.SetReference(member, writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull(), replaceContent: true).ShouldBeTrue();
         }
 
         var resource = writer.Build();
@@ -72,7 +74,8 @@ public class CommittedSecurityLabelTests
                 }
                 var target = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
                 session.Write(writer, target.Root, "status", "final");
-                writer.SetReference(session.Resolve(writer, writer.Root, "hasMember"), target).ShouldBeTrue();
+                var member = session.Resolve(writer, writer.Root, "hasMember");
+                writer.SetReference(member, target).ShouldBeTrue();
                 var live = index == 0 || (index > 1 && random.Next(2) == 0);
                 var labels = committed[id] = [];
                 var count = random.Next(2, 6);
@@ -94,9 +97,13 @@ public class CommittedSecurityLabelTests
                 {
                     expectedOwners.Add(id);
                 }
-                else
+                else if (random.Next(2) == 0)
                 {
                     writer.SetPrimitive(session.Resolve(writer, target.Root, "meta.security"), "refused").ShouldBeFalse();
+                }
+                else
+                {
+                    writer.SetReference(member, writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull(), replaceContent: true).ShouldBeTrue();
                 }
             }
 
@@ -144,7 +151,9 @@ public class CommittedSecurityLabelTests
         session.Write(writer, target.Root, "status", "final");
         var reference = writer.Resolve(writer.Root, "meta.security.extension.where(url='urn:test:label').value.ofType(Reference)", false, LabelOrigin).ShouldNotBeNull();
         writer.SetReference(reference, target).ShouldBeTrue();
-        writer.SetPrimitive(session.Resolve(writer, target.Root, "meta.security"), "refused").ShouldBeFalse();
+        var member = session.Resolve(writer, writer.Root, "hasMember");
+        writer.SetReference(member, target).ShouldBeTrue();
+        writer.SetReference(member, writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull(), replaceContent: true).ShouldBeTrue();
 
         writer.Build().ShouldBeNull();
         session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.MappingName == "label");
@@ -155,7 +164,7 @@ public class CommittedSecurityLabelTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public void GivenASuppliedContainedOwner_WhenItLosesALabel_ThenItsRemovalCannotInvalidateAnEmittedParentsLabel(bool parentLabel, bool otherContent)
+    public void GivenASuppliedContainedOwner_WhenItLosesALabel_ThenTheParentIsWithheldEvenWithoutALabelOfItsOwn(bool parentLabel, bool otherContent)
     {
         var session = new WriterSession();
         var bundle = new FhirBundleBuilder(session.Issues);
@@ -174,16 +183,8 @@ public class CommittedSecurityLabelTests
 
         bundle.AddEntry(resource, LabelOrigin);
         var output = bundle.Build();
-        if (parentLabel)
-        {
-            output.ContainsKey("entry").ShouldBeFalse();
-        }
-        else
-        {
-            output["entry"]![0]!["resource"].ShouldBeJson("""{"resourceType":"Observation","status":"final"}""");
-        }
-
-        session.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(parentLabel ? 2 : 1);
+        output.ContainsKey("entry").ShouldBeFalse();
+        session.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(1);
     }
 
     [Fact]

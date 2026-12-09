@@ -42,8 +42,16 @@ public class LocalReferenceIntegrityTests
         var result = Run(Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", mappings),
             Context("OBSERVATION.a", ["OBSERVATION.a"])), TestComposition(Observation()));
 
+        if (withhold)
+        {
+            Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+            result.Fidelity.ShouldBe(Fidelity.Unmapped);
+            result.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.MappingName == "label");
+            return;
+        }
+
         var owner = SingleResource(result);
-        if (createTarget && !withhold)
+        if (createTarget)
         {
             Text(owner, "contained", "id").ShouldBe("1");
             Text(owner, "focus", "reference").ShouldBe("#1");

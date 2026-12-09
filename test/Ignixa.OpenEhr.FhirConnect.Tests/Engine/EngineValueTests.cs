@@ -85,7 +85,7 @@ public class EngineValueTests
     }
 
     [Fact]
-    public void GivenANullManualLabelAtAContainedRoot_WhenMapping_ThenTheContainedObservationAloneIsWithheld()
+    public void GivenANullManualLabelAtAContainedRoot_WhenMapping_ThenTheOwningDiagnosticReportIsWithheld()
     {
         var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "DiagnosticReport", """
             - name: status
@@ -108,7 +108,7 @@ public class EngineValueTests
 
         var result = Run(repository, TestComposition(Observation()));
 
-        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"DiagnosticReport","status":"final"}""");
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
         result.Fidelity.ShouldBe(Fidelity.Unmapped);
         result.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).FhirPath.ShouldBe("Observation.meta.security.code");
     }

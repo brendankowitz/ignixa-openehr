@@ -50,7 +50,7 @@ public class FhirTargetWriterContainedTests
     [InlineData("root")]
     [InlineData("coding")]
     [InlineData("primitive")]
-    public void GivenARefusedSecurityWrite_WhenBuildingTheBundle_ThenTheContainedDataAndAllItsReferencesAreWithheld(string write)
+    public void GivenARefusedSecurityWrite_WhenBuildingTheBundle_ThenTheOwnerAndItsContainedDataAreWithheld(string write)
     {
         var bundle = new FhirBundleBuilder(_session.Issues);
         var writer = bundle.AddInlineEntry("DiagnosticReport", WriterSession.Origin).ShouldNotBeNull();
@@ -81,8 +81,7 @@ public class FhirTargetWriterContainedTests
         bundle.AddEntry(JsonNode.Parse("""{"resourceType":"Patient","active":true}""")!.AsObject(), WriterSession.Origin);
 
         bundle.Build().ShouldBeJson("""
-            {"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"DiagnosticReport","status":"final"}},
-             {"resource":{"resourceType":"Patient","active":true}}]}
+            {"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Patient","active":true}}]}
             """);
         var issue = _session.Issues.Single(i => i.Code == "resource-withheld");
         (issue.MappingName, issue.OpenEhrPath, issue.File, issue.Line, issue.Column, issue.FhirPath).ShouldBe(

@@ -25,7 +25,7 @@ internal sealed record BundlePosition(FhirBundleBuilder Bundle, BundleSite Site,
         // the other anchor has since moved to a contained resource. Outside any entry, protect the collection.
         if (InlineEntry is { } entry)
         {
-            entry.Withhold(entry.Root.Node, origin, path);
+            entry.WithholdOwner(origin, path);
         }
         else
         {

@@ -152,23 +152,11 @@ internal sealed class SecurityPaths
         public List<(Frame Parent, Edge Edge)> Parents { get; } = [];
         public SecurityTargets Targets { get; set; }
 
-        public SecurityTargets FromChild(SecurityTargets child, Edge edge)
+        public SecurityTargets FromChild(SecurityTargets child, Edge edge) => edge switch
         {
-            var owners = Rebind(child.Resource, child.Root, edge);
-            if ((child.ResourceEntry | child.RootEntry) == 0)
-            {
-                return owners;
-            }
-
-            var entries = Rebind(child.ResourceEntry, child.RootEntry, edge);
-            return owners with { ResourceEntry = owners.ResourceEntry | entries.Resource, RootEntry = owners.RootEntry | entries.Root };
-        }
-
-        private SecurityTargets Rebind(SecuritySite resource, SecuritySite root, Edge edge) => edge switch
-        {
-            Edge.Slot => Path.Owners(root | resource),
-            Edge.Reference => new SecurityTargets(resource, 0) | Path.Owners((root & SecuritySite.Resource) != 0 ? SecuritySite.Any : 0),
-            _ => new SecurityTargets(resource, 0) | Path.Owners(root),
+            Edge.Slot => Path.Owners(child.Root | child.Resource),
+            Edge.Reference => new SecurityTargets(child.Resource, 0) | Path.Owners((child.Root & SecuritySite.Resource) != 0 ? SecuritySite.Any : 0),
+            _ => new SecurityTargets(child.Resource, 0) | Path.Owners(child.Root),
         };
     }
 }

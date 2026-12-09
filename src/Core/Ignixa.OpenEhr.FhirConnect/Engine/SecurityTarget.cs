@@ -17,7 +17,7 @@ internal sealed class SecurityTarget(string? text)
         if (_path is null)
         {
             // An unresolvable ancestor of a reference/slot may still prevent dispatch of a known label.
-            return (sites & SecuritySite.Other) == 0 ? default : new(SecuritySite.Any, SecuritySite.Any, SecuritySite.Any, SecuritySite.Any);
+            return (sites & SecuritySite.Other) == 0 ? default : new(SecuritySite.Any, SecuritySite.Any);
         }
 
         var from = Start(SecuritySite.Other) | Start(SecuritySite.Resource) | Start(SecuritySite.Entry) | Start(SecuritySite.Meta) | Start(SecuritySite.Label);

@@ -113,7 +113,7 @@ public class BundleReferenceIntegrityTests
     }
 
     [Fact]
-    public void GivenAnEmbeddedResourceInASibling_WhenItsLabelDependsOnAWithheldEntry_ThenTheEmbeddedResourceIsNotReleased()
+    public void GivenAnEmbeddedResourceInASibling_WhenItsLabelDependsOnAWithheldEntry_ThenTheSiblingIsAlsoWithheld()
     {
         var session = new WriterSession();
         var bundle = new FhirBundleBuilder(session.Issues);
@@ -123,8 +123,7 @@ public class BundleReferenceIntegrityTests
             ["resourceType"] = "Parameters", ["parameter"] = new JsonArray(
                 new JsonObject { ["name"] = "sample", ["resource"] = Labelled("embedded", TargetUrl) }),
         }, RefOrigin);
-        var survivor = bundle.Build()["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!;
-        survivor["parameter"]![0]!.AsObject().ContainsKey("resource").ShouldBeFalse();
+        bundle.Build().ContainsKey("entry").ShouldBeFalse();
         session.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(2);
     }
 

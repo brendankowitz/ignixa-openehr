@@ -12,7 +12,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 {
     private readonly List<(JsonObject Reference, string Fragment, FhirWriteOrigin Origin, bool Linked)> _references = [];
     private readonly HashSet<string> _ambiguous = new(StringComparer.Ordinal);
-    private List<(JsonNode Part, Func<bool> Keep)>? _embedded;
+    private List<Func<bool>>? _embedded;
     private List<SuppliedBundle>? _nestedBundles;
 
     public void DisplacedId(string id) => _ambiguous.Add(id);
@@ -98,7 +98,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                     }
                     else if (!memberResource || key != "resource")
                     {
-                        (_embedded ??= []).Add((child, PrepareSupplied(child, resourceType, origin, issues, source)));
+                        (_embedded ??= []).Add(PrepareSupplied(child, resourceType, origin, issues, source));
                     }
                 }
             }
@@ -136,42 +136,15 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 nested.Prune();
             }
 
-            integrity._embedded?.RemoveAll(part =>
+            if (integrity._embedded?.Any(keep => !keep()) == true)
             {
-                if (part.Keep())
-                {
-                    return false;
-                }
-
-                Remove(part.Part, resource);
-                return true;
-            });
-
-            // Removing a supplied child can invalidate another local Reference, including one in a label.
-            bool removed;
-            do
-            {
-                integrity.Apply(resource);
-                removed = false;
-                children.RemoveAll(child =>
-                {
-                    if (CommittedSecurityLabel.Preserved(child.Owner, child.Labels, issues))
-                    {
-                        return false;
-                    }
-
-                    if (child.Owner.Parent == contained)
-                    {
-                        Remove(child.Owner, resource);
-                        removed = true;
-                    }
-
-                    return true; // Report the loss once, including when pruning already removed the empty child.
-                });
+                return false;
             }
-            while (removed);
 
-            return CommittedSecurityLabel.Preserved(resource, labels, issues);
+            integrity.Apply(resource);
+            // These child commitments protect this entry too, even if pruning already removed a child.
+            return children.All(child => CommittedSecurityLabel.Preserved(child.Owner, child.Labels, issues))
+                && CommittedSecurityLabel.Preserved(resource, labels, issues);
         }
     }
 
