@@ -1,0 +1,632 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
+using Microsoft.Data.SqlClient;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer;
+
+/// <remarks>
+/// A commit captures everything it reads from the caller's RM objects before it connects, then checks every
+/// precondition and writes every row in one transaction under the tenant's write lock (see
+/// <see cref="RunInWriteTransactionAsync{T}"/>): a typed failure is returned before the first write, and anything that
+/// throws rolls the whole contribution back.
+/// </remarks>
+public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
+{
+    private const string VersionedObjectExistsSql =
+        """
+        SELECT CAST(1 AS bit)
+        FROM dbo.VersionedObject
+        WHERE TenantId = @tenantId AND ObjectUid = @objectUid;
+        """;
+
+    // A row when the EHR exists, with its EHR_STATUS's latest data; an EHR_STATUS is never deleted, so the data is
+    // present unless the store is corrupt.
+    private const string SelectEhrStatusDataSql =
+        """
+        SELECT v.DataJson
+        FROM dbo.Ehr AS e
+        LEFT JOIN dbo.ObjectVersion AS v
+            ON v.TenantId = e.TenantId AND v.EhrId = e.EhrId AND v.ObjectUid = e.EhrStatusUid AND v.IsLatest = 1
+        WHERE e.TenantId = @tenantId AND e.EhrId = @ehrId;
+        """;
+
+    private const string SelectLatestVersionStateSql =
+        """
+        SELECT o.Kind, v.VersionUid, v.TrunkVersion, v.LifecycleState
+        FROM dbo.VersionedObject AS o
+        JOIN dbo.ObjectVersion AS v
+            ON v.TenantId = o.TenantId AND v.EhrId = o.EhrId AND v.ObjectUid = o.ObjectUid AND v.IsLatest = 1
+        WHERE o.TenantId = @tenantId AND o.EhrId = @ehrId AND o.ObjectUid = @objectUid;
+        """;
+
+    private const string InsertEhrSql =
+        """
+        INSERT INTO dbo.Ehr (TenantId, EhrId, SystemId, TimeCreated, EhrStatusUid)
+        VALUES (@tenantId, @ehrId, @systemId, @timeCreated, @ehrStatusUid);
+        """;
+
+    private const string InsertContributionSql =
+        """
+        INSERT INTO dbo.Contribution (TenantId, EhrId, ContributionUid, AuditJson, TimeCommitted)
+        VALUES (@tenantId, @ehrId, @contributionUid, @auditJson, @timeCommitted);
+        """;
+
+    // A versioned object is created with its first version, whose commit time is the object's creation time.
+    private const string InsertVersionedObjectSql =
+        """
+        INSERT INTO dbo.VersionedObject (TenantId, EhrId, ObjectUid, Kind, TimeCreated)
+        VALUES (@tenantId, @ehrId, @objectUid, @kind, @timeCommitted);
+        """;
+
+    private const string ClearLatestVersionSql =
+        """
+        UPDATE dbo.ObjectVersion
+        SET IsLatest = 0
+        WHERE TenantId = @tenantId AND EhrId = @ehrId AND ObjectUid = @objectUid AND IsLatest = 1;
+        """;
+
+    private const string InsertObjectVersionSql =
+        """
+        INSERT INTO dbo.ObjectVersion (
+            TenantId, EhrId, ObjectUid, TrunkVersion, VersionUid, PrecedingVersionUid, ContributionUid,
+            ContributionOrdinal, AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest)
+        VALUES (
+            @tenantId, @ehrId, @objectUid, @trunkVersion, @versionUid, @precedingVersionUid, @contributionUid,
+            @contributionOrdinal, @auditJson, @lifecycleState, @timeCommitted, @dataJson, 1);
+        """;
+
+    private const string DeleteSubjectLinkSql =
+        """
+        DELETE FROM dbo.SubjectLink
+        WHERE TenantId = @tenantId AND EhrId = @ehrId;
+        """;
+
+    private const string InsertSubjectLinkSql =
+        """
+        INSERT INTO dbo.SubjectLink (TenantId, EhrId, SubjectNamespace, SubjectId)
+        VALUES (@tenantId, @ehrId, @subjectNamespace, @subjectId);
+        """;
+
+    // A commit keeps the receipt's failed attempts and clears its last error; Attempts counts failures only.
+    private const string InsertCommittedReceiptSql =
+        """
+        INSERT INTO dbo.IngestionReceipt (
+            TenantId, SourceEndpoint, ResourceType, LogicalId, VersionId, State, Attempts, LastError, ContributionUid)
+        VALUES (@tenantId, @sourceEndpoint, @resourceType, @logicalId, @versionId, @state, 0, NULL, @contributionUid);
+        """;
+
+    private const string UpdateCommittedReceiptSql =
+        """
+        UPDATE dbo.IngestionReceipt
+        SET State = @state, LastError = NULL, ContributionUid = @contributionUid
+        WHERE TenantId = @tenantId AND ReceiptKey = @receiptKey;
+        """;
+
+    private const string UpsertAssociationSql =
+        """
+        UPDATE dbo.IngestionAssociation
+        SET EhrId = @ehrId, VersionedObjectUid = @versionedObjectUid
+        WHERE TenantId = @tenantId AND
+        """ + " " + ResourceKeyMatches + ";" +
+        """
+
+        IF @@ROWCOUNT = 0
+            INSERT INTO dbo.IngestionAssociation (TenantId, SourceEndpoint, ResourceType, LogicalId, EhrId, VersionedObjectUid)
+            VALUES (@tenantId, @sourceEndpoint, @resourceType, @logicalId, @ehrId, @versionedObjectUid);
+        """;
+
+    private const string UpsertCheckpointSql =
+        """
+        UPDATE dbo.IngestionCheckpoint
+        SET CheckpointTime = @checkpointTime
+        WHERE TenantId = @tenantId
+            AND SourceEndpointHash = CAST(HASHBYTES('SHA2_256', @sourceEndpoint) AS binary(32))
+            AND SourceEndpoint = @sourceEndpoint AND DATALENGTH(SourceEndpoint) = DATALENGTH(@sourceEndpoint);
+        IF @@ROWCOUNT = 0
+            INSERT INTO dbo.IngestionCheckpoint (TenantId, SourceEndpoint, CheckpointTime)
+            VALUES (@tenantId, @sourceEndpoint, @checkpointTime);
+        """;
+
+    /// <inheritdoc />
+    public async Task<CommitResult> CommitAsync(
+        TenantId tenantId, ContributionWrite contribution, IngestionWrite? ingestion, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(contribution);
+        TenantId.ThrowIfDefault(tenantId);
+        SourceAssociation? association = ingestion?.Association;
+        if (association is not null && association.EhrId != contribution.EhrId)
+        {
+            throw new ArgumentException(
+                $"The association is for EHR '{association.EhrId:D}', not the contribution's EHR '{contribution.EhrId:D}'.",
+                nameof(ingestion));
+        }
+
+        // Everything the commit reads from the caller's RM objects is captured here, once, before connecting: every
+        // check and every row then uses the captures, so a change to the caller's objects cannot make a check disagree
+        // with what is stored. Capturing outside the lock also means code the caller's objects run while being read
+        // (which may itself commit to this store) cannot wait on a lock this commit holds. The result is built here
+        // too, so nothing after the first write can throw except the database.
+        CapturedVersion[] versions = [.. contribution.Versions.Select(CapturedVersion.From)];
+        string auditJson = OpenEhrJson.Serialize(contribution.Audit);
+        var committed = new CommitResult.Committed(new ContributionRecord(
+            contribution.Uid,
+            contribution.EhrId,
+            OpenEhrJson.Deserialize<AuditDetails>(auditJson),
+            versions.Select(v => new ContributionVersionRef(ObjectVersionId.Parse(v.Uid), v.Kind)).ToArray(),
+            contribution.TimeCommitted));
+
+        return await RunInWriteTransactionAsync(
+            tenantId,
+            async (transaction, ct) =>
+            {
+                if (association is not null)
+                {
+                    await ValidateAssociationTargetAsync(transaction, tenantId, contribution, association, ct);
+                }
+
+                CommitResult? failure = await CheckContributionAsync(transaction, tenantId, contribution, versions, ct);
+                if (failure is not null)
+                {
+                    return failure;
+                }
+
+                StoredReceipt? receipt = ingestion is null
+                    ? null
+                    : await ReadFirstOrDefaultAsync(
+                        transaction, tenantId, SelectReceiptSql, ReadReceipt, ct, ReceiptKeyParameters(ingestion.Receipt));
+                if (receipt is { State: ReceiptState.Committed })
+                {
+                    return new CommitResult.ReceiptAlreadyCommitted(ingestion!.Receipt);
+                }
+
+                await WriteContributionAsync(transaction, tenantId, contribution, auditJson, versions, ct);
+                if (ingestion is not null)
+                {
+                    await WriteIngestionAsync(transaction, tenantId, ingestion, receipt, contribution.Uid, ct);
+                }
+
+                return committed;
+            },
+            cancellationToken);
+    }
+
+    // A programmer error, so it throws rather than returning a typed failure.
+    private static async Task ValidateAssociationTargetAsync(
+        SqlTransaction transaction,
+        TenantId tenantId,
+        ContributionWrite contribution,
+        SourceAssociation association,
+        CancellationToken cancellationToken)
+    {
+        bool inContribution = contribution.Versions.Any(v => v.VersionedObjectUid == association.VersionedObjectUid);
+        if (inContribution
+            || await ExistsAsync(
+                transaction,
+                tenantId,
+                SelectVersionedObjectSql,
+                cancellationToken,
+                SqlParameters.UniqueIdentifier("@ehrId", contribution.EhrId),
+                SqlParameters.UniqueIdentifier("@objectUid", association.VersionedObjectUid)))
+        {
+            return;
+        }
+
+        throw new ArgumentException(
+            $"The association targets versioned object '{association.VersionedObjectUid:D}', which is neither in the contribution nor in EHR '{contribution.EhrId:D}'.",
+            nameof(association));
+    }
+
+    /// <summary>
+    /// Checks the contribution's preconditions in the order the port documents, against the stored state only: the
+    /// versions of one contribution are not checked against each other.
+    /// </summary>
+    private static async Task<CommitResult?> CheckContributionAsync(
+        SqlTransaction transaction,
+        TenantId tenantId,
+        ContributionWrite contribution,
+        CapturedVersion[] versions,
+        CancellationToken cancellationToken)
+    {
+        Guid ehrId = contribution.EhrId;
+        if (await ExistsAsync(
+                transaction,
+                tenantId,
+                ContributionExistsSql,
+                cancellationToken,
+                SqlParameters.UniqueIdentifier("@contributionUid", contribution.Uid)))
+        {
+            return new CommitResult.ContributionAlreadyExists(contribution.Uid);
+        }
+
+        // The data column may be NULL, so the row is mapped to a one-element array to tell "no EHR" from "no status".
+        string?[]? ehrStatus = await ReadFirstOrDefaultAsync(
+            transaction,
+            tenantId,
+            SelectEhrStatusDataSql,
+            static reader => new[] { reader.GetNullableString(0) },
+            cancellationToken,
+            SqlParameters.UniqueIdentifier("@ehrId", ehrId));
+        if (contribution.NewEhr is not null)
+        {
+            if (ehrStatus is not null)
+            {
+                return new CommitResult.EhrAlreadyExists(ehrId);
+            }
+        }
+        else if (ehrStatus is null)
+        {
+            return new CommitResult.EhrNotFound(ehrId);
+        }
+
+        // The status the EHR had before this contribution decides, even when the contribution changes it; a new EHR has
+        // none before, so the captured status it is created with decides.
+        if (contribution.RequiresModifiableEhr)
+        {
+            bool modifiable = ehrStatus is null
+                ? versions.Single(v => v.Kind == VersionedObjectKind.EhrStatus && v.Operation == VersionOperation.Create).EhrIsModifiable
+                : OpenEhrJson.Deserialize<EhrStatus>(
+                    ehrStatus[0] ?? throw new InvalidOperationException($"EHR '{ehrId:D}' has no stored EHR_STATUS data."))
+                    .IsModifiable == true;
+            if (!modifiable)
+            {
+                return new CommitResult.EhrNotModifiable(ehrId);
+            }
+        }
+
+        foreach (CapturedVersion version in versions)
+        {
+            CommitResult? failure = await CheckVersionAsync(transaction, tenantId, ehrId, version, cancellationToken);
+            if (failure is not null)
+            {
+                return failure;
+            }
+        }
+
+        // The subjects are the ones captured with the versions' JSON, so the link checked is the one the stored status names.
+        foreach (CapturedVersion version in versions)
+        {
+            if (version.Subject is not { } subject)
+            {
+                continue;
+            }
+
+            Guid? linkedEhrId = await ReadFirstOrDefaultAsync<Guid?>(
+                transaction,
+                tenantId,
+                FindEhrIdBySubjectSql,
+                static reader => reader.GetGuid(0),
+                cancellationToken,
+                SqlParameters.NVarCharMax("@subjectNamespace", subject.Namespace),
+                SqlParameters.NVarCharMax("@subjectId", subject.Id));
+            if (linkedEhrId is { } linked && linked != ehrId)
+            {
+                return new CommitResult.SubjectAlreadyLinked(subject, linked);
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<CommitResult?> CheckVersionAsync(
+        SqlTransaction transaction, TenantId tenantId, Guid ehrId, CapturedVersion version, CancellationToken cancellationToken)
+    {
+        if (version.Operation == VersionOperation.Create)
+        {
+            // Object uids are unique across the tenant's EHRs.
+            return await ExistsAsync(
+                transaction,
+                tenantId,
+                VersionedObjectExistsSql,
+                cancellationToken,
+                SqlParameters.UniqueIdentifier("@objectUid", version.ObjectUid))
+                ? new CommitResult.VersionedObjectAlreadyExists(version.ObjectUid)
+                : null;
+        }
+
+        LatestVersionState? latest = await ReadFirstOrDefaultAsync(
+            transaction,
+            tenantId,
+            SelectLatestVersionStateSql,
+            static reader => new LatestVersionState(
+                (VersionedObjectKind)reader.GetByte(0), reader.GetString(1), reader.GetInt32(2), reader.GetString(3)),
+            cancellationToken,
+            SqlParameters.UniqueIdentifier("@ehrId", ehrId),
+            SqlParameters.UniqueIdentifier("@objectUid", version.ObjectUid));
+        if (latest is null)
+        {
+            return new CommitResult.VersionedObjectNotFound(version.ObjectUid);
+        }
+
+        if (latest.Kind != version.Kind)
+        {
+            return new CommitResult.KindMismatch(version.ObjectUid);
+        }
+
+        // Compared here, ordinally, rather than in SQL: the uid is the caller's text, which must match exactly.
+        if (!string.Equals(latest.Uid, version.PrecedingUid, StringComparison.Ordinal))
+        {
+            ObjectVersionId latestUid = ObjectVersionId.Parse(latest.Uid);
+            return version.Operation == VersionOperation.Delete
+                ? new CommitResult.NotLatest(version.ObjectUid, latestUid)
+                : new CommitResult.VersionConflict(version.ObjectUid, latestUid);
+        }
+
+        // Only after the stale check: a delete following a version other than the latest is NotLatest even when the
+        // latest is a deletion.
+        if (version.Operation == VersionOperation.Delete && latest.LifecycleState == OpenEhrTerms.LifecycleDeleted)
+        {
+            return new CommitResult.AlreadyDeleted(version.ObjectUid, ObjectVersionId.Parse(latest.Uid));
+        }
+
+        // A programmer error, not a precondition: the caller built the new uid from the latest version it just matched.
+        return version.TrunkVersion == latest.TrunkVersion + 1
+            ? null
+            : throw new ArgumentException(
+                $"Version '{version.Uid}' must be trunk version {latest.TrunkVersion + 1}, the one after '{latest.Uid}'.",
+                nameof(version));
+    }
+
+    private static async Task WriteContributionAsync(
+        SqlTransaction transaction,
+        TenantId tenantId,
+        ContributionWrite contribution,
+        string auditJson,
+        CapturedVersion[] versions,
+        CancellationToken cancellationToken)
+    {
+        Guid ehrId = contribution.EhrId;
+        SqlParameter EhrIdParameter() => SqlParameters.UniqueIdentifier("@ehrId", ehrId);
+        if (contribution.NewEhr is { } newEhr)
+        {
+            Guid statusUid = versions
+                .Single(v => v.Kind == VersionedObjectKind.EhrStatus && v.Operation == VersionOperation.Create)
+                .ObjectUid;
+            await ExecuteAsync(
+                transaction,
+                tenantId,
+                InsertEhrSql,
+                cancellationToken,
+                EhrIdParameter(),
+                SqlParameters.NVarCharMax("@systemId", newEhr.SystemId),
+                SqlParameters.DateTime2Utc("@timeCreated", newEhr.TimeCreated),
+                SqlParameters.UniqueIdentifier("@ehrStatusUid", statusUid));
+        }
+
+        await ExecuteAsync(
+            transaction,
+            tenantId,
+            InsertContributionSql,
+            cancellationToken,
+            EhrIdParameter(),
+            SqlParameters.UniqueIdentifier("@contributionUid", contribution.Uid),
+            SqlParameters.NVarCharMax("@auditJson", auditJson),
+            SqlParameters.DateTime2Utc("@timeCommitted", contribution.TimeCommitted));
+
+        for (int ordinal = 0; ordinal < versions.Length; ordinal++)
+        {
+            CapturedVersion version = versions[ordinal];
+            SqlParameter ObjectUidParameter() => SqlParameters.UniqueIdentifier("@objectUid", version.ObjectUid);
+            await (version.Operation == VersionOperation.Create
+                ? ExecuteAsync(
+                    transaction,
+                    tenantId,
+                    InsertVersionedObjectSql,
+                    cancellationToken,
+                    EhrIdParameter(),
+                    ObjectUidParameter(),
+                    SqlParameters.TinyInt("@kind", (byte)version.Kind),
+                    SqlParameters.DateTime2Utc("@timeCommitted", version.TimeCommitted))
+                : ExecuteAsync(transaction, tenantId, ClearLatestVersionSql, cancellationToken, EhrIdParameter(), ObjectUidParameter()));
+
+            await ExecuteAsync(
+                transaction,
+                tenantId,
+                InsertObjectVersionSql,
+                cancellationToken,
+                EhrIdParameter(),
+                ObjectUidParameter(),
+                SqlParameters.Int("@trunkVersion", version.TrunkVersion),
+                SqlParameters.NVarCharMax("@versionUid", version.Uid),
+                SqlParameters.NVarCharMax("@precedingVersionUid", version.PrecedingUid),
+                SqlParameters.UniqueIdentifier("@contributionUid", contribution.Uid),
+                SqlParameters.Int("@contributionOrdinal", ordinal),
+                SqlParameters.NVarCharMax("@auditJson", version.AuditJson),
+                SqlParameters.NVarCharMax("@lifecycleState", version.LifecycleState),
+                SqlParameters.DateTime2Utc("@timeCommitted", version.TimeCommitted),
+                SqlParameters.NVarCharMax("@dataJson", version.DataJson));
+
+            // AQL reads the node rows of live composition versions; a deletion has no data to index.
+            if (version is { Kind: VersionedObjectKind.Composition, DataJson: { } compositionJson })
+            {
+                await SqlCompositionNodeIndex.InsertAsync(
+                    transaction.Connection,
+                    transaction,
+                    tenantId,
+                    ehrId,
+                    version.ObjectUid,
+                    version.TrunkVersion,
+                    compositionJson,
+                    cancellationToken);
+            }
+
+            // Every EHR_STATUS version replaces the EHR's subject link with the one it names, possibly none.
+            if (version.Kind == VersionedObjectKind.EhrStatus)
+            {
+                await ExecuteAsync(transaction, tenantId, DeleteSubjectLinkSql, cancellationToken, EhrIdParameter());
+                if (version.Subject is { } subject)
+                {
+                    await ExecuteAsync(
+                        transaction,
+                        tenantId,
+                        InsertSubjectLinkSql,
+                        cancellationToken,
+                        EhrIdParameter(),
+                        SqlParameters.NVarCharMax("@subjectNamespace", subject.Namespace),
+                        SqlParameters.NVarCharMax("@subjectId", subject.Id));
+                }
+            }
+        }
+    }
+
+    private static async Task WriteIngestionAsync(
+        SqlTransaction transaction,
+        TenantId tenantId,
+        IngestionWrite ingestion,
+        StoredReceipt? receipt,
+        Guid contributionUid,
+        CancellationToken cancellationToken)
+    {
+        SqlParameter[] committedReceipt =
+        [
+            SqlParameters.TinyInt("@state", (byte)ReceiptState.Committed),
+            SqlParameters.UniqueIdentifier("@contributionUid", contributionUid),
+        ];
+        await (receipt is null
+            ? ExecuteAsync(
+                transaction,
+                tenantId,
+                InsertCommittedReceiptSql,
+                cancellationToken,
+                [.. ReceiptKeyParameters(ingestion.Receipt), .. committedReceipt])
+            : ExecuteAsync(
+                transaction,
+                tenantId,
+                UpdateCommittedReceiptSql,
+                cancellationToken,
+                [SqlParameters.BigInt("@receiptKey", receipt.ReceiptKey), .. committedReceipt]));
+
+        if (ingestion.Association is { } association)
+        {
+            await ExecuteAsync(
+                transaction,
+                tenantId,
+                UpsertAssociationSql,
+                cancellationToken,
+                [
+                    .. ResourceKeyParameters(association.Key),
+                    SqlParameters.UniqueIdentifier("@ehrId", association.EhrId),
+                    SqlParameters.UniqueIdentifier("@versionedObjectUid", association.VersionedObjectUid),
+                ]);
+        }
+
+        if (ingestion.Checkpoint is { } checkpoint)
+        {
+            await ExecuteAsync(
+                transaction,
+                tenantId,
+                UpsertCheckpointSql,
+                cancellationToken,
+                SqlParameters.NVarCharMax("@sourceEndpoint", ingestion.Receipt.Resource.SourceEndpoint),
+                SqlParameters.DateTime2Utc("@checkpointTime", checkpoint));
+        }
+    }
+
+    private static async Task<bool> ExistsAsync(
+        SqlTransaction transaction,
+        TenantId tenantId,
+        string sql,
+        CancellationToken cancellationToken,
+        params SqlParameter[] parameters) =>
+        await ReadFirstOrDefaultAsync(transaction, tenantId, sql, static _ => true, cancellationToken, parameters);
+
+    /// <summary>Runs a tenant-scoped query in the transaction and maps its first row, or returns the default.</summary>
+    private static async Task<T?> ReadFirstOrDefaultAsync<T>(
+        SqlTransaction transaction,
+        TenantId tenantId,
+        string sql,
+        Func<SqlDataReader, T> map,
+        CancellationToken cancellationToken,
+        params SqlParameter[] parameters)
+    {
+        await using SqlCommand command = CreateCommand(transaction, tenantId, sql, parameters);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? map(reader) : default;
+    }
+
+    private static async Task ExecuteAsync(
+        SqlTransaction transaction,
+        TenantId tenantId,
+        string sql,
+        CancellationToken cancellationToken,
+        params SqlParameter[] parameters)
+    {
+        await using SqlCommand command = CreateCommand(transaction, tenantId, sql, parameters);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>The latest version of a versioned object, as far as the commit checks need it.</summary>
+    private sealed record LatestVersionState(VersionedObjectKind Kind, string Uid, int TrunkVersion, string LifecycleState);
+
+    /// <summary>
+    /// A version write as the commit stores it: the uids as text and the audit and data as canonical JSON, read from the
+    /// caller's objects once. The modifiability and subject are read back from the captured JSON, so the checks and the
+    /// subject link agree with the status that is stored.
+    /// </summary>
+    private sealed record CapturedVersion(
+        VersionedObjectKind Kind,
+        Guid ObjectUid,
+        VersionOperation Operation,
+        string Uid,
+        int TrunkVersion,
+        string? PrecedingUid,
+        string AuditJson,
+        string LifecycleState,
+        DateTimeOffset TimeCommitted,
+        string? DataJson,
+        bool EhrIsModifiable,
+        SubjectKey? Subject)
+    {
+        /// <exception cref="OpenEhrJsonException">The audit or data has no canonical JSON form.</exception>
+        /// <exception cref="ArgumentException">
+        /// The captured data's root uid is not an OBJECT_VERSION_ID equal to the version uid, or the status was changed
+        /// after the write was built so that its subject external reference lacks a namespace or id value.
+        /// </exception>
+        public static CapturedVersion From(VersionWrite write)
+        {
+            Locatable? data = write.Data;
+            string? dataJson = data is null ? null : OpenEhrJson.Serialize(data);
+            Locatable? snapshot = dataJson is null ? null : ReadData(write.Kind, dataJson);
+            ObjectVersionId uid = write.Uid;
+
+            // ADR 2612: the stored content's uid is the version uid; content that disagrees (or names none) is refused.
+            if (snapshot is not null
+                && !(snapshot.Uid is ObjectVersionId contentUid && string.Equals(contentUid.Value, uid.Value, StringComparison.Ordinal)))
+            {
+                throw new ArgumentException(
+                    "The data's root uid is not the version uid: it must be an OBJECT_VERSION_ID with the same value.",
+                    nameof(write));
+            }
+
+            EhrStatus? status = snapshot as EhrStatus;
+            SubjectKey? subject = null;
+            if (status is not null && !SubjectKey.TryFromEhrStatus(status, out subject))
+            {
+                throw new ArgumentException(
+                    "The EHR_STATUS subject external reference was changed after the write was built and no longer has both a namespace and an id value.",
+                    nameof(write));
+            }
+
+            return new(
+                write.Kind,
+                write.VersionedObjectUid,
+                write.Operation,
+                uid.Value!,
+                uid.TrunkVersion,
+                write.ExpectedPrecedingVersionUid?.Value,
+                OpenEhrJson.Serialize(write.CommitAudit),
+                write.LifecycleState,
+                write.TimeCommitted,
+                dataJson,
+                status is { IsModifiable: true },
+                subject);
+        }
+    }
+}
