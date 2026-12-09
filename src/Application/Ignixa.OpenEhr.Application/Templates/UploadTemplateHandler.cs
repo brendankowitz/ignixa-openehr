@@ -1,0 +1,58 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Globalization;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Templates;
+using Medino;
+
+namespace Ignixa.OpenEhr.Application.Templates;
+
+/// <summary>
+/// Handles <see cref="UploadTemplateCommand"/>. The OPT is parsed (UTF-8, within the parser's default size limit; the
+/// parser rejects a blank template id) and must name a non-blank concept; otherwise the command is
+/// <see cref="OpenEhrProblem.Invalid"/>. The XML is
+/// stored exactly as received. A template the parser reads with warnings (<see cref="OperationalTemplate.Issues"/>, for
+/// example children outside any attribute) is accepted, as the CNF corpus requires of its valid templates; its warnings are
+/// reported by <see cref="TemplateValidator"/>, so every composition commit against it is
+/// <see cref="OpenEhrProblem.Unprocessable"/>. A template id already used in the tenant is
+/// <see cref="OpenEhrProblem.AlreadyExists"/> and the stored template is kept.
+/// </summary>
+public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider timeProvider)
+    : IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>
+{
+    private readonly ITemplateStore _templates = templates ?? throw new ArgumentNullException(nameof(templates));
+    private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+
+    public async Task<OpenEhrResult<TemplateView>> HandleAsync(UploadTemplateCommand request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.OptXml);
+        OperationalTemplate template;
+        try
+        {
+            template = TemplateCatalog.Parse(request.OptXml);
+        }
+        catch (OperationalTemplateParseException ex)
+        {
+            // An OPT is not patient data, so the parser's reason may be reported; it names the element and rule.
+            return new OpenEhrProblem.Invalid([string.Create(
+                CultureInfo.InvariantCulture,
+                $"The template is not a valid OPT 1.4 document (line {ex.LineNumber}, position {ex.LinePosition}): {ex.Reason}")]);
+        }
+
+        // The parser rejects a blank template id; a blank concept is left to the caller (CNF counts it invalid).
+        if (string.IsNullOrWhiteSpace(template.Concept))
+        {
+            return new OpenEhrProblem.Invalid(["The template's concept is blank."]);
+        }
+
+        var record = new TemplateRecord(
+            template.TemplateId, request.OptXml, template.Concept, template.Definition.ArchetypeId, _timeProvider.GetUtcNow());
+        return await _templates.AddAsync(request.TenantId, record, cancellationToken)
+            ? TemplateView.From(record)
+            : new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant.");
+    }
+}

@@ -5,6 +5,7 @@
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
@@ -48,6 +49,10 @@ public sealed class ApplicationHarness
         GetVersion = new GetVersionHandler(Store, Store);
         CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time);
         GetContribution = new GetContributionHandler(Store, Store);
+        UploadTemplate = new UploadTemplateHandler(Store, Time);
+        ListTemplates = new ListTemplatesHandler(Store);
+        GetTemplate = new GetTemplateHandler(Store);
+        Templates = new TemplateCatalog(Store);
     }
 
     public OpenEhrApplicationOptions Options { get; }
@@ -60,6 +65,9 @@ public sealed class ApplicationHarness
     public RecordingUnitOfWork UnitOfWork { get; }
 
     public ManualTimeProvider Time { get; }
+
+    /// <summary>Gets the parsed-template catalog over <see cref="Store"/> that the composition writers validate against.</summary>
+    public TemplateCatalog Templates { get; }
 
     public CreateEhrHandler CreateEhr { get; }
 
@@ -90,6 +98,12 @@ public sealed class ApplicationHarness
     public CommitContributionHandler CommitContribution { get; }
 
     public GetContributionHandler GetContribution { get; }
+
+    public UploadTemplateHandler UploadTemplate { get; }
+
+    public ListTemplatesHandler ListTemplates { get; }
+
+    public GetTemplateHandler GetTemplate { get; }
 
     public static DvCodedText OpenEhrCoded(string code, string rubric) =>
         new()

@@ -1,0 +1,149 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Domain;
+
+namespace Ignixa.OpenEhr.Application.Tests.Templates;
+
+/// <summary>
+/// Template provisioning (<c>/definition/template/adl1.4</c>): upload, list and get, per tenant. Every valid CNF template
+/// is accepted (the one the parser reads with a warning included) and every invalid one is rejected.
+/// </summary>
+public sealed class TemplateProvisioningTests
+{
+    private const string MinimalEvaluation = "valid_templates/minimal/minimal_evaluation.opt";
+    private const string Marker = "Zq7Secret";
+    private static readonly TenantId TenantA = ApplicationHarness.TenantA;
+    private static readonly TenantId TenantB = ApplicationHarness.TenantB;
+    private readonly ApplicationHarness _app = new();
+
+    [Fact]
+    public async Task GivenValidCnfTemplate_WhenUploading_ThenTheViewDescribesIt()
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, CnfFixtures.TemplateXml(MinimalEvaluation));
+
+        result.Value.ShouldBe(new TemplateView(
+            "minimal_evaluation.en.v1", "Minimal evaluation", "openEHR-EHR-COMPOSITION.minimal.v1", _app.Time.Now));
+    }
+
+    [Theory]
+    [MemberData(nameof(CnfFixtures.ValidTemplateNames), MemberType = typeof(CnfFixtures))]
+    public async Task GivenEveryValidCnfTemplate_WhenUploading_ThenItIsProvisioned(string name)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, CnfFixtures.TemplateXml(name));
+
+        TemplateDocument stored = (await GetAsync(TenantA, result.Value.TemplateId)).Value;
+        stored.Template.ShouldBe(result.Value);
+    }
+
+    [Fact]
+    public void GivenTestOutput_WhenEnumeratingCnfTemplates_ThenEveryVendoredTemplateIsPresent()
+    {
+        CnfFixtures.ValidTemplates.Count.ShouldBe(CnfFixtures.ValidTemplateCount);
+        CnfFixtures.InvalidTemplates.Count.ShouldBe(CnfFixtures.InvalidTemplateCount);
+    }
+
+    [Theory]
+    [MemberData(nameof(CnfFixtures.InvalidTemplateNames), MemberType = typeof(CnfFixtures))]
+    public async Task GivenEveryInvalidCnfTemplate_WhenUploading_ThenInvalidAndNothingIsStored(string name)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, CnfFixtures.TemplateXml(name));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldNotBeNullOrWhiteSpace();
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenMalformedXml_WhenUploading_ThenTheErrorNamesTheLineAndPosition()
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, "<template xmlns=\"http://schemas.openehr.org/v1\">\n  <concept>");
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldStartWith("The template is not a valid OPT 1.4 document (line 2, position ");
+    }
+
+    [Theory]
+    [InlineData("<value>minimal_evaluation.en.v1</value>", "<value>   </value>")]
+    [InlineData("<concept>Minimal evaluation</concept>", "<concept> </concept>")]
+    public async Task GivenBlankTemplateIdOrConcept_WhenUploading_ThenInvalid(string original, string blank)
+    {
+        string xml = CnfFixtures.TemplateXml(MinimalEvaluation);
+        xml.ShouldContain(original);
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml.Replace(original, blank, StringComparison.Ordinal));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenUploadedTemplate_WhenUploadingTheSameTemplateIdAgain_ThenAlreadyExistsAndTheFirstIsKept()
+    {
+        string first = CnfFixtures.TemplateXml(MinimalEvaluation);
+        string second = first.Replace("<concept>Minimal evaluation</concept>", "<concept>Second</concept>", StringComparison.Ordinal);
+        await UploadAsync(TenantA, first);
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, second);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant."));
+        TemplateDocument stored = (await GetAsync(TenantA, "minimal_evaluation.en.v1")).Value;
+        stored.OptXml.ShouldBe(first);
+        stored.Template.Concept.ShouldBe("Minimal evaluation");
+    }
+
+    [Fact]
+    public async Task GivenUploadedTemplates_WhenListing_ThenTheyAreOrderedByTemplateIdOrdinally()
+    {
+        await UploadAsync(TenantA, CnfFixtures.TemplateXml("valid_templates/minimal/minimal_observation.opt"));
+        await UploadAsync(TenantA, CnfFixtures.TemplateXml(MinimalEvaluation));
+        await UploadAsync(TenantA, CnfFixtures.TemplateXml("valid_templates/all_types/Test_all_types_v2.opt"));
+
+        IReadOnlyList<TemplateView> listed = (await ListAsync(TenantA)).Value;
+
+        // Ordinal: upper case sorts before lower case.
+        listed.Select(t => t.TemplateId).ShouldBe(["Test_all_types_v2", "minimal_evaluation.en.v1", "minimal_observation.en.v1"]);
+    }
+
+    [Fact]
+    public async Task GivenUploadedTemplate_WhenGetting_ThenTheViewAndTheXmlAsUploadedAreReturned()
+    {
+        string xml = CnfFixtures.TemplateXml(MinimalEvaluation);
+        TemplateView uploaded = (await UploadAsync(TenantA, xml)).Value;
+
+        TemplateDocument document = (await GetAsync(TenantA, "minimal_evaluation.en.v1")).Value;
+
+        document.Template.ShouldBe(uploaded);
+        document.OptXml.ShouldBe(xml);
+    }
+
+    [Fact]
+    public async Task GivenUnknownTemplateId_WhenGetting_ThenNotFoundWithoutTheId()
+    {
+        OpenEhrResult<TemplateDocument> result = await GetAsync(TenantA, Marker);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotFound("The tenant has no template with this template id."));
+    }
+
+    [Fact]
+    public async Task GivenTemplateInTenantA_WhenTenantBListsGetsAndUploadsIt_ThenTenantBDoesNotSeeTenantAsTemplate()
+    {
+        string xml = CnfFixtures.TemplateXml(MinimalEvaluation);
+        await UploadAsync(TenantA, xml);
+
+        (await ListAsync(TenantB)).Value.ShouldBeEmpty();
+        (await GetAsync(TenantB, "minimal_evaluation.en.v1")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        (await UploadAsync(TenantB, xml)).Value.TemplateId.ShouldBe("minimal_evaluation.en.v1");
+        (await ListAsync(TenantA)).Value.ShouldHaveSingleItem();
+    }
+
+    private Task<OpenEhrResult<TemplateView>> UploadAsync(TenantId tenantId, string optXml) =>
+        _app.UploadTemplate.HandleAsync(new UploadTemplateCommand(tenantId, optXml), CancellationToken.None);
+
+    private Task<OpenEhrResult<IReadOnlyList<TemplateView>>> ListAsync(TenantId tenantId) =>
+        _app.ListTemplates.HandleAsync(new ListTemplatesQuery(tenantId), CancellationToken.None);
+
+    private Task<OpenEhrResult<TemplateDocument>> GetAsync(TenantId tenantId, string templateId) =>
+        _app.GetTemplate.HandleAsync(new GetTemplateQuery(tenantId, templateId), CancellationToken.None);
+}
