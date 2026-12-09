@@ -58,8 +58,14 @@ retained inner message. XML reader error text is opaque and treated as one field
 does not govern the framework's own allocation of an exception before the parser catches it.
 
 Each validation allows 100,000 work units by default, shared across constraint attributes,
-collection traversal, alternative match attempts, and occurrence assignment (setup, graph
-allocation, and searches). Reference preflight and on-demand resolution use the same limit:
+collection traversal, alternative match attempts, occurrence assignment (setup, graph
+allocation, and searches), structural uniqueness, slot assertions, quantity rows, and scans of
+caller-supplied exact-membership lists. Parsed membership lists are indexed and cost no extra units.
+Before each regex match, the validator charges one unit plus one per 64 UTF-16 code units of input
+(rounded up), for both primitive values and slot assertions. This bounds aggregate match work in
+the same work units as traversal; it is not a deadline or a bound on cold pattern compilation.
+ISO 8601 parsing, archetype id parsing, and hashing are not size-debited. Reference preflight
+and on-demand resolution use the same limit:
 one unit per declaration visited in preflight, reference followed, target path step, and
 candidate attribute or child inspected, plus one unit per character of each target path parsed.
 Attribute descent uses the selected declaration directly; by-name descent uses an immutable
@@ -92,10 +98,26 @@ budget adds a cumulative limit without removing the per-composition limit.
   Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
   specific include list but does not override it; a specific exclusion still denies a match,
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
-- String patterns must be valid standalone .NET regexes. The validator caches the compiled whole-string
-  matcher for the lifetime of each constraint, with a 100 ms match timeout. Only `ACTIVITY.action_archetype_id`
+- String patterns must be valid standalone .NET regexes and supported by the nonbacktracking engine,
+  which matches in linear time in the input length for a fixed pattern. Constructs the engine cannot
+  handle, such as backreferences or lookarounds, report `unsupported-constraint`. The validator creates the whole-string matcher
+  at most once per constraint, including when the syntax is unsupported (that outcome is cached too, and
+  concurrent first checks share one compilation), and keeps it only as long as the constraint is reachable.
+  Matching uses the input-length debit above rather than a wall-clock timeout, so machine load does
+  not turn a match into an unsupported result. Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
+  List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on
+  both the primitive and archetype-slot paths. Every parsed exact-membership list (`C_STRING`, `C_INTEGER`,
+  `C_REAL`, `C_CODE_PHRASE` code lists and `C_DV_ORDINAL` rows) is read-only, keeps document order,
+  duplicates and empty entries, and is indexed once at parse time, so each checked value costs one lookup
+  rather than a scan of the entries: a hash lookup for strings and code lists, and a binary search over
+  a private sorted copy for integers, reals and ordinal rows (at most floor(log2 n) + 1 comparisons;
+  the list a caller sees is never reordered). Reals use `double.Equals` (`-0.0` equals `0.0`, `NaN` is
+  rejected earlier); an ordinal matches only when value, terminology and code all equal a row. A list that a
+  caller constructs keeps its supplied list and is scanned as supplied, one work unit per entry examined.
+  Quantity rows are ranges and are scanned, one unit per row examined, and each slot assertion evaluated costs
+  one unit. The duplicate-temporal-finding scan costs one unit per finding the branch already holds.
   Temporal checks use the RM ISO
   8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
   values from the beginning of their stated precision and normalize explicit offsets. If only one
@@ -114,7 +136,12 @@ budget adds a cumulative limit without removing the per-composition limit.
   of insertion order. Numbers use exact, same-type CLR value equality, with no tolerance or coercion.
   Compatible interval storage closures compare by their actual bounds and flags when a bound is present.
   Uniqueness comparison is local to the collection: it stops at depth 128, at 100,000 comparison work
-  units, or when separate cycles prevent establishing equality. Outside a uniqueness check, unrelated
+  units, or when separate cycles prevent establishing equality. Each comparison (including every prior
+  member it is compared against, each nested object, RM attribute and list element) and each map entry
+  also spends one walk work unit at the collection path, so it counts against `MaxWorkUnits`, a shared
+  `TemplateValidationWorkBudget` and cancellation; the local 100,000 limit and its finding are
+  unchanged and take precedence: a map's entry count is debited to the shared budget only after the
+  local limit has admitted it. Outside a uniqueness check, unrelated
   RM fields are not visited; cycles or excessive depth in constrained data are reported.
 
 ### CNF evidence
