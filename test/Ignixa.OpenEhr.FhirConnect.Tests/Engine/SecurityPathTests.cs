@@ -16,6 +16,51 @@ public class SecurityPathTests
     private const string Label = "- name: label\n  with: { fhir: '$resource.meta.security.code', value: TEST }";
 
     [Theory]
+    [InlineData("subject", "Patient", false)]
+    [InlineData("subject", "Patient", true)]
+    [InlineData("specimen", "Specimen", false)]
+    [InlineData("specimen", "Specimen", true)]
+    public void GivenACopyAndACommittedContainedLabel_WhenItsSingletonLinkIsReplaced_ThenTheOwnerIsNotReleased(string field, string type, bool replace)
+    {
+        var mappings = $$"""
+            - name: first
+              with: { fhir: '$resource.{{field}}' }
+              reference:
+                resourceType: {{type}}
+                mappings:
+                  - name: copy
+                    with: { fhir: '$resource.code.text', value: 'sample copy' }
+                  - name: label
+                    with: { fhir: '$fhirRoot.meta.security.code', value: R }
+            """;
+        if (replace)
+        {
+            mappings += "\n" + $$"""
+                - name: second
+                  with: { fhir: '$resource.{{field}}' }
+                  reference:
+                    resourceType: {{type}}
+                    mappings:
+                      - name: id
+                        with: { fhir: '$fhirRoot.id', value: x2 }
+                """;
+        }
+
+        var result = Map(mappings);
+        if (replace)
+        {
+            AssertWithheld(result);
+            result.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).MappingName.ShouldBe("label");
+        }
+        else
+        {
+            var owner = SingleResource(result);
+            Text(owner, "code", "text").ShouldBe("sample copy");
+            owner["meta"]!["security"]!.ToJsonString().ShouldBe("""[{"code":"R"}]""");
+        }
+    }
+
+    [Theory]
     [InlineData("R", true)]
     [InlineData("bad  code", false)]
     public void GivenAValueCopiedFromAReferenceFrameToItsOwner_WhenTheContainedLabelFails_ThenTheObservationIsWithheld(string code, bool valid)

@@ -33,6 +33,7 @@ public sealed class FhirTargetWriter
     private readonly WriteNode _root;
     private readonly List<ContainedRef> _contained = [];
     private readonly ContainedIdentities _identities = new();
+    private readonly SecurityLabelLedger _labelLedger = new();
     private bool _built;
 
     private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
@@ -414,7 +415,8 @@ public sealed class FhirTargetWriter
         var labels = DetachForbiddenContainedMeta();
         var populated = PopulatedContained();
         Dictionary<ContainedRef, string> ids = [];
-        var emitOwner = ApplyContainedLabels(labels, populated);
+        Dictionary<WriteNode, WriteNode> duplicates = [];
+        var emitOwner = ApplyContainedLabels(labels, populated, duplicates);
         _journal.Commit();
         if (!emitOwner)
         {
@@ -426,6 +428,7 @@ public sealed class FhirTargetWriter
         var integrity = new LocalReferenceIntegrity(_issues, bundleEntry);
         var liftedNodes = labels.Select(label => label.Coding).ToHashSet();
         HashSet<JsonObject> liftedJson = [];
+        Dictionary<WriteNode, JsonObject> emittedLabels = [];
         var containedJson = new JsonArray();
         ResourceEmitter numbering = null!;
         numbering = new ResourceEmitter(contained =>
@@ -446,8 +449,13 @@ public sealed class FhirTargetWriter
             }
 
             return "#" + id;
-        }, integrity: integrity, onCoding: labels.Count == 0 ? null : (node, json) =>
+        }, integrity: integrity, onCoding: !_labelLedger.Any ? null : (node, json) =>
         {
+            if (node.Element?.Name == "security" && node.Parent is { } meta && IsResourceMeta(meta) && meta.Parent == _root)
+            {
+                emittedLabels[node] = json;
+            }
+
             if (liftedNodes.Contains(node))
             {
                 liftedJson.Add(json);
@@ -485,7 +493,7 @@ public sealed class FhirTargetWriter
                 integrity.TrimNumberedOrphans(resource);
             }
 
-            if (!CommittedSecurityLabel.Preserved(resource, CommittedSecurityLabel.FromTree(_root, ids), _issues))
+            if (_labelLedger.Any && !_labelLedger.Preserved(resource, ids, emittedLabels, duplicates, _issues))
             {
                 return false;
             }
@@ -649,6 +657,11 @@ public sealed class FhirTargetWriter
         }
 
         discarded = replaceContent && node.Type == "Reference" && DiscardContent(node, contained);
+        if (discarded)
+        {
+            _labelLedger.BeforeDestructiveChange(node, _journal);
+        }
+
         var slotElement = R4Schema.Element("Reference", "reference")!;
         var existing = node.Type is null ? null : node.FirstChild(slotElement, _ => true);
         if (existing?.Link == contained)
@@ -840,6 +853,7 @@ public sealed class FhirTargetWriter
     /// </summary>
     private bool TryPopulate(WriteNode node, FhirWriteTarget target)
     {
+        _labelLedger.Touch(node);
         List<WriteNode> pending = [];
         for (var current = node; current is { Populated: false }; current = current.Parent)
         {
@@ -928,7 +942,8 @@ public sealed class FhirTargetWriter
         return labels;
     }
 
-    private bool ApplyContainedLabels(List<(WriteNode Coding, string SourcePath)> labels, HashSet<ContainedRef> populated)
+    private bool ApplyContainedLabels(List<(WriteNode Coding, string SourcePath)> labels, HashSet<ContainedRef> populated,
+        Dictionary<WriteNode, WriteNode>? duplicates = null)
     {
         if (labels.Count == 0)
         {
@@ -953,14 +968,23 @@ public sealed class FhirTargetWriter
             _root.PopulationOrigin ??= meta.PopulationOrigin;
         }
 
-        var keys = meta.ChildrenOf("security").Where(label => label.Populated).Select(SecurityKey).ToHashSet();
+        Dictionary<(string? System, string? Code), WriteNode> keys = [];
+        foreach (var existing in meta.ChildrenOf("security").Where(n => n.Populated))
+        {
+            keys.TryAdd(SecurityKey(existing), existing);
+        }
+
         foreach (var (label, _) in labels)
         {
             var key = SecurityKey(label);
-            if (key.Code is null || keys.Add(key))
+            if (key.Code is null || keys.TryAdd(key, label))
             {
                 // Both positions are Meta.security: move the entire validated Coding, including extensions and primitive metadata.
                 meta.Attach(label);
+            }
+            else
+            {
+                duplicates?.Add(label, keys[key]);
             }
         }
 
@@ -1078,11 +1102,18 @@ public sealed class FhirTargetWriter
         var succeeded = false;
         try
         {
-            succeeded = !RefusedAsDiscarded(target, target.Origin, target.Path) && write();
-            return succeeded;
+            if (RefusedAsDiscarded(target, target.Origin, target.Path) || !write())
+            {
+                return false;
+            }
+
+            _labelLedger.RecordWrite(target.Node, _journal);
+            succeeded = true;
+            return true;
         }
         finally
         {
+            _labelLedger.EndWrite();
             Finish(succeeded);
             if (succeeded && !deferOrdinals)
             {

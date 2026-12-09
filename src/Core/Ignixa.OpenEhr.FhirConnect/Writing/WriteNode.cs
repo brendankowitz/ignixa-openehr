@@ -215,6 +215,30 @@ internal sealed class WriteNode
     /// <summary>Creates a detached, parentless occurrence of <paramref name="type"/> (a scratch tree used to validate a value).</summary>
     public WriteNode CreateDetachedRoot(string type) => new(_journal, null, null, type, []);
 
+    // Freeze populated content, including the identity (not a provisional number) of every linked
+    // Reference. Stored primitive values/metadata are owned clones and never mutated in place.
+    public WriteNode SnapshotContent()
+    {
+        return Copy(this, null);
+
+        static WriteNode Copy(WriteNode source, WriteNode? parent)
+        {
+            var copy = new WriteNode(source._journal, parent, parent is null ? null : source.Element, source.Type, [])
+            {
+                _populationOrigin = source._populationOrigin,
+                _value = source._value,
+                _primitiveElement = source._primitiveElement,
+                _link = source._link,
+            };
+            foreach (var (name, children) in source._children)
+            {
+                copy._children[name] = [.. children.Where(n => n.Populated).Select(n => Copy(n, copy))];
+            }
+
+            return copy;
+        }
+    }
+
     /// <summary>Returns the occurrences of element <paramref name="name"/> in creation order.</summary>
     public IReadOnlyList<WriteNode> ChildrenOf(string name) => _children.TryGetValue(name, out var children) ? children : [];
 

@@ -111,18 +111,28 @@ public class FhirTargetWriterContainedTests
         issue.Message.ShouldBe("label mapping: the contained meta.security label was moved to the container's meta.security");
     }
 
-    [Fact]
-    public void GivenADuplicateSecurityLabel_WhenBuilding_ThenTheOwnerCodingWinsBySystemAndCode()
+    [Theory]
+    [InlineData("Owner spelling", true)]
+    [InlineData("Child spelling", false)]
+    public void GivenADuplicateSecurityKey_WhenBuilding_ThenCoalescingMustPreserveTheEntireCommittedCoding(string display, bool preserved)
     {
         var writer = _session.Create("DiagnosticReport");
         var observation = Contained(writer, "Observation");
         Reference(writer, writer.Root, "result", observation);
         _session.Write(writer, observation.Root, "status", "final");
         SecurityLabel(writer, writer.Root, """{"system":"urn:first","code":"R","display":"Owner spelling"}""");
-        SecurityLabel(writer, observation.Root, """{"system":"urn:first","code":"R","display":"Child spelling"}""");
+        SecurityLabel(writer, observation.Root, $$"""{"system":"urn:first","code":"R","display":"{{display}}"}""");
         SecurityLabel(writer, observation.Root, """{"system":"urn:second","code":"R"}""");
 
-        writer.Build().ShouldNotBeNull()["meta"]!["security"]!.ShouldBeJson("""
+        var resource = writer.Build();
+        if (!preserved)
+        {
+            resource.ShouldBeNull();
+            _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(1);
+            return;
+        }
+
+        resource.ShouldNotBeNull()["meta"]!["security"]!.ShouldBeJson("""
             [{"system":"urn:first","code":"R","display":"Owner spelling"},{"system":"urn:second","code":"R"}]
             """);
         _session.Issues.Count.ShouldBe(2);

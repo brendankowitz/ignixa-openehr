@@ -14,6 +14,60 @@ public class CommittedSecurityLabelTests
     private const string ReferenceLabel = """{"extension":[{"url":"urn:test:label","valueReference":{"reference":"#1"}}]}""";
 
     [Theory]
+    [InlineData("component")]
+    [InlineData("meta")]
+    [InlineData("resource")]
+    [InlineData("predicate")]
+    public void GivenACommittedLabelAndAnUnrelatedRollback_WhenItsSourceIsDisplaced_ThenTheOriginalCommitmentStillWithholdsTheOwner(string write)
+    {
+        var session = new WriterSession();
+        var writer = session.Create("Observation");
+        session.Write(writer, writer.Root, "status", "final");
+        var child = writer.CreateContained("Patient", WriterSession.Origin).ShouldNotBeNull();
+        var subject = session.Resolve(writer, writer.Root, "subject");
+        writer.SetReference(subject, child).ShouldBeTrue();
+        const string Coding = """{"code":"R"}""";
+        switch (write)
+        {
+            case "component":
+                writer.SetPrimitive(writer.Resolve(child.Root, "meta.security.code", false, LabelOrigin).ShouldNotBeNull(), "R").ShouldBeTrue();
+                break;
+            case "meta":
+                writer.SetValue(writer.Resolve(child.Root, "meta", false, LabelOrigin).ShouldNotBeNull(), "Meta", JsonNode.Parse("""{"security":[{"code":"R"}]}""")!, null).ShouldBeTrue();
+                break;
+            case "resource":
+                writer.SetValue(writer.Resolve(child.Root, "", false, LabelOrigin).ShouldNotBeNull(), "Patient", JsonNode.Parse("""{"meta":{"security":[{"code":"R"}]}}""")!, null).ShouldBeTrue();
+                break;
+            default:
+                writer.SetPrimitive(writer.Resolve(child.Root, "meta.where(security.code='R').versionId", false, LabelOrigin).ShouldNotBeNull(), "one").ShouldBeTrue();
+                break;
+        }
+
+        // Stage an unrelated id on the owner and refuse the import at its conflicting status.
+        writer.SetValue(writer.Root, "Observation", JsonNode.Parse("""{"id":"staged","status":"different"}""")!, null).ShouldBeFalse();
+        writer.SetReference(subject, writer.CreateContained("Patient", WriterSession.Origin).ShouldNotBeNull(), replaceContent: true).ShouldBeTrue();
+        writer.Build().ShouldBeNull();
+        var issue = session.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+        (issue.MappingName, issue.File, issue.Line, issue.FhirPath).ShouldBe(("label", "labels.yml", 17, "Observation.meta.security"));
+        issue.Message.ShouldNotContain(Coding);
+    }
+
+    [Fact]
+    public void GivenContentCommittedInsideALabel_WhenReplacingItsReference_ThenTheOldContentCannotBeForgotten()
+    {
+        var session = new WriterSession();
+        var writer = session.Create("Observation");
+        session.Write(writer, writer.Root, "status", "final");
+        Commit(writer, writer.Root, JsonNode.Parse("""{"code":"R","extension":[{"url":"urn:test","valueReference":{"display":"sample display"}}]}""")!.AsObject());
+        var patient = writer.CreateContained("Patient", WriterSession.Origin).ShouldNotBeNull();
+        session.Write(writer, patient.Root, "active", "true");
+        writer.SetReference(session.Resolve(writer, writer.Root, "meta.security.extension.value.ofType(Reference)"), patient, replaceContent: true).ShouldBeTrue();
+
+        writer.Build().ShouldBeNull();
+        session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.MappingName == "label");
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void GivenACommittedExtensionOnlySecurityLabel_WhenItsReferenceIsPruned_ThenTheObservationCannotBeEmitted(bool live)
@@ -78,17 +132,21 @@ public class CommittedSecurityLabelTests
                 writer.SetReference(member, target).ShouldBeTrue();
                 var live = index == 0 || (index > 1 && random.Next(2) == 0);
                 var labels = committed[id] = [];
+                var displaceLabelledSource = !live && (index == 1 || random.Next(2) == 0);
                 var count = random.Next(2, 6);
                 for (var n = 0; n < count; n++)
                 {
-                    var label = n == 0 ? new JsonObject() : JsonNode.Parse(ReferenceLabel)!.AsObject();
-                    if (n == 0 || random.Next(2) == 0)
+                    // In the displacement case no committed Coding *references* the old target. The
+                    // invariant must stand on its own when ordinary labels disappear with their source.
+                    var label = n == 0 || displaceLabelledSource ? new JsonObject() : JsonNode.Parse(ReferenceLabel)!.AsObject();
+                    if (n == 0 || displaceLabelledSource || random.Next(2) == 0)
                     {
                         label["code"] = $"test-{n}";
                     }
 
                     // A distinct child's label protects the top-level owner after dom-5 lifting.
-                    var at = random.Next(2) == 0 ? writer.Root : writer.CreateContained("Specimen", WriterSession.Origin).ShouldNotBeNull().Root;
+                    var at = n == 0 && displaceLabelledSource ? target.Root : random.Next(2) == 0 ? writer.Root
+                        : writer.CreateContained("Specimen", WriterSession.Origin).ShouldNotBeNull().Root;
                     Commit(writer, at, label);
                     labels.Add((JsonObject)label.DeepClone());
                 }
@@ -97,7 +155,7 @@ public class CommittedSecurityLabelTests
                 {
                     expectedOwners.Add(id);
                 }
-                else if (random.Next(2) == 0)
+                else if (!displaceLabelledSource && random.Next(2) == 0)
                 {
                     writer.SetPrimitive(session.Resolve(writer, target.Root, "meta.security"), "refused").ShouldBeFalse();
                 }

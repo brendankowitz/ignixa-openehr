@@ -9,33 +9,6 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 internal sealed record CommittedSecurityLabel(JsonNode? Coding, FhirWriteOrigin Origin)
 {
-    // The occurrence tree holds the successful writes, including the canonical set of lifted labels.
-    // Render those Codings WITHOUT disclosure pruning. Numbered links use their real output identities;
-    // a committed link that cannot be represented is itself a failure, not a successful empty write.
-    public static IEnumerable<CommittedSecurityLabel> FromTree(WriteNode owner, IReadOnlyDictionary<ContainedRef, string> ids)
-    {
-        var unresolved = false;
-        var emitter = new ResourceEmitter(link =>
-        {
-            if (ids.TryGetValue(link, out var id))
-            {
-                return "#" + id;
-            }
-
-            unresolved = true;
-            return null;
-        }, pruneReferences: false);
-        foreach (var meta in owner.ChildrenOf("meta"))
-        {
-            foreach (var coding in meta.ChildrenOf("security").Where(c => c.Populated))
-            {
-                unresolved = false;
-                var committed = emitter.EmitContent(coding);
-                yield return new(unresolved ? null : committed, coding.PopulationOrigin!);
-            }
-        }
-    }
-
     // Supplied JSON, unlike the writer's tree, is itself mutated by the integrity pass.
     public static IReadOnlyList<CommittedSecurityLabel> Snapshot(JsonObject owner, FhirWriteOrigin origin) =>
         owner["meta"] is not JsonObject meta || !meta.TryGetPropertyValue("security", out var value) ? [] :
@@ -52,16 +25,21 @@ internal sealed record CommittedSecurityLabel(JsonNode? Coding, FhirWriteOrigin 
             if (label.Coding is not JsonObject coding || !HasContent(coding) || actual is null || index >= actual.Count
                 || !JsonNode.DeepEquals(coding, actual[index]))
             {
-                var type = owner["resourceType"] is JsonValue rt && rt.TryGetValue<string>(out var name) && R4Schema.IsConcreteResource(name) ? name : "Resource";
-                issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "a committed security label was not preserved; resource withheld")
-                    .ToIssue(FhirConnectIssueSeverity.Warning, label.Origin, type + ".meta.security"));
-                return false;
+                return ReportMissing(owner, label.Origin, issues);
             }
 
             index++;
         }
 
         return true;
+    }
+
+    public static bool ReportMissing(JsonObject owner, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+    {
+        var type = owner["resourceType"] is JsonValue rt && rt.TryGetValue<string>(out var name) && R4Schema.IsConcreteResource(name) ? name : "Resource";
+        issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "a committed security label was not preserved; resource withheld")
+            .ToIssue(FhirConnectIssueSeverity.Warning, origin, type + ".meta.security"));
+        return false;
     }
 
     public static bool HasContent(JsonNode? node) => node switch
