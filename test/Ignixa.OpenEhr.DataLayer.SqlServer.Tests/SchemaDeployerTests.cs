@@ -139,6 +139,41 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     [SqlServerFact]
+    public async Task GivenDatabaseBelowCompatibilityLevel130_WhenDeploying_ThenItThrowsNamingTheLevelAndAppliesNothing()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SetCompatibilityLevelAsync(database, 120);
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => SchemaDeployer.DeployAsync(database, CancellationToken.None));
+
+        ex.Message.ShouldContain("compatibility level 120");
+        ex.Message.ShouldContain("130");
+        (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenDatabaseAtCompatibilityLevel130_WhenDeploying_ThenItDeploysEveryMigration()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SetCompatibilityLevelAsync(database, 130);
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+    }
+
+    // The level changes only the test's own database, which the fixture drops. The database name comes from the
+    // connection string the fixture built, and QUOTENAME quotes it server-side.
+    private static Task SetCompatibilityLevelAsync(string database, int level) =>
+        TestSql.ExecuteAsync(
+            database,
+            $"""
+            DECLARE @sql nvarchar(max) = N'ALTER DATABASE ' + QUOTENAME(DB_NAME()) + N' SET COMPATIBILITY_LEVEL = {level};';
+            EXEC sys.sp_executesql @sql;
+            """);
+
+    [SqlServerFact]
     public async Task GivenDatabaseAtLatest_WhenDeployingAnOlderVersion_ThenItThrowsAndLeavesTheLedgerUnchanged()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
