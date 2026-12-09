@@ -184,31 +184,46 @@ internal static class ConstraintReader
         }
 
         var (rmTypeName, nodeId, _) = ReadObjectHeader(templateObject);
-        var owner = $"{rmTypeName} {nodeId ?? "without node id"} (T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}')";
         var attributes = templateObject.Many("attributes");
         var value = templateObject.Optional("default_value");
         if (attributes.Count == 0 && value is null)
         {
-            issues.Add(Unapplied(element, $"template constraint {owner} has no attributes or default value and is not applied", nodeId));
+            CheckWarningLimit(element, issues.Count);
+            issues.Add(Unapplied(element, $"template constraint {Owner()} has no attributes or default value and is not applied", nodeId));
         }
 
         foreach (var attributeElement in attributes)
         {
             var attribute = ReadAttribute(attributeElement, issues, depth: 1);
+            CheckWarningLimit(attributeElement, issues.Count);
             issues.Add(Unapplied(
                 attributeElement,
-                $"template constraint on '{attribute.RmAttributeName}' of {owner} is not applied to the definition",
+                $"template constraint on '{Excerpt(attribute.RmAttributeName)}' of {Owner()} is not applied to the definition",
                 nodeId));
         }
 
         return value is null ? null : CheckValueDepth(value);
+
+        string Owner() =>
+            $"{Excerpt(rmTypeName)} {Excerpt(nodeId ?? "without node id")} (T_ATTRIBUTE '{Excerpt(rmAttributeName)}' at '{Excerpt(differentialPath)}')";
     }
+
+    private static void CheckWarningLimit(XElement at, int count)
+    {
+        if (count >= 1024)
+        {
+            throw OptElement.Error(at, "The template exceeds the parser warning limit.");
+        }
+    }
+
+    private static string Excerpt(string text) => text.Length <= 128 ? text : text[..128] + "...";
 
     private static OperationalTemplateIssue Unapplied(XElement at, string message, string? nodeId)
     {
         var info = (IXmlLineInfo)at;
         return new OperationalTemplateIssue(
-            OperationalTemplateIssueSeverity.Warning, OperationalTemplateIssue.UnappliedTemplateConstraintCode, message, info.LineNumber, info.LinePosition, nodeId);
+            OperationalTemplateIssueSeverity.Warning, OperationalTemplateIssue.UnappliedTemplateConstraintCode, message,
+            info.LineNumber, info.LinePosition, nodeId is null ? null : Excerpt(nodeId));
     }
 
     private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues, int depth)
@@ -276,15 +291,16 @@ internal static class ConstraintReader
         foreach (var child in element.Many("children"))
         {
             var dropped = ReadObject(child, issues, depth + 1);
+            CheckWarningLimit(child, issues.Count);
             var info = (IXmlLineInfo)child;
             issues.Add(new OperationalTemplateIssue(
                 OperationalTemplateIssueSeverity.Warning,
                 UnaddressableChildrenCode,
-                $"'children' ({dropped.RmTypeName} {dropped.NodeId ?? "without node id"}) outside any C_ATTRIBUTE in object " +
-                    $"{ownerNodeId ?? "without node id"} is not addressable by path and was dropped",
+                $"'children' ({Excerpt(dropped.RmTypeName)} {Excerpt(dropped.NodeId ?? "without node id")}) outside any C_ATTRIBUTE in object " +
+                    $"{Excerpt(ownerNodeId ?? "without node id")} is not addressable by path and was dropped",
                 info.LineNumber,
                 info.LinePosition,
-                dropped.NodeId));
+                dropped.NodeId is { } nodeId ? Excerpt(nodeId) : null));
         }
     }
 

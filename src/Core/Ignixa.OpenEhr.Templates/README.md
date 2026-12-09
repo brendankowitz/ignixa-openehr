@@ -219,7 +219,10 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
 
 The parser allows at most 128 in-scope namespace declarations per retained default and at most
 4 Mi characters of serialized default XML in total (or the document character limit, if lower).
-Exceeding either limit raises a positioned parse exception.
+Exceeding either limit raises a positioned parse exception. The parser retains up to 1,024
+warnings across both the definition and the override section. Text from the OPT in warning
+messages and warning node IDs is limited to 128 characters per field, plus an ellipsis when
+truncated. A warning beyond the count limit raises a positioned parse exception.
 
 Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name
 `T_COMPLEX_OBJECT` (in an openEHR namespace); any other type, including the base `C_COMPLEX_OBJECT`, is
