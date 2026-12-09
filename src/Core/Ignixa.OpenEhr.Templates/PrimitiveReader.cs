@@ -149,7 +149,7 @@ internal static partial class PrimitiveReader
 
         return pattern.IsMatch(text)
             ? text
-            : throw OptElement.Error(element, $"invalid ISO 8601 {kind} '{text}' in '{OptElement.Name(element)}'");
+            : throw OptElement.Error(element, $"invalid ISO 8601 {kind.ToString()} '{text}' in '{OptElement.Name(element)}'");
     }
 
     [GeneratedRegex(@"^[0-9]{4}((0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])?|-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?)?$", RegexOptions.CultureInvariant)]

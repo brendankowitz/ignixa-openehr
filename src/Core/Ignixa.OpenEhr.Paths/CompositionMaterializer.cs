@@ -4,17 +4,14 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections;
-using System.Globalization;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Paths;
 
 /// <summary>Creates the graph only after all paths and choices have been checked.</summary>
-internal sealed class CompositionMaterializer(OperationalTemplate template, ConstructionContext context, List<BuildIssue> issues)
+internal sealed class CompositionMaterializer(OperationalTemplate template, ConstructionContext context, BuildDiagnostics issues)
 {
-    private readonly Dictionary<string, string> _paths = new(StringComparer.Ordinal);
-
     public void CheckContext()
     {
         Require(context.Composer, "/composer");
@@ -26,32 +23,31 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
         Require(context.Setting, "/context/setting");
         if (!string.Equals(context.TemplateId, template.TemplateId, StringComparison.Ordinal) || string.IsNullOrWhiteSpace(context.TemplateId))
         {
-            issues.Add(new BuildIssue("/archetype_details/template_id", "Construction requires the ID of the supplied operational template."));
+            issues.Add(DiagnosticPath.Root.Child("archetype_details/template_id"), "Construction requires the ID of the supplied operational template.");
         }
     }
 
     public Composition Materialize(PlannedOccurrence root)
     {
-        var composition = (Composition)Create(root, "/")!;
-        composition.Composer = Copy(context.Composer, "/composer");
-        composition.Language = Copy(context.Language, "/language");
-        composition.Territory = Copy(context.Territory, "/territory");
-        composition.Category = Copy(context.Category, "/category");
+        var composition = (Composition)Create(root)!;
+        composition.Composer = Copy(context.Composer, root.Path.Child("composer"));
+        composition.Language = Copy(context.Language, root.Path.Child("language"));
+        composition.Territory = Copy(context.Territory, root.Path.Child("territory"));
+        composition.Category = Copy(context.Category, root.Path.Child("category"));
         composition.Context ??= new EventContext();
-        composition.Context.StartTime = Copy(context.StartTime, "/context/start_time");
-        composition.Context.Setting = Copy(context.Setting, "/context/setting");
+        composition.Context.StartTime = Copy(context.StartTime, root.Path.Child("context/start_time"));
+        composition.Context.Setting = Copy(context.Setting, root.Path.Child("context/setting"));
 
-        foreach (var issue in RmValidator.CheckMandatory(composition))
+        if (!issues.Truncated)
         {
-            issues.Add(new BuildIssue(TemplatePath(issue.Path), issue.Message));
+            BuildMandatory.Check(composition, root, issues);
         }
 
         return composition;
     }
 
-    private object? Create(PlannedOccurrence node, string rmPath)
+    private object? Create(PlannedOccurrence node)
     {
-        _paths.Add(rmPath, node.Path);
         if (node.Assignment is { } write)
         {
             return Copy(write.Value, write.Path, node.StorageTypes);
@@ -59,7 +55,7 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
 
         if (node.Type is not { } type || type.Storage.IsEnumeration)
         {
-            issues.Add(new BuildIssue(node.Path, "Assign a value at this path; it does not describe a constructible RM object."));
+            issues.Add(node.Path, "Assign a value at this path; it does not describe a constructible RM object.");
             return null;
         }
 
@@ -71,17 +67,17 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
 
         if (instance is Entry entry)
         {
-            entry.Language = Copy(context.Language, CompositionBuilder.Join(node.Path, "language"));
-            entry.Subject = Copy(context.Subject, CompositionBuilder.Join(node.Path, "subject"));
+            entry.Language = Copy(context.Language, node.Path.Child("language"));
+            entry.Subject = Copy(context.Subject, node.Path.Child("subject"));
             if (!node.Children.ContainsKey("encoding"))
             {
-                entry.Encoding = Copy(context.DefaultEncoding, CompositionBuilder.Join(node.Path, "encoding"));
+                entry.Encoding = Copy(context.DefaultEncoding, node.Path.Child("encoding"));
             }
         }
 
         foreach (var children in node.Children.Values)
         {
-            Attach(instance, rmPath, children);
+            Attach(instance, node.Path, children);
         }
 
         // RmValidator cannot distinguish the CLR default (such as 0d) from a supplied value.
@@ -90,20 +86,19 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
             if (attribute.IsMandatory && !attribute.AcceptsNull && !attribute.IsContainer && attribute.ElementClrType.IsValueType
                 && !node.Children.ContainsKey(attribute.Name))
             {
-                issues.Add(new BuildIssue(CompositionBuilder.Join(node.Path, attribute.Name), "Assign this mandatory value explicitly."));
+                issues.Add(node.Path.Child(attribute.Name), "Assign this mandatory value explicitly.");
             }
         }
 
         return instance;
     }
 
-    private void Attach(object parent, string rmPath, List<PlannedOccurrence> children)
+    private void Attach(object parent, DiagnosticPath path, List<PlannedOccurrence> children)
     {
         var attribute = children[0].Attribute!;
-        var childPath = CompositionBuilder.Join(rmPath, attribute.Name);
         if (!attribute.IsContainer)
         {
-            var child = Create(children[0], childPath);
+            var child = Create(children[0]);
             if (child is not null)
             {
                 attribute.Set(parent, child);
@@ -114,13 +109,13 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
 
         if (RmCollectionFactory.Create(attribute) is not IList list)
         {
-            issues.Add(new BuildIssue(TemplatePath(childPath), "The RM list storage shape is not supported."));
+            issues.Add(path.Child(attribute.Name), "The RM list storage shape is not supported.");
             return;
         }
 
         for (var i = 0; i < children.Count; i++)
         {
-            list.Add(Create(children[i], $"{childPath}[{i.ToString(CultureInfo.InvariantCulture)}]"));
+            list.Add(Create(children[i]));
         }
 
         attribute.Set(parent, list);
@@ -145,8 +140,8 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
         }
         else
         {
-            issues.Add(new BuildIssue(CompositionBuilder.Join(node.Path, "name"),
-                "The node has no unambiguous name. Use a name/value predicate to select an admitted name when the template lists multiple names."));
+            issues.Add(node.Path.Child("name"),
+                "The node has no unambiguous name. Use a name/value predicate to select an admitted name when the template lists multiple names.");
         }
 
         if (node.Constraint?.UseSite is CArchetypeRoot archetype)
@@ -165,11 +160,11 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
     {
         if (value is null)
         {
-            issues.Add(new BuildIssue(path, "Supply this required field in ConstructionContext."));
+            issues.Add(DiagnosticPath.Field(path.AsMemory()), "Supply this required field in ConstructionContext.");
         }
     }
 
-    private T? Copy<T>(T? value, string path, IReadOnlyDictionary<object, RmTypeInfo>? storageTypes = null)
+    private T? Copy<T>(T? value, DiagnosticPath path, IReadOnlyDictionary<object, RmTypeInfo>? storageTypes = null)
         where T : class
     {
         var copy = new RmInputCopy(storageTypes);
@@ -178,27 +173,7 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
             return (T?)result;
         }
 
-        issues.Add(copy.Issue!);
+        issues.Add(copy.Issue!.Path, copy.Issue.Description);
         return null;
-    }
-
-    private string TemplatePath(string path)
-    {
-        var prefix = path;
-        while (true)
-        {
-            if (_paths.TryGetValue(prefix, out var mapped))
-            {
-                return mapped == "/" ? path : mapped + path[prefix.Length..];
-            }
-
-            var lastSlash = prefix.LastIndexOf('/');
-            if (lastSlash <= 0)
-            {
-                return path;
-            }
-
-            prefix = prefix[..lastSlash];
-        }
     }
 }
