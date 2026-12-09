@@ -10,7 +10,9 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// <summary>
 /// Stores operational templates per tenant. Template ids are compared ordinally, including trailing whitespace:
 /// <c>"vitals"</c> and <c>"vitals "</c> are different templates. (A SQL Server store must not rely on <c>=</c>, which
-/// ignores trailing spaces even under a binary collation.)
+/// ignores trailing spaces even under a binary collation.) <see cref="TemplateRecord.OptXml"/> is stored character
+/// for character (BOM, XML declaration, CRLF, non-ASCII and surrogate pairs included); a SQL store must use
+/// <c>nvarchar(max)</c>, not <c>xml</c>.
 /// </summary>
 public interface ITemplateStore
 {
