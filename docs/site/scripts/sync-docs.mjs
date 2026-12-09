@@ -85,11 +85,12 @@ const recordSpans = {
 };
 
 const REWRITTEN_TYPES = new Set(['link', 'image', 'definition', 'linkReference', 'imageReference']);
+const COLLECTED_TYPES = new Set([...REWRITTEN_TYPES, 'html']);
 
-/** Every node of a rewritten type in `node`'s subtree, in document order, leaving out the `skip` subtree. */
+/** Every node the sync rewrites or checks in `node`'s subtree, in document order, leaving out the `skip` subtree. */
 function collectNodes(node, skip, found = []) {
   if (node !== skip) {
-    if (REWRITTEN_TYPES.has(node.type)) {
+    if (COLLECTED_TYPES.has(node.type)) {
       found.push(node);
     }
     for (const child of node.children ?? []) {
@@ -97,6 +98,41 @@ function collectNodes(node, skip, found = []) {
     }
   }
   return found;
+}
+
+const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
+const HTML_URL_ATTRIBUTE = /\s(href|src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+const PORTABLE_URL = /^(?:https?:|mailto:|data:|\/\/|#)/i;
+
+/** The URLs of an HTML `srcset`: each is a run of non-whitespace (trailing commas end it), then descriptors up to a comma. */
+function srcsetUrls(srcset) {
+  const urls = [];
+  let rest = srcset.replace(/^[\s,]+/, '');
+  while (rest !== '') {
+    const candidate = rest.match(/^\S+/)[0];
+    const url = candidate.replace(/,+$/, '');
+    urls.push(url);
+    rest = rest.slice(candidate.length);
+    if (url === candidate) {
+      rest = rest.replace(/^[^,]*/, '');
+    }
+    rest = rest.replace(/^[\s,]+/, '');
+  }
+  return urls;
+}
+
+/**
+ * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative `href`, `src` or `srcset` would 404 on
+ * the site. Fails closed on any URL that is not absolute, protocol-relative, `data:` or a `#fragment`; comments are ignored.
+ */
+function assertNoRelativeHtmlUrls(html, repoRelativePath) {
+  for (const [, attribute, ...values] of html.replace(HTML_COMMENT, '').matchAll(HTML_URL_ATTRIBUTE)) {
+    const value = values.find((v) => v !== undefined).trim();
+    const relative = (attribute.toLowerCase() === 'srcset' ? srcsetUrls(value) : [value]).find((url) => !PORTABLE_URL.test(url));
+    if (relative !== undefined) {
+      throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
+    }
+  }
 }
 
 /**
@@ -182,7 +218,12 @@ function transformWithTitle(source, { repoRelativePath, syncedPaths, exists }) {
   const h1End = h1LineEnd === -1 ? text.length : h1LineEnd + 1;
   const title = text.slice(h1Start, h1End).slice(2).trim();
 
-  const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, collectNodes(tree, h1), { repoRelativePath, syncedPaths, exists })];
+  const nodes = collectNodes(tree, h1);
+  for (const node of nodes.filter((n) => n.type === 'html')) {
+    assertNoRelativeHtmlUrls(node.value, repoRelativePath);
+  }
+  const rewritable = nodes.filter((n) => REWRITTEN_TYPES.has(n.type));
+  const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, rewritable, { repoRelativePath, syncedPaths, exists })];
   let body = text;
   for (const { span: [start, end], replacement } of edits.sort((a, b) => b.span[0] - a.span[0])) {
     body = body.slice(0, start) + replacement + body.slice(end);

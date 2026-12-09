@@ -330,9 +330,47 @@ describe('transformMarkdown links', () => {
       assert.ok(out.includes(`[![badge](${RAW}/b.svg)](${ROUTE})`), out);
     });
 
-    it('leaves an empty destination, an autolink and raw HTML untouched', () => {
-      const body = '[a]() [b](<>) <https://example.com/x.md> <a href="adr-2.md">c</a>\n';
+    it('leaves an empty destination and an autolink untouched', () => {
+      const body = '[a]() [b](<>) <https://example.com/x.md>\n';
       assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+    });
+
+    describe('raw HTML', () => {
+      const rejected = (url) => (error) =>
+        error.message.includes('docs/adr/adr-1.md') && error.message.includes(url) && /raw HTML/.test(error.message) && /Markdown link/.test(error.message);
+
+      it('rejects a relative href in inline HTML, whatever its case or quoting', () => {
+        assert.throws(() => transform('# T\n\nSee <a href="adr-2.md">c</a>.\n'), rejected('adr-2.md'));
+        assert.throws(() => transform('# T\n\nSee <A HREF=other.md>c</A>.\n'), rejected('other.md'));
+      });
+
+      it('rejects a relative img src in an HTML block', () => {
+        assert.throws(() => transform('# T\n\n<p align="center">\n  <img alt="x" src=\'../../images/p.png\'>\n</p>\n'), rejected('../../images/p.png'));
+      });
+
+      it('rejects a relative URL in srcset, and one that looks absolute only after a comma', () => {
+        assert.throws(() => transform('# T\n\n<img src="https://e.com/a.png" srcset="https://e.com/a.png 1x, b.png 2x">\n'), rejected('b.png'));
+        assert.throws(() => transform('# T\n\n<img srcset="c.png,https://e.com/d.png 2x">\n'), rejected('c.png'));
+      });
+
+      it('accepts absolute https, mailto, protocol-relative and data URLs, leaving the HTML byte-identical', () => {
+        const body = [
+          '<a href="https://example.com/x">x</a> <a href=\'mailto:a@b.c\'>m</a> <a href=HTTP://e.com>h</a>',
+          '<img src="//cdn.example.com/i.png" srcset="data:image/png;base64,AA,BB 1x, https://e.com/b.png 2x">',
+          '',
+        ].join('\n');
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('accepts a #fragment href', () => {
+        const body = '<a href="#local">x</a>\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('ignores URLs inside HTML comments', () => {
+        const body = '<!-- <a href="old.md">x</a> -->\n\n<div>\n<!-- <img src="x.png"> -->\n</div>\n\nText <!-- href=y.md --> here.\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
     });
 
     it('takes the title from the first top-level H1, not one inside a blockquote or HTML block', () => {
