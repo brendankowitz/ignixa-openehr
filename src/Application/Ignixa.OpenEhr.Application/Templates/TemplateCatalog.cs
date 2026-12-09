@@ -18,9 +18,17 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// The provisioned operational templates of every tenant, parsed: each is read from the <see cref="ITemplateStore"/> on its
 /// first use and cached by tenant and template id (ordinal), so tenants never see each other's templates. A provisioned
 /// template never changes and is never removed, so a cached entry never goes stale; an unknown template is not cached, so
-/// one provisioned later is found. Thread-safe. It must share the template store's lifetime and state (the module
-/// registers it as a single instance, like the store), since a cached entry is answered without asking the store.
+/// one provisioned later is found. Thread-safe. Concurrent lookups of one tenant's template that is not yet cached share
+/// one load (one store read, one parse). A load that finds no template, or fails, is evicted as it completes, so the
+/// next lookup reads the store again; the lookups already waiting on it get its result. It must share the template
+/// store's lifetime and state (the module registers it as a single instance, like the store), since a cached entry is
+/// answered without asking the store.
 /// </summary>
+/// <remarks>
+/// The shared load reads the store without any caller's cancellation token: a caller's token ends only that caller's
+/// wait (<see cref="OperationCanceledException"/>), never the load the other callers wait on, which runs to completion
+/// (bounded by the store's own timeouts) and is cached for them and for later lookups.
+/// </remarks>
 public sealed partial class TemplateCatalog(ITemplateStore templates)
 {
     private const char ByteOrderMark = '\uFEFF';
@@ -28,9 +36,12 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly ITemplateStore _templates = templates ?? throw new ArgumentNullException(nameof(templates));
-    private readonly ConcurrentDictionary<(TenantId TenantId, string TemplateId), OperationalTemplate> _parsed = new();
+    private readonly ConcurrentDictionary<(TenantId TenantId, string TemplateId), Lazy<Task<OperationalTemplate?>>> _parsed = new();
 
     /// <summary>Gets the tenant's template with <paramref name="templateId"/>, or null when the tenant has none.</summary>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before the template was available.
+    /// </exception>
     /// <exception cref="OperationalTemplateParseException">
     /// The stored OPT does not parse. Upload parsed it, so this means the store holds XML the parser no longer accepts.
     /// </exception>
@@ -45,13 +56,18 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
     public async Task<OperationalTemplate?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(templateId);
-        if (_parsed.TryGetValue((tenantId, templateId), out OperationalTemplate? cached))
+        cancellationToken.ThrowIfCancellationRequested();
+        (TenantId, string) key = (tenantId, templateId);
+        if (!_parsed.TryGetValue(key, out Lazy<Task<OperationalTemplate?>>? entry))
         {
-            return cached;
+            // Only the entry GetOrAdd keeps is ever evaluated, so at most one load runs for the key at a time. The load
+            // needs its own entry to evict exactly that one.
+            Lazy<Task<OperationalTemplate?>>? created = null;
+            created = new(() => LoadAsync(key, created!), LazyThreadSafetyMode.ExecutionAndPublication);
+            entry = _parsed.GetOrAdd(key, created);
         }
 
-        TemplateRecord? record = await _templates.GetAsync(tenantId, templateId, cancellationToken);
-        return record is null ? null : _parsed.GetOrAdd((tenantId, templateId), Parse(record.OptXml));
+        return await entry.Value.WaitAsync(cancellationToken);
     }
 
     /// <summary>
@@ -146,4 +162,26 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
     // XML 1.0 [81] EncName.
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex EncodingName();
+
+    // The one load of a key: the store read (without any caller's token, see the remarks) and the parse. Unless it
+    // yields a template, it removes its own entry, by value so that a newer entry for the key is never removed; the
+    // lookups already waiting on it still get its result (null or the exception), and the next lookup loads anew.
+    private async Task<OperationalTemplate?> LoadAsync(
+        (TenantId TenantId, string TemplateId) key, Lazy<Task<OperationalTemplate?>> entry)
+    {
+        OperationalTemplate? template = null;
+        try
+        {
+            TemplateRecord? record = await _templates.GetAsync(key.TenantId, key.TemplateId, CancellationToken.None);
+            template = record is null ? null : Parse(record.OptXml);
+            return template;
+        }
+        finally
+        {
+            if (template is null)
+            {
+                _parsed.TryRemove(new KeyValuePair<(TenantId, string), Lazy<Task<OperationalTemplate?>>>(key, entry));
+            }
+        }
+    }
 }

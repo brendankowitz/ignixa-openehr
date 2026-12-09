@@ -79,6 +79,21 @@ public sealed class OpenEhrApplicationOptions
     } = 256 * 1024;
 
     /// <summary>
+    /// Gets or sets the most distinct templates the template check looks up for one command. Default 16. A COMPOSITION
+    /// naming one more is not checked; one fixed finding at <c>/</c> ends the check instead.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxTemplatesPerCommand
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 16;
+
+    /// <summary>
     /// Gets or sets the system id of tenants without an entry in <see cref="TenantSystemIds"/>. It becomes the
     /// <c>creating_system_id</c> of every version uid the server mints, so it must be what Rm accepts there: a
     /// <see cref="Rm.HierObjectId"/> root with no <c>::</c> extension, that is a UID (a UUID, an ISO OID or an

@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Application.Tests.Templates;
@@ -65,6 +66,74 @@ public sealed class TemplateCatalogTests
         OperationalTemplate? found = await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
 
         found.ShouldNotBeNull().Concept.ShouldBe("Minimal evaluation");
+    }
+
+    // The lookups start together and all wait on the one store read, held open until every one has begun.
+    [Fact]
+    public async Task GivenConcurrentColdLookupsOfOneTemplate_WhenTheStoreReadCompletes_ThenTheStoreIsReadOnceAndEveryLookupGetsTheSameTemplate()
+    {
+        const int lookups = 16;
+        var store = new CountingTemplateStore(_app.Store);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Gate = release.Task;
+        var catalog = new TemplateCatalog(store);
+        using var start = new ManualResetEventSlim();
+        Task<Task<OperationalTemplate?>>[] begun = [.. Enumerable.Range(0, lookups).Select(_ => Task.Factory.StartNew(
+            () =>
+            {
+                start.Wait();
+                return catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None);
+            },
+            CancellationToken.None,
+            TaskCreationOptions.DenyChildAttach,
+            TaskScheduler.Default))];
+        start.Set();
+        Task<OperationalTemplate?>[] pending = await Task.WhenAll(begun);
+
+        release.SetResult();
+        OperationalTemplate?[] found = await Task.WhenAll(pending);
+
+        store.Reads.Count.ShouldBe(1);
+        OperationalTemplate template = found[0].ShouldNotBeNull();
+        found.ShouldAllBe(each => ReferenceEquals(each, template));
+    }
+
+    // A failed read is not cached: the next lookup reads the store again.
+    [Fact]
+    public async Task GivenStoreReadThatFailed_WhenLookingTheTemplateUpAgain_ThenTheStoreIsReadAgainAndTheTemplateIsFound()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+        store.FailNextRead(new InvalidOperationException("The template store is unavailable."));
+        await Should.ThrowAsync<InvalidOperationException>(
+            () => catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None));
+
+        OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None);
+
+        found.ShouldNotBeNull().TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+        store.Reads.Count.ShouldBe(2);
+    }
+
+    // The canceled lookup is the one that began the read; its cancellation ends its own wait, not the read.
+    [Fact]
+    public async Task GivenTwoLookupsWaitingOnOneRead_WhenTheFirstIsCanceled_ThenTheOtherGetsTheTemplateFromThatRead()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Gate = release.Task;
+        var catalog = new TemplateCatalog(store);
+        using var cancellation = new CancellationTokenSource();
+        Task<OperationalTemplate?> canceled = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, cancellation.Token);
+        Task<OperationalTemplate?> waiting = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None);
+
+        await cancellation.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(() => canceled);
+        waiting.IsCompleted.ShouldBeFalse();
+        release.SetResult();
+
+        OperationalTemplate template = (await waiting).ShouldNotBeNull();
+        (await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None)).ShouldBeSameAs(template);
+        store.Reads.Count.ShouldBe(1);
     }
 
     private async Task UploadAsync(string name)

@@ -62,6 +62,8 @@ internal sealed partial class TemplateGate
     private const string FindingsLimit =
         "/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.";
 
+    private const string TemplatesLimit = "/: The request names more templates than the server checks per request.";
+
     // Core's private literal in src/Core/Ignixa.OpenEhr.Templates/TemplateValidator.cs, matched exactly; other
     // unsupported constraints keep the generic sentence.
     private const string WorkLimitMessage = "The template validation work budget was exceeded.";
@@ -86,8 +88,9 @@ internal sealed partial class TemplateGate
     private readonly int _maxWorkUnitsPerCommand;
     private readonly int _maxFindingsPerCommand;
     private readonly int _maxFindingCharactersPerCommand;
+    private readonly int _maxTemplatesPerCommand;
 
-    /// <summary>Initializes a new instance of the <see cref="TemplateGate"/> class with the work and finding limits of <paramref name="options"/>.</summary>
+    /// <summary>Initializes a new instance of the <see cref="TemplateGate"/> class with the work, finding and template limits of <paramref name="options"/>.</summary>
     public TemplateGate(TemplateCatalog templates, OpenEhrApplicationOptions options)
     {
         ArgumentNullException.ThrowIfNull(templates);
@@ -97,6 +100,7 @@ internal sealed partial class TemplateGate
         _maxWorkUnitsPerCommand = options.TemplateValidationMaxWorkUnitsPerCommand;
         _maxFindingsPerCommand = options.TemplateValidationMaxFindingsPerCommand;
         _maxFindingCharactersPerCommand = options.TemplateValidationMaxFindingCharactersPerCommand;
+        _maxTemplatesPerCommand = options.TemplateValidationMaxTemplatesPerCommand;
     }
 
     /// <summary>
@@ -109,10 +113,14 @@ internal sealed partial class TemplateGate
     /// with no such uid (its preceding version is the last a version uid can number) is not checked, since it never
     /// commits. The check stops at the first terminal finding, and no later plan's template is read or validated: a
     /// COMPOSITION's work-limit finding, reported as its own finding (the command is already unprocessable, and once the
-    /// command's budget is spent no later COMPOSITION could pass), or a finding that would take the reported findings past
+    /// command's budget is spent no later COMPOSITION could pass); a finding that would take the reported findings past
     /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingsPerCommand"/> or their characters, labels
     /// included, past <see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand"/>, which is
-    /// replaced by one fixed finding at <c>/</c>, never labelled and not counted against either limit.
+    /// replaced by one fixed finding at <c>/</c>; or a template id that would take the distinct template ids looked up
+    /// (each once, whether or not the tenant has it) past
+    /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand"/>, which is not looked up, its
+    /// COMPOSITION going unchecked, and adds one fixed finding at <c>/</c>. A fixed finding at <c>/</c> is never labelled
+    /// and not counted against either finding limit.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<IReadOnlyList<string>> CheckAsync(
@@ -124,11 +132,50 @@ internal sealed partial class TemplateGate
     {
         ArgumentNullException.ThrowIfNull(plans);
         var commandBudget = new TemplateValidationWorkBudget(_maxWorkUnitsPerCommand);
+
+        // Each distinct template id the command names is looked up once, known or not: the catalog caches only known
+        // templates, so an unknown one named again would be read from the store again.
+        Dictionary<string, OperationalTemplate?> templates = new(StringComparer.Ordinal);
         List<string> reported = [];
         int characters = 0;
         for (int i = 0; i < plans.Count; i++)
         {
-            (IReadOnlyList<string> findings, bool workLimit) = await CheckOneAsync(tenantId, systemId, plans[i], commandBudget, cancellationToken);
+            if (ToCheck(plans[i], systemId) is not { } composition)
+            {
+                continue;
+            }
+
+            string? templateId = composition.ArchetypeDetails?.TemplateId?.Value;
+            IReadOnlyList<string> findings;
+            bool workLimit = false;
+            if (string.IsNullOrWhiteSpace(templateId))
+            {
+                findings = [$"{TemplateIdPath}: The composition names no template."];
+            }
+            else
+            {
+                if (!templates.TryGetValue(templateId, out OperationalTemplate? template))
+                {
+                    if (templates.Count == _maxTemplatesPerCommand)
+                    {
+                        reported.Add(TemplatesLimit);
+                        return reported;
+                    }
+
+                    template = await _templates.GetAsync(tenantId, templateId, cancellationToken);
+                    templates.Add(templateId, template);
+                }
+
+                if (template is null)
+                {
+                    findings = [$"{TemplateIdPath}: The composition's template is not known."];
+                }
+                else
+                {
+                    (findings, workLimit) = Validate(composition, template, commandBudget, cancellationToken);
+                }
+            }
+
             foreach (string finding in findings)
             {
                 string text = label is null ? finding : $"{label(i)}: {finding}";
@@ -151,37 +198,26 @@ internal sealed partial class TemplateGate
         return reported;
     }
 
-    // The findings of one plan's COMPOSITION, and whether its validation was denied a work charge.
-    private async Task<(IReadOnlyList<string> Findings, bool WorkLimit)> CheckOneAsync(
-        TenantId tenantId, string systemId, VersionPlan plan, TemplateValidationWorkBudget commandBudget, CancellationToken cancellationToken)
+    // The plan's COMPOSITION, with the uid the commit assigns, or null when it has none to check. It is the plan's own
+    // copy, which the committer gives this same uid; so a template constraint on COMPOSITION.uid judges the stored uid.
+    // A plan whose preceding version no version can follow has no uid and never commits: it is not checked, and the
+    // committer answers it from the store.
+    private static Composition? ToCheck(VersionPlan plan, string systemId)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        if (plan.Data is not Composition composition)
+        if (plan.Data is not Composition composition || plan.VersionUid(systemId) is not { } uid)
         {
-            return ([], false);
-        }
-
-        // The plan's own copy, which the committer gives this same uid; so a template constraint on COMPOSITION.uid
-        // judges the stored uid. A plan whose preceding version no version can follow has no uid and never commits: it
-        // is not checked, and the committer answers it from the store.
-        if (plan.VersionUid(systemId) is not { } uid)
-        {
-            return ([], false);
+            return null;
         }
 
         composition.Uid = uid;
-        string? templateId = composition.ArchetypeDetails?.TemplateId?.Value;
-        if (string.IsNullOrWhiteSpace(templateId))
-        {
-            return ([$"{TemplateIdPath}: The composition names no template."], false);
-        }
+        return composition;
+    }
 
-        OperationalTemplate? template = await _templates.GetAsync(tenantId, templateId, cancellationToken);
-        if (template is null)
-        {
-            return ([$"{TemplateIdPath}: The composition's template is not known."], false);
-        }
-
+    // The findings of the COMPOSITION against its template, and whether its validation was denied a work charge.
+    private (IReadOnlyList<string> Findings, bool WorkLimit) Validate(
+        Composition composition, OperationalTemplate template, TemplateValidationWorkBudget commandBudget, CancellationToken cancellationToken)
+    {
         IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(
             commandBudget, composition, template, _perComposition, cancellationToken);
         if (issues.Count == 0)

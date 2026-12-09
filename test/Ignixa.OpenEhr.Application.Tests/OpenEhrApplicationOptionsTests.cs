@@ -16,6 +16,18 @@ public sealed class OpenEhrApplicationOptionsTests
         options.TemplateValidationMaxWorkUnitsPerCommand.ShouldBe(1_000_000);
         options.TemplateValidationMaxFindingsPerCommand.ShouldBe(1_000);
         options.TemplateValidationMaxFindingCharactersPerCommand.ShouldBe(256 * 1024);
+        options.TemplateValidationMaxTemplatesPerCommand.ShouldBe(16);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void GivenANonPositiveValue_WhenSettingThePerCommandTemplatesLimit_ThenItIsRejected(int value)
+    {
+        var options = new OpenEhrApplicationOptions();
+
+        Should.Throw<ArgumentOutOfRangeException>(() => options.TemplateValidationMaxTemplatesPerCommand = value);
+        options.TemplateValidationMaxTemplatesPerCommand.ShouldBe(16);
     }
 
     [Theory]

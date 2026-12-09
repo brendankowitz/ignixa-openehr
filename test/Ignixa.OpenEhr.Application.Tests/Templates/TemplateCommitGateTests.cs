@@ -240,6 +240,36 @@ public sealed class TemplateCommitGateTests
         inB.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"versions[0]: {UnknownTemplate}"]);
     }
 
+    // The catalog caches by tenant and template id: one id with different constraints in each tenant, both cached, is
+    // judged by each tenant's own template, whichever tenant warmed and committed first.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenTenantsProvisioningOneTemplateIdDifferently_WhenBothCachesAreWarm_ThenEachTenantJudgesByItsOwnTemplate(bool tenantAFirst)
+    {
+        const string templateId = "ignixa_tenant_specific.en.v1";
+        await ProvisionXmlAsync(ApplicationHarness.TenantA, OptText.TestTemplate(templateId, string.Empty));
+        await ProvisionXmlAsync(ApplicationHarness.TenantB, OptText.TestTemplate(templateId, UidConstraint(0, 0)));
+        TenantId[] order = tenantAFirst ? [ApplicationHarness.TenantA, ApplicationHarness.TenantB] : [ApplicationHarness.TenantB, ApplicationHarness.TenantA];
+        Dictionary<TenantId, Guid> ehrs = [];
+        foreach (TenantId tenant in order)
+        {
+            ehrs[tenant] = (await _app.CreateEhrAsync(tenant)).EhrId;
+            (await _app.Templates.GetAsync(tenant, templateId, CancellationToken.None)).ShouldNotBeNull();
+        }
+
+        Dictionary<TenantId, OpenEhrResult<VersionView>> results = [];
+        foreach (TenantId tenant in order)
+        {
+            results[tenant] = await _app.CreateComposition.HandleAsync(
+                new CreateCompositionCommand(tenant, ehrs[tenant], Named(templateId), AuditInput.Empty), CancellationToken.None);
+        }
+
+        results[ApplicationHarness.TenantA].IsSuccess.ShouldBeTrue();
+        results[ApplicationHarness.TenantB].Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldBe(["/uid: The presence of the attribute does not satisfy the OPT existence. (existence)"]);
+    }
+
     [Fact]
     public async Task GivenContributionWithOneVersionBreakingItsTemplate_WhenCommitting_ThenUnprocessableAndNothingIsApplied()
     {
