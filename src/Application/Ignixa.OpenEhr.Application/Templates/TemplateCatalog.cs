@@ -27,7 +27,9 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// <remarks>
 /// The shared load reads the store without any caller's cancellation token: a caller's token ends only that caller's
 /// wait (<see cref="OperationCanceledException"/>), never the load the other callers wait on, which runs to completion
-/// (bounded by the store's own timeouts) and is cached for them and for later lookups.
+/// (bounded by the store's own timeouts) and is cached for them and for later lookups. The load runs as its own
+/// thread-pool work item, never inline on a caller's thread, so a caller's token ends its wait promptly even while a
+/// store read that completes synchronously, or the parse, is still running.
 /// </remarks>
 public sealed partial class TemplateCatalog(ITemplateStore templates)
 {
@@ -61,9 +63,12 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
         if (!_parsed.TryGetValue(key, out Lazy<Task<OperationalTemplate?>>? entry))
         {
             // Only the entry GetOrAdd keeps is ever evaluated, so at most one load runs for the key at a time. The load
-            // needs its own entry to evict exactly that one.
+            // needs its own entry to evict exactly that one. The factory only starts the load on the thread pool and
+            // publishes its task: run inline, a store read that completes synchronously (or a slow parse) would run
+            // under the lazy's lock, holding every caller of the key, including this one, before it reached WaitAsync,
+            // where its token can end its wait.
             Lazy<Task<OperationalTemplate?>>? created = null;
-            created = new(() => LoadAsync(key, created!), LazyThreadSafetyMode.ExecutionAndPublication);
+            created = new(() => Task.Run(() => LoadAsync(key, created!), CancellationToken.None), LazyThreadSafetyMode.ExecutionAndPublication);
             entry = _parsed.GetOrAdd(key, created);
         }
 

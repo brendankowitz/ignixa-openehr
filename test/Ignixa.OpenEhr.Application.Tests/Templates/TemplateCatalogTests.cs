@@ -136,6 +136,45 @@ public sealed class TemplateCatalogTests
         store.Reads.Count.ShouldBe(1);
     }
 
+    // The store read completes synchronously and holds its thread, as a slow synchronous read or a slow parse would. The
+    // lookup that began the load and a later one are each canceled while it is held, and each ends without waiting for
+    // it; the load goes on and the lookup still waiting gets its template. Guard only bounds a failure; nothing is timed.
+    [Fact]
+    public async Task GivenStoreReadBlockingSynchronously_WhenLookupsWaitingOnItAreCanceled_ThenEachEndsWhileItIsBlockedAndAnotherGetsTheTemplate()
+    {
+        TimeSpan guard = TimeSpan.FromSeconds(30);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var store = new SynchronouslyBlockingTemplateStore(_app.Store, entered, release);
+        var catalog = new TemplateCatalog(store);
+        using var firstCancellation = new CancellationTokenSource();
+        using var secondCancellation = new CancellationTokenSource();
+        Task<OperationalTemplate?> first = Task.Run(
+            () => catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, firstCancellation.Token));
+        try
+        {
+            (await Task.Run(() => entered.Wait(guard))).ShouldBeTrue();
+
+            await firstCancellation.CancelAsync();
+            await Should.ThrowAsync<OperationCanceledException>(() => first.WaitAsync(guard));
+            Task<OperationalTemplate?> second = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, secondCancellation.Token);
+            Task<OperationalTemplate?> waiting = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None);
+            second.IsCompleted.ShouldBeFalse();
+            await secondCancellation.CancelAsync();
+            await Should.ThrowAsync<OperationCanceledException>(() => second.WaitAsync(guard));
+            waiting.IsCompleted.ShouldBeFalse();
+            release.Set();
+
+            (await waiting.WaitAsync(guard)).ShouldNotBeNull().TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+            store.Reads.Count.ShouldBe(1);
+        }
+        finally
+        {
+            // A failed run must not leave the read's thread held.
+            release.Set();
+        }
+    }
+
     private async Task UploadAsync(string name)
     {
         OpenEhrResult<TemplateView> result = await _app.UploadTemplate.HandleAsync(
