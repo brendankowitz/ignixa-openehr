@@ -23,13 +23,15 @@ namespace Ignixa.OpenEhr.Application;
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
 /// <para>
-/// A write is answered in phases, and the first phase that fails decides the answer. (a) Planning needs no store state:
-/// a contribution and the composition routes read nothing from the store while planning, and only the EHR_STATUS route
-/// reads its EHR first, to check the content uid against its status. Planning reports the errors it detects, not
+/// A write is answered in phases, and the first phase that fails decides the answer. (a) Planning: a contribution and
+/// the composition routes read nothing from the store while planning; the EHR_STATUS route reads its EHR before planning
+/// and uses the stored status uid to check the content uid, so that lookup always happens and can turn a 422 into a 400.
+/// A failed plan skips only the post-plan checks in (c). Planning reports the errors it detects, not
 /// necessarily every error in the input: an empty contribution is rejected before its audit and uids are examined, and
 /// a contribution version whose change type is invalid is not examined further for its audit or content. A detected
 /// request error (a malformed uid or precondition, invalid audit input, a duplicate target in a contribution, a missing
-/// version, a create or update without content, content of the wrong kind for the operation as the request itself shows
+/// version, a contribution version create or update without content (an EHR create without an EHR_STATUS gets the
+/// default status instead), content of the wrong kind for the operation as the request itself shows
 /// it) is <see cref="Invalid"/> (400), which lists the detected request errors first and then any detected content
 /// errors. (b) Otherwise a detected content error (a COMPOSITION or EHR_STATUS that breaks an RM rule, has no canonical
 /// JSON form or is not of a registered RM type, or an EHR_STATUS whose subject has an incomplete external_ref) is
