@@ -58,8 +58,11 @@ retained inner message. XML reader error text is opaque and treated as one field
 does not govern the framework's own allocation of an exception before the parser catches it.
 
 Each validation allows 100,000 work units by default, shared across constraint attributes,
-collection traversal, alternative match attempts, and occurrence assignment (setup, graph
-allocation, and searches). Reference preflight and on-demand resolution use the same limit:
+collection traversal, alternative match attempts, occurrence assignment (setup, graph
+allocation, and searches), structural uniqueness, slot assertions, quantity rows, and scans of
+caller-supplied exact-membership lists. Parsed membership lists are indexed and cost no extra units.
+Single-pass work that is linear in one string (regex matching under its 100 ms timeout, ISO 8601
+parsing, archetype id parsing, hashing) is not size-debited. Reference preflight and on-demand resolution use the same limit:
 one unit per declaration visited in preflight, reference followed, target path step, and
 candidate attribute or child inspected, plus one unit per character of each target path parsed.
 Attribute descent uses the selected declaration directly; by-name descent uses an immutable
@@ -99,9 +102,14 @@ budget adds a cumulative limit without removing the per-composition limit.
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
   List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on
-  both the primitive and archetype-slot paths. A parsed `CString.List` is indexed once at parse time, so each
-  checked value costs one hash lookup rather than a scan of the entries and the validator does not meter list
-  size. A `CString` that a caller constructs keeps its supplied list and is scanned as supplied.
+  both the primitive and archetype-slot paths. Every parsed exact-membership list (`C_STRING`, `C_INTEGER`,
+  `C_REAL`, `C_CODE_PHRASE` code lists and `C_DV_ORDINAL` rows) is read-only, keeps document order,
+  duplicates and empty entries, and is indexed once at parse time, so each checked value costs one hash
+  lookup rather than a scan of the entries. Reals use `double.Equals` (`-0.0` equals `0.0`, `NaN` is
+  rejected earlier); an ordinal matches only when value, terminology and code all equal a row. A list that a
+  caller constructs keeps its supplied list and is scanned as supplied, one work unit per entry examined.
+  Quantity rows are ranges and are scanned, one unit per row examined, and each slot assertion evaluated costs
+  one unit. The duplicate-temporal-finding scan costs one unit per finding the branch already holds.
   Temporal checks use the RM ISO
   8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
   values from the beginning of their stated precision and normalize explicit offsets. If only one

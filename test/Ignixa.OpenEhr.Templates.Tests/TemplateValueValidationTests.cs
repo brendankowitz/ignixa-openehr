@@ -6,6 +6,7 @@
 using Ignixa.OpenEhr.Rm;
 using RmCodePhrase = Ignixa.OpenEhr.Rm.CodePhrase;
 using static Ignixa.OpenEhr.Templates.Tests.SyntheticOpt;
+using static Ignixa.OpenEhr.Templates.Tests.WorkProbe;
 
 namespace Ignixa.OpenEhr.Templates.Tests;
 
@@ -101,8 +102,8 @@ public class TemplateValueValidationTests
     {
         var constraint = RealConstraint();
 
-        ConstraintValue.Check(4.5d, constraint).ShouldBeNull();
-        var failure = ConstraintValue.Check(4.5f, constraint);
+        ConstraintValue.Check(4.5d, constraint, NoWork).ShouldBeNull();
+        var failure = ConstraintValue.Check(4.5f, constraint, NoWork);
         (failure?.Code).ShouldBe("primitive");
     }
 

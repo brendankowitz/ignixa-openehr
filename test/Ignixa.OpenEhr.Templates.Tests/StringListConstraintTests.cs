@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using static Ignixa.OpenEhr.Templates.Tests.SyntheticOpt;
+using static Ignixa.OpenEhr.Templates.Tests.WorkProbe;
 
 namespace Ignixa.OpenEhr.Templates.Tests;
 
@@ -29,7 +30,7 @@ public class StringListConstraintTests
     {
         var constraint = ParsedPrimitive(Items);
 
-        (ConstraintValue.Check(value, constraint) is null).ShouldBe(valid);
+        (ConstraintValue.Check(value, constraint, NoWork) is null).ShouldBe(valid);
     }
 
     [Theory]
@@ -41,7 +42,7 @@ public class StringListConstraintTests
     {
         var slot = ParsedSlot(Items);
 
-        (ConstraintValue.CheckSlot(slot, id) is null).ShouldBe(permitted);
+        (ConstraintValue.CheckSlot(slot, id, NoWork) is null).ShouldBe(permitted);
     }
 
     [Theory]
@@ -52,7 +53,7 @@ public class StringListConstraintTests
     {
         var constraint = ParsedPrimitive(Items + flag);
 
-        (ConstraintValue.Check(value, constraint) is null).ShouldBe(valid);
+        (ConstraintValue.Check(value, constraint, NoWork) is null).ShouldBe(valid);
     }
 
     [Theory]
@@ -62,8 +63,8 @@ public class StringListConstraintTests
     {
         var constraint = ParsedPrimitive(content);
 
-        ConstraintValue.Check("anything", constraint).ShouldBeNull();
-        ConstraintValue.Check(string.Empty, constraint).ShouldBeNull();
+        ConstraintValue.Check("anything", constraint, NoWork).ShouldBeNull();
+        ConstraintValue.Check(string.Empty, constraint, NoWork).ShouldBeNull();
     }
 
     [Theory]
@@ -75,7 +76,7 @@ public class StringListConstraintTests
     {
         var constraint = ParsedPrimitive("<pattern>a.*|b</pattern><list>abc</list>");
 
-        (ConstraintValue.Check(value, constraint)?.Code).ShouldBe(code);
+        (ConstraintValue.Check(value, constraint, NoWork)?.Code).ShouldBe(code);
     }
 
     [Theory]
@@ -85,7 +86,7 @@ public class StringListConstraintTests
     {
         var constraint = ParsedPrimitive("<pattern>a.*</pattern><list>abc</list><list_open>true</list_open>");
 
-        (ConstraintValue.Check(value, constraint)?.Code).ShouldBe(code);
+        (ConstraintValue.Check(value, constraint, NoWork)?.Code).ShouldBe(code);
     }
 
     [Fact]
@@ -95,10 +96,10 @@ public class StringListConstraintTests
 
         list.ShouldBe(["Alpha", string.Empty, "beta", "Alpha"]);
         Should.Throw<NotSupportedException>(() => ((IList<string>)list).Add("x"));
-        var indexed = list.ShouldBeOfType<OrdinalStringList>();
-        indexed.ContainsOrdinal("Alpha").ShouldBeTrue();
-        indexed.ContainsOrdinal(string.Empty).ShouldBeTrue();
-        indexed.ContainsOrdinal("alpha").ShouldBeFalse();
+        var indexed = list.ShouldBeOfType<IndexedList<string>>();
+        indexed.ContainsMember("Alpha").ShouldBeTrue();
+        indexed.ContainsMember(string.Empty).ShouldBeTrue();
+        indexed.ContainsMember("alpha").ShouldBeFalse();
     }
 
     [Fact]
@@ -107,11 +108,11 @@ public class StringListConstraintTests
         var members = new List<string> { "a" };
         var constraint = new CPrimitiveObject("STRING", null, new Interval<int>(1, true, 1, true), new CString(null, members, null, null));
 
-        ConstraintValue.Check("a", constraint).ShouldBeNull();
-        ConstraintValue.Check("A", constraint).ShouldNotBeNull();
-        ConstraintValue.Check("b", constraint).ShouldNotBeNull();
+        ConstraintValue.Check("a", constraint, NoWork).ShouldBeNull();
+        ConstraintValue.Check("A", constraint, NoWork).ShouldNotBeNull();
+        ConstraintValue.Check("b", constraint, NoWork).ShouldNotBeNull();
         members.Add("b");
-        ConstraintValue.Check("b", constraint).ShouldBeNull();
+        ConstraintValue.Check("b", constraint, NoWork).ShouldBeNull();
     }
 
     [Fact]
@@ -126,8 +127,8 @@ public class StringListConstraintTests
 
         var replaced = parsed with { List = ["z"] };
         var primitive = new CPrimitiveObject("STRING", null, new Interval<int>(1, true, 1, true), replaced);
-        ConstraintValue.Check("z", primitive).ShouldBeNull();
-        ConstraintValue.Check("Alpha", primitive).ShouldNotBeNull();
+        ConstraintValue.Check("z", primitive, NoWork).ShouldBeNull();
+        ConstraintValue.Check("Alpha", primitive, NoWork).ShouldNotBeNull();
     }
 
     private static CString ParsedString(string content) =>

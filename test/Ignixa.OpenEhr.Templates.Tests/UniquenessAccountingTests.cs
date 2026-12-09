@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.Templates.Tests.SyntheticOpt;
+using static Ignixa.OpenEhr.Templates.Tests.WorkProbe;
 
 namespace Ignixa.OpenEhr.Templates.Tests;
 
@@ -15,8 +16,6 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 /// </summary>
 public class UniquenessAccountingTests
 {
-    private const string WorkLimitMessage = "The template validation work budget was exceeded.";
-
     [Fact]
     public void GivenTheSameMembers_WhenTheCollectionIsUnique_ThenValidationNeedsMoreWorkThanWhenItIsNot()
     {
@@ -125,30 +124,6 @@ public class UniquenessAccountingTests
 
         Should.Throw<OperationCanceledException>(
             () => TemplateValidator.Validate(Compose(Flat(6)), CollectionTemplate(unique: true), new(), source.Token));
-    }
-
-    private static int SmallestSufficientBudget(Composition composition, OperationalTemplate template)
-    {
-        var low = 1;
-        var high = new TemplateValidationOptions().MaxWorkUnits;
-        TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = high })
-            .ShouldNotContain(issue => issue.Message == WorkLimitMessage);
-        while (low < high)
-        {
-            var middle = low + ((high - low) / 2);
-            var exhausted = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = middle })
-                .Any(issue => issue.Message == WorkLimitMessage);
-            if (exhausted)
-            {
-                low = middle + 1;
-            }
-            else
-            {
-                high = middle;
-            }
-        }
-
-        return low;
     }
 
     private static OperationalTemplate CollectionTemplate(bool unique) =>

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text.RegularExpressions;
+using static Ignixa.OpenEhr.Templates.Tests.WorkProbe;
 
 namespace Ignixa.OpenEhr.Templates.Tests;
 
@@ -104,7 +105,7 @@ public class StringPatternCacheTests
 
         for (var i = 0; i < 3; i++)
         {
-            (ConstraintValue.Check(value, constraint, acceptPatternText)?.Code).ShouldBe(code);
+            (ConstraintValue.Check(value, constraint, NoWork, acceptPatternText)?.Code).ShouldBe(code);
         }
     }
 
@@ -113,7 +114,7 @@ public class StringPatternCacheTests
     {
         var constraint = new CPrimitiveObject("STRING", null, new Interval<int>(1, true, 1, true), new CString("[", ["x"], true, null));
 
-        (ConstraintValue.Check("x", constraint)?.Code).ShouldBe("unsupported-constraint");
+        (ConstraintValue.Check("x", constraint, NoWork)?.Code).ShouldBe("unsupported-constraint");
     }
 
     private static CString Constraint(string pattern) => new(pattern, [], null, null);

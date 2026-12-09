@@ -279,6 +279,9 @@ public static class TemplateValidator
                 if (!ConstraintValue.HasValidTemporalValue(value))
                 {
                     var lexicalPath = path.Child("value");
+
+                    // The duplicate-finding scan reads every finding this branch holds so far.
+                    SpendWork(lexicalPath, issues.Count);
                     if (!issues.ContainsPath(lexicalPath))
                     {
                         issues.Add(lexicalPath, "temporal", "The RM value is not valid ISO 8601 text.");
@@ -291,7 +294,7 @@ public static class TemplateValidator
             }
         }
 
-        private static void CheckValue(
+        private void CheckValue(
             object value, TemplateNode node, DiagnosticPath path, Findings issues, bool acceptPatternText = false)
         {
             if (node.Effective is ArchetypeSlot slot)
@@ -300,7 +303,7 @@ public static class TemplateValidator
                 return;
             }
 
-            if (ConstraintValue.Check(value, node.Effective, acceptPatternText) is { } failure)
+            if (ConstraintValue.Check(value, node.Effective, units => SpendWork(path, units), acceptPatternText) is { } failure)
             {
                 issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
             }
@@ -331,7 +334,7 @@ public static class TemplateValidator
             }
         }
 
-        private static void CheckSlot(object value, ArchetypeSlot slot, DiagnosticPath path, Findings issues)
+        private void CheckSlot(object value, ArchetypeSlot slot, DiagnosticPath path, Findings issues)
         {
             if (value is not Locatable locatable || NodeId(value) is not { } id || OperationalTemplate.ArchetypeClass(id) is not { } rmClass)
             {
@@ -347,7 +350,7 @@ public static class TemplateValidator
             }
 
             CheckDetails(locatable, id, expectedTemplateId: null, path, issues);
-            if (ConstraintValue.CheckSlot(slot, id) is { } failure)
+            if (ConstraintValue.CheckSlot(slot, id, units => SpendWork(path, units)) is { } failure)
             {
                 issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
             }

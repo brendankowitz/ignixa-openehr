@@ -344,7 +344,7 @@ internal static class ConstraintReader
             nodeId,
             occurrences,
             element.Optional("terminology_id") is { } terminology ? ReadObjectId(terminology) : null,
-            element.Many("code_list").Select(ReadListedCode).ToReadOnlyList(),
+            new IndexedList<string>(element.Many("code_list").Select(ReadListedCode)),
             element.Optional("assumed_value") is { } assumed ? ReadCodePhrase(assumed) : null,
             referenceSet ? element.RequiredText("referenceSetUri").Trim() : null);
     }
@@ -394,7 +394,7 @@ internal static class ConstraintReader
             rmTypeName,
             nodeId,
             occurrences,
-            element.Many("list").Select(ReadOrdinal).ToReadOnlyList(),
+            new IndexedList<Ordinal>(element.Many("list").Select(ReadOrdinal)),
             element.Optional("assumed_value") is { } assumed ? ReadOrdinal(assumed) : null);
     }
 
