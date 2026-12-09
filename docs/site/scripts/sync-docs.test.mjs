@@ -371,6 +371,19 @@ describe('transformMarkdown links', () => {
         const body = '<!-- <a href="old.md">x</a> -->\n\n<div>\n<!-- <img src="x.png"> -->\n</div>\n\nText <!-- href=y.md --> here.\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
+
+      it('checks a real attribute even when another attribute value looks like a comment opener', () => {
+        assert.throws(() => transform('# T\n\n<img alt="<!--" src="missing.png">\n'), rejected('missing.png'));
+      });
+
+      it('rejects a relative URL inside a template', () => {
+        assert.throws(() => transform('# T\n\n<template><a href="t.md">x</a></template>\n'), rejected('t.md'));
+      });
+
+      it('accepts attribute-like text that is not an attribute', () => {
+        const body = '<pre>example href="manual.md"</pre>\n\nInline <code>src=x.png</code> too.\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
     });
 
     it('takes the title from the first top-level H1, not one inside a blockquote or HTML block', () => {

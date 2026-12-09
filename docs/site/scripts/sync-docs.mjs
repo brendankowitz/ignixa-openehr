@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fromHtml } from 'hast-util-from-html';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 
 const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
@@ -100,8 +101,8 @@ function collectNodes(node, skip, found = []) {
   return found;
 }
 
-const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
-const HTML_URL_ATTRIBUTE = /\s(href|src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+// hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects.
+const HTML_URL_ATTRIBUTES = new Map([['href', 'href'], ['src', 'src'], ['srcSet', 'srcset']]);
 const PORTABLE_URL = /^(?:https?:|mailto:|data:|\/\/|#)/i;
 
 /** The URLs of an HTML `srcset`: each is a run of non-whitespace (trailing commas end it), then descriptors up to a comma. */
@@ -123,16 +124,31 @@ function srcsetUrls(srcset) {
 
 /**
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative `href`, `src` or `srcset` would 404 on
- * the site. Fails closed on any URL that is not absolute, protocol-relative, `data:` or a `#fragment`; comments are ignored.
+ * the site. Fails closed on any URL that is not absolute, protocol-relative, `data:` or a `#fragment`.
+ * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
+ * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
  */
 function assertNoRelativeHtmlUrls(html, repoRelativePath) {
-  for (const [, attribute, ...values] of html.replace(HTML_COMMENT, '').matchAll(HTML_URL_ATTRIBUTE)) {
-    const value = values.find((v) => v !== undefined).trim();
-    const relative = (attribute.toLowerCase() === 'srcset' ? srcsetUrls(value) : [value]).find((url) => !PORTABLE_URL.test(url));
-    if (relative !== undefined) {
-      throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
+  const visit = (node) => {
+    if (node.type === 'element') {
+      for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
+        const raw = node.properties[property];
+        if (typeof raw !== 'string') {
+          continue;
+        }
+        const value = raw.trim();
+        const relative = (attribute === 'srcset' ? srcsetUrls(value) : [value]).find((url) => !PORTABLE_URL.test(url));
+        if (relative !== undefined) {
+          throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
+        }
+      }
     }
-  }
+    // A <template>'s parsed children live in `content`, not `children`.
+    for (const child of [...(node.children ?? []), ...(node.content ? [node.content] : [])]) {
+      visit(child);
+    }
+  };
+  visit(fromHtml(html, { fragment: true }));
 }
 
 /**
