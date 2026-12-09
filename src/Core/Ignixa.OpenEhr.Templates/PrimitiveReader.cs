@@ -99,12 +99,12 @@ internal static partial class PrimitiveReader
         item.OptionalText("assumed_value"));
 
     private static CInteger ReadInteger(OptElement item) => new(
-        new IndexedList<int>(item.Many("list").Select(OptElement.ToInt32)),
+        new IndexedList<int>(item.Many("list").Select(OptElement.ToInt32), Comparer<int>.Default),
         item.Optional("range") is { } range ? ReadInterval(range, OptElement.ToInt32) : null,
         item.Optional("assumed_value") is { } assumed ? OptElement.ToInt32(assumed) : null);
 
     private static CReal ReadReal(OptElement item) => new(
-        new IndexedList<double>(item.Many("list").Select(OptElement.ToDouble)),
+        new IndexedList<double>(item.Many("list").Select(OptElement.ToDouble), Comparer<double>.Default),
         item.Optional("range") is { } range ? ReadInterval(range, OptElement.ToDouble) : null,
         item.Optional("assumed_value") is { } assumed ? OptElement.ToDouble(assumed) : null);
 

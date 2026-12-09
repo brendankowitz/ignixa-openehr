@@ -394,7 +394,7 @@ internal static class ConstraintReader
             rmTypeName,
             nodeId,
             occurrences,
-            new IndexedList<Ordinal>(element.Many("list").Select(ReadOrdinal)),
+            new IndexedList<Ordinal>(element.Many("list").Select(ReadOrdinal), OrdinalRowComparer.Instance),
             element.Optional("assumed_value") is { } assumed ? ReadOrdinal(assumed) : null);
     }
 

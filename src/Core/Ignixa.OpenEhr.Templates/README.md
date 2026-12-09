@@ -104,8 +104,10 @@ budget adds a cumulative limit without removing the per-composition limit.
   List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on
   both the primitive and archetype-slot paths. Every parsed exact-membership list (`C_STRING`, `C_INTEGER`,
   `C_REAL`, `C_CODE_PHRASE` code lists and `C_DV_ORDINAL` rows) is read-only, keeps document order,
-  duplicates and empty entries, and is indexed once at parse time, so each checked value costs one hash
-  lookup rather than a scan of the entries. Reals use `double.Equals` (`-0.0` equals `0.0`, `NaN` is
+  duplicates and empty entries, and is indexed once at parse time, so each checked value costs one lookup
+  rather than a scan of the entries: a hash lookup for strings and code lists, and a binary search over
+  a private sorted copy for integers, reals and ordinal rows (at most floor(log2 n) + 1 comparisons;
+  the list a caller sees is never reordered). Reals use `double.Equals` (`-0.0` equals `0.0`, `NaN` is
   rejected earlier); an ordinal matches only when value, terminology and code all equal a row. A list that a
   caller constructs keeps its supplied list and is scanned as supplied, one work unit per entry examined.
   Quantity rows are ranges and are scanned, one unit per row examined, and each slot assertion evaluated costs
