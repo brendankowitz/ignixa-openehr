@@ -15,26 +15,35 @@ internal static partial class TemporalConstraint
         name.ToUpperInvariant() is "ISO8601_DATE" or "ISO8601_DATE_TIME" or "ISO8601_TIME"
             or "ISO8601_DURATION" or "ISO8601_TIMEZONE" or "ISO8601_TYPE";
 
-    public static (string Code, string Message)? CheckNamed(string name, string value)
+    public static (string Code, string Message)? CheckNamed(string name, string value, Action<long> spendWork)
     {
         var valid = name.ToUpperInvariant() switch
         {
-            "ISO8601_DATE" => Iso8601Date.TryParse(value, out _),
-            "ISO8601_DATE_TIME" => Iso8601DateTime.TryParse(value, out _),
-            "ISO8601_TIME" => Iso8601Time.TryParse(value, out _),
-            "ISO8601_DURATION" => Iso8601Duration.TryParse(value, out _),
-            "ISO8601_TIMEZONE" => IsTimezone(value),
-            _ => Iso8601Date.TryParse(value, out _) || Iso8601DateTime.TryParse(value, out _)
-                || Iso8601Time.TryParse(value, out _) || Iso8601Duration.TryParse(value, out _) || IsTimezone(value),
+            "ISO8601_DATE" => Read(static text => Iso8601Date.TryParse(text, out _)),
+            "ISO8601_DATE_TIME" => Read(static text => Iso8601DateTime.TryParse(text, out _)),
+            "ISO8601_TIME" => Read(static text => Iso8601Time.TryParse(text, out _)),
+            "ISO8601_DURATION" => Read(static text => Iso8601Duration.TryParse(text, out _)),
+            "ISO8601_TIMEZONE" => Read(IsTimezone),
+            _ => Read(static text => Iso8601Date.TryParse(text, out _))
+                || Read(static text => Iso8601DateTime.TryParse(text, out _))
+                || Read(static text => Iso8601Time.TryParse(text, out _))
+                || Read(static text => Iso8601Duration.TryParse(text, out _)) || Read(IsTimezone),
         };
         return valid ? null : InvalidLexical();
+
+        bool Read(Func<string, bool> read)
+        {
+            spendWork(TextWork.Units(value));
+            return read(value);
+        }
     }
 
-    public static (string Code, string Message)? Check(string value, CPrimitive constraint)
+    public static (string Code, string Message)? Check(string value, CPrimitive constraint, Action<long> spendWork)
     {
+        spendWork(TextWork.Units(value));
         if (constraint is CDuration duration)
         {
-            return CheckDuration(value, duration);
+            return CheckDuration(value, duration, spendWork);
         }
 
         var temporal = (CTemporal)constraint;
@@ -55,7 +64,7 @@ internal static partial class TemporalConstraint
             return failure;
         }
 
-        return CheckRange(point, temporal);
+        return CheckRange(point, temporal, spendWork);
     }
 
     private static bool IsTimezone(string value) =>
@@ -122,7 +131,7 @@ internal static partial class TemporalConstraint
         return true;
     }
 
-    private static (string Code, string Message)? CheckRange(Point point, CTemporal constraint)
+    private static (string Code, string Message)? CheckRange(Point point, CTemporal constraint, Action<long> spendWork)
     {
         if (constraint.Range is not { } range)
         {
@@ -160,13 +169,13 @@ internal static partial class TemporalConstraint
                 return Unsupported("A time-only range cannot be compared when offset normalization crosses midnight.");
             }
 
-            var comparison = point.CompareTo(bound);
+            var comparison = point.CompareTo(bound, spendWork);
             return (lower ? comparison > 0 : comparison < 0) || (comparison == 0 && included)
                 ? null : ("temporal", "The ISO 8601 value is outside the required range.");
         }
     }
 
-    private static (string Code, string Message)? CheckDuration(string value, CDuration constraint)
+    private static (string Code, string Message)? CheckDuration(string value, CDuration constraint, Action<long> spendWork)
     {
         if (!Iso8601Duration.TryParse(value, out var duration))
         {
@@ -180,6 +189,8 @@ internal static partial class TemporalConstraint
                 return Unsupported("The OPT uses an unsupported ISO 8601 duration pattern.");
             }
 
+            // Reserve the delimiter search, slicing, and component scan before reading the text again.
+            spendWork(3 * TextWork.Units(value));
             var lexical = value.TrimStart('-');
             var timeIndex = lexical.IndexOf('T', StringComparison.Ordinal);
             var date = timeIndex < 0 ? lexical : lexical[..timeIndex];
@@ -249,7 +260,7 @@ internal static partial class TemporalConstraint
         public bool CrossesMidnight =>
             WholeSeconds - (Time?.Second ?? 0) is < 0 or >= (long)TimeSpan.SecondsPerDay;
 
-        public int CompareTo(Point other)
+        public int CompareTo(Point other, Action<long> spendWork)
         {
             var comparison = WholeSeconds.CompareTo(other.WholeSeconds);
             if (comparison != 0)
@@ -266,6 +277,7 @@ internal static partial class TemporalConstraint
 
             var fraction = Time?.FractionalDigits;
             var otherFraction = other.Time?.FractionalDigits;
+            spendWork(2 * (TextWork.Units(fraction) + TextWork.Units(otherFraction)));
             return fraction.AsSpan().TrimEnd('0').SequenceCompareTo(otherFraction.AsSpan().TrimEnd('0'));
         }
 

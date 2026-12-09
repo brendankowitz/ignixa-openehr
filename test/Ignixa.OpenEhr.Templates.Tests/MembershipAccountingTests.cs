@@ -21,6 +21,24 @@ public class MembershipAccountingTests
 
     public static TheoryData<string> Kinds => ["string", "integer", "real", "code", "ordinal"];
 
+    [Fact]
+    public void GivenLongFractionalTime_WhenParsingFitsButComparisonDoesNot_ThenTheBudgetStopsTheCheck()
+    {
+        var text = "12:00:00." + new string('0', 4096);
+        var interval = new Iso8601Interval("12:00:00.0", true, "12:00:00.1", true);
+        var constraint = new CPrimitiveObject("TIME", null, new(1, true, 1, true), new CTime(null, null, interval, null));
+        long remaining = 65; // Enough to parse, not enough to compare the fraction with either bound.
+
+        Should.Throw<InvalidOperationException>(() => ConstraintValue.Check(text, constraint, units =>
+        {
+            if ((remaining -= units) < 0)
+            {
+                throw new InvalidOperationException("Test budget exhausted.");
+            }
+        })).Message.ShouldBe("Test budget exhausted.");
+        ConstraintValue.Check(text, constraint, NoWork).ShouldBeNull();
+    }
+
     [Theory]
     [InlineData("string", false)]
     [InlineData("string", true)]

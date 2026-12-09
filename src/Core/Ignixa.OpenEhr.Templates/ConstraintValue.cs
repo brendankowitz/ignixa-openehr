@@ -53,16 +53,9 @@ internal static class ConstraintValue
             (CComplexObject { Children.Count: > 0 }, _) when !RmTypeRegistry.TryGetByClrType(value.GetType(), out _) =>
                 Unsupported("A scalar cannot have constrained RM attributes."),
             (CComplexObject complex, string lexical) when TemporalConstraint.IsNamedType(complex.RmTypeName) =>
-                CheckNamedTemporal(complex.RmTypeName, lexical, spendWork),
+                TemporalConstraint.CheckNamed(complex.RmTypeName, lexical, spendWork),
             _ => null,
         };
-
-    private static (string Code, string Message)? CheckNamedTemporal(string name, string value, Action<long> spendWork)
-    {
-        // ISO8601 (without a suffix) can try multiple representations, a fixed number of parses.
-        spendWork(TextWork.Units(value));
-        return TemporalConstraint.CheckNamed(name, value);
-    }
 
     public static bool HasValidTemporalValue(object value, Action<long> spendWork)
     {
@@ -153,8 +146,7 @@ internal static class ConstraintValue
             case CString text when value is string lexical:
                 return CheckString(lexical, text, spendWork, acceptPatternText);
             case CTemporal or CDuration when value is string lexical:
-                spendWork(TextWork.Units(lexical));
-                return TemporalConstraint.Check(lexical, constraint);
+                return TemporalConstraint.Check(lexical, constraint, spendWork);
             case CInteger integer when TryInteger(value, out var number) && IntegerMatches(number, integer, spendWork):
             case CReal real when value is double realNumber && double.IsFinite(realNumber)
                 && (real.List.Count == 0 || IsListed(real.List, realNumber, spendWork)) && InRange(realNumber, real.Range):
