@@ -260,7 +260,7 @@ internal sealed class TenantState
         if (association.EhrId != contribution.EhrId)
         {
             throw new ArgumentException(
-                $"The association is for EHR '{association.EhrId:D}', not the contribution's EHR '{contribution.EhrId:D}'.",
+                "The association's EHR must match the contribution's EHR.",
                 nameof(ingestion));
         }
 
@@ -268,7 +268,7 @@ internal sealed class TenantState
         if (!inContribution && FindObject(contribution.EhrId, association.VersionedObjectUid) is null)
         {
             throw new ArgumentException(
-                $"The association targets versioned object '{association.VersionedObjectUid:D}', which is neither in the contribution nor in EHR '{contribution.EhrId:D}'.",
+                "The associated versioned object must belong to the contribution or its EHR.",
                 nameof(ingestion));
         }
     }
@@ -378,7 +378,7 @@ internal sealed class TenantState
         return write.Uid.TrunkVersion == latest.Version + 1
             ? null
             : throw new ArgumentException(
-                $"Version '{write.Uid}' must be trunk version {latest.Version + 1}, the one after '{latest.Uid}'.",
+                "A version's trunk number must be one more than its predecessor's.",
                 nameof(contribution));
     }
 
