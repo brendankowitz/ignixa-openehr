@@ -33,12 +33,14 @@ public class SecurityPathTests
         result.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(2);
     }
 
-    [Fact]
-    public void GivenAClearlyTypedExtensionValue_WhenClassifying_ThenItIsNotResourceMetadata()
+    [Theory]
+    [InlineData("$resource.extension")]
+    [InlineData("$resource.meta.extension")]
+    public void GivenAClearlyTypedExtensionValue_WhenClassifying_ThenItIsNotResourceMetadata(string extension)
     {
-        var result = Map("""
+        var result = Map($$"""
             - name: extension
-              with: { fhir: '$resource.extension.value.ofType(FHIR.Meta).security.code', value: '' }
+              with: { fhir: '{{extension}}.value.ofType(FHIR.Meta).security.code', value: '' }
             """);
 
         Text(SingleResource(result), "status").ShouldBe("final");
@@ -127,6 +129,31 @@ public class SecurityPathTests
             - name: label
               with: { fhir: "$resource.meta.where(versionId='example')", value: TEST }
             """));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[0]")]
+    [InlineData(".first()")]
+    [InlineData(".tag[0]")]
+    public void GivenAMetaPayload_WhenASelectorIsRefused_ThenItsResourceIsNotReleased(string selector)
+    {
+        var converter = new StubConverter(new ConversionResult<FhirValue>(new FhirValue("Meta", Ignixa.Abstractions.FhirVersion.R4,
+            JsonNode.Parse("""{"security":[{"code":"TEST"}]}""")!, null), Fidelity.Lossless, []));
+        var result = Map($$"""
+            - name: metadata
+              with: { fhir: '$resource.meta{{selector}}', openehr: '$archetype/name' }
+            """, converter);
+
+        if (selector.Length == 0)
+        {
+            Text(SingleResource(result), "meta", "security", "code").ShouldBe("TEST");
+            result.Issues.ShouldBeEmpty();
+        }
+        else
+        {
+            AssertWithheld(result);
+        }
     }
 
     [Fact]
@@ -256,11 +283,15 @@ public class SecurityPathTests
         {
             var depth = random.Next(1, 6);
             var faultLevel = random.Next(depth);
-            var fault = random.Next(5);
+            var fault = random.Next(7);
             // Inside an inline entry $resource still addresses the collection. A contained $fhirRoot
             // addresses the child, unless explicitly rebound to the collection by a structural parent.
             var labelBinding = bundleStart ? (LabelBinding)random.Next(3) : LabelBinding.Resource;
             var tree = labelBinding == LabelBinding.Resource ? Label : Label.Replace("$resource", "$fhirRoot", StringComparison.Ordinal);
+            if (fault is 5 or 6)
+            {
+                tree = tree.Replace("meta.security.code", fault == 5 ? "meta[0]" : "meta.first()", StringComparison.Ordinal);
+            }
             if (labelBinding == LabelBinding.ReboundFhirRoot)
             {
                 tree = "- name: bindBundle\n  type: NONE\n  with: { fhir: '$resource' }\n  followedBy:\n    mappings:\n" + Indent(tree);

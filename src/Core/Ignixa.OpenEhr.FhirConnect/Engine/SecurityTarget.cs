@@ -16,7 +16,6 @@ internal sealed partial class SecurityTarget
     private readonly SecuritySite _fromOther;
     private readonly SecuritySite _fromRoot;
     private readonly SecuritySite _fromMeta;
-    private readonly SecuritySite _fromLabel;
 
     public SecurityTarget(string? text)
     {
@@ -30,40 +29,41 @@ internal sealed partial class SecurityTarget
             path = dot < 0 ? string.Empty : path[(dot + 1)..];
         }
 
-        // A clear extension value cast names a datatype, not the resource's metadata.
-        path = ExtensionMeta().Replace(path, "EXTENSION.VALUEMETA");
-
-        var meta = MetaSegment().Match(path);
-        var containsSecurity = SecuritySegment().IsMatch(path);
-        var entersLabel = containsSecurity && meta.Success && SecuritySegment().IsMatch(path, meta.Index + meta.Length);
-        var lastElement = LastElement(path);
-        var wholeMeta = lastElement.Equals("META", StringComparison.Ordinal);
-        var onlyQualifiers = lastElement.IsEmpty;
+        // Classify the token, not its tail: a selector the writer cannot parse must not erase Meta intent.
+        var touchesMeta = MetaSegment().IsMatch(path);
+        var (onlyQualifiers, extensionMeta) = ScanSteps(path);
 
         SecuritySite From(SecuritySite start) =>
-            start == SecuritySite.Label || entersLabel || (start == SecuritySite.Meta && containsSecurity) ? SecuritySite.Label :
-            wholeMeta ? SecuritySite.Meta : onlyQualifiers ? start : SecuritySite.Other;
+            extensionMeta ? SecuritySite.Other : touchesMeta || start == SecuritySite.Meta ? SecuritySite.Meta :
+            onlyQualifiers ? start : SecuritySite.Other;
 
-        (_fromOther, _fromRoot, _fromMeta, _fromLabel) = (From(SecuritySite.Other), From(SecuritySite.Resource), From(SecuritySite.Meta), From(SecuritySite.Label));
+        (_fromOther, _fromRoot, _fromMeta) = (From(SecuritySite.Other), From(SecuritySite.Resource), From(SecuritySite.Meta));
     }
 
-    private static ReadOnlySpan<char> LastElement(ReadOnlySpan<char> path)
+    private static (bool OnlyQualifiers, bool ExtensionMeta) ScanSteps(ReadOnlySpan<char> path)
     {
-        ReadOnlySpan<char> last = [];
+        bool onlyQualifiers = true, extension = false, extensionValue = false;
         while (!path.IsEmpty)
         {
             var length = FhirPathSpec.SegmentLength(path);
             var step = path[..length];
+            if ((extension && step is "VALUEMETA") || (extensionValue && step is "AS(META)" or "AS(FHIR.META)" or "OFTYPE(META)" or "OFTYPE(FHIR.META)"))
+            {
+                return (false, true);
+            }
+
             if (!step.IsEmpty && !step.StartsWith("AS(", StringComparison.Ordinal) && !step.StartsWith("OFTYPE(", StringComparison.Ordinal)
                 && !step.StartsWith("WHERE(", StringComparison.Ordinal))
             {
-                last = step;
+                onlyQualifiers = false;
+                extensionValue = extension && step is "VALUE";
+                extension = step is "EXTENSION" or "MODIFIEREXTENSION";
             }
 
             path = length == path.Length ? [] : path[(length + 1)..];
         }
 
-        return last;
+        return (onlyQualifiers, false);
     }
 
     // Work backwards: in which starting positions would this path end at one of the requested sites?
@@ -71,20 +71,29 @@ internal sealed partial class SecurityTarget
     {
         var from = ((_fromOther & sites) != 0 ? SecuritySite.Other : 0)
             | ((_fromRoot & sites) != 0 ? SecuritySite.Resource : 0)
-            | ((_fromMeta & sites) != 0 ? SecuritySite.Meta : 0)
-            | ((_fromLabel & sites) != 0 ? SecuritySite.Label : 0);
+            | ((_fromMeta & sites) != 0 ? SecuritySite.Meta : 0);
         return _unknownAnchor ? new(from, from, from, from) : _absolute ? new(from, 0) : new(0, from);
     }
 
-    public static SecuritySite SiteOf(WriteNode node) => FhirTargetWriter.IsSecurityTarget(node) ? SecuritySite.Label :
-        FhirTargetWriter.IsResourceMeta(node) ? SecuritySite.Meta : node.Parent is null ? SecuritySite.Resource : SecuritySite.Other;
+    public static SecuritySite SiteOf(WriteNode node)
+    {
+        for (var current = node; current.Parent is not null; current = current.Parent)
+        {
+            if (current is { Type: "Meta", Element.Name: "value", Parent.Type: "Extension" })
+            {
+                return SecuritySite.Other;
+            }
+
+            if (FhirTargetWriter.IsResourceMeta(current))
+            {
+                return SecuritySite.Meta;
+            }
+        }
+
+        return node.Parent is null ? SecuritySite.Resource : SecuritySite.Other;
+    }
 
     [GeneratedRegex(@"\bMETA\b", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex MetaSegment();
 
-    [GeneratedRegex(@"\bSECURITY\b", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex SecuritySegment();
-
-    [GeneratedRegex(@"\b(?:MODIFIEREXTENSION|EXTENSION)(?:\.(?:WHERE|AS|OFTYPE)\([^()]*\))*\.VALUE\.(?:AS|OFTYPE)\((?:FHIR\.)?META\)", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex ExtensionMeta();
 }

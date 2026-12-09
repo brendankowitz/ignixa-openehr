@@ -14,7 +14,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// </summary>
 internal sealed class SecurityPaths
 {
-    private const SecuritySite ValueSites = SecuritySite.Resource | SecuritySite.Meta | SecuritySite.Label;
+    private const SecuritySite ValueSites = SecuritySite.Resource | SecuritySite.Meta;
     private readonly Dictionary<(ResolvedContext, Mapping), Frame> _frames = [];
     private readonly Dictionary<Mapping, SecurityTargets[]> _manual = [];
     private readonly Dictionary<ManualMapping, SecurityTargets[]> _entries = [];
@@ -96,7 +96,7 @@ internal sealed class SecurityPaths
 
             var writes = mapping.With.Value is not null || (mapping.Type != MappingType.None && mapping.Manual.Count == 0
                 && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null);
-            frame.Targets = frame.Path.Owners(writes ? ValueSites : SecuritySite.Label);
+            frame.Targets = frame.Path.Owners(writes ? ValueSites : SecuritySite.Meta);
             if (mapping.Manual.Count > 0)
             {
                 var items = _manual[mapping] = new SecurityTargets[mapping.Manual.Count + 1];
