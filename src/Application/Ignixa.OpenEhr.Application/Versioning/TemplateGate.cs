@@ -59,6 +59,13 @@ internal sealed partial class TemplateGate
 
     private const string DiagnosticLimitCode = "diagnostic-limit";
 
+    private const string FindingsLimit =
+        "/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.";
+
+    // Core's private literal in src/Core/Ignixa.OpenEhr.Templates/TemplateValidator.cs, matched exactly; other
+    // unsupported constraints keep the generic sentence.
+    private const string WorkLimitMessage = "The template validation work budget was exceeded.";
+
     // The attribute names of every registered RM type: fixed vocabulary, the only names a reported path may contain. An
     // OPT's rm_attribute_name outside it is template text.
     private static readonly FrozenSet<string> RmAttributeNames = RmTypeRegistry.All
@@ -77,8 +84,10 @@ internal sealed partial class TemplateGate
     private readonly TemplateCatalog _templates;
     private readonly TemplateValidationOptions _perComposition;
     private readonly int _maxWorkUnitsPerCommand;
+    private readonly int _maxFindingsPerCommand;
+    private readonly int _maxFindingCharactersPerCommand;
 
-    /// <summary>Initializes a new instance of the <see cref="TemplateGate"/> class with the work limits of <paramref name="options"/>.</summary>
+    /// <summary>Initializes a new instance of the <see cref="TemplateGate"/> class with the work and finding limits of <paramref name="options"/>.</summary>
     public TemplateGate(TemplateCatalog templates, OpenEhrApplicationOptions options)
     {
         ArgumentNullException.ThrowIfNull(templates);
@@ -86,39 +95,70 @@ internal sealed partial class TemplateGate
         _templates = templates;
         _perComposition = new TemplateValidationOptions { MaxWorkUnits = options.TemplateValidationMaxWorkUnitsPerComposition };
         _maxWorkUnitsPerCommand = options.TemplateValidationMaxWorkUnitsPerCommand;
+        _maxFindingsPerCommand = options.TemplateValidationMaxFindingsPerCommand;
+        _maxFindingCharactersPerCommand = options.TemplateValidationMaxFindingCharactersPerCommand;
     }
 
     /// <summary>
-    /// Returns the content errors of each of <paramref name="plans"/>' COMPOSITIONs, the plans of one command, in their
-    /// order: one list per plan, empty when its COMPOSITION conforms or it has none. The plans share one work budget,
-    /// spent in their order. Each COMPOSITION is validated as it will be stored: its uid is first set to the version uid
-    /// the commit assigns (<see cref="VersionPlan.VersionUid"/> with <paramref name="systemId"/>, the tenant's system id
-    /// read once for the command and given to the committer too), replacing an absent uid (a create) or the caller's (an
-    /// update). A plan with no such uid (its preceding version is the last a version uid can number) is not checked, since
-    /// it never commits.
+    /// Returns the content errors of <paramref name="plans"/>' COMPOSITIONs, the plans of one command, in their order;
+    /// empty when every COMPOSITION conforms. Given <paramref name="label"/>, each finding of the plan at index <c>i</c>
+    /// is reported as <c>{label(i)}: {finding}</c>. The plans share one work budget, spent in their order. Each
+    /// COMPOSITION is validated as it will be stored: its uid is first set to the version uid the commit assigns
+    /// (<see cref="VersionPlan.VersionUid"/> with <paramref name="systemId"/>, the tenant's system id read once for the
+    /// command and given to the committer too), replacing an absent uid (a create) or the caller's (an update). A plan
+    /// with no such uid (its preceding version is the last a version uid can number) is not checked, since it never
+    /// commits. The check stops at the first terminal finding, and no later plan's template is read or validated: a
+    /// COMPOSITION's work-limit finding, reported as its own finding (the command is already unprocessable, and once the
+    /// command's budget is spent no later COMPOSITION could pass), or a finding that would take the reported findings past
+    /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingsPerCommand"/> or their characters, labels
+    /// included, past <see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand"/>, which is
+    /// replaced by one fixed finding at <c>/</c>, never labelled and not counted against either limit.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    public async Task<IReadOnlyList<string>[]> CheckAsync(
-        TenantId tenantId, string systemId, IReadOnlyList<VersionPlan> plans, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> CheckAsync(
+        TenantId tenantId,
+        string systemId,
+        IReadOnlyList<VersionPlan> plans,
+        Func<int, string>? label,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(plans);
         var commandBudget = new TemplateValidationWorkBudget(_maxWorkUnitsPerCommand);
-        var errors = new IReadOnlyList<string>[plans.Count];
+        List<string> reported = [];
+        int characters = 0;
         for (int i = 0; i < plans.Count; i++)
         {
-            errors[i] = await CheckOneAsync(tenantId, systemId, plans[i], commandBudget, cancellationToken);
+            (IReadOnlyList<string> findings, bool workLimit) = await CheckOneAsync(tenantId, systemId, plans[i], commandBudget, cancellationToken);
+            foreach (string finding in findings)
+            {
+                string text = label is null ? finding : $"{label(i)}: {finding}";
+                if (reported.Count == _maxFindingsPerCommand || text.Length > _maxFindingCharactersPerCommand - characters)
+                {
+                    reported.Add(FindingsLimit);
+                    return reported;
+                }
+
+                reported.Add(text);
+                characters += text.Length;
+            }
+
+            if (workLimit)
+            {
+                return reported;
+            }
         }
 
-        return errors;
+        return reported;
     }
 
-    private async Task<IReadOnlyList<string>> CheckOneAsync(
+    // The findings of one plan's COMPOSITION, and whether its validation was denied a work charge.
+    private async Task<(IReadOnlyList<string> Findings, bool WorkLimit)> CheckOneAsync(
         TenantId tenantId, string systemId, VersionPlan plan, TemplateValidationWorkBudget commandBudget, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(plan);
         if (plan.Data is not Composition composition)
         {
-            return [];
+            return ([], false);
         }
 
         // The plan's own copy, which the committer gives this same uid; so a template constraint on COMPOSITION.uid
@@ -126,31 +166,31 @@ internal sealed partial class TemplateGate
         // is not checked, and the committer answers it from the store.
         if (plan.VersionUid(systemId) is not { } uid)
         {
-            return [];
+            return ([], false);
         }
 
         composition.Uid = uid;
         string? templateId = composition.ArchetypeDetails?.TemplateId?.Value;
         if (string.IsNullOrWhiteSpace(templateId))
         {
-            return [$"{TemplateIdPath}: The composition names no template."];
+            return ([$"{TemplateIdPath}: The composition names no template."], false);
         }
 
         OperationalTemplate? template = await _templates.GetAsync(tenantId, templateId, cancellationToken);
         if (template is null)
         {
-            return [$"{TemplateIdPath}: The composition's template is not known."];
+            return ([$"{TemplateIdPath}: The composition's template is not known."], false);
         }
 
         IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(
             commandBudget, composition, template, _perComposition, cancellationToken);
         if (issues.Count == 0)
         {
-            return [];
+            return ([], false);
         }
 
         Dictionary<(string Code, string Text), OperationalTemplateIssue> warnings = ParserWarnings(template);
-        return [.. issues.Select(issue => Describe(issue, warnings))];
+        return ([.. issues.Select(issue => Describe(issue, warnings))], issues.Any(IsWorkLimit));
     }
 
     // The validator reports each parser warning at "/" as "OPT {line}:{position}: {message}". Indexed by that text once
@@ -178,17 +218,18 @@ internal sealed partial class TemplateGate
                 $"/: OPT line {warning.LineNumber}, position {warning.LinePosition}: {TemplateWarning(warning.Code)} ({warning.Code})");
         }
 
-        // Match Core's private literal in src/Core/Ignixa.OpenEhr.Templates/TemplateValidator.cs exactly; other
-        // unsupported constraints keep the generic sentence.
-        bool isWorkLimit = issue.Code == "unsupported-constraint" &&
-            issue.Message == "The template validation work budget was exceeded.";
         // Core can exhaust while walking declarations, before a raw OPT attribute name in the path is validated.
+        bool isWorkLimit = IsWorkLimit(issue);
         string path = isWorkLimit || TemplateLevelCodes.Contains(issue.Code) ? "/" : PublicPath(issue.Path);
         string sentence = isWorkLimit
             ? "The composition exceeds the server's template validation work limit."
             : Sentence(issue.Code);
         return $"{path}: {sentence} ({issue.Code})";
     }
+
+    // The validator's work-limit finding, which replaces every other finding of its COMPOSITION.
+    private static bool IsWorkLimit(TemplateValidationIssue issue) =>
+        issue.Code == "unsupported-constraint" && issue.Message == WorkLimitMessage;
 
     private static string ValidatorText(OperationalTemplateIssue warning) => $"OPT {warning.LineNumber}:{warning.LinePosition}: {warning.Message}";
 

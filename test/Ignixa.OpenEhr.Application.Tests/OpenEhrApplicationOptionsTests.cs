@@ -4,7 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 namespace Ignixa.OpenEhr.Application.Tests;
 
-/// <summary>The template validation work limits of <see cref="OpenEhrApplicationOptions"/>: defaults, and positive only.</summary>
+/// <summary>The template validation limits of <see cref="OpenEhrApplicationOptions"/>: defaults, and positive only.</summary>
 public sealed class OpenEhrApplicationOptionsTests
 {
     [Fact]
@@ -14,6 +14,30 @@ public sealed class OpenEhrApplicationOptionsTests
 
         options.TemplateValidationMaxWorkUnitsPerComposition.ShouldBe(100_000);
         options.TemplateValidationMaxWorkUnitsPerCommand.ShouldBe(1_000_000);
+        options.TemplateValidationMaxFindingsPerCommand.ShouldBe(1_000);
+        options.TemplateValidationMaxFindingCharactersPerCommand.ShouldBe(256 * 1024);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void GivenANonPositiveValue_WhenSettingThePerCommandFindingsLimit_ThenItIsRejected(int value)
+    {
+        var options = new OpenEhrApplicationOptions();
+
+        Should.Throw<ArgumentOutOfRangeException>(() => options.TemplateValidationMaxFindingsPerCommand = value);
+        options.TemplateValidationMaxFindingsPerCommand.ShouldBe(1_000);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void GivenANonPositiveValue_WhenSettingThePerCommandFindingCharactersLimit_ThenItIsRejected(int value)
+    {
+        var options = new OpenEhrApplicationOptions();
+
+        Should.Throw<ArgumentOutOfRangeException>(() => options.TemplateValidationMaxFindingCharactersPerCommand = value);
+        options.TemplateValidationMaxFindingCharactersPerCommand.ShouldBe(256 * 1024);
     }
 
     [Theory]

@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Globalization;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 
 namespace Ignixa.OpenEhr.Application.Tests.Templates;
@@ -23,6 +24,20 @@ public static class OptText
         string xml = ReplaceFirst(OpenEhrTestRm.TemplateOptXml(), $"<value>{OpenEhrTestRm.TemplateId}</value>", $"<value>{templateId}</value>");
         return ReplaceFirst(xml, "<node_id>at0000</node_id>", "<node_id>at0000</node_id>" + definitionContent);
     }
+
+    /// <summary>
+    /// The test template every <see cref="OpenEhrTestRm.Composition"/> conforms to, renamed to <paramref name="templateId"/>
+    /// and with <paramref name="count"/> constraints outside any attribute added to its definition, one per line
+    /// (<see cref="WarningChild"/> 1 to <paramref name="count"/>): the parser warns about each, so every COMPOSITION of
+    /// the template gets <paramref name="count"/> findings.
+    /// </summary>
+    public static string TemplateWithWarnings(string templateId, int count) =>
+        TestTemplate(templateId, string.Concat(Enumerable.Range(1, count).Select(number => $"\n<{WarningChild(number)}</children>")));
+
+    /// <summary>The text, from its tag name to its last child, of the <paramref name="number"/>th constraint of <see cref="TemplateWithWarnings"/>.</summary>
+    public static string WarningChild(int number) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>DV_TEXT</rm_type_name><occurrences>{Interval(1, 1)}</occurrences><node_id>at{number:D4}</node_id>");
 
     /// <summary>
     /// The 1-based line and position of the first occurrence of <paramref name="text"/> in <paramref name="xml"/>, as the

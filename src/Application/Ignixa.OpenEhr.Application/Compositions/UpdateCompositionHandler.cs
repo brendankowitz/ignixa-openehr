@@ -34,7 +34,7 @@ public sealed class UpdateCompositionHandler(
         OpenEhrResult<VersionPlan> plan = VersionPlan.CompositionUpdate(
             request.VersionedObjectUid, request.PrecedingVersionUid, request.Composition, request.Audit);
         if (plan.IsSuccess
-            && (await _templateGate.CheckAsync(request.TenantId, systemId, [plan.Value], cancellationToken))[0] is { Count: > 0 } errors)
+            && await _templateGate.CheckAsync(request.TenantId, systemId, [plan.Value], label: null, cancellationToken) is { Count: > 0 } errors)
         {
             return new OpenEhrProblem.Unprocessable(errors);
         }

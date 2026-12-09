@@ -50,6 +50,47 @@ public sealed class TemplateValidationWorkLimitTests
         app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
+    // Once a version's validation is denied a work charge, no later version can pass, so none is checked: its template is
+    // never read, and neither its missing template id nor its broken content is reported.
+    [Fact]
+    public async Task GivenVersionThatSpendsTheCommandBudget_WhenCommittingAContribution_ThenNoLaterVersionIsCheckedOrItsTemplateRead()
+    {
+        const string laterTemplateId = "ignixa_after_budget.en.v1";
+        var app = new ApplicationHarness(options =>
+        {
+            options.TemplateValidationMaxWorkUnitsPerComposition = CompositionCost;
+            options.TemplateValidationMaxWorkUnitsPerCommand = 2 * CompositionCost;
+        });
+        (await app.UploadTemplate.HandleAsync(
+            new UploadTemplateCommand(Tenant, OptText.TestTemplate(laterTemplateId, string.Empty)), CancellationToken.None))
+            .IsSuccess.ShouldBeTrue();
+        EhrView ehr = await app.CreateEhrAsync(Tenant);
+        var store = new CountingTemplateStore(app.Store);
+        var handler = new CommitContributionHandler(
+            app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store));
+        Composition later = PersistentCategory(OpenEhrTestRm.Composition("Later"));
+        later.ArchetypeDetails!.TemplateId = new TemplateId { Value = laterTemplateId };
+        Composition untemplated = OpenEhrTestRm.Composition("Untemplated");
+        untemplated.ArchetypeDetails!.TemplateId = null;
+        int commits = app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await handler.HandleAsync(
+            new CommitContributionCommand(
+                Tenant,
+                ehr.EhrId,
+                [
+                    .. Enumerable.Range(0, 3).Select(i => Created(OpenEhrTestRm.Composition(string.Create(CultureInfo.InvariantCulture, $"Composition {i}")))),
+                    Created(later),
+                    Created(untemplated),
+                ],
+                AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"versions[2]: /: {WorkLimit}"]);
+        store.ReadsOf(laterTemplateId).ShouldBe(0);
+        app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
     [Fact]
     public async Task GivenContributionWithinTheCommandBudget_WhenCommitting_ThenEveryVersionCommits()
     {
@@ -230,6 +271,8 @@ public sealed class TemplateValidationWorkLimitTests
         composition.Category = ApplicationHarness.OpenEhrCoded("431", "persistent");
         return composition;
     }
+
+    private static ContributionVersionInput Created(Composition composition) => new(composition, null, ApplicationHarness.ChangeType("249"));
 
     private static Task<OpenEhrResult<VersionView>> CreateAsync(ApplicationHarness app, Guid ehrId, Composition composition) =>
         app.CreateComposition.HandleAsync(new CreateCompositionCommand(Tenant, ehrId, composition, AuditInput.Empty), CancellationToken.None);

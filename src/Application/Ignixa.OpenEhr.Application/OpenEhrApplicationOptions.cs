@@ -47,6 +47,38 @@ public sealed class OpenEhrApplicationOptions
     } = 1_000_000;
 
     /// <summary>
+    /// Gets or sets the most template findings one command reports, across all its COMPOSITIONs. Default 1,000. The
+    /// finding that would exceed it is replaced by one fixed finding at <c>/</c>, and no later COMPOSITION is checked.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxFindingsPerCommand
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 1_000;
+
+    /// <summary>
+    /// Gets or sets the most characters of template findings one command reports, across all its COMPOSITIONs and
+    /// counting each finding as reported (with a contribution version's <c>versions[i]: </c> label). Default 262,144
+    /// (256 Ki). The finding that would exceed it is replaced by one fixed finding at <c>/</c>, and no later COMPOSITION
+    /// is checked.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxFindingCharactersPerCommand
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 256 * 1024;
+
+    /// <summary>
     /// Gets or sets the system id of tenants without an entry in <see cref="TenantSystemIds"/>. It becomes the
     /// <c>creating_system_id</c> of every version uid the server mints, so it must be what Rm accepts there: a
     /// <see cref="Rm.HierObjectId"/> root with no <c>::</c> extension, that is a UID (a UUID, an ISO OID or an

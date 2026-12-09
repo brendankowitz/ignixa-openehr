@@ -21,7 +21,11 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// <see cref="OpenEhrProblem.Invalid"/>, listing the detected request errors of the audit and of every version first and
 /// then the detected content errors; otherwise content errors alone make it <see cref="OpenEhrProblem.Unprocessable"/>.
 /// A plan without errors then has every version's COMPOSITION validated against the template it names, as provisioned
-/// in the tenant; any finding, for any version, makes the command Unprocessable, listing them all. Only a plan without
+/// in the tenant; any finding, for any version, makes the command Unprocessable, listing the findings in version order
+/// until a version's work-limit finding or the command's finding limits
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingsPerCommand"/>,
+/// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand"/>) end the check, the later
+/// versions then going unchecked. Only a plan without
 /// errors whose COMPOSITIONs conform goes on to the other checks that need the store, each returned alone: a request
 /// error the store
 /// alone can show (a stored predecessor of another kind than the content, a delete whose latest version is already a
@@ -86,11 +90,13 @@ public sealed class CommitContributionHandler(
             return new OpenEhrProblem.Unprocessable(contentErrors);
         }
 
-        // Each version's COMPOSITION against its provisioned template: content errors too, all versions reported, and
-        // before the store-dependent checks (the contribution uid lookup included), so nothing is committed. The system
-        // id is read once: the version uids the check validates are the ones the commit stores, under one audit.
+        // Each version's COMPOSITION against its provisioned template: content errors too, reported within the command's
+        // finding limits (the gate labels each with its version and stops at a terminal finding), and before the
+        // store-dependent checks (the contribution uid lookup included), so nothing is committed. The system id is read
+        // once: the version uids the check validates are the ones the commit stores, under one audit. Planning found no
+        // error, so there is one plan per version, in request order, and the plan's index is its version's.
         string systemId = _systemIds.GetSystemId(request.TenantId);
-        List<string> templateErrors = await CheckTemplatesAsync(request.TenantId, systemId, plans, cancellationToken);
+        IReadOnlyList<string> templateErrors = await _templateGate.CheckAsync(request.TenantId, systemId, plans, Label, cancellationToken);
         if (templateErrors.Count > 0)
         {
             return new OpenEhrProblem.Unprocessable(templateErrors);
@@ -125,21 +131,6 @@ public sealed class CommitContributionHandler(
     private static OpenEhrProblem.AlreadyExists AlreadyExists() => new(ContributionCommitter.ContributionUidInUse);
 
     private static string Label(int index) => string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
-
-    // Called only when planning found no error, so there is one plan per version, in request order. The versions are
-    // checked in one call, so they share the command's template validation work budget.
-    private async Task<List<string>> CheckTemplatesAsync(
-        TenantId tenantId, string systemId, List<VersionPlan> plans, CancellationToken cancellationToken)
-    {
-        IReadOnlyList<string>[] found = await _templateGate.CheckAsync(tenantId, systemId, plans, cancellationToken);
-        List<string> errors = [];
-        for (int i = 0; i < found.Length; i++)
-        {
-            errors.AddRange(found[i].Select(e => $"{Label(i)}: {e}"));
-        }
-
-        return errors;
-    }
 
     // Every version is planned, and its target checked against the earlier versions', whatever errors it has: a
     // duplicate target is a request error, so it is reported even next to content errors, and each version's request

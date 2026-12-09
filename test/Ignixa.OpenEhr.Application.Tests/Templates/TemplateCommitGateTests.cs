@@ -442,10 +442,8 @@ public sealed class TemplateCommitGateTests
         const string templateId = "ignixa_warnings.en.v1";
         const int count = 200;
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
-        string[] children = [.. Enumerable.Range(1, count).Select(i => string.Create(
-            CultureInfo.InvariantCulture,
-            $"children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>DV_TEXT</rm_type_name><occurrences>{OptText.Interval(1, 1)}</occurrences><node_id>at{i:D4}</node_id>"))];
-        string xml = OptText.TestTemplate(templateId, string.Concat(children.Select(child => $"\n<{child}</children>")));
+        string[] children = [.. Enumerable.Range(1, count).Select(OptText.WarningChild)];
+        string xml = OptText.TemplateWithWarnings(templateId, count);
         await ProvisionXmlAsync(Tenant, xml);
 
         OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Named(templateId));

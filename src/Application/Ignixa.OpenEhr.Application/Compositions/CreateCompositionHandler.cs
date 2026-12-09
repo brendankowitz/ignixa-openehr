@@ -33,7 +33,7 @@ public sealed class CreateCompositionHandler(
         string systemId = _systemIds.GetSystemId(request.TenantId);
         OpenEhrResult<VersionPlan> plan = VersionPlan.NewComposition(request.Composition, request.Audit);
         if (plan.IsSuccess
-            && (await _templateGate.CheckAsync(request.TenantId, systemId, [plan.Value], cancellationToken))[0] is { Count: > 0 } errors)
+            && await _templateGate.CheckAsync(request.TenantId, systemId, [plan.Value], label: null, cancellationToken) is { Count: > 0 } errors)
         {
             return new OpenEhrProblem.Unprocessable(errors);
         }
