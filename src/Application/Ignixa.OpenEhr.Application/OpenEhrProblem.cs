@@ -45,8 +45,13 @@ namespace Ignixa.OpenEhr.Application;
 /// planning, and before anything else in the store. No template id, a template the tenant has not provisioned, or any
 /// finding of the template validator (an <c>unsupported-constraint</c> included, and the parser's warnings about the
 /// template itself) is <see cref="Unprocessable"/> (422), listing every finding of every version (a contribution
-/// prefixes each with its <c>versions[i]</c>). (c) Only a plan without errors whose COMPOSITIONs conform to their
-/// templates reaches the other checks that need the store, each returned alone: for a contribution, a contribution uid
+/// prefixes each with its <c>versions[i]</c>). One exception: an update, a direct <c>PUT</c> or a contribution update
+/// version, whose preceding version is numbered <c>int.MaxValue</c> is not template-checked, since no version can follow it
+/// and the update can never commit (its version uid does not exist). It is answered from the store alone, as in (c): even
+/// a COMPOSITION that names no template, or breaks its template, gets <see cref="NotFound"/> when the target is missing,
+/// <see cref="VersionConflict"/> or <see cref="NotLatest"/> when the preceding version is stale, or <see cref="Invalid"/>
+/// when it is the latest, and never 422 for the template. (c) Only a plan without errors whose COMPOSITIONs conform to
+/// their templates (the exception aside) reaches the other checks that need the store, each returned alone: for a contribution, a contribution uid
 /// already used (<see cref="AlreadyExists"/>); then the EHR not found, then the EHR not modifiable when a composition is
 /// written; then, version by version in request order, the preceding version's object missing, the stored kind of that
 /// object differing from the content's (<see cref="Invalid"/>, or <see cref="NotFound"/> on a route that names the
@@ -62,7 +67,8 @@ namespace Ignixa.OpenEhr.Application;
 /// request is 422 with the content errors alone. When planning did detect one (an invalid contribution audit, say), the
 /// answer is 400 and the checks after planning are skipped. Likewise a template finding is never displaced by a check in
 /// (c): a COMPOSITION that does not conform to its template is 422 even when, say, the EHR does not exist or the
-/// contribution uid is already used.
+/// contribution uid is already used, except for an update whose preceding version is numbered <c>int.MaxValue</c>
+/// (see (b2)), which is not template-checked.
 /// </para>
 /// <para>
 /// On the versioned-object routes, <c>/version</c> selects by time or defaults to the latest;
@@ -129,7 +135,10 @@ namespace Ignixa.OpenEhr.Application;
 /// name the versioned object: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
 /// extensions included, or the preceding version is the last version number (<c>int.MaxValue</c>), which no version can
 /// follow): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule, or does not conform to
-/// its template as for <c>POST</c>): 422.
+/// its template as for <c>POST</c>): 422. The template is not checked when the <c>If-Match</c> version is numbered
+/// <c>int.MaxValue</c>: such a request gets the store-dependent answer even if the COMPOSITION would fail its template
+/// (<see cref="NotFound"/> when the composition is missing, <see cref="VersionConflict"/> when stale, <see cref="Invalid"/>
+/// when it is the latest), never 422 for the template.
 /// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
 /// composition with the uid): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> (stale
 /// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid.
@@ -154,8 +163,9 @@ namespace Ignixa.OpenEhr.Application;
 /// versions first and then any detected content errors. <see cref="Unprocessable"/> (no detected request error, only
 /// content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, has no canonical JSON form, is not of a
 /// registered RM type, or an EHR_STATUS has an incomplete subject external_ref; or, checked only when there is none of
-/// those, a version's COMPOSITION does not conform to its template, every version being checked; each error prefixed
-/// with its <c>versions[i]</c>): 422. Only a plan without errors whose COMPOSITIONs conform reaches the store-dependent
+/// those, a version's COMPOSITION does not conform to its template, every version being checked except an update whose
+/// preceding version is numbered <c>int.MaxValue</c>, which can never commit and is answered from the store instead; each
+/// error prefixed with its <c>versions[i]</c>): 422. Only a plan without errors whose COMPOSITIONs conform reaches the store-dependent
 /// cases, each returned alone:
 /// <see cref="AlreadyExists"/> (the contribution uid is already used): 409. <see cref="EhrNotFound"/>: 404.
 /// <see cref="NotModifiable"/>: 409. Then per version in request order: <see cref="NotFound"/> (a preceding version's

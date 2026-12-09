@@ -95,20 +95,143 @@ public sealed class LastVersionNumberTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
     }
 
+    // The template gate skips an update whose preceding version is the last version number, since it can never commit, so
+    // the store answers it; a COMPOSITION naming no template (422 anywhere else) does not change that answer.
+    [Fact]
+    public async Task GivenCompositionAtVersionOne_WhenUpdatingItFromTheLastVersionNumberWithNoTemplateId_ThenVersionConflictNotUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await UpdateAsync(
+            ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), LastVersionOf(first.Uid.ObjectIdPart), WithoutTemplateId());
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(first.Uid.Value);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenNoComposition_WhenUpdatingItFromTheLastVersionNumberWithNoTemplateId_ThenNotFoundNotUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        var missing = Guid.NewGuid();
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await UpdateAsync(ehr.EhrId, missing, LastVersionOf(missing.ToString("D")), WithoutTemplateId());
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenCompositionWhoseLatestIsTheLastVersionNumber_WhenUpdatingItWithNoTemplateId_ThenInvalidNotUnprocessableAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        var objectUid = Guid.Parse(first.Uid.ObjectIdPart);
+        ObjectVersionId last = LastVersionOf(first.Uid.ObjectIdPart);
+        var handler = new UpdateCompositionHandler(
+            _app.Store,
+            LatestIsLastVersion(objectUid, last),
+            _app.UnitOfWork,
+            _app.SystemIds,
+            _app.Options,
+            _app.Time,
+            _app.Templates);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await handler.HandleAsync(
+            new UpdateCompositionCommand(Tenant, ehr.EhrId, objectUid, last, WithoutTemplateId(), AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([LastVersionMessage]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenCompositionAtVersionOne_WhenAContributionUpdatesItFromTheLastVersionNumberWithNoTemplateId_ThenVersionConflictNotUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await CommitUpdateAsync(
+            _app.CommitContribution, ehr.EhrId, LastVersionOf(first.Uid.ObjectIdPart), WithoutTemplateId());
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(first.Uid.Value);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenNoComposition_WhenAContributionUpdatesItFromTheLastVersionNumberWithNoTemplateId_ThenNotFoundNotUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await CommitUpdateAsync(
+            _app.CommitContribution, ehr.EhrId, LastVersionOf(Guid.NewGuid().ToString("D")), WithoutTemplateId());
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenCompositionWhoseLatestIsTheLastVersionNumber_WhenAContributionUpdatesItWithNoTemplateId_ThenInvalidNotUnprocessableAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        ObjectVersionId last = LastVersionOf(first.Uid.ObjectIdPart);
+        var handler = new CommitContributionHandler(
+            _app.Store,
+            LatestIsLastVersion(Guid.Parse(first.Uid.ObjectIdPart), last),
+            _app.Store,
+            _app.UnitOfWork,
+            _app.SystemIds,
+            _app.Options,
+            _app.Time,
+            _app.Templates);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await CommitUpdateAsync(handler, ehr.EhrId, last, WithoutTemplateId());
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([LastVersionMessage]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    private const string LastVersionMessage = "The preceding version is the last version a versioned object can have; no version can follow it.";
+
+    private static Composition WithoutTemplateId()
+    {
+        Composition composition = OpenEhrTestRm.Composition("Updated");
+        composition.ArchetypeDetails!.TemplateId = null;
+        return composition;
+    }
+
+    private RewritingVersionedObjectStore LatestIsLastVersion(Guid objectUid, ObjectVersionId last) =>
+        new(_app.Store, objectUid, latest => latest with { Uid = last, Version = int.MaxValue });
+
     private static ObjectVersionId LastVersionOf(string objectId) =>
         ObjectVersionId.Parse(string.Create(CultureInfo.InvariantCulture, $"{objectId}::{ApplicationHarness.SystemIdA}::{int.MaxValue}"));
 
     private Task<OpenEhrResult<VersionView>> UpdateAsync(Guid ehrId, Guid objectUid, ObjectVersionId preceding) =>
+        UpdateAsync(ehrId, objectUid, preceding, OpenEhrTestRm.Composition("Updated"));
+
+    private Task<OpenEhrResult<VersionView>> UpdateAsync(Guid ehrId, Guid objectUid, ObjectVersionId preceding, Composition composition) =>
         _app.UpdateComposition.HandleAsync(
-            new UpdateCompositionCommand(Tenant, ehrId, objectUid, preceding, OpenEhrTestRm.Composition("Updated"), AuditInput.Empty),
+            new UpdateCompositionCommand(Tenant, ehrId, objectUid, preceding, composition, AuditInput.Empty),
             CancellationToken.None);
 
     private Task<OpenEhrResult<ContributionView>> CommitUpdateAsync(Guid ehrId, ObjectVersionId preceding) =>
-        _app.CommitContribution.HandleAsync(
+        CommitUpdateAsync(_app.CommitContribution, ehrId, preceding, OpenEhrTestRm.Composition("Updated"));
+
+    private static Task<OpenEhrResult<ContributionView>> CommitUpdateAsync(
+        CommitContributionHandler handler, Guid ehrId, ObjectVersionId preceding, Composition composition) =>
+        handler.HandleAsync(
             new CommitContributionCommand(
                 Tenant,
                 ehrId,
-                [new ContributionVersionInput(OpenEhrTestRm.Composition("Updated"), preceding, ApplicationHarness.ChangeType("251"))],
+                [new ContributionVersionInput(composition, preceding, ApplicationHarness.ChangeType("251"))],
                 AuditInput.Empty),
             CancellationToken.None);
 }

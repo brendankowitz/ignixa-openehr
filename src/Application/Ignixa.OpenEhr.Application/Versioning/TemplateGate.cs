@@ -20,7 +20,9 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// store. Every finding is a content error:
 /// a missing template id, a template the tenant has not provisioned, and each <see cref="TemplateValidator"/> issue,
 /// including <c>unsupported-constraint</c> (F27) and the template's own parser warnings. Other plans (an EHR_STATUS, a
-/// delete) have nothing to check.
+/// delete) have nothing to check, and neither has an update whose preceding version is numbered <c>int.MaxValue</c>: it
+/// can never commit, so the committer answers it from the store (see <see cref="OpenEhrProblem"/>), even when its
+/// content would fail the template.
 /// </summary>
 /// <remarks>
 /// A validator issue is reported as <c>{path}: {message} ({code})</c>. The validator's own message is never reported: it
