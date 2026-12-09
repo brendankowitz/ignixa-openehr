@@ -155,9 +155,14 @@ internal sealed class ContextResolver
         CheckSlots(document, prefix, effective, problems);
         CheckSubContextCreatesNoComposition(document, file, prefix, effective, problems);
 
-        return problems.Count == 0
-            ? new ResolvedContext(document, effective.ToImmutableSortedDictionary(StringComparer.Ordinal), subContexts.ToImmutableSortedDictionary(StringComparer.Ordinal), file)
-            : null;
+        if (problems.Count != 0)
+        {
+            return null;
+        }
+
+        var result = new ResolvedContext(document, effective.ToImmutableSortedDictionary(StringComparer.Ordinal), subContexts.ToImmutableSortedDictionary(StringComparer.Ordinal), file);
+        MetaTargetValidator.CheckContext(result, _registry.Origins, problems);
+        return problems.Count == 0 ? result : null;
     }
 
     private Dictionary<string, ModelDocument> ResolveModels(ContextDocument document, SourceFile file, string prefix, List<FhirConnectIssue> problems)

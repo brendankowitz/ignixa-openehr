@@ -12,5 +12,6 @@ internal enum SecuritySite
     Other = 1,
     Resource = 2,
     Meta = 4,
-    Any = Other | Resource | Meta,
+    Label = 8,
+    Any = Other | Resource | Meta | Label,
 }

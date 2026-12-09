@@ -51,9 +51,15 @@ public class EngineValueTests
               with: { fhir: "{{path}}", openehr: "$archetype/data/events/data/items[at0004]" }
             """;
 
-        var result = Run(LabelRepository(mapping), TwoLabelSources());
-
-        AssertOnlyUnmatchedResourceSurvives(result);
+        if (manual)
+        {
+            AssertOnlyUnmatchedResourceSurvives(Run(LabelRepository(mapping), TwoLabelSources()));
+        }
+        else
+        {
+            var source = MapModel("OBSERVATION.a", ObservationArchetype, "Observation", mapping);
+            FhirConnectRepository.Load([source]).Issues.ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.FhirPath);
+        }
     }
 
     [Theory]

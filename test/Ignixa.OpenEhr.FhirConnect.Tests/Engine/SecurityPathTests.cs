@@ -15,6 +15,25 @@ public class SecurityPathTests
     private const string Status = "- name: status\n  with: { fhir: '$resource.status', value: final }\n";
     private const string Label = "- name: label\n  with: { fhir: '$resource.meta.security.code', value: TEST }";
 
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(".unknown", false)]
+    public void GivenASecurityPredicateBeforeAnExtensionValue_WhenWriting_ThenTheOwnerIsLabelledOrWithheld(string tail, bool writes)
+    {
+        var result = Map($$"""
+            - name: metadata
+              with: { fhir: "$resource.meta.where(security.code='TEST').extension.value.ofType(Meta).versionId{{tail}}", value: example }
+            """);
+        if (writes)
+        {
+            Text(SingleResource(result), "meta", "security", "code").ShouldBe("TEST");
+        }
+        else
+        {
+            AssertWithheld(result);
+        }
+    }
+
     [Fact]
     public void GivenAnUnknownLabelAnchor_WhenClassifying_ThenNeitherPossibleOwnerIsRuledOut()
     {
@@ -25,7 +44,7 @@ public class SecurityPathTests
                 resourceType: Practitioner
                 mappings:
                   - name: label
-                    with: { fhir: '$unknown.Me Ta.seCuRity.code', value: TEST }
+                    with: { fhir: '$unknown', value: TEST }
             """);
 
         Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
@@ -43,15 +62,21 @@ public class SecurityPathTests
               with: { fhir: '{{extension}}.value.ofType(FHIR.Meta).security.code', value: '' }
             """);
 
-        Text(SingleResource(result), "status").ShouldBe("final");
-        result.Issues.ShouldHaveSingleItem().Code.ShouldNotBe(FhirConnectIssueCodes.ResourceWithheld);
+        if (extension == "$resource.meta.extension")
+        {
+            AssertWithheld(result);
+        }
+        else
+        {
+            Text(SingleResource(result), "status").ShouldBe("final");
+            result.Issues.ShouldHaveSingleItem().Code.ShouldNotBe(FhirConnectIssueCodes.ResourceWithheld);
+        }
     }
 
     [Theory]
     [InlineData("reference")]
     [InlineData("slot")]
     [InlineData("manual source")]
-    [InlineData("anchor")]
     public void GivenAnUnresolvedLabelPath_WhenMapping_ThenTheResourceIsWithheld(string refusal)
     {
         var mapping = refusal switch
@@ -66,7 +91,7 @@ public class SecurityPathTests
                       fhir:
                         - { path: '$resource.meta.security.code', value: TEST }
                 """,
-            _ => Label.Replace("$resource.", "$resource .", StringComparison.Ordinal),
+            _ => throw new ArgumentOutOfRangeException(nameof(refusal)),
         };
         var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status + mapping),
             MapModel("CLUSTER.label", ClusterArchetype, "Observation", Label), Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.label"]));
@@ -140,33 +165,34 @@ public class SecurityPathTests
     {
         var converter = new StubConverter(new ConversionResult<FhirValue>(new FhirValue("Meta", Ignixa.Abstractions.FhirVersion.R4,
             JsonNode.Parse("""{"security":[{"code":"TEST"}]}""")!, null), Fidelity.Lossless, []));
-        var result = Map($$"""
+        var mapping = $$"""
             - name: metadata
               with: { fhir: '$resource.meta{{selector}}', openehr: '$archetype/name' }
-            """, converter);
+            """;
 
         if (selector.Length == 0)
         {
+            var result = Map(mapping, converter);
             Text(SingleResource(result), "meta", "security", "code").ShouldBe("TEST");
             result.Issues.ShouldBeEmpty();
         }
         else
         {
-            AssertWithheld(result);
+            DocumentReading.ReadModel(Indent(mapping)).SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirPath);
         }
     }
 
     [Fact]
     public void GivenARelativeLabelBelowMeta_WhenItsTailAlsoMentionsMeta_ThenTheOwningResourceIsStillProtected()
     {
-        AssertWithheld(Map("""
+        DocumentReading.ReadModel(Indent("""
             - name: fields
               with: { fhir: '$resource.meta' }
               manual:
                 - name: label
                   fhir:
                     - { path: "security.where(code='meta').code.", value: TEST }
-            """));
+            """)).SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirPath);
     }
 
     [Fact]
@@ -228,7 +254,7 @@ public class SecurityPathTests
     {
         var result = MapNestedEntry($$"""
             - name: label
-              with: { fhir: '{{anchor}}.meta.security.code.', value: TEST }
+              with: { fhir: '{{(withholdEntry ? anchor : anchor + ".meta.security")}}', value: TEST }
             """, depth: 1, throughSlot: true);
 
         var entries = Resources(result.Value.ShouldNotBeNull());
@@ -311,6 +337,12 @@ public class SecurityPathTests
                 target = target.Replace("$resource", root, StringComparison.Ordinal);
                 var children = random.Next(2) == 0 ? tree : $"- name: sibling\n  type: NONE\n  with: {{ fhir: '{root}.code' }}\n" + tree;
                 tree = $"- name: frame{level}\n  with: {{ fhir: '{target}', openehr: '{source}' }}\n{condition}  followedBy:\n    mappings:\n" + Indent(children);
+            }
+
+            if (fault is 5 or 6)
+            {
+                DocumentReading.ReadModel(Indent(tree)).SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirPath);
+                continue;
             }
 
             var converter = new StubConverter(new ConversionResult<FhirValue>(new FhirValue("string", Ignixa.Abstractions.FhirVersion.R4,
