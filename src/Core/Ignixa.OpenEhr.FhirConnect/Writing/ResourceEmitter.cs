@@ -89,7 +89,6 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
         // Import comparison still operates on the attached content, not the final disclosure decision.
         if (!omitReservations && node.Type == "Reference" && node.ChildrenOf("reference").Any(slot => slot.Link?.Node.IsWithheld == true))
         {
-            integrity?.SkippedTarget();
             return null;
         }
 

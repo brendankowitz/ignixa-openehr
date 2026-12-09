@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -33,6 +32,8 @@ public sealed class FhirTargetWriter
     private readonly WriteJournal _journal = new();
     private readonly WriteNode _root;
     private readonly List<ContainedRef> _contained = [];
+    private readonly ContainedIdentities _identities = new();
+    private List<ContainedRef>? _beforeReplacement;
     private bool _built;
 
     private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
@@ -276,7 +277,47 @@ public sealed class FhirTargetWriter
         }
 
         EnsureWritable();
-        return Atomically(target, () => SetReferenceCore(target, contained, replaceContent));
+        List<(string Fragment, FhirWriteOrigin Origin, string Path)> removedLiterals = [];
+        var displaced = replaceContent && target.Node.Type == "Reference" ? DisplacedTargets(target.Node, contained, removedLiterals) : [];
+        var order = displaced.Count == 0 && removedLiterals.Count == 0 ? null : PopulatedReferenceOrder(displaced);
+        var discarded = false;
+        _beforeReplacement = order;
+        try
+        {
+            if (!Atomically(target, () => SetReferenceCore(target, contained, replaceContent, out discarded)))
+            {
+                return false;
+            }
+        }
+        finally
+        {
+            _beforeReplacement = null;
+        }
+
+        if (order is not null)
+        {
+            _identities.Pin(order);
+            foreach (var old in displaced)
+            {
+                _identities.RetireName(old);
+                old.Node.TryWithholdResource();
+            }
+        }
+
+        _identities.RecordLink(target.Node.ChildrenOf("reference").Single(slot => slot.Link == contained));
+        foreach (var literal in removedLiterals)
+        {
+            _identities.RetireFragment(literal.Fragment);
+            Report(WriteFailure.OmittedReference, literal.Origin, literal.Path);
+        }
+
+        PinObservedOrdinals();
+        if (discarded)
+        {
+            Report(WriteFailure.Conflict($"the reference to the contained {contained.ResourceType} replaces content already written in this Reference, which is not written"), target.Origin, target.Path);
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -348,17 +389,19 @@ public sealed class FhirTargetWriter
     /// </summary>
     /// <remarks>
     /// Contained resources without content (references to empty ones do not count) are dropped with the references to
-    /// them. The rest get local ids "1".."n" in the order openFHIR assigns them
+    /// them. The rest get monotonically increasing local ids in the order openFHIR assigns them
     /// (openFHIR core ToFhirPrePostProcessor.java:224-247, stripEmptyContained, at 554a83b5): HAPI's terser walks the
     /// resource depth-first in element order and enters a referenced resource at its reference, so the counter follows
     /// the first reference to each contained resource in output order, recursively. Unlike openFHIR, whose counter runs
     /// across the whole Bundle (line 227), ids restart for every top-level resource, and a contained resource referenced
-    /// twice keeps the id of its first reference instead of being renumbered.
+    /// twice keeps the id of its first reference instead of being renumbered. A literal that can resolve, or an
+    /// impending retirement, pins the observable populated-reference order. Retirements leave permanent gaps.
     /// </remarks>
     public JsonObject? Build()
     {
         EnsureWritable();
         _built = true;
+        _identities.ReportRetiredLinks(_issues);
         if (_root.IsWithheld)
         {
             return null;
@@ -385,15 +428,13 @@ public sealed class FhirTargetWriter
         {
             if (!populated.Contains(contained))
             {
-                integrity.SkippedTarget();
                 return null;
             }
 
             if (!ids.TryGetValue(contained, out var id))
             {
-                id = (ids.Count + 1).ToString(CultureInfo.InvariantCulture);
+                id = _identities.Assign(contained);
                 ids.Add(contained, id);
-                integrity.AssignedId(id);
                 var slot = containedJson.Count;
                 containedJson.Add((JsonNode?)null);
                 containedJson[slot] = numbering.EmitResource(contained.Node, id, null);
@@ -571,8 +612,9 @@ public sealed class FhirTargetWriter
             : Refuse(WriteFailure.InvalidValue(reason), target);
     }
 
-    private bool SetReferenceCore(FhirWriteTarget target, ContainedRef contained, bool replaceContent)
+    private bool SetReferenceCore(FhirWriteTarget target, ContainedRef contained, bool replaceContent, out bool discarded)
     {
+        discarded = false;
         var node = target.Node;
         var allowed = node.AllowedTypes;
         if (allowed.FirstOrDefault(type => type.Code == "Reference") is not { } referenceType)
@@ -586,12 +628,12 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Schema($"a {contained.ResourceType} is not a target of this Reference (allowed: {string.Join(", ", targets)})"), target);
         }
 
-        var discarded = replaceContent && node.Type == "Reference" && DiscardContent(node, contained);
+        discarded = replaceContent && node.Type == "Reference" && DiscardContent(node, contained);
         var slotElement = R4Schema.Element("Reference", "reference")!;
         var existing = node.Type is null ? null : node.FirstChild(slotElement, _ => true);
         if (existing?.Link == contained)
         {
-            return ReportDiscarded();
+            return true;
         }
 
         if (existing is { Populated: true })
@@ -602,17 +644,49 @@ public sealed class FhirTargetWriter
         node.Type ??= "Reference";
         var slot = existing ?? node.AddChild(slotElement, slotElement.Types[0], []);
         slot.Link = contained;
-        return TryPopulate(slot, target) && ReportDiscarded();
+        return TryPopulate(slot, target);
+    }
 
-        // Reported only once the write succeeded: a refused write rolls the discard back.
-        bool ReportDiscarded()
+    private HashSet<ContainedRef> DisplacedTargets(WriteNode reference, ContainedRef replacement, List<(string Fragment, FhirWriteOrigin Origin, string Path)> removedLiterals)
+    {
+        HashSet<ContainedRef> displaced = [];
+        Stack<WriteNode> pending = new(reference.ChildNames.SelectMany(reference.ChildrenOf).Where(child => child.Link != replacement));
+        while (pending.TryPop(out var node))
         {
-            if (discarded)
+            if (node.Link is { } old && old != replacement)
             {
-                Report(WriteFailure.Conflict($"the reference to the contained {contained.ResourceType} replaces content already written in this Reference, which is not written"), target.Origin, target.Path);
+                displaced.Add(old);
+            }
+            else if (node.Parent?.Type == "Reference" && node.Element?.Name == "reference" && node.Value is { } value
+                && value.TryGetValue<string>(out var text) && text.StartsWith('#'))
+            {
+                DisplaceLiteral((text[1..], node.ValueOrigin!, ContainedIdentities.PathOf(node)));
             }
 
-            return true;
+            foreach (var literal in LocalReferenceIntegrity.MetadataLiterals(node))
+            {
+                DisplaceLiteral(literal);
+            }
+
+            foreach (var child in node.ChildNames.SelectMany(node.ChildrenOf))
+            {
+                pending.Push(child);
+            }
+        }
+
+        return displaced;
+
+        void DisplaceLiteral((string Fragment, FhirWriteOrigin Origin, string Path) literal)
+        {
+            var resolved = _identities.Resolve(literal.Fragment);
+            if (resolved != replacement)
+            {
+                removedLiterals.Add(literal);
+                if (resolved is not null)
+                {
+                    displaced.Add(resolved);
+                }
+            }
         }
     }
 
@@ -802,7 +876,7 @@ public sealed class FhirTargetWriter
 
     // Remove forbidden fields before checking liveness, saving labels and their source positions until we know
     // whether the owner itself will be emitted. Nested contained references belong to this same top-level owner.
-    private List<(WriteNode Coding, string SourcePath)> DetachForbiddenContainedMeta()
+    private List<(WriteNode Coding, string SourcePath)> DetachForbiddenContainedMeta(bool report = true)
     {
         List<(WriteNode, string)> labels = [];
         foreach (var contained in _contained.Where(contained => !contained.Node.IsWithheld))
@@ -821,7 +895,7 @@ public sealed class FhirTargetWriter
                             {
                                 labels.Add((child, path));
                             }
-                            else
+                            else if (report)
                             {
                                 Report(WriteFailure.Schema($"FHIR forbids meta.{name} on a contained resource, so it is omitted"), origin, path);
                             }
@@ -883,9 +957,9 @@ public sealed class FhirTargetWriter
     /// Returns the contained resources with content: own content, or (repeatedly) a reference to one that has content.
     /// A resource whose only content is references to empty ones is empty, as are mutually referencing ones without content.
     /// </summary>
-    private HashSet<ContainedRef> PopulatedContained()
+    private HashSet<ContainedRef> PopulatedContained(IEnumerable<ContainedRef>? retiring = null)
     {
-        HashSet<ContainedRef> populated = [];
+        HashSet<ContainedRef> populated = retiring is null ? [] : [.. retiring];
         var probe = new ResourceEmitter(contained => populated.Contains(contained) ? "#" : null);
         bool grew;
         do
@@ -902,6 +976,48 @@ public sealed class FhirTargetWriter
         while (grew);
 
         return populated;
+    }
+
+    // Snapshot while the old edges still exist. Force linked retiring targets into the walk even if
+    // their value failed before they acquired other content. Clean runs use only the normal final walk.
+    private List<ContainedRef> PopulatedReferenceOrder(IEnumerable<ContainedRef> retiring)
+    {
+        var mark = _journal.Mark();
+        try
+        {
+            // Use the same dom-4/dom-5 normalization as final emission. It can both empty a contained
+            // resource and move a Coding with its own Reference to an earlier schema position.
+            var labels = DetachForbiddenContainedMeta(report: false);
+            var populated = PopulatedContained(retiring);
+            ApplyContainedLabels(labels, populated);
+            List<ContainedRef> order = [];
+            HashSet<ContainedRef> seen = [];
+            ResourceEmitter probe = null!;
+            probe = new ResourceEmitter(target =>
+            {
+                if (populated.Contains(target) && seen.Add(target))
+                {
+                    order.Add(target);
+                    probe.EmitResource(target.Node, null, null);
+                }
+
+                return null;
+            });
+            probe.EmitResource(_root, null, null);
+            return order;
+        }
+        finally
+        {
+            _journal.Rollback(mark);
+        }
+    }
+
+    private void PinObservedOrdinals()
+    {
+        if (_identities.HasObservableOrder(_journal, _contained.Count))
+        {
+            _identities.Pin(PopulatedReferenceOrder([]));
+        }
     }
 
     private void ReportContainedLabels(List<(WriteNode Coding, string SourcePath)> labels, bool moved)
@@ -948,6 +1064,11 @@ public sealed class FhirTargetWriter
         finally
         {
             Finish(succeeded);
+            if (succeeded && _beforeReplacement is null)
+            {
+                PinObservedOrdinals();
+            }
+
             if (!succeeded && (carriesSecurity || IsSecurityTarget(target.Node)))
             {
                 Withhold(target.Node, target.Origin, target.Path);
@@ -1039,6 +1160,31 @@ public sealed class FhirTargetWriter
 
     internal void Withhold(WriteNode node, FhirWriteOrigin origin, string path)
     {
+        while (node.Parent is { } parent)
+        {
+            node = parent;
+        }
+
+        if (!node.IsWithheld && node != _root && _contained.Find(child => child.Node == node) is { } target)
+        {
+            var pinned = false;
+            try
+            {
+                _identities.Pin(_beforeReplacement ?? PopulatedReferenceOrder([target]));
+                _identities.RetireName(target);
+                pinned = true;
+            }
+            finally
+            {
+                // A caller can catch a write failure and still Build. Without a retirement checkpoint
+                // this owner's literal aliases can no longer be proved safe.
+                if (!pinned && _root.TryWithholdResource())
+                {
+                    Report(WriteFailure.ResourceWithheld, origin, path);
+                }
+            }
+        }
+
         if (node.TryWithholdResource())
         {
             Report(WriteFailure.ResourceWithheld, origin, path);

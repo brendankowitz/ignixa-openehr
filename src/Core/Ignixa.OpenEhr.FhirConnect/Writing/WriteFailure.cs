@@ -18,6 +18,8 @@ internal readonly record struct WriteFailure(string Code, string Message)
 
     public static WriteFailure ResourceWithheld => new(FhirConnectIssueCodes.ResourceWithheld, "security label could not be written; resource withheld");
 
+    public static WriteFailure OmittedReference => new(FhirConnectIssueCodes.UnresolvedReference, "local Reference has no unambiguous emitted target; the entire Reference was omitted");
+
     /// <summary>Gets the reason every xhtml (Narrative.div) write is refused in v0.1.</summary>
     public static string NarrativeUnsupportedMessage => "narrative (xhtml) is not supported in v0.1, so it is not written";
 

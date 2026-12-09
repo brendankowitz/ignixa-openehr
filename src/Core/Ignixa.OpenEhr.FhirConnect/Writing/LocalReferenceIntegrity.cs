@@ -12,21 +12,8 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 {
     private readonly List<(JsonObject Reference, string Fragment, FhirWriteOrigin Origin, bool Linked)> _references = [];
     private readonly HashSet<string> _ambiguous = new(StringComparer.Ordinal);
-    private bool _skippedTarget;
-
-    // Numbering is depth first. After a target is pruned, a literal ordinal might silently point at a
-    // different resource. Writer links retain object identity; unbound literals do not.
-    public void SkippedTarget() => _skippedTarget = true;
 
     public void DisplacedId(string id) => _ambiguous.Add(id);
-
-    public void AssignedId(string id)
-    {
-        if (_skippedTarget)
-        {
-            _ambiguous.Add(id);
-        }
-    }
 
     public void Record(JsonObject reference, FhirWriteOrigin origin, bool linked)
     {
@@ -99,6 +86,21 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         integrity.Apply(resource);
     }
 
+    public static IEnumerable<(string Fragment, FhirWriteOrigin Origin, string Path)> MetadataLiterals(WriteNode node)
+    {
+        if (node.PrimitiveElement is not { } metadata)
+        {
+            yield break;
+        }
+
+        var collector = new LocalReferenceIntegrity([]);
+        collector.Collect(metadata.Content, "Element", metadata.Origin);
+        foreach (var literal in collector._references)
+        {
+            yield return (literal.Fragment, literal.Origin, PathOf(literal.Reference, metadata.Content, out _, ContainedIdentities.PathOf(node, metadata: true))!);
+        }
+    }
+
     public bool Apply(JsonObject resource)
     {
         if (_references.Count == 0)
@@ -141,8 +143,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                     continue; // R4 permits '#' in a contained resource to refer to its container.
                 }
 
-                issues.Add(new WriteFailure(FhirConnectIssueCodes.UnresolvedReference, "local Reference has no unambiguous emitted target; the entire Reference was omitted")
-                    .ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
+                issues.Add(WriteFailure.OmittedReference.ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
                 Remove(reference, resource);
                 changed = true;
             }
@@ -203,7 +204,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         }
     }
 
-    private static string? PathOf(JsonObject reference, JsonObject resource, out bool inContained)
+    private static string? PathOf(JsonObject reference, JsonObject resource, out bool inContained, string? rootPath = null)
     {
         Stack<string> parts = new(["reference"]);
         inContained = false;
@@ -213,7 +214,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             inContained = contained is not null && node.Parent == contained;
             if (inContained || node == resource)
             {
-                parts.Push((string)node["resourceType"]!);
+                parts.Push(rootPath ?? (string)node["resourceType"]!);
                 return string.Join('.', parts);
             }
 

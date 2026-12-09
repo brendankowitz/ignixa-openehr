@@ -351,9 +351,18 @@ public class SecurityPathTests
             {
                 var containedDepth = random.Next(1, 4);
                 var literalId = random.Next(1, containedDepth + 2);
-                var bundle = MapNestedEntry(tree, containedDepth, converter, literalId: literalId);
+                var targetCount = random.Next(2, 5);
+                var aliasCount = random.Next(2, 5);
+                var bundle = MapNestedEntry(tree, containedDepth, converter, literalId: literalId, siblingMappings: ReplacementHistory(targetCount, aliasCount));
                 var entries = Resources(bundle.Value.ShouldNotBeNull());
-                entries.Count(e => Text(e, "resourceType") == "Patient").ShouldBe(1);
+                var patient = entries.Single(e => Text(e, "resourceType") == "Patient");
+                Text(Items(patient, "contained").ShouldHaveSingleItem(), "id").ShouldBe($"{targetCount}");
+                Text(patient, "managingOrganization", "reference").ShouldBe($"#{targetCount}");
+                var aliases = Items(patient, "generalPractitioner");
+                aliases.Count.ShouldBe(aliasCount);
+                aliases.ShouldAllBe(r => (string?)r["reference"] == $"#{targetCount}" && (string?)r["display"] == $"alias-{targetCount}");
+                bundle.Fidelity.ShouldBe(Fidelity.Unmapped);
+                bundle.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.MappingName!.StartsWith("history", StringComparison.Ordinal)).ShouldBe((targetCount - 1) * (aliasCount + 1));
                 if (labelBinding == LabelBinding.FhirRoot)
                 {
                     var owner = entries.Single(e => Text(e, "resourceType") == "Observation");
@@ -396,7 +405,38 @@ public class SecurityPathTests
 
     private enum LabelBinding { Resource, FhirRoot, ReboundFhirRoot }
 
-    private static FhirConnectResult<JsonObject> MapNestedEntry(string leaf, int depth, IDataTypeConverter? converter = null, bool throughSlot = false, int? literalId = null)
+    private static string ReplacementHistory(int targets, int aliases)
+    {
+        List<string> mappings = [];
+        for (var ordinal = 1; ordinal <= targets; ordinal++)
+        {
+            mappings.Add($$"""
+                - name: historyLink{{ordinal}}
+                  with: { fhir: '$fhirRoot.managingOrganization' }
+                  reference:
+                    resourceType: Organization
+                    mappings:
+                      - name: active
+                        with: { fhir: '$fhirRoot.active', value: 'true' }
+                """);
+            for (var alias = 0; alias < aliases; alias++)
+            {
+                mappings.Add($$"""
+                    - name: historyAlias{{ordinal}}x{{alias}}
+                      with: { fhir: '$fhirRoot.generalPractitioner' }
+                      manual:
+                        - name: fields
+                          fhir:
+                            - { path: reference, value: '#{{ordinal}}' }
+                            - { path: display, value: 'alias-{{ordinal}}' }
+                    """);
+            }
+        }
+
+        return string.Join("\n", mappings);
+    }
+
+    private static FhirConnectResult<JsonObject> MapNestedEntry(string leaf, int depth, IDataTypeConverter? converter = null, bool throughSlot = false, int? literalId = null, string? siblingMappings = null)
     {
         var relativeStatus = Status.Replace("$resource", "$fhirRoot", StringComparison.Ordinal);
         var mappings = relativeStatus + (throughSlot ? "- name: slot\n  with: { fhir: '$fhirRoot' }\n  slotArchetype: OBSERVATION.slot" : leaf);
@@ -427,6 +467,7 @@ public class SecurityPathTests
                 mappings:
                   - name: active
                     with: { fhir: '$fhirRoot.active', value: 'true' }
+            """ + (siblingMappings is null ? "" : "\n" + Indent(siblingMappings)) + "\n" + """
             - name: entry
               with: { fhir: '$resource.entry.resource' }
               reference:

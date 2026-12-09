@@ -101,6 +101,11 @@ internal sealed class WriteNode
 
     public void SetValue(JsonValue value, FhirWriteOrigin origin)
     {
+        if (Parent?.Type == "Reference" && Element?.Name == "reference" && value.TryGetValue<string>(out var text))
+        {
+            _journal.Observe(text);
+        }
+
         var old = _value;
         _journal.Record(() => _value = old);
         _value = (value, origin);

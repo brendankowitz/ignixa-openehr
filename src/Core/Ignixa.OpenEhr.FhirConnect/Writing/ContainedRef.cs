@@ -8,7 +8,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// <summary>
 /// A contained resource of the top-level resource a <see cref="FhirTargetWriter"/> writes. Write its content through
 /// <see cref="Root"/> and point references at it with <see cref="FhirTargetWriter.SetReference"/>; its local id is
-/// assigned by <see cref="FhirTargetWriter.Build"/>.
+/// assigned in populated-reference order and never reused within its top-level owner.
 /// </summary>
 public sealed class ContainedRef
 {
