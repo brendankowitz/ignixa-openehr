@@ -61,8 +61,11 @@ Each validation allows 100,000 work units by default, shared across constraint a
 collection traversal, alternative match attempts, occurrence assignment (setup, graph
 allocation, and searches), structural uniqueness, slot assertions, quantity rows, and scans of
 caller-supplied exact-membership lists. Parsed membership lists are indexed and cost no extra units.
-Single-pass work that is linear in one string (regex matching under its 100 ms timeout, ISO 8601
-parsing, archetype id parsing, hashing) is not size-debited. Reference preflight and on-demand resolution use the same limit:
+Before each regex match, the validator charges one unit plus one per 64 UTF-16 code units of input
+(rounded up), for both primitive values and slot assertions. This bounds aggregate match work in
+the same work units as traversal; it is not a deadline or a bound on cold pattern compilation.
+ISO 8601 parsing, archetype id parsing, and hashing are not size-debited. Reference preflight
+and on-demand resolution use the same limit:
 one unit per declaration visited in preflight, reference followed, target path step, and
 candidate attribute or child inspected, plus one unit per character of each target path parsed.
 Attribute descent uses the selected declaration directly; by-name descent uses an immutable
@@ -95,7 +98,9 @@ budget adds a cumulative limit without removing the per-composition limit.
   Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
   specific include list but does not override it; a specific exclusion still denies a match,
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
-- String patterns must be valid standalone .NET regexes. The validator compiles the whole-string matcher
+- String patterns must be valid standalone .NET regexes and supported by the nonbacktracking engine,
+  which matches in linear time in the input length for a fixed pattern. Constructs the engine cannot
+  handle, such as backreferences or lookarounds, report `unsupported-constraint`. The validator creates the whole-string matcher
   at most once per constraint, including when the syntax is unsupported (that outcome is cached too, and
   concurrent first checks share one compilation), and keeps it only as long as the constraint is reachable.
   Matching has a 100 ms timeout, reported as `unsupported-constraint`. Only `ACTIVITY.action_archetype_id`
