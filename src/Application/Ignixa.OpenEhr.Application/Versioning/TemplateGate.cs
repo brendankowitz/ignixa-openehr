@@ -177,13 +177,15 @@ internal sealed partial class TemplateGate
                 $"/: OPT line {warning.LineNumber}, position {warning.LinePosition}: {TemplateWarning(warning.Code)} ({warning.Code})");
         }
 
-        string path = TemplateLevelCodes.Contains(issue.Code) ? "/" : PublicPath(issue.Path);
         // Match Core's private literal in src/Core/Ignixa.OpenEhr.Templates/TemplateValidator.cs exactly; other
         // unsupported constraints keep the generic sentence.
-        string sentence = issue.Code == "unsupported-constraint" &&
-            issue.Message == "The template validation work budget was exceeded."
-                ? "The composition exceeds the server's template validation work limit."
-                : Sentence(issue.Code);
+        bool isWorkLimit = issue.Code == "unsupported-constraint" &&
+            issue.Message == "The template validation work budget was exceeded.";
+        // Core can exhaust while walking declarations, before a raw OPT attribute name in the path is validated.
+        string path = isWorkLimit || TemplateLevelCodes.Contains(issue.Code) ? "/" : PublicPath(issue.Path);
+        string sentence = isWorkLimit
+            ? "The composition exceeds the server's template validation work limit."
+            : Sentence(issue.Code);
         return $"{path}: {sentence} ({issue.Code})";
     }
 

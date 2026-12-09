@@ -80,6 +80,29 @@ public sealed class TemplateValidationWorkLimitTests
     }
 
     [Fact]
+    public async Task GivenWorkBudgetExhaustedAtUnknownAttributeWithBracketedDigits_WhenCreatingComposition_ThenErrorUsesRootWithoutEchoingNameOrDigits()
+    {
+        const string templateId = "ignixa_unknown_attribute_budget.en.v1";
+        const string marker = "content[4242424242]";
+        var app = new ApplicationHarness(options => options.TemplateValidationMaxWorkUnitsPerComposition = 1);
+        EhrView ehr = await app.CreateEhrAsync(Tenant);
+        string xml = OptText.TestTemplate(
+            templateId,
+            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{marker}</rm_attribute_name>"
+            + $"<existence>{OptText.Interval(0, 1)}</existence></attributes>");
+        (await app.UploadTemplate.HandleAsync(new UploadTemplateCommand(Tenant, xml), CancellationToken.None)).IsSuccess.ShouldBeTrue();
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.ArchetypeDetails!.TemplateId = new TemplateId { Value = templateId };
+
+        OpenEhrResult<VersionView> result = await CreateAsync(app, ehr.EhrId, composition);
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.Single();
+        error.ShouldBe($"/: {WorkLimit}");
+        error.ShouldNotContain(marker);
+        error.ShouldNotContain("4242424242");
+    }
+
+    [Fact]
     public async Task GivenCompositionNeedingMoreWorkThanThePerCompositionLimit_WhenCreatingIt_ThenUnprocessableAndNothingIsCommitted()
     {
         CompositionCost.ShouldBeGreaterThan(1);
@@ -89,8 +112,8 @@ public sealed class TemplateValidationWorkLimitTests
 
         OpenEhrResult<VersionView> result = await CreateAsync(app, ehr.EhrId, OpenEhrTestRm.Composition());
 
-        // The unit the limit lacks is the last one, spent on the deepest constrained attribute: the finding's path.
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"/category/defining_code: {WorkLimit}"]);
+        // The missing unit is spent on the deepest constrained attribute, but the public work-limit path is always root.
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"/: {WorkLimit}"]);
         app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
@@ -110,7 +133,7 @@ public sealed class TemplateValidationWorkLimitTests
             new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, OpenEhrTestRm.Composition(), AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"/category/defining_code: {WorkLimit}"]);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"/: {WorkLimit}"]);
         app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
