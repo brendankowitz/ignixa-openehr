@@ -31,10 +31,11 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// OPT, numbers taken from the parsed <see cref="OperationalTemplateIssue"/>. A finding about the template's own
 /// declarations or the constrained graph as a whole (<see cref="TemplateLevelCodes"/>) is reported at <c>/</c>: Core
 /// locates an internal reference by the path of its declaration, built from the OPT's raw node ids and attribute names.
-/// Any other path is rendered from RM vocabulary alone (<see cref="PublicPath"/>): its attribute names, while each is an
-/// attribute of some registered RM type, and its list positions. Every predicate (a list member's node id or archetype
-/// id, which the composition and the template both supply) is dropped, so neither the template id the client sent nor
-/// any other submitted value is echoed.
+/// An unknown-attribute finding also uses an unverified OPT attribute name in its path, so it too is reported at
+/// <c>/</c>. Any other path is rendered from RM vocabulary alone (<see cref="PublicPath"/>): its attribute names, while
+/// each is an attribute of some registered RM type, and its list positions. Every predicate (a list member's node id or
+/// archetype id, which the composition and the template both supply) is dropped, so neither the template id the client
+/// sent nor any other submitted value is echoed.
 /// </remarks>
 internal sealed partial class TemplateGate(TemplateCatalog templates)
 {
@@ -48,11 +49,11 @@ internal sealed partial class TemplateGate(TemplateCatalog templates)
         .SelectMany(type => type.Attributes, (_, attribute) => attribute.Name)
         .ToFrozenSet(StringComparer.Ordinal);
 
-    // Findings about the template rather than a place in the composition: an internal reference that does not resolve
-    // (located by its declaration in the OPT), the constrained graph as a whole, and the parser's warnings.
+    // Findings whose path includes raw OPT text (internal-reference, unknown-attribute), about the constrained graph as
+    // a whole, or about parser warnings, are reported at the template level.
     private static readonly FrozenSet<string> TemplateLevelCodes = new[]
     {
-        "internal-reference", "cycle", "depth-limit", UnaddressableChildrenCode, OperationalTemplateIssue.UnappliedTemplateConstraintCode,
+        "internal-reference", "unknown-attribute", "cycle", "depth-limit", UnaddressableChildrenCode, OperationalTemplateIssue.UnappliedTemplateConstraintCode,
     }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));

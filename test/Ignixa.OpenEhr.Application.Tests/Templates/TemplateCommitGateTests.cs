@@ -377,7 +377,7 @@ public sealed class TemplateCommitGateTests
             .ShouldBe(["/: The template has an internal reference that cannot be resolved. (internal-reference)"]);
     }
 
-    // The validator names an attribute the RM does not have by the OPT's rm_attribute_name; the path stops before it.
+    // Unknown-attribute findings are reported at template level because their path contains an unverified OPT name.
     [Fact]
     public async Task GivenTemplateConstrainingAnUnknownAttribute_WhenCreatingACompositionOfIt_ThenTheErrorDoesNotEchoItsName()
     {
@@ -392,6 +392,25 @@ public sealed class TemplateCommitGateTests
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
             .ShouldBe(["/: The OPT constrains an attribute the RM type does not have. (unknown-attribute)"]);
+    }
+
+    [Fact]
+    public async Task GivenUnknownAttributeNameEndingInBracketedDigits_WhenCreatingAComposition_ThenTheErrorDoesNotEchoItOrTreatItAsAPathPosition()
+    {
+        const string templateId = "ignixa_unknown_attribute_position.en.v1";
+        const string marker = "content[4242424242]";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionXmlAsync(Tenant, OptText.TestTemplate(
+            templateId,
+            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{marker}</rm_attribute_name>"
+            + $"<existence>{OptText.Interval(0, 1)}</existence></attributes>"));
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Named(templateId));
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.Single();
+        error.ShouldBe("/: The OPT constrains an attribute the RM type does not have. (unknown-attribute)");
+        error.ShouldNotContain(marker);
+        error.ShouldNotContain("4242424242");
     }
 
     // A parser warning names the constraint it dropped (its RM type and node id), which is text from an uploaded OPT;
