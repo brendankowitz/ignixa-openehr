@@ -23,16 +23,31 @@ internal sealed record StoredContribution(
 {
     /// <summary>
     /// Captures <paramref name="write"/> with its already captured <paramref name="versions"/>. The caller's audit is
-    /// read here, once, so a commit calls this with the version captures, before its first precondition check.
+    /// read here, once, so a commit calls this with the version captures, before its first precondition check; the
+    /// audit's time_committed is checked on that capture.
     /// </summary>
     /// <exception cref="OpenEhrJsonException">The audit has no canonical JSON form.</exception>
-    public static StoredContribution From(ContributionWrite write, IReadOnlyList<StoredVersion> versions) =>
-        new(
+    /// <exception cref="ArgumentException">
+    /// The captured audit's time_committed does not name <see cref="ContributionWrite.TimeCommitted"/>
+    /// (<see cref="AuditTimeCommitted.Matches"/>).
+    /// </exception>
+    public static StoredContribution From(ContributionWrite write, IReadOnlyList<StoredVersion> versions)
+    {
+        string auditJson = OpenEhrJson.Serialize(write.Audit);
+        if (!AuditTimeCommitted.Matches(OpenEhrJson.Deserialize<AuditDetails>(auditJson), write.TimeCommitted))
+        {
+            throw new ArgumentException(
+                "The contribution audit's time_committed does not name the contribution's TimeCommitted to the millisecond.",
+                nameof(write));
+        }
+
+        return new(
             write.Uid,
             write.EhrId,
-            OpenEhrJson.Serialize(write.Audit),
+            auditJson,
             versions.Select(v => (v.Uid, v.Kind)).ToArray(),
             write.TimeCommitted);
+    }
 
     public ContributionRecord ToRecord() =>
         new(

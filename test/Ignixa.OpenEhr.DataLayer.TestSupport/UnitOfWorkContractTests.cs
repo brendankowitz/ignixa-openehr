@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -1068,6 +1069,102 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, ehr.StatusUid, CancellationToken.None))
             .ShouldNotBeNull().Version.ShouldBe(2);
     }
+
+    [Theory]
+    [InlineData("2026-01-01T10:00:00.000Z", "2026-01-01T10:00:00.001Z")]
+    [InlineData("2026-01-01T10:00:00.002Z", "2026-01-01T10:00:00.001Z")]
+    [InlineData("2026-01-01T10:00:00.001+01:00", "2026-01-01T10:00:00.001Z")]
+    [InlineData("2026-01-01T10:00:00.001", "2026-01-01T10:00:00.001Z")]
+    [InlineData("2026-01-01T10:00:00.0010Z", "2026-01-01T10:00:00.001Z")]
+    [InlineData("2026-01-01T10:00Z", "2026-01-01T10:00:00.000Z")]
+    [InlineData("2026-01-01T10Z", "2026-01-01T10:00:00.000Z")]
+    [InlineData("2026-01-01", "2026-01-01T00:00:00.000Z")]
+    [InlineData("not a date-time", "2026-01-01T10:00:00.000Z")]
+    [InlineData("2026-01-01T10:00:00.000Z", "2026-01-01T10:00:00.0005Z")]
+    [InlineData(null, "2026-01-01T10:00:00.000Z")]
+    public async Task GivenVersionAuditTimeThatDoesNotNameItsTimeCommittedToTheMillisecond_WhenCommitted_ThenThrowsArgumentExceptionAndNothingIsApplied(
+        string? auditTimeCommitted, string timeCommitted)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        DateTimeOffset time = ParseInstant(timeCommitted);
+        VersionWrite version = TestWrites.CreateCompositionVersion(compositionUid, time);
+        version.CommitAudit.TimeCommitted = auditTimeCommitted is null ? null : new DvDateTime { Value = auditTimeCommitted };
+        ContributionWrite write = TestWrites.Contribution(ehr.EhrId, TestRm.At(0), [version]);
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None));
+
+        await AssertNotAppliedAsync(stores, ehr.EhrId, write.Uid, compositionUid, latestVersion: null);
+    }
+
+    [Theory]
+    [InlineData("2026-01-01T10:00:00.000Z")]
+    [InlineData(null)]
+    public async Task GivenContributionAuditTimeThatDoesNotNameItsTimeCommitted_WhenCommitted_ThenThrowsArgumentExceptionAndNothingIsApplied(
+        string? auditTimeCommitted)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite write = TestWrites.CreateComposition(ehr.EhrId, compositionUid, ParseInstant("2026-01-01T10:00:00.001Z"));
+        write.Audit.TimeCommitted = auditTimeCommitted is null ? null : new DvDateTime { Value = auditTimeCommitted };
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None));
+
+        await AssertNotAppliedAsync(stores, ehr.EhrId, write.Uid, compositionUid, latestVersion: null);
+    }
+
+    [Fact]
+    public async Task GivenAuditTimeThatDoesNotNameItsTimeCommittedAndAnUnknownEhr_WhenCommitted_ThenThrowsArgumentExceptionRatherThanEhrNotFound()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        ContributionWrite write = TestWrites.CreateComposition(Guid.NewGuid(), Guid.NewGuid(), ParseInstant("2026-01-01T10:00:00.001Z"));
+        write.Versions[0].CommitAudit.TimeCommitted = new DvDateTime { Value = "2026-01-01T10:00:00.000Z" };
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GivenAuditTimesInAnotherOffsetNamingTheSameInstant_WhenCommitted_ThenItCommitsAndTheAuditsAreStoredAsWritten()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        DateTimeOffset time = ParseInstant("2026-01-01T10:00:00.001Z");
+        ContributionWrite write = TestWrites.CreateComposition(ehr.EhrId, compositionUid, time);
+        write.Audit.TimeCommitted = new DvDateTime { Value = "2026-01-01T23:00:00.001+13:00" };
+        write.Versions[0].CommitAudit.TimeCommitted = new DvDateTime { Value = "2026-01-01T05:30:00.001-04:30" };
+
+        await CommitAsync(stores, Tenant1, write);
+
+        VersionRecord version = (await stores.VersionedObjects.GetLatestVersionAsync(
+            Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldNotBeNull();
+        version.TimeCommitted.ShouldBe(time);
+        version.CommitAudit.TimeCommitted.ShouldNotBeNull().Value.ShouldBe("2026-01-01T05:30:00.001-04:30");
+        ContributionRecord contribution = (await stores.Contributions.GetAsync(
+            Tenant1, ehr.EhrId, write.Uid, CancellationToken.None)).ShouldNotBeNull();
+        contribution.TimeCommitted.ShouldBe(time);
+        contribution.Audit.TimeCommitted.ShouldNotBeNull().Value.ShouldBe("2026-01-01T23:00:00.001+13:00");
+    }
+
+    [Fact]
+    public async Task GivenAuditTimesWithoutAFractionNamingAWholeSecond_WhenCommitted_ThenItCommits()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        ContributionWrite write = TestWrites.CreateComposition(ehr.EhrId, Guid.NewGuid(), ParseInstant("2026-01-01T10:00:00.000Z"));
+        write.Audit.TimeCommitted = new DvDateTime { Value = "2026-01-01T10:00:00Z" };
+        write.Versions[0].CommitAudit.TimeCommitted = new DvDateTime { Value = "20260101T100000.0+0000" };
+
+        await CommitAsync(stores, Tenant1, write);
+    }
+
+    private static DateTimeOffset ParseInstant(string text) =>
+        DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.None);
 
     // In Tenant1: the contribution is not stored, and the versioned object's latest version is still latestVersion (null:
     // the object does not exist).

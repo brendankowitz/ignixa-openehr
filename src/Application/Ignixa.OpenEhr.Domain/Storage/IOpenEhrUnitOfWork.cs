@@ -30,14 +30,20 @@ public interface IOpenEhrUnitOfWork
     /// than the EHR's creation time (<see cref="NewEhrWrite.TimeCreated"/> for a new EHR), and once an update's or
     /// delete's expected preceding version is known to be the latest, its <c>TimeCommitted</c> must not be earlier than
     /// that version's; equal times are allowed (<see cref="IVersionedObjectStore.GetVersionAtTimeAsync"/> tells versions
-    /// committed at one instant apart by the higher version). A failed
+    /// committed at one instant apart by the higher version). Every audit, as the store captured it, names its record's
+    /// commit time: each version's <see cref="VersionWrite.CommitAudit"/> <c>time_committed</c> names
+    /// <see cref="VersionWrite.TimeCommitted"/>, and the contribution's <see cref="ContributionWrite.Audit"/> names
+    /// <see cref="ContributionWrite.TimeCommitted"/>, as <see cref="AuditTimeCommitted.Matches"/> defines (the same instant,
+    /// to the millisecond, with a zone offset); this is checked on the captures before any precondition. A failed
     /// precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception (including one from
     /// serialising the payloads) applies nothing either.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// <paramref name="tenantId"/> is the default value; a new version's trunk number is not the latest plus one (or one
     /// for a create); the contribution or a version is committed earlier than its EHR was created, or a version earlier
-    /// than the version it follows; a versioned object's uid is inconsistent with its version uid; a version's content, as the store
+    /// than the version it follows; a version's or the contribution's audit, as the store captured it, has a
+    /// <c>time_committed</c> that does not name its <c>TimeCommitted</c> (<see cref="AuditTimeCommitted.Matches"/>); a
+    /// versioned object's uid is inconsistent with its version uid; a version's content, as the store
     /// captured it, has a root uid that is missing, not an OBJECT_VERSION_ID, or not equal to the version uid; an
     /// EHR_STATUS was changed after its
     /// write was built so that its subject external reference lacks a namespace or id value; or the ingestion's
