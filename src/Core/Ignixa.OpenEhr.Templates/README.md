@@ -92,8 +92,10 @@ budget adds a cumulative limit without removing the per-composition limit.
   Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
   specific include list but does not override it; a specific exclusion still denies a match,
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
-- String patterns must be valid standalone .NET regexes. The validator caches the compiled whole-string
-  matcher for the lifetime of each constraint, with a 100 ms match timeout. Only `ACTIVITY.action_archetype_id`
+- String patterns must be valid standalone .NET regexes. The validator compiles the whole-string matcher
+  at most once per constraint, including when the syntax is unsupported (that outcome is cached too, and
+  concurrent first checks share one compilation), and keeps it only as long as the constraint is reachable.
+  Matching has a 100 ms timeout, reported as `unsupported-constraint`. Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
   List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on

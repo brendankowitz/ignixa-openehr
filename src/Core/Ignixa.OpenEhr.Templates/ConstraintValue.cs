@@ -13,7 +13,7 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>Checks the leaf constraints independently of object traversal and candidate assignment.</summary>
 internal static class ConstraintValue
 {
-    private static readonly ConditionalWeakTable<CString, Regex> StringPatterns = new();
+    private static readonly StringPatternCache StringPatterns = new(TryCompilePattern);
 
     public static bool InRange<T>(T value, Interval<T>? range) where T : struct, IComparable<T> =>
         range is null
@@ -150,17 +150,17 @@ internal static class ConstraintValue
     {
         if (constraint.Pattern is { } pattern)
         {
+            if (StringPatterns.Get(constraint) is not { } regex)
+            {
+                return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
+            }
+
             try
             {
-                var regex = StringPatterns.GetValue(constraint, static text => CompilePattern(text.Pattern!));
                 if (!(acceptPatternText && value == pattern) && !regex.IsMatch(value))
                 {
                     return ("primitive", "The text does not match the required pattern.");
                 }
-            }
-            catch (ArgumentException)
-            {
-                return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
             }
             catch (RegexMatchTimeoutException)
             {
@@ -176,12 +176,20 @@ internal static class ConstraintValue
     private static bool IsListed(IReadOnlyList<string> list, string value) =>
         list is OrdinalStringList indexed ? indexed.ContainsOrdinal(value) : list.Contains(value, StringComparer.Ordinal);
 
-    private static Regex CompilePattern(string pattern)
+    /// <summary>Compiles the whole-string matcher, or returns <see langword="null"/> when the syntax is invalid or unsupported.</summary>
+    private static Regex? TryCompilePattern(string pattern)
     {
         var timeout = TimeSpan.FromMilliseconds(100);
-        // The wrapper can make an invalid standalone pattern syntactically valid.
-        _ = new Regex(pattern, RegexOptions.CultureInvariant, timeout);
-        return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, timeout);
+        try
+        {
+            // The wrapper can make an invalid standalone pattern syntactically valid.
+            _ = new Regex(pattern, RegexOptions.CultureInvariant, timeout);
+            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, timeout);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static (string Code, string Message)? CheckCode(CCodePhrase constraint, RmCodePhrase value) =>
