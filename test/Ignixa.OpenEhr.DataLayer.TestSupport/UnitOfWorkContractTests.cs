@@ -1280,8 +1280,8 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
     }
 
     // Commits write (whose first version creates firstUid and whose later version, changing version 1 of laterUid, is
-    // invalid) with a receipt, an association to firstUid and a checkpoint: it throws, and neither version, the
-    // contribution, nor any of the ingestion bookkeeping is applied.
+    // invalid) with a receipt, an association to firstUid and a checkpoint: it throws, and neither versioned object,
+    // the contribution, nor any of the ingestion bookkeeping is applied.
     private async Task AssertRejectedWithIngestionAsync(
         OpenEhrStoreSet stores, Guid ehrId, ContributionWrite write, Guid firstUid, Guid laterUid)
     {
@@ -1291,8 +1291,17 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
             () => stores.UnitOfWork.CommitAsync(
                 Tenant1, write, TestWrites.Ingestion(receipt, ehrId, firstUid, TestRm.At(9)), CancellationToken.None));
 
-        await AssertNotAppliedAsync(stores, ehrId, write.Uid, firstUid, latestVersion: null);
-        await AssertNotAppliedAsync(stores, ehrId, write.Uid, laterUid, latestVersion: 1);
+        (await stores.Contributions.ExistsAsync(Tenant1, write.Uid, CancellationToken.None)).ShouldBeFalse();
+        (await stores.VersionedObjects.GetVersionedObjectAsync(
+            Tenant1, ehrId, firstUid, CancellationToken.None)).ShouldBeNull();
+        IReadOnlyList<VersionRecord> laterVersions = await stores.VersionedObjects.GetVersionsAsync(
+            Tenant1, ehrId, laterUid, CancellationToken.None);
+        laterVersions.Count.ShouldBe(1);
+        laterVersions[0].Version.ShouldBe(1);
+        VersionRecord latest = (await stores.VersionedObjects.GetLatestVersionAsync(
+            Tenant1, ehrId, laterUid, CancellationToken.None)).ShouldNotBeNull();
+        latest.Uid.Value.ShouldBe(laterVersions[0].Uid.Value);
+        latest.Version.ShouldBe(1);
         (await stores.Ingestion.GetReceiptAsync(Tenant1, receipt, CancellationToken.None)).ShouldBeNull();
         (await stores.Ingestion.GetAssociationAsync(Tenant1, receipt.Resource, CancellationToken.None)).ShouldBeNull();
         (await stores.Ingestion.GetCheckpointAsync(Tenant1, receipt.Resource.SourceEndpoint, CancellationToken.None)).ShouldBeNull();
