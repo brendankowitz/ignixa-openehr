@@ -1,0 +1,127 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Microsoft.Data.SqlClient;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
+
+[Trait("Category", "Integration")]
+public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
+{
+    private const string LedgerSql = "SELECT CONCAT(Version, N':', Name) FROM dbo.SchemaVersion ORDER BY Version;";
+
+    private const string StorageTablesSql =
+        "SELECT t.name FROM sys.tables AS t WHERE SCHEMA_NAME(t.schema_id) = N'dbo' ORDER BY t.name;";
+
+    [SqlServerFact]
+    public async Task GivenEmptyDatabase_WhenDeploying_ThenLedgerRecordsEachMigrationOnceInOrder()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenEmptyDatabase_WhenDeploying_ThenEveryStorageTableAndTheLedgerExist()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldBe(
+        [
+            "Contribution",
+            "Ehr",
+            "IngestionAssociation",
+            "IngestionCheckpoint",
+            "IngestionReceipt",
+            "Node",
+            "ObjectVersion",
+            "SchemaVersion",
+            "SubjectLink",
+            "Template",
+            "VersionedObject",
+        ]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenEmptyDatabase_WhenDeployingVersionOne_ThenOnlyBaselineStorageIsApplied()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+
+        await SchemaDeployer.DeployAsync(database, 1, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage"]);
+        (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldNotContain("Node");
+    }
+
+    [SqlServerFact]
+    public async Task GivenVersionOneDatabaseWithData_WhenDeployingLatest_ThenNodeIsAddedAndDataIsKept()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 1, CancellationToken.None);
+        var ehrId = Guid.NewGuid();
+        var objectUid = Guid.NewGuid();
+        await StorageRows.InsertFirstVersionAsync(database, 7, ehrId, objectUid);
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+        await StorageRows.InsertNodeAsync(database, 7, ehrId, objectUid, 0, null, "/0/");
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE TenantId = 7;")).ShouldBe(1);
+    }
+
+    [SqlServerFact]
+    public async Task GivenDeployedDatabase_WhenDeployingAgain_ThenLedgerRowsAreUnchanged()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+        const string LedgerWithTimesSql =
+            "SELECT CONCAT(Version, N'@', CONVERT(nvarchar(33), AppliedAtUtc, 126)) FROM dbo.SchemaVersion ORDER BY Version;";
+        IReadOnlyList<string> before = await TestSql.StringsAsync(database, LedgerWithTimesSql);
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        before.Count.ShouldBe(2);
+        (await TestSql.StringsAsync(database, LedgerWithTimesSql)).ShouldBe(before);
+    }
+
+    [SqlServerFact]
+    public async Task GivenEmptyDatabase_WhenDeploymentsRunConcurrently_ThenAllSucceedAndEachMigrationIsAppliedOnce()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => SchemaDeployer.DeployAsync(database, CancellationToken.None))));
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenLaterMigrationFails_WhenDeploying_ThenEarlierMigrationsInTheSameDeploymentAreRolledBack()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await TestSql.ExecuteAsync(database, "CREATE TABLE dbo.Node (Blocker int NOT NULL);");
+
+        SqlException ex = await Should.ThrowAsync<SqlException>(() => SchemaDeployer.DeployAsync(database, CancellationToken.None));
+
+        ex.Message.ShouldContain("'Node'");
+        (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldBe(["Node"]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenDatabaseAtLatest_WhenDeployingAnOlderVersion_ThenItThrowsAndLeavesTheLedgerUnchanged()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
+
+        ex.Message.ShouldContain("version 2");
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+    }
+}
