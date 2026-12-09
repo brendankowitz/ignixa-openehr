@@ -11,6 +11,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Application\Ignixa.OpenEhr.Domain\Ignixa.OpenEhr.Domain.csproj" />
+    <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Migrations\*.sql" LogicalName="Migrations.%(Filename)%(Extension)" />
   </ItemGroup>
 

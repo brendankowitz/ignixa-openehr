@@ -1,0 +1,172 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Data;
+using System.Diagnostics.CodeAnalysis;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Microsoft.Data.SqlClient;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer;
+
+/// <summary>
+/// SQL Server implementation of the openEHR storage ports over the schema deployed by <see cref="SchemaDeployer"/>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every statement is bound to one tenant: the tenant id selects the connection string (through the resolver given
+/// to the constructor) and is bound as <c>@tenantId</c> into every statement, whose predicates lead with it. Several
+/// tenants may share a database. The default <see cref="TenantId"/> is rejected before the resolver is called.
+/// </para>
+/// <para>
+/// Key strings (template ids, subject keys, source keys) match exactly, as ordinal C# equality does: a statement
+/// narrows candidates by the persisted SHA2_256 hash, then compares the text under its binary collation and its
+/// <c>DATALENGTH</c>, because the collation's <c>=</c> ignores trailing spaces. The schema does not make these keys
+/// unique; writes keep them unique by running under the tenant's exclusive write lock (see
+/// <see cref="RunInWriteTransactionAsync{T}"/>).
+/// </para>
+/// <para>
+/// Instants are stored as UTC <c>datetime2(7)</c>, whose 100 ns tick equals <see cref="DateTimeOffset"/>'s, and read
+/// back with offset zero: the instant is preserved exactly, the caller's offset is not. Methods are asynchronous
+/// throughout, so failures, including argument errors, surface through the returned task. The store holds no
+/// connection between calls and is safe for concurrent use.
+/// </para>
+/// </remarks>
+public sealed partial class SqlServerOpenEhrStore :
+    IEhrStore,
+    ISubjectLinkStore,
+    IVersionedObjectStore,
+    IContributionStore,
+    ITemplateStore,
+    IIngestionStore
+{
+    private const string TenantWriteLockPrefix = "Ignixa.OpenEhr.Tenant.";
+
+    private readonly Func<TenantId, string> _connectionStringResolver;
+
+    /// <summary>Creates a store that connects to the database the resolver names for each tenant.</summary>
+    /// <param name="connectionStringResolver">
+    /// Returns the connection string of the database holding a tenant's data. It is called once per operation, never
+    /// for the default tenant.
+    /// </param>
+    public SqlServerOpenEhrStore(Func<TenantId, string> connectionStringResolver)
+    {
+        ArgumentNullException.ThrowIfNull(connectionStringResolver);
+        _connectionStringResolver = connectionStringResolver;
+    }
+
+    /// <summary>Opens a connection to <paramref name="tenantId"/>'s database; the caller disposes it.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default; the resolver is not called.</exception>
+    private async Task<SqlConnection> OpenConnectionAsync(TenantId tenantId, CancellationToken cancellationToken)
+    {
+        TenantId.ThrowIfDefault(tenantId);
+        var connection = new SqlConnection(_connectionStringResolver(tenantId));
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="work"/> in one transaction that first takes <paramref name="tenantId"/>'s exclusive write
+    /// lock, then commits it. Every write of a tenant runs under this lock, so checks made by <paramref name="work"/>
+    /// still hold when it writes. If <paramref name="work"/> throws, nothing it wrote is kept.
+    /// </summary>
+    /// <remarks>
+    /// The lock is a transaction-owned <c>sp_getapplock</c> on a per-tenant resource; <c>XACT_ABORT</c> is on for
+    /// the session. The lock wait is bounded by the command timeout and <paramref name="cancellationToken"/>.
+    /// </remarks>
+    private async Task<T> RunInWriteTransactionAsync<T>(
+        TenantId tenantId,
+        Func<SqlTransaction, CancellationToken, Task<T>> work,
+        CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = await OpenConnectionAsync(tenantId, cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        await AcquireTenantWriteLockAsync(transaction, tenantId, cancellationToken);
+        T result = await work(transaction, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
+    private static async Task AcquireTenantWriteLockAsync(
+        SqlTransaction transaction, TenantId tenantId, CancellationToken cancellationToken)
+    {
+        await using SqlCommand command = CreateCommand(
+            transaction,
+            tenantId,
+            """
+            SET XACT_ABORT ON;
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock
+                @Resource = @resource, @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = -1;
+            SELECT @result;
+            """,
+            new SqlParameter("@resource", SqlDbType.NVarChar, 255) { Value = TenantWriteLockPrefix + tenantId.ToString() });
+
+        // 0 = granted, 1 = granted after waiting; negative values are timeout, cancel or deadlock.
+        int status = (int)(await command.ExecuteScalarAsync(cancellationToken))!;
+        if (status < 0)
+        {
+            throw new InvalidOperationException(
+                $"Could not acquire the write lock of tenant {tenantId} (sp_getapplock returned {status}).");
+        }
+    }
+
+    /// <summary>Runs a tenant-scoped query and maps its first row, or returns the default when it has none.</summary>
+    private async Task<T?> QueryFirstOrDefaultAsync<T>(
+        TenantId tenantId,
+        string sql,
+        Func<SqlDataReader, T> map,
+        CancellationToken cancellationToken,
+        params SqlParameter[] parameters)
+    {
+        await using SqlConnection connection = await OpenConnectionAsync(tenantId, cancellationToken);
+        await using SqlCommand command = CreateCommand(connection, null, tenantId, sql, parameters);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? map(reader) : default;
+    }
+
+    /// <summary>Runs a tenant-scoped query and maps every row, in the order the statement returns them.</summary>
+    private async Task<List<T>> QueryListAsync<T>(
+        TenantId tenantId,
+        string sql,
+        Func<SqlDataReader, T> map,
+        CancellationToken cancellationToken,
+        params SqlParameter[] parameters)
+    {
+        await using SqlConnection connection = await OpenConnectionAsync(tenantId, cancellationToken);
+        await using SqlCommand command = CreateCommand(connection, null, tenantId, sql, parameters);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        List<T> rows = [];
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(map(reader));
+        }
+
+        return rows;
+    }
+
+    private static SqlCommand CreateCommand(
+        SqlTransaction transaction, TenantId tenantId, string sql, params SqlParameter[] parameters) =>
+        CreateCommand(transaction.Connection, transaction, tenantId, sql, parameters);
+
+    /// <summary>Creates a command over constant SQL that binds <c>@tenantId</c> and <paramref name="parameters"/>.</summary>
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Every caller passes a constant statement of this class; all values are bound as typed parameters.")]
+    private static SqlCommand CreateCommand(
+        SqlConnection connection, SqlTransaction? transaction, TenantId tenantId, string sql, SqlParameter[] parameters)
+    {
+        var command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.Add(SqlParameters.Int("@tenantId", tenantId.Value));
+        command.Parameters.AddRange(parameters);
+        return command;
+    }
+}
