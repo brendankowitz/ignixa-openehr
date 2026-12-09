@@ -95,6 +95,7 @@ public class StringPatternCacheTests
     [InlineData("a|b", "ab", false, "primitive")]
     [InlineData("[", "[", false, "unsupported-constraint")]
     [InlineData("[", "[", true, "unsupported-constraint")]
+    [InlineData("(?=a)a", "a", false, "unsupported-constraint")]
     [InlineData("a.*", "a.*", true, null)]
     [InlineData("a.*", "b", true, "primitive")]
     [InlineData("a", "a.*", false, "primitive")]
@@ -107,6 +108,22 @@ public class StringPatternCacheTests
         {
             (ConstraintValue.Check(value, constraint, NoWork, acceptPatternText)?.Code).ShouldBe(code);
         }
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 2)]
+    [InlineData(64, 2)]
+    [InlineData(65, 3)]
+    public void GivenAStringPattern_WhenChecked_ThenTheWalkPaysForInputLength(int length, long expected)
+    {
+        var constraint = new CPrimitiveObject("STRING", null, new Interval<int>(1, true, 1, true), Constraint("a*"));
+        var charges = new List<long>();
+
+        var failure = ConstraintValue.Check(new string('a', length), constraint, charges.Add);
+
+        failure.ShouldBeNull();
+        charges.ShouldBe([expected]);
     }
 
     [Fact]

@@ -165,16 +165,20 @@ internal static class ConstraintValue
                 return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
             }
 
-            try
+            if (!(acceptPatternText && value == pattern))
             {
-                if (!(acceptPatternText && value == pattern) && !regex.IsMatch(value))
+                spendWork(1 + (value.Length + 63L) / 64);
+                try
                 {
-                    return ("primitive", "The text does not match the required pattern.");
+                    if (!regex.IsMatch(value))
+                    {
+                        return ("primitive", "The text does not match the required pattern.");
+                    }
                 }
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                return Unsupported("The string constraint exceeded the regular expression match time limit.");
+                catch (RegexMatchTimeoutException)
+                {
+                    return Unsupported("The string constraint exceeded the regular expression match time limit.");
+                }
             }
         }
 
@@ -184,7 +188,7 @@ internal static class ConstraintValue
 
     /// <summary>
     /// Returns whether <paramref name="value"/> is an entry of <paramref name="list"/> by the entry type's default
-    /// equality (ordinal for strings). A parsed list is indexed once, so the lookup is one hash probe; a list the
+    /// equality (ordinal for strings). A parsed list is indexed once, so the lookup needs no linear scan; a list the
     /// caller supplied is read as supplied, so later changes to it count, and each entry examined costs one unit.
     /// </summary>
     private static bool IsListed<T>(IReadOnlyList<T> list, T value, Action<long> spendWork)
@@ -215,9 +219,13 @@ internal static class ConstraintValue
         {
             // The wrapper can make an invalid standalone pattern syntactically valid.
             _ = new Regex(pattern, RegexOptions.CultureInvariant, timeout);
-            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, timeout);
+            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, timeout);
         }
         catch (ArgumentException)
+        {
+            return null;
+        }
+        catch (NotSupportedException)
         {
             return null;
         }
