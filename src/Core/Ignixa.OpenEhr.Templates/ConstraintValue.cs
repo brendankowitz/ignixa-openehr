@@ -15,6 +15,8 @@ internal static class ConstraintValue
 {
     private static readonly StringPatternCache StringPatterns = new(TryCompilePattern);
 
+    internal static Regex? GetStringMatcher(CString constraint) => StringPatterns.Get(constraint);
+
     public static bool InRange<T>(T value, Interval<T>? range) where T : struct, IComparable<T> =>
         range is null
         || ((range.Lower is not { } lower || value.CompareTo(lower) >= (range.LowerIncluded ? 0 : 1))
@@ -160,7 +162,7 @@ internal static class ConstraintValue
     {
         if (constraint.Pattern is { } pattern)
         {
-            if (StringPatterns.Get(constraint) is not { } regex)
+            if (GetStringMatcher(constraint) is not { } regex)
             {
                 return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
             }
@@ -168,16 +170,9 @@ internal static class ConstraintValue
             if (!(acceptPatternText && value == pattern))
             {
                 spendWork(1 + (value.Length + 63L) / 64);
-                try
+                if (!regex.IsMatch(value))
                 {
-                    if (!regex.IsMatch(value))
-                    {
-                        return ("primitive", "The text does not match the required pattern.");
-                    }
-                }
-                catch (RegexMatchTimeoutException)
-                {
-                    return Unsupported("The string constraint exceeded the regular expression match time limit.");
+                    return ("primitive", "The text does not match the required pattern.");
                 }
             }
         }
@@ -214,12 +209,12 @@ internal static class ConstraintValue
     /// <summary>Compiles the whole-string matcher, or returns <see langword="null"/> when the syntax is invalid or unsupported.</summary>
     private static Regex? TryCompilePattern(string pattern)
     {
-        var timeout = TimeSpan.FromMilliseconds(100);
         try
         {
             // The wrapper can make an invalid standalone pattern syntactically valid.
-            _ = new Regex(pattern, RegexOptions.CultureInvariant, timeout);
-            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, timeout);
+            _ = new Regex(pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
+            return new Regex(@"\A(?:" + pattern + @")\z",
+                RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
         }
         catch (ArgumentException)
         {

@@ -103,7 +103,8 @@ budget adds a cumulative limit without removing the per-composition limit.
   handle, such as backreferences or lookarounds, report `unsupported-constraint`. The validator creates the whole-string matcher
   at most once per constraint, including when the syntax is unsupported (that outcome is cached too, and
   concurrent first checks share one compilation), and keeps it only as long as the constraint is reachable.
-  Matching has a 100 ms timeout, reported as `unsupported-constraint`. Only `ACTIVITY.action_archetype_id`
+  Matching uses the input-length debit above rather than a wall-clock timeout, so machine load does
+  not turn a match into an unsupported result. Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
   List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on

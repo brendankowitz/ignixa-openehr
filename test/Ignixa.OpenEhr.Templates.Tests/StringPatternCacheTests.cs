@@ -134,5 +134,17 @@ public class StringPatternCacheTests
         (ConstraintValue.Check("x", constraint, NoWork)?.Code).ShouldBe("unsupported-constraint");
     }
 
+    [Fact]
+    public void GivenAnOptPattern_WhenGettingTheCachedMatcher_ThenMatchingDoesNotDependOnAWallClockTimeout()
+    {
+        var constraint = Constraint("a*");
+
+        var matcher = ConstraintValue.GetStringMatcher(constraint).ShouldNotBeNull();
+
+        ConstraintValue.GetStringMatcher(constraint).ShouldBeSameAs(matcher);
+        matcher.Options.HasFlag(RegexOptions.NonBacktracking).ShouldBeTrue();
+        matcher.MatchTimeout.ShouldBe(Regex.InfiniteMatchTimeout);
+    }
+
     private static CString Constraint(string pattern) => new(pattern, [], null, null);
 }
