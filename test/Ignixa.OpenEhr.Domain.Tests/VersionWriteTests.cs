@@ -178,6 +178,16 @@ public sealed class VersionWriteTests
 
     private static ObjectVersionId Version(int trunk) => ObjectVersionId.Create(ObjectUid.ToString("D"), "sys", trunk);
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    [InlineData(-1)]
+    public void GivenOperationNotDefinedInTheEnum_WhenConstructed_ThenThrowsArgumentException(int operation)
+    {
+        Should.Throw<ArgumentException>(
+            () => Create((VersionOperation)operation, Version(2), Version(1), new Composition()));
+    }
+
     private static EhrStatus Status(string? @namespace, string? id) =>
         new()
         {

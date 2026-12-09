@@ -38,7 +38,7 @@ public sealed record VersionWrite
     /// <summary>Initializes a new instance of the <see cref="VersionWrite"/> class.</summary>
     /// <param name="kind">The kind of the versioned object.</param>
     /// <param name="versionedObjectUid">The versioned object's uid; it must be the object id part of <paramref name="uid"/>.</param>
-    /// <param name="operation">What the version does.</param>
+    /// <param name="operation">What the version does; a defined <see cref="VersionOperation"/> (not, for example, its default).</param>
     /// <param name="uid">The new version's uid, a trunk version (not a branch); it must be latest plus one (checked by the store).</param>
     /// <param name="expectedPrecedingVersionUid">The trunk version this one follows; null exactly for a create.</param>
     /// <param name="commitAudit">
@@ -71,6 +71,12 @@ public sealed record VersionWrite
         ArgumentNullException.ThrowIfNull(uid);
         ArgumentNullException.ThrowIfNull(commitAudit);
         ArgumentException.ThrowIfNullOrEmpty(lifecycleState);
+
+        // Every shape rule below reads "not a create and not a delete" as an update, so an undefined value would pass as one.
+        if (!Enum.IsDefined(operation))
+        {
+            throw new ArgumentException("The operation is not a defined VersionOperation.", nameof(operation));
+        }
 
         // The uids are mutable RM objects: validate and keep private copies, so changing the caller's objects later
         // cannot turn a validated write into an invalid one.
