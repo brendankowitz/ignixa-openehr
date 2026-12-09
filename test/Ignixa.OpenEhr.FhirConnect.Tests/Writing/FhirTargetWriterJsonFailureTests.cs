@@ -55,7 +55,7 @@ public class FhirTargetWriterJsonFailureTests
         writer.SetValue(_session.Resolve(writer, writer.Root, "referenceRange.low"), "Quantity", new JsonObject { ["value"] = number.DeepClone() }, null).ShouldBeFalse();
 
         _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.InvalidValue, FhirConnectIssueCodes.FhirSchema]);
-        Ignixa.OpenEhr.FhirConnect.Writing.FhirJson.ToJson(writer.Build()).ShouldBe("""{"resourceType":"Observation"}""");
+        Ignixa.OpenEhr.FhirConnect.Writing.FhirJson.ToJson(writer.Build().ShouldNotBeNull()).ShouldBe("""{"resourceType":"Observation"}""");
     }
 
     [Fact]
@@ -67,7 +67,7 @@ public class FhirTargetWriterJsonFailureTests
         writer.SetValue(_session.Resolve(writer, writer.Root, "referenceRange.low.value"), "decimal", JsonValue.Create((Half)1.5)!, null).ShouldBeTrue();
         writer.SetValue(_session.Resolve(writer, writer.Root, "referenceRange.high.value"), "decimal", JsonValue.Create(2.5f), null).ShouldBeTrue();
 
-        Ignixa.OpenEhr.FhirConnect.Writing.FhirJson.ToJson(writer.Build())
+        Ignixa.OpenEhr.FhirConnect.Writing.FhirJson.ToJson(writer.Build().ShouldNotBeNull())
             .ShouldBe("""{"resourceType":"Observation","valueQuantity":{"value":79228162514264337593543950335},"referenceRange":[{"low":{"value":1.5},"high":{"value":2.5}}]}""");
         _session.Issues.ShouldBeEmpty();
     }

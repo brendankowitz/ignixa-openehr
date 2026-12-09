@@ -62,6 +62,20 @@ internal sealed class WriteNode
 
     public bool Populated => PopulationOrigin is not null;
 
+    // Resource-root disposition, not a journaled content change. A successful retry cannot undo withholding.
+    public bool IsWithheld { get; private set; }
+
+    public void WithholdResource()
+    {
+        var root = this;
+        while (root.Parent is { } parent)
+        {
+            root = parent;
+        }
+
+        root.IsWithheld = true;
+    }
+
     /// <summary>The first write at or below this occurrence, for reporting content omitted at build time.</summary>
     public FhirWriteOrigin? PopulationOrigin
     {

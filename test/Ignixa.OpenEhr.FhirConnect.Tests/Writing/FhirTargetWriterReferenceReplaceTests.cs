@@ -155,7 +155,7 @@ public class FhirTargetWriterReferenceReplaceTests
         writer.SetReference(code, contained, replaceContent: true).ShouldBeFalse();
 
         _session.Issues[0].Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
-        writer.Build()["code"].ShouldNotBeNull().ToJsonString().ShouldBe("""{"text":"Leukocytes"}""");
+        writer.Build().ShouldNotBeNull()["code"].ShouldNotBeNull().ToJsonString().ShouldBe("""{"text":"Leukocytes"}""");
     }
 
     [Theory]

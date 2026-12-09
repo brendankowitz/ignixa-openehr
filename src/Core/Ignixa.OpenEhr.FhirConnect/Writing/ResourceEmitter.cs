@@ -83,6 +83,13 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
 
     private JsonObject? EmitComplex(WriteNode node)
     {
+        // A withheld target differs from an empty target: not even the referring display or identifier may escape.
+        // Import comparison still operates on the attached content, not the final disclosure decision.
+        if (!omitReservations && node.Type == "Reference" && node.ChildrenOf("reference").Any(slot => slot.Link?.Node.IsWithheld == true))
+        {
+            return null;
+        }
+
         var json = new JsonObject();
         foreach (var element in R4Schema.Elements(node.DefinitionPath!))
         {

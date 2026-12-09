@@ -56,7 +56,7 @@ public class FhirTargetWriterOutputTests
         var writer = _session.Create("Observation");
         _session.Write(writer, writer.Root, "value.ofType(Quantity).value", "120.0");
         _session.Write(writer, writer.Root, "status", "final");
-        var resource = writer.Build();
+        var resource = writer.Build().ShouldNotBeNull();
 
         FhirJson.ToJson(resource).ShouldBe("""{"resourceType":"Observation","status":"final","valueQuantity":{"value":120.0}}""");
         FhirJson.ToJson(resource, pretty: true).ReplaceLineEndings("\n").ShouldBe("""

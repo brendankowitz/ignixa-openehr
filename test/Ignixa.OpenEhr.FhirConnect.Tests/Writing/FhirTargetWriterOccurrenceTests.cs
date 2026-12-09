@@ -74,7 +74,7 @@ public class FhirTargetWriterOccurrenceTests
         _session.Write(writer, first, "system", "urn:codes");
         _session.Write(writer, second, "code", "one");
 
-        var coding = writer.Build()["identifier"]![0]!["type"]!["coding"]!.AsArray().ShouldHaveSingleItem();
+        var coding = writer.Build().ShouldNotBeNull()["identifier"]![0]!["type"]!["coding"]!.AsArray().ShouldHaveSingleItem();
         coding!["system"]!.GetValue<string>().ShouldBe("urn:codes");
         coding["code"]!.GetValue<string>().ShouldBe("one");
         _session.Issues.ShouldBeEmpty();
@@ -95,7 +95,7 @@ public class FhirTargetWriterOccurrenceTests
         _session.Write(writer, reverse ? second : first, "code", "one");
         _session.Write(writer, reverse ? first : second, "code", "two");
 
-        var identifier = writer.Build()["identifier"]!.AsArray().ShouldHaveSingleItem();
+        var identifier = writer.Build().ShouldNotBeNull()["identifier"]!.AsArray().ShouldHaveSingleItem();
         var codings = identifier!["type"]!["coding"]!.AsArray();
         codings.OrderBy(item => item!["system"]!.GetValue<string>(), StringComparer.Ordinal)
             .Select(item => (item!["system"]!.GetValue<string>(), item["code"]!.GetValue<string>()))
@@ -163,7 +163,7 @@ public class FhirTargetWriterOccurrenceTests
                 action();
             }
 
-            var resource = writer.Build();
+            var resource = writer.Build().ShouldNotBeNull();
             var items = resource["code"]!["coding"]!.AsArray();
             items[0]!.AsObject().ShouldBeJson("""{"code":"imported"}""");
             items.Skip(1).Select(item => item!["display"]!.GetValue<string>()).Order(StringComparer.Ordinal)

@@ -183,7 +183,7 @@ public class FhirPrimitiveLexicalTests
         writer.SetValue(_session.Resolve(writer, writer.Root, path), fhirType, value, null).ShouldBeFalse();
 
         _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.InvalidValue);
-        FhirJson.ToJson(writer.Build()).ShouldBe("""{"resourceType":"Observation"}""");
+        FhirJson.ToJson(writer.Build().ShouldNotBeNull()).ShouldBe("""{"resourceType":"Observation"}""");
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public class FhirPrimitiveLexicalTests
         writer.SetValue(_session.Resolve(writer, writer.Root, "component.value.ofType(SampledData)"), "SampledData", sampled, null).ShouldBeFalse();
 
         _session.Issues.Count.ShouldBe(2);
-        FhirJson.ToJson(writer.Build()).ShouldBe("""{"resourceType":"Observation"}""");
+        FhirJson.ToJson(writer.Build().ShouldNotBeNull()).ShouldBe("""{"resourceType":"Observation"}""");
     }
 
     [Fact]
@@ -207,7 +207,7 @@ public class FhirPrimitiveLexicalTests
 
         writer.SetValue(_session.Resolve(writer, writer.Root, "value.ofType(Quantity).value"), "decimal", JsonValue.Create(1e-29), null).ShouldBeTrue();
 
-        FhirJson.ToJson(writer.Build()).ShouldBe("""{"resourceType":"Observation","valueQuantity":{"value":1E-29}}""");
+        FhirJson.ToJson(writer.Build().ShouldNotBeNull()).ShouldBe("""{"resourceType":"Observation","valueQuantity":{"value":1E-29}}""");
     }
 
     public static TheoryData<string, string, JsonNode> InvalidConvertedValues() => new()

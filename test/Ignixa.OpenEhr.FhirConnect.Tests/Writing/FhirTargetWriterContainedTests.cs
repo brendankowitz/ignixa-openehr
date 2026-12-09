@@ -16,6 +16,66 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 public class FhirTargetWriterContainedTests
 {
     [Fact]
+    public void GivenAThrowingWholeResourceLabelWrite_WhenTheCallerBuildsAfterRollback_ThenNoClinicalEntryCanBeAdded()
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var payload = JsonNode.Parse("""{"meta":{"security":[{"code":"R"}]}}""")!;
+        writer.Journal.BeforeRecord = () => throw new InvalidOperationException("injected");
+        Should.Throw<InvalidOperationException>(() => writer.SetValue(writer.Root, "Observation", payload, null));
+        writer.Journal.BeforeRecord = null;
+        writer.SetValue(writer.Root, "Observation", payload, null).ShouldBeTrue();
+
+        writer.Build().ShouldBeNull();
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.ResourceWithheld);
+    }
+
+    [Theory]
+    [InlineData("meta")]
+    [InlineData("root")]
+    [InlineData("coding")]
+    [InlineData("primitive")]
+    public void GivenARefusedSecurityWrite_WhenBuildingTheBundle_ThenTheContainedDataAndAllItsReferencesAreWithheld(string write)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        var writer = bundle.AddInlineEntry("DiagnosticReport", WriterSession.Origin).ShouldNotBeNull();
+        _session.Write(writer, writer.Root, "status", "final");
+        var child = Contained(writer, "Observation");
+        _session.Write(writer, child.Root, "status", "final");
+        _session.Write(writer, child.Root, "meta.tag.code", "existing");
+        for (var i = 0; i < 2; i++)
+        {
+            var reference = _session.Resolve(writer, writer.Root, "result", createNew: true);
+            _session.Write(writer, reference, "display", "private display");
+            writer.SetReference(reference, child).ShouldBeTrue();
+        }
+
+        var origin = new FhirWriteOrigin("label mapping", new Model.SourceLocation("labels.yml", 7, 3), "label", "/source");
+        var path = write switch { "root" => "", "meta" => "meta", "coding" => "meta.security", _ => "meta.security.code" };
+        var target = writer.Resolve(child.Root, path, false, origin).ShouldNotBeNull();
+        var meta = JsonNode.Parse("""{"security":[{"code":"R"}],"tag":[{"code":"different"}]}""")!;
+        var success = write switch
+        {
+            "root" => writer.SetValue(target, "Observation", new JsonObject { ["meta"] = meta }, null),
+            "meta" => writer.SetValue(target, "Meta", meta, null),
+            "coding" => writer.SetValue(target, "Coding", JsonNode.Parse("""{"code":17}""")!, null),
+            _ => writer.SetPrimitive(target, "invalid  code"),
+        };
+        success.ShouldBeFalse();
+        _session.Write(writer, child.Root, "code.text", "later clinical write");
+        bundle.AddEntry(JsonNode.Parse("""{"resourceType":"Patient","active":true}""")!.AsObject(), WriterSession.Origin);
+
+        bundle.Build().ShouldBeJson("""
+            {"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"DiagnosticReport","status":"final"}},
+             {"resource":{"resourceType":"Patient","active":true}}]}
+            """);
+        var issue = _session.Issues.Single(i => i.Code == "resource-withheld");
+        (issue.MappingName, issue.OpenEhrPath, issue.File, issue.Line, issue.Column, issue.FhirPath).ShouldBe(
+            ("label", "/source", "labels.yml", 7, 3, target.Path));
+        issue.Message.ShouldBe("label mapping: security label could not be written; resource withheld");
+    }
+
+    [Fact]
     public void GivenARestrictedContainedObservation_WhenBuilding_ThenTheOwnerCarriesItsConfidentialityLabel()
     {
         var writer = _session.Create("DiagnosticReport");
@@ -48,7 +108,7 @@ public class FhirTargetWriterContainedTests
         SecurityLabel(writer, observation.Root, """{"system":"urn:first","code":"R","display":"Child spelling"}""");
         SecurityLabel(writer, observation.Root, """{"system":"urn:second","code":"R"}""");
 
-        writer.Build()["meta"]!["security"]!.ShouldBeJson("""
+        writer.Build().ShouldNotBeNull()["meta"]!["security"]!.ShouldBeJson("""
             [{"system":"urn:first","code":"R","display":"Owner spelling"},{"system":"urn:second","code":"R"}]
             """);
         _session.Issues.Count.ShouldBe(2);

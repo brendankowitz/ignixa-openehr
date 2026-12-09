@@ -30,6 +30,10 @@ internal sealed partial class ToFhirRun
             if (notAValue is not null && isLeaf)
             {
                 Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, notAValue + ", so nothing is written", target.PathText, match.Path.Text);
+                if (target is WriterPosition refused)
+                {
+                    refused.Writer.WithholdIfSecurityTarget(refused.Target);
+                }
             }
 
             return;
@@ -50,6 +54,7 @@ internal sealed partial class ToFhirRun
 
         if (FhirTypeChoice.Choose(value, allowed, mapping.Type) is not { } fhirType)
         {
+            position.Writer.WithholdIfSecurityTarget(position.Target);
             Report(
                 FhirConnectIssueSeverity.Warning,
                 FhirConnectIssueCodes.AmbiguousType,
@@ -81,6 +86,7 @@ internal sealed partial class ToFhirRun
         }
 
         Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.NullFlavour, mapping.Name, mapping.Location, "the ELEMENT has a null flavour instead of a value, and the target has no place for a data-absent reason, so nothing is written", position.PathText, match.Path.Text);
+        position.Writer.WithholdIfSecurityTarget(position.Target);
     }
 
     private void Convert(Mapping mapping, RmSelection match, WriterPosition position, object value, string fhirType)
@@ -100,7 +106,12 @@ internal sealed partial class ToFhirRun
                 Redacted(issue));
         }
 
-        if (result.Value is not { } converted || !position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement))
+        if (result.Value is not { } converted)
+        {
+            position.Writer.WithholdIfSecurityTarget(position.Target);
+            HasUnmappedValue = true;
+        }
+        else if (!position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement))
         {
             HasUnmappedValue = true;
         }

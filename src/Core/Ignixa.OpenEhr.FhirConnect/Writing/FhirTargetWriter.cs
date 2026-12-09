@@ -90,7 +90,15 @@ public sealed class FhirTargetWriter
     /// </param>
     /// <param name="origin">The mapping asking; it positions issues of this resolve and of writes through the handle.</param>
     public FhirWriteTarget? Resolve(FhirWriteTarget parent, string fhirPath, bool createNewOccurrence, FhirWriteOrigin origin)
-        => ResolveAtomically(() => ResolveCore(parent, fhirPath, createNewOccurrence, origin));
+    {
+        var target = ResolveAtomically(() => ResolveCore(parent, fhirPath, createNewOccurrence, origin));
+        if (target is null)
+        {
+            CheckRefusedPath(parent, fhirPath, origin);
+        }
+
+        return target;
+    }
 
     internal FhirWriteTarget? ResolveMappingTarget(FhirWriteTarget parent, IReadOnlyList<FhirPathChunk> chunks, FhirWriteOrigin origin,
         Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>? cache, bool referenceLeaf)
@@ -116,6 +124,7 @@ public sealed class FhirTargetWriter
 
                 if (ResolveCore(current, chunk.Text, definition is { IsCollection: true }, origin) is not { } next)
                 {
+                    CheckRefusedPath(parent, string.Join(".", chunks.Select(part => part.Text)), origin);
                     return null;
                 }
 
@@ -201,7 +210,7 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(fhirType);
         ArgumentNullException.ThrowIfNull(value);
         EnsureWritable();
-        return !RefusedAsDiscarded(target, target.Origin, target.Path) && Atomically(() => SetValueCore(target, fhirType, value, primitiveElement));
+        return Atomically(target, () => SetValueCore(target, fhirType, value, primitiveElement), CarriesSecurity(target.Node, value, fhirType));
     }
 
     /// <summary>
@@ -214,7 +223,7 @@ public sealed class FhirTargetWriter
         EnsureOwned(target);
         ArgumentNullException.ThrowIfNull(text);
         EnsureWritable();
-        return !RefusedAsDiscarded(target, target.Origin, target.Path) && Atomically(() => SetPrimitiveCore(target, text));
+        return Atomically(target, () => SetPrimitiveCore(target, text));
     }
 
     /// <summary>
@@ -268,7 +277,7 @@ public sealed class FhirTargetWriter
         }
 
         EnsureWritable();
-        return !RefusedAsDiscarded(target, target.Origin, target.Path) && Atomically(() => SetReferenceCore(target, contained, replaceContent));
+        return Atomically(target, () => SetReferenceCore(target, contained, replaceContent));
     }
 
     /// <summary>
@@ -335,7 +344,8 @@ public sealed class FhirTargetWriter
 
     /// <summary>
     /// Returns the resource: <c>resourceType</c>, then the populated elements in R4 schema order, with the referenced,
-    /// non-empty contained resources at the <c>contained</c> position. The writer cannot be used afterwards.
+    /// non-empty contained resources at the <c>contained</c> position. Returns null when a failed security-label
+    /// write withheld the top-level resource. The writer cannot be used afterwards.
     /// </summary>
     /// <remarks>
     /// Contained resources without content (references to empty ones do not count) are dropped with the references to
@@ -346,10 +356,15 @@ public sealed class FhirTargetWriter
     /// across the whole Bundle (line 227), ids restart for every top-level resource, and a contained resource referenced
     /// twice keeps the id of its first reference instead of being renumbered.
     /// </remarks>
-    public JsonObject Build()
+    public JsonObject? Build()
     {
         EnsureWritable();
         _built = true;
+        if (_root.IsWithheld)
+        {
+            return null;
+        }
+
         NormalizeContainedMeta();
         var populated = PopulatedContained();
         Dictionary<ContainedRef, string> ids = [];
@@ -741,7 +756,7 @@ public sealed class FhirTargetWriter
     private void NormalizeContainedMeta()
     {
         List<WriteNode> labels = [];
-        foreach (var contained in _contained)
+        foreach (var contained in _contained.Where(contained => !contained.Node.IsWithheld))
         {
             foreach (var meta in contained.Node.ChildrenOf("meta"))
             {
@@ -815,7 +830,7 @@ public sealed class FhirTargetWriter
         do
         {
             grew = false;
-            foreach (var contained in _contained.Where(contained => !populated.Contains(contained)))
+            foreach (var contained in _contained.Where(contained => !contained.Node.IsWithheld && !populated.Contains(contained)))
             {
                 if (probe.EmitResource(contained.Node, null, null).Any(property => property.Key is not "resourceType" and not "id"))
                 {
@@ -851,18 +866,117 @@ public sealed class FhirTargetWriter
     /// Runs one write as a unit: its changes are committed only when it succeeds, and rolled back when it is refused or
     /// throws (an unexpected exception still propagates, after the rollback).
     /// </summary>
-    private bool Atomically(Func<bool> write)
+    private bool Atomically(FhirWriteTarget target, Func<bool> write, bool carriesSecurity = false)
     {
         var succeeded = false;
         try
         {
-            succeeded = write();
+            succeeded = !RefusedAsDiscarded(target, target.Origin, target.Path) && write();
             return succeeded;
         }
         finally
         {
             Finish(succeeded);
+            if (!succeeded && (carriesSecurity || IsSecurityTarget(target.Node)))
+            {
+                Withhold(target.Node, target.Origin, target.Path);
+            }
         }
+    }
+
+    // Look at the submitted value, not the tree after rollback: a sibling conflict may discard a valid label.
+    private static bool CarriesSecurity(WriteNode target, JsonNode value, string fhirType)
+    {
+        var metaValue = IsResourceMeta(target) || fhirType == "Meta";
+        var resourceValue = target.Parent is null || (!metaValue && value is JsonObject && R4Schema.IsConcreteResource(fhirType));
+        if (!metaValue && !resourceValue)
+        {
+            return false;
+        }
+
+        if (value is not JsonObject json)
+        {
+            // A whole Meta/resource payload that cannot be inspected as an object is not provably unlabelled.
+            return true;
+        }
+
+        try
+        {
+            return (metaValue && json.ContainsKey("security"))
+                || (resourceValue && json.TryGetPropertyValue("meta", out var member) && (member is not JsonObject meta || meta.ContainsKey("security")));
+        }
+        catch (ArgumentException)
+        {
+            // A lazy object with duplicate keys cannot establish that the refused payload was unlabelled.
+            return true;
+        }
+    }
+
+    private static bool IsResourceMeta(WriteNode node) => node is { Element.Name: "meta", Parent.Parent: null };
+
+    private static bool IsSecurityTarget(WriteNode node)
+    {
+        for (var current = node; current.Parent is { } parent; current = parent)
+        {
+            if ((current.Element?.Name == "security" && IsResourceMeta(parent))
+                || (IsResourceMeta(current) && !current.Populated && current.Discriminators.Any(d => d.Path[0].Name == "security")))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal void WithholdIfSecurityTarget(FhirWriteTarget target)
+    {
+        if (IsSecurityTarget(target.Node))
+        {
+            Withhold(target.Node, target.Origin, target.Path);
+        }
+    }
+
+    private void CheckRefusedPath(FhirWriteTarget parent, string path, FhirWriteOrigin origin)
+    {
+        if (IsSecurityTarget(parent.Node) || EntersSecurity(parent.Node, path))
+        {
+            Withhold(parent.Node, origin, path.Length == 0 ? parent.Path : parent.Path + "." + path);
+        }
+
+        static bool EntersSecurity(WriteNode start, string path)
+        {
+            var atMeta = IsResourceMeta(start);
+            if (!atMeta && start.Parent is not null)
+            {
+                return false;
+            }
+
+            foreach (var step in FhirPathParser.ParsedPrefix(path))
+            {
+                if (atMeta && step.Kind == PathStepKind.Where && step.WherePath[0] == "security")
+                {
+                    return true;
+                }
+
+                if (step.Kind == PathStepKind.Element)
+                {
+                    if (atMeta || step.Name != "meta")
+                    {
+                        return atMeta && step.Name == "security";
+                    }
+
+                    atMeta = true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    private void Withhold(WriteNode node, FhirWriteOrigin origin, string path)
+    {
+        node.WithholdResource();
+        Report(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "security label could not be written; resource withheld"), origin, path);
     }
 
     private void Finish(bool succeeded)

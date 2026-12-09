@@ -68,6 +68,9 @@ public static class FhirConnectIssueCodes
     /// <summary>A write would replace or contradict content already written: a populated singleton, a different primitive value, or a conflicting key of a merged value.</summary>
     public const string FhirConflict = "fhir-conflict";
 
+    /// <summary>A security label could not be written. Its resource cannot be emitted; fidelity is Unmapped.</summary>
+    public const string ResourceWithheld = "resource-withheld";
+
     /// <summary>Fatal: no root context maps the template id given to the engine.</summary>
     public const string TemplateNotFound = "template-not-found";
 

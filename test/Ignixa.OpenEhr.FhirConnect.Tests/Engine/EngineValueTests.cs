@@ -13,6 +13,30 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <summary>Values: the FHIR type chosen for a data value, null flavours, and how data-type converter results are carried.</summary>
 public class EngineValueTests
 {
+    [Theory]
+    [InlineData("meta.security", true)]
+    [InlineData("meta.security", false)]
+    [InlineData("meta.security.unknown", true)]
+    public void GivenARefusedSecurityLabel_WhenMappingTwoEntries_ThenOnlyTheAffectedEntryIsWithheldAndFidelityIsUnmapped(string path, bool converted)
+    {
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+            - name: status
+              with: { fhir: "$resource.status", value: final }
+            - name: label
+              with: { fhir: "$resource.{{path}}", openehr: "$archetype/data/events/data/items[at0004]" }
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+        var converter = new StubConverter(converted ? new ConversionResult<FhirValue>(
+            new FhirValue("Coding", Ignixa.Abstractions.FhirVersion.R4, JsonNode.Parse("""{"code":17}""")!, null), Fidelity.Lossless, [])
+            : new ConversionResult<FhirValue>(null, Fidelity.Unmapped, [new ConversionIssue("value", ConversionIssueSeverity.Fatal, null, "cannot convert")]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-01-01T10:00:00Z", Element("at0004", DvText("label")))), Observation()), converter: converter);
+
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","status":"final"}""");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.Single(i => i.Code == "resource-withheld");
+        (issue.MappingName, issue.FhirPath).ShouldBe(("label", "Observation." + path));
+    }
+
     [Fact]
     public void GivenARejectedChoiceSuffix_WhenWritingAnUncastValue_ThenTheSourceSelectsTheType()
     {

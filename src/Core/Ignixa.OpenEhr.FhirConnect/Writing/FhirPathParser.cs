@@ -33,6 +33,13 @@ internal sealed class FhirPathParser
         return error is null;
     }
 
+    // On a refused write target, a bad suffix must not hide a preceding meta.security selection.
+    public static IReadOnlyList<PathStep> ParsedPrefix(string text)
+    {
+        new FhirPathParser(text).ParseSteps(out var steps);
+        return steps;
+    }
+
     private string? ParseSteps(out List<PathStep> steps)
     {
         steps = [];

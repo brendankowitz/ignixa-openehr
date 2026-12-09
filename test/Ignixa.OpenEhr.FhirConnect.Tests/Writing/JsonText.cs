@@ -10,6 +10,6 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 /// <summary>Order-sensitive JSON comparison: the expected text is compacted, so key order and values must match exactly.</summary>
 internal static class JsonText
 {
-    public static void ShouldBeJson(this JsonNode actual, string expected) =>
-        actual.ToJsonString().ShouldBe(JsonNode.Parse(expected)!.ToJsonString());
+    public static void ShouldBeJson(this JsonNode? actual, string expected) =>
+        actual.ShouldNotBeNull().ToJsonString().ShouldBe(JsonNode.Parse(expected)!.ToJsonString());
 }

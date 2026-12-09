@@ -115,7 +115,7 @@ public sealed partial class FhirBundleBuilder
         foreach (var entry in _entries)
         {
             var resource = entry.Resource ?? entry.Inline!.Build();
-            if (entry.Inline is not null && resource.Count == 1)
+            if (resource is null || (entry.Inline is not null && resource.Count == 1))
             {
                 continue;
             }
