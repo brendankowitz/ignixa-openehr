@@ -268,6 +268,7 @@ public sealed partial class FhirBundleBuilder
         Uri? uri = null;
         var problem = fullUrl.Any(char.IsWhiteSpace) ? "contains whitespace"
             : !Uri.TryCreate(fullUrl, UriKind.Absolute, out uri) ? "is not an absolute URI"
+            : !uri.IsWellFormedOriginalString() ? "is not a well-formed URI as written"
             : FullUrlProblem(uri);
         if (problem is null)
         {

@@ -19,6 +19,23 @@ public class FhirBundleBuilderTests
     private readonly WriterSession _session = new();
 
     [Fact]
+    public void GivenAFilePathAndAnExplicitFileUri_WhenBuilding_ThenOnlyTheUriIsEmittedAsFullUrl()
+    {
+        const string FileUri = "file:///C:/fixtures/patient.json";
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        var resource = Resource("""{"resourceType":"Patient","active":true}""");
+        bundle.AddEntry(resource, WriterSession.Origin, fullUrl: @"C:\fixtures\patient.json");
+        bundle.AddEntry(resource, WriterSession.Origin, fullUrl: FileUri);
+
+        var entries = bundle.Build()["entry"]!.AsArray();
+
+        entries[0]!.AsObject().ContainsKey("fullUrl").ShouldBeFalse();
+        entries[1]!["fullUrl"]!.GetValue<string>().ShouldBe(FileUri);
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry.fullUrl"));
+    }
+
+    [Fact]
     public void GivenNoEntries_WhenBuilding_ThenAnEmptyCollectionBundle()
     {
         new FhirBundleBuilder(_session.Issues).Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
