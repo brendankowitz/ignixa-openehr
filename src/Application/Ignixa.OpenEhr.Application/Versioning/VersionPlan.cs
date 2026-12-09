@@ -56,11 +56,18 @@ internal sealed record VersionPlan(
     /// Returns the uid the committed version has when <paramref name="systemId"/> is the tenant's system id: version 1 of
     /// <see cref="NewObjectUid"/> for a create, otherwise the version after <see cref="PrecedingVersionUid"/>. The commit
     /// succeeds only while the preceding version is the latest (the committer checks it, and the store again atomically),
-    /// so a committed version always has this uid.
+    /// so a committed version always has this uid. Null when the preceding version is trunk version
+    /// <see cref="int.MaxValue"/>, the last an OBJECT_VERSION_ID can carry, which no version can follow: such a plan never
+    /// commits. It is valid input all the same, so the committer answers it from the store like any other: a stale or
+    /// missing preceding version as usual, and the latest one as <see cref="OpenEhrProblem.Invalid"/>.
     /// </summary>
-    public ObjectVersionId VersionUid(string systemId) => Operation == VersionOperation.Create
-        ? ObjectVersionId.Create(NewObjectUid.ToString("D"), systemId, 1)
-        : ObjectVersionId.Create(PrecedingVersionUid!.ObjectIdPart, systemId, PrecedingVersionUid.TrunkVersion + 1);
+    public ObjectVersionId? VersionUid(string systemId) => Operation switch
+    {
+        VersionOperation.Create => ObjectVersionId.Create(NewObjectUid.ToString("D"), systemId, 1),
+        _ when PrecedingVersionUid!.TrunkVersion == int.MaxValue => null,
+        _ => ObjectVersionId.Create(PrecedingVersionUid.ObjectIdPart, systemId, PrecedingVersionUid.TrunkVersion + 1),
+    };
+
     public static OpenEhrResult<VersionPlan> NewComposition(Composition composition, AuditInput audit)
     {
         List<string> errors = [];

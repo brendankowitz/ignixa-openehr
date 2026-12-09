@@ -27,6 +27,8 @@ internal sealed class ContributionCommitter
 
     private const string AlreadyDeletedMessage = "The composition is already deleted.";
 
+    private const string LastVersionMessage = "The preceding version is the last version a versioned object can have; no version can follow it.";
+
     private readonly VersionedObjectReader _reader;
     private readonly IVersionedObjectStore _versionedObjects;
     private readonly IOpenEhrUnitOfWork _unitOfWork;
@@ -211,7 +213,7 @@ internal sealed class ContributionCommitter
             plan.Kind,
             plan.NewObjectUid,
             VersionOperation.Create,
-            plan.VersionUid(stamp.SystemId),
+            plan.VersionUid(stamp.SystemId) ?? throw new InvalidOperationException("A create always has a version uid."),
             null,
             ToAuditDetails(plan.Audit.Audit, stamp),
             plan.Audit.LifecycleState,
@@ -264,17 +266,26 @@ internal sealed class ContributionCommitter
             return new OpenEhrProblem.Invalid([AlreadyDeletedMessage]);
         }
 
+        // The preceding version is the latest, and the last trunk version an OBJECT_VERSION_ID can number: no version can
+        // follow it (see VersionPlan.VersionUid).
+        if (latest.Uid.TrunkVersion == int.MaxValue)
+        {
+            return new OpenEhrProblem.Invalid([LastVersionMessage]);
+        }
+
         return latest;
     }
 
     // The uid is the plan's (VersionPlan.VersionUid), the one the template check validated the content with: the preceding
-    // version was just found to be the latest, so it is latest's object and version + 1.
+    // version was just found to be the latest, so it is latest's object and version + 1, and found not to be the last
+    // version number, so there is one.
     private VersionWrite NextVersion(VersionPlan plan, VersionRecord latest, Stamp stamp) =>
         new(
             plan.Kind,
             latest.VersionedObjectUid,
             plan.Operation,
-            plan.VersionUid(stamp.SystemId),
+            plan.VersionUid(stamp.SystemId)
+                ?? throw new InvalidOperationException("A version is planned after the last version number; GetPrecedingAsync rejects that."),
             plan.PrecedingVersionUid,
             ToAuditDetails(plan.Audit.Audit, stamp),
             plan.Audit.LifecycleState,

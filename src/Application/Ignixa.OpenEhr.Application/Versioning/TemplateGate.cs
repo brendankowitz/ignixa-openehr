@@ -61,7 +61,8 @@ internal sealed partial class TemplateGate(TemplateCatalog templates, ISystemIdP
     /// <summary>
     /// Returns the content errors of <paramref name="plan"/>'s COMPOSITION; empty when it conforms or has none. The
     /// COMPOSITION is validated as it will be stored: its uid is first set to the version uid the commit assigns
-    /// (<see cref="VersionPlan.VersionUid"/>), replacing an absent uid (a create) or the caller's (an update).
+    /// (<see cref="VersionPlan.VersionUid"/>), replacing an absent uid (a create) or the caller's (an update). A plan with
+    /// no such uid (its preceding version is the last a version uid can number) is not checked, since it never commits.
     /// </summary>
     public async Task<IReadOnlyList<string>> CheckAsync(TenantId tenantId, VersionPlan plan, CancellationToken cancellationToken)
     {
@@ -72,8 +73,14 @@ internal sealed partial class TemplateGate(TemplateCatalog templates, ISystemIdP
         }
 
         // The plan's own copy, which the committer gives this same uid; so a template constraint on COMPOSITION.uid
-        // judges the stored uid.
-        composition.Uid = plan.VersionUid(_systemIds.GetSystemId(tenantId));
+        // judges the stored uid. A plan whose preceding version no version can follow has no uid and never commits: it
+        // is not checked, and the committer answers it from the store.
+        if (plan.VersionUid(_systemIds.GetSystemId(tenantId)) is not { } uid)
+        {
+            return [];
+        }
+
+        composition.Uid = uid;
         string? templateId = composition.ArchetypeDetails?.TemplateId?.Value;
         if (string.IsNullOrWhiteSpace(templateId))
         {
