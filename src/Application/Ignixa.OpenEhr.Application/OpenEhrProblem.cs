@@ -49,7 +49,8 @@ namespace Ignixa.OpenEhr.Application;
 /// version, whose preceding version is numbered <c>int.MaxValue</c> is not template-checked, since no version can follow it
 /// and the update can never commit (its version uid does not exist). It is answered from the store alone, as in (c): even
 /// a COMPOSITION that names no template, or breaks its template, gets <see cref="NotFound"/> when the target is missing,
-/// <see cref="VersionConflict"/> or <see cref="NotLatest"/> when the preceding version is stale, or <see cref="Invalid"/>
+/// <see cref="VersionConflict"/> when the preceding version is stale (it is an update; <see cref="NotLatest"/> is for
+/// deletes only), or <see cref="Invalid"/>
 /// when it is the latest, and never 422 for the template. (c) Only a plan without errors whose COMPOSITIONs conform to
 /// their templates (the exception aside) reaches the other checks that need the store, each returned alone: for a contribution, a contribution uid
 /// already used (<see cref="AlreadyExists"/>); then the EHR not found, then the EHR not modifiable when a composition is
