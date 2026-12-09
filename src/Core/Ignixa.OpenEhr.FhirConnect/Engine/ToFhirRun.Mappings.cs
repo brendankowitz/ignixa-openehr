@@ -277,7 +277,7 @@ internal sealed partial class ToFhirRun
 
     private void RunEnteredModel(EffectiveModel model, ResolvedContext context, Mapping slot, RmSelection match, MappingScope inner)
     {
-        if (match.Node is Locatable { ArchetypeNodeId: var nodeId } && model.Spec.OpenEhrArchetype is { } archetypeId && nodeId != archetypeId)
+        if (model.Spec.OpenEhrArchetype is { } archetypeId && (match.Node as Locatable)?.ArchetypeNodeId != archetypeId)
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, slot.Name, slot.Location, $"the slot holds a {match.RmTypeName} of another archetype than model '{model.Name}' maps, so the model is not applied", inner.FhirRoot.PathText, match.Path.Text);
             return;

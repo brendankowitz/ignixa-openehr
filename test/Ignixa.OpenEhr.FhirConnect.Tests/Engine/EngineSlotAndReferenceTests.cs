@@ -11,6 +11,29 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <summary>slotArchetype, slotContext and reference: contained resources and Bundle entries.</summary>
 public class EngineSlotAndReferenceTests
 {
+    [Fact]
+    public void GivenANonLocatableSlot_WhenEnteringAnArchetypeModel_ThenItsConstantsAreSkipped()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: slot
+                  with: { fhir: "$resource", openehr: "$archetype/name" }
+                  slotArchetype: "CLUSTER.c"
+                """),
+            MapModel("CLUSTER.c", ClusterArchetype, "Observation", """
+                - name: status
+                  with: { fhir: "$resource.status", value: final }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.c"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.MappingSkipped, "slot", "Observation"));
+        issue.OpenEhrPath.ShouldNotBeNull().ShouldEndWith("/name");
+    }
+
     [Theory]
     [InlineData("$resource.entry.resource.reference")]
     [InlineData("$fhirRoot.entry.resource.reference")]
