@@ -11,7 +11,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Loading;
 
 internal static class MetaTargetValidator
 {
-    private const string Message = "metadata writes require [entry.resource.]meta.element[.subelement] with plain, non-extension, non-value steps; bare meta is only a structural binding for canonical children";
+    private const string Message = "FHIR write path identifiers must be ASCII; metadata writes require [entry.resource.]meta.element[.subelement] with plain, non-extension, non-value steps; bare meta is only a structural binding for canonical children";
 
     public static void CheckDocument(ModelDocument model, SourcePositions positions, IssueCollector issues)
     {

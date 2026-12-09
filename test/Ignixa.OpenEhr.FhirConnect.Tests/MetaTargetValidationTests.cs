@@ -13,6 +13,53 @@ public class MetaTargetValidationTests
     private const string ForwardStatus = "- name: status\n  with: { fhir: '$resource.status', value: final }\n";
 
     [Theory]
+    [InlineData("$resource.m\u0435ta.security.code")] // Cyrillic e
+    [InlineData("$fhirRoot.\uFF4D\uFF45\uFF54\uFF41.security.code")] // fullwidth meta
+    [InlineData("$resource.entry.resource.meta\u0301.security.code")] // combining mark at the token boundary
+    [InlineData("$resource.meta.s\u0435curity.code")]
+    [InlineData("$resource.meta.security.cod\u00E9")]
+    public void GivenANonAsciiMetadataIdentifier_WhenLoading_ThenTheWriterPathIsRejectedAtItsField(string target)
+    {
+        var issue = ReadModel($$"""
+              - name: metadata
+                with: { fhir: "{{target}}", value: R }
+            """).SingleIssue();
+        (issue.Code, issue.Severity, issue.Pointer, issue.File, issue.Line).ShouldBe(
+            (FhirConnectIssueCodes.FhirPath, FhirConnectIssueSeverity.Fatal, "/mappings/0/with/fhir", DocumentReading.File, 11));
+        issue.Column.ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public void GivenAUnicodeMetadataSpellingInAManualPath_WhenLoading_ThenTheManualEntryIsPositioned()
+    {
+        var issue = ReadModel("""
+              - name: parent
+                with: { fhir: '$resource' }
+                manual:
+                  - name: fields
+                    fhir: { path: 'métà.security.code', value: TEST }
+            """).SingleIssue();
+        issue.Pointer.ShouldBe("/mappings/0/manual/0/fhir/path");
+        issue.Severity.ShouldBe(FhirConnectIssueSeverity.Fatal);
+    }
+
+    [Fact]
+    public void GivenUnicodeDataAndAReverseOnlyRead_WhenValidatingForwardIdentifiers_ThenNeitherIsRejected()
+    {
+        var result = ReadModel("""
+              - name: label
+                with: { fhir: '$resource.meta.security.display', value: 'restreint à équipe' }
+              - name: ordinary
+                with: { fhir: "$resource.code.coding.where(display='l\\'équipe').code", value: R }
+              - name: inbound
+                unidirectional: 'fhir->openehr'
+                with: { fhir: '$resource.métà.security[0].code' }
+            """);
+        result.Document.ShouldNotBeNull(string.Join("\n", result.Issues));
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void GivenABundleEntryAndANoncanonicalLabel_WhenLoading_ThenNeitherPlacementCanReleaseAnUnlabelledEntry(bool insideReference)
