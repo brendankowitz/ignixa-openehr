@@ -241,7 +241,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>POST /definition/template/adl1.4</c></term>
 /// <description>
 /// 201 with the template's metadata. <see cref="Invalid"/> (not a syntactically valid OPT 1.4 document, named by line
-/// and position alone, since the parser's reason quotes the document; or a blank concept): 400. A template the parser
+/// and position alone, since the parser's reason quotes the document; text with an unpaired surrogate; or a blank
+/// concept): 400. A template the parser
 /// reads with warnings is accepted, and every composition
 /// commit against it is then 422. <see cref="AlreadyExists"/> (the tenant has a template with the template id): 409.
 /// </description>

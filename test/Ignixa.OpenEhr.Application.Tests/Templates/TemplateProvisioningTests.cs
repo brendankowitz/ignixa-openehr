@@ -2,6 +2,8 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Globalization;
+using System.Xml;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
 
@@ -102,6 +104,67 @@ public sealed class TemplateProvisioningTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["The template is not a valid OPT 1.4 document."]);
     }
 
+    // The command carries decoded text, so the encoding the declaration names says nothing about it: the template is read
+    // as an XML reader over the text reads it, and what is read is what is stored and returned.
+    [Theory]
+    [InlineData("<?xml version=\"1.0\" encoding=\"UTF-16\"?>")]
+    [InlineData("<?xml version='1.0' encoding='ISO-8859-1' standalone='yes'?>")]
+    [InlineData("<?xml version=\"1.0\"\n  encoding=\"windows-1252\"\n?>")]
+    [InlineData("<?xml version=\"1.0\" encoding=\"utf-8\"?>")]
+    public async Task GivenDocumentDeclaringAnyEncoding_WhenUploadingAndGettingIt_ThenItsCharactersAreReadStoredAndReturnedUnchanged(string declaration)
+    {
+        const string concept = "Évaluation minimale ✓ 😀";
+        string xml = WithDeclaration(CnfFixtures.TemplateXml(MinimalEvaluation), declaration)
+            .Replace("<concept>Minimal evaluation</concept>", $"<concept>{concept}</concept>", StringComparison.Ordinal);
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : ((OpenEhrProblem.Invalid)result.Problem).Errors[0]);
+        result.Value.Concept.ShouldBe(concept);
+        TemplateDocument stored = (await GetAsync(TenantA, "minimal_evaluation.en.v1")).Value;
+        stored.OptXml.ShouldBe(xml);
+        stored.Template.Concept.ShouldBe(concept);
+    }
+
+    // The declared encoding is blanked rather than removed, so a position the parser reports is the text's own.
+    [Theory]
+    [InlineData("<?xml version=\"1.0\" encoding=\"UTF-16\"?><template xmlns=\"http://schemas.openehr.org/v1\"><concept>x</concpt></template>")]
+    [InlineData("<?xml version=\"1.0\"\r\n encoding=\"UTF-16\"\r\n?>\r\n<template xmlns=\"http://schemas.openehr.org/v1\">\n <concept>x</concpt></template>")]
+    public async Task GivenMalformedDocumentDeclaringAnEncoding_WhenUploading_ThenThePositionIsTheTextsOwn(string xml)
+    {
+        XmlException expected = Should.Throw<XmlException>(() =>
+        {
+            using var reader = XmlReader.Create(new StringReader(xml));
+            while (reader.Read())
+            {
+            }
+        });
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([string.Create(
+            CultureInfo.InvariantCulture,
+            $"The template is not a valid OPT 1.4 document (line {expected.LineNumber}, position {expected.LinePosition}).")]);
+    }
+
+    // A lone surrogate is no character, so no XML can contain it; encoding it would replace it, and the template then
+    // read would not be the one stored.
+    [Theory]
+    [InlineData(0xD800)]
+    [InlineData(0xDC00)]
+    public async Task GivenDocumentWithAnUnpairedSurrogate_WhenUploading_ThenInvalidAndNothingIsStored(int surrogate)
+    {
+        // The code unit is passed as a number: test case serialization would replace a lone surrogate in a string.
+        string xml = CnfFixtures.TemplateXml(MinimalEvaluation)
+            .Replace("<concept>Minimal evaluation</concept>", $"<concept>Minimal{(char)surrogate}evaluation</concept>", StringComparison.Ordinal);
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The template is not a valid OPT 1.4 document: it has an unpaired surrogate, which is not a character."]);
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData("<value>minimal_evaluation.en.v1</value>", "<value>   </value>")]
     [InlineData("<concept>Minimal evaluation</concept>", "<concept> </concept>")]
@@ -174,6 +237,13 @@ public sealed class TemplateProvisioningTests
         (await GetAsync(TenantB, "minimal_evaluation.en.v1")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
         (await UploadAsync(TenantB, xml)).Value.TemplateId.ShouldBe("minimal_evaluation.en.v1");
         (await ListAsync(TenantA)).Value.ShouldHaveSingleItem();
+    }
+
+    // Replaces the fixture's XML declaration, the text's first line.
+    private static string WithDeclaration(string xml, string declaration)
+    {
+        xml.ShouldStartWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
+        return declaration + xml["<?xml version=\"1.0\" encoding=\"utf-8\"?>".Length..];
     }
 
     private Task<OpenEhrResult<TemplateView>> UploadAsync(TenantId tenantId, string optXml) =>

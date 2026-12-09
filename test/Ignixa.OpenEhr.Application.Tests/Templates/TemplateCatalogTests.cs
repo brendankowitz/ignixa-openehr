@@ -53,6 +53,20 @@ public sealed class TemplateCatalogTests
         (await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId + " ", CancellationToken.None)).ShouldBeNull();
     }
 
+    // The stored text is decoded, so its declared encoding is ignored when the catalog parses it, as when it was uploaded.
+    [Fact]
+    public async Task GivenTemplateDeclaringUtf16_WhenLookingItUp_ThenItIsParsedFromTheStoredText()
+    {
+        string xml = OptText.ReplaceFirst(
+            CnfFixtures.TemplateXml(MinimalEvaluation), "encoding=\"utf-8\"", "encoding=\"UTF-16\"");
+        (await _app.UploadTemplate.HandleAsync(new UploadTemplateCommand(ApplicationHarness.TenantA, xml), CancellationToken.None))
+            .IsSuccess.ShouldBeTrue();
+
+        OperationalTemplate? found = await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+
+        found.ShouldNotBeNull().Concept.ShouldBe("Minimal evaluation");
+    }
+
     private async Task UploadAsync(string name)
     {
         OpenEhrResult<TemplateView> result = await _app.UploadTemplate.HandleAsync(

@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
+using System.Text;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Templates;
@@ -11,11 +12,13 @@ using Medino;
 namespace Ignixa.OpenEhr.Application.Templates;
 
 /// <summary>
-/// Handles <see cref="UploadTemplateCommand"/>. The OPT is parsed (UTF-8, within the parser's default size limit; the
-/// parser rejects a blank template id) and must name a non-blank concept; otherwise the command is
+/// Handles <see cref="UploadTemplateCommand"/>. The OPT is parsed as text (see <see cref="TemplateCatalog"/>: the
+/// encoding its XML declaration names is ignored, since the text is already decoded; within the parser's default size
+/// limit; the parser rejects a blank template id) and must name a non-blank concept; otherwise the command is
 /// <see cref="OpenEhrProblem.Invalid"/> with a fixed message, naming only the line and position of a parse failure, never
-/// the parser's reason, which quotes the document. The XML is
-/// stored exactly as received. A template the parser reads with warnings (<see cref="OperationalTemplate.Issues"/>, for
+/// the parser's reason, which quotes the document. Text with an unpaired surrogate is no XML and is Invalid too. The
+/// characters parsed are the characters stored, exactly as received, and the ones a later read returns. A template the
+/// parser reads with warnings (<see cref="OperationalTemplate.Issues"/>, for
 /// example children outside any attribute) is accepted, as the CNF corpus requires of its valid templates; its warnings are
 /// reported by <see cref="TemplateValidator"/>, so every composition commit against it is
 /// <see cref="OpenEhrProblem.Unprocessable"/>. A template id already used in the tenant is
@@ -45,6 +48,10 @@ public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider
                     CultureInfo.InvariantCulture,
                     $"The template is not a valid OPT 1.4 document (line {ex.LineNumber}, position {ex.LinePosition}).")
                 : "The template is not a valid OPT 1.4 document."]);
+        }
+        catch (EncoderFallbackException)
+        {
+            return new OpenEhrProblem.Invalid(["The template is not a valid OPT 1.4 document: it has an unpaired surrogate, which is not a character."]);
         }
 
         // The parser rejects a blank template id; a blank concept is left to the caller (CNF counts it invalid).
