@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.FhirConnect.Writing;
+
 namespace Ignixa.OpenEhr.FhirConnect.Engine;
 
 /// <summary>
@@ -14,4 +16,8 @@ internal abstract record FhirPosition
 {
     /// <summary>Gets the FHIR path of the position, for issues.</summary>
     public abstract string PathText { get; }
+
+    public abstract SecuritySite SecuritySite { get; }
+
+    public abstract void Withhold(FhirWriteOrigin origin, string path);
 }

@@ -11,4 +11,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 internal sealed record WriterPosition(FhirTargetWriter Writer, FhirWriteTarget Target) : FhirPosition
 {
     public override string PathText => Target.ToString();
+
+    public override SecuritySite SecuritySite => SecurityTarget.SiteOf(Target.Node);
+
+    public override void Withhold(FhirWriteOrigin origin, string path) => Writer.Withhold(Target.Node, origin, path);
 }

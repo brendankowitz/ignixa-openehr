@@ -1,0 +1,247 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineFixtures;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineHarness;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+public class SecurityPathTests
+{
+    private const string Status = "- name: status\n  with: { fhir: '$resource.status', value: final }\n";
+    private const string Label = "- name: label\n  with: { fhir: '$resource.meta.security.code', value: TEST }";
+
+    [Fact]
+    public void GivenAnUnknownLabelAnchor_WhenClassifying_ThenNeitherPossibleOwnerIsRuledOut()
+    {
+        var result = Map("""
+            - name: reference
+              with: { fhir: '$resource.performer' }
+              reference:
+                resourceType: Practitioner
+                mappings:
+                  - name: label
+                    with: { fhir: '$unknown.Me Ta.seCuRity.code', value: TEST }
+            """);
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        result.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(2);
+    }
+
+    [Fact]
+    public void GivenAClearlyTypedExtensionValue_WhenClassifying_ThenItIsNotResourceMetadata()
+    {
+        var result = Map("""
+            - name: extension
+              with: { fhir: '$resource.extension.value.ofType(FHIR.Meta).security.code', value: '' }
+            """);
+
+        Text(SingleResource(result), "status").ShouldBe("final");
+        result.Issues.ShouldHaveSingleItem().Code.ShouldNotBe(FhirConnectIssueCodes.ResourceWithheld);
+    }
+
+    [Theory]
+    [InlineData("reference")]
+    [InlineData("slot")]
+    [InlineData("manual source")]
+    [InlineData("anchor")]
+    public void GivenAnUnresolvedLabelPath_WhenMapping_ThenTheResourceIsWithheld(string refusal)
+    {
+        var mapping = refusal switch
+        {
+            "reference" => "- name: route\n  with: { fhir: '$resource.status' }\n  reference:\n    resourceType: Observation\n    mappings:\n" + Indent(Label),
+            "slot" => "- name: route\n  with: { fhir: '$resource' }\n  slotArchetype: CLUSTER.label",
+            "manual source" => """
+                - name: route
+                  with: { openehr: '$archetype/unknown' }
+                  manual:
+                    - name: constant
+                      fhir:
+                        - { path: '$resource.meta.security.code', value: TEST }
+                """,
+            _ => Label.Replace("$resource.", "$resource .", StringComparison.Ordinal),
+        };
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status + mapping),
+            MapModel("CLUSTER.label", ClusterArchetype, "Observation", Label), Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.label"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        AssertWithheld(result);
+    }
+
+    [Fact]
+    public void GivenAStructuralMetaBinding_WhenTheManualConditionIsFalse_ThenNoLabelIsRequired()
+    {
+        var result = Map("""
+            - name: bind
+              with: { fhir: '$resource.meta' }
+              manual:
+                - name: conditional
+                  openehrCondition: { targetRoot: '$archetype', targetAttribute: 'name/value', operator: 'one of', criteria: 'not selected' }
+                  fhir:
+                    - { path: security.code, value: TEST }
+            """);
+
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","status":"final"}""");
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAnAbsentOptionalSource_WhenALabelConstantWouldBeRefused_ThenNoWriteIsRequired()
+    {
+        var result = Map("""
+            - name: label
+              with: { fhir: '$resource.meta.security', openehr: '$archetype/data/events/data/items[at0004]', value: TEST }
+            """);
+
+        Text(SingleResource(result), "status").ShouldBe("final");
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenACommittedManualLabel_WhenALaterOrdinaryFieldIsRefused_ThenTheLabelledOwnerSurvives()
+    {
+        var result = Map("""
+            - name: fields
+              with: { fhir: '$resource' }
+              manual:
+                - name: values
+                  fhir:
+                    - { path: meta.security.code, value: TEST }
+                    - { path: unknown, value: example }
+            """);
+
+        Text(SingleResource(result), "meta", "security", "code").ShouldBe("TEST");
+        result.Issues.ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+    }
+
+    [Fact]
+    public void GivenAWholeMetaWriteWithAFilter_WhenTheWriteFails_ThenTheResourceIsWithheld()
+    {
+        AssertWithheld(Map("""
+            - name: label
+              with: { fhir: "$resource.meta.where(versionId='example')", value: TEST }
+            """));
+    }
+
+    [Fact]
+    public void GivenARelativeLabelBelowMeta_WhenItsTailAlsoMentionsMeta_ThenTheOwningResourceIsStillProtected()
+    {
+        AssertWithheld(Map("""
+            - name: fields
+              with: { fhir: '$resource.meta' }
+              manual:
+                - name: label
+                  fhir:
+                    - { path: "security.where(code='meta').code.", value: TEST }
+            """));
+    }
+
+    [Fact]
+    public void GivenAnInlineEntry_WhenItsLabelTargetsTheUnsupportedBundleMeta_ThenTheEntryIsWithheld()
+    {
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
+            - name: entry
+              with: { fhir: '$resource.entry.resource' }
+              reference:
+                resourceType: Observation
+                mappings:
+                  - name: status
+                    with: { fhir: '$fhirRoot.status', value: final }
+                  - name: label
+                    with: { fhir: '$resource.meta.security.code', value: TEST }
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        AssertWithheld(Run(repository, TestComposition(Observation())));
+    }
+
+    [Fact]
+    public void GivenACollectionLabelWithNoNarrowerOwner_WhenItCannotBeWritten_ThenNoEntriesAreReleased()
+    {
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", Label + "\n" + """
+            - name: entry
+              with: { fhir: '$resource.entry.resource' }
+              reference:
+                resourceType: Observation
+                mappings:
+                  - name: status
+                    with: { fhir: '$fhirRoot.status', value: final }
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        AssertWithheld(Run(repository, TestComposition(Observation())));
+    }
+
+    [Fact]
+    public void GivenAConstantWithAnExplicitMatch_WhenItsChildCarriesALabel_ThenThatLabelIsNotSkipped()
+    {
+        var result = Map("""
+            - name: marker
+              with: { fhir: '$resource.code.text', openehr: '$archetype/name', value: example }
+              followedBy:
+                mappings:
+            """ + "\n" + Indent(Label));
+
+        Text(SingleResource(result), "meta", "security", "code").ShouldBe("TEST");
+    }
+
+    [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5394", Justification = "The generated test cases must be reproducible.")]
+    public void GivenGeneratedLabelTrees_WhenEvaluatingThem_ThenEveryEmittedResourceCarriesItsLabel()
+    {
+        var random = new Random(41076);
+        for (var trial = 0; trial < 60; trial++)
+        {
+            var depth = random.Next(1, 6);
+            var faultLevel = random.Next(depth);
+            var fault = random.Next(5);
+            var tree = Label;
+            for (var level = 0; level < depth; level++)
+            {
+                var (target, source, condition) = (faultLevel == level ? fault : 0) switch
+                {
+                    1 => ("$resource", "$archetype/unknown", ""),
+                    2 => ("$resource", "$archetype", "  openehrCondition: { targetRoot: '$archetype', targetAttribute: 'unknown', operator: 'empty' }\n"),
+                    3 => ("$resource.code.text", "$archetype/name", ""),
+                    4 => ("$resource.unknown", "$archetype", ""),
+                    _ => ("$resource", "$archetype", ""),
+                };
+                var children = random.Next(2) == 0 ? tree : "- name: sibling\n  type: NONE\n  with: { fhir: '$resource.code' }\n" + tree;
+                tree = $"- name: frame{level}\n  with: {{ fhir: '{target}', openehr: '{source}' }}\n{condition}  followedBy:\n    mappings:\n" + Indent(children);
+            }
+
+            var converter = new StubConverter(new ConversionResult<FhirValue>(new FhirValue("string", Ignixa.Abstractions.FhirVersion.R4,
+                JsonValue.Create("example"), null), Fidelity.Lossy, [new ConversionIssue("value", ConversionIssueSeverity.Warning, null, "partial conversion")]));
+            var result = Map(tree, converter);
+            if (fault == 0)
+            {
+                Text(SingleResource(result), "meta", "security", "code").ShouldBe("TEST");
+            }
+            else
+            {
+                AssertWithheld(result);
+            }
+        }
+    }
+
+    private static string Indent(string tree) => "      " + tree.Replace("\n", "\n      ", StringComparison.Ordinal);
+
+    private static FhirConnectResult<JsonObject> Map(string tree, IDataTypeConverter? converter = null) =>
+        Run(Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status + tree), Context("OBSERVATION.a", ["OBSERVATION.a"])),
+            TestComposition(Observation()), converter: converter);
+
+    private static void AssertWithheld(FhirConnectResult<JsonObject> result)
+    {
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+        issue.Line.ShouldBeGreaterThan(0);
+        issue.Column.ShouldBeGreaterThan(0);
+        issue.OpenEhrPath.ShouldNotBeNullOrEmpty();
+        issue.Message.ShouldNotContain("TEST");
+    }
+}

@@ -4,6 +4,8 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections;
+using Ignixa.OpenEhr.FhirConnect.Model;
+using Ignixa.OpenEhr.FhirConnect.Writing;
 
 namespace Ignixa.OpenEhr.FhirConnect.Engine;
 
@@ -22,6 +24,8 @@ internal sealed class IssueSink : ICollection<FhirConnectIssue>
 
     public bool IsReadOnly => false;
 
+    public SecurityGuard? Guard { get; set; }
+
     /// <summary>Attributes issues added until the returned scope is disposed, which restores the previous attribution.</summary>
     public AttributionScope Attribute(string mappingName, string? openEhrPath)
     {
@@ -33,9 +37,16 @@ internal sealed class IssueSink : ICollection<FhirConnectIssue>
     public void Add(FhirConnectIssue item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        _issues.Add(_current is { } current && item.MappingName is null
+        var issue = _current is { } current && item.MappingName is null
             ? item with { MappingName = current.MappingName, OpenEhrPath = item.OpenEhrPath ?? current.OpenEhrPath }
-            : item);
+            : item;
+        _issues.Add(issue);
+        if (Guard is { } guard && issue.Code != FhirConnectIssueCodes.ResourceWithheld)
+        {
+            var origin = new FhirWriteOrigin($"mapping '{issue.MappingName}'", new SourceLocation(issue.File, issue.Line, issue.Column),
+                issue.MappingName, issue.OpenEhrPath ?? _current?.OpenEhrPath);
+            guard.Fail(origin, issue.FhirPath);
+        }
     }
 
     public void Clear() => _issues.Clear();

@@ -996,7 +996,7 @@ public sealed class FhirTargetWriter
     {
         if (node.TryWithholdResource())
         {
-            Report(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "security label could not be written; resource withheld"), origin, path);
+            Report(WriteFailure.ResourceWithheld, origin, path);
         }
     }
 

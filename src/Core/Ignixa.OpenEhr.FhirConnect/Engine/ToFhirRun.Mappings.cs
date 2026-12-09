@@ -16,11 +16,36 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// <summary>The mapping walk: openEHR matches, FHIR targets, references, slots and <c>followedBy</c>.</summary>
 internal sealed partial class ToFhirRun
 {
-    private void ExecuteAll(IReadOnlyList<Mapping> mappings, MappingScope scope, string edge = "")
+    private void ExecuteAll(IReadOnlyList<Mapping> mappings, MappingScope scope, string edge = "", SecurityGuard? outer = null, bool nested = false, bool securityOnly = false)
     {
-        Dictionary<string, int>? siblings = null;
-        foreach (var mapping in mappings)
+        if (mappings.Count == 0)
         {
+            return;
+        }
+
+        // A failure before dispatch protects the owners inferred for the entire mapping. After dispatch, bind
+        // again at the actual child root and protect only unfinished paths, not an already completed label.
+        // Top-level mappings are independent; siblings inside a security-path mapping share its pending writes.
+        SecurityTargets[]? remaining = null;
+        if (nested && mappings.Count > 1)
+        {
+            remaining = new SecurityTargets[mappings.Count];
+            for (var i = mappings.Count - 1; i > 0; i--)
+            {
+                remaining[i - 1] = remaining[i] | _security.For(scope.Context, mappings[i]);
+            }
+        }
+
+        Dictionary<string, int>? siblings = null;
+        for (var i = 0; i < mappings.Count; i++)
+        {
+            var mapping = mappings[i];
+            var targets = _security.For(scope.Context, mapping);
+            if (securityOnly && (targets.Resource & scope.Resource.SecuritySite) == 0 && (targets.Root & scope.FhirRoot.SecuritySite) == 0)
+            {
+                continue;
+            }
+
             var frame = scope;
             if (scope.IdentityPath is { } parent)
             {
@@ -31,7 +56,17 @@ internal sealed partial class ToFhirRun
                 frame = scope with { IdentityPath = parent + edge + name + suffix };
             }
 
-            Execute(mapping, frame);
+            var pending = remaining is null ? outer : SecurityGuard.Bind(remaining[i], scope, outer);
+            var previous = Issues.Guard;
+            Issues.Guard = SecurityGuard.Bind(targets, scope, pending);
+            try
+            {
+                Execute(mapping, frame, pending);
+            }
+            finally
+            {
+                Issues.Guard = previous;
+            }
         }
     }
 
@@ -41,7 +76,7 @@ internal sealed partial class ToFhirRun
     /// <c>$openehrRoot</c> and <c>$fhirRoot</c> bound to that match and target. <c>fhir-&gt;openehr</c> mappings do not apply.
     /// A mapping frame nested deeper than the load's MaxDepth is not run; the first such frame is reported.
     /// </summary>
-    private void Execute(Mapping mapping, MappingScope scope)
+    private void Execute(Mapping mapping, MappingScope scope, SecurityGuard? pending)
     {
         if (mapping.Unidirectional == MappingDirection.FhirToOpenEhr
             || CompositionSlot.ShouldSkip(scope.NestedRootStart, mapping, scope.Context.Models))
@@ -51,7 +86,7 @@ internal sealed partial class ToFhirRun
 
         if (_depth >= _maxDepth)
         {
-            if (!_depthReported)
+            if (!_depthReported || Issues.Guard is not null)
             {
                 _depthReported = true;
                 Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"the mappings nest deeper than MaxDepth ({_maxDepth}), so this mapping and any other past that depth are not applied", scope.FhirRoot.PathText, scope.OpenEhrRoot.Path.Text);
@@ -67,17 +102,12 @@ internal sealed partial class ToFhirRun
             var matches = Matches(mapping, scope, out var source);
             if (source is null)
             {
-                if (mapping.With.Value is not null)
-                {
-                    ExecuteOccurrence(mapping, scope.OpenEhrRoot, scope, validSource: false);
-                }
-
                 return;
             }
 
             if (mapping.With.Value is not null && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null && mapping.Manual.Count == 0)
             {
-                ExecuteConstant(mapping, scope, matches, source);
+                ExecuteConstant(mapping, scope, matches, source, pending);
                 return;
             }
 
@@ -86,7 +116,7 @@ internal sealed partial class ToFhirRun
                 if (Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir))
                 {
                     using var occurrence = Issues.Attribute(mapping.Name, match.Path.Text);
-                    ExecuteOccurrence(mapping, match, scope);
+                    ExecuteOccurrence(mapping, match, scope, pending);
                 }
             }
         }
@@ -110,9 +140,14 @@ internal sealed partial class ToFhirRun
     /// </list>
     /// An invalid path (it does not parse, or names an RM attribute that does not exist) is reported and writes nothing.
     /// </summary>
-    private void ExecuteConstant(Mapping mapping, MappingScope scope, IReadOnlyList<RmSelection> matches, OpenEhrPathSpec source)
+    private void ExecuteConstant(Mapping mapping, MappingScope scope, IReadOnlyList<RmSelection> matches, OpenEhrPathSpec source, SecurityGuard? pending)
     {
         bool HoldsAt(RmSelection match) => Holds(mapping.OpenEhrCondition, match, scope.Archetype, scope.OpenEhrRoot, scope.Bindings, mapping.Name, mapping.With.Fhir);
+
+        if (matches.Count == 0 && Issues.Guard is not null)
+        {
+            return;
+        }
 
         if (mapping.With.Fhir?.Contains("effective", StringComparison.Ordinal) != true
             && OpenEhrSelector.IsEventPath(AnchorOf(source, scope.Archetype, scope.OpenEhrRoot), source.Relative))
@@ -120,7 +155,7 @@ internal sealed partial class ToFhirRun
             foreach (var match in matches.Where(HoldsAt))
             {
                 using var slice = Issues.Attribute(mapping.Name, match.Path.Text);
-                ExecuteOccurrence(mapping, match, scope);
+                ExecuteOccurrence(mapping, match, scope, pending);
             }
 
             return;
@@ -132,7 +167,7 @@ internal sealed partial class ToFhirRun
         if (at is not null)
         {
             using var occurrence = Issues.Attribute(mapping.Name, at.Path.Text);
-            ExecuteOccurrence(mapping, at, scope, runChildren: omittedSource);
+            ExecuteOccurrence(mapping, at, scope, pending, runChildren: omittedSource);
         }
     }
 
@@ -156,70 +191,69 @@ internal sealed partial class ToFhirRun
         return matches;
     }
 
-    private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope, bool runChildren = true, bool validSource = true)
+    private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope, SecurityGuard? pending, bool runChildren = true)
     {
-        if (validSource && TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType))
+        if (TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType))
         {
-            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: its targetRoot holds a {guardType}, not one of its criteria", guardPath, match.Path.Text);
-            return;
-        }
+            if (Issues.Guard is null)
+            {
+                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: its targetRoot holds a {guardType}, not one of its criteria", guardPath, match.Path.Text);
+            }
 
-        var wholeValue = mapping.With.Value is not null || (mapping.Reference is null && mapping.SlotArchetype is null
-            && mapping.SlotContext is null && mapping.Manual.Count == 0 && mapping.Type != MappingType.None
-            && (mapping.FollowedBy.Count == 0 || match.Node is Element or DataValue or CodePhrase or int));
-        using var security = SecurityWrite.Begin(mapping.With.Fhir, scope, wholeValue, mapping.Name, mapping.Location, match.Path.Text);
-        if (!validSource)
-        {
             return;
         }
 
         var target = ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null,
             referenceLeaf: mapping.Reference is not null && mapping.With.Fhir?.EndsWith(".reference", StringComparison.Ordinal) == true);
-        var inner = scope with { OpenEhrRoot = match, FhirRoot = target ?? scope.FhirRoot, Bindings = scope.Bindings.Bind(match) };
-        var succeeded = true;
-        if (mapping.Manual.Count > 0 && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null)
-        {
-            WriteManual(mapping, match, target, inner);
-        }
-        else if (target is null)
+        if (target is null)
         {
             return;
         }
-        else if (mapping.Reference is { } reference)
+
+        var inner = scope with { OpenEhrRoot = match, FhirRoot = target, Bindings = scope.Bindings.Bind(match) };
+        var after = pending;
+        if (runChildren && (mapping.Reference is not null || mapping.SlotArchetype is not null || mapping.SlotContext is not null || mapping.Manual.Count > 0))
         {
-            succeeded = ExecuteReference(mapping, reference, match, target, inner);
+            SecurityTargets following = default;
+            foreach (var child in mapping.FollowedBy)
+            {
+                following |= _security.For(scope.Context, child);
+            }
+
+            after = SecurityGuard.Bind(following, inner, pending);
+        }
+
+        if (mapping.Reference is { } reference)
+        {
+            ExecuteReference(mapping, reference, match, target, inner, after);
         }
         else if (mapping.SlotArchetype is { } slotArchetype)
         {
             // A resolved context guarantees every slot names one of its models or sub-contexts (ResolvedContext).
             var model = scope.Context.TryResolveSlotArchetype(slotArchetype, out var slotted) ? slotted
                 : throw new InvalidOperationException($"slotArchetype '{slotArchetype}' is not a model of context '{scope.Context.Name}'.");
-            EnterModel(model, scope.Context, mapping, match, inner);
+            EnterModel(model, scope.Context, mapping, match, inner, after);
         }
         else if (mapping.SlotContext is { } slotContext)
         {
             var subContext = scope.Context.TryResolveSlotContext(slotContext, out var resolved) ? resolved
                 : throw new InvalidOperationException($"slotContext '{slotContext}' is not a sub-context of context '{scope.Context.Name}'.");
-            EnterModel(subContext.Start, subContext, mapping, match, inner);
+            EnterModel(subContext.Start, subContext, mapping, match, inner, after);
+        }
+        else if (mapping.Manual.Count > 0)
+        {
+            WriteManual(mapping, match, inner, after);
         }
         else if (mapping.With.Value is { } constant)
         {
-            succeeded = WriteWithValue(mapping, constant, target, match.Path.Text);
+            WriteWithValue(mapping, constant, target, match.Path.Text);
         }
-        else if (mapping.Type != MappingType.None)
+        else if (mapping.Type != MappingType.None && !WriteValue(mapping, match, target, isLeaf: mapping.FollowedBy.Count == 0))
         {
-            succeeded = WriteValue(mapping, match, target, isLeaf: mapping.FollowedBy.Count == 0, security is not null);
+            Issues.Guard?.Fail(OriginOf(mapping.Name, mapping.Location, match.Path.Text), target.PathText);
         }
 
-        if (target is not null && runChildren)
-        {
-            ExecuteAll(mapping.FollowedBy, inner, ".followedBy.");
-        }
-
-        if (succeeded && target is WriterPosition { Target.Node.Populated: true })
-        {
-            security?.Complete();
-        }
+        ExecuteAll(mapping.FollowedBy, inner, ".followedBy.", pending, nested: true, securityOnly: !runChildren);
     }
 
     /// <summary>
@@ -230,7 +264,7 @@ internal sealed partial class ToFhirRun
     /// root as their generating root and keep the parent's generating resource). A slot entered from there rebinds
     /// <c>$resource</c> to its target (see <see cref="EnterModel"/>).
     /// </summary>
-    private bool ExecuteReference(Mapping mapping, ReferenceMapping reference, RmSelection match, FhirPosition target, MappingScope inner)
+    private void ExecuteReference(Mapping mapping, ReferenceMapping reference, RmSelection match, FhirPosition target, MappingScope inner, SecurityGuard? pending)
     {
         var origin = OriginOf(mapping.Name, mapping.Location, match.Path.Text);
         WriterPosition resource;
@@ -241,7 +275,7 @@ internal sealed partial class ToFhirRun
                 var (logicalId, fullUrl) = IdentityFor(inner.IdentityPath, match.Path.Text);
                 if (_bundle.AddInlineEntry(reference.ResourceType, origin, logicalId, fullUrl) is not { } entry)
                 {
-                    return false;
+                    return;
                 }
 
                 resource = new WriterPosition(entry, entry.Root);
@@ -250,18 +284,17 @@ internal sealed partial class ToFhirRun
                 if (position.Writer.CreateContained(reference.ResourceType, origin) is not { } contained
                     || !position.Writer.SetReference(position.Target, contained, replaceContent: true))
                 {
-                    return false;
+                    return;
                 }
 
                 resource = new WriterPosition(position.Writer, contained.Root);
                 break;
             default:
                 Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, $"a reference in a Bundle can only add an entry at Bundle.entry.resource, not at {target.PathText}", target.PathText, match.Path.Text);
-                return false;
+                return;
         }
 
-        ExecuteAll(reference.Mappings, inner with { FhirRoot = resource }, ".reference.");
-        return true;
+        ExecuteAll(reference.Mappings, inner with { FhirRoot = resource }, ".reference.", pending, nested: true);
     }
 
     /// <summary>
@@ -271,7 +304,7 @@ internal sealed partial class ToFhirRun
     /// A slot that re-enters a model (in the same context) at the occurrence that model is already mapping would never
     /// end; it is reported and not applied. Entering the model again at another occurrence (a nested cluster) is allowed.
     /// </summary>
-    private void EnterModel(EffectiveModel model, ResolvedContext context, Mapping slot, RmSelection match, MappingScope inner)
+    private void EnterModel(EffectiveModel model, ResolvedContext context, Mapping slot, RmSelection match, MappingScope inner, SecurityGuard? pending)
     {
         if (model.Spec.Unidirectional == MappingDirection.FhirToOpenEhr)
         {
@@ -287,7 +320,7 @@ internal sealed partial class ToFhirRun
 
         try
         {
-            RunEnteredModel(model, context, slot, match, inner);
+            RunEnteredModel(model, context, slot, match, inner, pending);
         }
         finally
         {
@@ -295,7 +328,7 @@ internal sealed partial class ToFhirRun
         }
     }
 
-    private void RunEnteredModel(EffectiveModel model, ResolvedContext context, Mapping slot, RmSelection match, MappingScope inner)
+    private void RunEnteredModel(EffectiveModel model, ResolvedContext context, Mapping slot, RmSelection match, MappingScope inner, SecurityGuard? pending)
     {
         if (model.Spec.OpenEhrArchetype is { } archetypeId && (match.Node as Locatable)?.ArchetypeNodeId != archetypeId)
         {
@@ -326,7 +359,7 @@ internal sealed partial class ToFhirRun
             Context = context, Archetype = match, OpenEhrRoot = match, Resource = inner.FhirRoot, Bindings = bindings,
             IdentityPath = ModelIdentity(context, model),
             NestedRootStart = slot.SlotContext is not null && context.Document.Scope == ContextScope.Root,
-        });
+        }, outer: pending, nested: true);
     }
 
     /// <summary>
@@ -402,7 +435,7 @@ internal sealed partial class ToFhirRun
             site = next.Value;
         }
 
-        return new BundlePosition(site);
+        return start with { Site = site };
     }
 
     /// <summary>Selects what an openEHR path names, from its anchor; <c>$reference</c> selects the preceding occurrence.</summary>

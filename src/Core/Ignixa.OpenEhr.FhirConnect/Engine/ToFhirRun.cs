@@ -37,6 +37,7 @@ internal sealed partial class ToFhirRun
     private readonly ToFhirContext _context;
     private readonly FhirBundleBuilder _bundle;
     private readonly OpenEhrSelector _selector = new();
+    private readonly SecurityPaths _security = new();
     private readonly RmSelection _root;
     private readonly string? _compositionUid;
     private readonly HashSet<(EffectiveModel Model, string Problem)> _reportedModelProblems = [];
@@ -64,6 +65,7 @@ internal sealed partial class ToFhirRun
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
     public JsonObject Run(ResolvedContext context)
     {
+        _security.Classify(context);
         RunStart(context);
         return _bundle.Build();
     }
@@ -122,7 +124,7 @@ internal sealed partial class ToFhirRun
             ReportModelOnce(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, model, "a hierarchy split on a Bundle start model is not applied; its reference mappings create the entries");
         }
 
-        var bundle = new BundlePosition(BundleSite.Bundle);
+        var bundle = new BundlePosition(_bundle, BundleSite.Bundle);
         ExecuteAll(model.Mappings, new MappingScope(context, archetype, archetype, bundle, bundle, startBindings, ModelIdentity(context, model)));
     }
 
@@ -266,7 +268,7 @@ internal sealed partial class ToFhirRun
 
     private void ReportModelOnce(FhirConnectIssueSeverity severity, string code, EffectiveModel model, string message)
     {
-        if (_reportedModelProblems.Add((model, message)))
+        if (_reportedModelProblems.Add((model, message)) || Issues.Guard is not null)
         {
             ReportModel(severity, code, model, message);
         }

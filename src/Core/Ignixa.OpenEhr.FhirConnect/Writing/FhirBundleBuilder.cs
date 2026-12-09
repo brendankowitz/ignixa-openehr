@@ -27,6 +27,7 @@ public sealed partial class FhirBundleBuilder
     private readonly ICollection<FhirConnectIssue> _issues;
     private readonly List<BundleEntry> _entries = [];
     private bool _built;
+    private bool _withheld;
 
     /// <param name="issues">Receives the issues of this builder and of its inline entries' writers. The caller owns it.</param>
     public FhirBundleBuilder(ICollection<FhirConnectIssue> issues)
@@ -110,6 +111,12 @@ public sealed partial class FhirBundleBuilder
     {
         EnsureOpen();
         _built = true;
+        var bundle = new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection" };
+        if (_withheld)
+        {
+            return bundle;
+        }
+
         var entries = new JsonArray();
         HashSet<(string FullUrl, string? VersionId)> fullUrls = [];
         foreach (var entry in _entries)
@@ -151,13 +158,21 @@ public sealed partial class FhirBundleBuilder
             entries.Add(json);
         }
 
-        var bundle = new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection" };
         if (entries.Count > 0)
         {
             bundle["entry"] = entries;
         }
 
         return bundle;
+    }
+
+    internal void Withhold(FhirWriteOrigin origin, string path)
+    {
+        if (!_withheld)
+        {
+            _withheld = true;
+            _issues.Add(WriteFailure.ResourceWithheld.ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
+        }
     }
 
     [GeneratedRegex(@"\A[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
