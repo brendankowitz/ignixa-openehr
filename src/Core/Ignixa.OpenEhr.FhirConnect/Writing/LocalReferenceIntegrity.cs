@@ -227,6 +227,13 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         return null; // An enclosing Reference was already suppressed.
     }
 
+    // R4 ext-1: id, url and their metadata cannot stand in for a value or a child Extension.
+    // A primitive value can legitimately consist of its element metadata (_valueString, for example).
+    internal static bool HasExtensionContent(JsonObject extension) =>
+        extension["extension"] is JsonArray { Count: > 0 } || extension.Any(p => p.Value is not null
+            && (p.Key.StartsWith("value", StringComparison.Ordinal) || p.Key.StartsWith("_value", StringComparison.Ordinal))
+            && R4Schema.ElementForJsonKey("Extension", p.Key.TrimStart('_'))?.Element.Name == "value");
+
     private static void Remove(JsonNode node, JsonObject resource)
     {
         while (node != resource && node.Parent is { } parent)
@@ -254,7 +261,9 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             {
                 var obj = (JsonObject)parent;
                 obj.Remove(node.GetPropertyName());
-                if (obj.Count != 0 && !(obj.Parent == resource["contained"] && obj.All(p => p.Key is "id" or "resourceType")))
+                var emptyExtension = obj.Parent is JsonArray { Parent: JsonObject } siblings
+                    && siblings.GetPropertyName() is "extension" or "modifierExtension" && !HasExtensionContent(obj);
+                if (obj.Count != 0 && !emptyExtension && !(obj.Parent == resource["contained"] && obj.All(p => p.Key is "id" or "resourceType")))
                 {
                     return;
                 }

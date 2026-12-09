@@ -98,6 +98,13 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
             EmitElement(json, node, element);
         }
 
+        if (!omitReservations && node.Type == "Extension"
+            && (node.ChildrenOf("value").Any(child => child.Populated) || node.ChildrenOf("extension").Any(child => child.Populated))
+            && !LocalReferenceIntegrity.HasExtensionContent(json))
+        {
+            return null;
+        }
+
         if (integrity is not null && node.Type == "Reference" && node.ChildrenOf("reference").FirstOrDefault(child => child.Populated) is { } slot)
         {
             integrity.Record(json, slot.ValueOrigin ?? slot.PopulationOrigin!, slot.Link is not null);

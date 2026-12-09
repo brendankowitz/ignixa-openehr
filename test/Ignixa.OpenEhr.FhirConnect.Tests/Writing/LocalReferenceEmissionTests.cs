@@ -267,7 +267,7 @@ public class LocalReferenceEmissionTests
 
         bundle.AddEntry(JsonNode.Parse("""{"resourceType":"Observation","contained":[{"resourceType":"Patient","id":"missing","active":true}],"subject":{"reference":"#missing"}}""")!.AsObject(), WriterSession.Origin);
         var entries = bundle.Build()["entry"]!.AsArray();
-        entries[0]!["resource"]!["_status"].ShouldBeJson("""{"extension":[{"url":"urn:sample"}]}""");
+        entries[0]!["resource"]!.AsObject().ContainsKey("_status").ShouldBeFalse();
         ((string?)entries[1]!["resource"]!["subject"]!["reference"]).ShouldBe("#missing");
         var issue = _session.SingleIssue();
         (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.UnresolvedReference, "Observation._status.extension.valueReference.reference"));
@@ -287,6 +287,39 @@ public class LocalReferenceEmissionTests
         writer.Build().ShouldBeNull();
         _session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.UnresolvedReference);
         _session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.FhirSchema && i.Message.Contains("no container to protect"));
+    }
+
+    [Fact]
+    public void GivenNestedExtensions_WhenTheirOnlyValueReferenceIsDropped_ThenOnlyExtensionsWithContentSurvive()
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(JsonNode.Parse("""
+            {"resourceType":"Observation","status":"final","modifierExtension":[
+                {"url":"urn:outer","id":"outer","extension":[
+                    {"url":"urn:inner","valueReference":{"reference":"#missing"}}]},
+                {"url":"urn:sibling","extension":[
+                    {"url":"urn:bad","valueReference":{"reference":"#missing"}},
+                    {"url":"urn:kept","_valueString":{"id":"element"}}]}]}
+            """)!.AsObject(), WriterSession.Origin);
+
+        bundle.Build()["entry"]![0]!["resource"]!["modifierExtension"].ShouldBeJson("""
+            [{"url":"urn:sibling","extension":[{"url":"urn:kept","_valueString":{"id":"element"}}]}]
+            """);
+        _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(2);
+    }
+
+    [Fact]
+    public void GivenAnExtensionWithAWriterLink_WhenTheLinkedTargetIsWithheld_ThenNoUrlOnlyExtensionIsEmitted()
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var refValue = _session.Resolve(writer, writer.Root, "extension.where(url='urn:sample').value.ofType(Reference)");
+        var child = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
+        writer.SetReference(refValue, child).ShouldBeTrue();
+        writer.SetPrimitive(_session.Resolve(writer, child.Root, "meta.security"), "TEST").ShouldBeFalse();
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","status":"final"}""");
+        _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(1);
     }
 
     [Fact]
