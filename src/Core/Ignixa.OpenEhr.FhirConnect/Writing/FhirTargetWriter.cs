@@ -350,7 +350,7 @@ public sealed class FhirTargetWriter
     {
         EnsureWritable();
         _built = true;
-        OmitForbiddenContainedMeta();
+        NormalizeContainedMeta();
         var populated = PopulatedContained();
         Dictionary<ContainedRef, string> ids = [];
         List<JsonObject> containedJson = [];
@@ -736,9 +736,11 @@ public sealed class FhirTargetWriter
         return TryPopulate(leaf, target);
     }
 
-    // Apply dom-4/dom-5 before liveness and numbering: forbidden metadata cannot keep a resource or its links alive.
-    private void OmitForbiddenContainedMeta()
+    // Lift labels even from resources later pruned as empty: pruning must not weaken the owner's classification.
+    // All contained resources, including those referenced from other contained resources, belong to this writer.
+    private void NormalizeContainedMeta()
     {
+        List<WriteNode> labels = [];
         foreach (var contained in _contained)
         {
             foreach (var meta in contained.Node.ChildrenOf("meta"))
@@ -749,16 +751,56 @@ public sealed class FhirTargetWriter
                     {
                         if (child.PopulationOrigin is { } origin)
                         {
-                            Report(WriteFailure.Schema($"FHIR forbids meta.{name} on a contained resource, so it is omitted"),
-                                origin, contained.Root.Path + ".meta." + name);
                             meta.Detach(child);
+                            var message = $"FHIR forbids meta.{name} on a contained resource, so it is omitted";
+                            if (name == "security")
+                            {
+                                labels.Add(child);
+                                message = "the contained meta.security label was moved to the container's meta.security";
+                            }
+
+                            Report(WriteFailure.Schema(message), origin, contained.Root.Path + ".meta." + name);
                         }
                     }
                 }
             }
         }
 
+        if (labels.Count > 0)
+        {
+            MergeSecurityLabels(labels);
+        }
+
         _journal.Commit();
+    }
+
+    private void MergeSecurityLabels(List<WriteNode> labels)
+    {
+        // A pending meta may have an unrelated where() selector. Only extend a meta that was actually written.
+        var meta = _root.ChildrenOf("meta").SingleOrDefault(node => node.Populated);
+        if (meta is null)
+        {
+            meta = _root.AddChild(R4Schema.Element(ResourceType, "meta")!, "Meta", []);
+            meta.PopulationOrigin = labels[0].PopulationOrigin;
+            _root.PopulationOrigin ??= meta.PopulationOrigin;
+        }
+
+        var keys = meta.ChildrenOf("security").Where(label => label.Populated).Select(SecurityKey).ToHashSet();
+        foreach (var label in labels)
+        {
+            var key = SecurityKey(label);
+            if (key.Code is null || keys.Add(key))
+            {
+                // Both positions are Meta.security: move the entire validated Coding, including extensions and primitive metadata.
+                meta.Attach(label);
+            }
+        }
+
+        static (string? System, string? Code) SecurityKey(WriteNode coding) =>
+            (ValueOf(coding, "system"), ValueOf(coding, "code"));
+
+        static string? ValueOf(WriteNode coding, string field) =>
+            coding.ChildrenOf(field).FirstOrDefault(node => node.Populated)?.Value?.GetValue<string>();
     }
 
     /// <summary>

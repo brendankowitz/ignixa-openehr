@@ -15,6 +15,66 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 /// </summary>
 public class FhirTargetWriterContainedTests
 {
+    [Fact]
+    public void GivenARestrictedContainedObservation_WhenBuilding_ThenTheOwnerCarriesItsConfidentialityLabel()
+    {
+        var writer = _session.Create("DiagnosticReport");
+        var observation = Contained(writer, "Observation");
+        Reference(writer, writer.Root, "result", observation);
+        _session.Write(writer, observation.Root, "status", "final");
+        var origin = new FhirWriteOrigin("label mapping", new Model.SourceLocation("labels.yml", 7, 3), "label", "/source");
+        SecurityLabel(writer, observation.Root, """
+            {"display":"Restricted","code":"R","system":"http://terminology.hl7.org/CodeSystem/v3-Confidentiality"}
+            """, origin);
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"DiagnosticReport","meta":{"security":[{"system":"http://terminology.hl7.org/CodeSystem/v3-Confidentiality","code":"R","display":"Restricted"}]},
+             "contained":[{"resourceType":"Observation","id":"1","status":"final"}],"result":[{"reference":"#1"}]}
+            """);
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath, issue.File, issue.Line, issue.Column, issue.MappingName, issue.OpenEhrPath).ShouldBe(
+            (FhirConnectIssueCodes.FhirSchema, "Observation.meta.security", "labels.yml", 7, 3, "label", "/source"));
+        issue.Message.ShouldBe("label mapping: the contained meta.security label was moved to the container's meta.security");
+    }
+
+    [Fact]
+    public void GivenADuplicateSecurityLabel_WhenBuilding_ThenTheOwnerCodingWinsBySystemAndCode()
+    {
+        var writer = _session.Create("DiagnosticReport");
+        var observation = Contained(writer, "Observation");
+        Reference(writer, writer.Root, "result", observation);
+        _session.Write(writer, observation.Root, "status", "final");
+        SecurityLabel(writer, writer.Root, """{"system":"urn:first","code":"R","display":"Owner spelling"}""");
+        SecurityLabel(writer, observation.Root, """{"system":"urn:first","code":"R","display":"Child spelling"}""");
+        SecurityLabel(writer, observation.Root, """{"system":"urn:second","code":"R"}""");
+
+        writer.Build()["meta"]!["security"]!.ShouldBeJson("""
+            [{"system":"urn:first","code":"R","display":"Owner spelling"},{"system":"urn:second","code":"R"}]
+            """);
+        _session.Issues.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public void GivenDifferentLabelsOnNestedContainedResources_WhenBuilding_ThenBothReachTheTopLevelOwnerInCreationOrder()
+    {
+        var writer = _session.Create("DiagnosticReport");
+        var specimen = Contained(writer, "Specimen");
+        var observation = Contained(writer, "Observation");
+        Reference(writer, writer.Root, "result", observation);
+        Reference(writer, observation.Root, "specimen", specimen);
+        _session.Write(writer, observation.Root, "status", "final");
+        _session.Write(writer, specimen.Root, "status", "available");
+        SecurityLabel(writer, observation.Root, """{"system":"urn:labels","code":"R"}""");
+        SecurityLabel(writer, specimen.Root, """{"system":"urn:labels","code":"V"}""");
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"DiagnosticReport","meta":{"security":[{"system":"urn:labels","code":"V"},{"system":"urn:labels","code":"R"}]},
+             "contained":[{"resourceType":"Observation","id":"1","status":"final","specimen":{"reference":"#2"}},
+                          {"resourceType":"Specimen","id":"2","status":"available"}],"result":[{"reference":"#1"}]}
+            """);
+        _session.Issues.Select(issue => issue.FhirPath).ShouldBe(["Specimen.meta.security", "Observation.meta.security"]);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -37,9 +97,9 @@ public class FhirTargetWriterContainedTests
         writer.SetValue(meta, "Meta", imported, null).ShouldBeTrue();
 
         writer.Build().ShouldBeJson(keepTag ? """
-            {"resourceType":"DiagnosticReport","meta":{"versionId":"owner-version"},
+            {"resourceType":"DiagnosticReport","meta":{"versionId":"owner-version","security":[{"code":"restricted"}]},
              "contained":[{"resourceType":"Observation","id":"1","meta":{"tag":[{"code":"keep"}]}}],"result":[{"reference":"#1"}]}
-            """ : """{"resourceType":"DiagnosticReport","meta":{"versionId":"owner-version"}}""");
+            """ : """{"resourceType":"DiagnosticReport","meta":{"versionId":"owner-version","security":[{"code":"restricted"}]}}""");
         _session.Issues.Select(issue => issue.FhirPath).ShouldBe(["Observation.meta.versionId", "Observation.meta.lastUpdated", "Observation.meta.security"]);
         _session.Issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.FhirSchema && issue.MappingName == "meta"
             && issue.File == "meta.yml" && issue.Line == 7 && issue.Column == 3 && issue.OpenEhrPath == "/source");
@@ -293,6 +353,12 @@ public class FhirTargetWriterContainedTests
 
     private ContainedRef Contained(FhirTargetWriter writer, string resourceType) =>
         writer.CreateContained(resourceType, WriterSession.Origin).ShouldNotBeNull();
+
+    private static void SecurityLabel(FhirTargetWriter writer, FhirWriteTarget root, string coding, FhirWriteOrigin? origin = null)
+    {
+        var target = writer.Resolve(root, "meta.security", createNewOccurrence: true, origin ?? WriterSession.Origin).ShouldNotBeNull();
+        writer.SetValue(target, "Coding", JsonNode.Parse(coding)!, null).ShouldBeTrue();
+    }
 
     private void Reference(FhirTargetWriter writer, FhirWriteTarget owner, string path, ContainedRef contained) =>
         writer.SetReference(_session.Resolve(writer, owner, path, createNew: true), contained).ShouldBeTrue();
