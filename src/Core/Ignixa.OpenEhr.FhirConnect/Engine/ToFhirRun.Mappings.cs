@@ -279,6 +279,11 @@ internal sealed partial class ToFhirRun
                 }
 
                 resource = new WriterPosition(entry, entry.Root);
+                if (inner.Resource is BundlePosition collection)
+                {
+                    inner = inner with { Resource = collection with { InlineEntry = entry } };
+                }
+
                 break;
             case WriterPosition position:
                 if (position.Writer.CreateContained(reference.ResourceType, origin) is not { } contained

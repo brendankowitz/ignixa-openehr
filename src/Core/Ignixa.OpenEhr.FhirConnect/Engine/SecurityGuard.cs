@@ -13,18 +13,37 @@ internal sealed record SecurityGuard(FhirPosition Owner, string Source, Security
     public static SecurityGuard? Bind(SecurityTargets targets, MappingScope scope, SecurityGuard? outer)
     {
         var guard = outer;
-        BindOne(targets.Resource, scope.Resource);
-        BindOne(targets.Root, scope.FhirRoot);
+        BindOne(targets.Resource, targets.ResourceEntry, scope.Resource);
+        BindOne(targets.Root, targets.RootEntry, scope.FhirRoot);
         return guard;
 
-        void BindOne(SecuritySite sites, FhirPosition anchor)
+        void BindOne(SecuritySite sites, SecuritySite entryFallback, FhirPosition anchor)
         {
-            // Inside an inline entry $resource can still name the collection Bundle. A refused write there
-            // must not release the concrete entry being assembled via $fhirRoot.
-            var owner = anchor is BundlePosition && scope.FhirRoot is WriterPosition ? scope.FhirRoot : anchor;
-            if (sites != 0 && (sites & anchor.SecuritySite) != 0 && guard?.Owner != owner)
+            if (sites == 0)
             {
-                guard = new(owner, scope.OpenEhrRoot.Path.Text, guard);
+                return;
+            }
+
+            var site = anchor.SecuritySite;
+            if ((sites & site) == 0)
+            {
+                return;
+            }
+
+            // An indeterminate label may govern the entry even when both known anchors are now contained.
+            if ((entryFallback & site) != 0 && anchor is WriterPosition position)
+            {
+                Protect(position with { Target = position.Writer.Root });
+            }
+
+            Protect(anchor);
+        }
+
+        void Protect(FhirPosition anchor)
+        {
+            if (guard?.Owner != anchor)
+            {
+                guard = new(anchor, scope.OpenEhrRoot.Path.Text, guard);
             }
         }
     }

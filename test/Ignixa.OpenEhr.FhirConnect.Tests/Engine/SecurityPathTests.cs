@@ -161,6 +161,62 @@ public class SecurityPathTests
     }
 
     [Fact]
+    public void GivenAnInlineObservation_WhenAContainedMappingCannotWriteItsBundleLabel_ThenTheObservationIsWithheld()
+    {
+        var result = MapNestedEntry(Label, depth: 1);
+
+        Text(SingleResource(result), "resourceType").ShouldBe("Patient");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+        issue.MappingName.ShouldBe("label");
+        issue.FhirPath.ShouldBe("$resource.meta.security.code");
+        issue.OpenEhrPath.ShouldNotBeNullOrEmpty();
+        issue.Line.ShouldBeGreaterThan(0);
+        issue.Column.ShouldBeGreaterThan(0);
+        issue.Message.ShouldNotContain("TEST");
+    }
+
+    [Fact]
+    public void GivenEntryAndContainedLabels_WhenTheirSharedSourceIsUnresolved_ThenBothOwnersAreWithheld()
+    {
+        var result = MapNestedEntry("""
+            - name: labels
+              with: { fhir: '$fhirRoot', openehr: '$archetype/unknown' }
+              manual:
+                - name: codes
+                  fhir:
+                    - { path: '$resource.meta.security.code', value: TEST }
+                    - { path: '$fhirRoot.meta.security.code', value: TEST }
+            """, depth: 2);
+
+        Text(SingleResource(result), "resourceType").ShouldBe("Patient");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        result.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.MappingName == "labels").ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData("$resource", false)]
+    [InlineData("$unknown", true)]
+    public void GivenASlotBoundToAContainedResource_WhenItsLabelFails_ThenOnlyAnIndeterminateAnchorRequiresTheEnclosingEntry(string anchor, bool withholdEntry)
+    {
+        var result = MapNestedEntry($$"""
+            - name: label
+              with: { fhir: '{{anchor}}.meta.security.code.', value: TEST }
+            """, depth: 1, throughSlot: true);
+
+        var entries = Resources(result.Value.ShouldNotBeNull());
+        entries.Select(e => Text(e, "resourceType")).ShouldBe(withholdEntry ? ["Patient"] : ["Patient", "Observation"]);
+        if (!withholdEntry)
+        {
+            entries[1].ContainsKey("contained").ShouldBeFalse();
+            entries[1].ContainsKey("derivedFrom").ShouldBeFalse();
+        }
+
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        result.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(withholdEntry ? 2 : 1);
+    }
+
+    [Fact]
     public void GivenACollectionLabelWithNoNarrowerOwner_WhenItCannotBeWritten_ThenNoEntriesAreReleased()
     {
         var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", Label + "\n" + """
@@ -189,9 +245,11 @@ public class SecurityPathTests
         Text(SingleResource(result), "meta", "security", "code").ShouldBe("TEST");
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5394", Justification = "The generated test cases must be reproducible.")]
-    public void GivenGeneratedLabelTrees_WhenEvaluatingThem_ThenEveryEmittedResourceCarriesItsLabel()
+    public void GivenGeneratedLabelTrees_WhenEvaluatingThem_ThenEveryEmittedResourceCarriesItsLabel(bool bundleStart)
     {
         var random = new Random(41076);
         for (var trial = 0; trial < 60; trial++)
@@ -199,7 +257,15 @@ public class SecurityPathTests
             var depth = random.Next(1, 6);
             var faultLevel = random.Next(depth);
             var fault = random.Next(5);
-            var tree = Label;
+            // Inside an inline entry $resource still addresses the collection. A contained $fhirRoot
+            // addresses the child, unless explicitly rebound to the collection by a structural parent.
+            var labelBinding = bundleStart ? (LabelBinding)random.Next(3) : LabelBinding.Resource;
+            var tree = labelBinding == LabelBinding.Resource ? Label : Label.Replace("$resource", "$fhirRoot", StringComparison.Ordinal);
+            if (labelBinding == LabelBinding.ReboundFhirRoot)
+            {
+                tree = "- name: bindBundle\n  type: NONE\n  with: { fhir: '$resource' }\n  followedBy:\n    mappings:\n" + Indent(tree);
+            }
+
             for (var level = 0; level < depth; level++)
             {
                 var (target, source, condition) = (faultLevel == level ? fault : 0) switch
@@ -210,12 +276,40 @@ public class SecurityPathTests
                     4 => ("$resource.unknown", "$archetype", ""),
                     _ => ("$resource", "$archetype", ""),
                 };
-                var children = random.Next(2) == 0 ? tree : "- name: sibling\n  type: NONE\n  with: { fhir: '$resource.code' }\n" + tree;
+                var root = bundleStart ? "$fhirRoot" : "$resource";
+                target = target.Replace("$resource", root, StringComparison.Ordinal);
+                var children = random.Next(2) == 0 ? tree : $"- name: sibling\n  type: NONE\n  with: {{ fhir: '{root}.code' }}\n" + tree;
                 tree = $"- name: frame{level}\n  with: {{ fhir: '{target}', openehr: '{source}' }}\n{condition}  followedBy:\n    mappings:\n" + Indent(children);
             }
 
             var converter = new StubConverter(new ConversionResult<FhirValue>(new FhirValue("string", Ignixa.Abstractions.FhirVersion.R4,
                 JsonValue.Create("example"), null), Fidelity.Lossy, [new ConversionIssue("value", ConversionIssueSeverity.Warning, null, "partial conversion")]));
+            if (bundleStart)
+            {
+                var containedDepth = random.Next(1, 4);
+                var bundle = MapNestedEntry(tree, containedDepth, converter);
+                var entries = Resources(bundle.Value.ShouldNotBeNull());
+                entries.Count(e => Text(e, "resourceType") == "Patient").ShouldBe(1);
+                if (labelBinding == LabelBinding.FhirRoot)
+                {
+                    var owner = entries.Single(e => Text(e, "resourceType") == "Observation");
+                    Items(owner, "contained").Count.ShouldBe(fault == 0 ? containedDepth : containedDepth - 1);
+                    Text(owner, "meta", "security", "code").ShouldBe(fault == 0 ? "TEST" : null);
+                }
+                else
+                {
+                    entries.Count.ShouldBe(1);
+                }
+
+                if (labelBinding != LabelBinding.FhirRoot || fault != 0)
+                {
+                    bundle.Fidelity.ShouldBe(Fidelity.Unmapped);
+                    bundle.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+                }
+
+                continue;
+            }
+
             var result = Map(tree, converter);
             if (fault == 0)
             {
@@ -229,6 +323,39 @@ public class SecurityPathTests
     }
 
     private static string Indent(string tree) => "      " + tree.Replace("\n", "\n      ", StringComparison.Ordinal);
+
+    private enum LabelBinding { Resource, FhirRoot, ReboundFhirRoot }
+
+    private static FhirConnectResult<JsonObject> MapNestedEntry(string leaf, int depth, IDataTypeConverter? converter = null, bool throughSlot = false)
+    {
+        var relativeStatus = Status.Replace("$resource", "$fhirRoot", StringComparison.Ordinal);
+        var mappings = relativeStatus + (throughSlot ? "- name: slot\n  with: { fhir: '$fhirRoot' }\n  slotArchetype: OBSERVATION.slot" : leaf);
+        for (var level = 0; level < depth; level++)
+        {
+            mappings = relativeStatus
+                + "- name: child\n  with: { fhir: '$fhirRoot.derivedFrom' }\n  reference:\n    resourceType: Observation\n    mappings:\n" + Indent(mappings);
+        }
+
+        var model = """
+            - name: unaffected
+              with: { fhir: '$resource.entry.resource' }
+              reference:
+                resourceType: Patient
+                mappings:
+                  - name: active
+                    with: { fhir: '$fhirRoot.active', value: 'true' }
+            - name: entry
+              with: { fhir: '$resource.entry.resource' }
+              reference:
+                resourceType: Observation
+                mappings:
+            """ + "\n" + Indent(mappings);
+        var start = MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", model);
+        var repository = throughSlot
+            ? Load(start, MapModel("OBSERVATION.slot", ObservationArchetype, "Observation", leaf), Context("OBSERVATION.a", ["OBSERVATION.a", "OBSERVATION.slot"]))
+            : Load(start, Context("OBSERVATION.a", ["OBSERVATION.a"]));
+        return Run(repository, TestComposition(Observation()), converter: converter);
+    }
 
     private static FhirConnectResult<JsonObject> Map(string tree, IDataTypeConverter? converter = null) =>
         Run(Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status + tree), Context("OBSERVATION.a", ["OBSERVATION.a"])),

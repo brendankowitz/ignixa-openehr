@@ -73,7 +73,7 @@ internal sealed partial class SecurityTarget
             | ((_fromRoot & sites) != 0 ? SecuritySite.Resource : 0)
             | ((_fromMeta & sites) != 0 ? SecuritySite.Meta : 0)
             | ((_fromLabel & sites) != 0 ? SecuritySite.Label : 0);
-        return _unknownAnchor ? new(from, from) : _absolute ? new(from, 0) : new(0, from);
+        return _unknownAnchor ? new(from, from, from, from) : _absolute ? new(from, 0) : new(0, from);
     }
 
     public static SecuritySite SiteOf(WriteNode node) => FhirTargetWriter.IsSecurityTarget(node) ? SecuritySite.Label :

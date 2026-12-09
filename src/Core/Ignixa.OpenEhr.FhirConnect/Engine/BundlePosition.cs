@@ -8,7 +8,7 @@ using Ignixa.OpenEhr.FhirConnect.Writing;
 namespace Ignixa.OpenEhr.FhirConnect.Engine;
 
 /// <summary>A position of the result Bundle: the Bundle, one of its entries, or an entry's resource.</summary>
-internal sealed record BundlePosition(FhirBundleBuilder Bundle, BundleSite Site) : FhirPosition
+internal sealed record BundlePosition(FhirBundleBuilder Bundle, BundleSite Site, FhirTargetWriter? InlineEntry = null) : FhirPosition
 {
     public override string PathText => Site switch
     {
@@ -19,5 +19,17 @@ internal sealed record BundlePosition(FhirBundleBuilder Bundle, BundleSite Site)
 
     public override SecuritySite SecuritySite => Site == BundleSite.Entry ? SecuritySite.Other : SecuritySite.Resource;
 
-    public override void Withhold(FhirWriteOrigin origin, string path) => Bundle.Withhold(origin, path);
+    public override void Withhold(FhirWriteOrigin origin, string path)
+    {
+        // The collection cannot accept a label. Protect the entry associated with this binding, even if
+        // the other anchor has since moved to a contained resource. Outside any entry, protect the collection.
+        if (InlineEntry is { } entry)
+        {
+            entry.Withhold(entry.Root.Node, origin, path);
+        }
+        else
+        {
+            Bundle.Withhold(origin, path);
+        }
+    }
 }
