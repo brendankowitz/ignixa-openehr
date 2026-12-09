@@ -8,29 +8,54 @@ using System.Text.Json.Nodes;
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>Checks local References against the contained ids actually emitted by one owner, never another Bundle entry.</summary>
-internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issues)
+internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity.Entry? bundleEntry = null)
 {
     private readonly List<(JsonObject Reference, string Fragment, FhirWriteOrigin Origin, bool Linked)> _references = [];
     private readonly HashSet<string> _ambiguous = new(StringComparer.Ordinal);
-    private List<JsonNode>? _withheldEmbedded;
+    private List<(JsonNode Part, Func<bool> Keep)>? _embedded;
+    private List<SuppliedBundle>? _nestedBundles;
 
     public void DisplacedId(string id) => _ambiguous.Add(id);
 
-    public void Record(JsonObject reference, FhirWriteOrigin origin, bool linked)
+    public void Record(JsonObject reference, FhirWriteOrigin origin, bool linked) => Record(reference, origin, linked, bundleEntry);
+
+    private void Record(JsonObject reference, FhirWriteOrigin origin, bool linked, BundleReferenceIntegrity.Entry? source)
     {
-        if (reference["reference"] is JsonValue value && value.TryGetValue<string>(out var text) && text.StartsWith('#'))
+        if (reference["reference"] is JsonValue value && value.TryGetValue<string>(out var text))
         {
-            _references.Add((reference, text[1..], origin, linked));
+            if (text.StartsWith('#'))
+            {
+                _references.Add((reference, text[1..], origin, linked));
+            }
+            else
+            {
+                source?.Record(reference, text, origin);
+            }
         }
     }
 
     // Primitive-element metadata and already-built Bundle entries arrive as JSON, not WriteNodes.
     // Follow schema types so an unrelated URI or text beginning with '#' is never treated as a Reference.
-    public void Collect(JsonObject node, string definition, FhirWriteOrigin origin)
+    public void Collect(JsonObject node, string definition, FhirWriteOrigin origin) => Collect(node, definition, origin, bundleEntry, null);
+
+    private void Collect(JsonObject node, string definition, FhirWriteOrigin origin, BundleReferenceIntegrity.Entry? source, SuppliedBundle? scope)
     {
-        if (definition == "Reference")
+        var memberResource = false;
+        if (definition == "Bundle")
         {
-            Record(node, origin, linked: false);
+            scope = new SuppliedBundle(node, source, issues);
+            (_nestedBundles ??= []).Add(scope);
+            source = scope.Header;
+        }
+        else if (definition == "Bundle.entry" && scope is not null && node["resource"] is JsonObject childResource
+            && StringField(childResource, "resourceType") is { } type)
+        {
+            source = scope.AddMember(node, childResource, type, origin);
+            memberResource = true;
+        }
+        else if (definition == "Reference")
+        {
+            Record(node, origin, linked: false, source);
         }
 
         foreach (var (key, value) in node)
@@ -63,63 +88,143 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             {
                 if (!field.Element.HoldsResources)
                 {
-                    Collect(child, childDefinition, origin);
+                    Collect(child, childDefinition, origin, source, scope);
                 }
                 else if (child["resourceType"] is JsonValue type && type.TryGetValue<string>(out var resourceType))
                 {
                     if (key == "contained")
                     {
-                        Collect(child, resourceType, origin);
+                        Collect(child, resourceType, origin, source, null);
                     }
-                    else if (!CheckSupplied(child, resourceType, origin, issues))
+                    else if (!memberResource || key != "resource")
                     {
-                        // Remove after traversal, not while enumerating the enclosing entry array.
-                        (_withheldEmbedded ??= []).Add(definition == "Bundle.entry" && key == "resource" ? node : child);
+                        (_embedded ??= []).Add((child, PrepareSupplied(child, resourceType, origin, issues, source)));
                     }
                 }
             }
         }
     }
 
-    public static bool CheckSupplied(JsonObject resource, string type, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+    public static bool CheckSupplied(JsonObject resource, string type, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity.Entry? bundleEntry = null)
+    {
+        var keep = PrepareSupplied(resource, type, origin, issues, bundleEntry);
+        if (bundleEntry is not null)
+        {
+            bundleEntry.Recheck = keep;
+        }
+
+        return keep();
+    }
+
+    internal static string? StringField(JsonObject obj, string key) => obj[key] is JsonValue field && field.TryGetValue<string>(out var text) ? text : null;
+
+    private static Func<bool> PrepareSupplied(JsonObject resource, string type, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity.Entry? bundleEntry)
     {
         var labels = CommittedSecurityLabel.Snapshot(resource, origin);
         var contained = resource["contained"] as JsonArray;
         var children = contained?.OfType<JsonObject>().Select(c => (Owner: c, Labels: CommittedSecurityLabel.Snapshot(c, origin)))
             .Where(c => c.Labels.Count != 0).ToList() ?? [];
-        var integrity = new LocalReferenceIntegrity(issues);
+        var integrity = new LocalReferenceIntegrity(issues, bundleEntry);
         integrity.Collect(resource, type, origin);
-        foreach (var withheld in integrity._withheldEmbedded ?? [])
-        {
-            Remove(withheld, resource);
-        }
 
-        // Removing a supplied child can invalidate another local Reference, including one in a label.
-        // Each repeat removes at least one child; check the enclosing owner only when the output is final.
-        bool removed;
-        do
+        return Keep;
+
+        bool Keep()
         {
-            integrity.Apply(resource);
-            removed = false;
-            children.RemoveAll(child =>
+            foreach (var nested in integrity._nestedBundles ?? [])
             {
-                if (CommittedSecurityLabel.Preserved(child.Owner, child.Labels, issues))
+                nested.Prune();
+            }
+
+            integrity._embedded?.RemoveAll(part =>
+            {
+                if (part.Keep())
                 {
                     return false;
                 }
 
-                if (child.Owner.Parent == contained)
-                {
-                    Remove(child.Owner, resource);
-                    removed = true;
-                }
-
-                return true; // Report the loss once, including when pruning already removed the empty child.
+                Remove(part.Part, resource);
+                return true;
             });
-        }
-        while (removed);
 
-        return CommittedSecurityLabel.Preserved(resource, labels, issues);
+            // Removing a supplied child can invalidate another local Reference, including one in a label.
+            bool removed;
+            do
+            {
+                integrity.Apply(resource);
+                removed = false;
+                children.RemoveAll(child =>
+                {
+                    if (CommittedSecurityLabel.Preserved(child.Owner, child.Labels, issues))
+                    {
+                        return false;
+                    }
+
+                    if (child.Owner.Parent == contained)
+                    {
+                        Remove(child.Owner, resource);
+                        removed = true;
+                    }
+
+                    return true; // Report the loss once, including when pruning already removed the empty child.
+                });
+            }
+            while (removed);
+
+            return CommittedSecurityLabel.Preserved(resource, labels, issues);
+        }
+    }
+
+    // A supplied Bundle has its own entry namespace, even when it is itself a contained resource.
+    // Keep each entry's wrapper (and its fullUrl) together with its resource until omissions stabilize.
+    private sealed class SuppliedBundle
+    {
+        private readonly JsonObject _root;
+        private readonly BundleReferenceIntegrity.Entry? _enclosing;
+        private readonly ICollection<FhirConnectIssue> _issues;
+        private readonly BundleReferenceIntegrity _graph;
+        private readonly List<(JsonObject Wrapper, BundleReferenceIntegrity.Entry State)> _members = [];
+
+        public SuppliedBundle(JsonObject root, BundleReferenceIntegrity.Entry? enclosing, ICollection<FhirConnectIssue> issues)
+        {
+            (_root, _enclosing, _issues) = (root, enclosing, issues);
+            _graph = new(issues);
+            Header = _graph.Add(null, null, null, enclosing);
+            Header.Resource = root;
+            Header.Recheck = static () => true; // The enclosing resource check owns the header's label commitments.
+        }
+
+        public BundleReferenceIntegrity.Entry Header { get; }
+
+        public BundleReferenceIntegrity.Entry AddMember(JsonObject wrapper, JsonObject resource, string type, FhirWriteOrigin origin)
+        {
+            var state = _graph.Add(type, StringField(resource, "id"), StringField(wrapper, "fullUrl"), _enclosing);
+            state.Resource = resource;
+            state.WrapperRoot = _root;
+            state.Recheck = PrepareSupplied(resource, type, origin, _issues, state);
+            _members.Add((wrapper, state));
+            return state;
+        }
+
+        public void Prune()
+        {
+            foreach (var (_, state) in _members)
+            {
+                if (state.Resource is not null && !state.Recheck!())
+                {
+                    state.Resource = null;
+                }
+            }
+
+            _graph.Prune();
+            foreach (var (wrapper, state) in _members)
+            {
+                if (state.Resource is null && wrapper.Parent is not null)
+                {
+                    Remove(wrapper, _root);
+                }
+            }
+        }
     }
 
     public static IEnumerable<(string Fragment, FhirWriteOrigin Origin, string Path)> MetadataLiterals(WriteNode node)
@@ -240,7 +345,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         }
     }
 
-    private static string? PathOf(JsonObject reference, JsonObject resource, out bool inContained, string? rootPath = null)
+    internal static string? PathOf(JsonObject reference, JsonObject resource, out bool inContained, string? rootPath = null)
     {
         Stack<string> parts = new(["reference"]);
         inContained = false;
@@ -270,7 +375,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             && (p.Key.StartsWith("value", StringComparison.Ordinal) || p.Key.StartsWith("_value", StringComparison.Ordinal))
             && R4Schema.ElementForJsonKey("Extension", p.Key.TrimStart('_'))?.Element.Name == "value");
 
-    private static void Remove(JsonNode node, JsonObject resource)
+    internal static void Remove(JsonNode node, JsonObject resource)
     {
         while (node != resource && node.Parent is { } parent)
         {

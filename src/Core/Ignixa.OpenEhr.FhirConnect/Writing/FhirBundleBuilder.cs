@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -26,6 +27,7 @@ public sealed partial class FhirBundleBuilder
 {
     private readonly ICollection<FhirConnectIssue> _issues;
     private readonly List<BundleEntry> _entries = [];
+    private List<(string? Type, string? Id, string? FullUrl)>? _rejected;
     private bool _built;
     private bool _withheld;
 
@@ -72,6 +74,19 @@ public sealed partial class FhirBundleBuilder
         catch (ArgumentException)
         {
             // JsonObject materializes its member dictionary on first lookup and rejects duplicate names.
+            // JsonElement can still enumerate the original top-level fields without choosing a duplicate.
+            var raw = JsonSerializer.SerializeToElement(resource);
+            var fields = raw.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String).ToArray();
+            var types = fields.Where(p => p.NameEquals("resourceType")).Select(p => p.Value.GetString()).Distinct().DefaultIfEmpty();
+            string?[] ids = logicalId is null ? [.. fields.Where(p => p.NameEquals("id")).Select(p => p.Value.GetString()).Distinct().DefaultIfEmpty()] : [logicalId];
+            foreach (var t in types)
+            {
+                foreach (var id in ids)
+                {
+                    (_rejected ??= []).Add((t, id, fullUrl));
+                }
+            }
+
             ReportInvalidEntry("the resource has duplicate members", "Bundle.entry.resource", origin);
             return;
         }
@@ -102,6 +117,10 @@ public sealed partial class FhirBundleBuilder
         {
             _entries.Add(new BundleEntry(null, writer, origin, ValidLogicalId(logicalId, origin, resourceType), ValidFullUrl(fullUrl, origin)));
         }
+        else
+        {
+            (_rejected ??= []).Add((resourceType, logicalId, fullUrl));
+        }
 
         return writer;
     }
@@ -117,11 +136,21 @@ public sealed partial class FhirBundleBuilder
             return bundle;
         }
 
-        var entries = new JsonArray();
-        HashSet<(string FullUrl, string? VersionId)> fullUrls = [];
+        var integrity = new BundleReferenceIntegrity(_issues);
+        foreach (var (type, id, fullUrl) in _rejected ?? [])
+        {
+            integrity.Add(type, id, fullUrl);
+        }
+
+        List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State, string? Version)> ready = [];
         foreach (var entry in _entries)
         {
-            var resource = entry.Resource ?? entry.Inline!.Build();
+            var type = entry.Inline?.ResourceType ?? (string)entry.Resource!["resourceType"]!;
+            var id = entry.LogicalId ?? (entry.Inline is { } writer
+                ? writer.Root.Node.ChildrenOf("id").FirstOrDefault(n => n.Populated)?.Value?.GetValue<string>()
+                : LocalReferenceIntegrity.StringField(entry.Resource!, "id"));
+            var state = integrity.Add(type, id, entry.FullUrl?.Text);
+            var resource = entry.Resource ?? entry.Inline!.Build(state);
             if (resource is null || (entry.Inline is not null && resource.Count == 1))
             {
                 continue;
@@ -138,7 +167,7 @@ public sealed partial class FhirBundleBuilder
                 // Inline writers have already checked their final output with per-write origins.
                 try
                 {
-                    if (!LocalReferenceIntegrity.CheckSupplied(resource, (string)resource["resourceType"]!, entry.Origin, _issues))
+                    if (!LocalReferenceIntegrity.CheckSupplied(resource, type, entry.Origin, _issues, state))
                     {
                         continue;
                     }
@@ -148,6 +177,20 @@ public sealed partial class FhirBundleBuilder
                     ReportInvalidEntry("the resource has duplicate members", "Bundle.entry.resource", entry.Origin);
                     continue;
                 }
+            }
+
+            state.Resource = resource;
+            ready.Add((entry, state, versionId));
+        }
+
+        integrity.Prune();
+        var entries = new JsonArray();
+        HashSet<(string FullUrl, string? VersionId)> fullUrls = [];
+        foreach (var (entry, state, versionId) in ready)
+        {
+            if (state.Resource is not { } resource)
+            {
+                continue;
             }
 
             var final = entry.LogicalId is null ? resource : WithId(resource, entry.LogicalId, entry.Origin);

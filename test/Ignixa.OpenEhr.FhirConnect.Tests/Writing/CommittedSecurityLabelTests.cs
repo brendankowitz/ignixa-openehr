@@ -55,12 +55,21 @@ public class CommittedSecurityLabelTests
             var session = new WriterSession();
             var bundle = new FhirBundleBuilder(session.Issues);
             Dictionary<string, List<JsonObject>> committed = [];
+            Dictionary<string, List<(string Target, JsonObject Reference)>> crossEntry = [];
             List<string> expectedOwners = [];
             for (var index = 0; index < 4; index++)
             {
                 var id = $"owner-{index}";
                 var writer = bundle.AddInlineEntry("Observation", WriterSession.Origin, id).ShouldNotBeNull();
                 session.Write(writer, writer.Root, "status", "final");
+                var edges = crossEntry[id] = [];
+                for (var edge = 0; edge < 3; edge++)
+                {
+                    var targetId = $"owner-{random.Next(4)}";
+                    var reference = new JsonObject { ["reference"] = "Observation/" + targetId, ["display"] = "sample-" + targetId };
+                    writer.SetValue(session.Resolve(writer, writer.Root, "focus", createNew: true), "Reference", reference, null).ShouldBeTrue();
+                    edges.Add((targetId, reference));
+                }
                 var target = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
                 session.Write(writer, target.Root, "status", "final");
                 writer.SetReference(session.Resolve(writer, writer.Root, "hasMember"), target).ShouldBeTrue();
@@ -94,6 +103,8 @@ public class CommittedSecurityLabelTests
             var emitted = bundle.Build()["entry"]!.AsArray().Select(e => e!["resource"]!).ToDictionary(r => (string)r["id"]!);
             foreach (var (id, resource) in emitted)
             {
+                var survivingEdges = crossEntry[id].Where(e => expectedOwners.Contains(e.Target)).Select(e => e.Reference).ToArray();
+                JsonNode.DeepEquals(resource["focus"], survivingEdges.Length == 0 ? null : new JsonArray([.. survivingEdges])).ShouldBeTrue($"trial {trial}, owner {id}: cross-entry references");
                 var actual = resource["meta"]?["security"].ShouldNotBeNull().AsArray().ToList() ?? [];
                 foreach (var label in committed[id])
                 {

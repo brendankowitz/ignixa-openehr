@@ -397,7 +397,9 @@ public sealed class FhirTargetWriter
     /// twice keeps the id of its first reference instead of being renumbered. A literal that can resolve, or an
     /// impending retirement, pins the observable populated-reference order. Retirements leave permanent gaps.
     /// </remarks>
-    public JsonObject? Build()
+    public JsonObject? Build() => Build(bundleEntry: null);
+
+    internal JsonObject? Build(BundleReferenceIntegrity.Entry? bundleEntry)
     {
         EnsureWritable();
         _built = true;
@@ -419,7 +421,7 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        var integrity = new LocalReferenceIntegrity(_issues);
+        var integrity = new LocalReferenceIntegrity(_issues, bundleEntry);
         var liftedNodes = labels.Select(label => label.Coding).ToHashSet();
         HashSet<JsonObject> liftedJson = [];
         var containedJson = new JsonArray();
@@ -465,23 +467,33 @@ public sealed class FhirTargetWriter
             }
         }
 
-        if (integrity.Apply(resource))
+        var keep = CanRelease(bundlePruned: false);
+        ReportContainedLabels(labels, moved: keep);
+        if (keep && bundleEntry is not null)
         {
-            integrity.TrimNumberedOrphans(resource);
+            bundleEntry.Recheck = () => CanRelease(bundlePruned: true) && resource.Count > 1;
         }
 
-        if (!CommittedSecurityLabel.Preserved(resource, CommittedSecurityLabel.FromTree(_root, ids), _issues))
-        {
-            ReportContainedLabels(labels, moved: false);
-            return null;
-        }
+        return keep ? resource : null;
 
-        // A dangling Reference may have been the last independent content at the preliminary liveness check.
-        var onlyLifted = labels.Count != 0 && resource.All(p => p.Key is "resourceType" or "meta")
-            && (resource["meta"] is not JsonObject meta || (meta.All(p => p.Key == "security")
-                && meta["security"] is JsonArray codings && codings.OfType<JsonObject>().All(liftedJson.Contains)));
-        ReportContainedLabels(labels, moved: !onlyLifted);
-        return onlyLifted ? null : resource;
+        bool CanRelease(bool bundlePruned)
+        {
+            if (integrity.Apply(resource) || bundlePruned)
+            {
+                integrity.TrimNumberedOrphans(resource);
+            }
+
+            if (!CommittedSecurityLabel.Preserved(resource, CommittedSecurityLabel.FromTree(_root, ids), _issues))
+            {
+                return false;
+            }
+
+            // A dropped Reference may have been the last independent content at the preliminary liveness check.
+            var onlyLifted = labels.Count != 0 && resource.All(p => p.Key is "resourceType" or "meta")
+                && (resource["meta"] is not JsonObject meta || (meta.All(p => p.Key == "security")
+                    && meta["security"] is JsonArray codings && codings.OfType<JsonObject>().All(liftedJson.Contains)));
+            return !onlyLifted;
+        }
     }
 
     // Occurrence invariant: reservations never rebind. Imports precede separate collection reservations;
