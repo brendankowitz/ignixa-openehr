@@ -331,7 +331,7 @@ internal sealed partial class ToFhirRun
         var relative = string.Join(".", spec.Chunks.Select(chunk => chunk.Text));
         guardPath = relative.Length == 0 ? start.PathText : start.PathText + "." + relative;
         var type = guardType = start.Writer.PopulatedTypeAt(start.Target, relative);
-        return type is not null && !condition.Criteria.Any(criterion => string.Equals(criterion, type, StringComparison.OrdinalIgnoreCase));
+        return type is not null && !condition.Criteria.Any(criterion => R4Schema.MatchType([type], criterion) is not null);
     }
 
     /// <summary>

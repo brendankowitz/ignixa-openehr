@@ -12,6 +12,30 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class EngineConditionTests
 {
     [Theory]
+    [InlineData("$resource.effective.as(DateTimeType)", "Period", false)]
+    [InlineData("$resource.effective", "DateTimeType", true)]
+    public void GivenAPopulatedDateTime_WhenTheTypeGuardUsesAnAlias_ThenItUsesTheWriterType(string path, string criterion, bool runs)
+    {
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+            - name: date
+              with: { fhir: "$resource.effective.as(DateTimeType)", value: "2024-02" }
+            - name: guarded
+              with: { fhir: "$resource.status", value: final }
+              fhirCondition:
+                targetRoot: "{{path}}"
+                operator: type
+                criteria: "{{criterion}}"
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        var resource = SingleResource(result);
+        Text(resource, "effectiveDateTime").ShouldBe("2024-02");
+        ((string?)resource["status"]).ShouldBe(runs ? "final" : null);
+        result.Issues.Select(issue => issue.Code).ShouldBe(runs ? [] : [FhirConnectIssueCodes.MappingSkipped]);
+    }
+
+    [Theory]
     [InlineData("one of", "criteria: \"at0018\"", new[] { "final" })]
     [InlineData("one of", "criteria: \"at0099\"", new string[0])]
     [InlineData("not of", "criteria: \"at0018\"", new[] { "partial" })]

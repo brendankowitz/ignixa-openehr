@@ -313,7 +313,7 @@ public sealed class FhirTargetWriter
             nodes = step.Kind switch
             {
                 PathStepKind.Element => nodes.SelectMany(node => node.ChildrenOf(step.Name)).Where(child => child.Populated),
-                PathStepKind.Type => nodes.Where(node => string.Equals(node.Type, step.Name, StringComparison.Ordinal)),
+                PathStepKind.Type => nodes.Where(node => node.Type is { } type && R4Schema.MatchType([type], step.Name) is not null),
                 _ => nodes.Where(node => HoldsLiteral(node, step.WherePath, step.Literal!)),
             };
         }
