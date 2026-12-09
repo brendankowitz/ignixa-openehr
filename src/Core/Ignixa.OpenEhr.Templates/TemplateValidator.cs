@@ -23,7 +23,21 @@ public static class TemplateValidator
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public static IReadOnlyList<TemplateValidationIssue> Validate(
         Composition composition, OperationalTemplate template, TemplateValidationOptions options,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ValidateCore(composition, template, options, null, cancellationToken);
+
+    /// <summary>Validates with both a cumulative batch budget and the specified per-composition limit.</summary>
+    public static IReadOnlyList<TemplateValidationIssue> Validate(
+        TemplateValidationWorkBudget sharedBudget, Composition composition, OperationalTemplate template,
+        TemplateValidationOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sharedBudget);
+        return ValidateCore(composition, template, options, sharedBudget, cancellationToken);
+    }
+
+    private static IReadOnlyList<TemplateValidationIssue> ValidateCore(
+        Composition composition, OperationalTemplate template, TemplateValidationOptions options,
+        TemplateValidationWorkBudget? sharedBudget, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(composition);
         ArgumentNullException.ThrowIfNull(template);
@@ -43,7 +57,8 @@ public static class TemplateValidator
         CheckReferences(template.Definition, issues, cancellationToken);
         try
         {
-            new Walk(template.TemplateId, options.MaxWorkUnits, cancellationToken).Visit(composition, TemplateNode.Root(template), "/", issues);
+            new Walk(template.TemplateId, options.MaxWorkUnits, sharedBudget, cancellationToken)
+                .Visit(composition, TemplateNode.Root(template), "/", issues);
         }
         catch (WorkBudgetExceededException e)
         {
@@ -145,7 +160,8 @@ public static class TemplateValidator
     }
 #pragma warning restore CA1064
 
-    private sealed class Walk(string templateId, int maxWorkUnits, CancellationToken cancellationToken)
+    private sealed class Walk(
+        string templateId, int maxWorkUnits, TemplateValidationWorkBudget? sharedBudget, CancellationToken cancellationToken)
     {
         private const int MaxDepth = 256;
         private readonly HashSet<object> _active = new(ReferenceEqualityComparer.Instance);
@@ -195,8 +211,9 @@ public static class TemplateValidator
                 CheckValue(value, node, path, issues);
                 foreach (var attribute in node.Effective.Children)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    CheckAttribute(value, type, node, attribute, Join(path, attribute.RmAttributeName), issues);
+                    var attributePath = Join(path, attribute.RmAttributeName);
+                    SpendWork(attributePath, 1);
+                    CheckAttribute(value, type, node, attribute, attributePath, issues);
                 }
 
                 if (!ConstraintValue.HasValidTemporalValue(value))
@@ -346,7 +363,7 @@ public static class TemplateValidator
             var memberCount = 0;
             foreach (var item in list)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                SpendWork(path, 1);
                 if (item is not null)
                 {
                     memberCount++;
@@ -364,11 +381,12 @@ public static class TemplateValidator
             }
 
             var candidates = new List<List<int>>();
+            var allMembersMatched = true;
             var unique = cardinality?.IsUnique is true ? new RmUniqueness() : null;
             var ordinal = 0;
             for (var i = 0; i < list.Count; i++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                SpendWork(path, 1);
                 var item = list[i];
                 if (item is null)
                 {
@@ -405,11 +423,13 @@ public static class TemplateValidator
 
                 if (nodes.Count != 0)
                 {
-                    candidates.Add(Match(item, nodes, itemPath, single: false, issues));
+                    var matches = Match(item, nodes, itemPath, single: false, issues);
+                    candidates.Add(matches);
+                    allMembersMatched &= matches.Count != 0;
                 }
             }
 
-            if (nodes.Count != 0 && candidates.All(m => m.Count != 0)
+            if (nodes.Count != 0 && allMembersMatched
                 && !OccurrenceAssignment.IsFeasible(candidates, nodes, units => SpendWork(path, units)))
             {
                 issues.Add(new(path, "occurrences", "No assignment of collection members satisfies the OPT occurrence bounds."));
@@ -485,7 +505,7 @@ public static class TemplateValidator
         private void SpendWork(string path, long units)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (units > _remainingWork)
+            if (units > _remainingWork || sharedBudget?.TrySpend(units) is false)
             {
                 // Unwind the whole walk so incomplete work cannot be mistaken for a match.
                 throw new WorkBudgetExceededException(path);

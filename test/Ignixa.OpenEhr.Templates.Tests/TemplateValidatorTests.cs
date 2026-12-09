@@ -112,9 +112,9 @@ public class TemplateValidatorTests
         composition.Content = [NamedSection("both"), NamedSection("first")];
         TemplateValidator.Validate(composition, template).ShouldBeEmpty();
 
-        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 3 }).ShouldHaveSingleItem();
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 8 }).ShouldHaveSingleItem();
 
-        issue.Path.ShouldBe("/content[at0001][1]");
+        issue.Path.ShouldBe("/content[at0001][1]/name/value");
         issue.Code.ShouldBe("unsupported-constraint");
         issue.Message.ShouldBe("The template validation work budget was exceeded.");
     }
@@ -134,6 +134,30 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenAttributesWithoutAlternatives_WhenTheirVisitsExceedTheBudget_ThenValidationStops()
+    {
+        var template = Fixtures.ParseXml(Template(Attribute("name", "") + Attribute("content", "")));
+
+        var issue = TemplateValidator.Validate(Root(), template, new() { MaxWorkUnits = 1 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content");
+        issue.Code.ShouldBe("unsupported-constraint");
+    }
+
+    [Fact]
+    public void GivenACollectionWithoutAlternatives_WhenItsSetupExceedsTheBudget_ThenValidationStops()
+    {
+        var template = Fixtures.ParseXml(Template(Attribute("content", "")));
+        var composition = Root();
+        composition.Content = [NamedSection("one"), NamedSection("two")];
+
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 2 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content");
+        issue.Code.ShouldBe("unsupported-constraint");
+    }
+
+    [Fact]
     public void GivenCanceledValidation_WhenValidating_ThenTheCancellationPropagates()
     {
         var template = Fixtures.ParseXml(Template());
@@ -142,6 +166,21 @@ public class TemplateValidatorTests
 
         Should.Throw<OperationCanceledException>(() => TemplateValidator.Validate(Root(), template, new(), source.Token))
             .CancellationToken.ShouldBe(source.Token);
+    }
+
+    [Fact]
+    public void GivenAWorkBudgetSharedByTwoValidations_WhenTheirCombinedWorkExceedsIt_ThenTheSecondStops()
+    {
+        var template = Fixtures.ParseXml(Template(Attribute("name", "") + Attribute("content", "")));
+        var options = new TemplateValidationOptions { MaxWorkUnits = 2 };
+        var sharedBudget = new TemplateValidationWorkBudget(3);
+
+        TemplateValidator.Validate(sharedBudget, Root(), template, options).ShouldBeEmpty();
+        var issue = TemplateValidator.Validate(sharedBudget, Root(), template, options).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content");
+        issue.Code.ShouldBe("unsupported-constraint");
+        TemplateValidator.Validate(Root(), template, options).ShouldBeEmpty();
     }
 
     [Fact]

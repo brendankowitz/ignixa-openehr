@@ -30,11 +30,14 @@ whole collection for members without an id. Collection-level
 issues use the attribute path. Parse warnings are findings at `/`, with the original warning code
 and OPT line and column; an incomplete OPT cannot pass silently.
 
-Each validation allows 100,000 work units by default, shared across alternative match attempts and
-occurrence assignment (setup, graph allocation, and searches). Override the limit using
+Each validation allows 100,000 work units by default, shared across constraint attributes,
+collection traversal, alternative match attempts, and occurrence assignment (setup, graph
+allocation, and searches). Override the limit using
 `TemplateValidationOptions.MaxWorkUnits`. If the limit is exceeded, validation stops and returns
 one `unsupported-constraint` finding at the affected path, instead of partial findings. The
 options overload also accepts a cancellation token; cancellation propagates as `OperationCanceledException`.
+For a batch, pass the same `TemplateValidationWorkBudget` to each sequential validation. That
+budget adds a cumulative limit without removing the per-composition limit.
 
 - Validation covers archetype-root identity and metadata, RM type conformance, existence,
   cardinality size and occurrences. An attribute not mentioned in the OPT remains unrestricted;
