@@ -19,7 +19,7 @@ internal sealed class WriteNode
     private readonly WriteJournal _journal;
     private WriteNode? _parent;
     private string? _type;
-    private bool _populated;
+    private FhirWriteOrigin? _populationOrigin;
     private bool _discarded;
     private JsonValue? _value;
     private JsonObject? _primitiveElement;
@@ -60,15 +60,17 @@ internal sealed class WriteNode
     /// <summary>Gets whether this occurrence was explicitly reserved for a distinct source match.</summary>
     public bool IsReserved { get; }
 
-    /// <summary>Gets or sets a value indicating whether a value was written at or below this occurrence.</summary>
-    public bool Populated
+    public bool Populated => PopulationOrigin is not null;
+
+    /// <summary>The first write at or below this occurrence, for reporting content omitted at build time.</summary>
+    public FhirWriteOrigin? PopulationOrigin
     {
-        get => _populated;
+        get => _populationOrigin;
         set
         {
-            var old = _populated;
-            _journal.Record(() => _populated = old);
-            _populated = value;
+            var old = _populationOrigin;
+            _journal.Record(() => _populationOrigin = old);
+            _populationOrigin = value;
         }
     }
 

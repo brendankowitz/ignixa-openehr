@@ -350,6 +350,7 @@ public sealed class FhirTargetWriter
     {
         EnsureWritable();
         _built = true;
+        OmitForbiddenContainedMeta();
         var populated = PopulatedContained();
         Dictionary<ContainedRef, string> ids = [];
         List<JsonObject> containedJson = [];
@@ -592,7 +593,7 @@ public sealed class FhirTargetWriter
         }
 
         JsonObject? canonicalElement = null;
-        if (primitiveElement is not null && JsonValueImporter.ImportPrimitiveElement(primitiveElement, target.Node, out canonicalElement) is { } error)
+        if (primitiveElement is not null && JsonValueImporter.ImportPrimitiveElement(primitiveElement, target.Node, target.Origin, out canonicalElement) is { } error)
         {
             return Refuse(WriteFailure.Schema($"the '_' object does not fit the Element schema: {error}"), target);
         }
@@ -620,7 +621,7 @@ public sealed class FhirTargetWriter
 
         var node = target.Node;
         var incoming = WriteNode.CreateDetached(_journal, node.Parent, node.Element, type);
-        if (JsonValueImporter.Import(json, incoming) is { } error)
+        if (JsonValueImporter.Import(json, incoming, target.Origin) is { } error)
         {
             return Refuse(WriteFailure.Schema($"the {type} value does not fit the schema: {error}"), target);
         }
@@ -696,7 +697,7 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Conflict($"'{blocked.Element!.Name}' does not repeat and already has a value, so this occurrence is not written"), target);
         }
 
-        pending.ForEach(occurrence => occurrence.Populated = true);
+        pending.ForEach(occurrence => occurrence.PopulationOrigin = target.Origin);
         for (var index = pending.Count - 1; index >= 0; index--)
         {
             foreach (var discriminator in pending[index].Discriminators)
@@ -733,6 +734,31 @@ public sealed class FhirTargetWriter
 
         leaf.Value ??= (JsonValue)discriminator.Value.DeepClone();
         return TryPopulate(leaf, target);
+    }
+
+    // Apply dom-4/dom-5 before liveness and numbering: forbidden metadata cannot keep a resource or its links alive.
+    private void OmitForbiddenContainedMeta()
+    {
+        foreach (var contained in _contained)
+        {
+            foreach (var meta in contained.Node.ChildrenOf("meta"))
+            {
+                foreach (var name in new[] { "versionId", "lastUpdated", "security" })
+                {
+                    foreach (var child in meta.ChildrenOf(name).ToArray())
+                    {
+                        if (child.PopulationOrigin is { } origin)
+                        {
+                            Report(WriteFailure.Schema($"FHIR forbids meta.{name} on a contained resource, so it is omitted"),
+                                origin, contained.Root.Path + ".meta." + name);
+                            meta.Detach(child);
+                        }
+                    }
+                }
+            }
+        }
+
+        _journal.Commit();
     }
 
     /// <summary>

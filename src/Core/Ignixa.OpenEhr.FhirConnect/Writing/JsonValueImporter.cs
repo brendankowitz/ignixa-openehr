@@ -14,7 +14,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 internal static class JsonValueImporter
 {
     /// <summary>Imports <paramref name="json"/> as the content of <paramref name="into"/>; returns null on success or the problem found.</summary>
-    public static string? Import(JsonObject json, WriteNode into)
+    public static string? Import(JsonObject json, WriteNode into, FhirWriteOrigin origin)
     {
         var definitionPath = into.DefinitionPath!;
         HashSet<string> elements = new(StringComparer.Ordinal);
@@ -70,9 +70,9 @@ internal static class JsonValueImporter
 
             var error = element.HoldsResources ? $"'{name}' holds resources, which a value cannot carry"
                 : type == "xhtml" ? WriteFailure.NarrativeUnsupportedMessage
-                : R4Schema.IsPrimitive(type) ? ImportPrimitive(into, element, type, name, isElementKey ? null : value, json["_" + name])
+                : R4Schema.IsPrimitive(type) ? ImportPrimitive(into, element, type, name, isElementKey ? null : value, json["_" + name], origin)
                 : isElementKey || json.ContainsKey("_" + name) ? $"'_{name}' is only allowed for primitive elements"
-                : ImportComplex(into, element, type, name, value);
+                : ImportComplex(into, element, type, name, value, origin);
             if (error is not null)
             {
                 return error;
@@ -87,11 +87,11 @@ internal static class JsonValueImporter
     /// <c>extension</c>, extensions validated in full) and returns it in schema order; null when it has no content.
     /// Returns null on success or the problem found.
     /// </summary>
-    public static string? ImportPrimitiveElement(JsonObject json, WriteNode anchor, out JsonObject? canonical)
+    public static string? ImportPrimitiveElement(JsonObject json, WriteNode anchor, FhirWriteOrigin origin, out JsonObject? canonical)
     {
         canonical = null;
         var element = anchor.CreateDetachedRoot("Element");
-        if (Import(json, element) is { } error)
+        if (Import(json, element, origin) is { } error)
         {
             return error;
         }
@@ -101,7 +101,7 @@ internal static class JsonValueImporter
         return null;
     }
 
-    private static string? ImportComplex(WriteNode into, FhirElement element, string type, string name, JsonNode? value)
+    private static string? ImportComplex(WriteNode into, FhirElement element, string type, string name, JsonNode? value, FhirWriteOrigin origin)
     {
         if (ItemsOf(element, name, value, out var items) is { } shapeError)
         {
@@ -116,14 +116,14 @@ internal static class JsonValueImporter
             }
 
             var child = into.CreateDetachedChild(element, type);
-            if (Import(itemObject, child) is { } error)
+            if (Import(itemObject, child, origin) is { } error)
             {
                 return error;
             }
 
             if (child.ChildNames.Any())
             {
-                child.Populated = true;
+                child.PopulationOrigin = origin;
                 into.Attach(child);
             }
         }
@@ -131,7 +131,7 @@ internal static class JsonValueImporter
         return null;
     }
 
-    private static string? ImportPrimitive(WriteNode into, FhirElement element, string type, string name, JsonNode? value, JsonNode? metadata)
+    private static string? ImportPrimitive(WriteNode into, FhirElement element, string type, string name, JsonNode? value, JsonNode? metadata, FhirWriteOrigin origin)
     {
         IReadOnlyList<JsonNode?> elements = [];
         var shapeError = ItemsOf(element, name, value, out var values) ?? ItemsOf(element, "_" + name, metadata, out elements);
@@ -167,7 +167,7 @@ internal static class JsonValueImporter
                     return $"'_{name}' expects an object";
                 }
 
-                if (ImportPrimitiveElement(elementObject, into, out canonical) is { } elementError)
+                if (ImportPrimitiveElement(elementObject, into, origin, out canonical) is { } elementError)
                 {
                     return $"'_{name}' does not fit the Element schema: {elementError}";
                 }
@@ -176,7 +176,7 @@ internal static class JsonValueImporter
             var child = into.CreateDetachedChild(element, type);
             child.Value = (JsonValue?)item?.DeepClone();
             child.PrimitiveElement = canonical;
-            child.Populated = true;
+            child.PopulationOrigin = origin;
             into.Attach(child);
         }
 

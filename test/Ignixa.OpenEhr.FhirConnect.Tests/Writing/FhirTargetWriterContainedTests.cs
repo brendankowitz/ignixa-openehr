@@ -15,6 +15,36 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 /// </summary>
 public class FhirTargetWriterContainedTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenForbiddenContainedMeta_WhenBuilding_ThenOnlyPermittedContentCountsAndEachOmissionIsPositioned(bool keepTag)
+    {
+        var writer = _session.Create("DiagnosticReport");
+        var child = Contained(writer, "Observation");
+        Reference(writer, writer.Root, "result", child);
+        _session.Write(writer, writer.Root, "meta.versionId", "owner-version");
+        var origin = new FhirWriteOrigin("meta write", new Model.SourceLocation("meta.yml", 7, 3), "meta", "/source");
+        var meta = writer.Resolve(child.Root, "meta", false, origin).ShouldNotBeNull();
+        var imported = JsonNode.Parse("""
+            {"_versionId":{"id":"marker"},"lastUpdated":"2024-01-01T10:00:00Z","security":[{"code":"restricted"}]}
+            """)!.AsObject();
+        if (keepTag)
+        {
+            imported["tag"] = JsonNode.Parse("""[{"code":"keep"}]""");
+        }
+
+        writer.SetValue(meta, "Meta", imported, null).ShouldBeTrue();
+
+        writer.Build().ShouldBeJson(keepTag ? """
+            {"resourceType":"DiagnosticReport","meta":{"versionId":"owner-version"},
+             "contained":[{"resourceType":"Observation","id":"1","meta":{"tag":[{"code":"keep"}]}}],"result":[{"reference":"#1"}]}
+            """ : """{"resourceType":"DiagnosticReport","meta":{"versionId":"owner-version"}}""");
+        _session.Issues.Select(issue => issue.FhirPath).ShouldBe(["Observation.meta.versionId", "Observation.meta.lastUpdated", "Observation.meta.security"]);
+        _session.Issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.FhirSchema && issue.MappingName == "meta"
+            && issue.File == "meta.yml" && issue.Line == 7 && issue.Column == 3 && issue.OpenEhrPath == "/source");
+    }
+
     private readonly WriterSession _session = new();
 
     [Theory]
