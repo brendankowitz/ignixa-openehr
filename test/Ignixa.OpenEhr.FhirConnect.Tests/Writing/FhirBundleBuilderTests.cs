@@ -18,6 +18,22 @@ public class FhirBundleBuilderTests
 
     private readonly WriterSession _session = new();
 
+    [Fact]
+    public void GivenOnlyALiftedLabel_WhenBuildingTheBundle_ThenTheOtherwiseEmptyOwnerIsOmitted()
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        var writer = bundle.AddInlineEntry("DiagnosticReport", WriterSession.Origin, logicalId: "empty-owner").ShouldNotBeNull();
+        var child = writer.CreateContained("Observation", WriterSession.Origin).ShouldNotBeNull();
+        _session.Write(writer, child.Root, "meta.security.code", "R");
+        writer.SetReference(_session.Resolve(writer, writer.Root, "result"), child).ShouldBeTrue();
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","active":true}"""), WriterSession.Origin);
+
+        bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Patient","active":true}}]}""");
+        var issue = _session.SingleIssue();
+        issue.FhirPath.ShouldBe("Observation.meta.security");
+        issue.Message.ShouldNotContain("moved");
+    }
+
     [Theory]
     [InlineData("file:/C:/fixtures/sample.json")]
     [InlineData("file:/fixtures/sample.json")]

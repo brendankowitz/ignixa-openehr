@@ -345,7 +345,7 @@ public sealed class FhirTargetWriter
     /// <summary>
     /// Returns the resource: <c>resourceType</c>, then the populated elements in R4 schema order, with the referenced,
     /// non-empty contained resources at the <c>contained</c> position. Returns null when a failed security-label
-    /// write withheld the top-level resource. The writer cannot be used afterwards.
+    /// write withheld the top-level resource or lifted labels alone would create it. The writer cannot be used afterwards.
     /// </summary>
     /// <remarks>
     /// Contained resources without content (references to empty ones do not count) are dropped with the references to
@@ -365,9 +365,17 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        NormalizeContainedMeta();
+        var labels = DetachForbiddenContainedMeta();
         var populated = PopulatedContained();
         Dictionary<ContainedRef, string> ids = [];
+        var emitOwner = ApplyContainedLabels(labels, populated);
+        _journal.Commit();
+        if (!emitOwner)
+        {
+            ReportUnreferenced(populated, ids);
+            return null;
+        }
+
         List<JsonObject> containedJson = [];
         ResourceEmitter numbering = null!;
         numbering = new ResourceEmitter(contained =>
@@ -751,11 +759,11 @@ public sealed class FhirTargetWriter
         return TryPopulate(leaf, target);
     }
 
-    // Lift labels even from resources later pruned as empty: pruning must not weaken the owner's classification.
-    // All contained resources, including those referenced from other contained resources, belong to this writer.
-    private void NormalizeContainedMeta()
+    // Remove forbidden fields before checking liveness, saving labels and their source positions until we know
+    // whether the owner itself will be emitted. Nested contained references belong to this same top-level owner.
+    private List<(WriteNode Coding, string SourcePath)> DetachForbiddenContainedMeta()
     {
-        List<WriteNode> labels = [];
+        List<(WriteNode, string)> labels = [];
         foreach (var contained in _contained.Where(contained => !contained.Node.IsWithheld))
         {
             foreach (var meta in contained.Node.ChildrenOf("meta"))
@@ -767,41 +775,58 @@ public sealed class FhirTargetWriter
                         if (child.PopulationOrigin is { } origin)
                         {
                             meta.Detach(child);
-                            var message = $"FHIR forbids meta.{name} on a contained resource, so it is omitted";
+                            var path = contained.Root.Path + ".meta." + name;
                             if (name == "security")
                             {
-                                labels.Add(child);
-                                message = "the contained meta.security label was moved to the container's meta.security";
+                                labels.Add((child, path));
                             }
-
-                            Report(WriteFailure.Schema(message), origin, contained.Root.Path + ".meta." + name);
+                            else
+                            {
+                                Report(WriteFailure.Schema($"FHIR forbids meta.{name} on a contained resource, so it is omitted"), origin, path);
+                            }
                         }
                     }
                 }
             }
         }
 
-        if (labels.Count > 0)
-        {
-            MergeSecurityLabels(labels);
-        }
-
-        _journal.Commit();
+        return labels;
     }
 
-    private void MergeSecurityLabels(List<WriteNode> labels)
+    private bool ApplyContainedLabels(List<(WriteNode Coding, string SourcePath)> labels, HashSet<ContainedRef> populated)
     {
+        if (labels.Count == 0)
+        {
+            return true;
+        }
+
+        // Use the same emission rules as numbering: a pending node or a link to a pruned resource is not content.
+        // Pruned children's labels still protect a surviving owner, but must never manufacture one.
+        var probe = new ResourceEmitter(link => populated.Contains(link) ? "#" : null);
+        var emitOwner = probe.EmitResource(_root, null, null).Count > 1;
+        var warning = WriteFailure.Schema(emitOwner ? "the contained meta.security label was moved to the container's meta.security"
+            : "the contained meta.security label has no container to protect; the empty container is omitted");
+        foreach (var (coding, sourcePath) in labels)
+        {
+            Report(warning, coding.PopulationOrigin!, sourcePath);
+        }
+
+        if (!emitOwner)
+        {
+            return false;
+        }
+
         // A pending meta may have an unrelated where() selector. Only extend a meta that was actually written.
         var meta = _root.ChildrenOf("meta").SingleOrDefault(node => node.Populated);
         if (meta is null)
         {
             meta = _root.AddChild(R4Schema.Element(ResourceType, "meta")!, "Meta", []);
-            meta.PopulationOrigin = labels[0].PopulationOrigin;
+            meta.PopulationOrigin = labels[0].Coding.PopulationOrigin;
             _root.PopulationOrigin ??= meta.PopulationOrigin;
         }
 
         var keys = meta.ChildrenOf("security").Where(label => label.Populated).Select(SecurityKey).ToHashSet();
-        foreach (var label in labels)
+        foreach (var (label, _) in labels)
         {
             var key = SecurityKey(label);
             if (key.Code is null || keys.Add(key))
@@ -810,6 +835,8 @@ public sealed class FhirTargetWriter
                 meta.Attach(label);
             }
         }
+
+        return true;
 
         static (string? System, string? Code) SecurityKey(WriteNode coding) =>
             (ValueOf(coding, "system"), ValueOf(coding, "code"));
