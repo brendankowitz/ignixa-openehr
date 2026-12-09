@@ -164,7 +164,11 @@ public class TemplateValidatorTests
         var findings = TemplateValidator.ValidateCore(Root(), template, new() { MaxWorkUnits = 1 }, null, CancellationToken.None,
             new DiagnosticBudget(DiagnosticBudget.Reserve + cost));
 
-        findings.ShouldBe([new TemplateValidationIssue("/content", "unsupported-constraint", "The template validation work budget was exceeded.")]);
+        var expected = new TemplateValidationIssue("/content", "unsupported-constraint", "The template validation work budget was exceeded.");
+        var issue = findings.ShouldHaveSingleItem();
+        issue.LimitReason.ShouldBe(TemplateValidationLimitReason.WorkBudgetExceeded);
+        issue.ShouldBe(expected);
+        issue.GetHashCode().ShouldBe(expected.GetHashCode());
     }
 
     [Theory]
@@ -178,6 +182,7 @@ public class TemplateValidatorTests
         var findings = TemplateValidator.ValidateCore(Root(), template, new() { MaxWorkUnits = 1 }, null, CancellationToken.None,
             new DiagnosticBudget(DiagnosticBudget.Reserve));
 
+        findings.ShouldHaveSingleItem().LimitReason.ShouldBe(TemplateValidationLimitReason.WorkBudgetExceeded);
         findings.ShouldBe([new TemplateValidationIssue(positioned ? "/" + name : "/", "unsupported-constraint",
             "The template validation work budget was exceeded.")]);
     }
@@ -247,6 +252,7 @@ public class TemplateValidatorTests
 
         issue.Path.ShouldBe("/content");
         issue.Code.ShouldBe("unsupported-constraint");
+        issue.LimitReason.ShouldBe(TemplateValidationLimitReason.WorkBudgetExceeded);
         TemplateValidator.Validate(Root(), template, options).ShouldBeEmpty();
     }
 

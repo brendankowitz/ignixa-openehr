@@ -83,6 +83,8 @@ allowance. The options overload also accepts a cancellation token; cancellation 
 `OperationCanceledException`.
 For a batch, pass the same `TemplateValidationWorkBudget` to each sequential validation. That
 budget adds a cumulative limit without removing the per-composition limit.
+Use `TemplateValidationIssue.LimitReason` to distinguish work-budget exhaustion and diagnostic
+truncation from ordinary validation findings without comparing display messages.
 
 - Validation covers archetype-root identity and metadata, RM type conformance, existence,
   cardinality size and occurrences. An attribute not mentioned in the OPT remains unrestricted;

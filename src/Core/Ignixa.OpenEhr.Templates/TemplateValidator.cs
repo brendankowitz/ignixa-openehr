@@ -180,6 +180,8 @@ public static class TemplateValidator
 
     private sealed class ReportedFindings(DiagnosticBudget budget) : Findings
     {
+        private TemplateValidationLimitReason _terminalReason;
+
         public override void Add(DiagnosticPath path, string code, DiagnosticText message)
         {
             if (!budget.TrySpend(path.Length + code.Length + message.Length))
@@ -190,7 +192,11 @@ public static class TemplateValidator
             base.Add(path, code, message);
         }
 
-        public void Truncate() => base.Add(DiagnosticPath.Root, DiagnosticBudget.Code, DiagnosticBudget.Truncated);
+        public void Truncate()
+        {
+            base.Add(DiagnosticPath.Root, DiagnosticBudget.Code, DiagnosticBudget.Truncated);
+            _terminalReason = TemplateValidationLimitReason.DiagnosticBudgetExceeded;
+        }
 
         public void ReplaceWithWorkLimit(DiagnosticPath path)
         {
@@ -198,6 +204,7 @@ public static class TemplateValidator
             const string message = "The template validation work budget was exceeded.";
             Items.Clear();
             base.Add(budget.FitsAsOnlyFinding(path.Length + code.Length + message.Length) ? path : DiagnosticPath.Root, code, message);
+            _terminalReason = TemplateValidationLimitReason.WorkBudgetExceeded;
         }
 
         public IReadOnlyList<TemplateValidationIssue> Result(CancellationToken cancellationToken)
@@ -208,7 +215,10 @@ public static class TemplateValidator
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var (path, code, message) = Items[i];
-                result[i] = new TemplateValidationIssue(DiagnosticBudget.RenderReserved(path), code, DiagnosticBudget.RenderReserved(message));
+                result[i] = new TemplateValidationIssue(DiagnosticBudget.RenderReserved(path), code, DiagnosticBudget.RenderReserved(message))
+                {
+                    LimitReason = i == result.Length - 1 ? _terminalReason : TemplateValidationLimitReason.None,
+                };
             }
 
             return Array.AsReadOnly(result);
