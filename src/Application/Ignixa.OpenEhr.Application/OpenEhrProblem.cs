@@ -40,9 +40,13 @@ namespace Ignixa.OpenEhr.Application;
 /// already used (<see cref="AlreadyExists"/>); then the EHR not found, then the EHR not modifiable when a composition is
 /// written; then, version by version in request order, the preceding version's object missing, the stored kind of that
 /// object differing from the content's (<see cref="Invalid"/>, or <see cref="NotFound"/> on a route that names the
-/// kind), the preceding version not being the latest, and the latest being a deletion that is deleted again
-/// (<see cref="Invalid"/>); and finally the store's own atomic repeat of these checks and its uniqueness checks (a
-/// uid or subject already used). So a request error that only the store can detect (a stored predecessor of another kind,
+/// kind), for an EHR_STATUS update whose EHR the pre-planning lookup did not find (it was created since) the content
+/// uid not naming the status now stored (<see cref="Invalid"/>), the preceding version not being the latest, and the
+/// latest being a deletion that is deleted again (<see cref="Invalid"/>); and finally the store's own atomic repeat of
+/// these checks and its uniqueness checks (a uid or subject already used). For a contribution that carries its own
+/// uid, any failure after the first uid check is checked again: if a concurrent commit has used that uid since, the
+/// answer is <see cref="AlreadyExists"/> instead, so a replay is never told its versions conflict. So a request error
+/// that only the store can detect (a stored predecessor of another kind,
 /// a delete of a tombstone) is never reported next to a content error: when planning detected no request error, that
 /// request is 422 with the content errors alone. When planning did detect one (an invalid contribution audit, say), the
 /// answer is 400 and the checks after planning are skipped.
