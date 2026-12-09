@@ -168,9 +168,13 @@ internal static class ConstraintValue
             }
         }
 
-        return constraint.List.Count == 0 || constraint.ListOpen is true || constraint.List.Contains(value, StringComparer.Ordinal)
+        return constraint.List.Count == 0 || constraint.ListOpen is true || IsListed(constraint.List, value)
             ? null : ("primitive", "The text is not in the permitted list.");
     }
+
+    // A parsed list is indexed once; a list the caller supplied is read as supplied, so later changes to it count.
+    private static bool IsListed(IReadOnlyList<string> list, string value) =>
+        list is OrdinalStringList indexed ? indexed.ContainsOrdinal(value) : list.Contains(value, StringComparer.Ordinal);
 
     private static Regex CompilePattern(string pattern)
     {

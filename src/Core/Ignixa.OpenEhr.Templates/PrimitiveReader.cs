@@ -94,7 +94,7 @@ internal static partial class PrimitiveReader
 
     private static CString ReadString(OptElement item) => new(
         item.OptionalText("pattern"),
-        item.Many("list").Select(OptElement.Text).ToReadOnlyList(),
+        new OrdinalStringList(item.Many("list").Select(OptElement.Text)),
         item.Optional("list_open") is { } open ? OptElement.ToBoolean(open) : null,
         item.OptionalText("assumed_value"));
 

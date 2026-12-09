@@ -96,6 +96,10 @@ budget adds a cumulative limit without removing the per-composition limit.
   matcher for the lifetime of each constraint, with a 100 ms match timeout. Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
+  List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on
+  both the primitive and archetype-slot paths. A parsed `CString.List` is indexed once at parse time, so each
+  checked value costs one hash lookup rather than a scan of the entries and the validator does not meter list
+  size. A `CString` that a caller constructs keeps its supplied list and is scanned as supplied.
   Temporal checks use the RM ISO
   8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
   values from the beginning of their stated precision and normalize explicit offsets. If only one
