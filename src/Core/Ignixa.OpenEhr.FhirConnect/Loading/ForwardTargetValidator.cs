@@ -5,18 +5,20 @@
 
 using Ignixa.OpenEhr.FhirConnect.Model;
 using Ignixa.OpenEhr.FhirConnect.Resolution;
-using Site = Ignixa.OpenEhr.FhirConnect.Loading.CanonicalMetaPath.Site;
+using Site = Ignixa.OpenEhr.FhirConnect.Loading.ForwardTargetPath.Site;
 
 namespace Ignixa.OpenEhr.FhirConnect.Loading;
 
-internal static class MetaTargetValidator
+internal static class ForwardTargetValidator
 {
-    private const string Message = "FHIR write path identifiers must be ASCII; metadata writes require [entry.resource.]meta.element[.subelement] with plain, non-extension, non-value steps; bare meta is only a structural binding for canonical children";
+    private const string Message = "invalid forward FHIR target: expected $resource, $fhirRoot or a relative path of ASCII identifiers; only as(), ofType() and where() are supported, and metadata targets must be canonical plain element steps";
 
     public static void CheckDocument(ModelDocument model, SourcePositions positions, IssueCollector issues)
     {
         if (model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr)
         {
+            CheckHierarchy(model.Preprocessor?.Hierarchy, Site.Root, pointer => issues.Fatal(FhirConnectIssueCodes.FhirPath, pointer, Message));
+
             Walk(model.Mappings, "/mappings", Site.Root, Site.Root,
                 (_, pointer, suffix) => issues.Fatal(FhirConnectIssueCodes.FhirPath, Field(positions, pointer, suffix), Message), null);
         }
@@ -25,7 +27,7 @@ internal static class MetaTargetValidator
     // Merging an extension or entering a model through a slot can put an otherwise ordinary relative
     // path under meta. Validate those bindings before publishing the context; recursive slots are finite
     // because only the finite canonical prefixes, not arbitrary path strings, are carried across slots.
-    public static void CheckContext(ResolvedContext context, MappingOrigins origins, List<FhirConnectIssue> issues)
+    public static void CheckContext(ResolvedContext context, DocumentRegistry registry, List<FhirConnectIssue> issues)
     {
         Stack<(ResolvedContext Context, EffectiveModel Model, Site Site)> pending = new([(context, context.Start, Site.Root)]);
         HashSet<(ResolvedContext, EffectiveModel, Site)> seen = [];
@@ -33,6 +35,12 @@ internal static class MetaTargetValidator
         {
             if (frame.Model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr && seen.Add(frame))
             {
+                if (frame.Site != Site.Root && frame.Model.Preprocessor?.Hierarchy is { } hierarchy)
+                {
+                    var file = registry.Models[frame.Model.Name].File;
+                    CheckHierarchy(hierarchy, frame.Site, pointer => issues.Add(file.Fatal(FhirConnectIssueCodes.FhirPath, pointer, Message)));
+                }
+
                 Walk(frame.Model.Mappings, "", frame.Site, frame.Site, Report, EnterSlot);
             }
 
@@ -52,10 +60,32 @@ internal static class MetaTargetValidator
 
         void Report(Mapping mapping, string _, string suffix)
         {
-            var origin = origins.Find(mapping);
+            var origin = registry.Origins.Find(mapping);
             issues.Add(origin.File.Fatal(FhirConnectIssueCodes.FhirPath, Field(origin.File.Positions, origin.Pointer, suffix), Message));
         }
     }
+
+    private static void CheckHierarchy(HierarchyPreprocessor? hierarchy, Site root, Action<string> report)
+    {
+        if (hierarchy is null)
+        {
+            return;
+        }
+
+        var site = ForwardTargetPath.Resolve(hierarchy.With.Fhir, root, root);
+        var split = hierarchy.Fhir?.Path;
+        if (site == Site.Invalid || (site == Site.Meta && split is null))
+        {
+            report("/preprocessor/hierarchy/with/fhir");
+        }
+        else if (split is not null && InvalidLeaf(ForwardTargetPath.Resolve(split, root, site), site == Site.Meta))
+        {
+            report("/preprocessor/hierarchy/split/fhir/path");
+        }
+    }
+
+    private static bool InvalidLeaf(Site target, bool requireMetadata) => target is Site.Invalid or Site.Meta
+        || (requireMetadata && target is not (Site.Element or Site.Subelement));
 
     private static string Field(SourcePositions positions, string pointer, string suffix)
     {
@@ -77,7 +107,7 @@ internal static class MetaTargetValidator
             }
 
             var pointer = $"{list}/{i}";
-            var site = CanonicalMetaPath.Resolve(mapping.With.Fhir, resource, root);
+            var site = ForwardTargetPath.Resolve(mapping.With.Fhir, resource, root);
             var structural = mapping.With.Value is null && mapping.Type is null or MappingType.None
                 && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null
                 && (mapping.Manual.Count != 0 || mapping.FollowedBy.Count != 0);
@@ -99,8 +129,8 @@ internal static class MetaTargetValidator
                 var entries = manual.Fhir;
                 for (var e = 0; e < entries.Count; e++)
                 {
-                    var target = CanonicalMetaPath.Resolve(entries[e].Path, resource, site);
-                    if (target is Site.Invalid or Site.Meta || (canonicalChildren && target is not (Site.Element or Site.Subelement)))
+                    var target = ForwardTargetPath.Resolve(entries[e].Path, resource, site);
+                    if (InvalidLeaf(target, canonicalChildren))
                     {
                         report(mapping, pointer, $"/manual/{m}/fhir/{e}/path");
                     }
@@ -114,7 +144,6 @@ internal static class MetaTargetValidator
             }
 
             slot?.Invoke(mapping, site);
-
         }
     }
 }

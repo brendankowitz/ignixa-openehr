@@ -242,7 +242,7 @@ public class MetaTargetValidationTests
     {
         var slot = "- name: slot\n" + (reverseSlot ? "  unidirectional: 'fhir->openehr'\n" : "") +
             "  with: { fhir: '$resource.meta.tag' }\n  slotArchetype: CLUSTER.label";
-        var child = MapModel("CLUSTER.label", ClusterArchetype, "Meta", "- name: read\n  with: { fhir: '$resource.security[0].code' }");
+        var child = MapModel("CLUSTER.label", ClusterArchetype, "Meta", "- name: read\n  with: { fhir: '$resource.security.code' }");
         if (!reverseSlot)
         {
             child = new FhirConnectSource(child.Path, child.Content.Replace("spec:\n", "spec:\n  unidirectional: 'fhir->openehr'\n", StringComparison.Ordinal));
@@ -298,7 +298,7 @@ public class MetaTargetValidationTests
                 """),
             MapModel("CLUSTER.label", ClusterArchetype, "Meta", """
                 - name: field
-                  with: { fhir: '$resource.security.code.', value: TEST }
+                  with: { fhir: '$resource.security.code', value: TEST }
                 """), Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.label"])]);
         var issue = result.Issues.ShouldHaveSingleItem();
         (issue.Severity, issue.Code, issue.File).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirPath, "maps/CLUSTER.label.yml"));
@@ -308,11 +308,12 @@ public class MetaTargetValidationTests
     [Theory]
     [InlineData("code.where(text='meta').first()")]
     [InlineData("$resource.extension.value.ofType(Meta).security.code.")]
-    public void GivenMalformedSyntaxOutsideResourceMetadata_WhenReadingTheModel_ThenItIsNotANewLoadError(string path)
+    public void GivenMalformedSyntaxOutsideResourceMetadata_WhenReadingTheModel_ThenItIsAlsoALoadError(string path)
     {
-        ReadModel($$"""
+        var issue = ReadModel($$"""
               - name: ordinary
                 with: { fhir: "{{path}}" }
-            """).Issues.ShouldBeEmpty();
+            """).SingleIssue();
+        (issue.Code, issue.Pointer).ShouldBe((FhirConnectIssueCodes.FhirPath, "/mappings/0/with/fhir"));
     }
 }

@@ -28,12 +28,6 @@ internal static class PathResolver
             }
         }
 
-        if (index < steps.Count && steps[index].Kind == PathStepKind.Where)
-        {
-            failure = WriteFailure.Path("where() must follow an element name");
-            return null;
-        }
-
         while (index < steps.Count)
         {
             var name = steps[index++].Name;
@@ -45,14 +39,9 @@ internal static class PathResolver
                 {
                     wheres.Add(steps[index]);
                 }
-                else if (requestedType is null)
-                {
-                    requestedType = steps[index].Name;
-                }
                 else
                 {
-                    failure = WriteFailure.Path($"'{name}' has more than one ofType()/as() step");
-                    return null;
+                    requestedType = steps[index].Name;
                 }
             }
 

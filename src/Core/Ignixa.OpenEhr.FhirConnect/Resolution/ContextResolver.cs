@@ -161,7 +161,7 @@ internal sealed class ContextResolver
         }
 
         var result = new ResolvedContext(document, effective.ToImmutableSortedDictionary(StringComparer.Ordinal), subContexts.ToImmutableSortedDictionary(StringComparer.Ordinal), file);
-        MetaTargetValidator.CheckContext(result, _registry.Origins, problems);
+        ForwardTargetValidator.CheckContext(result, _registry, problems);
         return problems.Count == 0 ? result : null;
     }
 

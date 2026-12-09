@@ -121,9 +121,9 @@ public class SecurityPathTests
     }
 
     [Fact]
-    public void GivenAnUnknownAnchorWithoutALabelPath_WhenClassifying_ThenItIsAnOrdinaryPathIssue()
+    public void GivenAnUnknownAnchorWithoutALabelPath_WhenLoading_ThenTheNestedTargetIsRejected()
     {
-        var result = Map("""
+        var issue = DocumentReading.ReadModel(Indent("""
             - name: reference
               with: { fhir: '$resource.performer' }
               reference:
@@ -131,11 +131,8 @@ public class SecurityPathTests
                 mappings:
                   - name: label
                     with: { fhir: '$unknown', value: TEST }
-            """);
-
-        Text(SingleResource(result), "status").ShouldBe("final");
-        result.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.FhirPath);
-        result.Issues.ShouldNotContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+            """)).SingleIssue();
+        (issue.Code, issue.Pointer).ShouldBe((FhirConnectIssueCodes.FhirPath, "/mappings/0/reference/mappings/0/with/fhir"));
     }
 
     [Theory]

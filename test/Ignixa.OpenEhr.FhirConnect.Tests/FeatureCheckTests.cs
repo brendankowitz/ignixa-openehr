@@ -125,7 +125,7 @@ public class FeatureCheckTests
 
     [Theory]
     [InlineData("$resource.context")]
-    [InlineData("see $context")]
+    [InlineData("code.where(text='see $context')")]
     public void GivenStringThatOnlyResemblesTheContextVariable_WhenReading_ThenAccepted(string value)
     {
         var result = DocumentReading.ReadModel($"""

@@ -61,7 +61,7 @@ internal static class FhirConnectDocumentReader
         var document = grammarSupported && reportedViolations == 0 ? new DocumentMapper(issues, options).Map(root, kind.Value) : null;
         if (document is ModelDocument model && !issues.HasFatal)
         {
-            MetaTargetValidator.CheckDocument(model, yaml.Document.Positions, issues);
+            ForwardTargetValidator.CheckDocument(model, yaml.Document.Positions, issues);
         }
 
         return new DocumentReadResult(issues.HasFatal ? null : document, issues.ToList())

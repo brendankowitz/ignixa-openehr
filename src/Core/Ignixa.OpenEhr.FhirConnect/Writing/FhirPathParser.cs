@@ -10,8 +10,9 @@ using System.Text;
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>
-/// Parses the writer's FHIR path subset: <c>name('.' (name | ofType(T) | as(T) | where(a.b = 'literal')))*</c>, where a
-/// type may carry the <c>FHIR.</c> namespace. Everything else (other functions, indexers, operators, variables such
+/// Parses the writer's FHIR path subset: dotted element names with <c>ofType(T)</c>, <c>as(T)</c> and
+/// <c>where(a.b = literal)</c>. A type may carry the <c>FHIR.</c> namespace; literals are single-quoted strings
+/// or signed decimal numbers. Everything else (other functions, indexers, operators, variables such
 /// as <c>$resource</c> and <c>%resource</c>, the <c>^</c> parent operator) is rejected with the position it starts at.
 /// </summary>
 internal sealed class FhirPathParser
@@ -33,6 +34,16 @@ internal sealed class FhirPathParser
         return error is null;
     }
 
+    /// <summary>Parse the suffix after a mapping anchor, retaining each element and its qualifiers as one writer operation.</summary>
+    public static IReadOnlyList<FhirPathChunk>? ParseChunks(string text, int start, out IReadOnlyList<PathStep> steps, out string? error)
+    {
+        var parser = new FhirPathParser(text) { _position = start };
+        List<FhirPathChunk> chunks = [];
+        error = parser.ParseSteps(out var parsed, chunks);
+        steps = parsed;
+        return error is null ? chunks : null;
+    }
+
     // On a refused write target, a bad suffix must not hide a preceding meta.security selection.
     public static IReadOnlyList<PathStep> ParsedPrefix(string text)
     {
@@ -40,7 +51,7 @@ internal sealed class FhirPathParser
         return steps;
     }
 
-    private string? ParseSteps(out List<PathStep> steps)
+    private string? ParseSteps(out List<PathStep> steps, List<FhirPathChunk>? chunks = null)
     {
         steps = [];
         if (_text.Length == 0)
@@ -48,16 +59,43 @@ internal sealed class FhirPathParser
             return null;
         }
 
+        var chunkStart = _position;
+        string? element = null;
+        var cast = false;
         while (true)
         {
+            var start = _position;
             var error = ParseStep(steps);
             if (error is not null)
             {
                 return error;
             }
 
+            var step = steps[^1];
+            switch (step.Kind)
+            {
+                case PathStepKind.Element:
+                    if (start != chunkStart)
+                    {
+                        chunks?.Add(new(element, _text[chunkStart..(start - 1)]));
+                    }
+
+                    chunkStart = start;
+                    element = step.Name;
+                    cast = false;
+                    break;
+                case PathStepKind.Type when cast:
+                    return "an occurrence has more than one ofType()/as() step";
+                case PathStepKind.Type:
+                    cast = true;
+                    break;
+                case PathStepKind.Where when element is null:
+                    return "where() must follow an element name";
+            }
+
             if (AtEnd)
             {
+                chunks?.Add(new(element, _text[chunkStart.._position]));
                 return null;
             }
 
@@ -143,7 +181,7 @@ internal sealed class FhirPathParser
         }
 
         SkipSpaces();
-        var error = ReadStringLiteral(out var literal);
+        var error = !AtEnd && Current == '\'' ? ReadStringLiteral(out var literal) : ReadNumber(out literal);
         if (error is not null)
         {
             return error;
@@ -157,6 +195,31 @@ internal sealed class FhirPathParser
 
         steps.Add(PathStep.Where(path, literal));
         return null;
+    }
+
+    private string? ReadNumber(out string literal)
+    {
+        var start = _position;
+        TryConsume('-');
+        literal = string.Empty;
+        if (!ReadDigits() || (TryConsume('.') && !ReadDigits()))
+        {
+            return $"where() needs a single-quoted string or number at position {start}";
+        }
+
+        literal = _text[start.._position];
+        return null;
+    }
+
+    private bool ReadDigits()
+    {
+        var start = _position;
+        while (!AtEnd && char.IsAsciiDigit(Current))
+        {
+            _position++;
+        }
+
+        return _position != start;
     }
 
     private string? ReadStringLiteral(out string literal)
@@ -234,7 +297,7 @@ internal sealed class FhirPathParser
     private bool TryReadIdentifier(out string identifier)
     {
         var start = _position;
-        if (!AtEnd && (char.IsAsciiLetter(Current) || Current == '_'))
+        if (!AtEnd && char.IsAsciiLetter(Current))
         {
             _position++;
             while (!AtEnd && (char.IsAsciiLetterOrDigit(Current) || Current == '_'))

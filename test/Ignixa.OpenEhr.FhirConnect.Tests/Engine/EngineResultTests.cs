@@ -108,24 +108,15 @@ public class EngineResultTests
     [InlineData("$resource.code.text.")]
     [InlineData("$resource..code.text")]
     [InlineData(".code.text")]
-    public void GivenAFhirPathWithAnEmptySegment_WhenMapping_ThenItIsAFhirPathIssueAndNothingIsWritten(string fhirPath)
+    public void GivenAFhirPathWithAnEmptySegment_WhenLoading_ThenTheTargetFieldIsRejected(string fhirPath)
     {
-        var repository = Load(
-            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+        var issue = DocumentReading.ReadModel($$"""
                 - name: "broken"
                   with:
                     fhir: "{{fhirPath}}"
                     openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]"
-                """),
-            Context("OBSERVATION.a", ["OBSERVATION.a"]));
-
-        var result = Run(repository, Note("x"));
-
-        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
-        var issue = result.Issues.ShouldHaveSingleItem();
-        (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirPath, "broken", fhirPath));
-        issue.OpenEhrPath.ShouldBe("/content[openEHR-EHR-OBSERVATION.test.v1][1]/data[at0001]/events[at0002][1]/data[at0003]/items[at0004][1]");
-        issue.Message.ShouldContain("empty segment");
+                """).SingleIssue();
+        (issue.Code, issue.Severity, issue.Pointer).ShouldBe((FhirConnectIssueCodes.FhirPath, FhirConnectIssueSeverity.Fatal, "/mappings/0/with/fhir"));
     }
 
     [Fact]

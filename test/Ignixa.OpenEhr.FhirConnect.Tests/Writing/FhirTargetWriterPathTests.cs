@@ -294,7 +294,7 @@ public class FhirTargetWriterPathTests
     [InlineData(".code")]
     [InlineData("code..text")]
     [InlineData("where(status='final')")]
-    [InlineData("identifier.where(system=1)")]
+    [InlineData("identifier.where(system=1a)")]
     [InlineData("identifier.where(system='a' and value='b')")]
     [InlineData("identifier.where(system='unterminated)")]
     [InlineData("value.ofType()")]

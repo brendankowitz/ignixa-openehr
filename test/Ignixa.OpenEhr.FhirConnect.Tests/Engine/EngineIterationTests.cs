@@ -242,27 +242,25 @@ public class EngineIterationTests
         result.Issues.ShouldBeEmpty();
     }
 
-    [Theory]
-    [InlineData("as(Quantity)", FhirConnectIssueCodes.FhirSchema)]
-    [InlineData("as(Coding).as(Coding)", FhirConnectIssueCodes.FhirPath)]
-    public void GivenACachedCoding_WhenAManualEntryHasAnInvalidCast_ThenTheWriterStillRefusesIt(string cast, string issueCode)
+    [Fact]
+    public void GivenACachedCoding_WhenAManualEntryHasAnIncompatibleType_ThenTheWriterStillRefusesIt()
     {
         var repository = Load(
-            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
                 - name: loinc
                   with: { fhir: "$resource.code" }
                   manual:
                     - name: coding
                       fhir:
                         - { path: "coding.system", value: "http://loinc.org" }
-                        - { path: "coding.{{cast}}.code", value: "26436-6" }
+                        - { path: "coding.as(Quantity).code", value: "26436-6" }
                 """),
             Context("OBSERVATION.a", ["OBSERVATION.a"]));
 
         var result = Run(repository, Events());
 
         SingleResource(result)["code"]!["coding"]!.ToJsonString().ShouldBe("""[{"system":"http://loinc.org"}]""");
-        result.Issues.ShouldHaveSingleItem().Code.ShouldBe(issueCode);
+        result.Issues.ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
     }
 
     [Fact]
