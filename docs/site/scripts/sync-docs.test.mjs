@@ -542,6 +542,24 @@ describe('syncDocs', () => {
     }
   });
 
+  for (const [root, replacement] of [['docs/guides', null], ['docs/adr', null], ['docs/adr', 'a file, not a directory']]) {
+    it(`fails naming ${root} when it is ${replacement === null ? 'missing' : 'a file'}, leaving the output intact`, async () => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
+      await rm(path.join(repoRoot, root), { recursive: true, force: true });
+      if (replacement !== null) {
+        await write(repoRoot, root, replacement);
+      }
+      try {
+        await assert.rejects(syncDocs({ repoRoot, siteRoot }), new RegExp(`source root ${root} .*(missing|not a directory)`));
+        assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/adr/stale.md'), 'utf8'), 'stale');
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
   it('fails and names the offending file when a source has no H1', async () => {
     const repoRoot = await fixture();
     await write(repoRoot, 'docs/adr/bad.md', 'no heading\n');

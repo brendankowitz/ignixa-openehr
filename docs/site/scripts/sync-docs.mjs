@@ -1,7 +1,7 @@
 // Mirrors docs/adr/** and docs/guides/** (the single source of truth) into the Starlight content
 // collection as generated, gitignored pages. See ../README.md.
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fromMarkdown } from 'mdast-util-from-markdown';
@@ -255,18 +255,27 @@ export function buildAdrIndex(adrs) {
 }
 
 async function listMarkdown(directory) {
-  let entries;
-  try {
-    entries = await readdir(directory, { recursive: true, withFileTypes: true });
-  } catch (error) {
-    if (error.code === 'ENOENT') {
-      return [];
-    }
-    throw error;
-  }
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
   return entries
     .filter((entry) => entry.isFile() && /\.md$/i.test(entry.name))
     .map((entry) => path.join(entry.parentPath, entry.name));
+}
+
+/** A missing or misplaced source root would otherwise publish a site with that whole section silently gone. */
+async function assertSourceRoot(repoRoot, dir) {
+  const root = `docs/${dir}`;
+  let stats;
+  try {
+    stats = await stat(path.join(repoRoot, root));
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new Error(`source root ${root} is missing under ${repoRoot}; the sync publishes docs/adr and docs/guides and needs both`);
+    }
+    throw error;
+  }
+  if (!stats.isDirectory()) {
+    throw new Error(`source root ${root} is not a directory under ${repoRoot}; the sync publishes docs/adr and docs/guides and needs both`);
+  }
 }
 
 /**
@@ -307,8 +316,12 @@ export function distPageFor(repoRelativePath) {
 /**
  * Every markdown file the sync publishes (docs/adr/** and docs/guides/**), sorted by repo-relative path.
  * @returns {Promise<{ repoRelativePath: string, file: string }[]>} posix repo-relative path plus absolute file path
+ * @throws {Error} naming the source root if docs/adr or docs/guides is missing or not a directory
  */
 export async function listSyncedSources(repoRoot) {
+  for (const dir of SOURCE_DIRS) {
+    await assertSourceRoot(repoRoot, dir);
+  }
   const sources = [];
   for (const dir of SOURCE_DIRS) {
     for (const file of await listMarkdown(path.join(repoRoot, 'docs', dir))) {
@@ -341,7 +354,7 @@ function assertCanonicalSourceNames(sources) {
  * Regenerates `<siteRoot>/src/content/docs/{adr,guides}` from `<repoRoot>/docs/{adr,guides}`.
  * Every source is transformed before anything is deleted, so a failing file leaves the previous output intact.
  * @returns the synced files with their title and site route, sorted by repo-relative path
- * @throws {Error} if a source name is not canonical, or a generated directory, or any directory above it inside the site, is a link
+ * @throws {Error} if a source root is missing, a source name is not canonical, or a generated directory, or any directory above it inside the site, is a link
  */
 export async function syncDocs({ repoRoot, siteRoot }) {
   const sources = await listSyncedSources(repoRoot);
