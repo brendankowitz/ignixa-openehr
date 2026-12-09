@@ -13,9 +13,11 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 
 /// <summary>
 /// All data of one tenant. Every public member holds the tenant's lock for its whole duration, so a read sees a commit
-/// entirely or not at all and concurrent commits are serialised. A commit validates everything and builds every
-/// serialised artefact (versions, contribution) and its result before it changes anything, so a failed precondition
-/// or an exception leaves the state untouched.
+/// entirely or not at all and concurrent commits are serialised. A commit first captures every serialised artefact
+/// (versions, contribution) from the caller's objects, then validates against those captures alone and builds its
+/// result before it changes anything, so a failed precondition or an exception leaves the state untouched. The lock is
+/// reentrant on its thread, so code run by reading a caller's object can commit to the same tenant during the capture;
+/// the checks that follow see what it committed.
 /// </summary>
 internal sealed class TenantState
 {
@@ -38,12 +40,16 @@ internal sealed class TenantState
         {
             ValidateAssociation(contribution, ingestion);
 
-            // Every version is captured before any precondition is checked, and every check that reads content (the
-            // new EHR's modifiability, the subjects) reads the captured snapshot: the caller's data objects are not read
-            // again, so a change to them cannot make a check disagree with what is stored. A payload that cannot be
-            // captured is a programmer error, so it throws before any precondition is looked at.
+            // Everything the commit reads from the caller's RM objects (the versions' data and audits, the contribution
+            // audit) is captured before any precondition is checked, and every check that reads content (the new EHR's
+            // modifiability, the subjects) reads the captured snapshot: from the first check to the last assignment only
+            // store-owned snapshots and the writes' immutable fields are read, so neither a change to the caller's
+            // objects nor code their reads run (which may even commit to this store, the lock being reentrant on its
+            // thread) can make a check disagree with what is stored. A payload that cannot be captured is a programmer
+            // error, so it throws before any precondition is looked at.
             List<StoredVersion> versions =
                 [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
+            StoredContribution stored = StoredContribution.From(contribution, versions);
             CommitResult? failure = CheckContributionUid(contribution)
                 ?? CheckEhr(contribution)
                 ?? CheckModifiable(contribution, versions);
@@ -68,7 +74,6 @@ internal sealed class TenantState
             }
 
             // The last step that can throw: after it, Apply only assigns into the dictionaries.
-            StoredContribution stored = StoredContribution.From(contribution, versions);
             var committed = new CommitResult.Committed(stored.ToRecord());
             Apply(contribution, ingestion, versions, stored);
             return committed;

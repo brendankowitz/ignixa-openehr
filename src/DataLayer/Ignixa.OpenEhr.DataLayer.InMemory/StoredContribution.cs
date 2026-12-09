@@ -21,6 +21,11 @@ internal sealed record StoredContribution(
     IReadOnlyList<(string Uid, VersionedObjectKind Kind)> Versions,
     DateTimeOffset TimeCommitted)
 {
+    /// <summary>
+    /// Captures <paramref name="write"/> with its already captured <paramref name="versions"/>. The caller's audit is
+    /// read here, once, so a commit calls this with the version captures, before its first precondition check.
+    /// </summary>
+    /// <exception cref="OpenEhrJsonException">The audit has no canonical JSON form.</exception>
     public static StoredContribution From(ContributionWrite write, IReadOnlyList<StoredVersion> versions) =>
         new(
             write.Uid,
