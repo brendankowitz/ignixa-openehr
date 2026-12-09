@@ -153,7 +153,9 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         // check and every row then uses the captures, so a change to the caller's objects cannot make a check disagree
         // with what is stored. Capturing outside the lock also means code the caller's objects run while being read
         // (which may itself commit to this store) cannot wait on a lock this commit holds. The result is built here
-        // too, so nothing after the first write can throw except the database.
+        // too, so building it cannot fail after rows are written. Writing can still fail (a database error, a lost
+        // connection, cancellation, or a composition the node index cannot derive); the transaction then rolls the
+        // whole contribution back.
         CapturedVersion[] versions = [.. contribution.Versions.Select(CapturedVersion.From)];
         string auditJson = OpenEhrJson.Serialize(contribution.Audit);
         var committed = new CommitResult.Committed(new ContributionRecord(

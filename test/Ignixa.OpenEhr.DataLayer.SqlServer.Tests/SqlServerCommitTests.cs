@@ -4,8 +4,10 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
+using Microsoft.Data.SqlClient;
 using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
 using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
 
@@ -13,13 +15,75 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 /// <summary>
 /// What a SQL Server commit persists beyond the portable contract: the <c>dbo.Node</c> rows of every live composition
-/// version, in the commit's own tenant, and the exact matching of version uids.
+/// version, in the commit's own tenant, the exact matching of version uids, and that a write failing after earlier
+/// rows were written keeps none of them.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
 {
+    private const int InjectedFailure = 50901;
+
     private static readonly TenantId Tenant = new(1);
     private static readonly TenantId OtherTenant = new(2);
+
+    [SqlServerFact]
+    public async Task GivenNewEhrCommitWhoseFinalCheckpointWriteFails_WhenCommitted_ThenTheErrorSurfacesAndNoRowIsKept()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        await FailCheckpointWritesAsync(database);
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        var subject = new SubjectKey("patients", "rollback-1");
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+        ContributionWrite write = TestWrites.Contribution(
+            ehrId,
+            TestRm.At(0),
+            [
+                TestWrites.CreateEhrStatusVersion(Guid.NewGuid(), subject, TestRm.At(0)),
+                TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(0)),
+            ],
+            new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(0)));
+
+        SqlException failure = await Should.ThrowAsync<SqlException>(() => store.CommitAsync(
+            Tenant, write, TestWrites.Ingestion(receipt, ehrId, compositionUid, TestRm.At(0)), CancellationToken.None));
+
+        failure.Number.ShouldBe(InjectedFailure);
+        (await CountRowsAsync(database, Tenant)).Where(table => table.Rows != 0).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenUpdateCommitWhoseFinalCheckpointWriteFails_WhenCommitted_ThenThePreviousLatestVersionAndIngestionStateRemain()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        SourceVersionKey firstReceipt = TestWrites.SourceVersion(versionId: "1");
+        SourceVersionKey secondReceipt = TestWrites.SourceVersion(versionId: "2");
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, TestRm.At(0)));
+        await CommitAsync(
+            store,
+            Tenant,
+            TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1), "first"),
+            TestWrites.Ingestion(firstReceipt, ehrId, compositionUid, TestRm.At(1)));
+        SourceReceipt pending = await store.RecordFailureAsync(Tenant, secondReceipt, "transient", 5, CancellationToken.None);
+        IReadOnlyList<(string Table, int Rows)> before = await CountRowsAsync(database, Tenant);
+        await FailCheckpointWritesAsync(database);
+
+        SqlException failure = await Should.ThrowAsync<SqlException>(() => store.CommitAsync(
+            Tenant,
+            TestWrites.UpdateComposition(ehrId, compositionUid, 2, TestRm.At(2), "second"),
+            TestWrites.Ingestion(secondReceipt, ehrId, compositionUid, TestRm.At(2)),
+            CancellationToken.None));
+
+        failure.Number.ShouldBe(InjectedFailure);
+        (await CountRowsAsync(database, Tenant)).ShouldBe(before);
+        VersionRecord latest = (await store.GetLatestVersionAsync(Tenant, ehrId, compositionUid, CancellationToken.None))!;
+        latest.Version.ShouldBe(1);
+        latest.Data.ShouldBeOfType<Composition>().Name!.Value.ShouldBe("first");
+        (await store.GetReceiptAsync(Tenant, secondReceipt, CancellationToken.None)).ShouldBe(pending);
+        (await store.GetCheckpointAsync(Tenant, firstReceipt.Resource.SourceEndpoint, CancellationToken.None))
+            .ShouldBe(TestRm.At(1));
+    }
 
     [SqlServerFact]
     public async Task GivenCompositionCreatedUpdatedAndDeleted_WhenCommitted_ThenEachLiveVersionHasNodeRowsFromItsStoredJsonAndNothingElseHasAny()
@@ -110,8 +174,36 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
         (await store.ExistsAsync(Tenant, update.Uid, CancellationToken.None)).ShouldBeFalse();
     }
 
-    private static async Task CommitAsync(SqlServerOpenEhrStore store, TenantId tenant, ContributionWrite write) =>
-        (await store.CommitAsync(tenant, write, null, CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
+    private static async Task CommitAsync(
+        SqlServerOpenEhrStore store, TenantId tenant, ContributionWrite write, IngestionWrite? ingestion = null) =>
+        (await store.CommitAsync(tenant, write, ingestion, CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
+
+    // The checkpoint is the commit's last write, so failing it fails the commit after every other row was written.
+    // The trigger exists only in the test's own database.
+    private static Task FailCheckpointWritesAsync(string database) =>
+        TestSql.ExecuteAsync(
+            database,
+            """
+            CREATE TRIGGER dbo.TR_IngestionCheckpoint_InjectedFailure ON dbo.IngestionCheckpoint AFTER INSERT, UPDATE
+            AS THROW 50901, N'Injected checkpoint failure.', 1;
+            """);
+
+    private static Task<IReadOnlyList<(string Table, int Rows)>> CountRowsAsync(string database, TenantId tenant) =>
+        TestSql.QueryAsync(
+            database,
+            """
+            SELECT 'Ehr', COUNT(*) FROM dbo.Ehr WHERE TenantId = @tenantId
+            UNION ALL SELECT 'SubjectLink', COUNT(*) FROM dbo.SubjectLink WHERE TenantId = @tenantId
+            UNION ALL SELECT 'VersionedObject', COUNT(*) FROM dbo.VersionedObject WHERE TenantId = @tenantId
+            UNION ALL SELECT 'Contribution', COUNT(*) FROM dbo.Contribution WHERE TenantId = @tenantId
+            UNION ALL SELECT 'ObjectVersion', COUNT(*) FROM dbo.ObjectVersion WHERE TenantId = @tenantId
+            UNION ALL SELECT 'Node', COUNT(*) FROM dbo.Node WHERE TenantId = @tenantId
+            UNION ALL SELECT 'IngestionReceipt', COUNT(*) FROM dbo.IngestionReceipt WHERE TenantId = @tenantId
+            UNION ALL SELECT 'IngestionAssociation', COUNT(*) FROM dbo.IngestionAssociation WHERE TenantId = @tenantId
+            UNION ALL SELECT 'IngestionCheckpoint', COUNT(*) FROM dbo.IngestionCheckpoint WHERE TenantId = @tenantId;
+            """,
+            reader => (reader.GetString(0), reader.GetInt32(1)),
+            ("@tenantId", tenant.Value));
 
     private async Task<(string Database, SqlServerOpenEhrStore Store)> CreateStoreAsync()
     {
