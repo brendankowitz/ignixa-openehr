@@ -27,9 +27,15 @@ public interface IVersionedObjectStore
     /// Gets the version whose uid equals <paramref name="versionUid"/> exactly, or null if there is none in the EHR.
     /// Uids are compared ordinally, as whole strings: the object id and the creating system id must match the stored
     /// uid character for character, so callers pass the object id in its canonical lower-case <c>D</c> form (as the
-    /// server assigns it), and a creating system id in another case names no version.
+    /// server assigns it), and a creating system id in another case names no version. <paramref name="versionUid"/>'s
+    /// value is read once. A valid OBJECT_VERSION_ID that cannot name a stored version is not an error but null: one whose
+    /// object id is not a UUID (an ISO OID or internet id), or that is a branch version (<c>trunk.branch.version</c>),
+    /// since only trunk versions of UUID-identified objects are stored.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="tenantId"/> is the default value; or <paramref name="versionUid"/>'s value is null or not a valid
+    /// OBJECT_VERSION_ID (<see cref="ObjectVersionId.TryParse"/>).
+    /// </exception>
     Task<VersionRecord?> GetVersionAsync(
         TenantId tenantId, Guid ehrId, ObjectVersionId versionUid, CancellationToken cancellationToken);
 

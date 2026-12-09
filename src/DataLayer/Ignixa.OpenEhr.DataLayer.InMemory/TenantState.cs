@@ -117,6 +117,8 @@ internal sealed class TenantState
         }
     }
 
+    // The selector is a valid OBJECT_VERSION_ID (checked by the caller). One whose object id is not a UUID names no
+    // stored object; a branch version matches no stored uid, since only trunk versions are stored.
     public VersionRecord? GetVersion(Guid ehrId, ObjectVersionId versionUid)
     {
         lock (_gate)
