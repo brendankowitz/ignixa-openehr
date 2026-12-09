@@ -60,12 +60,15 @@ does not govern the framework's own allocation of an exception before the parser
 Each validation allows 100,000 work units by default, shared across constraint attributes,
 collection traversal, alternative match attempts, occurrence assignment (setup, graph
 allocation, and searches), structural uniqueness, slot assertions, quantity rows, and scans of
-caller-supplied exact-membership lists. Parsed membership lists are indexed and cost no extra units.
+caller-supplied exact-membership lists. Text work adds one unit per 64 UTF-16 code units (rounded up)
+for text lookups, comparisons and lexical checks, including node and archetype metadata, quantity units,
+temporal values and structural uniqueness. Parsed lists avoid a scan: string and code lookups pay for the
+submitted text once; sorted ordinal rows pay for both symbol fields at the binary-search comparison
+ceiling. Caller-supplied lists pay text work per comparison in addition to the per-entry charge.
 Before each regex match, the validator charges one unit plus one per 64 UTF-16 code units of input
 (rounded up), for both primitive values and slot assertions. This bounds aggregate match work in
 the same work units as traversal; it is not a deadline or a bound on cold pattern compilation.
-ISO 8601 parsing, archetype id parsing, and hashing are not size-debited. Reference preflight
-and on-demand resolution use the same limit:
+Reference preflight and on-demand resolution use the same limit:
 one unit per declaration visited in preflight, reference followed, target path step, and
 candidate attribute or child inspected, plus one unit per character of each target path parsed.
 Attribute descent uses the selected declaration directly; by-name descent uses an immutable

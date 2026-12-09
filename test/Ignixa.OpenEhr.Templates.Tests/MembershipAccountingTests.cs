@@ -22,6 +22,41 @@ public class MembershipAccountingTests
     public static TheoryData<string> Kinds => ["string", "integer", "real", "code", "ordinal"];
 
     [Theory]
+    [InlineData("string", false)]
+    [InlineData("string", true)]
+    [InlineData("code", false)]
+    [InlineData("code", true)]
+    [InlineData("terminology", false)]
+    [InlineData("ordinal", false)]
+    [InlineData("ordinal", true)]
+    public void GivenLongTextWithASmallBudget_WhenCheckingMembership_ThenValidationReportsWorkExhaustion(string kind, bool supplied)
+    {
+        var text = new string('a', 4096);
+        var (constraint, value) = kind switch
+        {
+            "code" => Fixed(kind, "local|" + text),
+            "terminology" => Fixed("code", text + "|at0001"),
+            "ordinal" => Fixed(kind, "1|local|" + text),
+            _ => Fixed(kind, text),
+        };
+        var (template, composition) = Host(constraint, value);
+        if (supplied)
+        {
+            template = WithSuppliedLists(template);
+        }
+
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 64 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/context/other_context[at0010]/item[at0011]/value" + (kind switch
+        {
+            "code" or "terminology" => "/defining_code",
+            "ordinal" => "",
+            _ => "/value",
+        }));
+        issue.Message.ShouldBe(WorkLimitMessage);
+    }
+
+    [Theory]
     [MemberData(nameof(Kinds))]
     public void GivenACallerSuppliedList_WhenTheLastEntryIsTheMatch_ThenEveryEntryExaminedIsDebited(string kind)
     {
@@ -43,12 +78,13 @@ public class MembershipAccountingTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    public void GivenAParsedList_WhenItGrows_ThenTheIndexKeepsTheWorkIndependentOfItsSize(string kind)
+    public void GivenAParsedList_WhenItGrows_ThenTheIndexAvoidsChargingAScan(string kind)
     {
         var long_ = Need(kind, Entries, matchIndex: Entries - 1, supplied: false);
         var short_ = Need(kind, 1, matchIndex: 0, supplied: false);
 
-        long_.ShouldBe(short_);
+        // An ordinal probe compares two text fields; twelve rows allow three more probes than one row.
+        (long_ - short_).ShouldBe(kind == "ordinal" ? 6 : 0);
     }
 
     [Theory]

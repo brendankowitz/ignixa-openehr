@@ -8,7 +8,7 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 public class RmUniquenessTests
 {
     [Fact]
-    public void GivenDistinctStrings_WhenAdding_ThenEachPriorMemberCostsOneUnit()
+    public void GivenDistinctStrings_WhenAdding_ThenEachPriorMemberCostsOneComparisonPlusTextWork()
     {
         long spent = 0;
         var uniqueness = new RmUniqueness(units => spent += units);
@@ -16,9 +16,9 @@ public class RmUniquenessTests
         uniqueness.Add("a").ShouldBe(true);
         spent.ShouldBe(0);
         uniqueness.Add("b").ShouldBe(true);
-        spent.ShouldBe(1);
+        spent.ShouldBe(2);
         uniqueness.Add("c").ShouldBe(true);
-        spent.ShouldBe(3);
+        spent.ShouldBe(6);
     }
 
     [Fact]
@@ -30,8 +30,8 @@ public class RmUniquenessTests
 
         uniqueness.Add(new List<string> { "a", "c" }).ShouldBe(true);
 
-        // The list pair, then both elements.
-        spent.ShouldBe(3);
+        // The list pair and both elements, plus text work for the differing element.
+        spent.ShouldBe(4);
     }
 
     [Fact]
@@ -43,8 +43,8 @@ public class RmUniquenessTests
 
         uniqueness.Add(new Dictionary<string, string> { ["y"] = "2", ["x"] = "1" }).ShouldBe(false);
 
-        // The map pair, its two entries, then one comparison per value.
-        spent.ShouldBe(5);
+        // The map pair, its two entries, four key operations, then one comparison per value.
+        spent.ShouldBe(9);
     }
 
     [Fact]
@@ -78,8 +78,8 @@ public class RmUniquenessTests
 
         uniqueness.Add(Map(5)).ShouldBe(false);
 
-        // The map pair, its five entries, then one comparison per value.
-        debits.ShouldBe([1L, 5L, 1L, 1L, 1L, 1L, 1L]);
+        // The map pair, its five entries, then key insertions and lookups and value (including text) comparisons.
+        debits.ShouldBe([1L, 5L, .. Enumerable.Repeat(1L, 20)]);
     }
 
     [Fact]

@@ -112,7 +112,7 @@ public class TemplateValidatorTests
         composition.Content = [NamedSection("both"), NamedSection("first")];
         TemplateValidator.Validate(composition, template).ShouldBeEmpty();
 
-        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 27 }).ShouldHaveSingleItem();
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 43 }).ShouldHaveSingleItem();
 
         issue.Path.ShouldBe("/content[at0001][1]/name/value");
         issue.Code.ShouldBe("unsupported-constraint");
@@ -190,7 +190,8 @@ public class TemplateValidatorTests
         composition.Content = [NamedSection("both"), NamedSection("first")];
         TemplateValidator.Validate(composition, template).ShouldBeEmpty();
 
-        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 64 }).ShouldHaveSingleItem();
+        int need = WorkProbe.SmallestSufficientBudget(composition, template);
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = need - 1 }).ShouldHaveSingleItem();
 
         issue.Path.ShouldBe("/content");
         issue.Code.ShouldBe("unsupported-constraint");
@@ -201,7 +202,8 @@ public class TemplateValidatorTests
     {
         var template = Fixtures.ParseXml(Template(Attribute("name", "") + Attribute("content", "")));
 
-        var issue = TemplateValidator.Validate(Root(), template, new() { MaxWorkUnits = 4 }).ShouldHaveSingleItem();
+        int need = WorkProbe.SmallestSufficientBudget(Root(), template);
+        var issue = TemplateValidator.Validate(Root(), template, new() { MaxWorkUnits = need - 1 }).ShouldHaveSingleItem();
 
         issue.Path.ShouldBe("/content");
         issue.Code.ShouldBe("unsupported-constraint");
@@ -214,7 +216,8 @@ public class TemplateValidatorTests
         var composition = Root();
         composition.Content = [NamedSection("one"), NamedSection("two")];
 
-        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 5 }).ShouldHaveSingleItem();
+        int need = WorkProbe.SmallestSufficientBudget(composition, template);
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = need - 1 }).ShouldHaveSingleItem();
 
         issue.Path.ShouldBe("/content");
         issue.Code.ShouldBe("unsupported-constraint");
@@ -235,8 +238,9 @@ public class TemplateValidatorTests
     public void GivenAWorkBudgetSharedByTwoValidations_WhenTheirCombinedWorkExceedsIt_ThenTheSecondStops()
     {
         var template = Fixtures.ParseXml(Template(Attribute("name", "") + Attribute("content", "")));
-        var options = new TemplateValidationOptions { MaxWorkUnits = 5 };
-        var sharedBudget = new TemplateValidationWorkBudget(9);
+        int need = WorkProbe.SmallestSufficientBudget(Root(), template);
+        var options = new TemplateValidationOptions { MaxWorkUnits = need };
+        var sharedBudget = new TemplateValidationWorkBudget(2 * need - 1);
 
         TemplateValidator.Validate(sharedBudget, Root(), template, options).ShouldBeEmpty();
         var issue = TemplateValidator.Validate(sharedBudget, Root(), template, options).ShouldHaveSingleItem();

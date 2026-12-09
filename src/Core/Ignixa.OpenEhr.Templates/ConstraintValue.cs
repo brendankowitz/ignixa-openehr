@@ -3,7 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Runtime.CompilerServices;
+using System.Numerics;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Rm;
 using RmCodePhrase = Ignixa.OpenEhr.Rm.CodePhrase;
@@ -53,19 +53,41 @@ internal static class ConstraintValue
             (CComplexObject { Children.Count: > 0 }, _) when !RmTypeRegistry.TryGetByClrType(value.GetType(), out _) =>
                 Unsupported("A scalar cannot have constrained RM attributes."),
             (CComplexObject complex, string lexical) when TemporalConstraint.IsNamedType(complex.RmTypeName) =>
-                TemporalConstraint.CheckNamed(complex.RmTypeName, lexical),
+                CheckNamedTemporal(complex.RmTypeName, lexical, spendWork),
             _ => null,
         };
 
-    public static bool HasValidTemporalValue(object value) =>
-        value switch
+    private static (string Code, string Message)? CheckNamedTemporal(string name, string value, Action<long> spendWork)
+    {
+        // ISO8601 (without a suffix) can try multiple representations, a fixed number of parses.
+        spendWork(TextWork.Units(value));
+        return TemporalConstraint.CheckNamed(name, value);
+    }
+
+    public static bool HasValidTemporalValue(object value, Action<long> spendWork)
+    {
+        var lexical = value switch
         {
-            DvDate date => Iso8601Date.TryParse(date.Value, out _),
-            DvDateTime dateTime => Iso8601DateTime.TryParse(dateTime.Value, out _),
-            DvTime time => Iso8601Time.TryParse(time.Value, out _),
-            DvDuration duration => Iso8601Duration.TryParse(duration.Value, out _),
+            DvDate date => date.Value,
+            DvDateTime dateTime => dateTime.Value,
+            DvTime time => time.Value,
+            DvDuration duration => duration.Value,
+            _ => null,
+        };
+        if (lexical is not null)
+        {
+            spendWork(TextWork.Units(lexical));
+        }
+
+        return value switch
+        {
+            DvDate => Iso8601Date.TryParse(lexical, out _),
+            DvDateTime => Iso8601DateTime.TryParse(lexical, out _),
+            DvTime => Iso8601Time.TryParse(lexical, out _),
+            DvDuration => Iso8601Duration.TryParse(lexical, out _),
             _ => true,
         };
+    }
 
     /// <summary>
     /// Evaluates each slot assertion in turn, debiting one unit for every assertion examined through
@@ -131,6 +153,7 @@ internal static class ConstraintValue
             case CString text when value is string lexical:
                 return CheckString(lexical, text, spendWork, acceptPatternText);
             case CTemporal or CDuration when value is string lexical:
+                spendWork(TextWork.Units(lexical));
                 return TemporalConstraint.Check(lexical, constraint);
             case CInteger integer when TryInteger(value, out var number) && IntegerMatches(number, integer, spendWork):
             case CReal real when value is double realNumber && double.IsFinite(realNumber)
@@ -167,9 +190,9 @@ internal static class ConstraintValue
                 return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
             }
 
-            if (!(acceptPatternText && value == pattern))
+            if (!(acceptPatternText && TextWork.EqualsOrdinal(value, pattern, spendWork)))
             {
-                spendWork(1 + (value.Length + 63L) / 64);
+                spendWork(1 + TextWork.Units(value));
                 if (!regex.IsMatch(value))
                 {
                     return ("primitive", "The text does not match the required pattern.");
@@ -177,7 +200,8 @@ internal static class ConstraintValue
             }
         }
 
-        return constraint.List.Count == 0 || constraint.ListOpen is true || IsListed(constraint.List, value, spendWork)
+        return constraint.List.Count == 0 || constraint.ListOpen is true
+            || IsListed(constraint.List, value, spendWork, TextWork.Units(value))
             ? null : ("primitive", "The text is not in the permitted list.");
     }
 
@@ -186,17 +210,24 @@ internal static class ConstraintValue
     /// equality (ordinal for strings). A parsed list is indexed once, so the lookup needs no linear scan; a list the
     /// caller supplied is read as supplied, so later changes to it count, and each entry examined costs one unit.
     /// </summary>
-    private static bool IsListed<T>(IReadOnlyList<T> list, T value, Action<long> spendWork)
+    private static bool IsListed<T>(IReadOnlyList<T> list, T value, Action<long> spendWork, long textUnits = 0)
     {
         if (list is IndexedList<T> indexed)
         {
+            if (textUnits != 0)
+            {
+                // Reserve the maximum binary-search comparisons before entering the runtime search.
+                var probes = indexed.IsOrdered ? BitOperations.Log2((uint)indexed.Count) + 1 : 1;
+                spendWork(textUnits * probes);
+            }
+
             return indexed.ContainsMember(value);
         }
 
         var comparer = EqualityComparer<T>.Default;
         foreach (var entry in list)
         {
-            spendWork(1);
+            spendWork(1 + textUnits);
             if (comparer.Equals(entry, value))
             {
                 return true;
@@ -229,8 +260,8 @@ internal static class ConstraintValue
     private static (string Code, string Message)? CheckCode(CCodePhrase constraint, RmCodePhrase value, Action<long> spendWork) =>
         !string.IsNullOrEmpty(value.CodeString)
         && !string.IsNullOrEmpty(value.TerminologyId?.Value)
-        && (constraint.TerminologyId is null || constraint.TerminologyId == value.TerminologyId.Value)
-        && (constraint.CodeList.Count == 0 || IsListed(constraint.CodeList, value.CodeString, spendWork))
+        && (constraint.TerminologyId is null || TextWork.EqualsOrdinal(value.TerminologyId.Value, constraint.TerminologyId, spendWork))
+        && (constraint.CodeList.Count == 0 || IsListed(constraint.CodeList, value.CodeString, spendWork, TextWork.Units(value.CodeString)))
             ? null : ("code-phrase", "The terminology or code is not permitted.");
 
     private static (string Code, string Message)? CheckQuantity(CDvQuantity constraint, DvQuantity value, Action<long> spendWork)
@@ -255,7 +286,7 @@ internal static class ConstraintValue
         foreach (var row in rows)
         {
             spendWork(1);
-            if (QuantityMatches(row, value))
+            if (QuantityMatches(row, value, spendWork))
             {
                 return true;
             }
@@ -264,9 +295,9 @@ internal static class ConstraintValue
         return false;
     }
 
-    private static bool QuantityMatches(CQuantityItem item, DvQuantity value) =>
-        item.Units == value.Units
-        && (item.UnitsSystem is null || item.UnitsSystem == value.UnitsSystem)
+    private static bool QuantityMatches(CQuantityItem item, DvQuantity value, Action<long> spendWork) =>
+        TextWork.EqualsOrdinal(value.Units, item.Units, spendWork)
+        && (item.UnitsSystem is null || TextWork.EqualsOrdinal(value.UnitsSystem, item.UnitsSystem, spendWork))
         && InRange(value.Magnitude, item.Magnitude)
         && (value.Precision is not { } precision || InRange(precision, item.Precision));
 
@@ -275,7 +306,8 @@ internal static class ConstraintValue
         && !string.IsNullOrEmpty(code.CodeString)
         && !string.IsNullOrEmpty(code.TerminologyId?.Value)
         && (constraint.List.Count == 0
-            || IsListed(constraint.List, new Ordinal(value.Value, new CodePhrase(code.TerminologyId.Value, code.CodeString)), spendWork))
+            || IsListed(constraint.List, new Ordinal(value.Value, new CodePhrase(code.TerminologyId.Value, code.CodeString)), spendWork,
+                TextWork.Units(code.TerminologyId.Value) + TextWork.Units(code.CodeString)))
             ? null : ("ordinal", "The ordinal value and symbol are not permitted together.");
 
     private static (string Code, string Message) Unsupported(string message) => ("unsupported-constraint", message);

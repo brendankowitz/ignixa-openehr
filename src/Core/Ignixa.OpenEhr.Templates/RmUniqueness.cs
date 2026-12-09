@@ -68,7 +68,19 @@ internal sealed class RmUniqueness(Action<long> spendWork, int localLimit = 100_
             }
         }
 
-        if (left is string or Uri or bool or char or byte or int or long or float or double or decimal or Enum)
+        if (left is string leftText && right is string rightText)
+        {
+            spendWork(Math.Max(TextWork.Units(leftText), TextWork.Units(rightText)));
+            return string.Equals(leftText, rightText, StringComparison.Ordinal);
+        }
+
+        if (left is Uri leftUri && right is Uri rightUri)
+        {
+            spendWork(TextWork.Units(leftUri.OriginalString) + TextWork.Units(rightUri.OriginalString));
+            return leftUri.Equals(rightUri);
+        }
+
+        if (left is bool or char or byte or int or long or float or double or decimal or Enum)
         {
             return left.Equals(right);
         }
@@ -189,6 +201,7 @@ internal sealed class RmUniqueness(Action<long> spendWork, int localLimit = 100_
                 return null;
             }
 
+            spendWork(TextWork.Units(key));
             byKey.Add(key, entry.Value);
         }
 
@@ -199,6 +212,7 @@ internal sealed class RmUniqueness(Action<long> spendWork, int localLimit = 100_
                 return null;
             }
 
+            spendWork(TextWork.Units(key));
             if (!byKey.TryGetValue(key, out var value))
             {
                 return false;

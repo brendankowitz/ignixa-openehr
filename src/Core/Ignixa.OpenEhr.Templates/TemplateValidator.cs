@@ -124,8 +124,6 @@ public static class TemplateValidator
 
     private static string? NodeId(object? value) => (value as Locatable)?.ArchetypeNodeId;
 
-    private static string? PathId(object value) => NodeId(value) is { } id && OperationalTemplate.IsNodeId(id) ? id : null;
-
     private static bool Conforms(object value, RmTypeInfo? type, string expected, CObject constraint)
     {
         if (type is null)
@@ -148,10 +146,6 @@ public static class TemplateValidator
         Conforms(value, type, node.Effective.RmTypeName, node.Effective)
         && (ReferenceEquals(node.UseSite, node.Effective) || Conforms(value, type, node.UseSite.RmTypeName, node.Effective));
 
-    private static bool MatchesId(object value, TemplateNode node) =>
-        node.Effective is ArchetypeSlot || node.NodeId is null || value is not Locatable locatable
-        || locatable.ArchetypeNodeId == node.NodeId;
-
 #pragma warning disable CA1064 // Internal unwind caught by Validate and converted to a finding.
     private sealed class WorkBudgetExceededException(DiagnosticPath path) : Exception
     {
@@ -171,7 +165,8 @@ public static class TemplateValidator
 
         public virtual void Add(DiagnosticPath path, string code, DiagnosticText message) => Items.Add((path, code, message));
 
-        public bool ContainsPath(DiagnosticPath path) => Items.Exists(item => path.SameLocation(item.Path));
+        public bool ContainsPath(DiagnosticPath path, Action<long> spendWork) =>
+            Items.Exists(item => path.SameLocation(item.Path, spendWork));
 
         public void Adopt(Findings branch, CancellationToken cancellationToken)
         {
@@ -237,7 +232,7 @@ public static class TemplateValidator
                 return;
             }
 
-            if (!MatchesId(value, node))
+            if (!MatchesId(value, node, path))
             {
                 issues.Add(path.Child("archetype_node_id"), "node-id", "The node id does not match the OPT constraint.");
                 return;
@@ -276,15 +271,17 @@ public static class TemplateValidator
                     CheckAttribute(value, type, node, attribute, attributePath, issues);
                 }
 
-                if (!ConstraintValue.HasValidTemporalValue(value))
+                if (value is DvDate or DvDateTime or DvTime or DvDuration)
                 {
                     var lexicalPath = path.Child("value");
-
-                    // The duplicate-finding scan reads every finding this branch holds so far.
-                    SpendWork(lexicalPath, issues.Count);
-                    if (!issues.ContainsPath(lexicalPath))
+                    if (!ConstraintValue.HasValidTemporalValue(value, units => SpendWork(lexicalPath, units)))
                     {
-                        issues.Add(lexicalPath, "temporal", "The RM value is not valid ISO 8601 text.");
+                        // The duplicate-finding scan reads every finding this branch holds so far.
+                        SpendWork(lexicalPath, issues.Count);
+                        if (!issues.ContainsPath(lexicalPath, units => SpendWork(lexicalPath, units)))
+                        {
+                            issues.Add(lexicalPath, "temporal", "The RM value is not valid ISO 8601 text.");
+                        }
                     }
                 }
             }
@@ -309,7 +306,28 @@ public static class TemplateValidator
             }
         }
 
-        private static void CheckDetails(Locatable value, string archetypeId, string? expectedTemplateId, DiagnosticPath path, Findings issues)
+        private bool MatchesId(object value, TemplateNode node, DiagnosticPath path) =>
+            node.Effective is ArchetypeSlot || node.NodeId is null || value is not Locatable locatable
+            || TextWork.EqualsOrdinal(locatable.ArchetypeNodeId, node.NodeId, units => SpendWork(path, units));
+
+        private string? PathId(object value, DiagnosticPath path)
+        {
+            if (NodeId(value) is not { } id)
+            {
+                return null;
+            }
+
+            SpendWork(path, TextWork.Units(id));
+            return OperationalTemplate.IsNodeId(id) ? id : null;
+        }
+
+        private string? SlotClass(string id, DiagnosticPath path)
+        {
+            SpendWork(path, TextWork.Units(id));
+            return OperationalTemplate.ArchetypeClass(id);
+        }
+
+        private void CheckDetails(Locatable value, string archetypeId, string? expectedTemplateId, DiagnosticPath path, Findings issues)
         {
             var detailsPath = path.Child("archetype_details");
             if (value.ArchetypeDetails is not { } details)
@@ -318,16 +336,18 @@ public static class TemplateValidator
                 return;
             }
 
-            if (details.ArchetypeId?.Value != archetypeId)
+            if (!TextWork.EqualsOrdinal(details.ArchetypeId?.Value, archetypeId, units => SpendWork(detailsPath, units)))
             {
                 issues.Add(detailsPath.Child("archetype_id"), "archetype-id", "The archetype details do not identify the expected archetype.");
             }
 
-            if (expectedTemplateId is not null && details.TemplateId?.Value != expectedTemplateId)
+            if (expectedTemplateId is not null
+                && !TextWork.EqualsOrdinal(details.TemplateId?.Value, expectedTemplateId, units => SpendWork(detailsPath, units)))
             {
                 issues.Add(detailsPath.Child("template_id"), "template-id", "The template id does not match the OPT.");
             }
 
+            SpendWork(detailsPath, TextWork.Units(details.RmVersion));
             if (string.IsNullOrWhiteSpace(details.RmVersion))
             {
                 issues.Add(detailsPath.Child("rm_version"), "archetype-details", "Archetype details must contain an RM version.");
@@ -336,14 +356,15 @@ public static class TemplateValidator
 
         private void CheckSlot(object value, ArchetypeSlot slot, DiagnosticPath path, Findings issues)
         {
-            if (value is not Locatable locatable || NodeId(value) is not { } id || OperationalTemplate.ArchetypeClass(id) is not { } rmClass)
+            if (value is not Locatable locatable || NodeId(value) is not { } id || SlotClass(id, path) is not { } rmClass)
             {
                 issues.Add(path, "slot", "An archetype slot requires a locatable with an archetype id.");
                 return;
             }
 
             // Slot type matching already checks RM conformance; the id names the concrete class without generic arguments.
-            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var type) || rmClass != type.RmGenericName)
+            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var type)
+                || !TextWork.EqualsOrdinal(rmClass, type.RmGenericName, units => SpendWork(path, units)))
             {
                 issues.Add(path, "slot", "The archetype id RM class does not match the runtime RM type.");
                 return;
@@ -398,7 +419,7 @@ public static class TemplateValidator
                 }
                 else if (descent.Nodes.Count != 0)
                 {
-                    var valuePath = PathId(value) is { } id ? path.Predicate(id) : path;
+                    var valuePath = PathId(value, path) is { } id ? path.Predicate(id) : path;
                     Match(value, descent.Nodes, valuePath, single: true, issues,
                         acceptPatternText: owner is Activity && member.Name == "action_archetype_id");
                 }
@@ -432,8 +453,9 @@ public static class TemplateValidator
                     memberCount++;
                 }
 
-                if (item is not null && PathId(item) is { } id)
+                if (item is not null && PathId(item, path) is { } id)
                 {
+                    SpendWork(path, 2 * TextWork.Units(id));
                     idCounts[id] = (idCounts.GetValueOrDefault(id).Total + 1, 0);
                 }
             }
@@ -458,8 +480,9 @@ public static class TemplateValidator
                 }
 
                 DiagnosticPath itemPath;
-                if (PathId(item) is { } id)
+                if (PathId(item, path) is { } id)
                 {
+                    SpendWork(path, 2 * TextWork.Units(id));
                     var (total, seen) = idCounts[id];
                     itemPath = path.Predicate(id);
                     if (total > 1)
@@ -522,7 +545,7 @@ public static class TemplateValidator
                 }
 
                 typeMatched = true;
-                if (!MatchesId(value, node))
+                if (!MatchesId(value, node, path))
                 {
                     continue;
                 }
