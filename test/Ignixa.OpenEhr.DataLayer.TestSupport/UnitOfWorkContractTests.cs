@@ -201,6 +201,71 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBeNull();
     }
 
+    // The stored content's uid is the version uid (ADR 2612): a store refuses content whose root uid disagrees with it,
+    // whatever changed it after the write was built, rather than storing it or stamping it silently.
+    [Theory]
+    [InlineData(ContentUidChange.AnotherObjectsVersion)]
+    [InlineData(ContentUidChange.Removed)]
+    [InlineData(ContentUidChange.HierObjectIdWithTheVersionUidText)]
+    public async Task GivenCompositionWhoseUidIsChangedAfterTheWriteWasBuilt_WhenCommitted_ThenThrowsArgumentExceptionAndNothingIsApplied(
+        ContentUidChange change)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA);
+        EhrRecord before = (await stores.Ehrs.GetAsync(Tenant1, ehr.EhrId, CancellationToken.None)).ShouldNotBeNull();
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite write = TestWrites.CreateComposition(ehr.EhrId, compositionUid, TestRm.At(1));
+
+        ChangeContentUid(write.Versions[0], change);
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None));
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.ExistsAsync(Tenant1, write.Uid, CancellationToken.None)).ShouldBeFalse();
+        (await stores.Ehrs.GetAsync(Tenant1, ehr.EhrId, CancellationToken.None)).ShouldBe(before);
+        (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, ehr.StatusUid, CancellationToken.None))
+            .ShouldNotBeNull().Version.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(ContentUidChange.AnotherObjectsVersion)]
+    [InlineData(ContentUidChange.PrecedingVersion)]
+    [InlineData(ContentUidChange.Removed)]
+    public async Task GivenEhrStatusWhoseUidIsChangedAfterTheWriteWasBuilt_WhenCommitted_ThenThrowsArgumentExceptionAndNothingIsApplied(
+        ContentUidChange change)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA);
+        ContributionWrite write = TestWrites.UpdateEhrStatus(ehr.EhrId, ehr.StatusUid, 2, SubjectB, TestRm.At(1));
+
+        ChangeContentUid(write.Versions[0], change);
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None));
+        VersionRecord status = (await stores.VersionedObjects.GetLatestVersionAsync(
+            Tenant1, ehr.EhrId, ehr.StatusUid, CancellationToken.None)).ShouldNotBeNull();
+        status.Version.ShouldBe(1);
+        (await stores.Contributions.ExistsAsync(Tenant1, write.Uid, CancellationToken.None)).ShouldBeFalse();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(ehr.EhrId);
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectB, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenNewEhrWhoseStatusUidIsRemovedAfterTheWriteWasBuilt_WhenCommitted_ThenThrowsArgumentExceptionAndNoEhrIsCreated()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        ContributionWrite write = NewEhrWithStatus(ehrId, TestRm.EhrStatus(SubjectA));
+
+        ChangeContentUid(write.Versions[0], ContentUidChange.Removed);
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None));
+        (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBeNull();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.ExistsAsync(Tenant1, write.Uid, CancellationToken.None)).ShouldBeFalse();
+    }
+
     // SQL Server's '=' ignores trailing spaces (even under a BIN2 collation), so a SQL store must compare these keys
     // another way (a length check, or a varbinary or hash column).
     [Theory]
@@ -876,6 +941,21 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         CommitResult.AlreadyDeleted deleted = result.ShouldBeOfType<CommitResult.AlreadyDeleted>();
         deleted.VersionedObjectUid.ShouldBe(versionedObjectUid);
         return deleted.LatestVersionUid.Value!;
+    }
+
+    // Replaces the content's root uid after the write was built, which the write cannot see.
+    private static void ChangeContentUid(VersionWrite version, ContentUidChange change)
+    {
+        Locatable data = version.Data.ShouldNotBeNull();
+        ObjectVersionId uid = version.Uid;
+        data.Uid = change switch
+        {
+            ContentUidChange.AnotherObjectsVersion => TestRm.VersionId(Guid.NewGuid(), uid.TrunkVersion),
+            ContentUidChange.PrecedingVersion => version.ExpectedPrecedingVersionUid.ShouldNotBeNull(),
+            ContentUidChange.Removed => null,
+            ContentUidChange.HierObjectIdWithTheVersionUidText => new HierObjectId { Value = uid.Value },
+            _ => throw new ArgumentOutOfRangeException(nameof(change), change, "Unknown content uid change."),
+        };
     }
 
     // The status version is built from the content alone: the subject link must come from what the stored status names.

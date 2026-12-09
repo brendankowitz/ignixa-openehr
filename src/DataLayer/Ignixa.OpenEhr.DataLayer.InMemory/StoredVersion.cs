@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// builds fresh instances. <see cref="EhrIsModifiable"/> (the EHR_STATUS <c>is_modifiable</c>, false for compositions)
 /// and <see cref="Subject"/> (the subject the status names, null for compositions) are read from the stored JSON
 /// itself, not from the writer's data object, which the caller may still change: the modifiability check, the subject
-/// uniqueness check and the subject link therefore always agree with the status that is stored.
+/// uniqueness check and the subject link therefore always agree with the status that is stored. The same snapshot's
+/// root uid must be the version uid (<see cref="From"/>), so the stored content and the version index name one identity.
 /// </summary>
 internal sealed record StoredVersion(
     string Uid,
@@ -36,17 +37,28 @@ internal sealed record StoredVersion(
     /// <summary>Captures <paramref name="write"/> as part of the contribution <paramref name="contributionUid"/>.</summary>
     /// <exception cref="OpenEhrJsonException">The audit or data has no canonical JSON form.</exception>
     /// <exception cref="ArgumentException">
-    /// The status was changed after the write was built so that its subject external reference lacks a namespace or
-    /// id value.
+    /// The data's root uid, as captured, is not an OBJECT_VERSION_ID equal to the version uid; or the status was changed
+    /// after the write was built so that its subject external reference lacks a namespace or id value.
     /// </exception>
     public static StoredVersion From(Guid contributionUid, Guid ehrId, VersionWrite write)
     {
         // The data is read once and serialised once; everything else about it is read back from that JSON.
         Locatable? data = write.Data;
         string? dataJson = data is null ? null : OpenEhrJson.Serialize(data);
-        EhrStatus? status = write.Kind == VersionedObjectKind.EhrStatus && dataJson is not null
-            ? OpenEhrJson.Deserialize<EhrStatus>(dataJson)
-            : null;
+        Locatable? snapshot = dataJson is null ? null : ReadData(write.Kind, dataJson);
+        string uid = write.Uid.Value!;
+
+        // ADR 2612: the stored content's uid is the version uid, so a reader of the content and of the version index
+        // sees one identity. The caller stamps it; content that disagrees (or names none) is refused, not restamped.
+        if (snapshot is not null
+            && !(snapshot.Uid is ObjectVersionId contentUid && string.Equals(contentUid.Value, uid, StringComparison.Ordinal)))
+        {
+            throw new ArgumentException(
+                "The data's root uid is not the version uid: it must be an OBJECT_VERSION_ID with the same value.",
+                nameof(write));
+        }
+
+        EhrStatus? status = snapshot as EhrStatus;
         SubjectKey? subject = null;
         if (status is not null && !SubjectKey.TryFromEhrStatus(status, out subject))
         {
@@ -56,7 +68,7 @@ internal sealed record StoredVersion(
         }
 
         return new(
-            write.Uid.Value!,
+            uid,
             write.VersionedObjectUid,
             ehrId,
             write.Kind,
@@ -84,13 +96,13 @@ internal sealed record StoredVersion(
             OpenEhrJson.Deserialize<AuditDetails>(AuditJson),
             LifecycleState,
             TimeCommitted,
-            DataJson is null ? null : ReadData(DataJson));
+            DataJson is null ? null : ReadData(Kind, DataJson));
 
-    private Locatable ReadData(string json) =>
-        Kind switch
+    private static Locatable ReadData(VersionedObjectKind kind, string json) =>
+        kind switch
         {
             VersionedObjectKind.Composition => OpenEhrJson.Deserialize<Composition>(json),
             VersionedObjectKind.EhrStatus => OpenEhrJson.Deserialize<EhrStatus>(json),
-            _ => throw new InvalidOperationException($"Unknown versioned object kind {Kind}."),
+            _ => throw new InvalidOperationException($"Unknown versioned object kind {kind}."),
         };
 }

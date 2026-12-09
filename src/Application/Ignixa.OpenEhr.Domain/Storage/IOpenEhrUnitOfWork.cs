@@ -23,13 +23,17 @@ public interface IOpenEhrUnitOfWork
     /// EHR_STATUS version links its EHR to the subject the stored status names (<see cref="SubjectKey.TryFromEhrStatus"/>),
     /// derived from the store's own snapshot of <see cref="VersionWrite.Data"/> (the same snapshot it stores), never by
     /// reading the caller's data again, so a caller changing its objects during the commit cannot make the uniqueness
-    /// check or the link disagree with the stored status. A failed
+    /// check or the link disagree with the stored status. The same snapshot's root uid must be the version uid (an
+    /// OBJECT_VERSION_ID equal to <see cref="VersionWrite.Uid"/>, ADR 2612): the store refuses content naming another or
+    /// no uid rather than storing it or restamping it. A failed
     /// precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception (including one from
     /// serialising the payloads) applies nothing either.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// <paramref name="tenantId"/> is the default value; a new version's trunk number is not the latest plus one (or one
-    /// for a create); a versioned object's uid is inconsistent with its version uid; an EHR_STATUS was changed after its
+    /// for a create); a versioned object's uid is inconsistent with its version uid; a version's content, as the store
+    /// captured it, has a root uid that is missing, not an OBJECT_VERSION_ID, or not equal to the version uid; an
+    /// EHR_STATUS was changed after its
     /// write was built so that its subject external reference lacks a namespace or id value; or the ingestion's
     /// association is for another EHR than the contribution's, or targets a versioned object that is neither in the
     /// contribution nor already in that EHR. (A contribution uid already used in the tenant is the typed

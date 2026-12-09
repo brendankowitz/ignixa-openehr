@@ -22,6 +22,11 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// <see cref="SubjectKey.TryFromEhrStatus"/>). <see cref="Data"/> is the caller's object and may still change after
 /// construction, so a store derives the subject (and any other fact it checks or indexes) from the one snapshot of the
 /// data it stores, never by reading <see cref="Data"/> again; the stored status and its subject link then cannot disagree.
+/// The content's root <c>uid</c> must be the version uid when the write is committed (ADR 2612: the content's uid copies
+/// the version uid): an OBJECT_VERSION_ID whose value equals <see cref="Uid"/>'s, ordinally. It is not checked here,
+/// because callers stamp it after construction (the Application assigns every version's uid to its content once all the
+/// contribution's versions are planned); the store checks it on its snapshot and throws <see cref="ArgumentException"/>
+/// for a missing or different uid rather than storing or restamping the content.
 /// </summary>
 public sealed record VersionWrite
 {
@@ -41,7 +46,8 @@ public sealed record VersionWrite
     /// <param name="timeCommitted">When the version is committed.</param>
     /// <param name="data">
     /// The content; null exactly for a delete. An EHR_STATUS's subject external reference, when present, must have both
-    /// a namespace and an id value (see <see cref="SubjectKey.TryFromEhrStatus"/>).
+    /// a namespace and an id value (see <see cref="SubjectKey.TryFromEhrStatus"/>). Its root uid must be
+    /// <paramref name="uid"/> by the time the write is committed (checked by the store, not here).
     /// </param>
     /// <exception cref="ArgumentException">The arguments are inconsistent.</exception>
     public VersionWrite(
