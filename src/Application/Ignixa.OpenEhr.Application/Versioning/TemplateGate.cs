@@ -28,10 +28,11 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// command (a direct <c>POST</c> or <c>PUT</c>, or a contribution) within one
 /// <see cref="TemplateValidationWorkBudget"/> of
 /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, created by each
-/// <see cref="CheckAsync"/> call and used by it alone. A COMPOSITION that exhausts either is reported, in place of any
-/// other finding of its own, as <c>unsupported-constraint</c> with a fixed work-limit sentence, so the command is
-/// <see cref="OpenEhrProblem.Unprocessable"/>
-/// and nothing is committed; once the command's budget is spent, so is every later COMPOSITION of the command.
+/// <see cref="CheckAsync"/> call and used by it alone. The validator reports a fixed work-limit
+/// <c>unsupported-constraint</c> finding when a work charge is denied, replacing any other finding for that COMPOSITION,
+/// so the command is <see cref="OpenEhrProblem.Unprocessable"/> and nothing is committed. A later COMPOSITION may
+/// instead fail because it has no template or names an unknown template, or reach the diagnostic limit before a work
+/// charge is denied, and return those findings.
 /// Cancellation is observed while validating, as <see cref="OperationCanceledException"/>, never as a finding.
 /// </summary>
 /// <remarks>

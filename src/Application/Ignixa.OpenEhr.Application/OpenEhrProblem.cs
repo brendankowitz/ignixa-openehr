@@ -48,10 +48,12 @@ namespace Ignixa.OpenEhr.Application;
 /// prefixes each with its <c>versions[i]</c>). The validator's work is bounded per COMPOSITION
 /// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition"/>) and per command, a direct
 /// <c>POST</c> or <c>PUT</c> or a whole contribution sharing one budget
-/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>): a COMPOSITION that exhausts either
-/// is reported as <c>unsupported-constraint</c> alone, and once the command's budget is spent so is every later
-/// COMPOSITION of the command, so the command is 422 and nothing is committed. Findings beyond the validator's
-/// diagnostic text limit are not listed; a <c>diagnostic-limit</c> finding at <c>/</c> says so. One exception: an
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>): the validator reports a fixed
+/// <c>unsupported-constraint</c> work-limit finding when a work charge is denied, replacing any other finding for that
+/// COMPOSITION, so the command is 422 and nothing is committed. A later COMPOSITION may instead fail because it has no
+/// template or names an unknown template, or reach the diagnostic limit before a work charge is denied, and return those
+/// findings. Findings beyond the validator's diagnostic text limit are not listed; a <c>diagnostic-limit</c> finding
+/// at <c>/</c> says so. One exception: an
 /// update, a direct <c>PUT</c> or a contribution update
 /// version, whose preceding version is numbered <c>int.MaxValue</c> is not template-checked, since no version can follow it
 /// and the update can never commit (its version uid does not exist). It is answered from the store alone, as in (c): even
