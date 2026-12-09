@@ -1,0 +1,111 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.FhirConnect.Writing;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
+
+public class BundleNamespaceTests
+{
+    private const string A = "https://a.example/fhir/";
+    private const string B = "https://b.example/fhir/";
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void GivenTwoRestBases_WhenResolvingARelativeReference_ThenOnlyOmissionInTheReferringBaseRemovesIt(bool nested, bool referringToLive)
+    {
+        var source = Source("Patient/p");
+        var sourceBase = referringToLive ? B : A;
+        var (bundle, issues) = Assemble(nested, (sourceBase + "Observation/o", source),
+            (A + "Patient/p", Patient(withhold: true)), (B + "Patient/p", Patient(withhold: false)));
+
+        var entries = bundle["entry"]!.AsArray();
+        entries.Count.ShouldBe(2);
+        var observation = entries.Single(e => (string?)e!["resource"]!["resourceType"] == "Observation")!["resource"]!;
+        observation.AsObject().ContainsKey("subject").ShouldBe(referringToLive);
+        if (referringToLive)
+        {
+            ((string?)observation["subject"]!["display"]).ShouldBe("example");
+        }
+
+        issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference")
+            .ShouldBe(referringToLive ? 0 : 1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenASurvivingVersion_WhenAnotherVersionIsOmitted_ThenItsRelationshipSurvives(bool nested)
+    {
+        var (bundle, _) = Assemble(nested, (A + "Patient/p", Patient(withhold: true)), (A + "Observation/o", Source(A + "Patient/p")),
+            (A + "Patient/p", Patient(withhold: false)));
+        var observation = bundle["entry"]!.AsArray().Single(e => (string?)e!["resource"]!["resourceType"] == "Observation")!["resource"]!;
+        ((string?)observation["subject"]?["reference"]).ShouldBe(A + "Patient/p");
+    }
+
+    [Fact]
+    public void GivenASurvivingVersionThatLaterLosesItsLabel_WhenTheLastTargetIsOmitted_ThenItsIncomingReferenceIsPruned()
+    {
+        var late = Patient(withhold: false);
+        late["meta"]!["security"] = new JsonArray(Label("Observation/missing"));
+        var (bundle, issues) = Assemble(false, (A + "Patient/p", Patient(withhold: true)), (A + "Observation/o", Source("Patient/p")),
+            (A + "Patient/p", late), (A + "Observation/missing", JsonNode.Parse("""{"resourceType":"Observation","id":"missing","meta":{"versionId":false}}""")!.AsObject()));
+        var only = bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!.AsObject();
+        only.ContainsKey("subject").ShouldBeFalse();
+        issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ShouldBe(1);
+    }
+
+    private static JsonObject Source(string reference) => new()
+    {
+        ["resourceType"] = "Observation", ["id"] = "o", ["status"] = "final",
+        ["subject"] = new JsonObject { ["reference"] = reference, ["display"] = "example" },
+    };
+
+    private static JsonObject Label(string reference) => new()
+    {
+        ["extension"] = new JsonArray(new JsonObject { ["url"] = "urn:test", ["valueReference"] = new JsonObject { ["reference"] = reference } }),
+    };
+
+    private static JsonObject Patient(bool withhold)
+    {
+        var meta = new JsonObject { ["versionId"] = withhold ? "1" : "2" };
+        if (withhold)
+        {
+            meta["security"] = new JsonArray(Label("#missing"));
+        }
+
+        return new JsonObject { ["resourceType"] = "Patient", ["id"] = "p", ["meta"] = meta, ["active"] = true };
+    }
+
+    private static (JsonObject Bundle, List<FhirConnectIssue> Issues) Assemble(bool nested, params (string Url, JsonObject Resource)[] input)
+    {
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        if (nested)
+        {
+            var entries = new JsonArray();
+            foreach (var (url, resource) in input)
+            {
+                entries.Add(new JsonObject { ["fullUrl"] = url, ["resource"] = resource });
+            }
+
+            builder.AddEntry(new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = entries }, WriterSession.Origin);
+        }
+        else
+        {
+            foreach (var (url, resource) in input)
+            {
+                builder.AddEntry(resource, WriterSession.Origin, fullUrl: url);
+            }
+        }
+
+        var result = builder.Build();
+        return (nested ? result["entry"]![0]!["resource"]!.AsObject() : result, session.Issues);
+    }
+}

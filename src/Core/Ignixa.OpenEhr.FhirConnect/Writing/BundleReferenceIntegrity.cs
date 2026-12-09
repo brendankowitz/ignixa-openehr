@@ -29,18 +29,23 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         var bases = _entries.Select(e => e.ServiceBase).OfType<string>().Distinct(StringComparer.Ordinal).Take(2).ToArray();
         var uniqueBase = bases is [var single] ? single : null;
+        var known = _entries.SelectMany(entry => entry.Keys()).ToHashSet();
+        var surviving = _entries.Where(entry => entry.Resource is not null).SelectMany(entry => entry.Keys())
+            .CountBy(key => key).ToDictionary();
         var incoming = (from entry in _entries
                         where entry.Resource is not null
                         from edge in entry.References
-                        from key in entry.ReferenceKeys(edge.Text, uniqueBase)
-                        select (key, entry, edge)).ToLookup(x => x.key, x => (x.entry, x.edge));
+                        let key = entry.Resolve(edge.Text, uniqueBase, known)
+                        where key.HasValue
+                        select (key: key.Value, entry, edge)).ToLookup(x => x.key, x => (x.entry, x.edge));
 
         // A dropped Reference may also be part of a source's committed label. Propagate newly withheld
         // identities until no more entries are lost; nothing is reinstated and sources need not precede targets.
-        HashSet<(string Text, bool NeedsBase)> processed = [];
+        HashSet<Key> processed = [];
         while (lost.Count != 0)
         {
-            var affected = lost.SelectMany(entry => entry.Keys()).Where(processed.Add).SelectMany(key => incoming[key]).Distinct().ToLookup(x => x.entry, x => x.edge);
+            var affected = lost.SelectMany(entry => entry.Keys()).Where(key => surviving.GetValueOrDefault(key) == 0 && processed.Add(key))
+                .SelectMany(key => incoming[key]).Distinct().ToLookup(x => x.entry, x => x.edge);
             lost.Clear();
             foreach (var group in affected)
             {
@@ -63,12 +68,21 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
                 if (drops.Count > 0 && !entry.Recheck!())
                 {
+                    foreach (var key in entry.Keys())
+                    {
+                        surviving[key]--;
+                    }
+
                     entry.Resource = null;
                     lost.Add(entry);
                 }
             }
         }
     }
+
+    internal enum Namespace { Exact, NoBase, AnyBase }
+
+    internal readonly record struct Key(string Text, Namespace Scope = Namespace.Exact);
 
     internal sealed class Entry(string? type, string? id, string? fullUrl, Entry? enclosing)
     {
@@ -95,30 +109,53 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             }
         }
 
-        public IEnumerable<(string Text, bool NeedsBase)> Keys()
+        public IEnumerable<Key> Keys()
         {
-            if (_full is not null)
+            // A REST fullUrl that disagrees with a live resource's final identity is not published
+            // and cannot keep references alive. Retain claimed identities of omitted entries for cleanup.
+            var actual = !string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(id) ? type + "/" + id : null;
+            var full = Resource is null || _rest is null || _rest.Value.Relative == actual ? _full : null;
+            if (full is not null)
             {
-                yield return (_full, false);
+                yield return new(full);
             }
 
-            var relative = !string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(id) ? type + "/" + id : _rest?.Relative;
+            var relative = actual ?? (Resource is null ? _rest?.Relative : null);
             if (relative is not null)
             {
-                yield return (relative, false);
-                yield return (ServiceBase + relative, ServiceBase is null);
+                yield return new(relative, Namespace.AnyBase);
+                if (ServiceBase is null)
+                {
+                    yield return new(relative, Namespace.NoBase);
+                }
+                else if (ServiceBase + relative != full)
+                {
+                    yield return new(ServiceBase + relative);
+                }
             }
         }
 
-        public IEnumerable<(string Text, bool NeedsBase)> ReferenceKeys(string text, string? uniqueBase)
+        public Key? Resolve(string text, string? uniqueBase, HashSet<Key> known)
         {
             text = Normalize(text);
-            yield return (text, false);
-            if (RestParts(text) is { } parts && text.IndexOfAny(['?', '#']) < 0 && parts.Base == (ServiceBase ?? uniqueBase))
+            var serviceBase = ServiceBase ?? uniqueBase;
+            var exact = new Key(text);
+            if (known.Contains(exact))
             {
-                // A URN (or an entry without a fullUrl) provides no REST base of its own.
-                yield return (parts.Relative, true);
+                return exact;
             }
+
+            if (known.Contains(new Key(text, Namespace.AnyBase)))
+            {
+                // This is a relative Type/id. Never match a different named service just because the
+                // suffix agrees. A target with a URN can be inferred only when no scoped identity matches.
+                var scoped = new Key(serviceBase + text);
+                return serviceBase is null ? new(text, Namespace.AnyBase) :
+                    known.Contains(scoped) ? scoped : new(text, Namespace.NoBase);
+            }
+
+            return RestParts(text) is { } parts && text.IndexOfAny(['?', '#']) < 0 && parts.Base == serviceBase
+                ? new(parts.Relative, Namespace.NoBase) : null;
         }
 
         private static string Normalize(string text)
