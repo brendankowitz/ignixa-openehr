@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Globalization;
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.Ehrs;
@@ -412,6 +413,30 @@ public sealed class TemplateCommitGateTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([
             $"/: OPT line {line}, position {position}: The template has a constraint outside any attribute, which is not applied. (unaddressable-children)",
         ]);
+    }
+
+    // Each parser warning is reported once, at its own position, however many the template has.
+    [Fact]
+    public async Task GivenTemplateWithManyParserWarnings_WhenCreatingACompositionOfIt_ThenEachIsReportedAtItsOwnPosition()
+    {
+        const string templateId = "ignixa_warnings.en.v1";
+        const int count = 200;
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        string[] children = [.. Enumerable.Range(1, count).Select(i => string.Create(
+            CultureInfo.InvariantCulture,
+            $"children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>DV_TEXT</rm_type_name><occurrences>{OptText.Interval(1, 1)}</occurrences><node_id>at{i:D4}</node_id>"))];
+        string xml = OptText.TestTemplate(templateId, string.Concat(children.Select(child => $"\n<{child}</children>")));
+        await ProvisionXmlAsync(Tenant, xml);
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Named(templateId));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([.. children.Select(child =>
+        {
+            (int line, int position) = OptText.PositionOf(xml, child);
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"/: OPT line {line}, position {position}: The template has a constraint outside any attribute, which is not applied. (unaddressable-children)");
+        })]);
     }
 
     // The validator's messages can quote the OPT: the RM type a constraint names, an internal reference's target path.

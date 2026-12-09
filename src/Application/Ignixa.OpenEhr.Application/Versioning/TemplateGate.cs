@@ -99,16 +99,29 @@ internal sealed partial class TemplateGate(TemplateCatalog templates)
             return [];
         }
 
-        return [.. issues.Select(issue => Describe(issue, template))];
+        Dictionary<(string Code, string Text), OperationalTemplateIssue> warnings = ParserWarnings(template);
+        return [.. issues.Select(issue => Describe(issue, warnings))];
     }
 
-    private static string Describe(TemplateValidationIssue issue, OperationalTemplate template)
+    // The validator reports each parser warning at "/" as "OPT {line}:{position}: {message}". Indexed by that text once
+    // per check, so recognising a warning costs one lookup, not a scan of the template's warnings.
+    private static Dictionary<(string Code, string Text), OperationalTemplateIssue> ParserWarnings(OperationalTemplate template)
     {
-        // The validator reports each parser warning at "/" as "OPT {line}:{position}: {message}". The warning is
-        // recognised by that exact text, so only its numbers are reported; were the format to change, the warning would
-        // still be reported by its code alone.
-        if (issue.Path == "/"
-            && template.Issues.FirstOrDefault(own => own.Code == issue.Code && issue.Message == ValidatorText(own)) is { } warning)
+        Dictionary<(string Code, string Text), OperationalTemplateIssue> byText = new(template.Issues.Count);
+        foreach (OperationalTemplateIssue warning in template.Issues)
+        {
+            // Two warnings with the same text have the same code and position, so they render the same.
+            byText.TryAdd((warning.Code, ValidatorText(warning)), warning);
+        }
+
+        return byText;
+    }
+
+    private static string Describe(TemplateValidationIssue issue, Dictionary<(string Code, string Text), OperationalTemplateIssue> warnings)
+    {
+        // A parser warning is recognised by the validator's exact text, so only its numbers are reported; were the format
+        // to change, the warning would still be reported by its code alone.
+        if (issue.Path == "/" && warnings.TryGetValue((issue.Code, issue.Message), out OperationalTemplateIssue? warning))
         {
             return string.Create(
                 CultureInfo.InvariantCulture,
