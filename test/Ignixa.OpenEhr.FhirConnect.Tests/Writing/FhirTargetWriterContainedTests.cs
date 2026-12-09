@@ -16,6 +16,21 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 public class FhirTargetWriterContainedTests
 {
     [Fact]
+    public void GivenARefusedExtensionValueMeta_WhenItsPayloadContainsSecurity_ThenTheOwnerIsNotWithheld()
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var meta = _session.Resolve(writer, writer.Root, "extension.value.ofType(Meta)");
+        _session.Write(writer, meta, "tag.code", "existing");
+        writer.SetValue(meta, "Meta", JsonNode.Parse("""{"security":[{"code":"R"}],"tag":[{"code":"different"}]}""")!, null).ShouldBeFalse();
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"Observation","extension":[{"valueMeta":{"tag":[{"code":"existing"}]}}],"status":"final"}
+            """);
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirConflict);
+    }
+
+    [Fact]
     public void GivenAThrowingWholeResourceLabelWrite_WhenTheCallerBuildsAfterRollback_ThenNoClinicalEntryCanBeAdded()
     {
         var writer = _session.Create("Observation");

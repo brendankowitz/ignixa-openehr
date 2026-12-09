@@ -13,6 +13,23 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <summary>Values: the FHIR type chosen for a data value, null flavours, and how data-type converter results are carried.</summary>
 public class EngineValueTests
 {
+    [Fact]
+    public void GivenInvalidSecurityInsideExtensionValueMeta_WhenConversionWritesIt_ThenOnlyTheExtensionValueIsRefused()
+    {
+        var repository = LabelRepository("""
+            - name: extension
+              with: { fhir: "$resource.extension.value.ofType(Meta)", openehr: "$archetype/data/events/data/items[at0004]" }
+            """);
+        var converter = new StubConverter(new ConversionResult<FhirValue>(new FhirValue("Meta", Ignixa.Abstractions.FhirVersion.R4,
+            JsonNode.Parse("""{"security":[{"code":17}]}""")!, null), Fidelity.Lossless, []));
+
+        var result = Run(repository, WithElement(DvText("source")), converter: converter);
+
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","status":"final"}""");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        result.Issues.ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+    }
+
     [Theory]
     [InlineData("$resource.meta.security.code.", false)]
     [InlineData("$fhirRoot.meta.security.code.", false)]

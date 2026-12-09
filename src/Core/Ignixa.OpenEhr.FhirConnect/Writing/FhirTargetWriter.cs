@@ -913,7 +913,8 @@ public sealed class FhirTargetWriter
     // Look at the submitted value, not the tree after rollback: a sibling conflict may discard a valid label.
     private static bool CarriesSecurity(WriteNode target, JsonNode value, string fhirType)
     {
-        var metaValue = IsResourceMeta(target) || fhirType == "Meta";
+        // Meta is also a legal extension value. Only a resource's own meta classifies that resource.
+        var metaValue = IsResourceMeta(target);
         var resourceValue = target.Parent is null || (!metaValue && value is JsonObject && R4Schema.IsConcreteResource(fhirType));
         if (!metaValue && !resourceValue)
         {
