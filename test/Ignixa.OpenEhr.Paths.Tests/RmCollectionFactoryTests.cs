@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Paths.Tests;
 
@@ -51,7 +52,7 @@ public class RmCollectionFactoryTests
         where T : class
     {
         var copier = new RmInputCopy(null);
-        copier.TryCopy(source, "/", out var result).ShouldBeTrue();
+        copier.TryCopy(source, DiagnosticPath.Root, out var result).ShouldBeTrue();
         return result.ShouldBeOfType<T>();
     }
 }

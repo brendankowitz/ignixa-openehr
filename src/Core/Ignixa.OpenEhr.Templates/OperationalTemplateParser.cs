@@ -28,6 +28,9 @@ namespace Ignixa.OpenEhr.Templates;
 /// </remarks>
 public static class OperationalTemplateParser
 {
+    private const int MaxRetainedDefaultCharacters = 4 * 1024 * 1024;
+    private const int MaxDefaultNamespaces = 128;
+
     private static readonly HashSet<string> OpenEhrNamespaces = new(StringComparer.Ordinal)
     {
         "http://schemas.openehr.org/v1",
@@ -83,14 +86,20 @@ public static class OperationalTemplateParser
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCharactersInDocument"/> is zero or negative.</exception>
     /// <exception cref="OperationalTemplateParseException">
     /// The XML is malformed, longer than <paramref name="maxCharactersInDocument"/>, or not a syntactically
-    /// valid OPT; the exception carries the reason and the 1-based line and position of the offending node
+    /// valid OPT, or the retained default XML exceeds its limits; the exception carries the reason and the
+    /// 1-based line and position of the offending node
     /// (the XML parser's position for malformed XML, and 0 for XML over the limit).
     /// </exception>
-    public static OperationalTemplate Parse(Stream stream, long maxCharactersInDocument)
+    public static OperationalTemplate Parse(Stream stream, long maxCharactersInDocument) =>
+        Parse(stream, maxCharactersInDocument, new DiagnosticBudget());
+
+    internal static OperationalTemplate Parse(Stream stream, long maxCharactersInDocument, DiagnosticBudget budget)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCharactersInDocument);
-        var root = Load(stream, maxCharactersInDocument).Root!;
+        var document = Load(stream, maxCharactersInDocument, budget);
+        document.AddAnnotation(budget);
+        var root = document.Root!;
         if (!OpenEhrNamespaces.Contains(root.Name.NamespaceName) || root.Name.LocalName != "template")
         {
             throw OptElement.Error(root, $"root element must be 'template' in an openEHR namespace, not '{{{root.Name.NamespaceName}}}{root.Name.LocalName}'");
@@ -104,14 +113,18 @@ public static class OperationalTemplateParser
         var definition = ConstraintReader.ReadDefinition(template.Required("definition"), issues);
         var ontology = template.Optional("ontology") is { } own ? ReadOntology(own) : null;
         var components = template.Many("component_ontologies").Select(ReadOntology).ToReadOnlyList();
-        var defaultValues = template.Optional("constraints") is { } constraints ? ReadDefaultValues(constraints, issues) : [];
+        var defaultValues = template.Optional("constraints") is { } constraints
+            ? ReadDefaultValues(constraints, issues, (int)Math.Min(maxCharactersInDocument, MaxRetainedDefaultCharacters))
+            : [];
         var ordered = issues.OrderBy(i => i.LineNumber).ThenBy(i => i.LinePosition).ToReadOnlyList();
         return new OperationalTemplate(templateId, concept, language, definition, ontology, components, ordered, defaultValues);
     }
 
-    private static IReadOnlyList<TemplateDefaultValue> ReadDefaultValues(XElement element, List<OperationalTemplateIssue> issues)
+    private static IReadOnlyList<TemplateDefaultValue> ReadDefaultValues(
+        XElement element, List<OperationalTemplateIssue> issues, int remainingCharacters)
     {
         var values = new List<TemplateDefaultValue>();
+        var inheritedDeclarations = new Dictionary<XElement, XAttribute[]>();
         foreach (var attribute in new OptElement(element, ConstraintsShape).Many("attributes").Select(a => new OptElement(a, ConstraintAttributeShape)))
         {
             var rmAttributeName = attribute.RequiredText("rm_attribute_name").Trim();
@@ -120,7 +133,10 @@ public static class OperationalTemplateParser
             {
                 if (ConstraintReader.ReadTemplateObject(child, rmAttributeName, differentialPath, issues) is { } value)
                 {
-                    values.Add(new TemplateDefaultValue(differentialPath, rmAttributeName, XsiType.Resolve(value), SelfContainedXml(value)));
+                    var type = XsiType.Resolve(value);
+                    var xml = SelfContainedXml(value, remainingCharacters, inheritedDeclarations);
+                    remainingCharacters -= xml.Length;
+                    values.Add(new TemplateDefaultValue(differentialPath, rmAttributeName, type, xml));
                 }
             }
         }
@@ -132,28 +148,85 @@ public static class OperationalTemplateParser
     // prefixed xsi:type still resolve when the XML is read on its own. The nearest declaration of a prefix wins.
     // Line breaks are entitized so that a carriage return the source wrote as a character reference survives
     // a reparse instead of being normalized to a line feed.
-    private static string SelfContainedXml(XElement element)
+    private static string SelfContainedXml(
+        XElement element, int remainingCharacters, Dictionary<XElement, XAttribute[]> inheritedDeclarations)
     {
         var copy = new XElement(element);
-        foreach (var declaration in element.Ancestors().SelectMany(a => a.Attributes()).Where(a => a.IsNamespaceDeclaration))
+        var prefixes = copy.Attributes().Where(a => a.IsNamespaceDeclaration).Select(a => a.Name).ToHashSet();
+        CheckNamespaceCount(prefixes.Count);
+        foreach (var ancestor in element.Ancestors())
         {
-            if (copy.Attribute(declaration.Name) is null)
+            if (!inheritedDeclarations.TryGetValue(ancestor, out var declarations))
             {
-                copy.Add(new XAttribute(declaration.Name, declaration.Value));
+                declarations = ancestor.Attributes().Where(a => a.IsNamespaceDeclaration).Take(MaxDefaultNamespaces + 1).ToArray();
+                CheckNamespaceCount(declarations.Length);
+                inheritedDeclarations.Add(ancestor, declarations);
+            }
+
+            foreach (var declaration in declarations)
+            {
+                if (prefixes.Add(declaration.Name))
+                {
+                    CheckNamespaceCount(prefixes.Count);
+                    copy.Add(new XAttribute(declaration.Name, declaration.Value));
+                }
             }
         }
 
         var settings = new XmlWriterSettings { OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.Entitize };
-        using var text = new StringWriter(CultureInfo.InvariantCulture);
+        using var text = new DefaultXmlWriter(element, remainingCharacters);
         using (var writer = XmlWriter.Create(text, settings))
         {
             copy.WriteTo(writer);
         }
 
         return text.ToString();
+
+        void CheckNamespaceCount(int count)
+        {
+            if (count > MaxDefaultNamespaces)
+            {
+                throw OptElement.Error(element, "A template default value exceeds the in-scope namespace limit.");
+            }
+        }
     }
 
-    private static XDocument Load(Stream stream, long maxCharactersInDocument)
+    private sealed class DefaultXmlWriter(XElement element, int limit) : StringWriter(CultureInfo.InvariantCulture)
+    {
+        public override void Write(char value)
+        {
+            CheckLength(1);
+            base.Write(value);
+        }
+
+        public override void Write(char[] buffer, int index, int count)
+        {
+            CheckLength(count);
+            base.Write(buffer, index, count);
+        }
+
+        public override void Write(ReadOnlySpan<char> buffer)
+        {
+            CheckLength(buffer.Length);
+            base.Write(buffer);
+        }
+
+        public override void Write(string? value)
+        {
+            CheckLength(value?.Length ?? 0);
+            base.Write(value);
+        }
+
+        private void CheckLength(int count)
+        {
+            if (count > limit - GetStringBuilder().Length)
+            {
+                throw OptElement.Error(element, "Template default values exceed the retained XML character limit.");
+            }
+        }
+    }
+
+    private static XDocument Load(Stream stream, long maxCharactersInDocument, DiagnosticBudget budget)
     {
         var settings = new XmlReaderSettings
         {
@@ -169,7 +242,9 @@ public static class OperationalTemplateParser
         }
         catch (XmlException e)
         {
-            throw new OperationalTemplateParseException(e.Message, e.LineNumber, e.LinePosition, e);
+            DiagnosticText reason = $"{e.Message}";
+            var inner = e.Message.Length <= DiagnosticField.Limit ? e : new XmlException("Malformed XML.", null, e.LineNumber, e.LinePosition);
+            throw ParserDiagnostics.Error(budget, reason, e.LineNumber, e.LinePosition, inner);
         }
     }
 

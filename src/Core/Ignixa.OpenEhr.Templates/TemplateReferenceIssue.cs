@@ -10,4 +10,22 @@ namespace Ignixa.OpenEhr.Templates;
 /// that failed, which is not the one at the descent step when the failure is in a reference its target
 /// path passes through.
 /// </summary>
-internal sealed record TemplateReferenceIssue(TemplateReferenceIssueKind Kind, ArchetypeInternalRef Reference, string Message);
+internal sealed record TemplateReferenceIssue(
+    TemplateReferenceIssueKind Kind, ArchetypeInternalRef Reference, CArchetypeRoot Scope, DiagnosticText Detail)
+{
+    public DiagnosticText Describe()
+    {
+        DiagnosticText target = Target();
+        return $"ARCHETYPE_INTERNAL_REF {Reference.RmTypeName} {Reference.NodeId ?? "without node id"} to {target} in {Scope.ArchetypeId}: {Detail}.";
+    }
+
+    private DiagnosticText Target()
+    {
+        if (Reference.TargetPath.Length > TemplateConstraintResolver.MaxTargetPathLength)
+        {
+            return "(overlong target path)";
+        }
+
+        return $"'{Reference.TargetPath}'";
+    }
+}
