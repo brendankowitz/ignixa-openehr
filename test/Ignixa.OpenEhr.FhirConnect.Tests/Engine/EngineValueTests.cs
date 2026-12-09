@@ -14,6 +14,137 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class EngineValueTests
 {
     [Theory]
+    [InlineData("$resource.meta.security.code.", false)]
+    [InlineData("$fhirRoot.meta.security.code.", false)]
+    [InlineData("meta.security.code.", false)]
+    [InlineData("$resource.meta.security.code", true)]
+    [InlineData("$fhirRoot.meta.security.code", true)]
+    [InlineData("meta.security.code", true)]
+    public void GivenAMalformedOrNullLabel_WhenDispatchingTheWrite_ThenOnlyTheMatchedResourceIsWithheld(string path, bool manual)
+    {
+        var mapping = manual ? $$"""
+            - name: label
+              with: { fhir: "$resource", openehr: "$archetype/data/events/data/items[at0004]" }
+              manual:
+                - name: constant
+                  fhir:
+                    - { path: "{{path}}", value: null }
+            """ : $$"""
+            - name: label
+              with: { fhir: "{{path}}", openehr: "$archetype/data/events/data/items[at0004]" }
+            """;
+
+        var result = Run(LabelRepository(mapping), TwoLabelSources());
+
+        AssertOnlyUnmatchedResourceSurvives(result);
+    }
+
+    [Theory]
+    [InlineData("$resource.meta", null)]
+    [InlineData("$fhirRoot", null)]
+    [InlineData("$resource.meta.security", "{}")]
+    [InlineData("$resource.meta.as(Meta).security", "{}")]
+    [InlineData("$resource.meta", """{"security":[{},{"code":"R"}]}""")]
+    [InlineData("$resource", """{"meta":{"security":[]},"status":"final"}""")]
+    public void GivenAMissingOrEmptyConvertedLabel_WhenWritingTheSelectedValue_ThenTheResourceIsWithheld(string path, string? json)
+    {
+        var repository = LabelRepository($$"""
+            - name: label
+              with: { fhir: "{{path}}", openehr: "$archetype/data/events/data/items[at0004]" }
+            """);
+        var converter = new StubConverter(json is null
+            ? new ConversionResult<FhirValue>(null, Fidelity.Unmapped, [new ConversionIssue("value", ConversionIssueSeverity.Fatal, null, "conversion failed")])
+            : new ConversionResult<FhirValue>(new FhirValue(path == "$resource" ? "Observation" : path.EndsWith("security", StringComparison.Ordinal) ? "Coding" : "Meta",
+                Ignixa.Abstractions.FhirVersion.R4, JsonNode.Parse(json)!, null), Fidelity.Lossless, []));
+
+        var result = Run(repository, TwoLabelSources(), converter: converter);
+
+        AssertOnlyUnmatchedResourceSurvives(result);
+        converter.Requests.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void GivenANullManualLabelAtAContainedRoot_WhenMapping_ThenTheContainedObservationAloneIsWithheld()
+    {
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "DiagnosticReport", """
+            - name: status
+              with: { fhir: "$resource.status", value: final }
+            - name: result
+              with: { fhir: "$resource.result" }
+              reference:
+                resourceType: Observation
+                mappings:
+                  - name: childStatus
+                    with: { fhir: "$fhirRoot.status", value: final }
+                  - name: label
+                    with: { fhir: "$fhirRoot.meta.security" }
+                    manual:
+                      - name: fields
+                        fhir:
+                          - { path: system, value: "urn:labels" }
+                          - { path: code, value: null }
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"DiagnosticReport","status":"final"}""");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        result.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).FhirPath.ShouldBe("Observation.meta.security.code");
+    }
+
+    [Fact]
+    public void GivenASuccessfulLabelAndAnAbsentSource_WhenMapping_ThenBothResourcesSurvive()
+    {
+        var repository = LabelRepository("""
+            - name: label
+              with: { fhir: "$fhirRoot.meta.security", openehr: "$archetype/data/events/data/items[at0004]" }
+            """);
+        var converter = new StubConverter(new ConversionResult<FhirValue>(
+            new FhirValue("Coding", Ignixa.Abstractions.FhirVersion.R4, JsonNode.Parse("""{"code":"R"}""")!, null), Fidelity.Lossless, []));
+
+        var result = Run(repository, TwoLabelSources(), converter: converter);
+
+        Resources(result.Value.ShouldNotBeNull()).Select(resource => resource.ToJsonString()).ShouldBe([
+            """{"resourceType":"Observation","meta":{"security":[{"code":"R"}]},"status":"final"}""",
+            """{"resourceType":"Observation","status":"final"}""",
+        ]);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAnAbsoluteManualLabel_WhenItsParentTargetIsRefused_ThenTheMatchedOwnerIsStillWithheld()
+    {
+        var repository = LabelRepository("""
+            - name: label
+              with: { fhir: "$resource.unknown", openehr: "$archetype/data/events/data/items[at0004]" }
+              manual:
+                - name: constant
+                  fhir:
+                    - { path: "$resource.meta.security.code", value: "R" }
+            """);
+
+        AssertOnlyUnmatchedResourceSurvives(Run(repository, TwoLabelSources()));
+    }
+
+    private static FhirConnectRepository LabelRepository(string mapping) => Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+        - name: status
+          with: { fhir: "$resource.status", value: final }
+        """ + "\n" + mapping), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+    private static Rm.Composition TwoLabelSources() => TestComposition(
+        Observation(Event("2024-01-01T10:00:00Z", Element("at0004", DvText("label")))), Observation());
+
+    private static void AssertOnlyUnmatchedResourceSurvives(FhirConnectResult<JsonObject> result)
+    {
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","status":"final"}""");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+        (issue.MappingName, issue.File).ShouldBe(("label", "maps/OBSERVATION.a.yml"));
+        issue.OpenEhrPath.ShouldNotBeNull().ShouldEndWith("/items[at0004][1]");
+        issue.Message.ShouldEndWith("security label could not be written; resource withheld");
+    }
+
+    [Theory]
     [InlineData("meta.security", true)]
     [InlineData("meta.security", false)]
     [InlineData("meta.security.unknown", true)]

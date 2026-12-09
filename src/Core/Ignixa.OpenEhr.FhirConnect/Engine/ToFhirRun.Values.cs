@@ -22,7 +22,7 @@ internal sealed partial class ToFhirRun
     /// is carried as a <see cref="FhirConnectIssueCodes.DataType"/> issue (an unmapped value writes nothing). A match that
     /// is no data value is reported only for a leaf mapping; with <c>followedBy</c> it is structure, not a value.
     /// </summary>
-    private void WriteValue(Mapping mapping, RmSelection match, FhirPosition target, bool isLeaf)
+    private bool WriteValue(Mapping mapping, RmSelection match, FhirPosition target, bool isLeaf, bool securityBearing)
     {
         var value = ValueOf(match, isLeaf, out var notAValue);
         if (value is null)
@@ -30,31 +30,25 @@ internal sealed partial class ToFhirRun
             if (notAValue is not null && isLeaf)
             {
                 Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, notAValue + ", so nothing is written", target.PathText, match.Path.Text);
-                if (target is WriterPosition refused)
-                {
-                    refused.Writer.WithholdIfSecurityTarget(refused.Target);
-                }
             }
 
-            return;
+            return !isLeaf && match.Node is not Element && notAValue is null;
         }
 
         if (target is not WriterPosition position)
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, $"a value cannot be written at {target.PathText}", target.PathText, match.Path.Text);
-            return;
+            return false;
         }
 
         var allowed = position.Writer.ElementTypes(position.Target);
         if (value is NullFlavour nullFlavour)
         {
-            WriteNullFlavour(mapping, match, position, nullFlavour, allowed);
-            return;
+            return WriteNullFlavour(mapping, match, position, nullFlavour, allowed, securityBearing);
         }
 
         if (FhirTypeChoice.Choose(value, allowed, mapping.Type) is not { } fhirType)
         {
-            position.Writer.WithholdIfSecurityTarget(position.Target);
             Report(
                 FhirConnectIssueSeverity.Warning,
                 FhirConnectIssueCodes.AmbiguousType,
@@ -63,10 +57,10 @@ internal sealed partial class ToFhirRun
                 $"no FHIR type can be chosen for a {FhirTypeChoice.RmTypeOf(value)} at a choice of {string.Join(", ", allowed.Select(type => type.Code))}; add ofType()/as() or a mapping type",
                 position.PathText,
                 match.Path.Text);
-            return;
+            return false;
         }
 
-        Convert(mapping, match, position, value, fhirType);
+        return Convert(mapping, match, position, value, fhirType, securityBearing);
     }
 
     /// <summary>
@@ -75,21 +69,20 @@ internal sealed partial class ToFhirRun
     /// <c>dataAbsentReason</c> (a CodeableConcept) or an <c>extension</c>/<c>modifierExtension</c> (the data-absent-reason
     /// extension). Anywhere else it would turn absence into a value, so it is reported and nothing is written.
     /// </summary>
-    private void WriteNullFlavour(Mapping mapping, RmSelection match, WriterPosition position, NullFlavour nullFlavour, IReadOnlyList<FhirElementType> allowed)
+    private bool WriteNullFlavour(Mapping mapping, RmSelection match, WriterPosition position, NullFlavour nullFlavour, IReadOnlyList<FhirElementType> allowed, bool securityBearing)
     {
         var role = position.Writer.ElementName(position.Target);
         if (allowed is [{ Code: var type } only]
             && ((type == "CodeableConcept" && role == "dataAbsentReason") || (type == "Extension" && role is "extension" or "modifierExtension")))
         {
-            Convert(mapping, match, position, nullFlavour, only.Code);
-            return;
+            return Convert(mapping, match, position, nullFlavour, only.Code, securityBearing);
         }
 
         Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.NullFlavour, mapping.Name, mapping.Location, "the ELEMENT has a null flavour instead of a value, and the target has no place for a data-absent reason, so nothing is written", position.PathText, match.Path.Text);
-        position.Writer.WithholdIfSecurityTarget(position.Target);
+        return false;
     }
 
-    private void Convert(Mapping mapping, RmSelection match, WriterPosition position, object value, string fhirType)
+    private bool Convert(Mapping mapping, RmSelection match, WriterPosition position, object value, string fhirType, bool securityBearing)
     {
         var result = _converter.ToFhir(value, fhirType, _context.ConversionOptions);
         foreach (var issue in result.Issues)
@@ -106,15 +99,14 @@ internal sealed partial class ToFhirRun
                 Redacted(issue));
         }
 
-        if (result.Value is not { } converted)
-        {
-            position.Writer.WithholdIfSecurityTarget(position.Target);
-            HasUnmappedValue = true;
-        }
-        else if (!position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement))
+        if (result.Value is not { } converted || !position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement)
+            || (securityBearing && !SecurityWrite.AllLabelsWritten(position.Target, converted.Value)))
         {
             HasUnmappedValue = true;
+            return false;
         }
+
+        return true;
     }
 
     /// <summary>
@@ -134,12 +126,12 @@ internal sealed partial class ToFhirRun
     /// manual item <c>$openehrRoot</c> and <c>$fhirRoot</c> are the mapping's own match and target, and all its entries
     /// share the occurrences they create (one Coding for <c>system</c> and <c>code</c>).
     /// </summary>
-    private void WriteManual(Mapping mapping, RmSelection match, FhirPosition target, MappingScope inner)
+    private void WriteManual(Mapping mapping, RmSelection match, FhirPosition? target, MappingScope inner)
     {
         foreach (var item in mapping.Manual)
         {
             if (item.Unidirectional == MappingDirection.FhirToOpenEhr || item.Fhir.Count == 0
-                || !Holds(item.OpenEhrCondition, match, inner.Archetype, match, inner.Bindings, mapping.Name, target.PathText))
+                || !Holds(item.OpenEhrCondition, match, inner.Archetype, match, inner.Bindings, mapping.Name, target?.PathText ?? mapping.With.Fhir))
             {
                 continue;
             }
@@ -147,7 +139,12 @@ internal sealed partial class ToFhirRun
             var shared = new Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>();
             foreach (var entry in item.Fhir)
             {
-                WriteConstant(mapping, item, entry, match, inner, shared);
+                var path = target is null ? SecurityWrite.RelativeToRefusedParent(mapping.With.Fhir, entry.Path) : entry.Path;
+                using var security = SecurityWrite.Begin(path, inner, wholeValue: true, mapping.Name, item.Location, match.Path.Text);
+                if (target is not null && WriteConstant(mapping, item, entry, match, inner, shared))
+                {
+                    security?.Complete();
+                }
             }
         }
     }
@@ -156,43 +153,46 @@ internal sealed partial class ToFhirRun
     /// A <c>with.value</c> constant, openFHIR's manual FHIR value (core HelpersCreator.java:251-258 at 554a83b5): written
     /// at the mapping's target, converted to its primitive type, in place of the matched value.
     /// </summary>
-    private void WriteWithValue(Mapping mapping, string constant, FhirPosition target, string openEhrPath)
+    private bool WriteWithValue(Mapping mapping, string constant, FhirPosition target, string openEhrPath)
     {
         if (target is WriterPosition position)
         {
-            WritePrimitive(position, constant);
+            return WritePrimitive(position, constant);
         }
-        else
-        {
-            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, $"a with.value constant cannot be written at {target.PathText}", target.PathText, openEhrPath);
-        }
+
+        Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, $"a with.value constant cannot be written at {target.PathText}", target.PathText, openEhrPath);
+        return false;
     }
 
-    private void WriteConstant(Mapping mapping, ManualMapping item, ManualEntry entry, RmSelection match, MappingScope inner, Dictionary<(WriteNode Parent, string Step), FhirWriteTarget> shared)
+    private bool WriteConstant(Mapping mapping, ManualMapping item, ManualEntry entry, RmSelection match, MappingScope inner, Dictionary<(WriteNode Parent, string Step), FhirWriteTarget> shared)
     {
         if (entry.Value is null)
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, item.Location, $"manual item '{item.Name}' gives no value for '{entry.Path}', so nothing is written", entry.Path, match.Path.Text);
-            return;
+            return false;
         }
 
         switch (ResolveTarget(entry.Path, inner, mapping.Name, item.Location, match.Path.Text, shared))
         {
             case WriterPosition position:
-                WritePrimitive(position, entry.Value);
-                break;
+                return WritePrimitive(position, entry.Value);
             case BundlePosition bundle:
                 Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, item.Location, $"a manual constant cannot be written at {bundle.PathText}", bundle.PathText, match.Path.Text);
                 break;
         }
+
+        return false;
     }
 
-    private void WritePrimitive(WriterPosition position, string value)
+    private bool WritePrimitive(WriterPosition position, string value)
     {
         if (!position.Writer.SetPrimitive(position.Target, value))
         {
             HasUnmappedValue = true;
+            return false;
         }
+
+        return true;
     }
 
     /// <summary>

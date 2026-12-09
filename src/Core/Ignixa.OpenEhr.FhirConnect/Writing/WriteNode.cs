@@ -65,7 +65,7 @@ internal sealed class WriteNode
     // Resource-root disposition, not a journaled content change. A successful retry cannot undo withholding.
     public bool IsWithheld { get; private set; }
 
-    public void WithholdResource()
+    public bool TryWithholdResource()
     {
         var root = this;
         while (root.Parent is { } parent)
@@ -73,7 +73,13 @@ internal sealed class WriteNode
             root = parent;
         }
 
+        if (root.IsWithheld)
+        {
+            return false;
+        }
+
         root.IsWithheld = true;
+        return true;
     }
 
     /// <summary>The first write at or below this occurrence, for reporting content omitted at build time.</summary>

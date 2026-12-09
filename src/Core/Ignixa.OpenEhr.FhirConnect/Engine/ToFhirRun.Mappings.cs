@@ -67,6 +67,11 @@ internal sealed partial class ToFhirRun
             var matches = Matches(mapping, scope, out var source);
             if (source is null)
             {
+                if (mapping.With.Value is not null)
+                {
+                    ExecuteOccurrence(mapping, scope.OpenEhrRoot, scope, validSource: false);
+                }
+
                 return;
             }
 
@@ -151,25 +156,38 @@ internal sealed partial class ToFhirRun
         return matches;
     }
 
-    private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope, bool runChildren = true)
+    private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope, bool runChildren = true, bool validSource = true)
     {
-        if (TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType))
+        if (validSource && TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType))
         {
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: its targetRoot holds a {guardType}, not one of its criteria", guardPath, match.Path.Text);
             return;
         }
 
-        var target = ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null,
-            referenceLeaf: mapping.Reference is not null && mapping.With.Fhir?.EndsWith(".reference", StringComparison.Ordinal) == true);
-        if (target is null)
+        var wholeValue = mapping.With.Value is not null || (mapping.Reference is null && mapping.SlotArchetype is null
+            && mapping.SlotContext is null && mapping.Manual.Count == 0 && mapping.Type != MappingType.None
+            && (mapping.FollowedBy.Count == 0 || match.Node is Element or DataValue or CodePhrase or int));
+        using var security = SecurityWrite.Begin(mapping.With.Fhir, scope, wholeValue, mapping.Name, mapping.Location, match.Path.Text);
+        if (!validSource)
         {
             return;
         }
 
-        var inner = scope with { OpenEhrRoot = match, FhirRoot = target, Bindings = scope.Bindings.Bind(match) };
-        if (mapping.Reference is { } reference)
+        var target = ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null,
+            referenceLeaf: mapping.Reference is not null && mapping.With.Fhir?.EndsWith(".reference", StringComparison.Ordinal) == true);
+        var inner = scope with { OpenEhrRoot = match, FhirRoot = target ?? scope.FhirRoot, Bindings = scope.Bindings.Bind(match) };
+        var succeeded = true;
+        if (mapping.Manual.Count > 0 && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null)
         {
-            ExecuteReference(mapping, reference, match, target, inner);
+            WriteManual(mapping, match, target, inner);
+        }
+        else if (target is null)
+        {
+            return;
+        }
+        else if (mapping.Reference is { } reference)
+        {
+            succeeded = ExecuteReference(mapping, reference, match, target, inner);
         }
         else if (mapping.SlotArchetype is { } slotArchetype)
         {
@@ -184,22 +202,23 @@ internal sealed partial class ToFhirRun
                 : throw new InvalidOperationException($"slotContext '{slotContext}' is not a sub-context of context '{scope.Context.Name}'.");
             EnterModel(subContext.Start, subContext, mapping, match, inner);
         }
-        else if (mapping.Manual.Count > 0)
-        {
-            WriteManual(mapping, match, target, inner);
-        }
         else if (mapping.With.Value is { } constant)
         {
-            WriteWithValue(mapping, constant, target, match.Path.Text);
+            succeeded = WriteWithValue(mapping, constant, target, match.Path.Text);
         }
         else if (mapping.Type != MappingType.None)
         {
-            WriteValue(mapping, match, target, isLeaf: mapping.FollowedBy.Count == 0);
+            succeeded = WriteValue(mapping, match, target, isLeaf: mapping.FollowedBy.Count == 0, security is not null);
         }
 
-        if (runChildren)
+        if (target is not null && runChildren)
         {
             ExecuteAll(mapping.FollowedBy, inner, ".followedBy.");
+        }
+
+        if (succeeded && target is WriterPosition { Target.Node.Populated: true })
+        {
+            security?.Complete();
         }
     }
 
@@ -211,7 +230,7 @@ internal sealed partial class ToFhirRun
     /// root as their generating root and keep the parent's generating resource). A slot entered from there rebinds
     /// <c>$resource</c> to its target (see <see cref="EnterModel"/>).
     /// </summary>
-    private void ExecuteReference(Mapping mapping, ReferenceMapping reference, RmSelection match, FhirPosition target, MappingScope inner)
+    private bool ExecuteReference(Mapping mapping, ReferenceMapping reference, RmSelection match, FhirPosition target, MappingScope inner)
     {
         var origin = OriginOf(mapping.Name, mapping.Location, match.Path.Text);
         WriterPosition resource;
@@ -222,7 +241,7 @@ internal sealed partial class ToFhirRun
                 var (logicalId, fullUrl) = IdentityFor(inner.IdentityPath, match.Path.Text);
                 if (_bundle.AddInlineEntry(reference.ResourceType, origin, logicalId, fullUrl) is not { } entry)
                 {
-                    return;
+                    return false;
                 }
 
                 resource = new WriterPosition(entry, entry.Root);
@@ -231,17 +250,18 @@ internal sealed partial class ToFhirRun
                 if (position.Writer.CreateContained(reference.ResourceType, origin) is not { } contained
                     || !position.Writer.SetReference(position.Target, contained, replaceContent: true))
                 {
-                    return;
+                    return false;
                 }
 
                 resource = new WriterPosition(position.Writer, contained.Root);
                 break;
             default:
                 Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, $"a reference in a Bundle can only add an entry at Bundle.entry.resource, not at {target.PathText}", target.PathText, match.Path.Text);
-                return;
+                return false;
         }
 
         ExecuteAll(reference.Mappings, inner with { FhirRoot = resource }, ".reference.");
+        return true;
     }
 
     /// <summary>

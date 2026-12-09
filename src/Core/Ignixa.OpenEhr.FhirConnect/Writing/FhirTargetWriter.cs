@@ -124,7 +124,6 @@ public sealed class FhirTargetWriter
 
                 if (ResolveCore(current, chunk.Text, definition is { IsCollection: true }, origin) is not { } next)
                 {
-                    CheckRefusedPath(parent, string.Join(".", chunks.Select(part => part.Text)), origin);
                     return null;
                 }
 
@@ -939,9 +938,9 @@ public sealed class FhirTargetWriter
         }
     }
 
-    private static bool IsResourceMeta(WriteNode node) => node is { Element.Name: "meta", Parent.Parent: null };
+    internal static bool IsResourceMeta(WriteNode node) => node is { Element.Name: "meta", Parent.Parent: null };
 
-    private static bool IsSecurityTarget(WriteNode node)
+    internal static bool IsSecurityTarget(WriteNode node)
     {
         for (var current = node; current.Parent is { } parent; current = parent)
         {
@@ -953,14 +952,6 @@ public sealed class FhirTargetWriter
         }
 
         return false;
-    }
-
-    internal void WithholdIfSecurityTarget(FhirWriteTarget target)
-    {
-        if (IsSecurityTarget(target.Node))
-        {
-            Withhold(target.Node, target.Origin, target.Path);
-        }
     }
 
     private void CheckRefusedPath(FhirWriteTarget parent, string path, FhirWriteOrigin origin)
@@ -1000,10 +991,12 @@ public sealed class FhirTargetWriter
         }
     }
 
-    private void Withhold(WriteNode node, FhirWriteOrigin origin, string path)
+    internal void Withhold(WriteNode node, FhirWriteOrigin origin, string path)
     {
-        node.WithholdResource();
-        Report(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "security label could not be written; resource withheld"), origin, path);
+        if (node.TryWithholdResource())
+        {
+            Report(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "security label could not be written; resource withheld"), origin, path);
+        }
     }
 
     private void Finish(bool succeeded)

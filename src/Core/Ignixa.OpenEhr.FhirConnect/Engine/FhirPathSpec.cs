@@ -74,9 +74,25 @@ internal sealed record FhirPathSpec(FhirAnchor Anchor, IReadOnlyList<FhirPathChu
     private static List<string> SplitTopLevel(string text)
     {
         List<string> tokens = [];
+        var rest = text.AsSpan();
+        while (true)
+        {
+            var length = SegmentLength(rest);
+            tokens.Add(rest[..length].ToString());
+            if (length == rest.Length)
+            {
+                return tokens;
+            }
+
+            rest = rest[(length + 1)..];
+        }
+    }
+
+    // Lexing does not validate. Security intent can therefore use the same segment boundaries before a bad suffix is rejected.
+    internal static int SegmentLength(ReadOnlySpan<char> text)
+    {
         var depth = 0;
         var quoted = false;
-        var start = 0;
         for (var index = 0; index < text.Length; index++)
         {
             switch (text[index])
@@ -94,13 +110,10 @@ internal sealed record FhirPathSpec(FhirAnchor Anchor, IReadOnlyList<FhirPathChu
                     depth--;
                     break;
                 case '.' when !quoted && depth == 0:
-                    tokens.Add(text[start..index]);
-                    start = index + 1;
-                    break;
+                    return index;
             }
         }
 
-        tokens.Add(text[start..]);
-        return tokens;
+        return text.Length;
     }
 }
