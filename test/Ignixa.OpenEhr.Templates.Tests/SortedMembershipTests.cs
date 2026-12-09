@@ -103,6 +103,24 @@ public class SortedMembershipTests
     }
 
     [Fact]
+    public void GivenNumericListsInAnOpt_WhenParsed_ThenBothUseOrderedMembership()
+    {
+        var integer = ComplexObject("DV_COUNT", "", Attribute("magnitude",
+            Primitive("INTEGER", "C_INTEGER", "<list>3</list><list>-5</list>")));
+        var real = ComplexObject("DV_QUANTITY", "", Attribute("magnitude",
+            Primitive("REAL", "C_REAL", "<list>1.5</list><list>-2.5</list>")));
+        var element = ComplexObject("ELEMENT", "at0011", Attribute("value", integer + real));
+        var context = ComplexObject("EVENT_CONTEXT", "", Attribute("other_context",
+            ComplexObject("ITEM_SINGLE", "at0010", Attribute("item", element))));
+
+        var template = Fixtures.ParseXml(Template(Attribute("context", context)));
+
+        var primitives = Descendants(template.Definition).OfType<CPrimitiveObject>().Select(node => node.Item).ToArray();
+        primitives.OfType<CInteger>().Single().List.ShouldBeOfType<IndexedList<int>>().IsOrdered.ShouldBeTrue("C_INTEGER");
+        primitives.OfType<CReal>().Single().List.ShouldBeOfType<IndexedList<double>>().IsOrdered.ShouldBeTrue("C_REAL");
+    }
+
+    [Fact]
     public void GivenParsedUnsortedListsWithDuplicates_WhenValidating_ThenMembershipAndDocumentOrderAreExact()
     {
         const string Integers = "<list>3</list><list>-5</list><list>3</list><list>2147483647</list><list>-2147483648</list>";

@@ -36,8 +36,11 @@ internal sealed class IndexedList<T> : ReadOnlyCollection<T>
             var sorted = Items.ToArray();
             Array.Sort(sorted, ordering);
             _contains = value => Array.BinarySearch(sorted, value, ordering) >= 0;
+            IsOrdered = true;
         }
     }
+
+    internal bool IsOrdered { get; }
 
     /// <summary>Returns whether <paramref name="value"/> equals an entry.</summary>
     public bool ContainsMember(T value) => _contains(value);
