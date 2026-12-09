@@ -90,11 +90,16 @@ public static class OperationalTemplateParser
     /// 1-based line and position of the offending node
     /// (the XML parser's position for malformed XML, and 0 for XML over the limit).
     /// </exception>
-    public static OperationalTemplate Parse(Stream stream, long maxCharactersInDocument)
+    public static OperationalTemplate Parse(Stream stream, long maxCharactersInDocument) =>
+        Parse(stream, maxCharactersInDocument, new DiagnosticBudget());
+
+    internal static OperationalTemplate Parse(Stream stream, long maxCharactersInDocument, DiagnosticBudget budget)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCharactersInDocument);
-        var root = Load(stream, maxCharactersInDocument).Root!;
+        var document = Load(stream, maxCharactersInDocument, budget);
+        document.AddAnnotation(budget);
+        var root = document.Root!;
         if (!OpenEhrNamespaces.Contains(root.Name.NamespaceName) || root.Name.LocalName != "template")
         {
             throw OptElement.Error(root, $"root element must be 'template' in an openEHR namespace, not '{{{root.Name.NamespaceName}}}{root.Name.LocalName}'");
@@ -221,7 +226,7 @@ public static class OperationalTemplateParser
         }
     }
 
-    private static XDocument Load(Stream stream, long maxCharactersInDocument)
+    private static XDocument Load(Stream stream, long maxCharactersInDocument, DiagnosticBudget budget)
     {
         var settings = new XmlReaderSettings
         {
@@ -237,7 +242,9 @@ public static class OperationalTemplateParser
         }
         catch (XmlException e)
         {
-            throw new OperationalTemplateParseException(e.Message, e.LineNumber, e.LinePosition, e);
+            DiagnosticText reason = $"{e.Message}";
+            var inner = e.Message.Length <= DiagnosticField.Limit ? e : new XmlException("Malformed XML.", null, e.LineNumber, e.LinePosition);
+            throw ParserDiagnostics.Error(budget, reason, e.LineNumber, e.LinePosition, inner);
         }
     }
 

@@ -38,7 +38,7 @@ internal static class TemplateConstraintResolver
     public const int MaxHops = 32;
 
     // Preserve the target-path limit from the original Paths resolver, not a limit on FindByPath.
-    private const int MaxTargetPathLength = 4096;
+    internal const int MaxTargetPathLength = 4096;
 
     /// <summary>
     /// The children of <paramref name="parent"/>'s effective constraint under <paramref name="attribute"/>,
@@ -166,7 +166,7 @@ internal static class TemplateConstraintResolver
                 var candidates = descent.Nodes.Count + reentered.Count;
                 if (candidates != 1)
                 {
-                    var prefix = reference.TargetPath[..end];
+                    var prefix = reference.TargetPath.AsMemory(0, end);
                     issue = candidates == 0
                         ? Issue(TemplateReferenceIssueKind.MissingTarget, reference, scope, $"no constraint is at '{prefix}'")
                         : Issue(TemplateReferenceIssueKind.AmbiguousTarget, reference, scope, $"{candidates} constraints are at '{prefix}'");
@@ -234,13 +234,8 @@ internal static class TemplateConstraintResolver
             ? RmTypeConformance.ConformsTo(info, referenceType)
             : string.Equals(targetType, referenceType, StringComparison.Ordinal);
 
-    private static TemplateReferenceIssue Issue(TemplateReferenceIssueKind kind, ArchetypeInternalRef reference, CArchetypeRoot scope, string detail) =>
-        new(
-            kind,
-            reference,
-            $"ARCHETYPE_INTERNAL_REF {reference.RmTypeName} {reference.NodeId ?? "without node id"} to " +
-            (reference.TargetPath.Length <= MaxTargetPathLength ? $"'{reference.TargetPath}' " : "(overlong target path) ") +
-            $"in {scope.ArchetypeId}: {detail}.");
+    private static TemplateReferenceIssue Issue(TemplateReferenceIssueKind kind, ArchetypeInternalRef reference, CArchetypeRoot scope, DiagnosticText detail) =>
+        new(kind, reference, scope, detail);
 
     /// <summary>
     /// One top-level reference resolution: how many references it has followed, and the references still being

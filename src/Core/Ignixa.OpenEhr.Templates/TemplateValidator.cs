@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections;
-using System.Globalization;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Templates;
@@ -35,59 +34,67 @@ public static class TemplateValidator
         return ValidateCore(composition, template, options, sharedBudget, cancellationToken);
     }
 
-    private static IReadOnlyList<TemplateValidationIssue> ValidateCore(
+    internal static IReadOnlyList<TemplateValidationIssue> ValidateCore(
         Composition composition, OperationalTemplate template, TemplateValidationOptions options,
-        TemplateValidationWorkBudget? sharedBudget, CancellationToken cancellationToken)
+        TemplateValidationWorkBudget? sharedBudget, CancellationToken cancellationToken, DiagnosticBudget? diagnosticBudget = null)
     {
         ArgumentNullException.ThrowIfNull(composition);
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(options);
         cancellationToken.ThrowIfCancellationRequested();
-        var issues = new List<TemplateValidationIssue>();
-        foreach (var issue in template.Issues)
-        {
-            issues.Add(new("/", issue.Code, $"OPT {issue.LineNumber}:{issue.LinePosition}: {issue.Message}"));
-        }
-
-        if (!ConstraintValue.InRange(1, template.Definition.Occurrences))
-        {
-            issues.Add(new("/", "occurrences", "The composition does not satisfy the root occurrence bound."));
-        }
-
+        var issues = new Findings(diagnosticBudget ?? new DiagnosticBudget());
         var walk = new Walk(template.TemplateId, options.MaxWorkUnits, sharedBudget, cancellationToken);
         try
         {
-            CheckReferences(template.Definition, issues, walk.SpendWork);
-            walk.Visit(composition, TemplateNode.Root(template), "/", issues);
+            foreach (var issue in template.Issues)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                issues.Add(DiagnosticPath.Root, issue.Code, $"OPT {issue.LineNumber}:{issue.LinePosition}: {DiagnosticText.FromProse(issue.Message)}");
+            }
+
+            if (!ConstraintValue.InRange(1, template.Definition.Occurrences))
+            {
+                issues.Add(DiagnosticPath.Root, "occurrences", "The composition does not satisfy the root occurrence bound.");
+            }
+
+            try
+            {
+                CheckReferences(template.Definition, issues, walk.SpendWork);
+                walk.Visit(composition, TemplateNode.Root(template), DiagnosticPath.Root, issues);
+            }
+            catch (WorkBudgetExceededException e)
+            {
+                issues.Clear();
+                issues.Add(e.Path, "unsupported-constraint", "The template validation work budget was exceeded.");
+            }
         }
-        catch (WorkBudgetExceededException e)
+        catch (DiagnosticLimitException)
         {
-            return Array.AsReadOnly<TemplateValidationIssue>([
-                new(e.Path, "unsupported-constraint", "The template validation work budget was exceeded."),
-            ]);
+            cancellationToken.ThrowIfCancellationRequested();
+            issues.Truncate();
         }
 
-        return issues.AsReadOnly();
+        return issues.Result();
     }
 
     private static void CheckReferences(
-        CArchetypeRoot definition, List<TemplateValidationIssue> issues, Action<string, long> spendWork)
+        CArchetypeRoot definition, Findings issues, Action<DiagnosticPath, long> spendWork)
     {
-        var paths = new Dictionary<ArchetypeInternalRef, string>();
+        var paths = new Dictionary<ArchetypeInternalRef, DiagnosticPath>();
         var failures = new List<(ArchetypeInternalRef Declaration, TemplateReferenceIssue Issue)>();
         var reported = new HashSet<(ArchetypeInternalRef, TemplateReferenceIssueKind)>();
-        VisitDeclarations(definition, definition, "/");
+        VisitDeclarations(definition, definition, DiagnosticPath.Root);
         foreach (var (declaration, failure) in failures)
         {
-            var message = failure.Kind == TemplateReferenceIssueKind.HopLimitExceeded
+            DiagnosticText message = failure.Kind == TemplateReferenceIssueKind.HopLimitExceeded
                 ? $"Resolution from this declaration exceeded the {TemplateConstraintResolver.MaxHops}-reference limit before '{paths[failure.Reference]}'."
-                : failure.Message;
-            issues.Add(new(paths[declaration], "internal-reference", message));
+                : failure.Describe();
+            issues.Add(paths[declaration], "internal-reference", message);
         }
 
         // Follow only the declared tree (parser depth <= 64). The resolver independently bounds reference
         // lookup; recursively expanding resolved targets here would not terminate for legal recursive shapes.
-        void VisitDeclarations(CObject node, CArchetypeRoot scope, string path)
+        void VisitDeclarations(CObject node, CArchetypeRoot scope, DiagnosticPath path)
         {
             spendWork(path, 1);
             if (node is ArchetypeInternalRef reference)
@@ -108,21 +115,17 @@ public static class TemplateValidator
 
             foreach (var attribute in node.Children)
             {
-                var attributePath = Join(path, attribute.RmAttributeName);
+                var attributePath = path.Child(attribute.RmAttributeName);
                 spendWork(attributePath, 1);
                 foreach (var child in attribute.Children)
                 {
                     var childId = (child as CArchetypeRoot)?.ArchetypeId ?? child.NodeId;
                     VisitDeclarations(child, child as CArchetypeRoot ?? scope,
-                        childId is null ? attributePath : attributePath + "[" + childId + "]");
+                        childId is null ? attributePath : attributePath.Predicate(childId));
                 }
             }
         }
     }
-
-    private static string Join(string path, string attribute) => path == "/" ? "/" + attribute : path + "/" + attribute;
-
-    private static string Position(int index) => "[" + (index + 1).ToString(CultureInfo.InvariantCulture) + "]";
 
     private static string? NodeId(object? value) => (value as Locatable)?.ArchetypeNodeId;
 
@@ -155,11 +158,42 @@ public static class TemplateValidator
         || locatable.ArchetypeNodeId == node.NodeId;
 
 #pragma warning disable CA1064 // Internal unwind caught by Validate and converted to a finding.
-    private sealed class WorkBudgetExceededException(string path) : Exception
+    private sealed class WorkBudgetExceededException(DiagnosticPath path) : Exception
     {
-        public string Path { get; } = path;
+        public DiagnosticPath Path { get; } = path;
     }
+
+    private sealed class DiagnosticLimitException : Exception;
 #pragma warning restore CA1064
+
+    private sealed class Findings(DiagnosticBudget budget)
+    {
+        private readonly List<(DiagnosticPath Location, TemplateValidationIssue Issue)> _items = [];
+
+        public int Count => _items.Count;
+
+        public Findings Branch() => new(budget);
+
+        public void Add(DiagnosticPath path, string code, DiagnosticText message)
+        {
+            if (!budget.TryRender(path, code, message, out var location, out var description))
+            {
+                throw new DiagnosticLimitException();
+            }
+
+            _items.Add((path, new TemplateValidationIssue(location, code, description)));
+        }
+
+        public void Truncate() => _items.Add((DiagnosticPath.Root, new TemplateValidationIssue("/", DiagnosticBudget.Code, DiagnosticBudget.Truncated)));
+
+        public bool ContainsPath(DiagnosticPath path) => _items.Exists(item => path.SameLocation(item.Location));
+
+        public void AddRange(Findings other) => _items.AddRange(other._items);
+
+        public void Clear() => _items.Clear();
+
+        public IReadOnlyList<TemplateValidationIssue> Result() => _items.Select(item => item.Issue).ToReadOnlyList();
+    }
 
     private sealed class Walk(
         string templateId, int maxWorkUnits, TemplateValidationWorkBudget? sharedBudget, CancellationToken cancellationToken)
@@ -169,18 +203,18 @@ public static class TemplateValidator
         private int _remainingWork = maxWorkUnits;
 
         public void Visit(
-            object value, TemplateNode node, string path, List<TemplateValidationIssue> issues, bool acceptPatternText = false)
+            object value, TemplateNode node, DiagnosticPath path, Findings issues, bool acceptPatternText = false)
         {
             RmTypeRegistry.TryGetByClrType(value.GetType(), out var type);
             if (!MatchesType(value, type, node))
             {
-                issues.Add(new(path, "rm-type", $"The value does not conform to {node.Effective.RmTypeName}."));
+                issues.Add(path, "rm-type", $"The value does not conform to {node.Effective.RmTypeName}.");
                 return;
             }
 
             if (!MatchesId(value, node))
             {
-                issues.Add(new(Join(path, "archetype_node_id"), "node-id", "The node id does not match the OPT constraint."));
+                issues.Add(path.Child("archetype_node_id"), "node-id", "The node id does not match the OPT constraint.");
                 return;
             }
 
@@ -192,13 +226,13 @@ public static class TemplateValidator
 
             if (_active.Count >= MaxDepth)
             {
-                issues.Add(new(path, "depth-limit", "The constrained graph exceeds the maximum validation depth."));
+                issues.Add(path, "depth-limit", "The constrained graph exceeds the maximum validation depth.");
                 return;
             }
 
             if (!_active.Add(value))
             {
-                issues.Add(new(path, "cycle", "The constrained graph contains a cycle."));
+                issues.Add(path, "cycle", "The constrained graph contains a cycle.");
                 return;
             }
 
@@ -206,23 +240,23 @@ public static class TemplateValidator
             {
                 if (node.Effective is CArchetypeRoot root && value is Locatable locatable)
                 {
-                    CheckDetails(locatable, root.ArchetypeId, path == "/" ? templateId : root.TemplateId, path, issues);
+                    CheckDetails(locatable, root.ArchetypeId, path == DiagnosticPath.Root ? templateId : root.TemplateId, path, issues);
                 }
 
                 CheckValue(value, node, path, issues);
                 foreach (var attribute in node.Effective.Children)
                 {
-                    var attributePath = Join(path, attribute.RmAttributeName);
+                    var attributePath = path.Child(attribute.RmAttributeName);
                     SpendWork(attributePath, 1);
                     CheckAttribute(value, type, node, attribute, attributePath, issues);
                 }
 
                 if (!ConstraintValue.HasValidTemporalValue(value))
                 {
-                    var lexicalPath = Join(path, "value");
-                    if (!issues.Any(issue => issue.Path == lexicalPath))
+                    var lexicalPath = path.Child("value");
+                    if (!issues.ContainsPath(lexicalPath))
                     {
-                        issues.Add(new(lexicalPath, "temporal", "The RM value is not valid ISO 8601 text."));
+                        issues.Add(lexicalPath, "temporal", "The RM value is not valid ISO 8601 text.");
                     }
                 }
             }
@@ -233,7 +267,7 @@ public static class TemplateValidator
         }
 
         private static void CheckValue(
-            object value, TemplateNode node, string path, List<TemplateValidationIssue> issues, bool acceptPatternText = false)
+            object value, TemplateNode node, DiagnosticPath path, Findings issues, bool acceptPatternText = false)
         {
             if (node.Effective is ArchetypeSlot slot)
             {
@@ -243,75 +277,75 @@ public static class TemplateValidator
 
             if (ConstraintValue.Check(value, node.Effective, acceptPatternText) is { } failure)
             {
-                issues.Add(new(path, failure.Code, failure.Message));
+                issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
             }
         }
 
-        private static void CheckDetails(Locatable value, string archetypeId, string? expectedTemplateId, string path, List<TemplateValidationIssue> issues)
+        private static void CheckDetails(Locatable value, string archetypeId, string? expectedTemplateId, DiagnosticPath path, Findings issues)
         {
-            var detailsPath = Join(path, "archetype_details");
+            var detailsPath = path.Child("archetype_details");
             if (value.ArchetypeDetails is not { } details)
             {
-                issues.Add(new(detailsPath, "archetype-details", "An archetype root requires archetype details."));
+                issues.Add(detailsPath, "archetype-details", "An archetype root requires archetype details.");
                 return;
             }
 
             if (details.ArchetypeId?.Value != archetypeId)
             {
-                issues.Add(new(Join(detailsPath, "archetype_id"), "archetype-id", "The archetype details do not identify the expected archetype."));
+                issues.Add(detailsPath.Child("archetype_id"), "archetype-id", "The archetype details do not identify the expected archetype.");
             }
 
             if (expectedTemplateId is not null && details.TemplateId?.Value != expectedTemplateId)
             {
-                issues.Add(new(Join(detailsPath, "template_id"), "template-id", "The template id does not match the OPT."));
+                issues.Add(detailsPath.Child("template_id"), "template-id", "The template id does not match the OPT.");
             }
 
             if (string.IsNullOrWhiteSpace(details.RmVersion))
             {
-                issues.Add(new(Join(detailsPath, "rm_version"), "archetype-details", "Archetype details must contain an RM version."));
+                issues.Add(detailsPath.Child("rm_version"), "archetype-details", "Archetype details must contain an RM version.");
             }
         }
 
-        private static void CheckSlot(object value, ArchetypeSlot slot, string path, List<TemplateValidationIssue> issues)
+        private static void CheckSlot(object value, ArchetypeSlot slot, DiagnosticPath path, Findings issues)
         {
             if (value is not Locatable locatable || NodeId(value) is not { } id || OperationalTemplate.ArchetypeClass(id) is not { } rmClass)
             {
-                issues.Add(new(path, "slot", "An archetype slot requires a locatable with an archetype id."));
+                issues.Add(path, "slot", "An archetype slot requires a locatable with an archetype id.");
                 return;
             }
 
             // Slot type matching already checks RM conformance; the id names the concrete class without generic arguments.
             if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var type) || rmClass != type.RmGenericName)
             {
-                issues.Add(new(path, "slot", "The archetype id RM class does not match the runtime RM type."));
+                issues.Add(path, "slot", "The archetype id RM class does not match the runtime RM type.");
                 return;
             }
 
             CheckDetails(locatable, id, expectedTemplateId: null, path, issues);
             if (ConstraintValue.CheckSlot(slot, id) is { } failure)
             {
-                issues.Add(new(path, failure.Code, failure.Message));
+                issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
             }
         }
 
-        private void CheckAttribute(object owner, RmTypeInfo type, TemplateNode node, CAttribute attribute, string path, List<TemplateValidationIssue> issues)
+        private void CheckAttribute(object owner, RmTypeInfo type, TemplateNode node, CAttribute attribute, DiagnosticPath path, Findings issues)
         {
             if (type.FindAttribute(attribute.RmAttributeName) is not { } member)
             {
-                issues.Add(new(path, "unknown-attribute", $"No such RM attribute exists on {type.RmName}."));
+                issues.Add(path, "unknown-attribute", $"No such RM attribute exists on {type.RmName}.");
                 return;
             }
 
             if (attribute.MatchNegated is true)
             {
-                issues.Add(new(path, "unsupported-constraint", "Negated attribute matching is not supported."));
+                issues.Add(path, "unsupported-constraint", "Negated attribute matching is not supported.");
                 return;
             }
 
             var value = member.Get(owner);
             if (!ConstraintValue.InRange(value is null ? 0 : 1, attribute.Existence))
             {
-                issues.Add(new(path, "existence", value is null ? "The OPT requires this attribute." : "The OPT does not allow this attribute."));
+                issues.Add(path, "existence", value is null ? "The OPT requires this attribute." : "The OPT does not allow this attribute.");
                 return;
             }
 
@@ -332,11 +366,11 @@ public static class TemplateValidator
             {
                 if (attribute.IsMultiple)
                 {
-                    issues.Add(new(path, "cardinality", "The OPT declares a collection for a scalar RM attribute."));
+                    issues.Add(path, "cardinality", "The OPT declares a collection for a scalar RM attribute.");
                 }
                 else if (descent.Nodes.Count != 0)
                 {
-                    var valuePath = PathId(value) is { } id ? path + "[" + id + "]" : path;
+                    var valuePath = PathId(value) is { } id ? path.Predicate(id) : path;
                     Match(value, descent.Nodes, valuePath, single: true, issues,
                         acceptPatternText: owner is Activity && member.Name == "action_archetype_id");
                 }
@@ -350,15 +384,15 @@ public static class TemplateValidator
                 return;
             }
 
-            issues.Add(new(path, "unsupported-constraint", "OPT constraints on keyed RM containers are not supported."));
+            issues.Add(path, "unsupported-constraint", "OPT constraints on keyed RM containers are not supported.");
         }
 
         private void CheckCollection(
             IList list,
             Cardinality? cardinality,
             IReadOnlyList<TemplateNode> nodes,
-            string path,
-            List<TemplateValidationIssue> issues)
+            DiagnosticPath path,
+            Findings issues)
         {
             var idCounts = new Dictionary<string, (int Total, int Seen)>(StringComparer.Ordinal);
             var memberCount = 0;
@@ -378,7 +412,7 @@ public static class TemplateValidator
 
             if (cardinality is not null && !ConstraintValue.InRange(memberCount, cardinality.Interval))
             {
-                issues.Add(new(path, "cardinality", "The collection size is outside the OPT cardinality."));
+                issues.Add(path, "cardinality", "The collection size is outside the OPT cardinality.");
             }
 
             var candidates = new List<List<int>>();
@@ -391,20 +425,24 @@ public static class TemplateValidator
                 var item = list[i];
                 if (item is null)
                 {
-                    issues.Add(new(path + Position(i), "null-member", "A collection member must not be null."));
+                    issues.Add(path.Position(i + 1), "null-member", "A collection member must not be null.");
                     continue;
                 }
 
-                string itemPath;
+                DiagnosticPath itemPath;
                 if (PathId(item) is { } id)
                 {
                     var (total, seen) = idCounts[id];
-                    itemPath = path + "[" + id + "]" + (total > 1 ? Position(seen) : "");
+                    itemPath = path.Predicate(id);
+                    if (total > 1)
+                    {
+                        itemPath = itemPath.Position(seen + 1);
+                    }
                     idCounts[id] = (total, seen + 1);
                 }
                 else
                 {
-                    itemPath = path + Position(ordinal);
+                    itemPath = path.Position(ordinal + 1);
                 }
 
                 ordinal++;
@@ -413,10 +451,10 @@ public static class TemplateValidator
                     switch (unique.Add(item))
                     {
                         case false:
-                            issues.Add(new(itemPath, "cardinality", "The collection does not permit duplicate members."));
+                            issues.Add(itemPath, "cardinality", "The collection does not permit duplicate members.");
                             break;
                         case null:
-                            issues.Add(new(path, "unsupported-constraint", "RM uniqueness could not be established within the comparison limits."));
+                            issues.Add(path, "unsupported-constraint", "RM uniqueness could not be established within the comparison limits.");
                             unique = null;
                             break;
                     }
@@ -433,17 +471,17 @@ public static class TemplateValidator
             if (nodes.Count != 0 && allMembersMatched
                 && !OccurrenceAssignment.IsFeasible(candidates, nodes, units => SpendWork(path, units)))
             {
-                issues.Add(new(path, "occurrences", "No assignment of collection members satisfies the OPT occurrence bounds."));
+                issues.Add(path, "occurrences", "No assignment of collection members satisfies the OPT occurrence bounds.");
             }
         }
 
         private List<int> Match(
-            object value, IReadOnlyList<TemplateNode> nodes, string path, bool single, List<TemplateValidationIssue> issues,
+            object value, IReadOnlyList<TemplateNode> nodes, DiagnosticPath path, bool single, Findings issues,
             bool acceptPatternText = false)
         {
             RmTypeRegistry.TryGetByClrType(value.GetType(), out var type);
             List<int> matches = [];
-            List<TemplateValidationIssue>? closest = null;
+            Findings? closest = null;
             var typeMatched = false;
             var idMatched = false;
             for (var i = 0; i < nodes.Count; i++)
@@ -467,7 +505,7 @@ public static class TemplateValidator
                     continue;
                 }
 
-                var branch = new List<TemplateValidationIssue>();
+                var branch = issues.Branch();
                 Visit(value, node, path, branch, acceptPatternText);
                 if (branch.Count == 0)
                 {
@@ -491,19 +529,25 @@ public static class TemplateValidator
                 }
                 else
                 {
-                    issues.Add((typeMatched, idMatched) switch
+                    if (!typeMatched)
                     {
-                        (false, _) => new(path, "rm-type", "The RM type does not match any permitted alternative."),
-                        (true, false) => new(Join(path, "archetype_node_id"), "node-id", "The node id does not match any permitted alternative."),
-                        _ => new(path, "occurrences", "No matching alternative permits this occurrence."),
-                    });
+                        issues.Add(path, "rm-type", "The RM type does not match any permitted alternative.");
+                    }
+                    else if (!idMatched)
+                    {
+                        issues.Add(path.Child("archetype_node_id"), "node-id", "The node id does not match any permitted alternative.");
+                    }
+                    else
+                    {
+                        issues.Add(path, "occurrences", "No matching alternative permits this occurrence.");
+                    }
                 }
             }
 
             return matches;
         }
 
-        public void SpendWork(string path, long units)
+        public void SpendWork(DiagnosticPath path, long units)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (units > _remainingWork || sharedBudget?.TrySpend(units) is false)

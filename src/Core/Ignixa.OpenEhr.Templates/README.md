@@ -30,6 +30,30 @@ whole collection for members without an id. Collection-level
 issues use the attribute path. Parse warnings are findings at `/`, with the original warning code
 and OPT line and column; an incomplete OPT cannot pass silently.
 
+### Diagnostic text limits (Templates and Paths)
+
+Each parse, validation or composition build has a **256 Ki UTF-16 code-unit allowance** for
+diagnostic text. An input field (attribute, node id, quoted value, type, target, etc.) contributes
+at most 128 code units, including `...` when clipped. A cut does not split a surrogate pair.
+Path segments are measured separately: a long path made up of ordinary short fields is not
+clipped to 128. Excerpts do not change the stored OPT, parsed path text, predicate values or spans.
+
+The producer measures the path, code, message and optional warning node id before rendering any
+of them. A propagated parser warning is charged in full, with its position prefix, to the receiving
+operation. Formatting a speculative validation finding also spends allowance even if a different
+alternative ultimately matches. Each `Finalize()` starts with a snapshot of staging findings
+**and their debits**; planning, copying and mandatory checks share the remainder. Diagnostics
+are not refunded on deduplication. Mandatory checks use registry metadata during the build rather
+than collecting an unbounded RM issue list and clipping it afterwards.
+
+160 code units of the allowance are reserved for termination (including the parse exception's
+position prefix). On the first finding that will not fit, validation returns a final
+`diagnostic-limit` at `/`; build returns a final issue at `/` and no composition. The fixed message
+is `The diagnostic text limit was exceeded.` The OPT parser instead throws with that reason at
+the triggering XML node. Parse errors account for both `Reason` and its copy in `Message`, and any
+retained inner message. XML reader error text is opaque and treated as one field; this contract
+does not govern the framework's own allocation of an exception before the parser catches it.
+
 Each validation allows 100,000 work units by default, shared across constraint attributes,
 collection traversal, alternative match attempts, and occurrence assignment (setup, graph
 allocation, and searches). Reference preflight and on-demand resolution use the same limit:
@@ -227,8 +251,8 @@ The parser allows at most 128 in-scope namespace declarations per retained defau
 4 Mi characters of serialized default XML in total (or the document character limit, if lower).
 Exceeding either limit raises a positioned parse exception. The parser retains up to 1,024
 warnings across both the definition and the override section. Text from the OPT in warning
-messages and warning node IDs is limited to 128 characters per field, plus an ellipsis when
-truncated. A warning beyond the count limit raises a positioned parse exception.
+messages and warning node IDs follows the diagnostic text limits above. A warning beyond the
+count limit raises a positioned parse exception.
 
 Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name
 `T_COMPLEX_OBJECT` (in an openEHR namespace); any other type, including the base `C_COMPLEX_OBJECT`, is

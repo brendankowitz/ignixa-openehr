@@ -9,7 +9,7 @@ using Ignixa.OpenEhr.Templates;
 namespace Ignixa.OpenEhr.Paths;
 
 internal sealed class PlannedOccurrence(
-    string path,
+    DiagnosticPath path,
     TemplateNode? constraint,
     RmValueTypeResolution? type,
     RmAttributeInfo? attribute,
@@ -17,7 +17,7 @@ internal sealed class PlannedOccurrence(
     string? key,
     PlannedOccurrence.LocatableName? name)
 {
-    public string Path { get; } = path;
+    public DiagnosticPath Path { get; } = path;
 
     public TemplateNode? Constraint { get; } = constraint;
 
