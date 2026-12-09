@@ -32,7 +32,10 @@ and OPT line and column; an incomplete OPT cannot pass silently.
 
 Each validation allows 100,000 work units by default, shared across constraint attributes,
 collection traversal, alternative match attempts, and occurrence assignment (setup, graph
-allocation, and searches). Override the limit using
+allocation, and searches). Reference preflight and on-demand resolution use the same limit:
+one unit per declaration visited in preflight, reference followed, target path step, and
+candidate attribute or child inspected, plus one unit per character of each target path parsed.
+Override the limit using
 `TemplateValidationOptions.MaxWorkUnits`. If the limit is exceeded, validation stops and returns
 one `unsupported-constraint` finding at the affected path, instead of partial findings. The
 options overload also accepts a cancellation token; cancellation propagates as `OperationCanceledException`.

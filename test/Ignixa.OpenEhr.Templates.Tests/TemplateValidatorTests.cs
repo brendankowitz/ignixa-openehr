@@ -112,7 +112,7 @@ public class TemplateValidatorTests
         composition.Content = [NamedSection("both"), NamedSection("first")];
         TemplateValidator.Validate(composition, template).ShouldBeEmpty();
 
-        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 8 }).ShouldHaveSingleItem();
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 27 }).ShouldHaveSingleItem();
 
         issue.Path.ShouldBe("/content[at0001][1]/name/value");
         issue.Code.ShouldBe("unsupported-constraint");
@@ -138,7 +138,7 @@ public class TemplateValidatorTests
     {
         var template = Fixtures.ParseXml(Template(Attribute("name", "") + Attribute("content", "")));
 
-        var issue = TemplateValidator.Validate(Root(), template, new() { MaxWorkUnits = 1 }).ShouldHaveSingleItem();
+        var issue = TemplateValidator.Validate(Root(), template, new() { MaxWorkUnits = 4 }).ShouldHaveSingleItem();
 
         issue.Path.ShouldBe("/content");
         issue.Code.ShouldBe("unsupported-constraint");
@@ -151,7 +151,7 @@ public class TemplateValidatorTests
         var composition = Root();
         composition.Content = [NamedSection("one"), NamedSection("two")];
 
-        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 2 }).ShouldHaveSingleItem();
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 5 }).ShouldHaveSingleItem();
 
         issue.Path.ShouldBe("/content");
         issue.Code.ShouldBe("unsupported-constraint");
@@ -172,8 +172,8 @@ public class TemplateValidatorTests
     public void GivenAWorkBudgetSharedByTwoValidations_WhenTheirCombinedWorkExceedsIt_ThenTheSecondStops()
     {
         var template = Fixtures.ParseXml(Template(Attribute("name", "") + Attribute("content", "")));
-        var options = new TemplateValidationOptions { MaxWorkUnits = 2 };
-        var sharedBudget = new TemplateValidationWorkBudget(3);
+        var options = new TemplateValidationOptions { MaxWorkUnits = 5 };
+        var sharedBudget = new TemplateValidationWorkBudget(9);
 
         TemplateValidator.Validate(sharedBudget, Root(), template, options).ShouldBeEmpty();
         var issue = TemplateValidator.Validate(sharedBudget, Root(), template, options).ShouldHaveSingleItem();
@@ -309,6 +309,39 @@ public class TemplateValidatorTests
 
         composition.Content = [NamedSection("one")];
         Validate(composition, template).ShouldBe([("/content[at0002]", "internal-reference")]);
+    }
+
+    [Fact]
+    public void GivenAReferenceInAbsentContent_WhenLookupExceedsTheSharedBudget_ThenPreflightStops()
+    {
+        var reference = $"""
+            <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>SECTION</rm_type_name>
+            {Occurrences("0", "1")}<node_id>at0002</node_id><target_path>/content[at0001]</target_path></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(ComplexObject("SECTION", "at0001"), reference)));
+        var composition = Root();
+        TemplateValidator.Validate(composition, template).ShouldBeEmpty();
+
+        var issue = TemplateValidator.Validate(new TemplateValidationWorkBudget(6), composition, template, new()).ShouldHaveSingleItem();
+
+        (issue.Path, issue.Code).ShouldBe(("/content[at0002]", "unsupported-constraint"));
+    }
+
+    [Fact]
+    public void GivenSelectedAttributeWithReference_WhenDescending_ThenTargetLookupUsesTheCallerBudget()
+    {
+        var reference = $"""
+            <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>SECTION</rm_type_name>
+            {Occurrences("0", "1")}<node_id>at0002</node_id><target_path>/content[at0001]</target_path></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(ComplexObject("SECTION", "at0001"), reference)));
+        var debits = new List<long>();
+
+        var descent = TemplateConstraintResolver.Children(TemplateNode.Root(template), template.Definition.Children.Single(), debits.Add);
+
+        descent.Issue.ShouldBeNull();
+        descent.Nodes.Count.ShouldBe(2);
+        debits.ShouldContain(16L);
     }
 
     [Fact]

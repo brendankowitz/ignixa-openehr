@@ -54,11 +54,11 @@ public static class TemplateValidator
             issues.Add(new("/", "occurrences", "The composition does not satisfy the root occurrence bound."));
         }
 
-        CheckReferences(template.Definition, issues, cancellationToken);
+        var walk = new Walk(template.TemplateId, options.MaxWorkUnits, sharedBudget, cancellationToken);
         try
         {
-            new Walk(template.TemplateId, options.MaxWorkUnits, sharedBudget, cancellationToken)
-                .Visit(composition, TemplateNode.Root(template), "/", issues);
+            CheckReferences(template.Definition, issues, walk.SpendWork);
+            walk.Visit(composition, TemplateNode.Root(template), "/", issues);
         }
         catch (WorkBudgetExceededException e)
         {
@@ -71,7 +71,7 @@ public static class TemplateValidator
     }
 
     private static void CheckReferences(
-        CArchetypeRoot definition, List<TemplateValidationIssue> issues, CancellationToken cancellationToken)
+        CArchetypeRoot definition, List<TemplateValidationIssue> issues, Action<string, long> spendWork)
     {
         var paths = new Dictionary<ArchetypeInternalRef, string>();
         var failures = new List<(ArchetypeInternalRef Declaration, TemplateReferenceIssue Issue)>();
@@ -89,11 +89,11 @@ public static class TemplateValidator
         // lookup; recursively expanding resolved targets here would not terminate for legal recursive shapes.
         void VisitDeclarations(CObject node, CArchetypeRoot scope, string path)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            spendWork(path, 1);
             if (node is ArchetypeInternalRef reference)
             {
                 paths.Add(reference, path);
-                if (TemplateConstraintResolver.CheckReference(reference, scope) is { } issue)
+                if (TemplateConstraintResolver.CheckReference(reference, scope, units => spendWork(path, units)) is { } issue)
                 {
                     // Hop exhaustion belongs to the resolution as a whole; the final step may resolve on its own.
                     var declaration = issue.Kind == TemplateReferenceIssueKind.HopLimitExceeded ? reference : issue.Reference;
@@ -109,6 +109,7 @@ public static class TemplateValidator
             foreach (var attribute in node.Children)
             {
                 var attributePath = Join(path, attribute.RmAttributeName);
+                spendWork(attributePath, 1);
                 foreach (var child in attribute.Children)
                 {
                     var childId = (child as CArchetypeRoot)?.ArchetypeId ?? child.NodeId;
@@ -319,7 +320,7 @@ public static class TemplateValidator
                 return;
             }
 
-            var descent = TemplateConstraintResolver.Children(node, attribute);
+            var descent = TemplateConstraintResolver.Children(node, attribute, units => SpendWork(path, units));
             if (descent.Issue is not null)
             {
                 // Template preflight already reports this failure at the declaration.
@@ -502,7 +503,7 @@ public static class TemplateValidator
             return matches;
         }
 
-        private void SpendWork(string path, long units)
+        public void SpendWork(string path, long units)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (units > _remainingWork || sharedBudget?.TrySpend(units) is false)
