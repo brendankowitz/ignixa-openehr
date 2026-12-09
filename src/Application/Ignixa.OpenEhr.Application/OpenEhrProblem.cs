@@ -263,7 +263,11 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>GET /definition/template/adl1.4/{template_id}</c></term>
 /// <description>
-/// 200 with the OPT XML as uploaded. <see cref="NotFound"/> (the tenant has no template with the id, compared
+/// 200 with the OPT XML as uploaded. The stored text keeps its own XML declaration (and any BOM), which can name an
+/// encoding other than the one the Api writes; the Api must therefore serve the bytes encoded in the declared encoding
+/// (or rewrite the declaration consistently), with a matching <c>charset</c>, so the declaration never contradicts the
+/// bytes. The same holds for <c>return=representation</c> on the upload. <see cref="NotFound"/> (the tenant has no
+/// template with the id, compared
 /// ordinally): 404.
 /// </description>
 /// </item>

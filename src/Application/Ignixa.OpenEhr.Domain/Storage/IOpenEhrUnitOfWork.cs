@@ -7,7 +7,10 @@ using Ignixa.OpenEhr.Domain.Ingestion;
 
 namespace Ignixa.OpenEhr.Domain.Storage;
 
-/// <summary>Applies a contribution atomically.</summary>
+/// <summary>
+/// Applies a contribution atomically. Implementations are registered as singletons, shared with the other storage ports
+/// and called concurrently by the application's handlers: they must be thread-safe (see <see cref="ITemplateStore"/>).
+/// </summary>
 public interface IOpenEhrUnitOfWork
 {
     /// <summary>

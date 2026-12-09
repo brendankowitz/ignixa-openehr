@@ -9,7 +9,8 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 
 /// <summary>
 /// Reads versioned objects and their versions. Every lookup is scoped to (tenant, EHR): an object of another EHR or
-/// tenant is "not found". Returned RM objects are independent copies.
+/// tenant is "not found". Returned RM objects are independent copies. Implementations are singletons and must be
+/// thread-safe (see <see cref="ITemplateStore"/>).
 /// </summary>
 public interface IVersionedObjectStore
 {

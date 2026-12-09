@@ -63,8 +63,14 @@ public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider
             return new OpenEhrProblem.Invalid(["The template's concept is blank."]);
         }
 
+        // Whole milliseconds, as commit times are: stores keep millisecond precision, so the returned view equals a read.
+        DateTimeOffset now = _timeProvider.GetUtcNow();
         var record = new TemplateRecord(
-            template.TemplateId, request.OptXml, template.Concept, template.Definition.ArchetypeId, _timeProvider.GetUtcNow());
+            template.TemplateId,
+            request.OptXml,
+            template.Concept,
+            template.Definition.ArchetypeId,
+            now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond)));
         return await _templates.AddAsync(request.TenantId, record, cancellationToken)
             ? TemplateView.From(record)
             : new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant.");

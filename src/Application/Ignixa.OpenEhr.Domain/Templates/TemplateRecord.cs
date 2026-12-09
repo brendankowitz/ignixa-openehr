@@ -43,6 +43,9 @@ public sealed record TemplateRecord
     /// <summary>Gets the root archetype id, if known.</summary>
     public string? ArchetypeId { get; }
 
-    /// <summary>Gets when the template was added.</summary>
+    /// <summary>
+    /// Gets when the template was added: a whole millisecond (the upload handler truncates it, as commit times are), and
+    /// stores keep millisecond precision, so a read returns what was added.
+    /// </summary>
     public DateTimeOffset CreatedTimestamp { get; }
 }

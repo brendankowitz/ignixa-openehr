@@ -5,7 +5,10 @@
 
 namespace Ignixa.OpenEhr.Domain.Storage;
 
-/// <summary>Reads EHRs. Writes happen through <see cref="IOpenEhrUnitOfWork"/>.</summary>
+/// <summary>
+/// Reads EHRs. Writes happen through <see cref="IOpenEhrUnitOfWork"/>. Implementations are singletons and must be
+/// thread-safe (see <see cref="ITemplateStore"/>).
+/// </summary>
 public interface IEhrStore
 {
     /// <summary>Gets the EHR, or null if the tenant has no such EHR.</summary>

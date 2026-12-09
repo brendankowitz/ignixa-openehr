@@ -31,6 +31,19 @@ public sealed class TemplateProvisioningTests
             "minimal_evaluation.en.v1", "Minimal evaluation", "openEHR-EHR-COMPOSITION.minimal.v1", _app.Time.Now));
     }
 
+    [Fact]
+    public async Task GivenClockWithSubMillisecondTicks_WhenUploading_ThenTheCreatedTimestampIsWholeMilliseconds()
+    {
+        _app.Time.Now = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero).AddTicks(1234567);
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, CnfFixtures.TemplateXml(MinimalEvaluation));
+
+        DateTimeOffset expected = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero).AddTicks(1230000);
+        result.Value.CreatedTimestamp.ShouldBe(expected);
+        (result.Value.CreatedTimestamp.Ticks % TimeSpan.TicksPerMillisecond).ShouldBe(0);
+        (await GetAsync(TenantA, result.Value.TemplateId)).Value.Template.CreatedTimestamp.ShouldBe(expected);
+    }
+
     [Theory]
     [MemberData(nameof(CnfFixtures.ValidTemplateNames), MemberType = typeof(CnfFixtures))]
     public async Task GivenEveryValidCnfTemplate_WhenUploading_ThenItIsProvisioned(string name)
