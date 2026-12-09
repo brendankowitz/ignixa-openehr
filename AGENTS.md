@@ -28,7 +28,7 @@ deploy/              docker compose reference deployment: Ignixa FHIR, SQL Serve
 docs/adr, docs/guides
 ```
 
-The server layering mirrors ignixa-fhir: `Api -> Application -> Domain <- DataLayer`. The projects listed above are added by their owners; `Domain`, `Application` and `DataLayer.InMemory` exist and the others are still to come, so check `All.slnx` for the current set.
+The server layering mirrors ignixa-fhir: `Api -> Application -> Domain <- DataLayer`. The projects listed above are added by their owners and `All.slnx` is the authority on what exists today; `DataLayer.SqlServer`, `E2ETests`, `test/conformance` and `deploy/` are not present yet.
 ## Build, Test, and Run
 
 - Restore with `dotnet restore All.slnx`.
