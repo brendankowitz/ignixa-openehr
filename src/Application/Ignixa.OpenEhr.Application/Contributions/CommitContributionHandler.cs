@@ -10,12 +10,15 @@ using Medino;
 namespace Ignixa.OpenEhr.Application.Contributions;
 
 /// <summary>
-/// Handles <see cref="CommitContributionCommand"/>: every version and the contribution audit are validated first (all
-/// errors are reported together, each version's prefixed with its <c>versions[i]</c>): any request error, including two
-/// versions of one versioned object (detected even when a body is invalid), makes the command
-/// <see cref="OpenEhrProblem.Invalid"/>, listing the request errors of the audit and of every version first and then the
-/// content errors; content errors alone make it <see cref="OpenEhrProblem.Unprocessable"/>. Then the versions are
-/// committed in one unit of work. A
+/// Handles <see cref="CommitContributionCommand"/> in phases, the first that fails deciding the answer. Planning needs
+/// no store state: every version and the contribution audit are validated (all errors reported together, each version's
+/// prefixed with its <c>versions[i]</c>). Any request error, including two versions of one versioned object (detected
+/// even when a body is invalid), makes the command <see cref="OpenEhrProblem.Invalid"/>, listing the request errors of
+/// the audit and of every version first and then the content errors; otherwise content errors alone make it
+/// <see cref="OpenEhrProblem.Unprocessable"/>. Only a valid plan goes on to the checks that need the store, each
+/// returned alone: a request error the store alone can show (a stored predecessor of another kind than the content, a
+/// delete whose latest version is already a deletion) therefore never accompanies a content error; that request is
+/// Unprocessable. The versions are then committed in one unit of work. A
 /// client contribution uid already
 /// used in the tenant is answered before every state-dependent precondition, and again if the commit fails for any of
 /// them (a replay racing the command it replays), so a replayed command is <see cref="OpenEhrProblem.AlreadyExists"/>

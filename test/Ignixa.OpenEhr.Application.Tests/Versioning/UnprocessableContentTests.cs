@@ -15,7 +15,10 @@ namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 /// <summary>
 /// Content (a COMPOSITION or EHR_STATUS body) that decodes but breaks an RM rule is <see cref="OpenEhrProblem.Unprocessable"/>
 /// (422) on every write that carries it; a malformed request (audit input, uids, a missing version) stays
-/// <see cref="OpenEhrProblem.Invalid"/> (400), and wins when a contribution has both kinds of error.
+/// <see cref="OpenEhrProblem.Invalid"/> (400), and wins when a contribution has both kinds of error. Both are answered
+/// while planning, before the store is read: a store-dependent request error (a stored predecessor of another kind, a
+/// delete of a tombstone) is not reached when the plan has a content error, which is then
+/// <see cref="OpenEhrProblem.Unprocessable"/> alone.
 /// </summary>
 public sealed class UnprocessableContentTests
 {
@@ -286,6 +289,61 @@ public sealed class UnprocessableContentTests
         errors.Count.ShouldBe(2);
         errors[0].ShouldStartWith("EHR_STATUS.uid");
         errors[1].ShouldStartWith("/name: ");
+    }
+
+    // The planning-time answer (Invalid, then Unprocessable) is complete before the store is consulted, so a request the
+    // store would reject as Invalid (a stored kind that differs from the content's, a delete of a tombstone) next to a
+    // content error is Unprocessable, with the content errors alone. These pin that order; they hold on any parent.
+    [Fact]
+    public async Task GivenEhrStatusContentOverACompositionPredecessorAndAnotherVersionWithInvalidContent_WhenCommittingAContribution_ThenUnprocessableListsOnlyTheContentError()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView composition = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        var kindMismatch = new ContributionVersionInput(OpenEhrTestRm.EhrStatus(), composition.Uid, ApplicationHarness.ChangeType("251"));
+        var invalidContent = new ContributionVersionInput(WithQuantityPrecision(-2), null, ApplicationHarness.ChangeType("249"));
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        // The kind mismatch is known only from the stored predecessor: alone, it is a request error found at commit.
+        (await CommitAsync(ehr.EhrId, AuditInput.Empty, kindMismatch)).Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(ehr.EhrId, AuditInput.Empty, kindMismatch, invalidContent);
+
+        ShouldBeUnprocessable(result.Problem).ShouldHaveSingleItem().ShouldStartWith("versions[1]: " + PrecisionPath);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenInvalidCompositionContentOverAnEhrStatusPredecessor_WhenCommittingAContribution_ThenUnprocessableListsOnlyTheContentError()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            AuditInput.Empty,
+            new ContributionVersionInput(WithQuantityPrecision(-2), ehr.EhrStatus.Uid, ApplicationHarness.ChangeType("251")));
+
+        ShouldBeUnprocessable(result.Problem).ShouldHaveSingleItem().ShouldStartWith("versions[0]: " + PrecisionPath);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenDeleteOfATombstoneAndAnotherVersionWithInvalidContent_WhenCommittingAContribution_ThenUnprocessableListsOnlyTheContentError()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView composition = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        VersionView tombstone = await _app.DeleteCompositionAsync(Tenant, ehr.EhrId, composition.Uid);
+        var deleteTombstone = new ContributionVersionInput(null, tombstone.Uid, ApplicationHarness.ChangeType("523"));
+        var invalidContent = new ContributionVersionInput(WithQuantityPrecision(-2), null, ApplicationHarness.ChangeType("249"));
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        // The latest version being a tombstone is known only from the store: alone, it is "already deleted" (Invalid).
+        (await CommitAsync(ehr.EhrId, AuditInput.Empty, deleteTombstone)).Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(ehr.EhrId, AuditInput.Empty, deleteTombstone, invalidContent);
+
+        ShouldBeUnprocessable(result.Problem).ShouldHaveSingleItem().ShouldStartWith("versions[1]: " + PrecisionPath);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     private static IReadOnlyList<string> ShouldBeUnprocessable(OpenEhrProblem problem) =>

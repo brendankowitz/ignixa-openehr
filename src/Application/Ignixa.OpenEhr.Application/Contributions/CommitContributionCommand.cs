@@ -17,7 +17,9 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// the tenant, by any of its EHRs, is <see cref="OpenEhrProblem.AlreadyExists"/>. That takes precedence over the version
 /// preconditions (a version conflict, a preceding version that is not the latest, a missing versioned object): a replay
 /// of a committed command is AlreadyExists, not a conflict with the versions it committed, even when it overlaps the
-/// command it replays. Invalid input is still reported first. A version whose <c>preceding_version_uid</c> is not the
+/// command it replays. Invalid input is still reported first: a request error, or else a content error
+/// (<see cref="OpenEhrProblem.Unprocessable"/>), found while planning is answered before the contribution uid is looked
+/// up, and the store-dependent preconditions after it (see <see cref="OpenEhrProblem"/> for the phases). A version whose <c>preceding_version_uid</c> is not the
 /// latest is <see cref="OpenEhrProblem.VersionConflict"/> (an update) or <see cref="OpenEhrProblem.NotLatest"/> (a
 /// delete), and both are HTTP 409 for this endpoint: it has no <c>If-Match</c>, so 412 never applies (see
 /// <see cref="OpenEhrProblem"/>).
