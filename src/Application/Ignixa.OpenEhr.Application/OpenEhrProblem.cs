@@ -44,16 +44,25 @@ namespace Ignixa.OpenEhr.Application;
 /// contributions read the template store after
 /// planning, and before anything else in the store. No template id, a template the tenant has not provisioned, or any
 /// finding of the template validator (an <c>unsupported-constraint</c> included, and the parser's warnings about the
-/// template itself) is <see cref="Unprocessable"/> (422), listing every finding of every version (a contribution
-/// prefixes each with its <c>versions[i]</c>). The validator's work is bounded per COMPOSITION
+/// template itself) is <see cref="Unprocessable"/> (422), listing the findings version by version in request order (a
+/// contribution prefixes each with its <c>versions[i]</c>) until the check stops at a terminal finding, after which no
+/// later version's template is read or validated. The validator's work is bounded per COMPOSITION
 /// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition"/>) and per command, a direct
 /// <c>POST</c> or <c>PUT</c> or a whole contribution sharing one budget
 /// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>): the validator reports a fixed
 /// <c>unsupported-constraint</c> work-limit finding when a work charge is denied, replacing any other finding for that
-/// COMPOSITION, so the command is 422 and nothing is committed. A later COMPOSITION may instead fail because it has no
-/// template or names an unknown template, or reach the diagnostic limit before a work charge is denied, and return those
-/// findings. Findings beyond the validator's diagnostic text limit are not listed; a <c>diagnostic-limit</c> finding
-/// at <c>/</c> says so. One exception: an
+/// COMPOSITION, so the command is 422 and nothing is committed; that finding is terminal. Once the command's budget is
+/// spent, a later COMPOSITION may instead fail before any work charge (it has no template, names an unknown template,
+/// or its template's findings reach the diagnostic limit first) and return those findings, and the check goes on.
+/// Findings beyond the validator's diagnostic text limit for one COMPOSITION are not listed; a <c>diagnostic-limit</c>
+/// finding at <c>/</c> says so. The findings of the whole command are bounded too, in number
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingsPerCommand"/>) and in characters, version labels
+/// included (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand"/>): the finding that
+/// would exceed either is replaced by one fixed, unlabelled finding at <c>/</c>, which is terminal. So are the distinct
+/// template ids the command looks up, each once whether or not the tenant has it
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand"/>): a COMPOSITION naming one more
+/// is not checked, its template is not read, and one fixed, unlabelled finding at <c>/</c> ends the check. One
+/// exception: an
 /// update, a direct <c>PUT</c> or a contribution update
 /// version, whose preceding version is numbered <c>int.MaxValue</c> is not template-checked, since no version can follow it
 /// and the update can never commit (its version uid does not exist). It is answered from the store alone, as in (c): even
@@ -173,9 +182,11 @@ namespace Ignixa.OpenEhr.Application;
 /// versions first and then any detected content errors. <see cref="Unprocessable"/> (no detected request error, only
 /// content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, has no canonical JSON form, is not of a
 /// registered RM type, or an EHR_STATUS has an incomplete subject external_ref; or, checked only when there is none of
-/// those, a version's COMPOSITION does not conform to its template, every version being checked except an update whose
-/// preceding version is numbered <c>int.MaxValue</c>, which can never commit and is answered from the store instead; each
-/// error prefixed with its <c>versions[i]</c>): 422. Only a plan without errors whose COMPOSITIONs conform reaches the store-dependent
+/// those, a version's COMPOSITION does not conform to its template, the versions being checked in request order until
+/// a terminal finding (a work-limit finding, the command's finding or template limits; see (b2) above) and each except
+/// an update whose preceding version is numbered <c>int.MaxValue</c>, which can never commit and is answered from the
+/// store instead; each error prefixed with its <c>versions[i]</c>, but a fixed finding at <c>/</c> about the command's
+/// limits): 422. Only a plan without errors whose COMPOSITIONs conform reaches the store-dependent
 /// cases, each returned alone:
 /// <see cref="AlreadyExists"/> (the contribution uid is already used): 409. <see cref="EhrNotFound"/>: 404.
 /// <see cref="NotModifiable"/>: 409. Then per version in request order: <see cref="NotFound"/> (a preceding version's
@@ -370,7 +381,8 @@ public abstract record OpenEhrProblem
     /// the list position that follows one; it stops at the first attribute name outside the RM vocabulary, and a
     /// template-level finding is reported at <c>/</c>), and the
     /// template id the content names is not repeated. In a contribution each
-    /// error is prefixed with its <c>versions[i]</c>. Request errors found while planning take precedence (see
+    /// error is prefixed with its <c>versions[i]</c>, except a fixed finding at <c>/</c> about the command's own limits
+    /// (its findings' number and characters, its distinct templates), which ends the template check. Request errors found while planning take precedence (see
     /// <see cref="Invalid"/>); the template check runs only for a plan without errors, and the checks that need the
     /// store's versions only after it, so content errors are never displaced by them.
     /// </summary>

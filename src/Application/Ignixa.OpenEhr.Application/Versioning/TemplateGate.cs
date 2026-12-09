@@ -30,9 +30,19 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, created by each
 /// <see cref="CheckAsync"/> call and used by it alone. The validator reports a fixed work-limit
 /// <c>unsupported-constraint</c> finding when a work charge is denied, replacing any other finding for that COMPOSITION,
-/// so the command is <see cref="OpenEhrProblem.Unprocessable"/> and nothing is committed. A later COMPOSITION may
-/// instead fail because it has no template or names an unknown template, or reach the diagnostic limit before a work
-/// charge is denied, and return those findings.
+/// so the command is <see cref="OpenEhrProblem.Unprocessable"/> and nothing is committed; the check stops there, and
+/// the remaining versions are not checked (their templates are neither read nor validated). Once the command's budget
+/// is spent, a later COMPOSITION may instead fail before any work charge, because it has no template or names an
+/// unknown template, or because its template's findings reach the diagnostic limit first, and return those findings;
+/// the check then goes on.
+/// What one command reports and reads is bounded too, so that a command of many COMPOSITIONs cannot retain the
+/// validator's per-COMPOSITION diagnostic text once per COMPOSITION, nor read and parse many cold templates: its
+/// findings in number (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingsPerCommand"/>) and in
+/// characters as reported, version labels included
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand"/>), and the distinct template
+/// ids it looks up (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand"/>), each looked up
+/// once per command whether or not the tenant has it. Reaching any of these ends the check with one fixed, unlabelled
+/// finding at <c>/</c>, and the remaining versions are not checked.
 /// Cancellation is observed while validating, as <see cref="OperationCanceledException"/>, never as a finding.
 /// </summary>
 /// <remarks>

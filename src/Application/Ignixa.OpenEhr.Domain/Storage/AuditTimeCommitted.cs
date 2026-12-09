@@ -29,7 +29,11 @@ public static class AuditTimeCommitted
     /// equals <paramref name="timeCommitted"/>. Instants are compared, not offsets or spellings, so
     /// <c>2026-01-01T23:00:00.001+13:00</c> names <c>2026-01-01T10:00:00.001Z</c>; the offset is applied before the
     /// instant is compared, so a year-0000 text it carries into range matches too (<c>0000-12-31T23:00:00-01:00</c>
-    /// names <c>0001-01-01T00:00:00Z</c>). Because the text names at most
+    /// names <c>0001-01-01T00:00:00Z</c>). A leap second (second <c>60</c>) is normalised as the RM's ISO 8601 types
+    /// normalise it before the instant is compared: <see cref="DateTimeOffset"/> has no leap seconds, so it rolls over
+    /// into the next minute, keeping its fraction (<c>2016-12-31T23:59:60.500Z</c> names <c>2017-01-01T00:00:00.500Z</c>,
+    /// the same instant as that minute's own second 0 and fraction). The SQL stores (task 16) apply this same helper, so
+    /// every store agrees on which <c>time_committed</c> names which <c>TimeCommitted</c>. Because the text names at most
     /// milliseconds, a <paramref name="timeCommitted"/> with sub-millisecond ticks never matches. A missing or
     /// unparsable value, a partial date or time, a fraction finer than milliseconds (even <c>.0010</c>) and a value with
     /// no offset (whose instant would have to be assumed) do not match. Never throws for any text.
