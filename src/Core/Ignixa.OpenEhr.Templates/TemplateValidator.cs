@@ -442,7 +442,7 @@ public static class TemplateValidator
 
             var candidates = new List<List<int>>();
             var allMembersMatched = true;
-            var unique = cardinality?.IsUnique is true ? new RmUniqueness() : null;
+            var unique = cardinality?.IsUnique is true ? new RmUniqueness(units => SpendWork(path, units)) : null;
             var ordinal = 0;
             for (var i = 0; i < list.Count; i++)
             {

@@ -8,8 +8,13 @@ using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Templates;
 
-/// <summary>Stage-local structural comparison for one unique OPT collection.</summary>
-internal sealed class RmUniqueness
+/// <summary>
+/// Structural comparison for one unique OPT collection. Every comparison (prior-item pairs, recursively
+/// visited objects, RM attributes, list elements) and every dictionary entry is also debited through the
+/// walk's <c>spendWork</c>, which is positioned at the collection and observes cancellation. The
+/// stage-local limit below still bounds a single collection's comparisons independently.
+/// </summary>
+internal sealed class RmUniqueness(Action<long> spendWork)
 {
     private const int MaxDepth = 128;
     private readonly List<object> _seen = [];
@@ -37,6 +42,7 @@ internal sealed class RmUniqueness
 
     private bool? Equal(object? left, object? right, int depth)
     {
+        spendWork(1);
         if (--_remaining < 0 || depth >= MaxDepth)
         {
             return null;
@@ -166,6 +172,7 @@ internal sealed class RmUniqueness
             return false;
         }
 
+        spendWork(right.Count);
         if ((_remaining -= right.Count) < 0)
         {
             return null;

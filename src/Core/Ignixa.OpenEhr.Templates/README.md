@@ -120,7 +120,11 @@ budget adds a cumulative limit without removing the per-composition limit.
   of insertion order. Numbers use exact, same-type CLR value equality, with no tolerance or coercion.
   Compatible interval storage closures compare by their actual bounds and flags when a bound is present.
   Uniqueness comparison is local to the collection: it stops at depth 128, at 100,000 comparison work
-  units, or when separate cycles prevent establishing equality. Outside a uniqueness check, unrelated
+  units, or when separate cycles prevent establishing equality. Each comparison (including every prior
+  member it is compared against, each nested object, RM attribute and list element) and each map entry
+  also spends one walk work unit at the collection path, so it counts against `MaxWorkUnits`, a shared
+  `TemplateValidationWorkBudget` and cancellation; the local 100,000 limit and its finding are
+  unchanged. Outside a uniqueness check, unrelated
   RM fields are not visited; cycles or excessive depth in constrained data are reported.
 
 ### CNF evidence
