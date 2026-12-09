@@ -20,6 +20,10 @@ public sealed class AuditTimeCommittedTests
     [InlineData("2026-01-01T10:00:00,25+0000", "2026-01-01T10:00:00.250Z")]
     [InlineData("20260101T100000.001Z", "2026-01-01T10:00:00.001Z")]
     [InlineData("2026-01-02T00:30:00.000+14:00", "2026-01-01T10:30:00.000Z")]
+    [InlineData("0000-12-31T23:00:00-01:00", "0001-01-01T00:00:00.000Z")]
+    [InlineData("0000-12-31T10:00:00.001-14:00", "0001-01-01T00:00:00.001Z")]
+    [InlineData("9999-12-31T23:59:59.999+00:00", "9999-12-31T23:59:59.999Z")]
+    [InlineData("9999-12-31T23:59:60.000+00:01", "9999-12-31T23:59:00.000Z")]
     public void GivenAuditTimeNamingTheInstantToTheMillisecond_WhenMatched_ThenTrue(string auditTime, string timeCommitted)
     {
         AuditTimeCommitted.Matches(Audit(auditTime), Instant(timeCommitted)).ShouldBeTrue();
@@ -52,8 +56,13 @@ public sealed class AuditTimeCommittedTests
     }
 
     // Each denotes an instant outside the DateTimeOffset range, which Iso8601DateTime.ToDateTimeOffset would throw for.
+    // Year 0000 is out of range only once its offset is applied: 0000-12-31T22:59:59.999-01:00 is still a millisecond
+    // before 0001-01-01T00:00:00Z.
     [Theory]
     [InlineData("0000-06-01T10:00:00.000Z", "0001-01-01T00:00:00.000Z")]
+    [InlineData("0000-12-31T22:59:59.999-01:00", "0001-01-01T00:00:00.000Z")]
+    [InlineData("0000-12-31T23:59:59.999Z", "0001-01-01T00:00:00.000Z")]
+    [InlineData("0000-02-29T10:00:00.000Z", "0001-01-01T00:00:00.000Z")]
     [InlineData("0001-01-01T00:00:00.000+14:00", "0001-01-01T00:00:00.000Z")]
     [InlineData("9999-12-31T23:59:59.999-14:00", "9999-12-31T23:59:59.999Z")]
     [InlineData("9999-12-31T23:59:60.000Z", "9999-12-31T23:59:59.999Z")]
