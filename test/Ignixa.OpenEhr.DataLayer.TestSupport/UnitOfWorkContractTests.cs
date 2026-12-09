@@ -936,6 +936,157 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         committed.Contribution.Uid.ShouldBe(first.Uid);
     }
 
+    [Fact]
+    public async Task GivenComposition_WhenAnUpdateCommittedEarlierThanItsPredecessorIsCommitted_ThenThrowsArgumentExceptionAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid, minutes: 5);
+        ContributionWrite earlier = TestWrites.UpdateComposition(ehr.EhrId, compositionUid, 2, TestRm.At(5).AddMilliseconds(-1));
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, earlier, null, CancellationToken.None));
+
+        await AssertNotAppliedAsync(stores, ehr.EhrId, earlier.Uid, compositionUid, latestVersion: 1);
+    }
+
+    [Fact]
+    public async Task GivenComposition_WhenADeleteCommittedEarlierThanItsPredecessorIsCommitted_ThenThrowsArgumentExceptionAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid, minutes: 5);
+        ContributionWrite earlier = TestWrites.DeleteComposition(ehr.EhrId, compositionUid, 2, TestRm.At(4));
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, earlier, null, CancellationToken.None));
+
+        await AssertNotAppliedAsync(stores, ehr.EhrId, earlier.Uid, compositionUid, latestVersion: 1);
+    }
+
+    [Fact]
+    public async Task GivenEhrStatus_WhenAnUpdateCommittedEarlierThanItsPredecessorIsCommitted_ThenThrowsArgumentExceptionAndTheLinkIsUnchanged()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA, minutes: 5);
+        ContributionWrite earlier = TestWrites.UpdateEhrStatus(ehr.EhrId, ehr.StatusUid, 2, SubjectB, TestRm.At(4));
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, earlier, null, CancellationToken.None));
+
+        await AssertNotAppliedAsync(stores, ehr.EhrId, earlier.Uid, ehr.StatusUid, latestVersion: 1);
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(ehr.EhrId);
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectB, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenEhr_WhenACreateCommittedEarlierThanTheEhrWasCreatedIsCommitted_ThenThrowsArgumentExceptionAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, minutes: 5);
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite earlier = TestWrites.Contribution(
+            ehr.EhrId, TestRm.At(5), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(4))]);
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, earlier, null, CancellationToken.None));
+
+        await AssertNotAppliedAsync(stores, ehr.EhrId, earlier.Uid, compositionUid, latestVersion: null);
+    }
+
+    [Fact]
+    public async Task GivenEhr_WhenAContributionCommittedEarlierThanTheEhrWasCreatedIsCommitted_ThenThrowsArgumentExceptionAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, minutes: 5);
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite earlier = TestWrites.Contribution(
+            ehr.EhrId, TestRm.At(4), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(5))]);
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, earlier, null, CancellationToken.None));
+
+        await AssertNotAppliedAsync(stores, ehr.EhrId, earlier.Uid, compositionUid, latestVersion: null);
+    }
+
+    [Fact]
+    public async Task GivenNewEhrWhoseStatusIsCommittedEarlierThanTheEhrIsCreated_WhenCommitted_ThenThrowsArgumentExceptionAndNoEhrIsCreated()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        var statusUid = Guid.NewGuid();
+        ContributionWrite earlier = TestWrites.Contribution(
+            ehrId,
+            TestRm.At(5),
+            [TestWrites.CreateEhrStatusVersion(statusUid, SubjectA, TestRm.At(4))],
+            new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(5)));
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, earlier, null, CancellationToken.None));
+
+        (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBeNull();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBeNull();
+        await AssertNotAppliedAsync(stores, ehrId, earlier.Uid, statusUid, latestVersion: null);
+    }
+
+    [Fact]
+    public async Task GivenNewEhrWhoseContributionIsCommittedEarlierThanTheEhrIsCreated_WhenCommitted_ThenThrowsArgumentExceptionAndNoEhrIsCreated()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        var statusUid = Guid.NewGuid();
+        ContributionWrite earlier = TestWrites.Contribution(
+            ehrId,
+            TestRm.At(4),
+            [TestWrites.CreateEhrStatusVersion(statusUid, SubjectA, TestRm.At(5))],
+            new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(5)));
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, earlier, null, CancellationToken.None));
+
+        (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBeNull();
+        await AssertNotAppliedAsync(stores, ehrId, earlier.Uid, statusUid, latestVersion: null);
+    }
+
+    [Fact]
+    public async Task GivenEhrAndVersionsCommittedAtTheSameInstant_WhenEachCommits_ThenAllAreApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        DateTimeOffset time = TestRm.At(5);
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA, minutes: 5);
+        var compositionUid = Guid.NewGuid();
+
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, compositionUid, time));
+        await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehr.EhrId, compositionUid, 2, time));
+        await CommitAsync(stores, Tenant1, TestWrites.DeleteComposition(ehr.EhrId, compositionUid, 3, time));
+        await CommitAsync(stores, Tenant1, TestWrites.UpdateEhrStatus(ehr.EhrId, ehr.StatusUid, 2, SubjectB, time));
+
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
+            .Select(v => (v.Version, v.TimeCommitted)).ShouldBe([(1, time), (2, time), (3, time)]);
+        (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, ehr.StatusUid, CancellationToken.None))
+            .ShouldNotBeNull().Version.ShouldBe(2);
+    }
+
+    // In Tenant1: the contribution is not stored, and the versioned object's latest version is still latestVersion (null:
+    // the object does not exist).
+    private async Task AssertNotAppliedAsync(
+        OpenEhrStoreSet stores, Guid ehrId, Guid contributionUid, Guid versionedObjectUid, int? latestVersion)
+    {
+        (await stores.Contributions.ExistsAsync(Tenant1, contributionUid, CancellationToken.None)).ShouldBeFalse();
+        VersionRecord? latest = await stores.VersionedObjects.GetLatestVersionAsync(
+            Tenant1, ehrId, versionedObjectUid, CancellationToken.None);
+        if (latestVersion is null)
+        {
+            latest.ShouldBeNull();
+        }
+        else
+        {
+            latest.ShouldNotBeNull().Version.ShouldBe(latestVersion.Value);
+        }
+    }
+
     private static string AlreadyDeletedLatestUid(CommitResult result, Guid versionedObjectUid)
     {
         CommitResult.AlreadyDeleted deleted = result.ShouldBeOfType<CommitResult.AlreadyDeleted>();

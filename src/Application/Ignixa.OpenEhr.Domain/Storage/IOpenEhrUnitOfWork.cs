@@ -25,13 +25,19 @@ public interface IOpenEhrUnitOfWork
     /// reading the caller's data again, so a caller changing its objects during the commit cannot make the uniqueness
     /// check or the link disagree with the stored status. The same snapshot's root uid must be the version uid (an
     /// OBJECT_VERSION_ID equal to <see cref="VersionWrite.Uid"/>, ADR 2612): the store refuses content naming another or
-    /// no uid rather than storing it or restamping it. A failed
+    /// no uid rather than storing it or restamping it. Commit times never run backwards: once the EHR is known (it exists,
+    /// or for a new EHR does not yet), the contribution's and every version's <c>TimeCommitted</c> must not be earlier
+    /// than the EHR's creation time (<see cref="NewEhrWrite.TimeCreated"/> for a new EHR), and once an update's or
+    /// delete's expected preceding version is known to be the latest, its <c>TimeCommitted</c> must not be earlier than
+    /// that version's; equal times are allowed (<see cref="IVersionedObjectStore.GetVersionAtTimeAsync"/> tells versions
+    /// committed at one instant apart by the higher version). A failed
     /// precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception (including one from
     /// serialising the payloads) applies nothing either.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// <paramref name="tenantId"/> is the default value; a new version's trunk number is not the latest plus one (or one
-    /// for a create); a versioned object's uid is inconsistent with its version uid; a version's content, as the store
+    /// for a create); the contribution or a version is committed earlier than its EHR was created, or a version earlier
+    /// than the version it follows; a versioned object's uid is inconsistent with its version uid; a version's content, as the store
     /// captured it, has a root uid that is missing, not an OBJECT_VERSION_ID, or not equal to the version uid; an
     /// EHR_STATUS was changed after its
     /// write was built so that its subject external reference lacks a namespace or id value; or the ingestion's

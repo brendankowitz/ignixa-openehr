@@ -19,7 +19,9 @@ public sealed record ContributionWrite
     /// <param name="uid">The contribution uid; unique within the tenant (a reused one is <see cref="CommitResult.ContributionAlreadyExists"/>).</param>
     /// <param name="ehrId">The EHR the contribution is committed to.</param>
     /// <param name="audit">The contribution audit.</param>
-    /// <param name="timeCommitted">When the contribution is committed.</param>
+    /// <param name="timeCommitted">
+    /// When the contribution is committed; the store refuses a time earlier than the EHR's creation (equal is allowed).
+    /// </param>
     /// <param name="versions">The versions, in commit order.</param>
     /// <param name="newEhr">The EHR to create with this contribution, or null for an existing EHR.</param>
     /// <exception cref="ArgumentException">

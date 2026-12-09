@@ -43,7 +43,10 @@ public sealed record VersionWrite
     /// <param name="expectedPrecedingVersionUid">The trunk version this one follows; null exactly for a create.</param>
     /// <param name="commitAudit">The version's commit audit.</param>
     /// <param name="lifecycleState">The version lifecycle state code.</param>
-    /// <param name="timeCommitted">When the version is committed.</param>
+    /// <param name="timeCommitted">
+    /// When the version is committed. Checked by the store at commit time, not here: not earlier than its EHR's creation
+    /// and, for an update or delete, not earlier than the version it follows (equal is allowed).
+    /// </param>
     /// <param name="data">
     /// The content; null exactly for a delete. An EHR_STATUS's subject external reference, when present, must have both
     /// a namespace and an id value (see <see cref="SubjectKey.TryFromEhrStatus"/>). Its root uid must be
