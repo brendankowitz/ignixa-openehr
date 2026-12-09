@@ -114,21 +114,13 @@ internal sealed partial class ToFhirRun
     // including an empty coding among otherwise valid labels in a whole-resource or whole-Meta import.
     private static bool AllLabelsWritten(FhirWriteTarget target, JsonNode value)
     {
-        if (!HasContent(value))
+        if (!CommittedSecurityLabel.HasContent(value))
         {
             return false;
         }
 
         var meta = target.Node.Parent is null ? value["meta"] : FhirTargetWriter.IsResourceMeta(target.Node) ? value : null;
-        return meta?["security"] is not JsonArray labels || (labels.Count != 0 && labels.All(HasContent));
-
-        static bool HasContent(JsonNode? node) => node switch
-        {
-            JsonObject obj => obj.Any(property => HasContent(property.Value)),
-            JsonArray array => array.Any(HasContent),
-            JsonValue scalar => !scalar.TryGetValue<string>(out var text) || !string.IsNullOrEmpty(text),
-            _ => false,
-        };
+        return meta?["security"] is not JsonArray labels || (labels.Count != 0 && labels.All(CommittedSecurityLabel.HasContent));
     }
 
     /// <summary>

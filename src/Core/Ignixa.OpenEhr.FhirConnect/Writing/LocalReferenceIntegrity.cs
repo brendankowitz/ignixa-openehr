@@ -12,6 +12,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 {
     private readonly List<(JsonObject Reference, string Fragment, FhirWriteOrigin Origin, bool Linked)> _references = [];
     private readonly HashSet<string> _ambiguous = new(StringComparer.Ordinal);
+    private List<JsonNode>? _withheldEmbedded;
 
     public void DisplacedId(string id) => _ambiguous.Add(id);
 
@@ -70,20 +71,55 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                     {
                         Collect(child, resourceType, origin);
                     }
-                    else
+                    else if (!CheckSupplied(child, resourceType, origin, issues))
                     {
-                        CheckSupplied(child, resourceType, origin, issues);
+                        // Remove after traversal, not while enumerating the enclosing entry array.
+                        (_withheldEmbedded ??= []).Add(definition == "Bundle.entry" && key == "resource" ? node : child);
                     }
                 }
             }
         }
     }
 
-    public static void CheckSupplied(JsonObject resource, string type, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+    public static bool CheckSupplied(JsonObject resource, string type, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
     {
+        var labels = CommittedSecurityLabel.Snapshot(resource, origin);
+        var contained = resource["contained"] as JsonArray;
+        var children = contained?.OfType<JsonObject>().Select(c => (Owner: c, Labels: CommittedSecurityLabel.Snapshot(c, origin)))
+            .Where(c => c.Labels.Count != 0).ToList() ?? [];
         var integrity = new LocalReferenceIntegrity(issues);
         integrity.Collect(resource, type, origin);
-        integrity.Apply(resource);
+        foreach (var withheld in integrity._withheldEmbedded ?? [])
+        {
+            Remove(withheld, resource);
+        }
+
+        // Removing a supplied child can invalidate another local Reference, including one in a label.
+        // Each repeat removes at least one child; check the enclosing owner only when the output is final.
+        bool removed;
+        do
+        {
+            integrity.Apply(resource);
+            removed = false;
+            children.RemoveAll(child =>
+            {
+                if (CommittedSecurityLabel.Preserved(child.Owner, child.Labels, issues))
+                {
+                    return false;
+                }
+
+                if (child.Owner.Parent == contained)
+                {
+                    Remove(child.Owner, resource);
+                    removed = true;
+                }
+
+                return true; // Report the loss once, including when pruning already removed the empty child.
+            });
+        }
+        while (removed);
+
+        return CommittedSecurityLabel.Preserved(resource, labels, issues);
     }
 
     public static IEnumerable<(string Fragment, FhirWriteOrigin Origin, string Path)> MetadataLiterals(WriteNode node)

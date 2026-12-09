@@ -367,7 +367,7 @@ public class SecurityPathTests
                 {
                     var owner = entries.Single(e => Text(e, "resourceType") == "Observation");
                     Items(owner, "contained").Count.ShouldBe(fault == 0 ? containedDepth : containedDepth - 1);
-                    Text(owner, "meta", "security", "code").ShouldBe(fault == 0 ? "TEST" : null);
+                    (owner["meta"]?["security"] ?? new JsonArray()).ToJsonString().ShouldBe(fault == 0 ? """[{"code":"TEST"}]""" : "[]");
                     var targetEmitted = Items(owner, "contained").Any(c => Text(c, "id") == $"{literalId}");
                     owner.ContainsKey("focus").ShouldBe(targetEmitted);
                     if (targetEmitted)
@@ -392,7 +392,7 @@ public class SecurityPathTests
             var result = Map(tree, converter);
             if (fault == 0)
             {
-                Text(SingleResource(result), "meta", "security", "code").ShouldBe("TEST");
+                SingleResource(result)["meta"]!["security"]!.ToJsonString().ShouldBe("""[{"code":"TEST"}]""");
             }
             else
             {

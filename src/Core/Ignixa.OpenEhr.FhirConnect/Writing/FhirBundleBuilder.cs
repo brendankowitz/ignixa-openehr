@@ -138,7 +138,10 @@ public sealed partial class FhirBundleBuilder
                 // Inline writers have already checked their final output with per-write origins.
                 try
                 {
-                    LocalReferenceIntegrity.CheckSupplied(resource, (string)resource["resourceType"]!, entry.Origin, _issues);
+                    if (!LocalReferenceIntegrity.CheckSupplied(resource, (string)resource["resourceType"]!, entry.Origin, _issues))
+                    {
+                        continue;
+                    }
                 }
                 catch (ArgumentException)
                 {

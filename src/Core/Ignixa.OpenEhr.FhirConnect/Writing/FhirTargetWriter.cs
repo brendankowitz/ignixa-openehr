@@ -470,6 +470,12 @@ public sealed class FhirTargetWriter
             integrity.TrimNumberedOrphans(resource);
         }
 
+        if (!CommittedSecurityLabel.Preserved(resource, CommittedSecurityLabel.FromTree(_root, ids), _issues))
+        {
+            ReportContainedLabels(labels, moved: false);
+            return null;
+        }
+
         // A dangling Reference may have been the last independent content at the preliminary liveness check.
         var onlyLifted = labels.Count != 0 && resource.All(p => p.Key is "resourceType" or "meta")
             && (resource["meta"] is not JsonObject meta || (meta.All(p => p.Key == "security")
@@ -1023,7 +1029,7 @@ public sealed class FhirTargetWriter
     private void ReportContainedLabels(List<(WriteNode Coding, string SourcePath)> labels, bool moved)
     {
         var warning = WriteFailure.Schema(moved ? "the contained meta.security label was moved to the container's meta.security"
-            : "the contained meta.security label has no container to protect; the empty container is omitted");
+            : "the contained meta.security label has no container to protect; the container is omitted");
         foreach (var (coding, sourcePath) in labels)
         {
             Report(warning, coding.PopulationOrigin!, sourcePath);

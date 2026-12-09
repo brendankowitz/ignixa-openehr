@@ -19,10 +19,11 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// <param name="omitReservations">Exclude distinct source occurrences when comparing content with a whole-value import.</param>
 /// <param name="integrity">Collects local References and their origins only during final numbered emission.</param>
 /// <param name="onCoding">Tracks lifted Codings for the owner's final liveness check.</param>
-internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool omitReservations = false, LocalReferenceIntegrity? integrity = null, Action<WriteNode, JsonObject>? onCoding = null)
+/// <param name="pruneReferences">False for reading committed content rather than producing disclosure-filtered output.</param>
+internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool omitReservations = false, LocalReferenceIntegrity? integrity = null, Action<WriteNode, JsonObject>? onCoding = null, bool pruneReferences = true)
 {
     /// <summary>An emitter for comparing content before ids exist: each link is identified by its creation index.</summary>
-    public static readonly ResourceEmitter Provisional = new(contained => "#contained-" + contained.Index, omitReservations: true);
+    public static readonly ResourceEmitter Provisional = new(contained => "#contained-" + contained.Index, omitReservations: true, pruneReferences: false);
 
     /// <summary>Emits a resource root, with <paramref name="id"/> in place of any written id and <paramref name="contained"/> at the <c>contained</c> position.</summary>
     public JsonObject EmitResource(WriteNode root, string? id, JsonArray? contained)
@@ -87,7 +88,7 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
     {
         // A withheld target differs from an empty target: not even the referring display or identifier may escape.
         // Import comparison still operates on the attached content, not the final disclosure decision.
-        if (!omitReservations && node.Type == "Reference" && node.ChildrenOf("reference").Any(slot => slot.Link?.Node.IsWithheld == true))
+        if (pruneReferences && node.Type == "Reference" && node.ChildrenOf("reference").Any(slot => slot.Link?.Node.IsWithheld == true))
         {
             return null;
         }
@@ -98,7 +99,7 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
             EmitElement(json, node, element);
         }
 
-        if (!omitReservations && node.Type == "Extension"
+        if (pruneReferences && node.Type == "Extension"
             && (node.ChildrenOf("value").Any(child => child.Populated) || node.ChildrenOf("extension").Any(child => child.Populated))
             && !LocalReferenceIntegrity.HasExtensionContent(json))
         {
