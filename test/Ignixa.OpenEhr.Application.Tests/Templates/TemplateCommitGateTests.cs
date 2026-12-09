@@ -122,7 +122,8 @@ public sealed class TemplateCommitGateTests
         OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load(composition));
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
-            .ShouldContain(e => e.EndsWith("(unsupported-constraint)", StringComparison.Ordinal));
+            .ShouldContain(e => e.EndsWith(
+                ": The OPT uses a constraint this server cannot validate. (unsupported-constraint)", StringComparison.Ordinal));
     }
 
     [Fact]

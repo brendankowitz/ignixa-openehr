@@ -24,7 +24,7 @@ namespace Ignixa.OpenEhr.Application.Tests.Templates;
 /// </summary>
 public sealed class TemplateValidationWorkLimitTests
 {
-    private const string Unsupported = "The OPT uses a constraint this server cannot validate. (unsupported-constraint)";
+    private const string WorkLimit = "The composition exceeds the server's template validation work limit. (unsupported-constraint)";
     private const string WrongCategory = "/category/defining_code: The terminology or code is not permitted. (code-phrase)";
     private static readonly TenantId Tenant = ApplicationHarness.TenantA;
 
@@ -46,7 +46,7 @@ public sealed class TemplateValidationWorkLimitTests
         OpenEhrResult<ContributionView> result = await CommitThreeCompositionsAsync(app, ehr.EhrId);
 
         // Each version alone fits its own limit; the third finds the command's budget spent.
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"versions[2]: /: {Unsupported}"]);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"versions[2]: /: {WorkLimit}"]);
         app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
@@ -90,7 +90,7 @@ public sealed class TemplateValidationWorkLimitTests
         OpenEhrResult<VersionView> result = await CreateAsync(app, ehr.EhrId, OpenEhrTestRm.Composition());
 
         // The unit the limit lacks is the last one, spent on the deepest constrained attribute: the finding's path.
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"/category/defining_code: {Unsupported}"]);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"/category/defining_code: {WorkLimit}"]);
         app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
@@ -110,7 +110,7 @@ public sealed class TemplateValidationWorkLimitTests
             new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, OpenEhrTestRm.Composition(), AuditInput.Empty),
             CancellationToken.None);
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"/category/defining_code: {Unsupported}"]);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"/category/defining_code: {WorkLimit}"]);
         app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 

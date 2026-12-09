@@ -29,7 +29,8 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <see cref="TemplateValidationWorkBudget"/> of
 /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, created by each
 /// <see cref="CheckAsync"/> call and used by it alone. A COMPOSITION that exhausts either is reported, in place of any
-/// other finding of its own, as <c>unsupported-constraint</c>, so the command is <see cref="OpenEhrProblem.Unprocessable"/>
+/// other finding of its own, as <c>unsupported-constraint</c> with a fixed work-limit sentence, so the command is
+/// <see cref="OpenEhrProblem.Unprocessable"/>
 /// and nothing is committed; once the command's budget is spent, so is every later COMPOSITION of the command.
 /// Cancellation is observed while validating, as <see cref="OperationCanceledException"/>, never as a finding.
 /// </summary>
@@ -37,7 +38,8 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// A validator issue is reported as <c>{path}: {message} ({code})</c>. The validator's own message is never reported: it
 /// can carry text an uploaded OPT supplied (an RM type name, a node id, an internal reference's target path, a parser
 /// warning naming the dropped constraint), and an OPT is submitted data too. The message is instead a fixed sentence
-/// chosen by the issue's code (<see cref="Sentence"/>), a generic one for a code this table does not know. A parser
+/// chosen by the issue's code (<see cref="Sentence"/>), except the validator's exact work-budget message, which has its
+/// own fixed sentence; unknown codes get a generic one. A parser
 /// warning about the template itself, which the validator reports at <c>/</c>, also names its line and position in the
 /// OPT, numbers taken from the parsed <see cref="OperationalTemplateIssue"/>. A finding about the template's own
 /// declarations or the constrained graph as a whole (<see cref="TemplateLevelCodes"/>) is reported at <c>/</c>: Core
@@ -176,7 +178,13 @@ internal sealed partial class TemplateGate
         }
 
         string path = TemplateLevelCodes.Contains(issue.Code) ? "/" : PublicPath(issue.Path);
-        return $"{path}: {Sentence(issue.Code)} ({issue.Code})";
+        // Match Core's private literal in src/Core/Ignixa.OpenEhr.Templates/TemplateValidator.cs exactly; other
+        // unsupported constraints keep the generic sentence.
+        string sentence = issue.Code == "unsupported-constraint" &&
+            issue.Message == "The template validation work budget was exceeded."
+                ? "The composition exceeds the server's template validation work limit."
+                : Sentence(issue.Code);
+        return $"{path}: {sentence} ({issue.Code})";
     }
 
     private static string ValidatorText(OperationalTemplateIssue warning) => $"OPT {warning.LineNumber}:{warning.LinePosition}: {warning.Message}";
