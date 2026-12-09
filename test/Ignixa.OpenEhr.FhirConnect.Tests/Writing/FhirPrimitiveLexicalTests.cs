@@ -30,6 +30,8 @@ public class FhirPrimitiveLexicalTests
     [InlineData("Observation", "effective.ofType(dateTime)", "2024-02", """{"effectiveDateTime":"2024-02"}""")]
     [InlineData("Observation", "effective.ofType(dateTime)", "2024-02-15T11:05:00.123+01:00", """{"effectiveDateTime":"2024-02-15T11:05:00.123+01:00"}""")]
     [InlineData("Observation", "issued", "2024-02-15T11:05:00Z", """{"issued":"2024-02-15T11:05:00Z"}""")]
+    [InlineData("Observation", "issued", "2016-12-31T23:59:60Z", """{"issued":"2016-12-31T23:59:60Z"}""")]
+    [InlineData("Patient", "birthDate", "2000-02-29", """{"birthDate":"2000-02-29"}""")]
     [InlineData("Observation", "value.ofType(time)", "23:59:60", """{"valueTime":"23:59:60"}""")]
     public void GivenLexicallyValidConstant_WhenWritten_ThenItIsWrittenExactly(string resourceType, string path, string text, string expectedContent)
     {
@@ -106,6 +108,9 @@ public class FhirPrimitiveLexicalTests
 
     [Theory]
     [InlineData("id", "has space")]
+    [InlineData("extension.value.ofType(date)", "1900-02-29")]
+    [InlineData("effective.ofType(dateTime)", "2024-04-31")]
+    [InlineData("issued", "2023-02-29T23:59:60Z")]
     [InlineData("id", "")]
     [InlineData("id", "a0123456789012345678901234567890123456789012345678901234567890123")]
     [InlineData("status", "a  b")]

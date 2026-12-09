@@ -155,9 +155,22 @@ internal static class PrimitiveText
     private static bool IsNumeric(FhirPrimitive primitive) =>
         primitive is FhirPrimitive.Integer or FhirPrimitive.UnsignedInt or FhirPrimitive.PositiveInt or FhirPrimitive.Integer64 or FhirPrimitive.Decimal;
 
-    private static bool IsLexical(FhirPrimitive primitive, string text) => primitive == FhirPrimitive.Base64Binary
-        ? IsBase64(text)
-        : !LexicalRules.TryGetValue(primitive, out var rule) || rule.IsMatch(text);
+    private static bool IsLexical(FhirPrimitive primitive, string text)
+    {
+        if (primitive == FhirPrimitive.Base64Binary)
+        {
+            return IsBase64(text);
+        }
+
+        if (LexicalRules.TryGetValue(primitive, out var rule) && !rule.IsMatch(text))
+        {
+            return false;
+        }
+
+        // Check only the complete date prefix: partial dates and leap seconds use the FHIR grammar above.
+        return primitive is not (FhirPrimitive.Date or FhirPrimitive.DateTime or FhirPrimitive.Instant) || text.Length < 10
+            || DateOnly.TryParseExact(text.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+    }
 
     /// <summary>
     /// Returns whether <paramref name="text"/> is base64 (with '+', '/' and correct padding) once the whitespace the
