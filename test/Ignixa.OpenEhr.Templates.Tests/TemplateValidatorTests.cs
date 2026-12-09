@@ -345,6 +345,29 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenASelectedAttribute_WhenUnrelatedDeclarationsAreAdded_ThenDescentHasTheSameCost()
+    {
+        var selected = Content(ComplexObject("SECTION", "at0001"));
+        var unrelated = string.Concat(Enumerable.Repeat(Attribute("context", ""), 8));
+
+        var narrow = Descend(selected);
+        var wide = Descend(unrelated + selected);
+
+        narrow.ShouldBeGreaterThan(0);
+        wide.ShouldBe(narrow);
+
+        static long Descend(string definition)
+        {
+            var template = Fixtures.ParseXml(Template(definition));
+            var attribute = template.Definition.Children.Single(a => a.RmAttributeName == "content");
+            long work = 0;
+            var descent = TemplateConstraintResolver.Children(TemplateNode.Root(template), attribute, units => work += units);
+            descent.Nodes.ShouldHaveSingleItem().NodeId.ShouldBe("at0001");
+            return work;
+        }
+    }
+
+    [Fact]
     public void GivenOverlongReferenceChainInAbsentContent_WhenValidating_ThenOnlyFailingStartsAreReported()
     {
         static string Chain(int length)

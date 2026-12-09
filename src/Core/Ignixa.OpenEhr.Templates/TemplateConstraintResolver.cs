@@ -49,10 +49,10 @@ internal static class TemplateConstraintResolver
     /// An attribute the constraint does not mention has no children.
     /// </summary>
     public static TemplateDescent Children(TemplateNode parent, string attribute, string? nodeId) =>
-        Children(parent, attribute, nodeId, resolution: null, reentered: null);
+        Children(parent, parent.Effective.Children, attribute, nodeId, resolution: null, reentered: null);
 
     public static TemplateDescent Children(TemplateNode parent, CAttribute attribute, Action<long> spendWork) =>
-        Children(parent, attribute.RmAttributeName, nodeId: null, resolution: null, reentered: null, attribute, spendWork);
+        Children(parent, [attribute], attribute: null, nodeId: null, resolution: null, reentered: null, spendWork);
 
     internal static TemplateReferenceIssue? CheckReference(
         ArchetypeInternalRef reference, CArchetypeRoot scope, Action<long> spendWork) =>
@@ -69,19 +69,19 @@ internal static class TemplateConstraintResolver
     /// </param>
     private static TemplateDescent Children(
         TemplateNode parent,
-        string attribute,
+        IReadOnlyList<CAttribute> constraints,
+        string? attribute,
         string? nodeId,
         Resolution? resolution,
         List<ArchetypeInternalRef>? reentered,
-        CAttribute? selected = null,
         Action<long>? spendWork = null)
     {
         spendWork ??= resolution?.SpendWork;
         var nodes = new List<TemplateNode>();
-        foreach (var constraint in parent.Effective.Children)
+        foreach (var constraint in constraints)
         {
             spendWork?.Invoke(1);
-            if (selected is null ? constraint.RmAttributeName != attribute : !ReferenceEquals(constraint, selected))
+            if (attribute is not null && constraint.RmAttributeName != attribute)
             {
                 continue;
             }
@@ -162,7 +162,7 @@ internal static class TemplateConstraintResolver
             {
                 resolution.SpendWork?.Invoke(1);
                 var reentered = new List<ArchetypeInternalRef>();
-                var descent = Children(target, name, predicate, resolution, reentered);
+                var descent = Children(target, target.Effective.Children, name, predicate, resolution, reentered);
                 if (descent.Issue is not null)
                 {
                     issue = descent.Issue;
