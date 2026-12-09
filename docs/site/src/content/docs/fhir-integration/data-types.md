@@ -97,8 +97,9 @@ data-absent-reason codes become. Defaults are listed on the
 Two options fill a FHIR display field that would otherwise be absent:
 
 - **`CodingDisplay`** (default `PreferredTermOnly`). With `FallbackToValue`, a CodeableConcept's defining coding
-  without a preferred term takes a non-empty `DV_CODED_TEXT.value` as its `display`. A preferred term always wins, and
-  mapping codings never get a display. A bare `Coding` target already falls back to `value` under either policy.
+  without a preferred term takes a non-empty `DV_CODED_TEXT.value` as its `display`. A preferred term always wins.
+  Mapping codings never get a fallback display; a mapping target's own preferred term is still carried as its
+  `display`. A bare `Coding` target already falls back to `value` under either policy.
 - **`QuantityUnit`** (default `DisplayNameOnly`). With `FallbackToUnits`, the coded `units` become `Quantity.unit` when
   `units_display_name` is absent or blank. It applies to Quantity, SimpleQuantity and Range bounds, not Money.
 
