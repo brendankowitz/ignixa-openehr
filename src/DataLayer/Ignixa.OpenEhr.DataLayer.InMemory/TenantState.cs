@@ -356,6 +356,14 @@ internal sealed class TenantState
                 : new CommitResult.VersionConflict(write.VersionedObjectUid, latestUid);
         }
 
+        // A programmer error, checked as soon as the predecessor is known to be the latest (so a stale selector is still
+        // NotLatest or VersionConflict) and before AlreadyDeleted, so no precondition masks a backdated write. An equal
+        // time is allowed (an at-time read tells such versions apart by the higher version).
+        if (write.TimeCommitted < latest.TimeCommitted)
+        {
+            throw new ArgumentException("A version is committed earlier than the version it follows.", nameof(contribution));
+        }
+
         // Only after the stale check: a delete following a version other than the latest is NotLatest even when the
         // latest is a deletion.
         if (write.Operation == VersionOperation.Delete && latest.LifecycleState == OpenEhrTerms.LifecycleDeleted)
@@ -363,19 +371,12 @@ internal sealed class TenantState
             return new CommitResult.AlreadyDeleted(write.VersionedObjectUid, ObjectVersionId.Parse(latest.Uid));
         }
 
-        // Programmer errors, not preconditions: the caller built the new uid and commit time from the latest version it
-        // just matched. An equal time is allowed (an at-time read tells such versions apart by the higher version).
-        if (write.Uid.TrunkVersion != latest.Version + 1)
-        {
-            throw new ArgumentException(
-                $"Version '{write.Uid}' must be trunk version {latest.Version + 1}, the one after '{latest.Uid}'.",
-                nameof(contribution));
-        }
-
-        return write.TimeCommitted >= latest.TimeCommitted
+        // A programmer error, not a precondition: the caller built the new uid from the latest version it just matched.
+        return write.Uid.TrunkVersion == latest.Version + 1
             ? null
             : throw new ArgumentException(
-                "A version is committed earlier than the version it follows.", nameof(contribution));
+                $"Version '{write.Uid}' must be trunk version {latest.Version + 1}, the one after '{latest.Uid}'.",
+                nameof(contribution));
     }
 
     // The subjects are the ones captured with the versions' JSON, so the link checked and set is the one the stored status names.

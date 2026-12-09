@@ -29,7 +29,8 @@ public interface IOpenEhrUnitOfWork
     /// or for a new EHR does not yet), the contribution's and every version's <c>TimeCommitted</c> must not be earlier
     /// than the EHR's creation time (<see cref="NewEhrWrite.TimeCreated"/> for a new EHR), and once an update's or
     /// delete's expected preceding version is known to be the latest, its <c>TimeCommitted</c> must not be earlier than
-    /// that version's; equal times are allowed (<see cref="IVersionedObjectStore.GetVersionAtTimeAsync"/> tells versions
+    /// that version's (checked before <see cref="CommitResult.AlreadyDeleted"/>, so a backdated delete naming a latest
+    /// version that is a deletion throws); equal times are allowed (<see cref="IVersionedObjectStore.GetVersionAtTimeAsync"/> tells versions
     /// committed at one instant apart by the higher version). Every audit, as the store captured it, names its record's
     /// commit time: each version's <see cref="VersionWrite.CommitAudit"/> <c>time_committed</c> names
     /// <see cref="VersionWrite.TimeCommitted"/>, and the contribution's <see cref="ContributionWrite.Audit"/> names

@@ -428,6 +428,43 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).Count.ShouldBe(2);
     }
 
+    // Chronology is a programmer error, so once the selector matches the latest version it outranks AlreadyDeleted.
+    [Fact]
+    public async Task GivenDeletedComposition_WhenDeletedAgainWithItsLatestUidEarlierThanTheDeletion_ThenThrowsArgumentExceptionAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        await CommitAsync(stores, Tenant1, TestWrites.DeleteComposition(ehr.EhrId, compositionUid, 2, TestRm.At(5)));
+        ContributionWrite backdated = TestWrites.DeleteComposition(ehr.EhrId, compositionUid, 3, TestRm.At(4));
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, backdated, null, CancellationToken.None));
+
+        await AssertNotAppliedAsync(stores, ehr.EhrId, backdated.Uid, compositionUid, latestVersion: 2);
+    }
+
+    // The stale check still comes first: chronology is only checked against a predecessor known to be the latest.
+    [Fact]
+    public async Task GivenDeletedComposition_WhenDeletedAgainWithAStaleUidEarlierThanTheDeletion_ThenNotLatest()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        await CommitAsync(stores, Tenant1, TestWrites.DeleteComposition(ehr.EhrId, compositionUid, 2, TestRm.At(5)));
+        ContributionWrite stale = TestWrites.Contribution(
+            ehr.EhrId,
+            TestRm.At(4),
+            [TestWrites.DeleteCompositionVersion(compositionUid, 2, TestRm.At(4), TestRm.VersionId(compositionUid, 1))]);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, stale, null, CancellationToken.None);
+
+        result.ShouldBeOfType<CommitResult.NotLatest>().LatestVersionUid.Value.ShouldBe(VersionText(compositionUid, 2));
+        await AssertNotAppliedAsync(stores, ehr.EhrId, stale.Uid, compositionUid, latestVersion: 2);
+    }
+
     [Fact]
     public async Task GivenComposition_WhenDeleted_ThenADeletedVersionWithoutDataIsAdded()
     {
