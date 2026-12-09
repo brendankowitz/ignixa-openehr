@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DataLayer\Ignixa.OpenEhr.DataLayer.SqlServer\Ignixa.OpenEhr.DataLayer.SqlServer.csproj" />
+    <ProjectReference Include="..\Ignixa.OpenEhr.DataLayer.TestSupport\Ignixa.OpenEhr.DataLayer.TestSupport.csproj" />
   </ItemGroup>
 
   <ItemGroup>
