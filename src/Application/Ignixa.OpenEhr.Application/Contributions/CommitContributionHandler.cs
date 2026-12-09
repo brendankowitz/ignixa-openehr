@@ -11,13 +11,16 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 
 /// <summary>
 /// Handles <see cref="CommitContributionCommand"/> in phases, the first that fails deciding the answer. Planning needs
-/// no store state: every version and the contribution audit are validated (all errors reported together, each version's
-/// prefixed with its <c>versions[i]</c>). Any request error, including two versions of one versioned object (detected
-/// even when a body is invalid), makes the command <see cref="OpenEhrProblem.Invalid"/>, listing the request errors of
-/// the audit and of every version first and then the content errors; otherwise content errors alone make it
-/// <see cref="OpenEhrProblem.Unprocessable"/>. Only a valid plan goes on to the checks that need the store, each
-/// returned alone: a request error the store alone can show (a stored predecessor of another kind than the content, a
-/// delete whose latest version is already a deletion) therefore never accompanies a content error; that request is
+/// no store state (nothing is read from the store while planning) and reports the errors it detects, not necessarily
+/// every error in the input: an empty contribution is rejected before the audit and uids are examined, and a version
+/// with an invalid change type is not examined further for its audit or content. Otherwise the audit and every version
+/// are validated together, each version's errors prefixed with its <c>versions[i]</c>. Any detected request error,
+/// including two versions of one versioned object (detected even when a body is invalid), makes the command
+/// <see cref="OpenEhrProblem.Invalid"/>, listing the detected request errors of the audit and of every version first and
+/// then the detected content errors; otherwise content errors alone make it <see cref="OpenEhrProblem.Unprocessable"/>.
+/// Only a plan without errors goes on to the checks that need the store, each returned alone: a request error the store
+/// alone can show (a stored predecessor of another kind than the content, a delete whose latest version is already a
+/// deletion) therefore never accompanies a content error; when planning detected no request error, that request is
 /// Unprocessable. The versions are then committed in one unit of work. A
 /// client contribution uid already
 /// used in the tenant is answered before every state-dependent precondition, and again if the commit fails for any of

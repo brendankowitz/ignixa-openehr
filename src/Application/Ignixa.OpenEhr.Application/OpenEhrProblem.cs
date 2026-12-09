@@ -23,21 +23,27 @@ namespace Ignixa.OpenEhr.Application;
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
 /// <para>
-/// A write is answered in phases, and the first phase that fails decides the answer. (a) Planning, which needs no store
-/// state (only the EHR_STATUS route reads its EHR first, to check the content uid against its status): a request error
-/// (a malformed uid or precondition, invalid audit input, a duplicate target in a contribution, a missing version or
-/// content, content of the wrong kind for the operation as the request itself shows it) is <see cref="Invalid"/> (400),
-/// which lists every request error first and then any content errors. (b) Otherwise a content error (a COMPOSITION or
-/// EHR_STATUS that breaks an RM rule) is <see cref="Unprocessable"/> (422), listing the content errors alone. (c) Only
-/// a valid plan reaches the checks that need the store, each returned alone: for a contribution, a contribution uid
+/// A write is answered in phases, and the first phase that fails decides the answer. (a) Planning needs no store state:
+/// a contribution and the composition routes read nothing from the store while planning, and only the EHR_STATUS route
+/// reads its EHR first, to check the content uid against its status. Planning reports the errors it detects, not
+/// necessarily every error in the input: an empty contribution is rejected before its audit and uids are examined, and
+/// a contribution version whose change type is invalid is not examined further for its audit or content. A detected
+/// request error (a malformed uid or precondition, invalid audit input, a duplicate target in a contribution, a missing
+/// version, a create or update without content, content of the wrong kind for the operation as the request itself shows
+/// it) is <see cref="Invalid"/> (400), which lists the detected request errors first and then any detected content
+/// errors. (b) Otherwise a detected content error (a COMPOSITION or EHR_STATUS that breaks an RM rule, has no canonical
+/// JSON form or is not of a registered RM type, or an EHR_STATUS whose subject has an incomplete external_ref) is
+/// <see cref="Unprocessable"/> (422), listing the content errors alone. (c) Only a plan without errors reaches the
+/// checks that need the store, each returned alone: for a contribution, a contribution uid
 /// already used (<see cref="AlreadyExists"/>); then the EHR not found, then the EHR not modifiable when a composition is
 /// written; then, version by version in request order, the preceding version's object missing, the stored kind of that
 /// object differing from the content's (<see cref="Invalid"/>, or <see cref="NotFound"/> on a route that names the
 /// kind), the preceding version not being the latest, and the latest being a deletion that is deleted again
 /// (<see cref="Invalid"/>); and finally the store's own atomic repeat of these checks and its uniqueness checks (a
 /// uid or subject already used). So a request error that only the store can detect (a stored predecessor of another kind,
-/// a delete of a tombstone) is never reported next to a content error: that request is 422 with the content errors
-/// alone.
+/// a delete of a tombstone) is never reported next to a content error: when planning detected no request error, that
+/// request is 422 with the content errors alone. When planning did detect one (an invalid contribution audit, say), the
+/// answer is 400 and the checks after planning are skipped.
 /// </para>
 /// <para>
 /// On the versioned-object routes, <c>/version</c> selects by time or defaults to the latest;
@@ -117,17 +123,20 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>POST /ehr/{ehr_id}/contribution</c> (no <c>If-Match</c>)</term>
 /// <description>
-/// <see cref="Invalid"/> (planning-time request errors: an invalid audit, version or contribution uid, a version with no
-/// content, a duplicate target, content of the wrong kind for the operation as the request shows it): 400, listing the
-/// request errors of the audit and every version first and then any content errors. <see cref="Unprocessable"/> (no
-/// request error, only content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, each error prefixed with
-/// its <c>versions[i]</c>): 422. Only a valid plan reaches the store-dependent cases, each returned alone:
+/// <see cref="Invalid"/> (planning-time request errors: an empty contribution, an invalid audit, version or contribution
+/// uid, a create or update with no content (a delete's content is ignored), a duplicate target, content of the wrong
+/// kind for the operation as the request shows it): 400, listing the detected request errors of the audit and the
+/// versions first and then any detected content errors. <see cref="Unprocessable"/> (no detected request error, only
+/// content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, has no canonical JSON form, is not of a
+/// registered RM type, or an EHR_STATUS has an incomplete subject external_ref, each error prefixed with its
+/// <c>versions[i]</c>): 422. Only a plan without errors reaches the store-dependent cases, each returned alone:
 /// <see cref="AlreadyExists"/> (the contribution uid is already used): 409. <see cref="EhrNotFound"/>: 404.
 /// <see cref="NotModifiable"/>: 409. Then per version in request order: <see cref="NotFound"/> (a preceding version's
-/// object is not in the EHR): 404; <see cref="Invalid"/> (the stored object is of another kind than the version's content,
-/// or a delete whose preceding version is the latest and already a deletion): 400, which therefore never lists content
-/// errors; <see cref="VersionConflict"/> or <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the
-/// latest): 409, not 412, since the request carries no precondition header. Last, the store's atomic checks:
+/// object is not in the EHR): 404; <see cref="Invalid"/> (the stored object is of another kind than the version's
+/// content, which for a delete is the implied COMPOSITION, so a delete of an EHR_STATUS): 400; <see cref="VersionConflict"/>
+/// or <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the latest, checked before any
+/// tombstone): 409, not 412, since the request carries no precondition header; <see cref="Invalid"/> (a delete naming the
+/// latest version, which is already a deletion): 400. These Invalid answers never list content errors. Last, the store's atomic checks:
 /// <see cref="AlreadyExists"/> (the contribution uid, or a created versioned object's uid, is already used, or another EHR
 /// has the subject): 409.
 /// </description>
@@ -258,13 +267,16 @@ public abstract record OpenEhrProblem
     /// Invalid is for the request around the content: malformed or contradictory parameters and preconditions (uids,
     /// <c>If-Match</c>, a version uid with <c>version_at_time</c>), the audit inputs (change type, lifecycle state,
     /// committer, description, the contribution audit, even when they break an RM rule), a content uid that does not name
-    /// the target, a missing contribution version or content of the wrong kind for the operation. Content that is the
-    /// right kind but breaks an RM rule is <see cref="Unprocessable"/>. When planning finds both kinds of error, Invalid
-    /// wins and lists all of them: the request errors first, then the content errors (a contribution keeps each error's
-    /// <c>versions[i]</c> prefix). Only errors found while planning combine this way. A request error that needs the
-    /// store (a contribution version whose stored predecessor is of another kind than its content, a delete of a
-    /// composition whose latest version is already a deletion) is found only for a valid plan, and then alone: next to
-    /// a content error the answer is <see cref="Unprocessable"/>, and the store is not asked.
+    /// the target, a missing contribution version, a contribution create or update without content, or content of the
+    /// wrong kind for the operation. Content that is the right kind but is not acceptable (see
+    /// <see cref="Unprocessable"/>) is not Invalid. When planning detects both kinds of error, Invalid wins and lists the
+    /// detected ones: the request errors first, then the content errors (a contribution keeps each error's
+    /// <c>versions[i]</c> prefix). Planning does not examine everything: an empty contribution returns before its audit and
+    /// uids, and a version with an invalid change type skips its remaining audit and content validation. Only errors
+    /// detected while planning combine this way. A request error that needs the store (a contribution version whose stored
+    /// predecessor is of another kind than its content, a delete of a composition whose latest version is already a
+    /// deletion) is found only for a plan without errors, and then alone: when planning detected no request error, next to
+    /// a content error the answer is <see cref="Unprocessable"/> and the checks after planning are skipped.
     /// </remarks>
     public sealed record Invalid(IReadOnlyList<string> Errors) : OpenEhrProblem;
 
@@ -275,8 +287,8 @@ public abstract record OpenEhrProblem
     /// registered RM type, or has no canonical JSON form. HTTP 422 on every endpoint that takes content;
     /// <paramref name="Errors"/> become the body's <c>errors</c>, by path and rule, never the value. In a contribution each
     /// error is prefixed with its <c>versions[i]</c>. Request errors found while planning take precedence (see
-    /// <see cref="Invalid"/>); the checks that need the store run only for a valid plan, so content errors are never
-    /// displaced by them.
+    /// <see cref="Invalid"/>); the checks that need the store run only for a plan without errors, so content errors are
+    /// never displaced by them.
     /// </summary>
     public sealed record Unprocessable(IReadOnlyList<string> Errors) : OpenEhrProblem;
 

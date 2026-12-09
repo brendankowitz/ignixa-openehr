@@ -16,8 +16,10 @@ namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 /// Content (a COMPOSITION or EHR_STATUS body) that decodes but breaks an RM rule is <see cref="OpenEhrProblem.Unprocessable"/>
 /// (422) on every write that carries it; a malformed request (audit input, uids, a missing version) stays
 /// <see cref="OpenEhrProblem.Invalid"/> (400), and wins when a contribution has both kinds of error. Both are answered
-/// while planning, before the store is read: a store-dependent request error (a stored predecessor of another kind, a
-/// delete of a tombstone) is not reached when the plan has a content error, which is then
+/// while planning, before the checks that need the store (a contribution and the composition routes read nothing from
+/// the store while planning; the EHR_STATUS route reads its EHR first, to check the content uid against its status). A
+/// store-dependent request error (a stored predecessor of another kind, a delete of a tombstone) is not reached when the
+/// plan has a content error: with no request error detected while planning, the answer is
 /// <see cref="OpenEhrProblem.Unprocessable"/> alone.
 /// </summary>
 public sealed class UnprocessableContentTests
