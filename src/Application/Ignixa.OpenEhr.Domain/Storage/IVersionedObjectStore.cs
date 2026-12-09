@@ -1,0 +1,49 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Domain.Storage;
+
+/// <summary>
+/// Reads versioned objects and their versions. Every lookup is scoped to (tenant, EHR): an object of another EHR or
+/// tenant is "not found". Returned RM objects are independent copies.
+/// </summary>
+public interface IVersionedObjectStore
+{
+    /// <summary>Gets the versioned object, or null if the EHR has none with <paramref name="uid"/>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
+    Task<VersionedObjectRecord?> GetVersionedObjectAsync(
+        TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
+
+    /// <summary>Gets the latest version, or null if the versioned object does not exist.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
+    Task<VersionRecord?> GetLatestVersionAsync(
+        TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the version whose uid equals <paramref name="versionUid"/> exactly, or null if there is none in the EHR.
+    /// Uids are compared ordinally, as whole strings: the object id and the creating system id must match the stored
+    /// uid character for character, so callers pass the object id in its canonical lower-case <c>D</c> form (as the
+    /// server assigns it), and a creating system id in another case names no version.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
+    Task<VersionRecord?> GetVersionAsync(
+        TenantId tenantId, Guid ehrId, ObjectVersionId versionUid, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the version with the greatest <see cref="VersionRecord.TimeCommitted"/> not after <paramref name="time"/>,
+    /// or null if there is none. Versions committed at the same instant are told apart by
+    /// <see cref="VersionRecord.Version"/>: the highest one is returned.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
+    Task<VersionRecord?> GetVersionAtTimeAsync(
+        TenantId tenantId, Guid ehrId, Guid uid, DateTimeOffset time, CancellationToken cancellationToken);
+
+    /// <summary>Gets all versions ordered by <see cref="VersionRecord.Version"/> ascending; empty if the object is unknown.</summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
+    Task<IReadOnlyList<VersionRecord>> GetVersionsAsync(
+        TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken);
+}

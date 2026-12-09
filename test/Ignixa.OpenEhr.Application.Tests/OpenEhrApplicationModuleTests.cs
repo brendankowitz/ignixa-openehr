@@ -1,0 +1,169 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Autofac;
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.DataLayer.InMemory;
+using Ignixa.OpenEhr.Domain;
+using Medino;
+
+namespace Ignixa.OpenEhr.Application.Tests;
+
+public sealed class OpenEhrApplicationModuleTests
+{
+    public static TheoryData<Type> HandlerInterfaces()
+    {
+        TheoryData<Type> data = [];
+        foreach (Type handlerInterface in typeof(OpenEhrApplicationModule).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false })
+            .SelectMany(t => t.GetInterfaces())
+            .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequestHandler<,>)))
+        {
+            data.Add(handlerInterface);
+        }
+
+        return data;
+    }
+
+    [Fact]
+    public void GivenApplicationAssembly_WhenListingHandlers_ThenEveryRequestHasOne()
+    {
+        Type[] requests = typeof(OpenEhrApplicationModule).Assembly.GetTypes()
+            .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>)))
+            .ToArray();
+
+        requests.Length.ShouldBe(15);
+        HandlerInterfaces().Count.ShouldBe(15);
+    }
+
+    [Theory]
+    [MemberData(nameof(HandlerInterfaces))]
+    public void GivenModules_WhenResolvingAHandler_ThenItResolves(Type handlerInterface)
+    {
+        using IContainer container = BuildContainer();
+
+        container.Resolve(handlerInterface).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task GivenModules_WhenRunningResolvedHandlers_ThenTheyShareTheStore()
+    {
+        using IContainer container = BuildContainer();
+        var tenant = new TenantId(1);
+
+        EhrView created = (await container.Resolve<IRequestHandler<CreateEhrCommand, OpenEhrResult<EhrView>>>()
+            .HandleAsync(new CreateEhrCommand(tenant, null, AuditInput.Empty), CancellationToken.None)).Value;
+        OpenEhrResult<EhrView> read = await container.Resolve<IRequestHandler<GetEhrQuery, OpenEhrResult<EhrView>>>()
+            .HandleAsync(new GetEhrQuery(tenant, created.EhrId), CancellationToken.None);
+
+        read.Value.EhrId.ShouldBe(created.EhrId);
+        read.Value.SystemId.ShouldBe("ignixa-openehr");
+    }
+
+    [Fact]
+    public void GivenRegisteredOptionsAndClock_WhenBuilding_ThenTheyAreKept()
+    {
+        var options = new OpenEhrApplicationOptions { DefaultSystemId = "configured" };
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(options);
+        builder.RegisterInstance(clock).As<TimeProvider>();
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+
+        using IContainer container = builder.Build();
+
+        container.Resolve<OpenEhrApplicationOptions>().ShouldBeSameAs(options);
+        container.Resolve<TimeProvider>().ShouldBeSameAs(clock);
+        container.Resolve<ISystemIdProvider>().GetSystemId(new TenantId(3)).ShouldBe("configured");
+    }
+
+    [Fact]
+    public void GivenAnInvalidDefaultSystemId_WhenBuildingTheContainer_ThenBuildThrowsBeforeAnyHandlerIsResolved()
+    {
+        ContainerBuilder builder = BuilderWith(new OpenEhrApplicationOptions { DefaultSystemId = "not a uid" });
+
+        ArgumentException invalid = InnermostArgumentException(Should.Throw<Exception>(() => builder.Build()));
+
+        invalid.Message.ShouldContain(nameof(OpenEhrApplicationOptions.DefaultSystemId));
+    }
+
+    [Fact]
+    public void GivenAnInvalidTenantSystemId_WhenBuildingTheContainer_ThenBuildThrowsBeforeAnyHandlerIsResolved()
+    {
+        var options = new OpenEhrApplicationOptions();
+        options.TenantSystemIds[3] = "tenant::with-extension";
+        ContainerBuilder builder = BuilderWith(options);
+
+        ArgumentException invalid = InnermostArgumentException(Should.Throw<Exception>(() => builder.Build()));
+
+        invalid.Message.ShouldContain("TenantSystemIds[3]");
+    }
+
+    [Fact]
+    public void GivenTheHostsOwnSystemIdProviderRegisteredBeforeTheModule_WhenBuildingWithInvalidOptions_ThenBuildSucceedsWithTheHostProvider()
+    {
+        var hostProvider = new FixedSystemIdProvider();
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(new OpenEhrApplicationOptions { DefaultSystemId = "not a uid" });
+        builder.RegisterInstance(hostProvider).As<ISystemIdProvider>();
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+
+        using IContainer container = builder.Build();
+
+        container.Resolve<ISystemIdProvider>().ShouldBeSameAs(hostProvider);
+    }
+
+    // A later registration wins in Autofac, so the configured provider is registered but never selected: it must not be
+    // built, or its unused invalid options would abort Build().
+    [Fact]
+    public void GivenTheHostsOwnSystemIdProviderRegisteredAfterTheModule_WhenBuildingWithInvalidOptions_ThenBuildSucceedsWithTheHostProvider()
+    {
+        var hostProvider = new FixedSystemIdProvider();
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(new OpenEhrApplicationOptions { DefaultSystemId = "not a uid" });
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+        builder.RegisterInstance(hostProvider).As<ISystemIdProvider>();
+
+        using IContainer container = builder.Build();
+
+        container.Resolve<ISystemIdProvider>().ShouldBeSameAs(hostProvider);
+    }
+
+    private static ContainerBuilder BuilderWith(OpenEhrApplicationOptions options)
+    {
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(options);
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+        return builder;
+    }
+
+    // Autofac wraps an activation failure; the provider's own ArgumentException is the innermost one.
+    private static ArgumentException InnermostArgumentException(Exception exception)
+    {
+        ArgumentException? found = null;
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            found = current as ArgumentException ?? found;
+        }
+
+        return found.ShouldNotBeNull();
+    }
+
+    private static IContainer BuildContainer()
+    {
+        var builder = new ContainerBuilder();
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+        return builder.Build();
+    }
+
+    private sealed class FixedSystemIdProvider : ISystemIdProvider
+    {
+        public string GetSystemId(TenantId tenantId) => "host-system";
+    }
+}

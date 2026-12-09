@@ -1,0 +1,47 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Domain.Ingestion;
+
+namespace Ignixa.OpenEhr.Domain.Storage;
+
+/// <summary>Applies a contribution atomically.</summary>
+public interface IOpenEhrUnitOfWork
+{
+    /// <summary>
+    /// Validates and applies <paramref name="contribution"/> (the versions, the contribution record, any new EHR and
+    /// subject link) together with the optional <paramref name="ingestion"/> bookkeeping, all or nothing. Stores that
+    /// maintain a node index (SQL Server) derive the node rows from each <see cref="VersionWrite.Data"/> inside the same
+    /// transaction. Every precondition is checked inside the same lock or transaction that applies the contribution, so
+    /// a concurrent writer cannot invalidate a check before the write: the EHR exists (or not, for a new EHR); when
+    /// <see cref="ContributionWrite.RequiresModifiableEhr"/> is set (the contribution writes a composition), the EHR's
+    /// latest EHR_STATUS before the contribution, or for a new EHR the EHR_STATUS it is created with, is modifiable;
+    /// each expected preceding version is the latest (and a delete's latest version is not already a deletion,
+    /// <see cref="CommitResult.AlreadyDeleted"/>, checked after the stale check); and the subject links stay unique. An
+    /// EHR_STATUS version links its EHR to the subject the stored status names (<see cref="SubjectKey.TryFromEhrStatus"/>),
+    /// derived from the store's own snapshot of <see cref="VersionWrite.Data"/> (the same snapshot it stores), never by
+    /// reading the caller's data again, so a caller changing its objects during the commit cannot make the uniqueness
+    /// check or the link disagree with the stored status. The same snapshot's root uid must be the version uid (an
+    /// OBJECT_VERSION_ID equal to <see cref="VersionWrite.Uid"/>, ADR 2612): the store refuses content naming another or
+    /// no uid rather than storing it or restamping it. A failed
+    /// precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception (including one from
+    /// serialising the payloads) applies nothing either.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="tenantId"/> is the default value; a new version's trunk number is not the latest plus one (or one
+    /// for a create); a versioned object's uid is inconsistent with its version uid; a version's content, as the store
+    /// captured it, has a root uid that is missing, not an OBJECT_VERSION_ID, or not equal to the version uid; an
+    /// EHR_STATUS was changed after its
+    /// write was built so that its subject external reference lacks a namespace or id value; or the ingestion's
+    /// association is for another EHR than the contribution's, or targets a versioned object that is neither in the
+    /// contribution nor already in that EHR. (A contribution uid already used in the tenant is the typed
+    /// <see cref="CommitResult.ContributionAlreadyExists"/>, since a client may supply it.)
+    /// </exception>
+    Task<CommitResult> CommitAsync(
+        TenantId tenantId,
+        ContributionWrite contribution,
+        IngestionWrite? ingestion,
+        CancellationToken cancellationToken);
+}

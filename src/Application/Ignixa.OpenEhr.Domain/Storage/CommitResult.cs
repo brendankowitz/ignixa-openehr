@@ -1,0 +1,83 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Domain.Storage;
+
+/// <summary>
+/// The outcome of <see cref="IOpenEhrUnitOfWork.CommitAsync"/>. Every case other than <see cref="Committed"/> is a
+/// failed precondition: nothing from the contribution or the ingestion write was applied.
+/// </summary>
+public abstract record CommitResult
+{
+    // Closed hierarchy: only the nested records derive from this type.
+    private CommitResult()
+    {
+    }
+
+    /// <summary>The contribution (and any ingestion write) was applied.</summary>
+    public sealed record Committed(ContributionRecord Contribution) : CommitResult;
+
+    /// <summary>
+    /// An update's expected preceding version is not the latest. <paramref name="LatestVersionUid"/> is the latest
+    /// version. The HTTP status depends on the request (a failed <c>If-Match</c> on a direct update, a conflict in a
+    /// contribution), so it is the Application's to map, not the store's.
+    /// </summary>
+    public sealed record VersionConflict(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
+
+    /// <summary>
+    /// A delete's expected preceding version is not the latest. <paramref name="LatestVersionUid"/> is the latest
+    /// version. This is checked before <see cref="AlreadyDeleted"/>: a stale delete is NotLatest even when the latest
+    /// version is itself a deletion.
+    /// </summary>
+    public sealed record NotLatest(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
+
+    /// <summary>
+    /// A delete names the latest version as its expected preceding version, but that version is already a deletion
+    /// (lifecycle state <see cref="OpenEhrTerms.LifecycleDeleted"/>), so there is nothing to delete.
+    /// <paramref name="LatestVersionUid"/> is that deleted latest version. Checked after the stale check (see
+    /// <see cref="NotLatest"/>). The Application answers it as invalid input (HTTP 400, "already deleted").
+    /// </summary>
+    public sealed record AlreadyDeleted(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
+
+    /// <summary>An update or delete targets a versioned object that does not exist in the EHR.</summary>
+    public sealed record VersionedObjectNotFound(Guid VersionedObjectUid) : CommitResult;
+
+    /// <summary>
+    /// A create targets a versioned object uid that already exists. Versioned object uids are unique per tenant, not
+    /// per EHR, so a uid used by another EHR of the tenant is taken too; the same uid in another tenant is unrelated.
+    /// </summary>
+    public sealed record VersionedObjectAlreadyExists(Guid VersionedObjectUid) : CommitResult;
+
+    /// <summary>The contribution is for an EHR that does not exist in the tenant (and no new EHR was given).</summary>
+    public sealed record EhrNotFound(Guid EhrId) : CommitResult;
+
+    /// <summary>A new EHR was given with an EHR id that already exists in the tenant.</summary>
+    public sealed record EhrAlreadyExists(Guid EhrId) : CommitResult;
+
+    /// <summary>Another EHR in the tenant is already linked to the subject.</summary>
+    public sealed record SubjectAlreadyLinked(SubjectKey Subject, Guid ExistingEhrId) : CommitResult;
+
+    /// <summary>An update or delete names a kind different from the stored versioned object's kind.</summary>
+    public sealed record KindMismatch(Guid VersionedObjectUid) : CommitResult;
+
+    /// <summary>The ingestion write's receipt is already <see cref="ReceiptState.Committed"/>.</summary>
+    public sealed record ReceiptAlreadyCommitted(SourceVersionKey Key) : CommitResult;
+
+    /// <summary>
+    /// The contribution uid is already used by a contribution of the tenant (to any EHR). Contribution uids are unique
+    /// per tenant; the same uid in another tenant is unrelated.
+    /// </summary>
+    public sealed record ContributionAlreadyExists(Guid ContributionUid) : CommitResult;
+
+    /// <summary>
+    /// The contribution writes a composition, so it requires a modifiable EHR
+    /// (<see cref="ContributionWrite.RequiresModifiableEhr"/>), but the EHR's latest EHR_STATUS before the contribution
+    /// (for a new EHR, the EHR_STATUS it is created with) has <c>is_modifiable</c> false.
+    /// </summary>
+    public sealed record EhrNotModifiable(Guid EhrId) : CommitResult;
+}
