@@ -123,8 +123,12 @@ truncation from ordinary validation findings without comparing display messages.
   caller constructs keeps its supplied list and is scanned as supplied, one work unit per entry examined.
   Quantity rows are ranges and are scanned, one unit per row examined, and each slot assertion evaluated costs
   one unit. The duplicate-temporal-finding scan costs one unit per finding the branch already holds.
-  Temporal checks use the RM ISO
-  8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
+  Temporal checks use the RM ISO 8601 profile, including component patterns and timezone validity.
+  OPT loading prepares both bounds of each date, date-time, time and duration range once, under
+  the existing XML admission limits, while retaining the original lexical bounds. Validation
+  reports `unsupported-constraint` only if it reaches a bound that the RM parser could not interpret.
+  Manually constructed constraints still accept lexical bounds and interpret them during validation.
+  Temporal ranges compare partial
   values from the beginning of their stated precision and normalize explicit offsets. If only one
   operand has an offset, the comparison reports `unsupported-constraint`: a date-time without a time
   component has no offset, and the validator does not assume UTC or a local zone for it. This applies

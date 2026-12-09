@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Rm;
 
@@ -11,6 +12,34 @@ namespace Ignixa.OpenEhr.Templates;
 
 internal static partial class TemporalConstraint
 {
+    internal static void PrepareRange(CPrimitive constraint)
+    {
+        switch (constraint)
+        {
+            case CTemporal { Range: { } range } temporal:
+                PreparedBounds<Point>.ByConstraint.Add(constraint, new PreparedBounds<Point>(
+                    ReadPoint(range.Lower, temporal), ReadPoint(range.Upper, temporal)));
+                break;
+            case CDuration { Range: { } range }:
+                PreparedBounds<Iso8601Duration>.ByConstraint.Add(constraint, new PreparedBounds<Iso8601Duration>(
+                    ReadDuration(range.Lower), ReadDuration(range.Upper)));
+                break;
+        }
+    }
+
+    internal static bool HasPreparedRange(CPrimitive constraint) => constraint is CDuration
+        ? GetPreparedRange<Iso8601Duration>(constraint) is not null
+        : GetPreparedRange<Point>(constraint) is not null;
+
+    private static PreparedBounds<T>? GetPreparedRange<T>(CPrimitive constraint) where T : struct =>
+        PreparedBounds<T>.ByConstraint.TryGetValue(constraint, out var bounds) ? bounds : null;
+
+    private static Point? ReadPoint(string? value, CTemporal constraint) =>
+        value is not null && TryRead(value, constraint, out var point) ? point : null;
+
+    private static Iso8601Duration? ReadDuration(string? value) =>
+        Iso8601Duration.TryParse(value, out var duration) ? duration : null;
+
     public static bool IsNamedType(string name) =>
         name.ToUpperInvariant() is "ISO8601_DATE" or "ISO8601_DATE_TIME" or "ISO8601_TIME"
             or "ISO8601_DURATION" or "ISO8601_TIMEZONE" or "ISO8601_TYPE";
@@ -138,6 +167,7 @@ internal static partial class TemporalConstraint
             return null;
         }
 
+        var prepared = GetPreparedRange<Point>(constraint);
         var lowerFailure = CheckBound(range.Lower, range.LowerIncluded, lower: true);
         if (lowerFailure is not null && (constraint is not CTime || lowerFailure.Value.Code == "unsupported-constraint"))
         {
@@ -154,7 +184,8 @@ internal static partial class TemporalConstraint
                 return null;
             }
 
-            if (!TryRead(lexical, constraint, out var bound))
+            var parsed = prepared is null ? ReadPoint(lexical, constraint) : lower ? prepared.Lower : prepared.Upper;
+            if (parsed is not { } bound)
             {
                 return Unsupported("The OPT has an invalid ISO 8601 range bound.");
             }
@@ -205,6 +236,7 @@ internal static partial class TemporalConstraint
         }
 
         var seconds = NominalSeconds(duration);
+        var prepared = GetPreparedRange<Iso8601Duration>(constraint);
         return CheckBound(constraint.Range?.Lower, constraint.Range?.LowerIncluded is true, lower: true)
             ?? CheckBound(constraint.Range?.Upper, constraint.Range?.UpperIncluded is true, lower: false);
 
@@ -215,7 +247,8 @@ internal static partial class TemporalConstraint
                 return null;
             }
 
-            if (!Iso8601Duration.TryParse(lexical, out var bound))
+            var parsed = prepared is null ? ReadDuration(lexical) : lower ? prepared.Lower : prepared.Upper;
+            if (parsed is not { } bound)
             {
                 return Unsupported("The OPT has an invalid ISO 8601 duration range bound.");
             }
@@ -252,6 +285,12 @@ internal static partial class TemporalConstraint
 
     [GeneratedRegex(@"\APY?M?W?D?(?:TH?M?S?)?\z", RegexOptions.CultureInvariant)]
     private static partial Regex DurationPattern();
+
+    private sealed record PreparedBounds<T>(T? Lower, T? Upper) where T : struct
+    {
+        // Keep parsed state out of public record equality and never reuse it for a caller's modified copy.
+        public static readonly ConditionalWeakTable<CPrimitive, PreparedBounds<T>> ByConstraint = new();
+    }
 
     private readonly record struct Point(Iso8601Date? Date, Iso8601Time? Time)
     {

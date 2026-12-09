@@ -117,6 +117,39 @@ public class PrimitiveRestrictionTests
     }
 
     [Theory]
+    [InlineData("DATE", "2024-02-29", "2024-02-30")]
+    [InlineData("DATE_TIME", "2024-02-29T12:00:00Z", "2024-02-30T12:00:00Z")]
+    [InlineData("TIME", "12:00:00Z", "12:00:00+14:30")]
+    [InlineData("DURATION", "P1D", "P")]
+    public void GivenAnOptRange_WhenParsed_ThenBothBoundsArePreparedBeforeValidation(
+        string type, string valid, string invalid)
+    {
+        var validRange = ParseRange(valid);
+        var invalidRange = ParseRange(invalid);
+
+        TemporalConstraint.HasPreparedRange(validRange.Item).ShouldBeTrue();
+        TemporalConstraint.HasPreparedRange(invalidRange.Item).ShouldBeTrue();
+        ConstraintValue.Check(valid, validRange, static _ => { }).ShouldBeNull();
+        ConstraintValue.Check(valid, invalidRange, static _ => { }).ShouldBe(("unsupported-constraint",
+            type == "DURATION" ? "The OPT has an invalid ISO 8601 duration range bound." : "The OPT has an invalid ISO 8601 range bound."));
+        ConstraintValue.Check("invalid", invalidRange, static _ => { })?.Code.ShouldBe("temporal");
+
+        CPrimitiveObject ParseRange(string upper) => TemplateWalker.Single<CPrimitiveObject>(
+            Fixtures.ParseXml(Template(Attribute("test", Primitive(type, $"C_{type}", Range("range", valid, upper))))), "/test");
+    }
+
+    [Fact]
+    public void GivenACopyWithADifferentRange_WhenValidating_ThenTheReplacementBoundsAreUsed()
+    {
+        var date = Item<CDate>("date");
+        var altered = date with { Range = new Iso8601Interval("2025-01-01", true, null, false) };
+
+        TemporalConstraint.Check("2024-06-15", date, static _ => { }).ShouldBeNull();
+        TemporalConstraint.Check("2024-06-15", altered, static _ => { })
+            .ShouldBe(("temporal", "The ISO 8601 value is outside the required range."));
+    }
+
+    [Theory]
     [InlineData("TIME", "23:59:60.5Z", true)]
     [InlineData("TIME", "235960Z", true)]
     [InlineData("DATE_TIME", "2016-12-31T23:59:60Z", true)]
