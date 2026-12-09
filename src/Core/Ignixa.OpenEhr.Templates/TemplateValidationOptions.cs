@@ -8,8 +8,8 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>Resource limits for a single composition validation.</summary>
 public sealed record TemplateValidationOptions
 {
-    /// <summary>Maximum number of alternative match attempts, including nested constraints. Default 100,000.</summary>
-    public int MaxMatchAttempts
+    /// <summary>Maximum work units shared by alternative matching and occurrence assignment. Default 100,000.</summary>
+    public int MaxWorkUnits
     {
         get;
         init

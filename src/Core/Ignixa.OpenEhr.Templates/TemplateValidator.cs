@@ -20,12 +20,15 @@ public static class TemplateValidator
         Validate(composition, template, DefaultOptions);
 
     /// <summary>Validates a composition using the specified resource limits.</summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public static IReadOnlyList<TemplateValidationIssue> Validate(
-        Composition composition, OperationalTemplate template, TemplateValidationOptions options)
+        Composition composition, OperationalTemplate template, TemplateValidationOptions options,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(composition);
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(options);
+        cancellationToken.ThrowIfCancellationRequested();
         var issues = new List<TemplateValidationIssue>();
         foreach (var issue in template.Issues)
         {
@@ -37,22 +40,23 @@ public static class TemplateValidator
             issues.Add(new("/", "occurrences", "The composition does not satisfy the root occurrence bound."));
         }
 
-        CheckReferences(template.Definition, issues);
+        CheckReferences(template.Definition, issues, cancellationToken);
         try
         {
-            new Walk(template.TemplateId, options.MaxMatchAttempts).Visit(composition, TemplateNode.Root(template), "/", issues);
+            new Walk(template.TemplateId, options.MaxWorkUnits, cancellationToken).Visit(composition, TemplateNode.Root(template), "/", issues);
         }
-        catch (MatchBudgetExceededException e)
+        catch (WorkBudgetExceededException e)
         {
             return Array.AsReadOnly<TemplateValidationIssue>([
-                new(e.Path, "unsupported-constraint", "The template validation match budget was exceeded."),
+                new(e.Path, "unsupported-constraint", "The template validation work budget was exceeded."),
             ]);
         }
 
         return issues.AsReadOnly();
     }
 
-    private static void CheckReferences(CArchetypeRoot definition, List<TemplateValidationIssue> issues)
+    private static void CheckReferences(
+        CArchetypeRoot definition, List<TemplateValidationIssue> issues, CancellationToken cancellationToken)
     {
         var paths = new Dictionary<ArchetypeInternalRef, string>();
         var failures = new List<(ArchetypeInternalRef Declaration, TemplateReferenceIssue Issue)>();
@@ -70,6 +74,7 @@ public static class TemplateValidator
         // lookup; recursively expanding resolved targets here would not terminate for legal recursive shapes.
         void VisitDeclarations(CObject node, CArchetypeRoot scope, string path)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (node is ArchetypeInternalRef reference)
             {
                 paths.Add(reference, path);
@@ -134,17 +139,17 @@ public static class TemplateValidator
         || locatable.ArchetypeNodeId == node.NodeId;
 
 #pragma warning disable CA1064 // Internal unwind caught by Validate and converted to a finding.
-    private sealed class MatchBudgetExceededException(string path) : Exception
+    private sealed class WorkBudgetExceededException(string path) : Exception
     {
         public string Path { get; } = path;
     }
 #pragma warning restore CA1064
 
-    private sealed class Walk(string templateId, int maxMatchAttempts)
+    private sealed class Walk(string templateId, int maxWorkUnits, CancellationToken cancellationToken)
     {
         private const int MaxDepth = 256;
         private readonly HashSet<object> _active = new(ReferenceEqualityComparer.Instance);
-        private int _remainingMatchAttempts = maxMatchAttempts;
+        private int _remainingWork = maxWorkUnits;
 
         public void Visit(
             object value, TemplateNode node, string path, List<TemplateValidationIssue> issues, bool acceptPatternText = false)
@@ -190,6 +195,7 @@ public static class TemplateValidator
                 CheckValue(value, node, path, issues);
                 foreach (var attribute in node.Effective.Children)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     CheckAttribute(value, type, node, attribute, Join(path, attribute.RmAttributeName), issues);
                 }
 
@@ -340,6 +346,7 @@ public static class TemplateValidator
             var memberCount = 0;
             foreach (var item in list)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (item is not null)
                 {
                     memberCount++;
@@ -356,11 +363,12 @@ public static class TemplateValidator
                 issues.Add(new(path, "cardinality", "The collection size is outside the OPT cardinality."));
             }
 
-            var candidates = new List<List<int>>(list.Count);
+            var candidates = new List<List<int>>();
             var unique = cardinality?.IsUnique is true ? new RmUniqueness() : null;
             var ordinal = 0;
             for (var i = 0; i < list.Count; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var item = list[i];
                 if (item is null)
                 {
@@ -401,7 +409,8 @@ public static class TemplateValidator
                 }
             }
 
-            if (nodes.Count != 0 && candidates.All(m => m.Count != 0) && !OccurrenceAssignment.IsFeasible(candidates, nodes))
+            if (nodes.Count != 0 && candidates.All(m => m.Count != 0)
+                && !OccurrenceAssignment.IsFeasible(candidates, nodes, units => SpendWork(path, units)))
             {
                 issues.Add(new(path, "occurrences", "No assignment of collection members satisfies the OPT occurrence bounds."));
             }
@@ -418,13 +427,7 @@ public static class TemplateValidator
             var idMatched = false;
             for (var i = 0; i < nodes.Count; i++)
             {
-                if (_remainingMatchAttempts == 0)
-                {
-                    // Unwind the whole walk so an incomplete branch cannot be mistaken for a match.
-                    throw new MatchBudgetExceededException(path);
-                }
-
-                _remainingMatchAttempts--;
+                SpendWork(path, 1);
                 var node = nodes[i];
                 if (!MatchesType(value, type, node))
                 {
@@ -477,6 +480,18 @@ public static class TemplateValidator
             }
 
             return matches;
+        }
+
+        private void SpendWork(string path, long units)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (units > _remainingWork)
+            {
+                // Unwind the whole walk so incomplete work cannot be mistaken for a match.
+                throw new WorkBudgetExceededException(path);
+            }
+
+            _remainingWork -= (int)units;
         }
     }
 }

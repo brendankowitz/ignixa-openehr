@@ -112,11 +112,36 @@ public class TemplateValidatorTests
         composition.Content = [NamedSection("both"), NamedSection("first")];
         TemplateValidator.Validate(composition, template).ShouldBeEmpty();
 
-        var issue = TemplateValidator.Validate(composition, template, new() { MaxMatchAttempts = 3 }).ShouldHaveSingleItem();
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 3 }).ShouldHaveSingleItem();
 
         issue.Path.ShouldBe("/content[at0001][1]");
         issue.Code.ShouldBe("unsupported-constraint");
-        issue.Message.ShouldBe("The template validation match budget was exceeded.");
+        issue.Message.ShouldBe("The template validation work budget was exceeded.");
+    }
+
+    [Fact]
+    public void GivenMatchingCollectionMembers_WhenOccurrenceAssignmentExhaustsTheBudget_ThenValidationStops()
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("both|first"), Branch("both"))));
+        var composition = Root();
+        composition.Content = [NamedSection("both"), NamedSection("first")];
+        TemplateValidator.Validate(composition, template).ShouldBeEmpty();
+
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 64 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content");
+        issue.Code.ShouldBe("unsupported-constraint");
+    }
+
+    [Fact]
+    public void GivenCanceledValidation_WhenValidating_ThenTheCancellationPropagates()
+    {
+        var template = Fixtures.ParseXml(Template());
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+
+        Should.Throw<OperationCanceledException>(() => TemplateValidator.Validate(Root(), template, new(), source.Token))
+            .CancellationToken.ShouldBe(source.Token);
     }
 
     [Fact]
