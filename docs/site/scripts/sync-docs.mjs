@@ -103,9 +103,11 @@ function collectNodes(node, skip, found = []) {
 
 // hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects.
 const HTML_URL_ATTRIBUTES = new Map([['href', 'href'], ['src', 'src'], ['srcSet', 'srcset']]);
-// A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; anything
-// else (a path, `/site-absolute`, `?query`, empty) resolves against the page URL, which the sync changes.
+// A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; HTTP(S)
+// schemes need an explicit authority because `https:manual.md` resolves against the page URL in a browser.
 const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
+const isPortableUrl = (url) =>
+  PORTABLE_URL.test(url) && (!/^https?:/i.test(url) || /^https?:\/\//i.test(url));
 
 /** The URLs of an HTML `srcset`: each is a run of non-whitespace (trailing commas end it), then descriptors up to a comma. */
 function srcsetUrls(srcset) {
@@ -139,7 +141,7 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
           continue;
         }
         const value = raw.trim();
-        const relative = (attribute === 'srcset' ? srcsetUrls(value) : [value]).find((url) => !PORTABLE_URL.test(url));
+        const relative = (attribute === 'srcset' ? srcsetUrls(value) : [value]).find((url) => !isPortableUrl(url));
         if (relative !== undefined) {
           throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
         }

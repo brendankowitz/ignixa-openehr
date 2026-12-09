@@ -362,6 +362,19 @@ describe('transformMarkdown links', () => {
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
+      it('rejects an entity-decoded https scheme without an explicit authority', () => {
+        assert.throws(() => transform('# T\n\n<a href="https&#58;manual.md">x</a>\n'), rejected('https:manual.md'));
+      });
+
+      it('rejects an http scheme without an explicit authority', () => {
+        assert.throws(() => transform('# T\n\n<a href="http:manual.md">x</a>\n'), rejected('http:manual.md'));
+      });
+
+      it('accepts an uppercase https scheme with an explicit authority', () => {
+        const body = '<a href="HTTPS://example.org/x">x</a>\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
       it('accepts a #fragment href', () => {
         const body = '<a href="#local">x</a>\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
