@@ -8,14 +8,19 @@ using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Templates;
 
-/// <summary>Stage-local structural comparison for one unique OPT collection.</summary>
-internal sealed class RmUniqueness
+/// <summary>
+/// Structural comparison for one unique OPT collection. Every comparison (prior-item pairs, recursively
+/// visited objects, RM attributes, list elements) and every dictionary entry is also debited through the
+/// walk's <c>spendWork</c>, which is positioned at the collection and observes cancellation. The
+/// stage-local limit below still bounds a single collection's comparisons independently.
+/// </summary>
+internal sealed class RmUniqueness(Action<long> spendWork, int localLimit = 100_000)
 {
     private const int MaxDepth = 128;
     private readonly List<object> _seen = [];
     private readonly HashSet<object> _leftActive = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<object> _rightActive = new(ReferenceEqualityComparer.Instance);
-    private int _remaining = 100_000;
+    private int _remaining = localLimit;
 
     /// <returns>True for a distinct member, false for a duplicate, null when uniqueness cannot be proved.</returns>
     public bool? Add(object value)
@@ -37,6 +42,7 @@ internal sealed class RmUniqueness
 
     private bool? Equal(object? left, object? right, int depth)
     {
+        spendWork(1);
         if (--_remaining < 0 || depth >= MaxDepth)
         {
             return null;
@@ -166,10 +172,13 @@ internal sealed class RmUniqueness
             return false;
         }
 
+        // Local admission first: the local limit and its finding take precedence over the shared debit.
         if ((_remaining -= right.Count) < 0)
         {
             return null;
         }
+
+        spendWork(right.Count);
 
         // The typed RM uses string-keyed maps. Ignore insertion order and the CLR instance's comparer.
         var byKey = new Dictionary<string, object?>(right.Count, StringComparer.Ordinal);
