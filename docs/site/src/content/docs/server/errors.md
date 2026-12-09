@@ -3,7 +3,11 @@ title: Errors
 description: The openEHR error body, the fixed error messages and the planned status codes.
 ---
 
-Every error the host produces has the openEHR REST error shape and the content type `application/json; charset=utf-8`.
+The Api writes its error responses with the openEHR REST error shape and the content type
+`application/json; charset=utf-8`. That covers the errors it produces itself (tenant resolution, content negotiation,
+exceptions) and the empty 4xx and 5xx responses that status code pages fill (see [Messages](#messages)). A response that
+already has a body or content type keeps it, and an exception thrown after the response has started is logged and
+rethrown without an error body.
 
 ```json
 { "message": "Tenant 3 was not found.", "code": 404, "errors": [] }
@@ -11,7 +15,7 @@ Every error the host produces has the openEHR REST error shape and the content t
 
 | Field | Meaning |
 | --- | --- |
-| `message` | A human-readable summary. Messages are fixed and never carry exception details or request data. |
+| `message` | A human-readable summary from a fixed template. It never carries exception messages, types or stack traces. Two messages include a value: the tenant 404 names the tenant id from the route, and the 500 names the request's trace id. |
 | `code` | The HTTP status code. |
 | `errors` | Detailed error items. Always present; empty when there are none. |
 
@@ -47,8 +51,9 @@ such as validation issues on a rejected composition.
 | 415 | `The request content type is not supported; this resource consumes ....` | Content negotiation: unsupported request content type. |
 | 500 | `An unexpected error occurred. Trace id: <id>` | An unhandled exception. |
 
-Other statuses use the standard reason phrase. Empty error responses from the framework, such as the 401 challenge, a
-405 or an unmatched route, are filled with this body; responses that already have a body keep it.
+Other statuses use the standard reason phrase. Empty 4xx and 5xx responses from the framework, such as the 401
+challenge, a 405 or an unmatched route, are filled with this body; responses that already have a body or content type
+keep it.
 
 ## Unhandled exceptions
 

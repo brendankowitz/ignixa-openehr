@@ -46,8 +46,8 @@ Tokens are validated for issuer, lifetime and signing key, and for audience when
 
 ## Tenant authorization
 
-Tenant-qualified routes (`/tenant/{tenantId}/openehr/v1/...`) also require the `OpenEhrTenantAccess` policy: the route's
-tenant id must appear in the caller's `TenantClaim` values.
+Protected endpoints in the tenant-qualified route group (`/tenant/{tenantId}/openehr/v1/...`) also require the
+`OpenEhrTenantAccess` policy: the route's tenant id must appear in the caller's `TenantClaim` values.
 
 - The claim may repeat, and each value may hold several tenant ids separated by spaces.
 - Ids are compared as exact strings. There is no substring or number-format matching.
@@ -59,15 +59,24 @@ For example, a token with `"tenant_id": "3 7"` may call `/tenant/3/...` and `/te
 
 ### Order of outcomes
 
-A tenant-qualified request is answered in this order:
+The policy applies to protected endpoints in a tenant-qualified route group. In `MultiTenant` mode with JWT bearer
+authentication, a request to such an endpoint is answered in this order:
 
 | Status | When |
 | --- | --- |
-| 401 | No token, or an invalid token. The response carries `WWW-Authenticate: Bearer`. This also applies to unmatched routes. |
+| 401 | No token, or an invalid token. The response carries `WWW-Authenticate: Bearer`. |
 | 403 | Authenticated, but the tenant claim does not name the route tenant. Known and unknown tenants are answered alike, so tenant existence is not revealed. |
 | 404 | Authorized, but the host does not serve the tenant: `Tenant N was not found.` |
 
 All three use the [openEHR error body](/ignixa-openehr/server/errors/).
+
+No protected openEHR endpoint exists yet, so today's tenant-qualified requests take one of two other paths:
+
+- **`OPTIONS /`** is anonymous and tenant-agnostic. Neither the tenant claim nor tenant existence is checked; see
+  [REST API](/ignixa-openehr/server/rest-api/#options--system-information).
+- **An unmatched route** falls under the fallback policy, which only requires an authenticated caller: 401 without a
+  valid token, otherwise 404 `The requested resource was not found.` The tenant claim and tenant existence are not
+  checked.
 
 ## LocalDemo
 
@@ -84,7 +93,7 @@ Never put `LocalDemo` in an appsettings file. Use the `LocalDemo` launch profile
 [Getting Started](/ignixa-openehr/getting-started/).
 
 :::note[Planned]
-ADR 2612 plans admin and mapping-reload endpoints, which will require JWT bearer authentication like every other
-protected endpoint. Outbound credentials for the Ignixa FHIR sync source will come from configuration and are never
-logged.
+ADR 2612 plans admin and mapping-reload endpoints. Like every other protected endpoint, they will require JWT bearer
+authentication unless `LocalDemo` is enabled (Development only). Outbound credentials for the Ignixa FHIR sync source
+will come from configuration and are never logged.
 :::

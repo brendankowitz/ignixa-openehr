@@ -37,8 +37,9 @@ handlers exist yet.
   in `appsettings.json`); without it Kestrel's default applies.
 - **Container.** Autofac is the service provider. `OpenEhrApiModule` registers the Api's own services (the tenant
   registry); `AddOpenEhrApi` registers options, Medino, authentication and authorization.
-- **Configuration.** Everything under `OpenEhr` is bound and validated at host start. An invalid value fails startup.
-  See [Tenancy](/ignixa-openehr/server/tenancy/) and [Authentication](/ignixa-openehr/server/authentication/).
+- **Configuration.** `AddOpenEhrApi` binds two option sections, `OpenEhr:Tenancy` and `OpenEhr:Authentication`, and
+  validates them at host start; an invalid value in either fails startup. See [Tenancy](/ignixa-openehr/server/tenancy/)
+  and [Authentication](/ignixa-openehr/server/authentication/).
 - **Telemetry.** OpenTelemetry tracing and metrics for ASP.NET Core and `HttpClient`, with the service name
   `Ignixa.OpenEhr`. The OTLP exporter is enabled only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - **Startup warnings.** The host logs a warning when authentication is `LocalDemo`, or when it is `JwtBearer` with no
@@ -55,8 +56,8 @@ then maps the openEHR route groups.
 | `OPTIONS /` under each openEHR base route (system information) | Anonymous | Implemented |
 | `GET /health/live` | Anonymous | Implemented |
 | `GET /health/ready` | Anonymous | Implemented |
-| The rest of the v0.1 openEHR REST API | JWT bearer | Planned |
-| `$toopenehr`, `$tofhir`, `$commit` under `/tenant/{tenantId}/fhir-connect` | JWT bearer | Planned |
+| The rest of the v0.1 openEHR REST API | JWT bearer, unless `LocalDemo` is enabled (Development only) | Planned |
+| `$toopenehr`, `$tofhir`, `$commit` under `/tenant/{tenantId}/fhir-connect` | JWT bearer, unless `LocalDemo` is enabled (Development only) | Planned |
 
 See [REST API](/ignixa-openehr/server/rest-api/) for the full v0.1 endpoint set, and
 [FHIR operations](/ignixa-openehr/fhir-integration/operations/) for the FHIR Connect operations.

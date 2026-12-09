@@ -36,8 +36,11 @@ Mapping problems are never thrown. A pair with no mapping, malformed input, or a
 ## Number fidelity (FHIR to openEHR)
 
 A FHIR JSON number is arbitrary-precision decimal text. The RM holds some numbers as `double` (`DV_QUANTITY.magnitude`
-and `accuracy`, Money amounts, `DV_DURATION.accuracy`) and the duration value as a `decimal`. Every such read compares
-the exact decimal value of the JSON text with the value the target holds:
+and `accuracy`, Money amounts, `DV_DURATION.accuracy`). A FHIR `Duration.value` is read as a `decimal` intermediate and
+then written as ISO 8601 text, the RM's `DV_DURATION.value` (a string). Every such read compares the exact decimal value
+of the JSON text with the decimal form of the value read: for a `double`, its shortest round-trip form (so `0.1` is
+unchanged, although no `double` holds 0.1 exactly); for a `decimal`, its full form. Converting a duration from
+milliseconds to seconds is checked the same way. The rules:
 
 - **Only the value counts.** Trailing zeros, scale and exponent form are not significant: `1.50`, `1.5e0` and `15E-1`
   all read as `1.5` with no issue.

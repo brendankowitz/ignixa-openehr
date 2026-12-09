@@ -3,10 +3,17 @@ title: FHIR integration overview
 description: How Ignixa openEHR relates FHIR and openEHR data, and what of the FHIR Connect integration exists today.
 ---
 
-Ignixa openEHR builds FHIR integration into the openEHR server rather than running a separate bridge. Ignixa FHIR stays
-the FHIR system of record and the openEHR server is the openEHR system of record. Automatic sync runs one way, from
-Ignixa FHIR to openEHR; openEHR to FHIR runs on demand through `$tofhir`. Mappings are lossy, so every conversion
-reports its fidelity and issues.
+Two FHIR integration libraries exist today: the data-type converters (`Ignixa.OpenEhr.Fhir.DataTypes`), which convert
+single values and report the fidelity and issues of every conversion, and the FHIR Connect loader
+(`Ignixa.OpenEhr.FhirConnect`), which reads and validates mapping files. The engine, the operations and the sync job that
+use them are planned.
+
+:::note[Planned]
+ADR 2612 builds FHIR integration into the openEHR server rather than running a separate bridge. Ignixa FHIR stays the
+FHIR system of record and the openEHR server will be the openEHR system of record. Automatic sync will run one way, from
+Ignixa FHIR to openEHR; openEHR to FHIR will run on demand through `$tofhir`. Mappings are lossy, so every conversion
+will report its fidelity and issues, as the data-type converters already do.
+:::
 
 | Piece | What it does | Status |
 | --- | --- | --- |
@@ -47,7 +54,10 @@ if (result.Repository.TryGetRootContextByTemplateId(templateId, out ResolvedCont
 
 - **Entry points.** `FhirConnectRepository.Load(sources, options)` loads `FhirConnectSource` values (a path and YAML
   text) from memory. `FhirConnectRepository.LoadDirectory(path, options)` loads every `*.yml` and `*.yaml` file under a
-  directory, recursively, in ordinal path order, without following links.
+  directory, recursively, in ordinal path order. The root itself may be a link, which is resolved once; below the root
+  no link is followed, and each link is reported as a fatal `unsupported-path` issue. A missing root throws
+  `DirectoryNotFoundException`, and a root that cannot be listed throws `UnauthorizedAccessException`; a child directory
+  that cannot be listed is reported as a fatal `file-unreadable` issue instead.
 - **Result.** `FhirConnectLoadResult` holds the `Repository` (accepted models, extensions and fully resolved contexts)
   and every `Issues` entry. `HasFatal` tells whether any file or context was rejected.
 - **Lookups.** `TryGetContext(name)`, `FindRootContextsByTemplateId(templateId)` and
@@ -57,8 +67,10 @@ if (result.Repository.TryGetRootContextByTemplateId(templateId, out ResolvedCont
 - **Validation.** Each file is read as safe YAML (one document; no anchors, aliases or custom tags), validated against
   the pinned FHIR Connect JSON Schemas, scanned for constructs v0.1 rejects, and checked against a typed model. Contexts
   are then resolved: references, extension merge (`add`, `append`, `overwrite`) and slot rules.
-- **Limits.** `FhirConnectLoadOptions` caps each file (`MaxFileBytes` 1 MiB, `MaxDepth` 64, `MaxNodes` 100,000) and
-  each directory (`MaxFiles` 10,000).
+- **Limits.** `FhirConnectLoadOptions` caps each file (`MaxFileBytes` 1 MiB, `MaxDepth` 64, `MaxNodes` 100,000).
+  `MaxFiles` (10,000) bounds two separate counts in `LoadDirectory`: the mapping files, and the links plus child
+  directories that cannot be listed. Passing either bound loads nothing: the result has an empty repository and one
+  fatal `yaml-limit` issue whose file is the directory path.
 
 ### Issues
 
@@ -70,7 +82,8 @@ Every `FhirConnectIssue` has a `Severity`, a `Code` (one of `FhirConnectIssueCod
 | `Fatal` | The file (or context) is rejected: it is not registered and yields no document. A context that depends on a rejected file is rejected too. |
 | `Warning` | The file is accepted; something was tolerated or ignored. |
 
-Rejection is per file, and nothing is skipped silently. Constructs rejected at load in v0.1 (`FhirConnectFeatures`):
+Apart from the `LoadDirectory` bounds above, which reject the whole load, rejection is per file, and nothing is skipped
+silently. Constructs rejected at load in v0.1 (`FhirConnectFeatures`):
 `link`, `mappingCode`, `conceptmap`, operational mappings and `$context`, the `DOSAGE` type, and any grammar other than
 `FHIRConnect/v1.0.0`.
 

@@ -67,8 +67,9 @@ are the caller's and are not inspected.
 
 ## Writes, `Prefer` and versions
 
-- Each write takes an `OpenEhrReturn`: `Minimal` (the default, `Prefer: return=minimal`), `Representation` or
-  `Identifier`.
+- Each write except `DeleteCompositionAsync` takes an `OpenEhrReturn`: `Minimal` (the default,
+  `Prefer: return=minimal`), `Representation` or `Identifier`. `DeleteCompositionAsync` takes no preference and sends no
+  `Prefer` header, because the response to a delete has no body.
 - `ETag` is unwrapped (no `W/` prefix or quotes). For versioned resources it is the version uid to pass as
   `precedingVersionUid` on the next update, which is sent as `If-Match`.
 - `OpenEhrCommitMetadata` fills the `openehr-version` and `openehr-audit-details` request headers. For multi-version
@@ -79,14 +80,24 @@ are the caller's and are not inspected.
 
 ## Errors
 
-A failure throws `OpenEhrApiException` with `StatusCode`, `ETag` (on 412, the current version) and a `Reason`:
+Once response headers arrive, the client reads the body (bounded by `HttpClient.MaxResponseContentBufferSize`) and then
+checks the response in this order. The first failing check throws `OpenEhrApiException` with `StatusCode`, `ETag` (on
+412, the current version) and a `Reason`:
 
-| `OpenEhrFailureReason` | Meaning |
-| --- | --- |
-| `Rejected` | A non-2xx status. `ServerMessage`, `Code` and `Errors` are filled from an openEHR error body when there is one. |
-| `UnexpectedStatus` | A 2xx status the request does not allow, such as 204 to a read. |
-| `UnreadableBody` | The body is not the expected representation. |
-| `BodyTooLarge` | The body exceeds `HttpClient.MaxResponseContentBufferSize`. |
+| Order | `OpenEhrFailureReason` | Meaning |
+| --- | --- | --- |
+| 1 | `BodyTooLarge` | The body exceeds `HttpClient.MaxResponseContentBufferSize`, whatever the status. No error details are read. |
+| 2 | `Rejected` | Any other non-2xx status. `ServerMessage`, `Code` and `Errors` are filled from an openEHR error body when there is one. |
+| 3 | `UnexpectedStatus` | A 2xx status the request does not allow, such as 204 to a read. |
+| 4 | `UnreadableBody` | The body is not the expected representation. |
 
 The exception `Message` contains only the method, status and reason. URIs, identifiers, tokens and server text are kept
-out of it because they can carry patient data or secrets. Transport failures and cancellation propagate unchanged.
+out of it because they can carry patient data or secrets.
+
+Failures without a usable response are not `OpenEhrApiException`:
+
+- **Transport.** A failure to send, or to get headers, is the `HttpRequestException` from `HttpClient`. A body that fails
+  mid-read is wrapped as an `HttpRequestException` too, as `HttpClient` reports it when it buffers.
+- **Cancellation.** Cancelling the caller's token throws `OperationCanceledException`.
+- **Timeout.** `HttpClient.Timeout` covers the body as well as the headers. Expiring throws `TaskCanceledException` with
+  an inner `TimeoutException`, as `HttpClient` does.

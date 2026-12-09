@@ -20,7 +20,7 @@ Connect RESTful IG 0.1.0 (draft, R4).
 | `POST $commit` | Transforms FHIR to a composition and stores it locally. | Planned |
 
 Mappings and templates are loaded at startup from a configured bootstrap folder for each tenant, with an admin reload
-endpoint. The endpoints require JWT bearer authentication.
+endpoint. The endpoints require JWT bearer authentication unless `LocalDemo` is enabled (Development only).
 
 ## Subject linkage
 

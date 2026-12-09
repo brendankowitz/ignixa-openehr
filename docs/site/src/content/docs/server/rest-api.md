@@ -1,10 +1,11 @@
 ---
 title: REST API
-description: The openEHR REST API 1.1.0 surface of the server, its headers, versioning rules and content negotiation.
+description: The openEHR REST API 1.1.0 surface of the server (implemented and planned), its headers, versioning rules and content negotiation.
 ---
 
-The server implements the [openEHR REST API](https://specifications.openehr.org/releases/ITS-REST/latest) (ITS-REST)
-1.1.0, CORE profile. Every route lives under a base route:
+The v0.1 target is the [openEHR REST API](https://specifications.openehr.org/releases/ITS-REST/latest) (ITS-REST)
+1.1.0, CORE profile. Today the server implements one endpoint of it, `OPTIONS /`, together with content negotiation; the
+rest of the CORE endpoint set below is planned. Every route lives under a base route:
 
 | Base route | When |
 | --- | --- |
@@ -40,17 +41,20 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Planned |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Planned |
 
-Deferred beyond v0.1: canonical XML, FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, stored queries, admin
-endpoints and the demographic API.
+Deferred beyond v0.1: canonical XML, FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, stored queries, openEHR
+REST admin endpoints and the demographic API. The FHIR integration's own admin endpoints (mapping reload, sync failures)
+are planned separately; see [Operations](/ignixa-openehr/fhir-integration/operations/).
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library already implements the client side of these
 endpoints.
 
 ## `OPTIONS /` (system information)
 
-`OPTIONS /` is anonymous (the spec declares `security: []`) and tenant-agnostic: it returns the same document for every
-route-valid tenant id, whether or not the tenant exists, so an unauthenticated caller cannot learn which tenants exist.
-It sets `Allow: OPTIONS`.
+`OPTIONS /` is anonymous (the spec declares `security: []`) and tenant-agnostic: the host never resolves its tenant, so
+the outcome is the same for every route-valid tenant id, whether or not the tenant exists, and an unauthenticated caller
+cannot learn which tenants exist. A successful response carries the document below and sets `Allow: OPTIONS`. Content
+negotiation runs before the handler, so an unacceptable `Accept` (406), or a request body with an unsupported content
+type (415), is answered instead, equally for every tenant id.
 
 ```json
 {
@@ -63,8 +67,9 @@ It sets `Allow: OPTIONS`.
 }
 ```
 
-`solution_version` is the Api assembly's informational version without build metadata. `endpoints` lists only the
-endpoint groups that are implemented; a path is never advertised before it exists, so the list is empty today.
+`solution_version` is the Api assembly's informational version without build metadata. `conformance_profile` names the
+profile the server targets; it is not a test result (see [Conformance](/ignixa-openehr/conformance/)). `endpoints` lists
+only the endpoint groups that are implemented; a path is never advertised before it exists, so the list is empty today.
 
 ## Headers
 
@@ -96,7 +101,8 @@ This is the design from ADR 2612, decision 5. No versioned resource is stored ye
   configured per tenant. `COMPOSITION.uid` copies the version uid.
 - **Concurrency** is optimistic. `If-Match` must name the latest version uid; a mismatch returns 412, and the `ETag`
   carries the latest version.
-- **Formats.** Canonical JSON only in v0.1.
+- **Formats.** RM payloads (EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION, query results) use canonical JSON only in
+  v0.1. Template provisioning exchanges the OPT as XML.
 
 ## Content negotiation
 

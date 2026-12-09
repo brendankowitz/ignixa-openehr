@@ -1,21 +1,27 @@
 ---
 title: Conformance
-description: Results of the official openEHR conformance suite against the Ignixa openEHR server.
+description: The planned run of the official openEHR conformance suite against the Ignixa openEHR server, and its report.
 ---
 
 import ConformanceReport from '../../components/ConformanceReport.astro';
 
-Conformance is measured, not claimed. The server is tested with the official openEHR conformance (CNF) suite, the
-Robot Framework tests in [`openEHR/specifications-CNF`](https://github.com/openEHR/specifications-CNF), against the
-**CORE** profile.
+Conformance is to be measured, not claimed. The plan (ADR 2612) is to test the server with the official openEHR
+conformance (CNF) suite, the Robot Framework tests in
+[`openEHR/specifications-CNF`](https://github.com/openEHR/specifications-CNF), against the **CORE** profile. No suite has
+been run against the server yet.
 
 For v0.1 the target is that the CNF suites for template provisioning, EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION
 pass, or that each failure is recorded as a named exception with a reason (ADR 2612, Appendix B). Tenant 0 must be
 unreachable.
 
+:::note[Planned]
 The runner (`test/conformance`) is not in the repository yet, and the server does not yet implement the endpoints the
-suites exercise. Once the runner lands, CI publishes its report here: totals per profile and suite, and each documented
-exception. Until then this page shows that no report has been published.
+suites exercise. Once the runner lands, CI will publish its report here: totals per profile and suite, and each
+documented exception. Until then this page shows that no report has been published.
+:::
+
+The Core SDK's own tests, such as the canonical JSON round-trip of the CNF composition fixtures, test the libraries; they
+are not server conformance results.
 
 ## Latest report
 

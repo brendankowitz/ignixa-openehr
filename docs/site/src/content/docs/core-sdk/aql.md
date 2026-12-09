@@ -46,8 +46,25 @@ every instance is valid. Clause and expression nodes render canonical AQL from `
 | Operands | `AqlParameter`, `AqlNodeId`, `AqlStringLiteral`, `AqlIntegerLiteral`, `AqlRealLiteral`, `AqlBooleanLiteral` |
 
 Parameters (`$name`) are AST nodes. A caller that scopes a query to one EHR can bind an implicit `ehr_id` predicate with
-`AqlEhrIdPredicate.Implicit(...)` and `AqlClassExpression.WithEhrId(...)`. `WithEhrId` replaces any existing predicate,
-so check `query.From.EhrId` first rather than silently discarding the author's filter.
+`AqlEhrIdPredicate.Implicit(...)`. Only an `EHR` class takes an `ehr_id` predicate (the `AqlClassExpression` constructor
+throws otherwise), and a valid query's root may be another class, so check the root type: bind on an `EHR` root with
+`WithEhrId`, and wrap any other root in an `EHR` containment. `WithEhrId` replaces any existing predicate, so first
+refuse a query that already filters by EHR id rather than silently discarding the author's filter. From the package
+README:
+
+```csharp
+if (query.From.EhrId is { } explicitEhrId)
+{
+    // WithEhrId would replace the author's filter; refuse rather than silently widen or redirect the query.
+    throw new InvalidOperationException(
+        $"Query already filters by EHR id at {explicitEhrId.Position}; refusing to bind an implicit EHR id.");
+}
+
+AqlEhrIdPredicate ehrId = AqlEhrIdPredicate.Implicit(new AqlParameter("ehrId", AqlPosition.None));
+AqlQuery scoped = query.From.RmType == "EHR"
+    ? query.WithFrom(query.From.WithEhrId(ehrId))
+    : query.WithFrom(new AqlClassExpression("EHR", null, null, ehrId, query.From, AqlPosition.None));
+```
 
 ## Supported subset
 

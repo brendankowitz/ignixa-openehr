@@ -59,5 +59,10 @@ AQL text ──Aql──► AST                                          (execut
 REST ◄──Client──► openEHR server
 ```
 
-A composition that will be stored is checked twice: `RmValidator` for RM rules and `TemplateValidator` against its OPT.
-Success from the composition builder does not establish template validity.
+`RmValidator` (RM rules) and `TemplateValidator` (against the OPT) are separate, and success from the composition builder
+does not establish template validity. An SDK caller that needs a valid composition runs both validators itself.
+
+:::note[Planned]
+ADR 2612 requires the server to run both validators on every composition commit before storing it. No commit endpoint
+exists yet.
+:::
