@@ -22,6 +22,9 @@ namespace Ignixa.OpenEhr.Application.Tests.Templates;
 public sealed class TemplateCommitGateTests
 {
     private const string Marker = "Zq7Secret";
+
+    // A marker that also reads as an RM attribute name (lower-case letters, digits and underscores).
+    private const string LowerCaseMarker = "zq7secret";
     private const string MissingTemplate = "/archetype_details/template_id: The composition names no template.";
     private const string UnknownTemplate = "/archetype_details/template_id: The composition's template is not known.";
     private const string WrongCategory = "/category/defining_code: The terminology or code is not permitted. (code-phrase)";
@@ -305,7 +308,8 @@ public sealed class TemplateCommitGateTests
     }
 
     // The validator locates an entry by its archetype_node_id when that reads as a node id, and the node id is the
-    // client's; the reported path stops before a predicate the template does not contain. Template predicates are kept.
+    // client's (and, when it matches, the template's, which is submitted text too); the reported path keeps only RM
+    // attribute names and list positions.
     [Fact]
     public async Task GivenSubmittedValuesBreakingTheTemplate_WhenCommitting_ThenNoErrorEchoesThem()
     {
@@ -326,10 +330,67 @@ public sealed class TemplateCommitGateTests
 
         IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors;
         errors.ShouldBe([
-            "versions[0]: /content: The node id does not match the OPT constraint. (node-id)",
-            "versions[1]: /content[openEHR-EHR-EVALUATION.minimal.v1]/data[at0001]/items[at0002]/value: The quantity units, magnitude or precision are not permitted together. (quantity)",
+            "versions[0]: /content/archetype_node_id: The node id does not match the OPT constraint. (node-id)",
+            "versions[1]: /content/data/items/value: The quantity units, magnitude or precision are not permitted together. (quantity)",
         ]);
         errors.ShouldAllBe(e => !e.Contains(Marker, StringComparison.Ordinal));
+    }
+
+    // An archetype id the template declares, and the composition repeats, is OPT text: no predicate is reported.
+    [Fact]
+    public async Task GivenTemplateArchetypeIdInTheFailingPath_WhenCreatingAComposition_ThenTheErrorDoesNotEchoIt()
+    {
+        string archetypeId = $"openEHR-EHR-EVALUATION.{Marker}.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionXmlAsync(
+            Tenant, CnfFixtures.TemplateXml(MinimalEvaluation).Replace("openEHR-EHR-EVALUATION.minimal.v1", archetypeId, StringComparison.Ordinal));
+        Composition composition = Load("query:minimal_evaluation_1");
+        var entry = (Evaluation)composition.Content!.Single();
+        entry.ArchetypeNodeId = archetypeId;
+        entry.ArchetypeDetails!.ArchetypeId = new ArchetypeId { Value = archetypeId };
+        ((DvQuantity)((Element)((ItemTree)entry.Data!).Items!.Single()).Value!).Units = "not-a-unit";
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, composition);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([
+            "/content/data/items/value: The quantity units, magnitude or precision are not permitted together. (quantity)",
+        ]);
+    }
+
+    // Core reports an internal reference at the path of its declaration, built from the OPT's own node ids and attribute
+    // names; the error names only the template ("/").
+    [Fact]
+    public async Task GivenInternalReferenceWithTemplateTextInItsNodeIdAndTarget_WhenCreatingACompositionOfIt_ThenNoErrorEchoesIt()
+    {
+        const string templateId = "ignixa_reference_node.en.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionXmlAsync(Tenant, OptText.TestTemplate(
+            templateId,
+            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>context</rm_attribute_name><existence>{OptText.Interval(0, 1)}</existence>"
+            + "<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>EVENT_CONTEXT</rm_type_name>"
+            + $"<occurrences>{OptText.Interval(0, 1)}</occurrences><node_id>at0001{Marker}</node_id><target_path>/{Marker}</target_path></children></attributes>"));
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Named(templateId));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldBe(["/: The template has an internal reference that cannot be resolved. (internal-reference)"]);
+    }
+
+    // The validator names an attribute the RM does not have by the OPT's rm_attribute_name; the path stops before it.
+    [Fact]
+    public async Task GivenTemplateConstrainingAnUnknownAttribute_WhenCreatingACompositionOfIt_ThenTheErrorDoesNotEchoItsName()
+    {
+        const string templateId = "ignixa_unknown_attribute.en.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionXmlAsync(Tenant, OptText.TestTemplate(
+            templateId,
+            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{LowerCaseMarker}</rm_attribute_name>"
+            + $"<existence>{OptText.Interval(0, 1)}</existence></attributes>"));
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Named(templateId));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldBe(["/: The OPT constrains an attribute the RM type does not have. (unknown-attribute)"]);
     }
 
     // A parser warning names the constraint it dropped (its RM type and node id), which is text from an uploaded OPT;
@@ -356,7 +417,7 @@ public sealed class TemplateCommitGateTests
     // The validator's messages can quote the OPT: the RM type a constraint names, an internal reference's target path.
     [Theory]
     [InlineData("rm type", "/: The RM type is not one the OPT permits. (rm-type)")]
-    [InlineData("internal reference", "/context: The template has an internal reference that cannot be resolved. (internal-reference)")]
+    [InlineData("internal reference", "/: The template has an internal reference that cannot be resolved. (internal-reference)")]
     public async Task GivenTemplateTextInAValidatorMessage_WhenCreatingACompositionOfIt_ThenTheErrorIsTheCodesFixedSentence(
         string constraint, string expected)
     {

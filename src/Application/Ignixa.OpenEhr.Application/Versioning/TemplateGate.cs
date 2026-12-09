@@ -2,7 +2,9 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Collections.Frozen;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
@@ -26,16 +28,32 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// warning naming the dropped constraint), and an OPT is submitted data too. The message is instead a fixed sentence
 /// chosen by the issue's code (<see cref="Sentence"/>), a generic one for a code this table does not know. A parser
 /// warning about the template itself, which the validator reports at <c>/</c>, also names its line and position in the
-/// OPT, numbers taken from the parsed <see cref="OperationalTemplateIssue"/>. The path locates a list member by the
-/// member's own <c>archetype_node_id</c> whenever that reads as a node id, and that is client data; so the reported path
-/// is the leading run of attribute names, list positions and predicates that occur in the template, cut before anything
-/// else. Neither the template id the client sent nor any other submitted value is echoed.
+/// OPT, numbers taken from the parsed <see cref="OperationalTemplateIssue"/>. A finding about the template's own
+/// declarations or the constrained graph as a whole (<see cref="TemplateLevelCodes"/>) is reported at <c>/</c>: Core
+/// locates an internal reference by the path of its declaration, built from the OPT's raw node ids and attribute names.
+/// Any other path is rendered from RM vocabulary alone (<see cref="PublicPath"/>): its attribute names, while each is an
+/// attribute of some registered RM type, and its list positions. Every predicate (a list member's node id or archetype
+/// id, which the composition and the template both supply) is dropped, so neither the template id the client sent nor
+/// any other submitted value is echoed.
 /// </remarks>
 internal sealed partial class TemplateGate(TemplateCatalog templates, ISystemIdProvider systemIds)
 {
     private const string TemplateIdPath = "/archetype_details/template_id";
 
     private const string UnaddressableChildrenCode = "unaddressable-children";
+
+    // The attribute names of every registered RM type: fixed vocabulary, the only names a reported path may contain. An
+    // OPT's rm_attribute_name outside it is template text.
+    private static readonly FrozenSet<string> RmAttributeNames = RmTypeRegistry.All
+        .SelectMany(type => type.Attributes, (_, attribute) => attribute.Name)
+        .ToFrozenSet(StringComparer.Ordinal);
+
+    // Findings about the template rather than a place in the composition: an internal reference that does not resolve
+    // (located by its declaration in the OPT), the constrained graph as a whole, and the parser's warnings.
+    private static readonly FrozenSet<string> TemplateLevelCodes = new[]
+    {
+        "internal-reference", "cycle", "depth-limit", UnaddressableChildrenCode, OperationalTemplateIssue.UnappliedTemplateConstraintCode,
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
@@ -74,11 +92,10 @@ internal sealed partial class TemplateGate(TemplateCatalog templates, ISystemIdP
             return [];
         }
 
-        HashSet<string> templateIds = TemplateIds(template);
-        return [.. issues.Select(issue => Describe(issue, template, templateIds))];
+        return [.. issues.Select(issue => Describe(issue, template))];
     }
 
-    private static string Describe(TemplateValidationIssue issue, OperationalTemplate template, HashSet<string> templateIds)
+    private static string Describe(TemplateValidationIssue issue, OperationalTemplate template)
     {
         // The validator reports each parser warning at "/" as "OPT {line}:{position}: {message}". The warning is
         // recognised by that exact text, so only its numbers are reported; were the format to change, the warning would
@@ -91,7 +108,8 @@ internal sealed partial class TemplateGate(TemplateCatalog templates, ISystemIdP
                 $"/: OPT line {warning.LineNumber}, position {warning.LinePosition}: {TemplateWarning(warning.Code)} ({warning.Code})");
         }
 
-        return $"{SafePath(issue.Path, templateIds)}: {Sentence(issue.Code)} ({issue.Code})";
+        string path = TemplateLevelCodes.Contains(issue.Code) ? "/" : PublicPath(issue.Path);
+        return $"{path}: {Sentence(issue.Code)} ({issue.Code})";
     }
 
     private static string ValidatorText(OperationalTemplateIssue warning) => $"OPT {warning.LineNumber}:{warning.LinePosition}: {warning.Message}";
@@ -131,52 +149,39 @@ internal sealed partial class TemplateGate(TemplateCatalog templates, ISystemIdP
     };
 
     /// <summary>
-    /// Returns the leading run of <paramref name="path"/> made of attribute names, list positions and predicates in
-    /// <paramref name="templateIds"/>; <c>/</c> when there is none.
+    /// Renders <paramref name="path"/> from RM vocabulary alone: its leading run of attribute names that are attributes of
+    /// some registered RM type, with the list positions (<c>[n]</c>) between them. Every other predicate is dropped, and so
+    /// is a position right after one (Core numbers the members sharing a node id, so that position is relative to the
+    /// dropped id). The run stops at the first attribute name outside the vocabulary, or text that is no path segment.
+    /// Returns <c>/</c> when nothing remains.
     /// </summary>
-    private static string SafePath(string path, HashSet<string> templateIds)
+    private static string PublicPath(string path)
     {
-        int end = 0;
+        StringBuilder rendered = new();
+        bool afterPredicate = false;
         for (Match segment = PathSegment().Match(path); segment.Success; segment = segment.NextMatch())
         {
-            if (segment.Groups["id"] is { Success: true } id && !templateIds.Contains(id.Value))
+            if (segment.Groups["name"] is { Success: true } name)
             {
-                break;
+                if (!RmAttributeNames.Contains(name.Value))
+                {
+                    break;
+                }
+
+                rendered.Append('/').Append(name.Value);
+            }
+            else if (segment.Groups["position"] is { Success: true } position && !afterPredicate)
+            {
+                rendered.Append('[').Append(position.Value).Append(']');
             }
 
-            end = segment.Index + segment.Length;
+            afterPredicate = segment.Groups["predicate"].Success;
         }
 
-        return end == 0 ? "/" : path[..end];
-    }
-
-    // The node ids and archetype ids the template declares: what a validator path may name without naming client data.
-    private static HashSet<string> TemplateIds(OperationalTemplate template)
-    {
-        HashSet<string> ids = new(StringComparer.Ordinal);
-        Stack<CObject> pending = new([template.Definition]);
-        while (pending.TryPop(out CObject? node))
-        {
-            if (node.NodeId is { } nodeId)
-            {
-                ids.Add(nodeId);
-            }
-
-            if (node is CArchetypeRoot root)
-            {
-                ids.Add(root.ArchetypeId);
-            }
-
-            foreach (CObject child in node.Children.SelectMany(attribute => attribute.Children))
-            {
-                pending.Push(child);
-            }
-        }
-
-        return ids;
+        return rendered.Length == 0 ? "/" : rendered.ToString();
     }
 
     // \G keeps the segments contiguous from the start: matching stops at the first text that is not one.
-    [GeneratedRegex(@"\G(?:/[a-z_][a-z0-9_]*|\[[0-9]+\]|\[(?<id>[^\[\]/]+)\])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G(?:/(?<name>[^/\[\]]+)|\[(?<position>[0-9]+)\]|(?<predicate>\[[^\[\]]*\]))", RegexOptions.CultureInvariant)]
     private static partial Regex PathSegment();
 }
