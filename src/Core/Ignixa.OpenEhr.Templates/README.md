@@ -134,7 +134,8 @@ budget adds a cumulative limit without removing the per-composition limit.
   member it is compared against, each nested object, RM attribute and list element) and each map entry
   also spends one walk work unit at the collection path, so it counts against `MaxWorkUnits`, a shared
   `TemplateValidationWorkBudget` and cancellation; the local 100,000 limit and its finding are
-  unchanged. Outside a uniqueness check, unrelated
+  unchanged and take precedence: a map's entry count is debited to the shared budget only after the
+  local limit has admitted it. Outside a uniqueness check, unrelated
   RM fields are not visited; cycles or excessive depth in constrained data are reported.
 
 ### CNF evidence

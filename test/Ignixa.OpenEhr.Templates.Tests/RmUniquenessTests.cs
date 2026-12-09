@@ -48,6 +48,41 @@ public class RmUniquenessTests
     }
 
     [Fact]
+    public void GivenAMapWhoseEntriesExceedTheLocalLimit_WhenAdding_ThenTheLocalLimitIsReportedBeforeTheSharedDebit()
+    {
+        var debits = new List<long>();
+        var uniqueness = new RmUniqueness(debits.Add, localLimit: 3);
+        uniqueness.Add(Map(5));
+
+        uniqueness.Add(Map(5)).ShouldBeNull();
+
+        // Only the pair comparison was debited; the five entries were refused locally and spent nothing.
+        debits.ShouldBe([1L]);
+    }
+
+    [Fact]
+    public void GivenAMapWhoseEntriesExceedTheLocalLimitAndATinySharedBudget_WhenAdding_ThenTheLocalOutcomeWinsOverTheSharedFinding()
+    {
+        var uniqueness = new RmUniqueness(units => { if (units > 1) { throw new InvalidOperationException("shared budget"); } }, localLimit: 3);
+        uniqueness.Add(Map(5));
+
+        uniqueness.Add(Map(5)).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenAMapWithinTheLocalLimit_WhenAdding_ThenItsEntriesAreStillDebitedAfterAdmission()
+    {
+        var debits = new List<long>();
+        var uniqueness = new RmUniqueness(debits.Add, localLimit: 100);
+        uniqueness.Add(Map(5));
+
+        uniqueness.Add(Map(5)).ShouldBe(false);
+
+        // The map pair, its five entries, then one comparison per value.
+        debits.ShouldBe([1L, 5L, 1L, 1L, 1L, 1L, 1L]);
+    }
+
+    [Fact]
     public void GivenADebitThatThrows_WhenAdding_ThenTheExceptionPropagatesFromTheComparison()
     {
         var uniqueness = new RmUniqueness(_ => throw new OperationCanceledException());
@@ -55,4 +90,7 @@ public class RmUniquenessTests
 
         Should.Throw<OperationCanceledException>(() => uniqueness.Add("b"));
     }
+
+    private static Dictionary<string, string> Map(int entries) =>
+        Enumerable.Range(0, entries).ToDictionary(i => "k" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), i => "v" + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
 }
