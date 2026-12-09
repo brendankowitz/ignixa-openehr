@@ -51,8 +51,9 @@ namespace Ignixa.OpenEhr.Application;
 /// written; then, version by version in request order, the preceding version's object missing, the stored kind of that
 /// object differing from the content's (<see cref="Invalid"/>, or <see cref="NotFound"/> on a route that names the
 /// kind), for an EHR_STATUS update whose EHR the pre-planning lookup did not find (it was created since) the content
-/// uid not naming the status now stored (<see cref="Invalid"/>), the preceding version not being the latest, and the
-/// latest being a deletion that is deleted again (<see cref="Invalid"/>); and finally the store's own atomic repeat of
+/// uid not naming the status now stored (<see cref="Invalid"/>), the preceding version not being the latest, the
+/// latest being a deletion that is deleted again (<see cref="Invalid"/>), and the latest being the last version number
+/// (<c>int.MaxValue</c>), which no version can follow (<see cref="Invalid"/>); and finally the store's own atomic repeat of
 /// these checks and its uniqueness checks (a uid or subject already used). For a contribution that carries its own
 /// uid, any failure after the first uid check is checked again: if a concurrent commit has used that uid since, the
 /// answer is <see cref="AlreadyExists"/> instead, so a replay is never told its versions conflict. So a request error
@@ -105,7 +106,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <description>
 /// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid audit input, or a content uid that does not
 /// name the EHR's EHR_STATUS: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
-/// extensions included): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422.
+/// extensions included, or the preceding version is the last version number (<c>int.MaxValue</c>), which no version can
+/// follow): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422.
 /// <see cref="EhrNotFound"/>: 404. <see cref="VersionConflict"/> (stale
 /// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid. <see cref="AlreadyExists"/> (another EHR has the subject):
 /// 409. Allowed when the EHR is not modifiable, so never <see cref="NotModifiable"/>.
@@ -125,7 +127,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <description>
 /// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid audit input, or a content uid that does not
 /// name the versioned object: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
-/// extensions included): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule, or does not conform to
+/// extensions included, or the preceding version is the last version number (<c>int.MaxValue</c>), which no version can
+/// follow): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule, or does not conform to
 /// its template as for <c>POST</c>): 422.
 /// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
 /// composition with the uid): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> (stale
@@ -135,7 +138,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}</c></term>
 /// <description>
-/// <see cref="Invalid"/> (a malformed version uid, invalid audit input, or the latest version is already a deletion):
+/// <see cref="Invalid"/> (a malformed version uid, invalid audit input, the latest version is already a deletion, or the
+/// preceding version is the last version number (<c>int.MaxValue</c>), which no version can follow):
 /// 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the uid's object): 404.
 /// <see cref="NotModifiable"/>: 409. <see cref="NotLatest"/> (the uid is not the latest version, even when the latest is
 /// a deletion): 409, <c>ETag</c> = latest version uid.
@@ -159,7 +163,9 @@ namespace Ignixa.OpenEhr.Application;
 /// content, which for a delete is the implied COMPOSITION, so a delete of an EHR_STATUS): 400; <see cref="VersionConflict"/>
 /// or <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the latest, checked before any
 /// tombstone): 409, not 412, since the request carries no precondition header; <see cref="Invalid"/> (a delete naming the
-/// latest version, which is already a deletion): 400. These Invalid answers never list content errors. Last, the store's atomic checks:
+/// latest version, which is already a deletion): 400. These Invalid answers never list content errors. Also
+/// <see cref="Invalid"/> (a version's preceding version is the latest and is the last version number
+/// (<c>int.MaxValue</c>), which no version can follow): 400. Last, the store's atomic checks:
 /// <see cref="AlreadyExists"/> (the contribution uid, or a created versioned object's uid, is already used, or another EHR
 /// has the subject): 409.
 /// </description>
