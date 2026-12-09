@@ -27,7 +27,10 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// The versioned object to version: null for a create, and for an update of the EHR's own EHR_STATUS through its route
 /// when the EHR was not found while planning (the committer then resolves it from the EHR).
 /// </param>
-/// <param name="PrecedingVersionUid">The version the caller says is the latest; null exactly for a create.</param>
+/// <param name="Preceding">
+/// The version the caller says is the latest, read while planning; null exactly for a create. Its object is the one
+/// the preceding version uid names, which <paramref name="TargetUid"/> need not be (the committer then finds it stale).
+/// </param>
 /// <param name="Data">
 /// The content; null exactly for a delete. For an EHR_STATUS, the subject the EHR is linked to is the one the stored
 /// status names (the store derives it from the snapshot it stores); it is not carried separately.
@@ -41,11 +44,14 @@ internal sealed record VersionPlan(
     VersionOperation Operation,
     VersionedObjectKind Kind,
     Guid? TargetUid,
-    ObjectVersionId? PrecedingVersionUid,
+    PrecedingVersion? Preceding,
     Locatable? Data,
     VersionAudit Audit,
     bool KindFromRoute)
 {
+    /// <summary>Gets the canonical uid of <see cref="Preceding"/>; null exactly for a create.</summary>
+    public ObjectVersionId? PrecedingVersionUid => Preceding?.Uid;
+
     /// <summary>
     /// Gets the uid of the versioned object this plan creates, minted with the plan so that its version uid
     /// (<see cref="VersionUid"/>) is known before the commit. Plans that do not create ignore it.
@@ -60,13 +66,12 @@ internal sealed record VersionPlan(
     /// <see cref="int.MaxValue"/>, the last an OBJECT_VERSION_ID can carry, which no version can follow: such a plan never
     /// commits. It is valid input all the same, so the committer answers it from the store like any other: a stale or
     /// missing preceding version as usual, and the latest one as <see cref="OpenEhrProblem.Invalid"/>.
+    /// The uid is built from the parts read while planning (<see cref="PrecedingVersion.Next"/>), so the preceding
+    /// version uid is not parsed again, and a plan that never commits allocates nothing here.
     /// </summary>
-    public ObjectVersionId? VersionUid(string systemId) => Operation switch
-    {
-        VersionOperation.Create => ObjectVersionId.Create(NewObjectUid.ToString("D"), systemId, 1),
-        _ when PrecedingVersionUid!.TrunkVersion == int.MaxValue => null,
-        _ => ObjectVersionId.Create(PrecedingVersionUid.ObjectIdPart, systemId, PrecedingVersionUid.TrunkVersion + 1),
-    };
+    public ObjectVersionId? VersionUid(string systemId) => Operation == VersionOperation.Create
+        ? ObjectVersionId.Create(NewObjectUid.ToString("D"), systemId, 1)
+        : Preceding!.Next(systemId);
 
     public static OpenEhrResult<VersionPlan> NewComposition(Composition composition, AuditInput audit)
     {
@@ -93,19 +98,19 @@ internal sealed record VersionPlan(
         ArgumentNullException.ThrowIfNull(composition);
         List<string> errors = [];
         List<string> contentErrors = [];
-        Preceding? preceding = ReadPreceding(precedingVersionUid, errors, out _);
+        PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out _);
         AddError(errors, CheckDeclaredUid(composition, targetUid));
         Composition? data = ValidatedCopy(composition, VersionOperation.Update, contentErrors);
         return Combine(targetUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding!.Uid, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding, data, a, KindFromRoute: true)).ToResult();
     }
 
     public static OpenEhrResult<VersionPlan> CompositionDelete(ObjectVersionId precedingVersionUid, AuditInput audit)
     {
         List<string> errors = [];
-        Preceding? preceding = ReadPreceding(precedingVersionUid, errors, out Guid? target);
+        PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out Guid? target);
         return Combine(target, errors, [], VersionOperation.Delete, audit, a => new VersionPlan(
-            VersionOperation.Delete, VersionedObjectKind.Composition, preceding!.ObjectUid, preceding.Uid, null, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Delete, VersionedObjectKind.Composition, preceding!.ObjectUid, preceding, null, a, KindFromRoute: true)).ToResult();
     }
 
     /// <summary>
@@ -119,12 +124,12 @@ internal sealed record VersionPlan(
         ArgumentNullException.ThrowIfNull(status);
         List<string> errors = [];
         List<string> contentErrors = [];
-        Preceding? preceding = ReadPreceding(precedingVersionUid, errors, out _);
+        PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out _);
         AddError(errors, CheckDeclaredUid(status, statusUid));
         EhrStatusRules.Check(status, contentErrors);
         EhrStatus? data = ValidatedCopy(status, VersionOperation.Update, contentErrors);
         return Combine(statusUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.EhrStatus, statusUid, preceding!.Uid, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Update, VersionedObjectKind.EhrStatus, statusUid, preceding, data, a, KindFromRoute: true)).ToResult();
     }
 
     /// <summary>
@@ -155,7 +160,7 @@ internal sealed record VersionPlan(
         }
 
         VersionOperation operation = operationResult.Value;
-        Preceding? preceding = ReadContributionPreceding(operation, input.PrecedingVersionUid, errors, out Guid? target);
+        PrecedingVersion? preceding = ReadContributionPreceding(operation, input.PrecedingVersionUid, errors, out Guid? target);
         if (operation == VersionOperation.Update && preceding is not null && input.Data is Composition or EhrStatus)
         {
             AddError(errors, CheckDeclaredUid(input.Data, preceding.ObjectUid));
@@ -163,7 +168,7 @@ internal sealed record VersionPlan(
 
         (VersionedObjectKind kind, Locatable? data) = ReadContributionData(operation, input.Data, errors, contentErrors);
         return Combine(target, errors, contentErrors, operation, input.Audit, a => new VersionPlan(
-            operation, kind, preceding?.ObjectUid, preceding?.Uid, data, a, KindFromRoute: false));
+            operation, kind, preceding?.ObjectUid, preceding, data, a, KindFromRoute: false));
     }
 
     /// <summary>
@@ -267,7 +272,7 @@ internal sealed record VersionPlan(
         return root;
     }
 
-    private static Preceding? ReadContributionPreceding(
+    private static PrecedingVersion? ReadContributionPreceding(
         VersionOperation operation, ObjectVersionId? uid, List<string> errors, out Guid? target)
     {
         target = null;
@@ -321,7 +326,7 @@ internal sealed record VersionPlan(
     // cannot affect the plan and the store's ordinal comparison does not depend on how the caller spelled the object id.
     // target is the object the uid names whenever its object id is a UUID, even when the uid is not a valid predecessor
     // (a branch version), so that a contribution still detects two versions of one object.
-    private static Preceding? ReadPreceding(ObjectVersionId uid, List<string> errors, out Guid? target)
+    private static PrecedingVersion? ReadPreceding(ObjectVersionId uid, List<string> errors, out Guid? target)
     {
         ArgumentNullException.ThrowIfNull(uid);
         target = null;
@@ -345,7 +350,7 @@ internal sealed record VersionPlan(
             return null;
         }
 
-        return new Preceding(CanonicalVersionUid.Of(objectUid, parsed), objectUid);
+        return PrecedingVersion.Of(objectUid, parsed);
     }
 
     // Request errors (including the audit's) and content errors stay apart; see VersionPlanning.ToResult for how a
@@ -369,6 +374,4 @@ internal sealed record VersionPlan(
             ? VersionPlanning.Failed(targetUid, errors, contentErrors)
             : VersionPlanning.Planned(create(resolved.Value));
     }
-
-    private sealed record Preceding(ObjectVersionId Uid, Guid ObjectUid);
 }
