@@ -28,4 +28,9 @@
     <Using Include="Shouldly" />
   </ItemGroup>
 
+  <!-- The OPT that OpenEhrTestRm.Composition conforms to (original test content, MIT); read with OpenEhrTestRm.TemplateOptXml. -->
+  <ItemGroup>
+    <EmbeddedResource Include="TestData/ignixa_test.opt" LogicalName="Ignixa.OpenEhr.DataLayer.TestSupport.ignixa_test.opt" />
+  </ItemGroup>
+
 </Project>

@@ -8,6 +8,7 @@ using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.InMemory;
+using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
 
@@ -15,7 +16,8 @@ namespace Ignixa.OpenEhr.Application.Tests;
 
 /// <summary>
 /// Every handler, constructed directly over one <see cref="InMemoryOpenEhrStore"/> and a <see cref="ManualTimeProvider"/>.
-/// Tenant 1 uses the default system id; tenant 2 has its own.
+/// Tenant 1 uses the default system id; tenant 2 has its own. Both have the template of the test COMPOSITION
+/// (<see cref="OpenEhrTestRm.TemplateId"/>) provisioned, and no other.
 /// </summary>
 public sealed class ApplicationHarness
 {
@@ -33,6 +35,7 @@ public sealed class ApplicationHarness
         Store = new InMemoryOpenEhrStore();
         UnitOfWork = new RecordingUnitOfWork(Store);
         Time = new ManualTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
+        Templates = new TemplateCatalog(Store);
 
         CreateEhr = new CreateEhrHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
         CreateEhrWithId = new CreateEhrWithIdHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
@@ -40,19 +43,28 @@ public sealed class ApplicationHarness
         GetEhrBySubject = new GetEhrBySubjectHandler(Store, Store, Store);
         GetEhrStatus = new GetEhrStatusHandler(Store, Store);
         UpdateEhrStatus = new UpdateEhrStatusHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
-        CreateComposition = new CreateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
-        UpdateComposition = new UpdateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
+        CreateComposition = new CreateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time, Templates);
+        UpdateComposition = new UpdateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time, Templates);
         DeleteComposition = new DeleteCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
         GetComposition = new GetCompositionHandler(Store, Store);
         GetVersionedObject = new GetVersionedObjectHandler(Store, Store);
         GetRevisionHistory = new GetRevisionHistoryHandler(Store, Store);
         GetVersion = new GetVersionHandler(Store, Store);
-        CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time);
+        CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time, Templates);
         GetContribution = new GetContributionHandler(Store, Store);
         UploadTemplate = new UploadTemplateHandler(Store, Time);
         ListTemplates = new ListTemplatesHandler(Store);
         GetTemplate = new GetTemplateHandler(Store);
-        Templates = new TemplateCatalog(Store);
+
+        // Every test COMPOSITION (OpenEhrTestRm.Composition) conforms to this template, so both tenants provision it. The
+        // in-memory store completes synchronously, so waiting here does not block.
+        foreach (TenantId tenant in (TenantId[])[TenantA, TenantB])
+        {
+            OpenEhrResult<TemplateView> provisioned = UploadTemplate
+                .HandleAsync(new UploadTemplateCommand(tenant, OpenEhrTestRm.TemplateOptXml()), CancellationToken.None)
+                .GetAwaiter().GetResult();
+            _ = provisioned.Value;
+        }
     }
 
     public OpenEhrApplicationOptions Options { get; }

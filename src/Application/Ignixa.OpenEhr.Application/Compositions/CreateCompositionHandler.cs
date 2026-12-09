@@ -2,28 +2,39 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain.Storage;
 using Medino;
 
 namespace Ignixa.OpenEhr.Application.Compositions;
 
-/// <summary>Handles <see cref="CreateCompositionCommand"/>.</summary>
+/// <summary>
+/// Handles <see cref="CreateCompositionCommand"/>: the plan, then the COMPOSITION against its provisioned template
+/// (<see cref="OpenEhrProblem.Unprocessable"/> on any finding), then the commit's store checks.
+/// </summary>
 public sealed class CreateCompositionHandler(
     IEhrStore ehrs,
     IVersionedObjectStore versionedObjects,
     IOpenEhrUnitOfWork unitOfWork,
     ISystemIdProvider systemIds,
     OpenEhrApplicationOptions options,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    TemplateCatalog templates)
     : IRequestHandler<CreateCompositionCommand, OpenEhrResult<VersionView>>
 {
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, systemIds, options, timeProvider);
+    private readonly TemplateGate _templateGate = new(templates);
 
-    public Task<OpenEhrResult<VersionView>> HandleAsync(CreateCompositionCommand request, CancellationToken cancellationToken)
+    public async Task<OpenEhrResult<VersionView>> HandleAsync(CreateCompositionCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         OpenEhrResult<VersionPlan> plan = VersionPlan.NewComposition(request.Composition, request.Audit);
-        return _committer.CommitVersionAsync(request.TenantId, request.EhrId, plan, cancellationToken);
+        if (plan.IsSuccess && await _templateGate.CheckAsync(request.TenantId, plan.Value, cancellationToken) is { Count: > 0 } errors)
+        {
+            return new OpenEhrProblem.Unprocessable(errors);
+        }
+
+        return await _committer.CommitVersionAsync(request.TenantId, request.EhrId, plan, cancellationToken);
     }
 }

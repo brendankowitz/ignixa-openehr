@@ -1,0 +1,364 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.DataLayer.TestSupport;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Application.Tests.Templates;
+
+/// <summary>
+/// ADR 2612 decision 3 and F39(2): every COMPOSITION a create or update commits, directly or in a contribution, is
+/// validated against the operational template it names, provisioned in the tenant, after planning and before any check
+/// that needs the store. A missing or unknown template, or any validator issue (an unsupported constraint included, F27),
+/// is <see cref="OpenEhrProblem.Unprocessable"/> and nothing is committed.
+/// </summary>
+public sealed class TemplateCommitGateTests
+{
+    private const string Marker = "Zq7Secret";
+    private const string MissingTemplate = "/archetype_details/template_id: The composition names no template.";
+    private const string UnknownTemplate = "/archetype_details/template_id: The composition's template is not known.";
+    private const string WrongCategory = "/category/defining_code: The terminology or code is not permitted. (code-phrase)";
+    private const string MinimalEvaluation = "valid_templates/minimal/minimal_evaluation.opt";
+    private static readonly TenantId Tenant = ApplicationHarness.TenantA;
+    private readonly ApplicationHarness _app = new();
+
+    public static TheoryData<string, string> ConformingCnfCompositions => new()
+    {
+        { "query:minimal_evaluation_1", MinimalEvaluation },
+        { "query:minimal_evaluation_2", MinimalEvaluation },
+        { "query:minimal_evaluation_3", MinimalEvaluation },
+        { "query:minimal_evaluation_4", MinimalEvaluation },
+        { "query:minimal_admin_1", "valid_templates/minimal/minimal_admin.opt" },
+        { "query:minimal_admin_2", "valid_templates/minimal/minimal_admin.opt" },
+        { "query:minimal_admin_3", "valid_templates/minimal/minimal_admin.opt" },
+        { "query:minimal_action2_1", "valid_templates/minimal/minimal_action_2.opt" },
+        { "query:minimal_action2_2", "valid_templates/minimal/minimal_action_2.opt" },
+        { "query:minimal_action2_3", "valid_templates/minimal/minimal_action_2.opt" },
+        { "query:minimal_observation_1", "valid_templates/minimal/minimal_observation.opt" },
+        { "query:minimal_observation_2", "valid_templates/minimal/minimal_observation.opt" },
+        { "query:minimal_observation_3", "valid_templates/minimal/minimal_observation.opt" },
+        { "query:minimal_observation_4", "valid_templates/minimal/minimal_observation.opt" },
+        { "query:minimal_instruction_1", "valid_templates/minimal/minimal_instruction.opt" },
+        { "query:minimal_instruction_2", "valid_templates/minimal/minimal_instruction.opt" },
+        { "query:minimal_instruction_3", "valid_templates/minimal/minimal_instruction.opt" },
+        { "query:minimal_instruction_4", "valid_templates/minimal/minimal_instruction.opt" },
+        { "canonical:nested.en.v1__full", "valid_templates/nested/nested.opt" },
+        { "canonical:nested.en.v1__full_without_links", "valid_templates/nested/nested.opt" },
+        { "canonical:persistent_minimal.en.v1__full", "valid_templates/minimal_persistent/persistent_minimal.opt" },
+        { "canonical:persistent_minimal.en.v1__full_without_links", "valid_templates/minimal_persistent/persistent_minimal.opt" },
+        { "canonical:composition_evaluation_test__full", "valid_templates/validation/composition_evaluation_test.opt" },
+    };
+
+    // The CNF "invalid_wrong_structure" compositions are not JSON at all, so they never reach a handler.
+    [Fact]
+    public async Task GivenCnfCompositionWithMoreSectionsThanItsTemplateAllows_WhenCreatingIt_ThenUnprocessableAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(Tenant, "valid_templates/validation/cardinality_of_section.opt");
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load("canonical:cardinality_of_section__full"));
+
+        // Ten SECTIONs where the OPT's content cardinality is 1..1.
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldBe(["/content: The collection size is outside the OPT cardinality. (cardinality)"]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenCnfCompositionNamingATemplateThatDoesNotExist_WhenCreatingIt_ThenUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(Tenant, "valid_templates/nested/nested.opt");
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load("canonical:nested.en.v1__invalid_opt_doesnt_exist"));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([UnknownTemplate]);
+    }
+
+    [Theory]
+    [MemberData(nameof(ConformingCnfCompositions))]
+    public async Task GivenConformingCnfComposition_WhenCreatingIt_ThenItCommits(string composition, string template)
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(Tenant, template);
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load(composition));
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : string.Join(Environment.NewLine, ((OpenEhrProblem.Unprocessable)result.Problem).Errors));
+        result.Value.Uid.TrunkVersion.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenCompositionOfTheTemplateTheParserWarnedAbout_WhenCreatingIt_ThenTheWarningMakesItUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(Tenant, CnfFixtures.TemplateWithWarning);
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load("canonical:clinical_content_validation__full"));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldContain(e => e.StartsWith("/: OPT 382:5: ", StringComparison.Ordinal) && e.EndsWith("(unaddressable-children)", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("query:all_types", "valid_templates/all_types/Test_all_types.opt")]
+    [InlineData("query:all_types_v2", "valid_templates/all_types/Test_all_types_v2.opt")]
+    public async Task GivenCompositionMeetingAnUnsupportedConstraint_WhenCreatingIt_ThenUnprocessable(string composition, string template)
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(Tenant, template);
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load(composition));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldContain(e => e.EndsWith("(unsupported-constraint)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GivenCompositionWithoutTemplateId_WhenCreatingIt_ThenUnprocessableAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.ArchetypeDetails!.TemplateId = null;
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, composition);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([MissingTemplate]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenCompositionWithoutArchetypeDetails_WhenCreatingIt_ThenUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.ArchetypeDetails = null;
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, composition);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([MissingTemplate]);
+    }
+
+    [Fact]
+    public async Task GivenCompositionNamingAnUnknownTemplate_WhenCreatingIt_ThenUnprocessableWithoutTheTemplateId()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.ArchetypeDetails!.TemplateId = new TemplateId { Value = Marker + ".en.v1" };
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, composition);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([UnknownTemplate]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenCompositionBreakingItsTemplate_WhenCreatingIt_ThenUnprocessableNamingThePathAndRule()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, PersistentCategory(OpenEhrTestRm.Composition()));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([WrongCategory]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenCompositionBreakingItsTemplate_WhenUpdatingIt_ThenUnprocessableAndTheLatestVersionIsUnchanged()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+
+        OpenEhrResult<VersionView> result = await _app.UpdateComposition.HandleAsync(
+            new UpdateCompositionCommand(
+                Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, PersistentCategory(OpenEhrTestRm.Composition()), AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([WrongCategory]);
+        (await GetLatestAsync(ehr.EhrId, first.Uid.ObjectIdPart)).Uid.Value.ShouldBe(first.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenUnknownEhrAndUnknownTemplate_WhenCreating_ThenTheTemplateIsCheckedBeforeTheStore()
+    {
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.ArchetypeDetails!.TemplateId = new TemplateId { Value = "not-provisioned" };
+
+        OpenEhrResult<VersionView> result = await CreateAsync(Guid.NewGuid(), composition);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([UnknownTemplate]);
+    }
+
+    [Fact]
+    public async Task GivenTemplateProvisionedOnlyInTenantA_WhenTenantBCommitsAComposition_ThenUnprocessableInBAndCommittedInA()
+    {
+        await ProvisionAsync(ApplicationHarness.TenantA, MinimalEvaluation);
+        EhrView ehrA = await _app.CreateEhrAsync(ApplicationHarness.TenantA);
+        EhrView ehrB = await _app.CreateEhrAsync(ApplicationHarness.TenantB);
+
+        OpenEhrResult<VersionView> inB = await _app.CreateComposition.HandleAsync(
+            new CreateCompositionCommand(ApplicationHarness.TenantB, ehrB.EhrId, Load("query:minimal_evaluation_1"), AuditInput.Empty),
+            CancellationToken.None);
+        OpenEhrResult<VersionView> inA = await _app.CreateComposition.HandleAsync(
+            new CreateCompositionCommand(ApplicationHarness.TenantA, ehrA.EhrId, Load("query:minimal_evaluation_1"), AuditInput.Empty),
+            CancellationToken.None);
+
+        inB.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([UnknownTemplate]);
+        inA.IsSuccess.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task GivenTenantAUsedItsTemplate_WhenTenantBCommitsACompositionOfIt_ThenUnprocessable()
+    {
+        await ProvisionAsync(ApplicationHarness.TenantA, MinimalEvaluation);
+        EhrView ehrA = await _app.CreateEhrAsync(ApplicationHarness.TenantA);
+        EhrView ehrB = await _app.CreateEhrAsync(ApplicationHarness.TenantB);
+        (await _app.CreateComposition.HandleAsync(
+            new CreateCompositionCommand(ApplicationHarness.TenantA, ehrA.EhrId, Load("query:minimal_evaluation_1"), AuditInput.Empty),
+            CancellationToken.None)).IsSuccess.ShouldBeTrue();
+
+        OpenEhrResult<ContributionView> inB = await _app.CommitContribution.HandleAsync(
+            new CommitContributionCommand(
+                ApplicationHarness.TenantB,
+                ehrB.EhrId,
+                [new ContributionVersionInput(Load("query:minimal_evaluation_1"), null, Audit("249"))],
+                AuditInput.Empty),
+            CancellationToken.None);
+
+        inB.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"versions[0]: {UnknownTemplate}"]);
+    }
+
+    [Fact]
+    public async Task GivenContributionWithOneVersionBreakingItsTemplate_WhenCommitting_ThenUnprocessableAndNothingIsApplied()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView existing = await _app.CreateCompositionAsync(Tenant, ehr.EhrId, "Existing");
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new ContributionVersionInput(OpenEhrTestRm.Composition("New"), null, Audit("249")),
+            new ContributionVersionInput(PersistentCategory(OpenEhrTestRm.Composition("Changed")), existing.Uid, Audit("251")),
+            new ContributionVersionInput(OpenEhrTestRm.EhrStatus(), ehr.EhrStatus.Uid, Audit("251")));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"versions[1]: {WrongCategory}"]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+        (await GetLatestAsync(ehr.EhrId, existing.Uid.ObjectIdPart)).Uid.Value.ShouldBe(existing.Uid.Value);
+        (await _app.GetEhr.HandleAsync(new GetEhrQuery(Tenant, ehr.EhrId), CancellationToken.None))
+            .Value.EhrStatus.Uid.Value.ShouldBe(ehr.EhrStatus.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenContributionWithSeveralVersionsBreakingTheirTemplates_WhenCommitting_ThenEveryVersionIsReported()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        Composition unknown = OpenEhrTestRm.Composition();
+        unknown.ArchetypeDetails!.TemplateId = new TemplateId { Value = "not-provisioned" };
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new ContributionVersionInput(PersistentCategory(OpenEhrTestRm.Composition()), null, Audit("249")),
+            new ContributionVersionInput(OpenEhrTestRm.Composition(), null, Audit("249")),
+            new ContributionVersionInput(unknown, null, Audit("249")));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldBe([$"versions[0]: {WrongCategory}", $"versions[2]: {UnknownTemplate}"]);
+    }
+
+    [Fact]
+    public async Task GivenUsedContributionUidAndABrokenVersion_WhenCommitting_ThenTheTemplateIsCheckedBeforeTheUid()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        var uid = Guid.Parse("3e9f6c1a-8b2d-4f7e-a5c4-1d0b9e8f7a6c");
+        (await _app.CommitContribution.HandleAsync(
+            new CommitContributionCommand(Tenant, ehr.EhrId, [new ContributionVersionInput(OpenEhrTestRm.Composition(), null, Audit("249"))], AuditInput.Empty, uid),
+            CancellationToken.None)).IsSuccess.ShouldBeTrue();
+
+        OpenEhrResult<ContributionView> result = await _app.CommitContribution.HandleAsync(
+            new CommitContributionCommand(
+                Tenant, ehr.EhrId, [new ContributionVersionInput(PersistentCategory(OpenEhrTestRm.Composition()), null, Audit("249"))], AuditInput.Empty, uid),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"versions[0]: {WrongCategory}"]);
+    }
+
+    [Fact]
+    public async Task GivenContributionOfEhrStatusAndDelete_WhenCommitting_ThenNoTemplateIsRequired()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView existing = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new ContributionVersionInput(status, ehr.EhrStatus.Uid, Audit("251")),
+            new ContributionVersionInput(null, existing.Uid, Audit("523")));
+
+        result.Value.Versions.Count.ShouldBe(2);
+    }
+
+    // The validator locates an entry by its archetype_node_id when that reads as a node id, and the node id is the
+    // client's; the reported path stops before a predicate the template does not contain. Template predicates are kept.
+    [Fact]
+    public async Task GivenSubmittedValuesBreakingTheTemplate_WhenCommitting_ThenNoErrorEchoesThem()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(Tenant, MinimalEvaluation);
+        Composition renamed = Load("query:minimal_evaluation_1");
+        var entry = (Evaluation)renamed.Content!.Single();
+        entry.ArchetypeNodeId = $"openEHR-EHR-EVALUATION.{Marker}.v1";
+        entry.ArchetypeDetails!.ArchetypeId = new ArchetypeId { Value = entry.ArchetypeNodeId };
+        Composition revalued = Load("query:minimal_evaluation_1");
+        var quantity = (DvQuantity)((Element)((ItemTree)((Evaluation)revalued.Content!.Single()).Data!).Items!.Single()).Value!;
+        quantity.Units = Marker;
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new ContributionVersionInput(renamed, null, Audit("249")),
+            new ContributionVersionInput(revalued, null, Audit("249")));
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors;
+        errors.ShouldBe([
+            "versions[0]: /content: The node id does not match any permitted alternative. (node-id)",
+            "versions[1]: /content[openEHR-EHR-EVALUATION.minimal.v1]/data[at0001]/items[at0002]/value: The quantity units, magnitude or precision are not permitted together. (quantity)",
+        ]);
+        errors.ShouldAllBe(e => !e.Contains(Marker, StringComparison.Ordinal));
+    }
+
+    private static Composition PersistentCategory(Composition composition)
+    {
+        composition.Category = ApplicationHarness.OpenEhrCoded("431", "persistent");
+        return composition;
+    }
+
+    private static Composition Load(string fixture)
+    {
+        string[] parts = fixture.Split(':');
+        return parts[0] == "query" ? CnfFixtures.QueryComposition(parts[1]) : CnfFixtures.CanonicalComposition(parts[1]);
+    }
+
+    private static AuditInput Audit(string changeType) => ApplicationHarness.ChangeType(changeType);
+
+    private async Task ProvisionAsync(TenantId tenantId, string template)
+    {
+        OpenEhrResult<TemplateView> result = await _app.UploadTemplate.HandleAsync(
+            new UploadTemplateCommand(tenantId, CnfFixtures.TemplateXml(template)), CancellationToken.None);
+        result.IsSuccess.ShouldBeTrue();
+    }
+
+    private Task<OpenEhrResult<VersionView>> CreateAsync(Guid ehrId, Composition composition) =>
+        _app.CreateComposition.HandleAsync(new CreateCompositionCommand(Tenant, ehrId, composition, AuditInput.Empty), CancellationToken.None);
+
+    private Task<OpenEhrResult<ContributionView>> CommitAsync(Guid ehrId, params ContributionVersionInput[] versions) =>
+        _app.CommitContribution.HandleAsync(new CommitContributionCommand(Tenant, ehrId, versions, AuditInput.Empty), CancellationToken.None);
+
+    private async Task<VersionView> GetLatestAsync(Guid ehrId, string objectId) =>
+        (await _app.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehrId, objectId, null), CancellationToken.None)).Value;
+}

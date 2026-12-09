@@ -15,8 +15,9 @@ public sealed class TemplateProvisioningTests
 {
     private const string MinimalEvaluation = "valid_templates/minimal/minimal_evaluation.opt";
     private const string Marker = "Zq7Secret";
-    private static readonly TenantId TenantA = ApplicationHarness.TenantA;
-    private static readonly TenantId TenantB = ApplicationHarness.TenantB;
+    // Tenants the harness provisions nothing in, so each test sees only the templates it uploads.
+    private static readonly TenantId TenantA = new(3);
+    private static readonly TenantId TenantB = new(4);
     private readonly ApplicationHarness _app = new();
 
     [Fact]
