@@ -101,8 +101,9 @@ This is the design from ADR 2612, decision 5. No versioned resource is stored ye
   configured per tenant. `COMPOSITION.uid` copies the version uid.
 - **Concurrency** is optimistic. `If-Match` must name the latest version uid; a mismatch returns 412, and the `ETag`
   carries the latest version.
-- **Formats.** RM payloads (EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION, query results) use canonical JSON only in
-  v0.1. Template provisioning exchanges the OPT as XML.
+- **Formats.** RM payloads (EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION) use canonical JSON only in v0.1. An AQL
+  result set is a JSON envelope (`meta`, `name`, `q`, `columns`, `rows`) whose cells can be primitives, null or
+  canonical RM objects. Template provisioning exchanges the OPT as XML.
 
 ## Content negotiation
 

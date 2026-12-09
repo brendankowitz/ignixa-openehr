@@ -56,8 +56,9 @@ if (result.Repository.TryGetRootContextByTemplateId(templateId, out ResolvedCont
   text) from memory. `FhirConnectRepository.LoadDirectory(path, options)` loads every `*.yml` and `*.yaml` file under a
   directory, recursively, in ordinal path order. The root itself may be a link, which is resolved once; below the root
   no link is followed, and each link is reported as a fatal `unsupported-path` issue. A missing root throws
-  `DirectoryNotFoundException`, and a root that cannot be listed throws `UnauthorizedAccessException`; a child directory
-  that cannot be listed is reported as a fatal `file-unreadable` issue instead.
+  `DirectoryNotFoundException`, and a failure to list the root propagates unchanged (for example
+  `UnauthorizedAccessException` when access is denied); a child directory that cannot be listed is reported as a fatal
+  `file-unreadable` issue instead.
 - **Result.** `FhirConnectLoadResult` holds the `Repository` (accepted models, extensions and fully resolved contexts)
   and every `Issues` entry. `HasFatal` tells whether any file or context was rejected.
 - **Lookups.** `TryGetContext(name)`, `FindRootContextsByTemplateId(templateId)` and

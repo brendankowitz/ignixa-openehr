@@ -5,9 +5,10 @@ description: The openEHR error body, the fixed error messages and the planned st
 
 The Api writes its error responses with the openEHR REST error shape and the content type
 `application/json; charset=utf-8`. That covers the errors it produces itself (tenant resolution, content negotiation,
-exceptions) and the empty 4xx and 5xx responses that status code pages fill (see [Messages](#messages)). A response that
-already has a body or content type keeps it, and an exception thrown after the response has started is logged and
-rethrown without an error body.
+exceptions) and the empty 4xx and 5xx responses that status code pages fill (see [Messages](#messages)). Status code
+pages leave a response that already has a body or content type as it is. An exception thrown before the response has
+started clears the status, headers and content type the pipeline had set and writes an error body in their place; one
+thrown after the response has started is logged and rethrown without an error body.
 
 ```json
 { "message": "Tenant 3 was not found.", "code": 404, "errors": [] }

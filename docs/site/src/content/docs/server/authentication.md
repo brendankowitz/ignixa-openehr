@@ -70,13 +70,17 @@ authentication, a request to such an endpoint is answered in this order:
 
 All three use the [openEHR error body](/ignixa-openehr/server/errors/).
 
-No protected openEHR endpoint exists yet, so today's tenant-qualified requests take one of two other paths:
+No protected openEHR endpoint exists yet, so today's tenant-qualified requests take one of three other paths:
 
 - **`OPTIONS /`** is anonymous and tenant-agnostic. Neither the tenant claim nor tenant existence is checked; see
   [REST API](/ignixa-openehr/server/rest-api/#options--system-information).
-- **An unmatched route** falls under the fallback policy, which only requires an authenticated caller: 401 without a
-  valid token, otherwise 404 `The requested resource was not found.` The tenant claim and tenant existence are not
-  checked.
+- **Another method on a mapped path**, such as `GET /tenant/1/openehr/v1`, returns 405
+  `The method is not allowed for this resource.`
+- **An unknown path** returns 404 `The requested resource was not found.`
+
+The last two fall under the fallback policy, which only requires an authenticated caller; the tenant claim and tenant
+existence are not checked. With JWT bearer authentication, a request without a valid token gets 401 before the 405 or
+404. `LocalDemo` authenticates every request, so it answers 405 or 404 directly.
 
 ## LocalDemo
 
