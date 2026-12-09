@@ -14,9 +14,14 @@ internal static class MetaTargetValidator
 {
     private const string Message = "a target below resource metadata does not parse as a supported FHIR write path";
 
-    public static void CheckDocument(ModelDocument model, SourcePositions positions, IssueCollector issues) =>
-        Walk(model.Mappings, "/mappings", SecuritySite.Resource, SecuritySite.Resource,
-            (_, pointer, suffix) => issues.Fatal(FhirConnectIssueCodes.FhirPath, Field(positions, pointer, suffix), Message), null);
+    public static void CheckDocument(ModelDocument model, SourcePositions positions, IssueCollector issues)
+    {
+        if (model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr)
+        {
+            Walk(model.Mappings, "/mappings", SecuritySite.Resource, SecuritySite.Resource,
+                (_, pointer, suffix) => issues.Fatal(FhirConnectIssueCodes.FhirPath, Field(positions, pointer, suffix), Message), null);
+        }
+    }
 
     // Merging an extension or entering a model through a slot can put an otherwise ordinary relative
     // path under meta. Validate those bindings before publishing the context; recursive slots are finite
@@ -27,7 +32,7 @@ internal static class MetaTargetValidator
         HashSet<(ResolvedContext, EffectiveModel, SecuritySite)> seen = [];
         while (pending.TryPop(out var frame))
         {
-            if (seen.Add(frame))
+            if (frame.Model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr && seen.Add(frame))
             {
                 Walk(frame.Model.Mappings, "", frame.Site, frame.Site, Report, EnterSlot);
             }
@@ -66,11 +71,23 @@ internal static class MetaTargetValidator
         for (var i = 0; i < mappings.Count; i++)
         {
             var mapping = mappings[i];
+            // In the reverse direction `fhir` is a read path, not a target for this writer.
+            if (mapping.Unidirectional == MappingDirection.FhirToOpenEhr)
+            {
+                continue;
+            }
+
             var pointer = $"{list}/{i}";
             var site = Check(mapping.With.Fhir, root, "/with/fhir");
             for (var m = 0; m < mapping.Manual.Count; m++)
             {
-                var entries = mapping.Manual[m].Fhir;
+                var manual = mapping.Manual[m];
+                if (manual.Unidirectional == MappingDirection.FhirToOpenEhr)
+                {
+                    continue;
+                }
+
+                var entries = manual.Fhir;
                 for (var e = 0; e < entries.Count; e++)
                 {
                     Check(entries[e].Path, site, $"/manual/{m}/fhir/{e}/path");

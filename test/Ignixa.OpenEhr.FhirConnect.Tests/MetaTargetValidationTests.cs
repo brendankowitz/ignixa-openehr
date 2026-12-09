@@ -10,6 +10,78 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests;
 
 public class MetaTargetValidationTests
 {
+    private const string ForwardStatus = "- name: status\n  with: { fhir: '$resource.status', value: final }\n";
+
+    [Theory]
+    [InlineData("mapping")]
+    [InlineData("subtree")]
+    [InlineData("manual")]
+    public void GivenAReverseOnlyPath_WhenLoadingAndMappingToFhir_ThenItDoesNotInvalidateTheForwardMapping(string placement)
+    {
+        var reverse = placement switch
+        {
+            "mapping" => """
+                - name: read
+                  unidirectional: 'fhir->openehr'
+                  with: { fhir: '$resource.meta.security[0].code' }
+                """,
+            "subtree" => """
+                - name: read
+                  unidirectional: 'fhir->openehr'
+                  with: { fhir: '$resource.meta' }
+                  followedBy:
+                    mappings:
+                      - name: readCode
+                        with: { fhir: 'security[0].code' }
+                """,
+            _ => """
+                - name: mixed
+                  with: { fhir: '$resource.meta' }
+                  manual:
+                    - name: read
+                      unidirectional: 'fhir->openehr'
+                      fhir: { path: 'security[0].code', value: TEST }
+                """,
+        };
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", ForwardStatus + reverse),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","status":"final"}""");
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAReverseOnlyModel_WhenReadingIt_ThenFhirReadPathsNeedNotParseAsWrites()
+    {
+        var result = Read(ModelHeaderWithSpec("  unidirectional: 'fhir->openehr'") + "\nmappings:\n" + """
+              - name: read
+                with: { fhir: '$resource.meta.security[0].code' }
+            """);
+        result.Document.ShouldNotBeNull(string.Join("\n", result.Issues));
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAReverseOnlySlotOrSlottedModel_WhenResolvingTheContext_ThenRelativeReadsAreNotValidatedAsMetaWrites(bool reverseSlot)
+    {
+        var slot = "- name: slot\n" + (reverseSlot ? "  unidirectional: 'fhir->openehr'\n" : "") +
+            "  with: { fhir: '$resource.meta' }\n  slotArchetype: CLUSTER.label";
+        var child = MapModel("CLUSTER.label", ClusterArchetype, "Meta", "- name: read\n  with: { fhir: '$resource.security[0].code' }");
+        if (!reverseSlot)
+        {
+            child = new FhirConnectSource(child.Path, child.Content.Replace("spec:\n", "spec:\n  unidirectional: 'fhir->openehr'\n", StringComparison.Ordinal));
+        }
+
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", ForwardStatus + slot), child,
+            Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.label"]));
+        var result = Run(repository, TestComposition(Observation()));
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","status":"final"}""");
+        result.Issues.ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData("$resource.meta.where(security.code='TEST').extension.value.ofType(Meta).versionId.")]
     [InlineData("$resource.meta[0]")]
