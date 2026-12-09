@@ -20,6 +20,11 @@ public class BundleReferenceIntegrityTests
     [InlineData(TargetUrl, true)]
     [InlineData("Observation/a", true)]
     [InlineData(Base + "Observation/a", true)]
+    [InlineData("Observation/a/_history/2", true)]
+    [InlineData(Base + "Observation/a/_history/v1.3", true)]
+    [InlineData("https://elsewhere.example/fhir/Observation/a/_history/2", false)]
+    [InlineData("Observation/ab/_history/2", false)]
+    [InlineData("Observation/a/_history/2/other", false)]
     [InlineData("https://elsewhere.example/fhir/Observation/a", false)]
     [InlineData("https://records.example/other/Observation/a", false)]
     [InlineData("Observation/ab", false)]
@@ -49,6 +54,7 @@ public class BundleReferenceIntegrityTests
         else
         {
             drops.ShouldBeEmpty();
+            ((string?)survivor["extension"]![0]!["valueReference"]!["reference"]).ShouldBe(text);
             ((string?)survivor["extension"]![0]!["valueReference"]!["display"]).ShouldBe("sample display");
         }
     }
@@ -79,6 +85,7 @@ public class BundleReferenceIntegrityTests
     [Theory]
     [InlineData("Observation/a")]
     [InlineData(Base + "Observation/a")]
+    [InlineData(Base + "Observation/a/_history/42")]
     public void GivenAnOmittedEntryWithOnlyARestFullUrl_WhenItsRestIdentityIsReferenced_ThenTheReferenceIsRemoved(string reference)
     {
         var session = new WriterSession();
@@ -242,7 +249,12 @@ public class BundleReferenceIntegrityTests
                 var keep = new List<JsonObject>();
                 foreach (var target in Enumerable.Range(0, 6).Select(n => n == 0 ? 0 : random.Next(Count)))
                 {
-                    var text = random.Next(2) == 0 ? aliases[target] : $"Observation/o{target}";
+                    var text = random.Next(3) switch
+                    {
+                        0 => aliases[target],
+                        1 => $"Observation/o{target}",
+                        _ => $"Observation/o{target}/_history/{trial + 1}",
+                    };
                     var edge = new JsonObject { ["reference"] = text, ["display"] = $"sample-{target}" };
                     refs.Add(edge);
                     if (!withheld[target])

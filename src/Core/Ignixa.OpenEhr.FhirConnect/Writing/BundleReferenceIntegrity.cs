@@ -73,7 +73,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     internal sealed class Entry(string? type, string? id, string? fullUrl, Entry? enclosing)
     {
         private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl);
-        private readonly (string Base, string Relative)? _rest = RestParts(fullUrl);
+        private readonly (string Base, string Relative)? _rest = RestParts(fullUrl is null ? null : Normalize(fullUrl));
         public string? ServiceBase => _rest?.Base;
         public JsonObject? WrapperRoot { get; set; }
         public JsonObject? Resource { get; set; }
@@ -112,7 +112,8 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         public IEnumerable<(string Text, bool NeedsBase)> ReferenceKeys(string text, string? uniqueBase)
         {
-            yield return (Normalize(text), false);
+            text = Normalize(text);
+            yield return (text, false);
             if (RestParts(text) is { } parts && text.IndexOfAny(['?', '#']) < 0 && parts.Base == (ServiceBase ?? uniqueBase))
             {
                 // A URN (or an entry without a fullUrl) provides no REST base of its own.
@@ -128,7 +129,19 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 return Uuid + guid.ToString("D");
             }
 
-            return HttpUri(text) is { } uri ? uri.AbsoluteUri : text;
+            return WithoutHistory(HttpUri(text) is { } uri ? uri.AbsoluteUri : text);
+        }
+
+        // A version is not a separate disclosure identity. Strip only a terminal path suffix,
+        // never a base segment or text in a query/fragment; the emitted Reference remains untouched.
+        private static string WithoutHistory(string text)
+        {
+            const string History = "/_history/";
+            var end = text.IndexOfAny(['?', '#']);
+            var path = text.AsSpan(0, end < 0 ? text.Length : end);
+            var at = path.LastIndexOf(History, StringComparison.Ordinal);
+            return at >= 0 && path[(at + History.Length)..] is { IsEmpty: false } version && !version.Contains('/')
+                ? text.Remove(at, path.Length - at) : text;
         }
 
         private static (string Base, string Relative)? RestParts(string? text)
