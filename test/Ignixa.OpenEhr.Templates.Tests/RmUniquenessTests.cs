@@ -8,6 +8,18 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 public class RmUniquenessTests
 {
     [Fact]
+    public void GivenLongEquivalentMapKeys_WhenComparingMaps_ThenBothHashesAndEqualityAreDebited()
+    {
+        long spent = 0;
+        var uniqueness = new RmUniqueness(units => spent += units);
+        uniqueness.Add(new Dictionary<string, int> { [new string('a', 4096)] = 1 }).ShouldBe(true);
+
+        uniqueness.Add(new Dictionary<string, int> { [new string('a', 4096)] = 1 }).ShouldBe(false);
+
+        spent.ShouldBe(195); // Pair, entry and value comparison, plus 64 units for each of two hashes and equality.
+    }
+
+    [Fact]
     public void GivenDistinctStrings_WhenAdding_ThenEachPriorMemberCostsOneComparisonPlusTextWork()
     {
         long spent = 0;
@@ -43,8 +55,8 @@ public class RmUniquenessTests
 
         uniqueness.Add(new Dictionary<string, string> { ["y"] = "2", ["x"] = "1" }).ShouldBe(false);
 
-        // The map pair, its two entries, four key operations, then one comparison per value.
-        spent.ShouldBe(9);
+        // The map pair, its two entries, four key hashes, two key comparisons, and a comparison per value.
+        spent.ShouldBe(11);
     }
 
     [Fact]
@@ -79,7 +91,7 @@ public class RmUniquenessTests
         uniqueness.Add(Map(5)).ShouldBe(false);
 
         // The map pair, its five entries, then key insertions and lookups and value (including text) comparisons.
-        debits.ShouldBe([1L, 5L, .. Enumerable.Repeat(1L, 20)]);
+        debits.ShouldBe([1L, 5L, .. Enumerable.Repeat(1L, 25)]);
     }
 
     [Fact]

@@ -16,4 +16,20 @@ internal static class TextWork
         spendWork(Units(value));
         return string.Equals(value, expected, StringComparison.Ordinal);
     }
+
+    // A custom comparer also avoids Dictionary's nonrandomized string fast path and rehash switch.
+    internal sealed class KeyComparer(Action<long> spendWork) : IEqualityComparer<string>
+    {
+        public bool Equals(string? left, string? right)
+        {
+            spendWork(Math.Max(Units(left), Units(right)));
+            return StringComparer.Ordinal.Equals(left, right);
+        }
+
+        public int GetHashCode(string value)
+        {
+            spendWork(Units(value));
+            return StringComparer.Ordinal.GetHashCode(value);
+        }
+    }
 }

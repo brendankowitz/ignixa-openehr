@@ -453,7 +453,7 @@ public static class TemplateValidator
             DiagnosticPath path,
             Findings issues)
         {
-            var idCounts = new Dictionary<string, (int Total, int Seen)>(StringComparer.Ordinal);
+            var idCounts = new Dictionary<string, (int Total, int Seen)>(new TextWork.KeyComparer(units => SpendWork(path, units)));
             var memberCount = 0;
             foreach (var item in list)
             {
@@ -465,7 +465,6 @@ public static class TemplateValidator
 
                 if (item is not null && PathId(item, path) is { } id)
                 {
-                    SpendWork(path, 2 * TextWork.Units(id));
                     idCounts[id] = (idCounts.GetValueOrDefault(id).Total + 1, 0);
                 }
             }
@@ -492,7 +491,6 @@ public static class TemplateValidator
                 DiagnosticPath itemPath;
                 if (PathId(item, path) is { } id)
                 {
-                    SpendWork(path, 2 * TextWork.Units(id));
                     var (total, seen) = idCounts[id];
                     itemPath = path.Predicate(id);
                     if (total > 1)

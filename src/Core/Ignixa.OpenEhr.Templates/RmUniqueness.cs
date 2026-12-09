@@ -193,7 +193,7 @@ internal sealed class RmUniqueness(Action<long> spendWork, int localLimit = 100_
         spendWork(right.Count);
 
         // The typed RM uses string-keyed maps. Ignore insertion order and the CLR instance's comparer.
-        var byKey = new Dictionary<string, object?>(right.Count, StringComparer.Ordinal);
+        var byKey = new Dictionary<string, object?>(right.Count, new TextWork.KeyComparer(spendWork));
         foreach (DictionaryEntry entry in right)
         {
             if (entry.Key is not string key)
@@ -201,7 +201,6 @@ internal sealed class RmUniqueness(Action<long> spendWork, int localLimit = 100_
                 return null;
             }
 
-            spendWork(TextWork.Units(key));
             byKey.Add(key, entry.Value);
         }
 
@@ -212,7 +211,6 @@ internal sealed class RmUniqueness(Action<long> spendWork, int localLimit = 100_
                 return null;
             }
 
-            spendWork(TextWork.Units(key));
             if (!byKey.TryGetValue(key, out var value))
             {
                 return false;
