@@ -14,6 +14,24 @@ public class EngineRecursionTests
 {
     private const string Time = "2024-02-15T10:00:00Z";
 
+    [Fact]
+    public void GivenNestedMatchingSections_WhenDiscoveringStarts_ThenBothAreMappedInDocumentOrder()
+    {
+        const string Archetype = "openEHR-EHR-SECTION.test.v1";
+        var repository = Load(MapModel("SECTION.a", Archetype, "Observation", """
+            - name: label
+              with: { fhir: "$resource.code.text", openehr: "$archetype/name" }
+            """), Context("SECTION.a", ["SECTION.a"]));
+        var composition = TestComposition();
+        var inner = new Section { ArchetypeNodeId = Archetype, Name = new DvText { Value = "inner" } };
+        composition.Content = [new Section { ArchetypeNodeId = Archetype, Name = new DvText { Value = "outer" }, Items = [inner] }];
+
+        var result = Run(repository, composition);
+
+        Resources(result.Value.ShouldNotBeNull()).Select(resource => Text(resource, "code", "text")).ShouldBe(["outer", "inner"]);
+        result.Issues.ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

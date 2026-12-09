@@ -208,7 +208,8 @@ internal sealed partial class ToFhirRun
             {
                 found.Add(child);
             }
-            else if (child.Node is Section { Items.Count: > 0 })
+
+            if (child.Node is Section { Items.Count: > 0 })
             {
                 if (child.Path.Segments.Length < _maxDepth)
                 {
