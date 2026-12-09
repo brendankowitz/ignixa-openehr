@@ -240,11 +240,14 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>POST /definition/template/adl1.4</c></term>
 /// <description>
-/// 201 with the template's metadata. <see cref="Invalid"/> (not a syntactically valid OPT 1.4 document, named by line
-/// and position alone, since the parser's reason quotes the document; text with an unpaired surrogate; or a blank
-/// concept): 400. A template the parser
-/// reads with warnings is accepted, and every composition
-/// commit against it is then 422. <see cref="AlreadyExists"/> (the tenant has a template with the template id): 409.
+/// The handler answers success with the template's metadata (<c>TemplateView</c>), which is what the Api renders from,
+/// not the response body: the Api answers 201 and, as the <c>Prefer</c> header asks, an empty body
+/// (<c>return=minimal</c>, the default), the template id (<c>return=identifier</c>, a JSON object with its
+/// <c>template_id</c>) or the OPT XML (<c>return=representation</c>; the stored text, which is the uploaded text).
+/// <see cref="Invalid"/> (not a syntactically valid OPT 1.4 document, named by line and position alone, since the
+/// parser's reason quotes the document; text with an unpaired surrogate; or a blank concept): 400. A template the parser
+/// reads with warnings is accepted, and every composition commit against it is then 422. <see cref="AlreadyExists"/>
+/// (the tenant has a template with the template id): 409.
 /// </description>
 /// </item>
 /// <item>

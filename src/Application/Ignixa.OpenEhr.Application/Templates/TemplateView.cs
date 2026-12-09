@@ -6,7 +6,10 @@ using Ignixa.OpenEhr.Domain.Templates;
 
 namespace Ignixa.OpenEhr.Application.Templates;
 
-/// <summary>A provisioned operational template's metadata, as listed and returned on upload.</summary>
+/// <summary>
+/// A provisioned operational template's metadata, as listed, and as the upload handler returns it; the upload's HTTP
+/// response body is chosen by the Api from <c>Prefer</c> (see <see cref="OpenEhrProblem"/>), not this record.
+/// </summary>
 /// <param name="TemplateId">The template id, unique and compared ordinally within the tenant.</param>
 /// <param name="Concept">The template's concept; null only for a template stored without one.</param>
 /// <param name="ArchetypeId">The archetype id of the template's root (a COMPOSITION archetype); null when not recorded.</param>
