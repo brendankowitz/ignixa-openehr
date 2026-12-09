@@ -6,9 +6,10 @@ description: The openEHR error body, the fixed error messages and the planned st
 The Api writes its error responses with the openEHR REST error shape and the content type
 `application/json; charset=utf-8`. That covers the errors it produces itself (tenant resolution, content negotiation,
 exceptions) and the empty 4xx and 5xx responses that status code pages fill (see [Messages](#messages)). Status code
-pages leave a response that already has a body or content type as it is. An exception thrown before the response has
-started clears the status, headers and content type the pipeline had set and writes an error body in their place; one
-thrown after the response has started is logged and rethrown without an error body.
+pages leave a response that already has a body or content type as it is. For a request that has not been aborted, an
+exception thrown before the response has started clears the status, headers and content type the pipeline had set and
+writes an error body in their place; one thrown after the response has started is logged and rethrown without an error
+body. If the request has been aborted (the client disconnected), the exception propagates without an error body.
 
 ```json
 { "message": "Tenant 3 was not found.", "code": 404, "errors": [] }
@@ -58,14 +59,15 @@ keep it.
 
 ## Unhandled exceptions
 
-The outermost middleware (`OpenEhrExceptionMiddleware`) turns exceptions into error bodies:
+The outermost middleware (`OpenEhrExceptionMiddleware`) handles exceptions as follows:
 
-- An unhandled exception answers 500 with the request's trace id in the message. The exception is logged server-side
-  with the same trace id; its message, type and stack trace never reach the response.
-- A malformed request rejected by the server (`BadHttpRequestException`) answers its own status with the fixed message
-  for that status.
-- If the client has disconnected, no error body is written.
-- If the response has already started, the exception is logged and rethrown.
+- If the request has not been aborted and the response has not started, an unhandled exception answers 500 with the
+  request's trace id in the message. The exception is logged server-side with the same trace id; its message, type and
+  stack trace never reach the response.
+- If the request has not been aborted and the response has not started, a malformed request rejected by the server
+  (`BadHttpRequestException`) answers its own status with the fixed message for that status.
+- If the client has disconnected, the exception propagates without an error body.
+- If the response has already started and the request has not been aborted, the exception is logged and rethrown.
 
 ## Planned status codes
 
