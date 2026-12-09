@@ -3,33 +3,32 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using Ignixa.OpenEhr.FhirConnect.Engine;
 using Ignixa.OpenEhr.FhirConnect.Model;
 using Ignixa.OpenEhr.FhirConnect.Resolution;
-using Ignixa.OpenEhr.FhirConnect.Writing;
+using Site = Ignixa.OpenEhr.FhirConnect.Loading.CanonicalMetaPath.Site;
 
 namespace Ignixa.OpenEhr.FhirConnect.Loading;
 
 internal static class MetaTargetValidator
 {
-    private const string Message = "a target below resource metadata does not parse as a supported FHIR write path";
+    private const string Message = "metadata writes require [entry.resource.]meta.element[.subelement] with plain, non-extension, non-value steps; bare meta is only a structural binding for canonical children";
 
     public static void CheckDocument(ModelDocument model, SourcePositions positions, IssueCollector issues)
     {
         if (model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr)
         {
-            Walk(model.Mappings, "/mappings", SecuritySite.Resource, SecuritySite.Resource,
+            Walk(model.Mappings, "/mappings", Site.Root, Site.Root,
                 (_, pointer, suffix) => issues.Fatal(FhirConnectIssueCodes.FhirPath, Field(positions, pointer, suffix), Message), null);
         }
     }
 
     // Merging an extension or entering a model through a slot can put an otherwise ordinary relative
     // path under meta. Validate those bindings before publishing the context; recursive slots are finite
-    // because a model can be entered at only three kinds of site.
+    // because only the finite canonical prefixes, not arbitrary path strings, are carried across slots.
     public static void CheckContext(ResolvedContext context, MappingOrigins origins, List<FhirConnectIssue> issues)
     {
-        Stack<(ResolvedContext Context, EffectiveModel Model, SecuritySite Site)> pending = new([(context, context.Start, SecuritySite.Resource)]);
-        HashSet<(ResolvedContext, EffectiveModel, SecuritySite)> seen = [];
+        Stack<(ResolvedContext Context, EffectiveModel Model, Site Site)> pending = new([(context, context.Start, Site.Root)]);
+        HashSet<(ResolvedContext, EffectiveModel, Site)> seen = [];
         while (pending.TryPop(out var frame))
         {
             if (frame.Model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr && seen.Add(frame))
@@ -37,7 +36,7 @@ internal static class MetaTargetValidator
                 Walk(frame.Model.Mappings, "", frame.Site, frame.Site, Report, EnterSlot);
             }
 
-            void EnterSlot(Mapping mapping, SecuritySite site)
+            void EnterSlot(Mapping mapping, Site site)
             {
                 if (mapping.SlotArchetype is { } name)
                 {
@@ -65,8 +64,8 @@ internal static class MetaTargetValidator
         return positions.Find(field) is null && field.EndsWith("/0/path", StringComparison.Ordinal) ? field[..^7] + "/path" : field;
     }
 
-    private static void Walk(IReadOnlyList<Mapping> mappings, string list, SecuritySite resource, SecuritySite root,
-        Action<Mapping, string, string> report, Action<Mapping, SecuritySite>? slot)
+    private static void Walk(IReadOnlyList<Mapping> mappings, string list, Site resource, Site root,
+        Action<Mapping, string, string> report, Action<Mapping, Site>? slot, bool requireMetadata = false)
     {
         for (var i = 0; i < mappings.Count; i++)
         {
@@ -78,7 +77,17 @@ internal static class MetaTargetValidator
             }
 
             var pointer = $"{list}/{i}";
-            var site = Check(mapping.With.Fhir, root, "/with/fhir");
+            var site = CanonicalMetaPath.Resolve(mapping.With.Fhir, resource, root);
+            var structural = mapping.With.Value is null && mapping.Type is null or MappingType.None
+                && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null
+                && (mapping.Manual.Count != 0 || mapping.FollowedBy.Count != 0);
+            if (site == Site.Invalid || (site == Site.Meta && !structural)
+                || (requireMetadata && site is not (Site.Meta or Site.Element or Site.Subelement)))
+            {
+                report(mapping, pointer, "/with/fhir");
+            }
+
+            var canonicalChildren = requireMetadata || site == Site.Meta;
             for (var m = 0; m < mapping.Manual.Count; m++)
             {
                 var manual = mapping.Manual[m];
@@ -90,34 +99,22 @@ internal static class MetaTargetValidator
                 var entries = manual.Fhir;
                 for (var e = 0; e < entries.Count; e++)
                 {
-                    Check(entries[e].Path, site, $"/manual/{m}/fhir/{e}/path");
+                    var target = CanonicalMetaPath.Resolve(entries[e].Path, resource, site);
+                    if (target is Site.Invalid or Site.Meta || (canonicalChildren && target is not (Site.Element or Site.Subelement)))
+                    {
+                        report(mapping, pointer, $"/manual/{m}/fhir/{e}/path");
+                    }
                 }
             }
 
-            Walk(mapping.FollowedBy, pointer + "/followedBy/mappings", resource, site, report, slot);
+            Walk(mapping.FollowedBy, pointer + "/followedBy/mappings", resource, site, report, slot, canonicalChildren);
             if (mapping.Reference is { } reference)
             {
-                Walk(reference.Mappings, pointer + "/reference/mappings", resource, SecuritySite.Resource, report, slot);
+                Walk(reference.Mappings, pointer + "/reference/mappings", resource, Site.Root, report, slot);
             }
 
             slot?.Invoke(mapping, site);
 
-            SecuritySite Check(string? raw, SecuritySite anchor, string suffix)
-            {
-                if (raw is null)
-                {
-                    return anchor;
-                }
-
-                var target = new SecurityTarget(raw).SyntaxSite(resource, anchor);
-                if (target == SecuritySite.Meta && (FhirPathSpec.Parse(raw, out _) is not { } parsed
-                    || parsed.Chunks.Any(chunk => !FhirPathParser.TryParse(chunk.Text, out _, out _))))
-                {
-                    report(mapping, pointer, suffix);
-                }
-
-                return target;
-            }
         }
     }
 }

@@ -13,5 +13,6 @@ internal enum SecuritySite
     Resource = 2,
     Meta = 4,
     Label = 8,
-    Any = Other | Resource | Meta | Label,
+    Entry = 16,
+    Any = Other | Resource | Meta | Label | Entry,
 }

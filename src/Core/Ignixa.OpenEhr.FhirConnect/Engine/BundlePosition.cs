@@ -17,7 +17,7 @@ internal sealed record BundlePosition(FhirBundleBuilder Bundle, BundleSite Site,
         _ => "Bundle.entry.resource",
     };
 
-    public override SecuritySite SecuritySite => Site == BundleSite.Entry ? SecuritySite.Other : SecuritySite.Resource;
+    public override SecuritySite SecuritySite => Site == BundleSite.Entry ? SecuritySite.Entry : SecuritySite.Resource;
 
     public override void Withhold(FhirWriteOrigin origin, string path)
     {

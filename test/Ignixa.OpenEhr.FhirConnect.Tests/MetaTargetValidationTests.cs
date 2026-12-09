@@ -13,6 +13,132 @@ public class MetaTargetValidationTests
     private const string ForwardStatus = "- name: status\n  with: { fhir: '$resource.status', value: final }\n";
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenABundleEntryAndANoncanonicalLabel_WhenLoading_ThenNeitherPlacementCanReleaseAnUnlabelledEntry(bool insideReference)
+    {
+        const string Entry = """
+            - name: entry
+              with: { fhir: '$resource.entry.resource' }
+              reference:
+                resourceType: Observation
+                mappings:
+                  - name: content
+                    with: { fhir: '$fhirRoot.code.text', value: sample }
+            """;
+        const string Label = """
+            - name: label
+              with: { fhir: "$resource.entry.resource.meta.where(security.code='R').extension.value.ofType(Meta).versionId", value: sample }
+            """;
+        var mappings = Entry + "\n" + (insideReference ? "      " + Label.Replace("\n", "\n      ", StringComparison.Ordinal) : Label);
+        var load = FhirConnectRepository.Load([
+            MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", mappings), Context("OBSERVATION.a", ["OBSERVATION.a"])]);
+        var issue = load.Issues.Single(i => i.Code == FhirConnectIssueCodes.FhirPath);
+        issue.Severity.ShouldBe(FhirConnectIssueSeverity.Fatal);
+        issue.Pointer.ShouldBe(insideReference ? "/mappings/0/reference/mappings/1/with/fhir" : "/mappings/1/with/fhir");
+        load.Repository.TryGetRootContextByTemplateId("T", out _, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenAMetaBindingWithAValueSource_WhenRunningItsCanonicalChild_ThenTheParentDoesNotConvertAWholeMeta()
+    {
+        var model = MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+            - name: bind
+              with: { fhir: '$resource.meta', openehr: '$archetype/name' }
+              followedBy:
+                mappings:
+                  - name: profile
+                    with: { fhir: '$fhirRoot.profile', value: 'urn:test' }
+            """);
+        var result = Run(Load(model, Context("OBSERVATION.a", ["OBSERVATION.a"])), TestComposition(Observation()));
+
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","meta":{"profile":["urn:test"]}}""");
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("$resource.entry.resource.meta.where(security.code='R').extension.value.ofType(Meta).versionId")]
+    [InlineData("$resource.component.meta.security.code")]
+    [InlineData("$resource.entry.resource.meta")]
+    [InlineData("$resource.meta")]
+    [InlineData("$resource.meta.security.code.id")]
+    [InlineData("$resource.meta.security.extension")]
+    [InlineData("$resource.meta.tag.valueString")]
+    [InlineData("$resource.meta.as(Meta).security")]
+    [InlineData("$resource.as(Observation).meta.security")]
+    public void GivenANoncanonicalMetaTarget_WhenLoading_ThenItsTargetIsAFatalPositionedError(string target)
+    {
+        var result = ReadModel($$"""
+              - name: metadata
+                with: { fhir: "{{target}}", value: TEST }
+            """);
+        var issue = result.SingleIssue();
+        (issue.Severity, issue.Code, issue.Pointer).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirPath, "/mappings/0/with/fhir"));
+        issue.Line.ShouldBeGreaterThan(0);
+        issue.Column.ShouldBeGreaterThan(0);
+    }
+
+    [Theory]
+    [InlineData("profile", true)]
+    [InlineData("$fhirRoot.security.code", true)]
+    [InlineData("security.code.id", false)]
+    [InlineData("security[0].code", false)]
+    [InlineData("where(security.code='TEST').profile", false)]
+    [InlineData("extension.valueMeta", false)]
+    [InlineData("$resource.status", false)]
+    [InlineData("$fhirRoot", false)]
+    public void GivenABareMetaWithAManualChild_WhenLoading_ThenTheComposedWriteMustBeCanonical(string path, bool accepted)
+    {
+        var result = ReadModel($$"""
+              - name: metaURL
+                with: { fhir: '$resource.meta' }
+                manual:
+                  - name: profileUrl
+                    fhir:
+                      - { path: "{{path}}", value: 'urn:test' }
+            """);
+        if (accepted)
+        {
+            result.Document.ShouldNotBeNull();
+            result.Issues.ShouldBeEmpty();
+        }
+        else
+        {
+            result.SingleIssue().Pointer.ShouldBe("/mappings/0/manual/0/fhir/0/path");
+        }
+    }
+
+    [Theory]
+    [InlineData("security.code", true)]
+    [InlineData("security.code.display", false)]
+    [InlineData("as(Meta).security", false)]
+    public void GivenAComposedEntryResourceMetaParent_WhenLoadingFollowedBy_ThenDepthAndPlainStepsAreChecked(string child, bool accepted)
+    {
+        var result = ReadModel($$"""
+              - name: entry
+                type: NONE
+                with: { fhir: '$resource.entry' }
+                followedBy:
+                  mappings:
+                    - name: metadata
+                      with: { fhir: '$fhirRoot.resource.meta' }
+                      followedBy:
+                        mappings:
+                          - name: field
+                            with: { fhir: '{{child}}', value: TEST }
+            """);
+        if (accepted)
+        {
+            result.Document.ShouldNotBeNull();
+            result.Issues.ShouldBeEmpty();
+        }
+        else
+        {
+            result.SingleIssue().Pointer.ShouldBe("/mappings/0/followedBy/mappings/0/followedBy/mappings/0/with/fhir");
+        }
+    }
+
+    [Theory]
     [InlineData("mapping")]
     [InlineData("subtree")]
     [InlineData("manual")]
@@ -68,7 +194,7 @@ public class MetaTargetValidationTests
     public void GivenAReverseOnlySlotOrSlottedModel_WhenResolvingTheContext_ThenRelativeReadsAreNotValidatedAsMetaWrites(bool reverseSlot)
     {
         var slot = "- name: slot\n" + (reverseSlot ? "  unidirectional: 'fhir->openehr'\n" : "") +
-            "  with: { fhir: '$resource.meta' }\n  slotArchetype: CLUSTER.label";
+            "  with: { fhir: '$resource.meta.tag' }\n  slotArchetype: CLUSTER.label";
         var child = MapModel("CLUSTER.label", ClusterArchetype, "Meta", "- name: read\n  with: { fhir: '$resource.security[0].code' }");
         if (!reverseSlot)
         {
@@ -120,7 +246,7 @@ public class MetaTargetValidationTests
         var result = FhirConnectRepository.Load([
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
                 - name: slot
-                  with: { fhir: '$resource.meta' }
+                  with: { fhir: '$resource.meta.tag' }
                   slotArchetype: CLUSTER.label
                 """),
             MapModel("CLUSTER.label", ClusterArchetype, "Meta", """

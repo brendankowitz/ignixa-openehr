@@ -63,11 +63,9 @@ public class EngineValueTests
     }
 
     [Theory]
-    [InlineData("$resource.meta", null)]
-    [InlineData("$fhirRoot", null)]
+    [InlineData("$fhirRoot.meta.security", null)]
     [InlineData("$resource.meta.security", "{}")]
-    [InlineData("$resource.meta.as(Meta).security", "{}")]
-    [InlineData("$resource.meta", """{"security":[{},{"code":"R"}]}""")]
+    [InlineData("$resource", """{"meta":{"security":[{},{"code":"R"}]}}""")]
     [InlineData("$resource", """{"meta":{"security":[]},"status":"final"}""")]
     public void GivenAMissingOrEmptyConvertedLabel_WhenWritingTheSelectedValue_ThenTheResourceIsWithheld(string path, string? json)
     {

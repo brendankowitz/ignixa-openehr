@@ -210,7 +210,18 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(fhirType);
         ArgumentNullException.ThrowIfNull(value);
         EnsureWritable();
-        return Atomically(target, () => SetValueCore(target, fhirType, value, primitiveElement), CarriesSecurity(target.Node, value, fhirType));
+        var carriesSecurity = CarriesSecurity(target.Node, value, fhirType);
+        return Atomically(target, () => SetValueCore(target, fhirType, value, primitiveElement)
+            && (!carriesSecurity || HasSuppliedLabels()), carriesSecurity);
+
+        bool HasSuppliedLabels()
+        {
+            // A whole-resource payload is not a meta.security *path*. Check its actual validated data:
+            // the importer treats empty complex objects as no-ops, which cannot commit a supplied label.
+            var meta = IsResourceMeta(target.Node) ? value : value["meta"];
+            return meta?["security"] is not JsonArray labels || (labels.Count > 0 && labels.All(CommittedSecurityLabel.HasContent))
+                || Refuse(WriteFailure.Schema("a supplied security label is empty"), target);
+        }
     }
 
     /// <summary>

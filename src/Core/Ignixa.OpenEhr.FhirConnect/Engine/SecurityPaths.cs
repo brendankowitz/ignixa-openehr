@@ -14,8 +14,6 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// </summary>
 internal sealed class SecurityPaths
 {
-    private const SecuritySite MetadataSites = SecuritySite.Meta | SecuritySite.Label;
-    private const SecuritySite ValueSites = SecuritySite.Resource | MetadataSites;
     private readonly Dictionary<(ResolvedContext, Mapping), Frame> _frames = [];
     private readonly Dictionary<Mapping, SecurityTargets[]> _manual = [];
     private readonly Dictionary<ManualMapping, SecurityTargets[]> _entries = [];
@@ -95,9 +93,7 @@ internal sealed class SecurityPaths
                 return;
             }
 
-            var writes = mapping.With.Value is not null || (mapping.Type != MappingType.None && mapping.Manual.Count == 0
-                && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null);
-            frame.Targets = frame.Path.Owners(writes ? ValueSites : MetadataSites);
+            frame.Targets = frame.Path.Owners(SecuritySite.Label);
             if (mapping.Manual.Count > 0)
             {
                 var items = _manual[mapping] = new SecurityTargets[mapping.Manual.Count + 1];
@@ -113,7 +109,7 @@ internal sealed class SecurityPaths
                     var entries = _entries[item] = new SecurityTargets[item.Fhir.Count + 1];
                     for (var j = item.Fhir.Count - 1; j >= 0; j--)
                     {
-                        entries[j] = entries[j + 1] | new SecurityTarget(item.Fhir[j].Path).Owners(ValueSites);
+                        entries[j] = entries[j + 1] | new SecurityTarget(item.Fhir[j].Path).Owners(SecuritySite.Label);
                     }
 
                     items[i] |= entries[0];

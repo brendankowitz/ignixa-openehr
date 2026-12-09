@@ -248,7 +248,8 @@ internal sealed partial class ToFhirRun
         {
             WriteWithValue(mapping, constant, target, match.Path.Text);
         }
-        else if (mapping.Type != MappingType.None && !WriteValue(mapping, match, target, isLeaf: mapping.FollowedBy.Count == 0))
+        else if (mapping.Type != MappingType.None && target.SecuritySite != SecuritySite.Meta
+            && !WriteValue(mapping, match, target, isLeaf: mapping.FollowedBy.Count == 0))
         {
             Issues.Guard?.Fail(OriginOf(mapping.Name, mapping.Location, match.Path.Text), target.PathText);
         }

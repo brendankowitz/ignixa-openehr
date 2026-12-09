@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Model;
 using Ignixa.OpenEhr.FhirConnect.Writing;
@@ -101,26 +100,13 @@ internal sealed partial class ToFhirRun
         }
 
         if (result.Value is not { } converted || !position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement)
-            || (Issues.Guard is not null && !AllLabelsWritten(position.Target, converted.Value)))
+            || (Issues.Guard is not null && !CommittedSecurityLabel.HasContent(converted.Value)))
         {
             HasUnmappedValue = true;
             return false;
         }
 
         return true;
-    }
-
-    // The writer accepts empty complex objects as no-ops. On a protected path these are not completed writes,
-    // including an empty coding among otherwise valid labels in a whole-resource or whole-Meta import.
-    private static bool AllLabelsWritten(FhirWriteTarget target, JsonNode value)
-    {
-        if (!CommittedSecurityLabel.HasContent(value))
-        {
-            return false;
-        }
-
-        var meta = target.Node.Parent is null ? value["meta"] : FhirTargetWriter.IsResourceMeta(target.Node) ? value : null;
-        return meta?["security"] is not JsonArray labels || (labels.Count != 0 && labels.All(CommittedSecurityLabel.HasContent));
     }
 
     /// <summary>
