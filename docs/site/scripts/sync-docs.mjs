@@ -103,7 +103,9 @@ function collectNodes(node, skip, found = []) {
 
 // hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects.
 const HTML_URL_ATTRIBUTES = new Map([['href', 'href'], ['src', 'src'], ['srcSet', 'srcset']]);
-const PORTABLE_URL = /^(?:https?:|mailto:|data:|\/\/|#)/i;
+// A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; anything
+// else (a path, `/site-absolute`, `?query`, empty) resolves against the page URL, which the sync changes.
+const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 
 /** The URLs of an HTML `srcset`: each is a run of non-whitespace (trailing commas end it), then descriptors up to a comma. */
 function srcsetUrls(srcset) {
@@ -124,7 +126,7 @@ function srcsetUrls(srcset) {
 
 /**
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative `href`, `src` or `srcset` would 404 on
- * the site. Fails closed on any URL that is not absolute, protocol-relative, `data:` or a `#fragment`.
+ * the site. Fails closed on any URL that has no scheme and is neither protocol-relative nor a `#fragment`.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
  */

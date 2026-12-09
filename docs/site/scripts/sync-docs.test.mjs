@@ -367,6 +367,17 @@ describe('transformMarkdown links', () => {
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
+      it('accepts any URL with a scheme, and a fragment written as a character reference', () => {
+        const body = '<a href="tel:+123456789">t</a> <a href="&#35;local">f</a> <a href="urn:isbn:0451450523">u</a> <img src="blob:https://e.com/1">\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('rejects site-absolute, query-only and entity-encoded relative URLs', () => {
+        assert.throws(() => transform('# T\n\n<a href="/ignixa-openehr/adr/">x</a>\n'), rejected('/ignixa-openehr/adr/'));
+        assert.throws(() => transform('# T\n\n<a href="?page=2">x</a>\n'), rejected('?page=2'));
+        assert.throws(() => transform('# T\n\n<a href="adr&#45;2.md">x</a>\n'), rejected('adr-2.md'));
+      });
+
       it('ignores URLs inside HTML comments', () => {
         const body = '<!-- <a href="old.md">x</a> -->\n\n<div>\n<!-- <img src="x.png"> -->\n</div>\n\nText <!-- href=y.md --> here.\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
