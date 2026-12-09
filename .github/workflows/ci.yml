@@ -4,6 +4,9 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -49,51 +52,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # SQL Server integration tests: reusable workflow, skipped with a notice (no service container) until
+  # the test project exists. Needs no secrets.
   sqlserver-integration:
-    name: SQL Server Integration Tests
-    runs-on: ubuntu-latest
+    name: SQL Server Integration
     permissions:
       contents: read
-
-    services:
-      sqlserver:
-        image: mcr.microsoft.com/mssql/server:2022-latest
-        env:
-          ACCEPT_EULA: 'Y'
-          MSSQL_PID: Developer
-          # Intentionally public, ephemeral test-fixture password for a throwaway container that is
-          # only reachable from this runner. It is not a real credential. Keep it identical to the
-          # Password in the connection string of the integration test step below.
-          MSSQL_SA_PASSWORD: Ignixa_Fixture_Pwd_1!
-        ports:
-          - 1433:1433
-        # $MSSQL_SA_PASSWORD is expanded by the shell inside the container, not by the runner.
-        options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P $MSSQL_SA_PASSWORD -Q 'SELECT 1' -b"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-start-period 20s
-          --health-retries 12
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-
-      - name: SQL Server integration tests
-        if: ${{ hashFiles('test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj') != '' }}
-        env:
-          IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION: Server=127.0.0.1,1433;Database=master;User ID=sa;Password=Ignixa_Fixture_Pwd_1!;Encrypt=True;TrustServerCertificate=True
-        run: >
-          dotnet test test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj
-          --configuration Release --filter Category=Integration
-
-      - name: SQL Server integration tests skipped
-        if: ${{ hashFiles('test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj') == '' }}
-        run: echo "::notice::Skipping SQL Server integration tests because test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj does not exist yet."
+    uses: ./.github/workflows/sqlserver-integration.yml

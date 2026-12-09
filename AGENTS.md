@@ -36,7 +36,7 @@ The server layering mirrors ignixa-fhir: `Api -> Application -> Domain <- DataLa
 - Run all tests with `dotnet test All.slnx`.
 - Run what CI runs: `dotnet test All.slnx --filter "Category!=Integration&Category!=E2E"`. Mark tests that need SQL Server, containers or a running stack with `[Trait("Category", "Integration")]` or `[Trait("Category", "E2E")]`.
 - Run one project with `dotnet test test/<Project>/<Project>.csproj`.
-- SQL Server integration tests run locally against your own SQL Server by setting `IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION` to a connection string, then `dotnet test test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj --filter Category=Integration`. CI does this in the `sqlserver-integration` job of `ci.yml` (push to `main`) against a SQL Server 2022 service container, and skips it with a notice until that test project exists.
+- SQL Server integration tests run locally against your own SQL Server by setting `IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION` to a connection string, then `dotnet test test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj --filter Category=Integration`. CI does this in the reusable `sqlserver-integration.yml` workflow, called by both `ci.yml` (push to `main`) and `pr-build.yml` (pull requests), against a SQL Server 2022 service container published on `127.0.0.1:1433`. A cheap guard job checks the test project exists and, until it does, emits a notice and skips the SQL job so no service container is provisioned.
 
 Use the smallest command that covers a change, then escalate. Do not add build or test tooling the task does not need.
 
@@ -126,4 +126,4 @@ Carried over from ignixa-fhir:
 
 ## Pull Requests
 
-Use `.github/pull_request_template.md`: intent, acceptance-criteria evidence, invariants, seams, trusted-not-verified, and risks/tests run. CI (`pr-build.yml` on pull requests, `ci.yml` on push to `main`) restores, builds with `-warnaserror`, and runs unit tests excluding `Category=Integration` and `Category=E2E`. `ci.yml` also runs the `sqlserver-integration` job (`Category=Integration` tests of the SqlServer data layer against a SQL Server service container); E2E tests have no CI job yet.
+Use `.github/pull_request_template.md`: intent, acceptance-criteria evidence, invariants, seams, trusted-not-verified, and risks/tests run. CI (`pr-build.yml` on pull requests, `ci.yml` on push to `main`) restores, builds with `-warnaserror`, and runs unit tests excluding `Category=Integration` and `Category=E2E`. Both also call the reusable `sqlserver-integration.yml` workflow (`Category=Integration` tests of the SqlServer data layer against a SQL Server service container, skipped with a notice until that test project exists); E2E tests have no CI job yet.
