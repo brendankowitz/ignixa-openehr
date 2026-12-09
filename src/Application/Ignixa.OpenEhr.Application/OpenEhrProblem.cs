@@ -17,8 +17,9 @@ namespace Ignixa.OpenEhr.Application;
 /// The status depends on the endpoint as well as the case, because the same store outcome means different things to a
 /// request with an <c>If-Match</c> precondition and to one without. Endpoints are relative to the tenant's openEHR base.
 /// Each row lists every case its handler can return on a consistent store; a case not listed for an endpoint cannot occur
-/// there. Every write can also meet a collision of a server-generated uid (EHR id, versioned object uid, contribution uid)
-/// with an existing one, which is <see cref="AlreadyExists"/>: 409 like the collisions the rows name. No endpoint below
+/// there. Every write of an EHR, EHR_STATUS, composition or contribution can also meet a collision of a server-generated
+/// uid (EHR id, versioned object uid, contribution uid) with an existing one, which is <see cref="AlreadyExists"/>: 409
+/// like the collisions the rows name. No endpoint below
 /// returns <see cref="NotSupported"/>. The <c>versioned_composition</c> routes always carry the versioned object uid, so
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
@@ -26,7 +27,7 @@ namespace Ignixa.OpenEhr.Application;
 /// A write is answered in phases, and the first phase that fails decides the answer. (a) Planning: a contribution and
 /// the composition routes read nothing from the store while planning; the EHR_STATUS route reads its EHR before planning
 /// and uses the stored status uid to check the content uid, so that lookup always happens and can turn a 422 into a 400.
-/// A failed plan skips only the post-plan checks in (c). Planning reports the errors it detects, not
+/// A failed plan skips the template check in (b2) and the post-plan checks in (c). Planning reports the errors it detects, not
 /// necessarily every error in the input: an empty contribution is rejected before its audit and uids are examined, and
 /// a contribution version whose change type is invalid is not examined further for its audit or content. A detected
 /// request error (a malformed uid or precondition, invalid audit input, a duplicate target in a contribution, a missing
@@ -35,8 +36,15 @@ namespace Ignixa.OpenEhr.Application;
 /// it) is <see cref="Invalid"/> (400), which lists the detected request errors first and then any detected content
 /// errors. (b) Otherwise a detected content error (a COMPOSITION or EHR_STATUS that breaks an RM rule, has no canonical
 /// JSON form or is not of a registered RM type, or an EHR_STATUS whose subject has an incomplete external_ref) is
-/// <see cref="Unprocessable"/> (422), listing the content errors alone. (c) Only a plan without errors reaches the
-/// checks that need the store, each returned alone: for a contribution, a contribution uid
+/// <see cref="Unprocessable"/> (422), listing the content errors alone. (b2) Then, for a plan without errors, the
+/// template check: each COMPOSITION that a create or update writes, directly or as a contribution version (not an
+/// EHR_STATUS, not a delete), is validated against the operational template its <c>archetype_details.template_id</c>
+/// names, as provisioned in the tenant. So the composition routes and contributions read the template store after
+/// planning, and before anything else in the store. No template id, a template the tenant has not provisioned, or any
+/// finding of the template validator (an <c>unsupported-constraint</c> included, and the parser's warnings about the
+/// template itself) is <see cref="Unprocessable"/> (422), listing every finding of every version (a contribution
+/// prefixes each with its <c>versions[i]</c>). (c) Only a plan without errors whose COMPOSITIONs conform to their
+/// templates reaches the other checks that need the store, each returned alone: for a contribution, a contribution uid
 /// already used (<see cref="AlreadyExists"/>); then the EHR not found, then the EHR not modifiable when a composition is
 /// written; then, version by version in request order, the preceding version's object missing, the stored kind of that
 /// object differing from the content's (<see cref="Invalid"/>, or <see cref="NotFound"/> on a route that names the
@@ -49,7 +57,9 @@ namespace Ignixa.OpenEhr.Application;
 /// that only the store can detect (a stored predecessor of another kind,
 /// a delete of a tombstone) is never reported next to a content error: when planning detected no request error, that
 /// request is 422 with the content errors alone. When planning did detect one (an invalid contribution audit, say), the
-/// answer is 400 and the checks after planning are skipped.
+/// answer is 400 and the checks after planning are skipped. Likewise a template finding is never displaced by a check in
+/// (c): a COMPOSITION that does not conform to its template is 422 even when, say, the EHR does not exist or the
+/// contribution uid is already used.
 /// </para>
 /// <para>
 /// On the versioned-object routes, <c>/version</c> selects by time or defaults to the latest;
@@ -102,8 +112,9 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>POST /ehr/{ehr_id}/composition</c></term>
 /// <description>
-/// <see cref="Invalid"/> (invalid audit input): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule):
-/// 422. <see cref="EhrNotFound"/>: 404.
+/// <see cref="Invalid"/> (invalid audit input): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule,
+/// or does not conform to its template: it names none, the tenant has not provisioned it, or the template validator
+/// reports a finding): 422. <see cref="EhrNotFound"/>: 404.
 /// <see cref="NotModifiable"/>: 409.
 /// </description>
 /// </item>
@@ -112,7 +123,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <description>
 /// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid audit input, or a content uid that does not
 /// name the versioned object: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
-/// extensions included): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule): 422.
+/// extensions included): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule, or does not conform to
+/// its template as for <c>POST</c>): 422.
 /// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
 /// composition with the uid): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> (stale
 /// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid.
@@ -135,8 +147,10 @@ namespace Ignixa.OpenEhr.Application;
 /// kind for the operation as the request shows it): 400, listing the detected request errors of the audit and the
 /// versions first and then any detected content errors. <see cref="Unprocessable"/> (no detected request error, only
 /// content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, has no canonical JSON form, is not of a
-/// registered RM type, or an EHR_STATUS has an incomplete subject external_ref, each error prefixed with its
-/// <c>versions[i]</c>): 422. Only a plan without errors reaches the store-dependent cases, each returned alone:
+/// registered RM type, or an EHR_STATUS has an incomplete subject external_ref; or, checked only when there is none of
+/// those, a version's COMPOSITION does not conform to its template, every version being checked; each error prefixed
+/// with its <c>versions[i]</c>): 422. Only a plan without errors whose COMPOSITIONs conform reaches the store-dependent
+/// cases, each returned alone:
 /// <see cref="AlreadyExists"/> (the contribution uid is already used): 409. <see cref="EhrNotFound"/>: 404.
 /// <see cref="NotModifiable"/>: 409. Then per version in request order: <see cref="NotFound"/> (a preceding version's
 /// object is not in the EHR): 404; <see cref="Invalid"/> (the stored object is of another kind than the version's
@@ -221,6 +235,25 @@ namespace Ignixa.OpenEhr.Application;
 /// uid belonging to another object or EHR): 404.
 /// </description>
 /// </item>
+/// <item>
+/// <term><c>POST /definition/template/adl1.4</c></term>
+/// <description>
+/// 201 with the template's metadata. <see cref="Invalid"/> (not a syntactically valid OPT 1.4 document, named by line
+/// and position; or a blank concept): 400. A template the parser reads with warnings is accepted, and every composition
+/// commit against it is then 422. <see cref="AlreadyExists"/> (the tenant has a template with the template id): 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /definition/template/adl1.4</c></term>
+/// <description>200 with the tenant's templates ordered by template id (ordinal). No problem case.</description>
+/// </item>
+/// <item>
+/// <term><c>GET /definition/template/adl1.4/{template_id}</c></term>
+/// <description>
+/// 200 with the OPT XML as uploaded. <see cref="NotFound"/> (the tenant has no template with the id, compared
+/// ordinally): 404.
+/// </description>
+/// </item>
 /// </list>
 /// </remarks>
 public abstract record OpenEhrProblem
@@ -233,14 +266,14 @@ public abstract record OpenEhrProblem
     public sealed record EhrNotFound(Guid EhrId) : OpenEhrProblem;
 
     /// <summary>
-    /// A composition, version, contribution, versioned object or subject's EHR does not exist. HTTP 404 on every
+    /// A composition, version, contribution, versioned object, subject's EHR or template does not exist. HTTP 404 on every
     /// endpoint.
     /// </summary>
     public sealed record NotFound(string Message) : OpenEhrProblem;
 
     /// <summary>
-    /// The EHR id is taken, the subject already has an EHR, the contribution uid is already used in the tenant, or the
-    /// versioned object exists. HTTP 409 on every endpoint.
+    /// The EHR id is taken, the subject already has an EHR, the contribution uid is already used in the tenant, the
+    /// versioned object exists, or the tenant already has a template with the template id. HTTP 409 on every endpoint.
     /// </summary>
     public sealed record AlreadyExists(string Message) : OpenEhrProblem;
 
@@ -291,11 +324,15 @@ public abstract record OpenEhrProblem
     /// The request is well formed, but its content (a COMPOSITION or EHR_STATUS body) is not acceptable openEHR: it
     /// decoded, but breaks an RM rule (a missing mandatory attribute or a violated invariant, see
     /// <see cref="RmValidator.Validate"/>), names its EHR_STATUS subject with an incomplete external reference, is not of a
-    /// registered RM type, or has no canonical JSON form. HTTP 422 on every endpoint that takes content;
-    /// <paramref name="Errors"/> become the body's <c>errors</c>, by path and rule, never the value. In a contribution each
+    /// registered RM type, or has no canonical JSON form; or a COMPOSITION does not conform to its operational template (it
+    /// names no template, the tenant has not provisioned the one it names, or the template validator reports a finding,
+    /// an unsupported constraint included). HTTP 422 on every endpoint that takes content;
+    /// <paramref name="Errors"/> become the body's <c>errors</c>, by path and rule, never the value: a template finding
+    /// reads <c>{path}: {message} ({code})</c>, its path cut before any predicate that is not in the template, and the
+    /// template id the content names is not repeated. In a contribution each
     /// error is prefixed with its <c>versions[i]</c>. Request errors found while planning take precedence (see
-    /// <see cref="Invalid"/>); the checks that need the store run only for a plan without errors, so content errors are
-    /// never displaced by them.
+    /// <see cref="Invalid"/>); the template check runs only for a plan without errors, and the checks that need the
+    /// store's versions only after it, so content errors are never displaced by them.
     /// </summary>
     public sealed record Unprocessable(IReadOnlyList<string> Errors) : OpenEhrProblem;
 

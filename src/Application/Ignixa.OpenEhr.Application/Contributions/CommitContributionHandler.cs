@@ -20,7 +20,10 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// including two versions of one versioned object (detected even when a body is invalid), makes the command
 /// <see cref="OpenEhrProblem.Invalid"/>, listing the detected request errors of the audit and of every version first and
 /// then the detected content errors; otherwise content errors alone make it <see cref="OpenEhrProblem.Unprocessable"/>.
-/// Only a plan without errors goes on to the checks that need the store, each returned alone: a request error the store
+/// A plan without errors then has every version's COMPOSITION validated against the template it names, as provisioned
+/// in the tenant; any finding, for any version, makes the command Unprocessable, listing them all. Only a plan without
+/// errors whose COMPOSITIONs conform goes on to the other checks that need the store, each returned alone: a request
+/// error the store
 /// alone can show (a stored predecessor of another kind than the content, a delete whose latest version is already a
 /// deletion) therefore never accompanies a content error; when planning detected no request error, that request is
 /// Unprocessable. The versions are then committed in one unit of work. A
