@@ -107,6 +107,36 @@ public sealed class TemplateProvisioningTests
         error.ShouldNotContain(Marker);
     }
 
+    // The parser's resource limits (F52): the namespaces in scope of a retained default value, the characters retained
+    // for all default values, the number of parser warnings, and the parser's diagnostic text. Each fails the parse with
+    // a reason that can quote the document; the error names only the position, and nothing is stored.
+    [Theory]
+    [InlineData("default value namespaces")]
+    [InlineData("default value characters")]
+    [InlineData("parser warning count")]
+    [InlineData("parser diagnostic text")]
+    public async Task GivenOptBeyondAParserLimit_WhenUploading_ThenInvalidWithOnlyThePositionAndNothingIsStored(string limit)
+    {
+        string xml = limit switch
+        {
+            "default value namespaces" => WithConstraints(
+                string.Concat(Enumerable.Range(0, 129).Select(i => string.Create(CultureInfo.InvariantCulture, $" xmlns:{Marker}{i}=\"urn:{Marker}:{i}\""))),
+                DefaultValue($"<value>{Marker}</value>")),
+            "default value characters" => WithConstraints(
+                string.Empty,
+                DefaultValue($"<value>{Marker}{new string('a', 2 * 1024 * 1024)}</value>") + DefaultValue($"<value>{Marker}{new string('b', 2 * 1024 * 1024)}</value>")),
+            "parser warning count" => UnaddressableChildren(1025, $"DV_TEXT_{Marker}"),
+            _ => UnaddressableChildren(1000, $"DV_TEXT_{Marker}{new string('Q', 111)}"),
+        };
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldMatch(@"^The template is not a valid OPT 1\.4 document \(line [1-9][0-9]*, position [1-9][0-9]*\)\.$");
+        error.ShouldNotContain(Marker);
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("<?xml version=\"1.0\"?>")]
@@ -287,6 +317,23 @@ public sealed class TemplateProvisioningTests
         (await UploadAsync(TenantB, xml)).Value.TemplateId.ShouldBe("minimal_evaluation.en.v1");
         (await ListAsync(TenantA)).Value.ShouldHaveSingleItem();
     }
+
+    // The test template with a <constraints> section (declaring namespaces) holding the given default values of the
+    // value attribute of /a.
+    private static string WithConstraints(string namespaces, string defaultValues) => OptText.ReplaceFirst(
+        OptText.TestTemplate("ignixa_limits.en.v1", string.Empty),
+        "</definition>",
+        $"</definition><constraints{namespaces}><attributes><rm_attribute_name>value</rm_attribute_name>{defaultValues}"
+        + "<differential_path>/a</differential_path></attributes></constraints>");
+
+    private static string DefaultValue(string content) => $"<children><default_value xsi:type=\"DV_TEXT\">{content}</default_value></children>";
+
+    // The test template with count constraints of rmType outside any attribute, one per line: each is a parser warning.
+    private static string UnaddressableChildren(int count, string rmType) => OptText.TestTemplate(
+        "ignixa_limits.en.v1",
+        string.Concat(Enumerable.Repeat(
+            $"\n<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{rmType}</rm_type_name><occurrences>{OptText.Interval(1, 1)}</occurrences><node_id/></children>",
+            count)));
 
     // Replaces the fixture's XML declaration, the text's first line.
     private static string WithDeclaration(string xml, string declaration)
