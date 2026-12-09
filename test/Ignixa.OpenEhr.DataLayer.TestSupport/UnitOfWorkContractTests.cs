@@ -1166,6 +1166,64 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenOnlyTheContributionAuditTimeDoesNotNameItsTimeCommittedAndAnUnknownEhr_WhenCommitted_ThenThrowsArgumentExceptionRatherThanEhrNotFound()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite write = TestWrites.CreateComposition(ehrId, compositionUid, ParseInstant("2026-01-01T10:00:00.001Z"));
+        write.Audit.TimeCommitted = new DvDateTime { Value = "2026-01-01T10:00:00.000Z" };
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None));
+
+        (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBeNull();
+        await AssertNotAppliedAsync(stores, ehrId, write.Uid, compositionUid, latestVersion: null);
+    }
+
+    // The first version is valid and the second follows a version committed after it: a store that checked and applied
+    // version by version would keep the first.
+    [Fact]
+    public async Task GivenContributionWhoseLaterVersionIsCommittedEarlierThanItsPredecessor_WhenCommittedWithAnIngestionWrite_ThenThrowsArgumentExceptionAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var existingUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, existingUid, minutes: 5);
+        var newUid = Guid.NewGuid();
+        ContributionWrite write = TestWrites.Contribution(
+            ehr.EhrId,
+            TestRm.At(5),
+            [
+                TestWrites.CreateCompositionVersion(newUid, TestRm.At(5)),
+                TestWrites.UpdateCompositionVersion(existingUid, 2, TestRm.At(4)),
+            ]);
+
+        await AssertRejectedWithIngestionAsync(stores, ehr.EhrId, write, newUid, existingUid);
+    }
+
+    // The first version is valid and the second's audit names another instant than its TimeCommitted.
+    [Fact]
+    public async Task GivenContributionWhoseLaterVersionAuditTimeDoesNotNameItsTimeCommitted_WhenCommittedWithAnIngestionWrite_ThenThrowsArgumentExceptionAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var existingUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, existingUid);
+        var newUid = Guid.NewGuid();
+        ContributionWrite write = TestWrites.Contribution(
+            ehr.EhrId,
+            TestRm.At(6),
+            [
+                TestWrites.CreateCompositionVersion(newUid, TestRm.At(6)),
+                TestWrites.UpdateCompositionVersion(existingUid, 2, TestRm.At(6)),
+            ]);
+        write.Versions[1].CommitAudit.TimeCommitted = new DvDateTime { Value = "2026-01-01T00:06:00.001Z" };
+
+        await AssertRejectedWithIngestionAsync(stores, ehr.EhrId, write, newUid, existingUid);
+    }
+
+    [Fact]
     public async Task GivenAuditTimesInAnotherOffsetNamingTheSameInstant_WhenCommitted_ThenItCommitsAndTheAuditsAreStoredAsWritten()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();
@@ -1219,6 +1277,25 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
         {
             latest.ShouldNotBeNull().Version.ShouldBe(latestVersion.Value);
         }
+    }
+
+    // Commits write (whose first version creates firstUid and whose later version, changing version 1 of laterUid, is
+    // invalid) with a receipt, an association to firstUid and a checkpoint: it throws, and neither version, the
+    // contribution, nor any of the ingestion bookkeeping is applied.
+    private async Task AssertRejectedWithIngestionAsync(
+        OpenEhrStoreSet stores, Guid ehrId, ContributionWrite write, Guid firstUid, Guid laterUid)
+    {
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(
+                Tenant1, write, TestWrites.Ingestion(receipt, ehrId, firstUid, TestRm.At(9)), CancellationToken.None));
+
+        await AssertNotAppliedAsync(stores, ehrId, write.Uid, firstUid, latestVersion: null);
+        await AssertNotAppliedAsync(stores, ehrId, write.Uid, laterUid, latestVersion: 1);
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, receipt, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetAssociationAsync(Tenant1, receipt.Resource, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetCheckpointAsync(Tenant1, receipt.Resource.SourceEndpoint, CancellationToken.None)).ShouldBeNull();
     }
 
     private static string AlreadyDeletedLatestUid(CommitResult result, Guid versionedObjectUid)
