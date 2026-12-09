@@ -49,10 +49,10 @@ internal static class TemplateConstraintResolver
     /// An attribute the constraint does not mention has no children.
     /// </summary>
     public static TemplateDescent Children(TemplateNode parent, string attribute, string? nodeId) =>
-        Children(parent, parent.Effective.Children, attribute, nodeId, resolution: null, reentered: null);
+        Children(parent, parent.Effective.FindAttributes(attribute), nodeId, resolution: null, reentered: null);
 
     public static TemplateDescent Children(TemplateNode parent, CAttribute attribute, Action<long> spendWork) =>
-        Children(parent, [attribute], attribute: null, nodeId: null, resolution: null, reentered: null, spendWork);
+        Children(parent, [attribute], nodeId: null, resolution: null, reentered: null, spendWork);
 
     internal static TemplateReferenceIssue? CheckReference(
         ArchetypeInternalRef reference, CArchetypeRoot scope, Action<long> spendWork) =>
@@ -70,7 +70,6 @@ internal static class TemplateConstraintResolver
     private static TemplateDescent Children(
         TemplateNode parent,
         IReadOnlyList<CAttribute> constraints,
-        string? attribute,
         string? nodeId,
         Resolution? resolution,
         List<ArchetypeInternalRef>? reentered,
@@ -81,11 +80,6 @@ internal static class TemplateConstraintResolver
         foreach (var constraint in constraints)
         {
             spendWork?.Invoke(1);
-            if (attribute is not null && constraint.RmAttributeName != attribute)
-            {
-                continue;
-            }
-
             foreach (var child in constraint.Children)
             {
                 spendWork?.Invoke(1);
@@ -162,7 +156,7 @@ internal static class TemplateConstraintResolver
             {
                 resolution.SpendWork?.Invoke(1);
                 var reentered = new List<ArchetypeInternalRef>();
-                var descent = Children(target, target.Effective.Children, name, predicate, resolution, reentered);
+                var descent = Children(target, target.Effective.FindAttributes(name), predicate, resolution, reentered);
                 if (descent.Issue is not null)
                 {
                     issue = descent.Issue;

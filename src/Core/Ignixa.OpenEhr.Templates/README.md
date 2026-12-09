@@ -35,6 +35,9 @@ collection traversal, alternative match attempts, and occurrence assignment (set
 allocation, and searches). Reference preflight and on-demand resolution use the same limit:
 one unit per declaration visited in preflight, reference followed, target path step, and
 candidate attribute or child inspected, plus one unit per character of each target path parsed.
+Attribute descent uses the selected declaration directly; by-name descent uses an immutable
+attribute index and inspects only declarations for that name. Alternatives under those
+declarations still require scanning.
 Override the limit using
 `TemplateValidationOptions.MaxWorkUnits`. If the limit is exceeded, validation stops and returns
 one `unsupported-constraint` finding at the affected path, instead of partial findings. The

@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.ObjectModel;
+
 namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>
@@ -11,12 +13,19 @@ namespace Ignixa.OpenEhr.Templates;
 /// </summary>
 public abstract class CObject
 {
+    private readonly Dictionary<string, ReadOnlyCollection<CAttribute>>? _attributesByName;
+
     private protected CObject(string rmTypeName, string? nodeId, Interval<int> occurrences, IReadOnlyList<CAttribute> children)
     {
         RmTypeName = rmTypeName;
         NodeId = nodeId;
         Occurrences = occurrences;
         Children = children;
+        if (children.Count > 1)
+        {
+            _attributesByName = children.GroupBy(attribute => attribute.RmAttributeName, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.ToReadOnlyList(), StringComparer.Ordinal);
+        }
     }
 
     /// <summary>Gets the constrained RM type name, such as <c>ELEMENT</c> or <c>DV_QUANTITY</c>.</summary>
@@ -36,4 +45,9 @@ public abstract class CObject
     /// document order. Empty for every constraint other than <see cref="CComplexObject"/>.
     /// </summary>
     public IReadOnlyList<CAttribute> Children { get; }
+
+    internal IReadOnlyList<CAttribute> FindAttributes(string name) =>
+        _attributesByName is { } byName
+            ? (IReadOnlyList<CAttribute>?)byName.GetValueOrDefault(name) ?? []
+            : Children.Count == 1 && Children[0].RmAttributeName == name ? Children : [];
 }

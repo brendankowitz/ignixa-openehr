@@ -563,7 +563,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
     }
 
     internal static IReadOnlyList<CAttribute> Declarations(TemplateNode? parent, string name) =>
-        parent?.Effective.Children.Where(a => a.RmAttributeName == name).ToArray() ?? [];
+        parent?.Effective.FindAttributes(name) ?? [];
 
     private static bool Matches(PlannedOccurrence occurrence, List<TemplateNode> candidates) =>
         occurrence.Constraint is null ? candidates.Count == 0 : candidates.Any(n => ReferenceEquals(n.UseSite, occurrence.Constraint.UseSite));
