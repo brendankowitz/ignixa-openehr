@@ -371,16 +371,21 @@ public sealed class FhirTargetWriter
         _journal.Commit();
         if (!emitOwner)
         {
+            ReportContainedLabels(labels, moved: false);
             ReportUnreferenced(populated, ids);
             return null;
         }
 
-        List<JsonObject> containedJson = [];
+        var integrity = new LocalReferenceIntegrity(_issues);
+        var liftedNodes = labels.Select(label => label.Coding).ToHashSet();
+        HashSet<JsonObject> liftedJson = [];
+        var containedJson = new JsonArray();
         ResourceEmitter numbering = null!;
         numbering = new ResourceEmitter(contained =>
         {
             if (!populated.Contains(contained))
             {
+                integrity.SkippedTarget();
                 return null;
             }
 
@@ -388,19 +393,48 @@ public sealed class FhirTargetWriter
             {
                 id = (ids.Count + 1).ToString(CultureInfo.InvariantCulture);
                 ids.Add(contained, id);
+                integrity.AssignedId(id);
                 var slot = containedJson.Count;
-                containedJson.Add(null!);
+                containedJson.Add((JsonNode?)null);
                 containedJson[slot] = numbering.EmitResource(contained.Node, id, null);
                 ReportWrittenId(contained, id);
             }
 
             return "#" + id;
+        }, integrity: integrity, onCoding: labels.Count == 0 ? null : (node, json) =>
+        {
+            if (liftedNodes.Contains(node))
+            {
+                liftedJson.Add(json);
+            }
         });
-        numbering.EmitResource(_root, null, null);
-        ReportUnreferenced(populated, ids);
+        var resource = numbering.EmitResource(_root, null, containedJson);
+        if (containedJson.Count == 0)
+        {
+            resource.Remove("contained");
+        }
 
-        var output = new ResourceEmitter(contained => ids.TryGetValue(contained, out var id) ? "#" + id : null);
-        return output.EmitResource(_root, null, containedJson.Count > 0 ? new JsonArray([.. containedJson]) : null);
+        ReportUnreferenced(populated, ids);
+        foreach (var target in _contained)
+        {
+            var written = target.Node.ChildrenOf("id").FirstOrDefault(n => n.Populated)?.Value?.GetValue<string>();
+            if (written is not null && written != ids.GetValueOrDefault(target))
+            {
+                integrity.DisplacedId(written);
+            }
+        }
+
+        if (integrity.Apply(resource))
+        {
+            integrity.TrimNumberedOrphans(resource);
+        }
+
+        // A dangling Reference may have been the last independent content at the preliminary liveness check.
+        var onlyLifted = labels.Count != 0 && resource.All(p => p.Key is "resourceType" or "meta")
+            && (resource["meta"] is not JsonObject meta || (meta.All(p => p.Key == "security")
+                && meta["security"] is JsonArray codings && codings.OfType<JsonObject>().All(liftedJson.Contains)));
+        ReportContainedLabels(labels, moved: !onlyLifted);
+        return onlyLifted ? null : resource;
     }
 
     // Occurrence invariant: reservations never rebind. Imports precede separate collection reservations;
@@ -685,17 +719,21 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Conflict("already holds a different value, so the value is not written"), target);
         }
 
-        if (primitiveElement is not null && node.PrimitiveElement is not null && !JsonNode.DeepEquals(node.PrimitiveElement, primitiveElement))
+        if (primitiveElement is not null && node.PrimitiveElement is { } existing && !JsonNode.DeepEquals(existing.Content, primitiveElement))
         {
             return Refuse(WriteFailure.Conflict("already holds a different '_' object"), target);
         }
 
         // The value is staged before population, so where() literals applied by TryPopulate see it and a
         // contradiction refuses the whole write (the caller rolls the journal back).
-        node.Value ??= (JsonValue)value.DeepClone();
+        if (node.Value is null)
+        {
+            node.SetValue((JsonValue)value.DeepClone(), target.Origin);
+        }
+
         if (primitiveElement is not null)
         {
-            node.PrimitiveElement ??= (JsonObject)primitiveElement.DeepClone();
+            node.PrimitiveElement ??= ((JsonObject)primitiveElement.DeepClone(), target.Origin);
         }
 
         return TryPopulate(node, target);
@@ -754,7 +792,11 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Conflict($"the value contradicts the where({discriminator.PathText}=...) literal of '{occurrence.Element!.Name}', so it is not written"), target);
         }
 
-        leaf.Value ??= (JsonValue)discriminator.Value.DeepClone();
+        if (leaf.Value is null)
+        {
+            leaf.SetValue((JsonValue)discriminator.Value.DeepClone(), target.Origin);
+        }
+
         return TryPopulate(leaf, target);
     }
 
@@ -803,13 +845,6 @@ public sealed class FhirTargetWriter
         // Pruned children's labels still protect a surviving owner, but must never manufacture one.
         var probe = new ResourceEmitter(link => populated.Contains(link) ? "#" : null);
         var emitOwner = probe.EmitResource(_root, null, null).Count > 1;
-        var warning = WriteFailure.Schema(emitOwner ? "the contained meta.security label was moved to the container's meta.security"
-            : "the contained meta.security label has no container to protect; the empty container is omitted");
-        foreach (var (coding, sourcePath) in labels)
-        {
-            Report(warning, coding.PopulationOrigin!, sourcePath);
-        }
-
         if (!emitOwner)
         {
             return false;
@@ -867,6 +902,16 @@ public sealed class FhirTargetWriter
         while (grew);
 
         return populated;
+    }
+
+    private void ReportContainedLabels(List<(WriteNode Coding, string SourcePath)> labels, bool moved)
+    {
+        var warning = WriteFailure.Schema(moved ? "the contained meta.security label was moved to the container's meta.security"
+            : "the contained meta.security label has no container to protect; the empty container is omitted");
+        foreach (var (coding, sourcePath) in labels)
+        {
+            Report(warning, coding.PopulationOrigin!, sourcePath);
+        }
     }
 
     private void ReportWrittenId(ContainedRef contained, string id)

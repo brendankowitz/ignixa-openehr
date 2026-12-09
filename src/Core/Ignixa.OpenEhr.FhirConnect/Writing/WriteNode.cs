@@ -21,8 +21,8 @@ internal sealed class WriteNode
     private string? _type;
     private FhirWriteOrigin? _populationOrigin;
     private bool _discarded;
-    private JsonValue? _value;
-    private JsonObject? _primitiveElement;
+    private (JsonValue Content, FhirWriteOrigin Origin)? _value;
+    private (JsonObject Content, FhirWriteOrigin Origin)? _primitiveElement;
     private ContainedRef? _link;
     private WriteNode? _forward;
 
@@ -94,16 +94,16 @@ internal sealed class WriteNode
         }
     }
 
-    /// <summary>Gets or sets a primitive's JSON value.</summary>
-    public JsonValue? Value
+    /// <summary>Gets a primitive's JSON value; the value and its metadata may have different write origins.</summary>
+    public JsonValue? Value => _value?.Content;
+
+    public FhirWriteOrigin? ValueOrigin => _value?.Origin;
+
+    public void SetValue(JsonValue value, FhirWriteOrigin origin)
     {
-        get => _value;
-        set
-        {
-            var old = _value;
-            _journal.Record(() => _value = old);
-            _value = value;
-        }
+        var old = _value;
+        _journal.Record(() => _value = old);
+        _value = (value, origin);
     }
 
     /// <summary>
@@ -135,7 +135,7 @@ internal sealed class WriteNode
     }
 
     /// <summary>Gets or sets a primitive's <c>_name</c> object (its <c>id</c> and <c>extension</c>).</summary>
-    public JsonObject? PrimitiveElement
+    public (JsonObject Content, FhirWriteOrigin Origin)? PrimitiveElement
     {
         get => _primitiveElement;
         set

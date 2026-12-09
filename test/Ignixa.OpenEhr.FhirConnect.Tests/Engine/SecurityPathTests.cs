@@ -318,7 +318,8 @@ public class SecurityPathTests
             if (bundleStart)
             {
                 var containedDepth = random.Next(1, 4);
-                var bundle = MapNestedEntry(tree, containedDepth, converter);
+                var literalId = random.Next(1, containedDepth + 2);
+                var bundle = MapNestedEntry(tree, containedDepth, converter, literalId: literalId);
                 var entries = Resources(bundle.Value.ShouldNotBeNull());
                 entries.Count(e => Text(e, "resourceType") == "Patient").ShouldBe(1);
                 if (labelBinding == LabelBinding.FhirRoot)
@@ -326,6 +327,12 @@ public class SecurityPathTests
                     var owner = entries.Single(e => Text(e, "resourceType") == "Observation");
                     Items(owner, "contained").Count.ShouldBe(fault == 0 ? containedDepth : containedDepth - 1);
                     Text(owner, "meta", "security", "code").ShouldBe(fault == 0 ? "TEST" : null);
+                    var targetEmitted = Items(owner, "contained").Any(c => Text(c, "id") == $"{literalId}");
+                    owner.ContainsKey("focus").ShouldBe(targetEmitted);
+                    if (targetEmitted)
+                    {
+                        Text(owner, "focus", "reference").ShouldBe($"#{literalId}");
+                    }
                 }
                 else
                 {
@@ -357,7 +364,7 @@ public class SecurityPathTests
 
     private enum LabelBinding { Resource, FhirRoot, ReboundFhirRoot }
 
-    private static FhirConnectResult<JsonObject> MapNestedEntry(string leaf, int depth, IDataTypeConverter? converter = null, bool throughSlot = false)
+    private static FhirConnectResult<JsonObject> MapNestedEntry(string leaf, int depth, IDataTypeConverter? converter = null, bool throughSlot = false, int? literalId = null)
     {
         var relativeStatus = Status.Replace("$resource", "$fhirRoot", StringComparison.Ordinal);
         var mappings = relativeStatus + (throughSlot ? "- name: slot\n  with: { fhir: '$fhirRoot' }\n  slotArchetype: OBSERVATION.slot" : leaf);
@@ -365,6 +372,19 @@ public class SecurityPathTests
         {
             mappings = relativeStatus
                 + "- name: child\n  with: { fhir: '$fhirRoot.derivedFrom' }\n  reference:\n    resourceType: Observation\n    mappings:\n" + Indent(mappings);
+        }
+
+        if (literalId is not null)
+        {
+            mappings += "\n" + $$"""
+                - name: literal
+                  with: { fhir: '$fhirRoot.focus' }
+                  manual:
+                    - name: fields
+                      fhir:
+                        - { path: reference, value: '#{{literalId}}' }
+                        - { path: display, value: 'sample display' }
+                """;
         }
 
         var model = """

@@ -17,7 +17,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// resource is empty). Called in output order, which the contained numbering relies on.
 /// </param>
 /// <param name="omitReservations">Exclude distinct source occurrences when comparing content with a whole-value import.</param>
-internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool omitReservations = false)
+/// <param name="integrity">Collects local References and their origins only during final numbered emission.</param>
+/// <param name="onCoding">Tracks lifted Codings for the owner's final liveness check.</param>
+internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool omitReservations = false, LocalReferenceIntegrity? integrity = null, Action<WriteNode, JsonObject>? onCoding = null)
 {
     /// <summary>An emitter for comparing content before ids exist: each link is identified by its creation index.</summary>
     public static readonly ResourceEmitter Provisional = new(contained => "#contained-" + contained.Index, omitReservations: true);
@@ -32,7 +34,7 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
             {
                 // A generated id replaces the written value but keeps the written metadata (_id).
                 json["id"] = id;
-                AddIfPresent(json, "_id", root.ChildrenOf("id").FirstOrDefault(child => child.Populated)?.PrimitiveElement?.DeepClone());
+                AddIfPresent(json, "_id", root.ChildrenOf("id").FirstOrDefault(child => child.Populated) is { } written ? CopyElement(written) : null);
             }
             else if (element.HoldsResources)
             {
@@ -87,6 +89,7 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
         // Import comparison still operates on the attached content, not the final disclosure decision.
         if (!omitReservations && node.Type == "Reference" && node.ChildrenOf("reference").Any(slot => slot.Link?.Node.IsWithheld == true))
         {
+            integrity?.SkippedTarget();
             return null;
         }
 
@@ -96,13 +99,23 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
             EmitElement(json, node, element);
         }
 
+        if (integrity is not null && node.Type == "Reference" && node.ChildrenOf("reference").FirstOrDefault(child => child.Populated) is { } slot)
+        {
+            integrity.Record(json, slot.ValueOrigin ?? slot.PopulationOrigin!, slot.Link is not null);
+        }
+
+        if (node.Type == "Coding")
+        {
+            onCoding?.Invoke(node, json);
+        }
+
         return json.Count > 0 ? json : null;
     }
 
     private void EmitPrimitive(JsonObject json, string key, bool isCollection, List<WriteNode> occurrences)
     {
         var items = occurrences
-            .Select(occurrence => (Value: PrimitiveValue(occurrence), Element: occurrence.PrimitiveElement?.DeepClone()))
+            .Select(occurrence => (Value: PrimitiveValue(occurrence), Element: CopyElement(occurrence)))
             .Where(item => item.Value is not null || item.Element is not null)
             .ToList();
         if (items.Count == 0)
@@ -126,6 +139,18 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
         {
             json["_" + key] = new JsonArray([.. items.Select(item => item.Element)]);
         }
+    }
+
+    private JsonNode? CopyElement(WriteNode node)
+    {
+        if (node.PrimitiveElement is not { } metadata)
+        {
+            return null;
+        }
+
+        var copy = (JsonObject)metadata.Content.DeepClone();
+        integrity?.Collect(copy, "Element", metadata.Origin);
+        return copy;
     }
 
     private JsonNode? PrimitiveValue(WriteNode occurrence) => occurrence.Link is { } link

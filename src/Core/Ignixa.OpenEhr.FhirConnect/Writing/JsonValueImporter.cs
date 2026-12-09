@@ -174,8 +174,15 @@ internal static class JsonValueImporter
             }
 
             var child = into.CreateDetachedChild(element, type);
-            child.Value = (JsonValue?)item?.DeepClone();
-            child.PrimitiveElement = canonical;
+            if (item is JsonValue scalar)
+            {
+                child.SetValue((JsonValue)scalar.DeepClone(), origin);
+            }
+
+            if (canonical is not null)
+            {
+                child.PrimitiveElement = (canonical, origin);
+            }
             child.PopulationOrigin = origin;
             into.Attach(child);
         }

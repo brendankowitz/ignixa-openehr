@@ -133,6 +133,20 @@ public sealed partial class FhirBundleBuilder
                 continue;
             }
 
+            if (entry.Resource is not null)
+            {
+                // Inline writers have already checked their final output with per-write origins.
+                try
+                {
+                    LocalReferenceIntegrity.CheckSupplied(resource, (string)resource["resourceType"]!, entry.Origin, _issues);
+                }
+                catch (ArgumentException)
+                {
+                    ReportInvalidEntry("the resource has duplicate members", "Bundle.entry.resource", entry.Origin);
+                    continue;
+                }
+            }
+
             var final = entry.LogicalId is null ? resource : WithId(resource, entry.LogicalId, entry.Origin);
             var fullUrl = entry.FullUrl;
             if (fullUrl is not null && !NamesResource(fullUrl.Parsed, final))

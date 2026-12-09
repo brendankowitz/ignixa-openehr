@@ -71,7 +71,7 @@ public sealed class FhirConnectEngine(FhirConnectRepository repository, IDataTyp
 
         FhirConnectIssue[] issues = [.. run.Issues];
         var fatal = issues.Any(issue => issue.Severity == FhirConnectIssueSeverity.Fatal);
-        var fidelity = fatal || run.HasUnmappedValue || issues.Any(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld) ? Fidelity.Unmapped
+        var fidelity = fatal || run.HasUnmappedValue || issues.Any(issue => issue.Code is FhirConnectIssueCodes.ResourceWithheld or FhirConnectIssueCodes.UnresolvedReference) ? Fidelity.Unmapped
             : issues.Length > 0 ? Fidelity.Lossy
             : Fidelity.Lossless;
         return new FhirConnectResult<JsonObject>(fatal ? null : bundle, fidelity, issues);

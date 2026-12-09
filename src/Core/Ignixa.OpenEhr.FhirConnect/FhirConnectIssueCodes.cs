@@ -41,7 +41,7 @@ public static class FhirConnectIssueCodes
     /// <summary>Two accepted files declare the same <c>metadata.name</c> (models and extensions share one namespace, contexts another); neither is usable.</summary>
     public const string DuplicateName = "duplicate-name";
 
-    /// <summary>A context names a model, extension or context that no file declares.</summary>
+    /// <summary>A context names a missing dependency, or a local FHIR Reference has no unambiguous emitted target.</summary>
     public const string UnresolvedReference = "unresolved-reference";
 
     /// <summary>A context breaks a context or sub-context rule (start, extends, slots, scope, cycles).</summary>
