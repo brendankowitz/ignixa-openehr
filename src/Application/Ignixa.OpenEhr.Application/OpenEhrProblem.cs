@@ -336,7 +336,9 @@ public abstract record OpenEhrProblem
     /// an unsupported constraint included). HTTP 422 on every endpoint that takes content;
     /// <paramref name="Errors"/> become the body's <c>errors</c>, by path and rule, never the value: a template finding
     /// reads <c>{path}: {message} ({code})</c>, its message a fixed sentence chosen by its code (never the validator's
-    /// text, which can quote the uploaded OPT), its path cut before any predicate that is not in the template, and the
+    /// text, which can quote the uploaded OPT), its path rendered from RM vocabulary alone (every predicate dropped, and
+    /// the list position that follows one; it stops at the first attribute name outside the RM vocabulary, and a
+    /// template-level finding is reported at <c>/</c>), and the
     /// template id the content names is not repeated. In a contribution each
     /// error is prefixed with its <c>versions[i]</c>. Request errors found while planning take precedence (see
     /// <see cref="Invalid"/>); the template check runs only for a plan without errors, and the checks that need the
