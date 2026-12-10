@@ -49,8 +49,8 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// A validator issue is reported as <c>{path}: {message} ({code})</c>. The validator's own message is never reported: it
 /// can carry text an uploaded OPT supplied (an RM type name, a node id, an internal reference's target path, a parser
 /// warning naming the dropped constraint), and an OPT is submitted data too. The message is instead a fixed sentence
-/// chosen by the issue's code (<see cref="Sentence"/>), except the validator's exact work-budget message, which has its
-/// own fixed sentence; unknown codes get a generic one. A parser
+/// chosen by the issue's code (<see cref="Sentence"/>), except the validator's typed limit findings
+/// (<see cref="TemplateValidationIssue.LimitReason"/>), which have their own fixed sentences at <c>/</c>; unknown codes get a generic one. A parser
 /// warning about the template itself, which the validator reports at <c>/</c>, also names its line and position in the
 /// OPT, numbers taken from the parsed <see cref="OperationalTemplateIssue"/>. A finding about the template's own
 /// declarations or the constrained graph as a whole (<see cref="TemplateLevelCodes"/>) is reported at <c>/</c>: Core
@@ -67,16 +67,10 @@ internal sealed partial class TemplateGate
 
     private const string UnaddressableChildrenCode = "unaddressable-children";
 
-    private const string DiagnosticLimitCode = "diagnostic-limit";
-
     private const string FindingsLimit =
         "/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.";
 
     private const string TemplatesLimit = "/: The request names more templates than the server checks per request.";
-
-    // Core's private literal in src/Core/Ignixa.OpenEhr.Templates/TemplateValidator.cs, matched exactly; other
-    // unsupported constraints keep the generic sentence.
-    private const string WorkLimitMessage = "The template validation work budget was exceeded.";
 
     // The attribute names of every registered RM type: fixed vocabulary, the only names a reported path may contain. An
     // OPT's rm_attribute_name outside it is template text.
@@ -85,11 +79,11 @@ internal sealed partial class TemplateGate
         .ToFrozenSet(StringComparer.Ordinal);
 
     // Findings whose path includes raw OPT text (internal-reference, unknown-attribute), about the constrained graph as
-    // a whole, about parser warnings, or about the findings themselves (diagnostic-limit), are reported at the template
-    // level.
+    // a whole, or about parser warnings, are reported at the template level. So are the validator's limit findings
+    // (TemplateValidationIssue.LimitReason), whatever their code.
     private static readonly FrozenSet<string> TemplateLevelCodes = new[]
     {
-        "internal-reference", "unknown-attribute", "cycle", "depth-limit", DiagnosticLimitCode, UnaddressableChildrenCode,
+        "internal-reference", "unknown-attribute", "cycle", "depth-limit", UnaddressableChildrenCode,
         OperationalTemplateIssue.UnappliedTemplateConstraintCode,
     }.ToFrozenSet(StringComparer.Ordinal);
 
@@ -236,7 +230,7 @@ internal sealed partial class TemplateGate
         }
 
         Dictionary<(string Code, string Text), OperationalTemplateIssue> warnings = ParserWarnings(template);
-        return ([.. issues.Select(issue => Describe(issue, warnings))], issues.Any(IsWorkLimit));
+        return ([.. issues.Select(issue => Describe(issue, warnings))], issues.Any(IsTerminal));
     }
 
     // The validator reports each parser warning at "/" as "OPT {line}:{position}: {message}". Indexed by that text once
@@ -253,8 +247,18 @@ internal sealed partial class TemplateGate
         return byText;
     }
 
-    private static string Describe(TemplateValidationIssue issue, Dictionary<(string Code, string Text), OperationalTemplateIssue> warnings)
+    // A limit finding is recognised by the validator's typed LimitReason, never by its code or message text.
+    internal static string Describe(TemplateValidationIssue issue, Dictionary<(string Code, string Text), OperationalTemplateIssue> warnings)
     {
+        switch (issue.LimitReason)
+        {
+            case TemplateValidationLimitReason.WorkBudgetExceeded:
+                // Core can exhaust while walking declarations, before a raw OPT attribute name in the path is validated.
+                return $"/: The composition exceeds the server's template validation work limit. ({issue.Code})";
+            case TemplateValidationLimitReason.DiagnosticBudgetExceeded:
+                return $"/: The findings exceed the diagnostic text limit; the remaining findings are not reported. ({issue.Code})";
+        }
+
         // A parser warning is recognised by the validator's exact text, so only its numbers are reported; were the format
         // to change, the warning would still be reported by its code alone.
         if (issue.Path == "/" && warnings.TryGetValue((issue.Code, issue.Message), out OperationalTemplateIssue? warning))
@@ -264,18 +268,13 @@ internal sealed partial class TemplateGate
                 $"/: OPT line {warning.LineNumber}, position {warning.LinePosition}: {TemplateWarning(warning.Code)} ({warning.Code})");
         }
 
-        // Core can exhaust while walking declarations, before a raw OPT attribute name in the path is validated.
-        bool isWorkLimit = IsWorkLimit(issue);
-        string path = isWorkLimit || TemplateLevelCodes.Contains(issue.Code) ? "/" : PublicPath(issue.Path);
-        string sentence = isWorkLimit
-            ? "The composition exceeds the server's template validation work limit."
-            : Sentence(issue.Code);
-        return $"{path}: {sentence} ({issue.Code})";
+        string path = TemplateLevelCodes.Contains(issue.Code) ? "/" : PublicPath(issue.Path);
+        return $"{path}: {Sentence(issue.Code)} ({issue.Code})";
     }
 
-    // The validator's work-limit finding, which replaces every other finding of its COMPOSITION.
-    private static bool IsWorkLimit(TemplateValidationIssue issue) =>
-        issue.Code == "unsupported-constraint" && issue.Message == WorkLimitMessage;
+    // The validator's work-limit finding, which replaces every other finding of its COMPOSITION and ends the check.
+    internal static bool IsTerminal(TemplateValidationIssue issue) =>
+        issue.LimitReason == TemplateValidationLimitReason.WorkBudgetExceeded;
 
     private static string ValidatorText(OperationalTemplateIssue warning) => $"OPT {warning.LineNumber}:{warning.LinePosition}: {warning.Message}";
 
@@ -295,7 +294,6 @@ internal sealed partial class TemplateGate
         "code-phrase" => "The terminology or code is not permitted.",
         "cycle" => "The constrained graph contains a cycle.",
         "depth-limit" => "The constrained graph exceeds the maximum validation depth.",
-        DiagnosticLimitCode => "The findings exceed the diagnostic text limit; the remaining findings are not reported.",
         "existence" => "The presence of the attribute does not satisfy the OPT existence.",
         "internal-reference" => "The template has an internal reference that cannot be resolved.",
         "node-id" => "The node id does not match the OPT constraint.",
