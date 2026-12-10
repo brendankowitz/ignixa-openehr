@@ -9,7 +9,7 @@ using Ignixa.OpenEhr.Fhir.DataTypes;
 namespace Ignixa.OpenEhr.FhirConnect;
 
 /// <summary>A positioned problem found while loading a FHIR Connect file, writing the FHIR resources a mapping produces, or running a mapping.</summary>
-/// <param name="Severity">Whether the file (or, when writing, the resource; when mapping, the whole result) is rejected (<see cref="FhirConnectIssueSeverity.Fatal"/>) or only warned about.</param>
+/// <param name="Severity">The load, write or mapping outcome; see <see cref="FhirConnectIssueSeverity"/>. Only a fatal mapping issue makes the whole result null.</param>
 /// <param name="Code">One of <see cref="FhirConnectIssueCodes"/>.</param>
 /// <param name="Message">Human-readable description. It never contains more than a short excerpt of the file, and never a clinical value.</param>
 /// <param name="File">The source path exactly as supplied by the caller (for a write or mapping issue, the file of the mapping); empty for <see cref="FhirConnectIssueCodes.TemplateNotFound"/>, which has no file.</param>

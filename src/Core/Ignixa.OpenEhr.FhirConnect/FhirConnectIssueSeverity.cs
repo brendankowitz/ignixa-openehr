@@ -13,4 +13,7 @@ public enum FhirConnectIssueSeverity
 
     /// <summary>Loading: the file is accepted; the issue records something tolerated or ignored. Writing and mapping: one write or one mapped value was not made, so it is absent from the output.</summary>
     Warning,
+
+    /// <summary>Writing: all entries were withheld; the builder returns an empty Bundle, not a fatal null conversion result.</summary>
+    Error,
 }

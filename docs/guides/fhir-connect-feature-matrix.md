@@ -304,7 +304,7 @@ The same gate applies to a contained resource and to an embedded resource such a
 | Direct embedded resource | No entry wrapper | Same identity checks | Same version checks | Same instant checks |
 | Direct contained resource | No entry wrapper | Same identity checks | Omitted under dom-4, including metadata | Omitted under dom-4, including metadata |
 
-An ambiguous member is omitted; its aliases are used only for cleanup. If more than 64 candidate identity combinations are needed for one member, the entire output Bundle is withheld rather than expanding the combinations or releasing entries after incomplete cleanup. This limit applies to outer and nested entries.
+An ambiguous member is omitted; its aliases are used only for cleanup. If more than 64 candidate identity combinations are needed for one member, the builder returns an empty Bundle and reports a positioned `Error` at `Bundle.entry` rather than expanding the combinations or releasing entries after incomplete cleanup. This limit applies to outer and nested entries.
 
 **Supplied JSON keys.** Before admission, the builder copies only properties defined at that position in FHIR R4. It drops an unknown property's entire value, even if it looks like a Reference or resource, and warns at the nearest known FHIR path without echoing the property name or contents. The same rule applies in nested resources, Bundle wrappers, complex fields and primitive metadata. For example, `contained` is not allowed on Bundle or Parameters, and `extension` is not allowed on Bundle. Stripping does not withhold the owner; its known content still passes through the usual admission, label and reference checks. The caller's JSON is unchanged.
 

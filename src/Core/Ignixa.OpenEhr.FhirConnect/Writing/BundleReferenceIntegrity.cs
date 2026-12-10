@@ -13,7 +13,9 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 {
     private readonly List<Entry> _entries = [];
     private const int ClaimLimit = 64;
-    internal const string ExcessClaims = "the entry has too many ambiguous identity claims; the Bundle is withheld";
+    internal static FhirConnectIssue ExcessClaimsIssue(FhirWriteOrigin origin) =>
+        WriteFailure.Schema("the entry has too many ambiguous identity claims; the Bundle is withheld")
+            .ToIssue(FhirConnectIssueSeverity.Error, origin, "Bundle.entry");
     private BundleReferenceIntegrity Root => enclosing?.Root ?? this;
     public bool CanPublish { get; private set; } = true;
     private readonly List<Edge>? _unresolved = enclosing?.AttachNestedScope();
@@ -47,7 +49,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         {
             if (Root.CanPublish)
             {
-                issues.Add(WriteFailure.Schema(ExcessClaims).ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry"));
+                issues.Add(ExcessClaimsIssue(origin));
                 Root.CanPublish = false;
             }
 

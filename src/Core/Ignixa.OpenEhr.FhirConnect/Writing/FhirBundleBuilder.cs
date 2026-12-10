@@ -80,7 +80,7 @@ public sealed class FhirBundleBuilder
             if (BundleReferenceIntegrity.OmittedClaims(raw, logicalId, fullUrl) is not { } claims)
             {
                 _withheld = true;
-                _issues.Add(WriteFailure.Schema(BundleReferenceIntegrity.ExcessClaims).ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry"));
+                _issues.Add(BundleReferenceIntegrity.ExcessClaimsIssue(origin));
                 return;
             }
 
