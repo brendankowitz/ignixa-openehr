@@ -17,7 +17,7 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// encoding its XML declaration names is ignored, since the text is already decoded, but the declaration and the rest of
 /// the text as stored must be well-formed XML; within the parser's default size limit and element nesting depth, checked
 /// while the text is read; the parser rejects a blank
-/// template id) and must name a template id that round-trips as the single path segment of the get route
+/// template id) and must name a template id with the shape to round-trip as the single path segment of the get route
 /// (<see cref="TemplateIdPathSegment"/>; one that does not is refused with a fixed message that does not quote it) and a
 /// non-blank concept; otherwise the command is
 /// <see cref="OpenEhrProblem.Invalid"/> with a fixed message, naming only the line and position of a parse failure, never
