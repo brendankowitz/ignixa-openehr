@@ -114,6 +114,74 @@ public class SecurityLabelWriteTests
         _session.Issues.ShouldAllBe(issue => issue.MappingName == "label" && issue.Line == 11);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenALabelNestedPastTheDepthBound_WhenWritten_ThenItIsRefusedAndTheBundleStillBuilds(bool alongPath)
+    {
+        const int Levels = 501;
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(JsonNode.Parse("""{"resourceType":"Patient","active":true}""")!.AsObject(), WriterSession.Origin);
+        var writer = bundle.AddInlineEntry("Observation", WriterSession.Origin).ShouldNotBeNull();
+        _session.Write(writer, writer.Root, "status", "final");
+        var specimen = writer.CreateContained("Specimen", WriterSession.Origin).ShouldNotBeNull();
+        writer.SetReference(_session.Resolve(writer, writer.Root, "specimen"), specimen).ShouldBeTrue();
+        _session.Write(writer, specimen.Root, "status", "available");
+        var label = writer.Resolve(specimen.Root, "meta.security", true, LabelOrigin).ShouldNotBeNull();
+        writer.SetPrimitive(writer.Resolve(label, "code", false, LabelOrigin).ShouldNotBeNull(), "R").ShouldBeTrue();
+
+        if (alongPath)
+        {
+            var path = string.Concat(Enumerable.Repeat("extension.", Levels)) + "value.ofType(string)";
+            writer.Resolve(label, path, false, LabelOrigin).ShouldBeNull();
+        }
+        else
+        {
+            var extension = new JsonObject { ["url"] = "urn:test:leaf", ["valueString"] = "sample leaf" };
+            for (var level = 1; level < Levels; level++)
+            {
+                extension = new JsonObject { ["url"] = "urn:test:level", ["extension"] = new JsonArray(extension) };
+            }
+
+            writer.SetValue(label, "Coding", new JsonObject { ["code"] = "R", ["extension"] = new JsonArray(extension) }, null).ShouldBeFalse();
+        }
+
+        // Refused before anything deeper than the bound is written: nothing later needs to serialize it, and the
+        // labelled owner is withheld while the unrelated entry is still published.
+        var entries = bundle.Build()["entry"].ShouldNotBeNull().AsArray();
+        entries.Select(entry => (string?)entry!["resource"]!["resourceType"]).ShouldBe(["Patient"]);
+        var refusal = _session.Issues.Single(issue => issue.Code == FhirConnectIssueCodes.FhirSchema);
+        (refusal.MappingName, refusal.Line).ShouldBe(("label", 11));
+        _session.Issues.ShouldAllBe(issue => !issue.Message.Contains("sample leaf") && !issue.Message.Contains("urn:test"));
+        _session.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(29, true)]
+    [InlineData(30, false)]
+    public void GivenAValueAtTheDepthBound_WhenWrittenInAContainedResourceOfABundleEntry_ThenOnlyAValuePastItIsRefused(int extensionLevels, bool accepted)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        var writer = bundle.AddInlineEntry("Observation", WriterSession.Origin).ShouldNotBeNull();
+        _session.Write(writer, writer.Root, "status", "final");
+        var specimen = writer.CreateContained("Specimen", WriterSession.Origin).ShouldNotBeNull();
+        writer.SetReference(_session.Resolve(writer, writer.Root, "specimen"), specimen).ShouldBeTrue();
+        _session.Write(writer, specimen.Root, "status", "available");
+        var extension = new JsonObject { ["url"] = "urn:test:leaf", ["valueString"] = "sample leaf" };
+        for (var level = 1; level < extensionLevels; level++)
+        {
+            extension = new JsonObject { ["url"] = "urn:test:level", ["extension"] = new JsonArray(extension) };
+        }
+
+        // The deepest element, valueString, lies extensionLevels + 1 levels below the contained root: the worst case
+        // (repeating elements, inside a contained resource of a Bundle entry) still serializes at the bound.
+        writer.SetValue(specimen.Root, "Specimen", new JsonObject { ["extension"] = new JsonArray(extension) }, null).ShouldBe(accepted);
+
+        var json = FhirJson.ToJson(bundle.Build());
+        json.Contains("sample leaf", StringComparison.Ordinal).ShouldBe(accepted);
+        _session.Issues.Select(issue => issue.Code).ShouldBe(accepted ? [] : [FhirConnectIssueCodes.FhirSchema]);
+    }
+
     [Fact]
     public void GivenAWrittenLabel_WhenTheSameCodingIsWrittenAgain_ThenTheRepeatSucceeds()
     {

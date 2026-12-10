@@ -62,6 +62,21 @@ internal sealed class WriteNode
 
     public bool Populated => PopulationOrigin is not null;
 
+    /// <summary>Gets the number of element levels between this occurrence and its resource root (0 for a root).</summary>
+    public int Depth
+    {
+        get
+        {
+            var depth = 0;
+            for (var node = this; node._parent is { } parent; node = parent)
+            {
+                depth++;
+            }
+
+            return depth;
+        }
+    }
+
     // Pending handles do not complete an Extension. A detached import contains only normalized,
     // populated children; the same test applies to a field-by-field write once the writer closes.
     public bool LacksExtensionBody => Type == "Extension"

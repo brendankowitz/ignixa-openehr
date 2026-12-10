@@ -28,6 +28,14 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// </remarks>
 public sealed class FhirTargetWriter
 {
+    /// <summary>
+    /// The most element levels below a resource root a write may reach, through its path or inside its value. A
+    /// repeating complex element costs two JSON levels (array and object), and a contained resource of a Bundle entry
+    /// starts six levels deep, so a resource written within this bound always serializes within <see cref="FhirJson"/>'s
+    /// nesting limit of 64.
+    /// </summary>
+    internal const int MaxElementDepth = 30;
+
     // Bounds the inspection of a refused payload's contained resources, which FHIR does not nest at all.
     private const int MaxInspectedContainedDepth = 8;
 
@@ -228,6 +236,13 @@ public sealed class FhirTargetWriter
             return null;
         }
 
+        // An upper bound of the occurrences the path (and its where() literals) can create below the parent.
+        if (parent.Node.Depth + steps.Sum(step => step.Kind switch { PathStepKind.Element => 1, PathStepKind.Where => step.WherePath.Count, _ => 0 }) > MaxElementDepth)
+        {
+            Report(WriteFailure.TooDeep, origin, path);
+            return null;
+        }
+
         if (PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure) is not { } node)
         {
             Report(failure, origin, path);
@@ -270,8 +285,17 @@ public sealed class FhirTargetWriter
         EnsureWritable();
         var carriesSecurity = CarriesSecurity(target.Node, value, fhirType);
         var empty = false;
-        return Atomically(target, () => SetValueCore(target, fhirType, value, primitiveElement, out empty)
+        return Atomically(target, () => WithinDepth() && SetValueCore(target, fhirType, value, primitiveElement, out empty)
             && (!carriesSecurity || HasSuppliedLabels()) && WroteLabel() && HasContent(), carriesSecurity);
+
+        // Checked before the import, which recurses: nothing deeper than the bound is ever committed, so nothing built
+        // from it later (the lift's comparison, the caller's serialization) meets the JSON writer's nesting limit.
+        bool WithinDepth()
+        {
+            var budget = MaxElementDepth - target.Node.Depth;
+            return (!NestsDeeper(value, budget) && (primitiveElement is null || !NestsDeeper(primitiveElement, budget)))
+                || Refuse(WriteFailure.TooDeep, target);
+        }
 
         bool HasSuppliedLabels()
         {
@@ -1371,6 +1395,54 @@ public sealed class FhirTargetWriter
     }
 
     internal static bool IsResourceMeta(WriteNode node) => node is { Element.Name: "meta", Parent.Parent: null };
+
+    // Whether a JSON value has element levels (object nesting; arrays hold repetitions, not levels) beyond budget below
+    // its root. Iterative, and stops at the first level past the budget, whatever the value's actual depth.
+    private static bool NestsDeeper(JsonNode value, int budget)
+    {
+        Stack<(JsonNode Node, int Depth)> pending = new([(value, 0)]);
+        while (pending.TryPop(out var next))
+        {
+            var (node, depth) = next;
+            if (depth > budget)
+            {
+                return true;
+            }
+
+            try
+            {
+                switch (node)
+                {
+                    case JsonObject json:
+                        foreach (var (_, child) in json)
+                        {
+                            if (child is not null)
+                            {
+                                pending.Push((child, depth + 1));
+                            }
+                        }
+
+                        break;
+                    case JsonArray items:
+                        foreach (var item in items)
+                        {
+                            if (item is not null)
+                            {
+                                pending.Push((item, depth));
+                            }
+                        }
+
+                        break;
+                }
+            }
+            catch (ArgumentException)
+            {
+                // A lazy object with duplicate members: the importer refuses that object before reading below it.
+            }
+        }
+
+        return false;
+    }
 
     // A resource Meta occurrence resolved through a where(security...) selector, whether or not it is populated yet.
     private static bool SelectsSecurity(WriteNode node) => IsResourceMeta(node) && node.Discriminators.Any(d => d.Path[0].Name == "security");
