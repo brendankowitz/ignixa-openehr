@@ -27,11 +27,11 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         WHERE TenantId = @tenantId AND ObjectUid = @objectUid;
         """;
 
-    // A row when the EHR exists, with its EHR_STATUS's latest data; an EHR_STATUS is never deleted, so the data is
-    // present unless the store is corrupt.
-    private const string SelectEhrStatusDataSql =
+    // A row when the EHR exists, with its creation time and its EHR_STATUS's latest data; an EHR_STATUS is never
+    // deleted, so the data is present unless the store is corrupt.
+    private const string SelectEhrStateSql =
         """
-        SELECT v.DataJson
+        SELECT e.TimeCreated, v.DataJson
         FROM dbo.Ehr AS e
         LEFT JOIN dbo.ObjectVersion AS v
             ON v.TenantId = e.TenantId AND v.EhrId = e.EhrId AND v.ObjectUid = e.EhrStatusUid AND v.IsLatest = 1
@@ -40,7 +40,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
 
     private const string SelectLatestVersionStateSql =
         """
-        SELECT o.Kind, v.VersionUid, v.TrunkVersion, v.LifecycleState
+        SELECT o.Kind, v.VersionUid, v.TrunkVersion, v.LifecycleState, v.TimeCommitted
         FROM dbo.VersionedObject AS o
         JOIN dbo.ObjectVersion AS v
             ON v.TenantId = o.TenantId AND v.EhrId = o.EhrId AND v.ObjectUid = o.ObjectUid AND v.IsLatest = 1
@@ -248,34 +248,35 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
             return new CommitResult.ContributionAlreadyExists(contribution.Uid);
         }
 
-        // The data column may be NULL, so the row is mapped to a one-element array to tell "no EHR" from "no status".
-        string?[]? ehrStatus = await ReadFirstOrDefaultAsync(
+        StoredEhrState? ehr = await ReadFirstOrDefaultAsync(
             transaction,
             tenantId,
-            SelectEhrStatusDataSql,
-            static reader => new[] { reader.GetNullableString(0) },
+            SelectEhrStateSql,
+            static reader => new StoredEhrState(reader.GetUtcDateTimeOffset(0), reader.GetNullableString(1)),
             cancellationToken,
             SqlParameters.UniqueIdentifier("@ehrId", ehrId));
         if (contribution.NewEhr is not null)
         {
-            if (ehrStatus is not null)
+            if (ehr is not null)
             {
                 return new CommitResult.EhrAlreadyExists(ehrId);
             }
         }
-        else if (ehrStatus is null)
+        else if (ehr is null)
         {
             return new CommitResult.EhrNotFound(ehrId);
         }
+
+        ThrowIfBeforeEhrCreation(contribution, versions, contribution.NewEhr?.TimeCreated ?? ehr!.TimeCreated);
 
         // The status the EHR had before this contribution decides, even when the contribution changes it; a new EHR has
         // none before, so the captured status it is created with decides.
         if (contribution.RequiresModifiableEhr)
         {
-            bool modifiable = ehrStatus is null
+            bool modifiable = ehr is null
                 ? versions.Single(v => v.Kind == VersionedObjectKind.EhrStatus && v.Operation == VersionOperation.Create).EhrIsModifiable
                 : OpenEhrJson.Deserialize<EhrStatus>(
-                    ehrStatus[0] ?? throw new InvalidOperationException($"EHR '{ehrId:D}' has no stored EHR_STATUS data."))
+                    ehr.StatusJson ?? throw new InvalidOperationException($"EHR '{ehrId:D}' has no stored EHR_STATUS data."))
                     .IsModifiable == true;
             if (!modifiable)
             {
@@ -338,7 +339,11 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
             tenantId,
             SelectLatestVersionStateSql,
             static reader => new LatestVersionState(
-                (VersionedObjectKind)reader.GetByte(0), reader.GetString(1), reader.GetInt32(2), reader.GetString(3)),
+                (VersionedObjectKind)reader.GetByte(0),
+                reader.GetString(1),
+                reader.GetInt32(2),
+                reader.GetString(3),
+                reader.GetUtcDateTimeOffset(4)),
             cancellationToken,
             SqlParameters.UniqueIdentifier("@ehrId", ehrId),
             SqlParameters.UniqueIdentifier("@objectUid", version.ObjectUid));
@@ -361,6 +366,14 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
                 : new CommitResult.VersionConflict(version.ObjectUid, latestUid);
         }
 
+        // A programmer error, checked as soon as the predecessor is known to be the latest (so a stale selector is still
+        // NotLatest or VersionConflict) and before AlreadyDeleted, so no precondition masks a backdated write. An equal
+        // time is allowed (an at-time read tells such versions apart by the higher version).
+        if (version.TimeCommitted < latest.TimeCommitted)
+        {
+            throw new ArgumentException("A version is committed earlier than the version it follows.", nameof(version));
+        }
+
         // Only after the stale check: a delete following a version other than the latest is NotLatest even when the
         // latest is a deletion.
         if (version.Operation == VersionOperation.Delete && latest.LifecycleState == OpenEhrTerms.LifecycleDeleted)
@@ -374,6 +387,18 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
             : throw new ArgumentException(
                 $"Version '{version.Uid}' must be trunk version {latest.TrunkVersion + 1}, the one after '{latest.Uid}'.",
                 nameof(version));
+    }
+
+    // A programmer error, checked once the EHR is known: nothing is committed to an EHR before it was created. A new
+    // EHR's creation time is the one it is created with; an existing EHR's never changes. Equal is allowed.
+    private static void ThrowIfBeforeEhrCreation(
+        ContributionWrite contribution, CapturedVersion[] versions, DateTimeOffset ehrCreated)
+    {
+        if (contribution.TimeCommitted < ehrCreated || versions.Any(v => v.TimeCommitted < ehrCreated))
+        {
+            throw new ArgumentException(
+                "The contribution or one of its versions is committed earlier than its EHR was created.", nameof(contribution));
+        }
     }
 
     private static async Task WriteContributionAsync(
@@ -565,7 +590,11 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
     }
 
     /// <summary>The latest version of a versioned object, as far as the commit checks need it.</summary>
-    private sealed record LatestVersionState(VersionedObjectKind Kind, string Uid, int TrunkVersion, string LifecycleState);
+    private sealed record LatestVersionState(
+        VersionedObjectKind Kind, string Uid, int TrunkVersion, string LifecycleState, DateTimeOffset TimeCommitted);
+
+    /// <summary>An existing EHR as the commit checks need it: its creation time and its latest EHR_STATUS data.</summary>
+    private sealed record StoredEhrState(DateTimeOffset TimeCreated, string? StatusJson);
 
     /// <summary>
     /// A version write as the commit stores it: the uids as text and the audit and data as canonical JSON, read from the
