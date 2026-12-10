@@ -118,7 +118,7 @@ public class ForwardTargetValidationTests
     }
 
     [Fact]
-    public void GivenAHierarchyTargetInASlottedModel_WhenBoundBelowMeta_ThenTheComposedPathIsChecked()
+    public void GivenAHierarchySplitPathInASlottedModel_WhenBoundBelowMeta_ThenTheComposedPathIsChecked()
     {
         var result = FhirConnectRepository.Load([
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
@@ -129,13 +129,13 @@ public class ForwardTargetValidationTests
             MapModel("CLUSTER.check", ClusterArchetype, "Coding", "", """
                 preprocessor:
                   hierarchy:
-                    with: { fhir: '$resource.extension.url', openehr: '$archetype' }
+                    with: { fhir: '$resource', openehr: '$archetype' }
                     split:
-                      fhir: { create: resource }
+                      fhir: { create: resource, path: 'extension.url' }
                 """), Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.check"])]);
 
         var issue = result.Issues.ShouldHaveSingleItem();
-        (issue.Code, issue.File, issue.Pointer).ShouldBe((FhirConnectIssueCodes.FhirPath, "maps/CLUSTER.check.yml", "/preprocessor/hierarchy/with/fhir"));
+        (issue.Code, issue.File, issue.Pointer).ShouldBe((FhirConnectIssueCodes.FhirPath, "maps/CLUSTER.check.yml", "/preprocessor/hierarchy/split/fhir/path"));
     }
 
     [Theory]

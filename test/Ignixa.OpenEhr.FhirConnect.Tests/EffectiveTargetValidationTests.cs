@@ -301,6 +301,102 @@ public class EffectiveTargetValidationTests
             Context("OBSERVATION.a", ["OBSERVATION.a"]));
     }
 
+    [Theory]
+    [InlineData("$resource.dosage")]
+    [InlineData("$resource.status")]
+    [InlineData("$fhirRoot")]
+    [InlineData("$RESOURCE")]
+    public void GivenAForwardHierarchyThatDoesNotSplitAtTheResourceRoot_WhenReading_ThenItsWithFhirIsRejected(string target)
+    {
+        var issue = Read(ModelHeader + "\n" + $$"""
+            preprocessor:
+              hierarchy:
+                with: { fhir: "{{target}}", openehr: '$archetype/data[at0001]/events[at0002]' }
+                split:
+                  fhir: { create: resource }
+            mappings: []
+            """).SingleIssue();
+
+        (issue.Severity, issue.Code, issue.Pointer, issue.Line).ShouldBe(
+            (FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirPath, "/preprocessor/hierarchy/with/fhir", 11));
+        issue.Column.ShouldBeGreaterThan(0);
+    }
+
+    [Theory]
+    [InlineData("fhir: '$resource', ")]
+    [InlineData("")]
+    public void GivenAForwardHierarchyConstant_WhenReading_ThenItsWithValueIsRejectedAsAnUnsupportedCombination(string fhir)
+    {
+        var issue = Read(ModelHeader + "\n" + $$"""
+            preprocessor:
+              hierarchy:
+                with: { {{fhir}}openehr: '$archetype/data[at0001]/events[at0002]', value: constant }
+                split:
+                  fhir: { create: resource }
+            mappings: []
+            """).SingleIssue();
+
+        (issue.Severity, issue.Code, issue.FeatureId, issue.Pointer, issue.Line).ShouldBe(
+            (FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.UnsupportedFeature, FhirConnectFeatures.WithValueCombination, "/preprocessor/hierarchy/with/value", 11));
+    }
+
+    [Fact]
+    public void GivenAHierarchyInASlottedModel_WhenItSplitsBelowItsRoot_ThenTheSlottedFileIsRejectedAtWithFhir()
+    {
+        var load = FhirConnectRepository.Load([
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status + """
+                - name: slot
+                  with: { fhir: '$resource.code' }
+                  slotArchetype: CLUSTER.x
+                """),
+            MapModel("CLUSTER.x", ClusterArchetype, "CodeableConcept", "", """
+                preprocessor:
+                  hierarchy:
+                    with: { fhir: '$resource.coding', openehr: '$archetype' }
+                    split:
+                      fhir: { create: resource }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.x"])]);
+
+        AssertSingleFatal(load, FhirConnectIssueCodes.FhirPath, "maps/CLUSTER.x.yml", "/preprocessor/hierarchy/with/fhir");
+    }
+
+    [Theory]
+    [InlineData("fhir: '$resource', ")]
+    [InlineData("")]
+    public void GivenAForwardHierarchyAtTheResourceRoot_WhenLoadingAndRunning_ThenItSplitsOneResourcePerEvent(string fhir)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status, $$"""
+                preprocessor:
+                  hierarchy:
+                    with: { {{fhir}}openehr: '$archetype/data[at0001]/events[at0002]' }
+                    split:
+                      fhir: { create: resource }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z"), Event("2024-02-15T11:00:00Z"))));
+        Engine.EngineFixtures.Resources(result.Value.ShouldNotBeNull()).Count.ShouldBe(2);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAReverseOnlyModel_WhenItsHierarchySelectsBelowTheRootWithAConstant_ThenItLoads()
+    {
+        var result = Read(ModelHeaderWithSpec("  unidirectional: 'fhir->openehr'") + "\n" + """
+            preprocessor:
+              hierarchy:
+                with: { fhir: '$resource.dosage', openehr: '$archetype/data[at0001]/events[at0002]', value: constant }
+                split:
+                  fhir: { create: resource }
+            mappings: []
+            """);
+
+        result.Document.ShouldNotBeNull(string.Join("\n", result.Issues));
+        result.Issues.ShouldBeEmpty();
+    }
+
     private static FhirConnectLoadResult LoadObservation(string mappings) =>
         FhirConnectRepository.Load([MapModel("OBSERVATION.a", ObservationArchetype, "Observation", mappings), Context("OBSERVATION.a", ["OBSERVATION.a"])]);
 

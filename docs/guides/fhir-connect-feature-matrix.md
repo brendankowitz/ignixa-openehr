@@ -102,6 +102,8 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | Legacy `extension: add` marker outside a top-level extension mapping | | Tolerated | mapping-lib files carry it. On a top-level model mapping it is kept and has no effect. On a nested mapping, in any file, it is dropped with a warning. |
 | `preprocessor.fhirCondition`, `preprocessor.openehrCondition` | | Supported | |
 | `preprocessor.hierarchy` (`with`, `split.fhir`/`split.openehr` with `create`, `path`, `unique`) | | Supported | |
+| `preprocessor.hierarchy.with.fhir` other than `$resource` (or omitted) in a forward model | | Rejected at load (`fhir-path`) | The engine splits resources only at the resource root, so any other spelling or a path below the root (`$resource.dosage`, `$fhirRoot`, `$RESOURCE`) would be reported and not applied on every run. Reported at `with/fhir`. Reverse-only (`fhir->openehr`) models are exempt. The mapping-lib medication models that use `$resource.dosage` are already rejected for `link`; the BP and KDS hierarchies use `$resource`. |
+| `preprocessor.hierarchy.with.value` in a forward model | `with-value-combination` | Rejected at load | The engine never writes a hierarchy constant. Reported at `with/value`. Reverse-only models are exempt. No vendored mapping-lib, BP or KDS file uses it. |
 | `link` (mapping or manual item) | `link` | Rejected at load | |
 | `mappingCode` | `mappingCode` | Rejected at load | |
 | `conceptmap` (mapping) | `conceptmap` | Rejected at load | |
