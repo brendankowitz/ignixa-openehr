@@ -5,6 +5,7 @@
 
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text.Json;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Ehrs;
@@ -100,19 +101,38 @@ public sealed class EhrTenancyTests
         await client.UploadEvaluationTemplateAsync(TenantTwo, BothTenants);
         using HttpResponseMessage created = await client.SendJsonAsync(HttpMethod.Post, $"{TenantOne}/ehr", EhrStatuses.WithSubject("ins01"), token);
         string ehrId = created.ETagUid();
+        using HttpResponseMessage status = await client.SendJsonAsync(HttpMethod.Get, $"{TenantOne}/ehr/{ehrId}/ehr_status", null, token);
+        string statusUid = status.ETagUid();
         string first = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation, TenantOne, token);
         string objectUid = ObjectIdOf(first);
+
+        // Writes in tenant 2 first, so the reads in tenant 1 below also show that they changed nothing there.
+        using HttpResponseMessage compose = await client.SendJsonAsync(HttpMethod.Post, $"{TenantTwo}/ehr/{ehrId}/composition", Compositions.Evaluation, token);
+        using HttpResponseMessage updateStatus = await client.SendJsonAsync(
+            HttpMethod.Put, $"{TenantTwo}/ehr/{ehrId}/ehr_status", EhrStatuses.Anonymous(), token, Header("If-Match", $"\"{statusUid}\""));
+        using HttpResponseMessage updateComposition = await client.SendJsonAsync(
+            HttpMethod.Put, $"{TenantTwo}/ehr/{ehrId}/composition/{objectUid}", Compositions.EvaluationRevised, token, Header("If-Match", $"\"{first}\""));
+        using HttpResponseMessage delete = await client.SendJsonAsync(HttpMethod.Delete, $"{TenantTwo}/ehr/{ehrId}/composition/{first}", null, token);
+        foreach (HttpResponseMessage write in new[] { compose, updateStatus, updateComposition, delete })
+        {
+            (await write.ShouldBeOpenEhrErrorAsync(404)).ShouldBe(OpenEhrProblemResults.EhrNotFoundMessage);
+            write.Headers.ETag.ShouldBeNull();
+        }
 
         string[] reads =
         [
             $"ehr/{ehrId}",
             $"ehr/{ehrId}/ehr_status",
+            $"ehr/{ehrId}/ehr_status/{statusUid}",
             $"ehr/{ehrId}/versioned_ehr_status",
+            $"ehr/{ehrId}/versioned_ehr_status/revision_history",
             $"ehr/{ehrId}/versioned_ehr_status/version",
+            $"ehr/{ehrId}/versioned_ehr_status/version/{statusUid}",
             $"ehr/{ehrId}/composition/{first}",
             $"ehr/{ehrId}/composition/{objectUid}",
             $"ehr/{ehrId}/versioned_composition/{objectUid}",
             $"ehr/{ehrId}/versioned_composition/{objectUid}/revision_history",
+            $"ehr/{ehrId}/versioned_composition/{objectUid}/version",
             $"ehr/{ehrId}/versioned_composition/{objectUid}/version/{first}",
         ];
         foreach (string read in reads)
@@ -124,12 +144,17 @@ public sealed class EhrTenancyTests
             inOne.StatusCode.ShouldBe(HttpStatusCode.OK, read);
         }
 
-        using HttpResponseMessage bySubject = await client.SendJsonAsync(HttpMethod.Get, $"{TenantTwo}/ehr?subject_id=ins01&subject_namespace=examples", null, token);
-        using HttpResponseMessage compose = await client.SendJsonAsync(HttpMethod.Post, $"{TenantTwo}/ehr/{ehrId}/composition", Compositions.Evaluation, token);
-        using HttpResponseMessage delete = await client.SendJsonAsync(HttpMethod.Delete, $"{TenantTwo}/ehr/{ehrId}/composition/{first}", null, token);
-        await bySubject.ShouldBeOpenEhrErrorAsync(404);
-        (await compose.ShouldBeOpenEhrErrorAsync(404)).ShouldBe(OpenEhrProblemResults.EhrNotFoundMessage);
-        (await delete.ShouldBeOpenEhrErrorAsync(404)).ShouldBe(OpenEhrProblemResults.EhrNotFoundMessage);
+        using HttpResponseMessage latestStatus = await client.SendJsonAsync(HttpMethod.Get, $"{TenantOne}/ehr/{ehrId}/ehr_status", null, token);
+        using HttpResponseMessage latestComposition = await client.SendJsonAsync(HttpMethod.Get, $"{TenantOne}/ehr/{ehrId}/composition/{objectUid}", null, token);
+        latestStatus.ETagUid().ShouldBe(statusUid);
+        latestComposition.ETagUid().ShouldBe(first);
+
+        using HttpResponseMessage bySubjectInOne = await client.SendJsonAsync(HttpMethod.Get, $"{TenantOne}/ehr?subject_id=ins01&subject_namespace=examples", null, token);
+        using HttpResponseMessage bySubjectInTwo = await client.SendJsonAsync(HttpMethod.Get, $"{TenantTwo}/ehr?subject_id=ins01&subject_namespace=examples", null, token);
+        bySubjectInOne.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using JsonDocument found = await bySubjectInOne.ReadJsonAsync();
+        found.RootElement.GetProperty("ehr_id").GetProperty("value").GetString().ShouldBe(ehrId);
+        (await bySubjectInTwo.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("No EHR has the given subject.");
     }
 
     [Theory]
