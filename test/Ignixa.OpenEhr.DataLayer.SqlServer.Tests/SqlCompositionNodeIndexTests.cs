@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
 using System.Text.Json;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
@@ -223,6 +224,98 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
         }
 
         (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenInputLargerThanThePayloadLimit_WhenInserting_ThenItIsRejectedBeforeAnySqlAndNothingIsStored()
+    {
+        string canonicalJson = CompositionWithName(new string('a', SqlCompositionNodeIndex.MaxPayloadBytes));
+        StoredVersion version = await StoredVersionAsync();
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(version.Database);
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(() => InsertCommittedAsync(version, canonicalJson));
+
+        ex.Message.ShouldContain("limit");
+        recorder.Commands.ShouldNotContain(c => c.Text.Contains("dbo.Node", StringComparison.Ordinal));
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenSmallInputWhoseNodeFragmentsExpandPastThePayloadLimit_WhenInserting_ThenItIsRejectedAndNothingIsStored()
+    {
+        // Every nested LOCATABLE repeats the innermost one's name in its own fragment, so the encoded rows are about
+        // (depth x leaf size) while the input is only about one leaf size.
+        const int depth = 60;
+        int leafSize = (SqlCompositionNodeIndex.MaxPayloadBytes / depth) + (1024 * 1024);
+        string canonicalJson = NestedSections(depth, new string('a', leafSize));
+        canonicalJson.Length.ShouldBeLessThan(SqlCompositionNodeIndex.MaxPayloadBytes / 8);
+        StoredVersion version = await StoredVersionAsync();
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(version.Database);
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(() => InsertCommittedAsync(version, canonicalJson));
+
+        ex.Message.ShouldContain("limit");
+        recorder.Commands.ShouldNotContain(c => c.Text.Contains("dbo.Node", StringComparison.Ordinal));
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenDeepCompositionWithinThePayloadLimit_WhenInserting_ThenEveryNodeIsStored()
+    {
+        const int depth = 60;
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, NestedSections(depth, new string('a', 1024)));
+
+        (await NodesAsync(version)).Count.ShouldBe(depth + 1);
+    }
+
+    [SqlServerFact]
+    public async Task GivenCanceledToken_WhenInserting_ThenItIsObservedBeforeAnySqlAndNothingIsStored()
+    {
+        string canonicalJson = OpenEhrJson.Serialize(NestedComposition().Composition);
+        StoredVersion version = await StoredVersionAsync();
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(version.Database);
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await Should.ThrowAsync<OperationCanceledException>(
+                () => SqlCompositionNodeIndex.InsertAsync(
+                    connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, canonicalJson, canceled.Token));
+            await transaction.RollbackAsync();
+        }
+
+        recorder.Commands.ShouldNotContain(c => c.Text.Contains("dbo.Node", StringComparison.Ordinal));
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    /// <summary>A COMPOSITION whose own name text is <paramref name="text"/>.</summary>
+    private static string CompositionWithName(string text) =>
+        $$$"""{"_type":"COMPOSITION","archetype_node_id":"{{{CompositionArchetype}}}","name":{"_type":"DV_TEXT","value":"{{{text}}}"}}""";
+
+    /// <summary>
+    /// A COMPOSITION holding <paramref name="depth"/> SECTIONs nested one inside the next; the innermost is named
+    /// <paramref name="leafText"/>.
+    /// </summary>
+    private static string NestedSections(int depth, string leafText)
+    {
+        var json = new StringBuilder($$"""{"_type":"COMPOSITION","archetype_node_id":"{{CompositionArchetype}}","content":[""");
+        for (int level = 1; level < depth; level++)
+        {
+            json.Append("""{"_type":"SECTION","archetype_node_id":"at0001","items":[""");
+        }
+
+        json.Append($$$"""{"_type":"SECTION","archetype_node_id":"at0001","name":{"_type":"DV_TEXT","value":"{{{leafText}}}"}}""");
+        for (int level = 1; level < depth; level++)
+        {
+            json.Append("]}");
+        }
+
+        return json.Append("]}").ToString();
     }
 
     /// <summary>A COMPOSITION with one content ELEMENT-like node whose archetype_node_id is exactly <paramref name="nodeId"/>.</summary>
