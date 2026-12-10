@@ -665,6 +665,13 @@ public sealed class FhirTargetWriter
 
     private static bool Contradicts(WriteNode node, WriteNode incoming, string name)
     {
+        // A writer link is an identity; its provisional text is a placeholder a literal can spell. Content holding a
+        // link therefore never equals an import, which holds literals only.
+        if (node.ChildrenOf(name).Concat(incoming.ChildrenOf(name)).Any(child => child.Populated && !child.IsReserved && HoldsLink(child)))
+        {
+            return true;
+        }
+
         var element = incoming.ChildrenOf(name)[0].Element!;
         var existingJson = new JsonObject();
         var incomingJson = new JsonObject();
