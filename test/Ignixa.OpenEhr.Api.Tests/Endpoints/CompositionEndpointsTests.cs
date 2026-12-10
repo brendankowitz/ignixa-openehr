@@ -355,6 +355,83 @@ public sealed class CompositionEndpointsTests
     }
 
     [Fact]
+    public async Task GivenAnUnknownEhr_WhenACompositionIsUpdated_Then404()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        await client.UploadEvaluationTemplateAsync();
+        string objectUid = Guid.NewGuid().ToString("D");
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Put,
+            $"{Base}/ehr/{Guid.NewGuid():D}/composition/{objectUid}",
+            Compositions.EvaluationRevised,
+            Header("If-Match", $"\"{objectUid}::ignixa-openehr::1\""));
+
+        (await response.ShouldBeOpenEhrErrorAsync(404)).ShouldBe(OpenEhrProblemResults.EhrNotFoundMessage);
+    }
+
+    [Fact]
+    public async Task GivenAContentUidOfAnotherObject_WhenUpdated_Then400()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string first = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation);
+        string otherUid = $"{Guid.NewGuid():D}::ignixa-openehr::1";
+        string body = Compositions.EvaluationRevised.Replace(
+            "\"_type\": \"COMPOSITION\",",
+            $"\"_type\": \"COMPOSITION\", \"uid\": {{\"_type\": \"OBJECT_VERSION_ID\", \"value\": \"{otherUid}\"}},",
+            StringComparison.Ordinal);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Put, $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(first)}", body, Header("If-Match", $"\"{first}\""));
+
+        body.ShouldContain(otherUid);
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenACompositionThatBreaksAnRmRule_WhenUpdated_Then422()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string first = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Put,
+            $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(first)}",
+            """{"_type":"COMPOSITION","archetype_node_id":"openEHR-EHR-COMPOSITION.minimal.v1"}""",
+            Header("If-Match", $"\"{first}\""));
+
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(422)).Items.ShouldNotBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("DELETE")]
+    public async Task GivenAMalformedAuditHeader_WhenACompositionIsUpdatedOrDeleted_Then400AndNothingIsCommitted(string method)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string first = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation);
+        string uri = method == "PUT" ? $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(first)}" : $"{Base}/ehr/{ehrId}/composition/{first}";
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            new HttpMethod(method),
+            uri,
+            method == "PUT" ? Compositions.EvaluationRevised : null,
+            Header("If-Match", $"\"{first}\""),
+            Header(OpenEhrAuditHeaders.AuditDetailsHeader, "committer.external_ref.id=\"not a uid\""));
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(first)}");
+
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe([OpenEhrAuditHeaders.InvalidAuditDetailsMessage]);
+        read.ETagUid().ShouldBe(first);
+    }
+
+    [Fact]
     public async Task GivenTheLatestVersion_WhenDeleted_Then204WithTheDeletionAsETagAndNoLocation()
     {
         await using OpenEhrFactory factory = Factory();

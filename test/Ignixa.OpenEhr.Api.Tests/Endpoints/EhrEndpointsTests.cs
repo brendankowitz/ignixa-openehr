@@ -245,14 +245,16 @@ public sealed class EhrEndpointsTests
             .ShouldBe(["The request body is not canonical JSON for a EHR_STATUS (at /_type)."]);
     }
 
-    [Fact]
-    public async Task GivenAnEhrStatusThatBreaksAnRmRule_WhenAnEhrIsCreated_Then422()
+    [Theory]
+    [InlineData("POST", "/openehr/v1/ehr")]
+    [InlineData("PUT", "/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398")]
+    public async Task GivenAnEhrStatusThatBreaksAnRmRule_WhenAnEhrIsCreated_Then422(string method, string uri)
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.SendJsonAsync(
-            HttpMethod.Post, "/openehr/v1/ehr", """{"_type":"EHR_STATUS","subject":{"_type":"PARTY_SELF"},"is_queryable":true,"is_modifiable":true}""");
+            new HttpMethod(method), uri, """{"_type":"EHR_STATUS","subject":{"_type":"PARTY_SELF"},"is_queryable":true,"is_modifiable":true}""");
 
         (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(422);
         message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);

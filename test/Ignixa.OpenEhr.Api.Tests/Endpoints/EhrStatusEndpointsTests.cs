@@ -187,6 +187,24 @@ public sealed class EhrStatusEndpointsTests
     }
 
     [Fact]
+    public async Task GivenASubjectThatAnotherEhrHas_WhenTheStatusIsUpdatedToIt_Then409()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage taken = await client.SendJsonAsync(HttpMethod.Post, $"{Base}/ehr", EhrStatuses.WithSubject("ins01"));
+        string ehrId = await client.CreateEhrAsync();
+        string first = await LatestStatusAsync(client, ehrId);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Put, $"{Base}/ehr/{ehrId}/ehr_status", EhrStatuses.WithSubject("ins01"), Header("If-Match", $"\"{first}\""));
+
+        taken.StatusCode.ShouldBe(HttpStatusCode.Created);
+        await response.ShouldBeOpenEhrErrorAsync(409);
+        response.Headers.ETag.ShouldBeNull();
+        (await LatestStatusAsync(client, ehrId)).ShouldBe(first);
+    }
+
+    [Fact]
     public async Task GivenAnEhrStatusThatBreaksAnRmRule_WhenTheStatusIsUpdated_Then422()
     {
         await using OpenEhrFactory factory = Factory();
