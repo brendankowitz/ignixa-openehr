@@ -149,10 +149,11 @@ table on `OpenEhrProblem` through `OpenEhrProblemResults`.
   UUID in its canonical hyphenated form (else 400, naming the parameter); a version uid (`ehr_status/{version_uid}`,
   `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400). `uid_based_id` on the composition read
   is passed on as text: the Application reads either form.
-- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body (over
-  `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before anything reaches Medino. `version_at_time` is read only where the spec declares it: on
-  `/ehr_status/{version_uid}` a version uid given with it is 400 (the Application's answer); `/version/{version_uid}`
-  declares none, so there the uid alone selects and `version_at_time` is ignored.
+- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body
+  (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
+  anything reaches Medino. `version_at_time` is read only where the spec declares it: on
+  `/ehr_status/{version_uid}` a version uid given with it is 400 (the Application's answer);
+  `/version/{version_uid}` declares none, so there the uid alone selects and `version_at_time` is ignored.
 - **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
   `time_committed` are written to the millisecond with their offset. A composition's first commit is always strictly
   after its EHR's creation, so the two never share an instant.
