@@ -57,6 +57,8 @@ public sealed class TemplateCatalogTests
     }
 
     // The stored text is decoded, so its declared encoding is ignored when the catalog parses it, as when it was uploaded.
+    // Upload hands its own parse to the harness's catalog, so a fresh catalog is used: it reads the stored text and
+    // parses it cold.
     [Fact]
     public async Task GivenTemplateDeclaringUtf16_WhenLookingItUp_ThenItIsParsedFromTheStoredText()
     {
@@ -64,10 +66,13 @@ public sealed class TemplateCatalogTests
             CnfFixtures.TemplateXml(MinimalEvaluation), "encoding=\"utf-8\"", "encoding=\"UTF-16\"");
         (await _app.UploadTemplate.HandleAsync(new UploadTemplateCommand(ApplicationHarness.TenantA, xml), CancellationToken.None))
             .IsSuccess.ShouldBeTrue();
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
 
-        OperationalTemplate? found = await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+        OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
 
         found.ShouldNotBeNull().Concept.ShouldBe("Minimal evaluation");
+        store.Reads.ShouldBe([(ApplicationHarness.TenantA, MinimalEvaluationId)]);
     }
 
     // The lookups start together and all wait on the one store read, held open until every one has begun.
