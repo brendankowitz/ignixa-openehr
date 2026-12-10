@@ -454,16 +454,11 @@ internal sealed partial class AqlSqlCompiler
 
     private ValueRef Resolve(AqlIdentifiedPath path)
     {
+        RejectVariablePredicate(path);
         Variable variable = Lookup(path.Variable);
         if (variable.IsEhr)
         {
             return ResolveEhr(path);
-        }
-
-        if (path.Predicate is not null)
-        {
-            throw new AqlNotSupportedException(
-                $"A predicate on the variable {path.Variable} is not supported; put the archetype id in the CONTAINS class expression.");
         }
 
         ImmutableArray<AqlPathSegment> segments = path.Path is null ? [] : path.Path.Segments;
@@ -977,8 +972,20 @@ internal sealed partial class AqlSqlCompiler
     private CompiledAqlQuery Finish(string sql, List<AqlResultColumn> columns, List<AqlProjection> projections, bool isAggregate) =>
         new(sql, _parameters, columns, projections, isAggregate);
 
-    private static string PathKey(AqlIdentifiedPath path) =>
-        path.Variable.ToUpperInvariant() + "/" + path.Path;
+    private static string PathKey(AqlIdentifiedPath path)
+    {
+        RejectVariablePredicate(path);
+        return path.Variable.ToUpperInvariant() + "/" + path.Path;
+    }
+
+    private static void RejectVariablePredicate(AqlIdentifiedPath path)
+    {
+        if (path.Predicate is not null)
+        {
+            throw new AqlNotSupportedException(
+                $"A predicate on the variable {path.Variable} is not supported; put supported root constraints in the FROM class expression.");
+        }
+    }
 
     private AqlProjection Aggregate(AqlAggregate function, List<string> select)
     {
@@ -1030,7 +1037,7 @@ internal sealed partial class AqlSqlCompiler
     private ValueRef CountArgument(AqlIdentifiedPath argument)
     {
         Variable variable = Lookup(argument.Variable);
-        if (variable.IsEhr && argument.Path is null)
+        if (variable.IsEhr && argument.Path is null && argument.Predicate is null)
         {
             return EhrIdValue();
         }
