@@ -18,6 +18,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 public sealed class SqlServerAqlExecutorGuardTests
 {
     private const string Bp = AqlTestData.BloodPressure;
+    private const string Item = "o/data[at0001]/events[at0006]/data[at0003]/items[at0004]";
 
     private static readonly TenantId Tenant = new(1);
 
@@ -139,6 +140,45 @@ public sealed class SqlServerAqlExecutorGuardTests
         AqlExecutionResult result = await ExecuteAsync(aql);
 
         result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain(named, Case.Insensitive);
+        _resolverCalls.ShouldBe(0);
+    }
+
+    /// <summary>
+    /// Paths are typed against the RM before they run. Where a step's type is a family of types (an abstract
+    /// ITEM_STRUCTURE or DATA_VALUE) the attribute must exist on at least one concrete member, so a typo or a step
+    /// that can never be traversed is a named refusal rather than a NULL column that looks like missing data.
+    /// </summary>
+    [Theory]
+    [InlineData("SELECT " + Item + "/value/bogus FROM EHR e CONTAINS OBSERVATION o", "bogus")]
+    [InlineData("SELECT o/name/bogus FROM EHR e CONTAINS OBSERVATION o", "bogus")]
+    [InlineData("SELECT c/name/value/foo FROM EHR e CONTAINS COMPOSITION c", "foo")]
+    [InlineData("SELECT o/data[at0001]/events[at0006]/data[at0003]/items/value/magnitude FROM EHR e CONTAINS OBSERVATION o", "items")]
+    [InlineData("SELECT o/name/value FROM EHR e CONTAINS OBSERVATION o WHERE o/data[at0001]/events[at0006]/data[at0003]/items/value/magnitude > 1", "items")]
+    [InlineData("SELECT o/name/value FROM EHR e CONTAINS OBSERVATION o WHERE o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/bogus = 1", "bogus")]
+    [InlineData("SELECT " + Item + "/value[at0001]/magnitude FROM EHR e CONTAINS OBSERVATION o", "value")]
+    [InlineData("SELECT o/data[at0001]/events/time/value FROM EHR e CONTAINS OBSERVATION o", "events")]
+    public async Task GivenPathThatNoRmTypeCanTraverse_WhenExecuting_ThenNamedNotSupportedWithoutResolving(string aql, string named)
+    {
+        AqlExecutionResult result = await ExecuteAsync(aql);
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain(named, Case.Insensitive);
+        _resolverCalls.ShouldBe(0);
+    }
+
+    /// <summary>A bare object, such as a whole node or a whole repeated attribute, is never projected, ordered or aggregated.</summary>
+    [Theory]
+    [InlineData("SELECT o FROM EHR e CONTAINS OBSERVATION o")]
+    [InlineData("SELECT DISTINCT o FROM EHR e CONTAINS OBSERVATION o")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o ORDER BY o")]
+    [InlineData("SELECT " + Item + " FROM EHR e CONTAINS OBSERVATION o")]
+    [InlineData("SELECT o/data[at0001]/events FROM EHR e CONTAINS OBSERVATION o")]
+    [InlineData("SELECT COUNT(o/data[at0001]/events) FROM EHR e CONTAINS OBSERVATION o")]
+    [InlineData("SELECT MAX(" + Item + ") FROM EHR e CONTAINS OBSERVATION o")]
+    public async Task GivenBareObjectProjection_WhenExecuting_ThenNamedNotSupportedWithoutResolving(string aql)
+    {
+        AqlExecutionResult result = await ExecuteAsync(aql);
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("bare object", Case.Insensitive);
         _resolverCalls.ShouldBe(0);
     }
 

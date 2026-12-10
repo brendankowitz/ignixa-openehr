@@ -39,12 +39,17 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </para>
 /// <para>
 /// Only paths that are projected (selected, aggregated or ordered on) join their node chain into the main row
-/// source, so only they multiply rows and give a row one occurrence of a repeated element such as an event. Each
-/// WHERE leaf (a comparison, <c>LIKE</c>, <c>EXISTS</c> or <c>MATCHES</c> over one path) is instead a correlated
+/// source, so only they multiply rows and give a row one occurrence of a repeated element such as an event. A WHERE
+/// condition (a comparison, <c>LIKE</c>, <c>EXISTS</c> or <c>MATCHES</c> over one path) is instead a correlated
 /// <c>EXISTS</c> over its own chain: it asks whether some occurrence satisfies it, and <c>NOT</c> asks whether none
-/// does. A leaf whose chain is also projected reuses the projected chain, so it tests the occurrence the row shows.
-/// Two leaves on a chain that is not projected are independent existentials; the same occurrence is shared only
-/// through projection.
+/// does. A condition whose chain is also projected reuses the projected chain, so it tests the occurrence the row
+/// shows. NOT-free conditions ANDed together that reach the same repeated element, and that nothing projects, share one
+/// <c>EXISTS</c> and so one occurrence; see <see cref="AqlSqlCompiler"/>'s correlation notes.
+/// </para>
+/// <para>
+/// Paths are typed against the RM before they run (<see cref="AqlRmPathType"/>), a bare object (a whole node or a
+/// repeated attribute) is never selected, ordered on or aggregated, and a path or an AND that has no single meaning is
+/// refused with a named reason rather than answered with NULL or a guess.
 /// </para>
 /// </remarks>
 internal sealed partial class AqlSqlCompiler
@@ -64,7 +69,10 @@ internal sealed partial class AqlSqlCompiler
     private readonly List<string> _orderNodes = [];
     private readonly Dictionary<string, string> _chains = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ValueRef> _scalars = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _repeated = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _logical = new(StringComparer.Ordinal);
     private LeafScope? _leaf;
+    private OperandTrace? _trace;
     private int _aliasCounter;
     private string _ehr = string.Empty;
 
@@ -470,30 +478,19 @@ internal sealed partial class AqlSqlCompiler
         string node = variable.Alias;
         string pendingRelative = string.Empty;
         List<string> tail = [];
-        RmTypeInfo? current = variable.Type;
+        AqlRmPathType current = AqlRmPathType.Of(variable.Type!);
+        bool bare = false;
         for (int i = 0; i < segments.Length; i++)
         {
             AqlPathSegment segment = segments[i];
-            RmAttributeInfo? attribute = current?.FindAttribute(segment.Attribute);
-            if (current is { IsAbstract: false } && attribute is null)
-            {
-                throw new AqlNotSupportedException($"'{segment.Attribute}' is not an attribute of {current.RmName}.");
-            }
-
-            RmTypeInfo? next = TypeOf(attribute);
+            (AqlRmPathType next, bool multiple) = current.Advance(segment.Attribute, segment.Predicate is not null);
             if (segment.Predicate is { } predicate)
             {
-                if (next is not null && !next.Conforms("LOCATABLE"))
-                {
-                    throw new AqlNotSupportedException($"'{segment.Attribute}' is of type {next.RmName}, which has no archetype node id to put a predicate on.");
-                }
-
-                node = Chain(node, pendingRelative + "/" + segment.Attribute + "[" + PredicateNodeId(segment, predicate) + "]");
+                node = Chain(node, pendingRelative + "/" + segment.Attribute + "[" + PredicateNodeId(segment, predicate) + "]", multiple);
                 pendingRelative = string.Empty;
             }
             else
             {
-                bool multiple = attribute?.IsContainer == true;
                 if (i < segments.Length - 1 && multiple)
                 {
                     throw new AqlNotSupportedException(
@@ -502,7 +499,7 @@ internal sealed partial class AqlSqlCompiler
 
                 if (i < lastPredicated)
                 {
-                    if (next is null || next.Conforms("LOCATABLE"))
+                    if (next.IsOpen || next.HasLocatable)
                     {
                         throw new AqlNotSupportedException(
                             $"'{segment.Attribute}' is a locatable step followed by a predicated step; it needs its own archetype node id predicate.");
@@ -513,21 +510,42 @@ internal sealed partial class AqlSqlCompiler
                 else
                 {
                     tail.Add(segment.Attribute);
+                    bare = multiple || next.HasLocatable;
                 }
             }
 
             current = next;
         }
 
-        return tail.Count == 0 ? WholeNode(node) : ScalarAt(node, tail);
+        if (tail.Count == 0)
+        {
+            return WholeNode(node);
+        }
+
+        ValueRef scalar = ScalarAt(node, tail);
+        return bare ? scalar with { Shape = ValueShape.Bare } : scalar;
     }
 
     private static ValueRef WholeNode(string node) => new(
         $"{node}.JsonFragment",
         $"CASE WHEN {node}.Ordinal IS NULL THEN NULL ELSE 5 END",
         NoOwnerType,
-        IsNode: true,
+        ValueShape.Node,
         $"CONCAT({node}.EhrId, N'/', {node}.ObjectUid, N'/', {node}.TrunkVersion, N'/', {node}.Ordinal)");
+
+    /// <summary>
+    /// Resolves a path that is selected or ordered on. A bare object (a whole node, a repeated attribute or a locatable
+    /// attribute) is refused: its JSON is not a value a row can be compared or ordered by.
+    /// </summary>
+    private ValueRef Projected(AqlIdentifiedPath path)
+    {
+        ValueRef reference = Resolve(path);
+        return reference.Shape == ValueShape.Scalar ? reference : throw BareObject(path);
+    }
+
+    private static AqlNotSupportedException BareObject(AqlIdentifiedPath path) =>
+        new($"{path.Variable}{(path.Path is null ? string.Empty : "/" + path.Path)} is a bare object (a whole node, a repeated attribute or a locatable attribute) and cannot be selected, ordered or aggregated; "
+            + $"select a scalar or data value path such as {path.Variable}/name/value.");
 
     private ValueRef ResolveEhr(AqlIdentifiedPath path)
     {
@@ -538,23 +556,6 @@ internal sealed partial class AqlSqlCompiler
 
         EnsureEhrIdPath([.. path.Path.Segments.Select(s => (s.Attribute, s.Predicate))]);
         return EhrIdValue();
-    }
-
-    private static RmTypeInfo? TypeOf(RmAttributeInfo? attribute)
-    {
-        if (attribute is null)
-        {
-            return null;
-        }
-
-        string name = attribute.RmTypeName;
-        int generic = name.IndexOf('<', StringComparison.Ordinal);
-        if (generic >= 0)
-        {
-            name = name[..generic];
-        }
-
-        return RmTypeRegistry.TryGet(name, out RmTypeInfo? info) ? info : null;
     }
 
     private string PredicateNodeId(AqlPathSegment segment, AqlPredicate predicate)
@@ -568,33 +569,43 @@ internal sealed partial class AqlSqlCompiler
         return NodeId(predicate.ArchetypeNodeId, "node id predicate");
     }
 
-    private string Chain(string parent, string relative)
+    private string Chain(string parent, string relative, bool repeated)
     {
         string key = parent + "\0" + relative;
-        if (_chains.TryGetValue(key, out string? existing) || (_leaf?.Chains.TryGetValue(key, out existing) ?? false))
+        if (_chains.TryGetValue(key, out string? existing))
         {
             return existing;
         }
 
-        string alias = NewAlias("k");
-        string join =
-            $"LEFT JOIN dbo.Node AS {alias} ON {SameVersionAs(alias, parent)} AND {alias}.ParentOrdinal = {parent}.Ordinal "
-            + $"AND {alias}.ArchetypePath = CASE WHEN {parent}.ParentOrdinal IS NULL THEN N'' ELSE {parent}.ArchetypePath END + {Text(relative)}";
         if (_leaf is { } leaf)
         {
-            leaf.Joins.Add(join);
-            leaf.Chains[key] = alias;
-            leaf.Aliases.Add(alias);
-        }
-        else
-        {
-            _joins.Add(join);
-            _orderNodes.Add(alias);
-            _chains[key] = alias;
+            if (!leaf.Chains.TryGetValue(key, out existing))
+            {
+                existing = NewAlias("k");
+                leaf.Joins.Add((existing, ChainJoin(existing, parent, relative)));
+                leaf.Chains[key] = existing;
+                leaf.Aliases.Add(existing);
+                _logical[existing] = LogicalOf(parent) + "\0" + relative;
+                if (repeated)
+                {
+                    _repeated.Add(existing);
+                }
+            }
+
+            Touch(existing);
+            return existing;
         }
 
+        string alias = NewAlias("k");
+        _joins.Add(ChainJoin(alias, parent, relative));
+        _orderNodes.Add(alias);
+        _chains[key] = alias;
         return alias;
     }
+
+    private string ChainJoin(string alias, string parent, string relative) =>
+        $"LEFT JOIN dbo.Node AS {alias} ON {SameVersionAs(alias, parent)} AND {alias}.ParentOrdinal = {parent}.Ordinal "
+        + $"AND {alias}.ArchetypePath = CASE WHEN {parent}.ParentOrdinal IS NULL THEN N'' ELSE {parent}.ArchetypePath END + {Text(relative)}";
 
     /// <summary>
     /// Resolves every projected path before the WHERE clause, so the chains it joins are the shared ones that WHERE
@@ -613,7 +624,7 @@ internal sealed partial class AqlSqlCompiler
                     Resolve(argument);
                     break;
                 case AqlIdentifiedPath path:
-                    Resolve(path);
+                    Projected(path);
                     break;
             }
         }
@@ -622,7 +633,7 @@ internal sealed partial class AqlSqlCompiler
         {
             foreach (AqlOrderBy order in _query.OrderBy)
             {
-                Resolve(order.Path);
+                Projected(order.Path);
             }
         }
     }
@@ -635,7 +646,10 @@ internal sealed partial class AqlSqlCompiler
     private string Leaf(Func<string> test)
     {
         var scope = new LeafScope();
+        OperandTrace? outer = _trace;
+        var trace = new OperandTrace();
         _leaf = scope;
+        _trace = trace;
         string text;
         try
         {
@@ -644,19 +658,33 @@ internal sealed partial class AqlSqlCompiler
         finally
         {
             _leaf = null;
+            _trace = outer;
         }
 
-        return scope.Joins.Count == 0
+        outer?.Keys.UnionWith(trace.Keys);
+        return Witnessed(scope, trace.Aliases, text);
+    }
+
+    private string Witnessed(LeafScope scope, HashSet<string> aliases, string text)
+    {
+        string[] joins = [.. scope.Joins.Where(j => aliases.Contains(j.Alias)).Select(j => " " + j.Sql)];
+        return joins.Length == 0
             ? text
-            : $"EXISTS (SELECT 1 FROM (SELECT 1 AS o) AS {NewAlias("g")}{string.Concat(scope.Joins.Select(j => " " + j))} WHERE {text})";
+            : $"EXISTS (SELECT 1 FROM (SELECT 1 AS o) AS {NewAlias("g")}{string.Concat(joins)} WHERE {text})";
     }
 
     private ValueRef ScalarAt(string node, List<string> tail)
     {
         string key = node + "\0" + string.Join('.', tail);
-        if (_scalars.TryGetValue(key, out ValueRef? existing) || (_leaf?.Scalars.TryGetValue(key, out existing) ?? false))
+        if (_scalars.TryGetValue(key, out ValueRef? existing))
         {
             return existing;
+        }
+
+        if (_leaf is { } scope && scope.Scalars.TryGetValue(key, out (ValueRef Reference, string Alias) hit))
+        {
+            Touch(hit.Alias);
+            return hit.Reference;
         }
 
         string alias = NewAlias("a");
@@ -667,13 +695,14 @@ internal sealed partial class AqlSqlCompiler
         string join =
             $"OUTER APPLY (SELECT j.[value] AS v, j.[type] AS t, {owner} AS r FROM OPENJSON({node}.JsonFragment, {Text(parent)}) AS j "
             + $"WHERE j.[key] COLLATE {Bin2} = {Text(tail[^1])}) AS {alias}";
-        var reference = new ValueRef($"{alias}.v", $"{alias}.t", $"{alias}.r", IsNode: false, null);
+        var reference = new ValueRef($"{alias}.v", $"{alias}.t", $"{alias}.r", ValueShape.Scalar, null);
 
         // A scalar reads one node's JSON and yields at most one row, so it only belongs to a leaf when its node does.
         if (_leaf is { } leaf && leaf.Aliases.Contains(node))
         {
-            leaf.Joins.Add(join);
-            leaf.Scalars[key] = reference;
+            leaf.Joins.Add((alias, join));
+            leaf.Scalars[key] = (reference, alias);
+            Touch(alias);
         }
         else
         {
@@ -696,13 +725,19 @@ internal sealed partial class AqlSqlCompiler
 
     private string Condition(AqlCondition condition) => condition switch
     {
-        AqlAnd and => "(" + string.Join(" AND ", and.Operands.Select(Condition)) + ")",
+        AqlAnd and => Conjunction(and),
         AqlOr or => "(" + string.Join(" OR ", or.Operands.Select(Condition)) + ")",
         AqlNot not => "(NOT " + Condition(not.Operand) + ")",
-        AqlExists exists => Leaf(() => Exists(exists.Path)),
-        AqlComparison comparison => Leaf(() => Comparison(comparison.Left, comparison.Operator, Operand(comparison.Right))),
-        AqlLike like => Leaf(() => Like(like)),
-        AqlMatches matches => Leaf(() => "(" + string.Join(" OR ", matches.Values.Select(v => Comparison(matches.Left, AqlComparisonOperator.Equal, Operand(v)))) + ")"),
+        _ => Leaf(() => LeafTest(condition)),
+    };
+
+    /// <summary>The unwrapped test of one leaf condition, over whatever scope is current.</summary>
+    private string LeafTest(AqlCondition condition) => condition switch
+    {
+        AqlExists exists => Exists(exists.Path),
+        AqlComparison comparison => Comparison(comparison.Left, comparison.Operator, Operand(comparison.Right)),
+        AqlLike like => Like(like),
+        AqlMatches matches => "(" + string.Join(" OR ", matches.Values.Select(v => Comparison(matches.Left, AqlComparisonOperator.Equal, Operand(v)))) + ")",
         _ => throw new AqlNotSupportedException($"The condition {condition} is not supported."),
     };
 
@@ -828,7 +863,7 @@ internal sealed partial class AqlSqlCompiler
             else
             {
                 var path = (AqlIdentifiedPath)column.Expression;
-                ValueRef reference = Resolve(path);
+                ValueRef reference = Projected(path);
                 resultColumns.Add(new AqlResultColumn(name, path.Path is null ? null : "/" + path.Path));
                 projections.Add(new AqlProjection(AqlProjectionKind.Scalar, string.Empty));
                 selectedPaths.Add((PathKey(path), reference));
@@ -861,7 +896,7 @@ internal sealed partial class AqlSqlCompiler
             }
         }
 
-        ValueRef Distinct(int index) => new($"d.v{index}", $"d.t{index}", $"d.r{index}", IsNode: false, null);
+        ValueRef Distinct(int index) => new($"d.v{index}", $"d.t{index}", $"d.r{index}", ValueShape.Scalar, null);
 
         foreach (AqlOrderBy order in _query.OrderBy)
         {
@@ -879,7 +914,7 @@ internal sealed partial class AqlSqlCompiler
             }
             else
             {
-                AddOrderKey(Resolve(order.Path), direction);
+                AddOrderKey(Projected(order.Path), direction);
             }
         }
 
@@ -954,9 +989,14 @@ internal sealed partial class AqlSqlCompiler
         string name = function.Function == AqlAggregateFunction.Min ? "MIN" : "MAX";
         AqlIdentifiedPath argument = function.Argument!;
         ValueRef target = Resolve(argument);
-        if (target.IsNode || (Lookup(argument.Variable).IsEhr))
+        if (target.Shape != ValueShape.Scalar)
         {
-            throw new AqlNotSupportedException($"{name} of a whole object is not supported; select a scalar path such as {argument.Variable}/name/value.");
+            throw new AqlNotSupportedException($"{name} of a bare object is not supported. " + BareObject(argument).Message);
+        }
+
+        if (Lookup(argument.Variable).IsEhr)
+        {
+            throw new AqlNotSupportedException($"{name} of the EHR is not supported; select a scalar path such as {argument.Variable}/ehr_id/value.");
         }
 
         // Seven columns: the number, text and instant extremes, then how many numbers, strings, instants and others
@@ -982,10 +1022,11 @@ internal sealed partial class AqlSqlCompiler
             return EhrIdValue();
         }
 
-        return Resolve(argument);
+        ValueRef reference = Resolve(argument);
+        return reference.Shape == ValueShape.Bare ? throw BareObject(argument) : reference;
     }
 
-    private ValueRef EhrIdValue() => new($"LOWER(CONVERT(nvarchar(36), {_ehr}.EhrId))", "1", NoOwnerType, IsNode: false, null);
+    private ValueRef EhrIdValue() => new($"LOWER(CONVERT(nvarchar(36), {_ehr}.EhrId))", "1", NoOwnerType, ValueShape.Scalar, null);
 
     // ----- Parameters and aliases ------------------------------------------------------------------------------
 
@@ -1011,21 +1052,44 @@ internal sealed partial class AqlSqlCompiler
     private string Instant(DateTimeOffset value) =>
         AddParameter(n => new SqlParameter(n, SqlDbType.DateTimeOffset) { Scale = 7, Value = value });
 
-    /// <summary>The joins one WHERE leaf adds on top of the projected chains.</summary>
+    /// <summary>The joins of one scope of WHERE leaves, each keyed by the alias it defines, in the order they must run.</summary>
     private sealed class LeafScope
     {
-        public List<string> Joins { get; } = [];
+        public List<(string Alias, string Sql)> Joins { get; } = [];
 
         public Dictionary<string, string> Chains { get; } = new(StringComparer.Ordinal);
 
-        public Dictionary<string, ValueRef> Scalars { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, (ValueRef Reference, string Alias)> Scalars { get; } = new(StringComparer.Ordinal);
 
         public HashSet<string> Aliases { get; } = new(StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// What one condition touched in the scope it compiled in: the aliases it needs joined, and the repeated chains, by
+    /// scope-independent identity, whose occurrence it tests.
+    /// </summary>
+    private sealed class OperandTrace
+    {
+        public HashSet<string> Aliases { get; } = new(StringComparer.Ordinal);
+
+        public HashSet<string> Keys { get; } = new(StringComparer.Ordinal);
+    }
+
+    private enum ValueShape
+    {
+        /// <summary>A JSON value that can be compared, ordered and aggregated.</summary>
+        Scalar,
+
+        /// <summary>A whole node; it can be counted, but its JSON is not a value to select or order by.</summary>
+        Node,
+
+        /// <summary>A whole repeated or locatable attribute, which only EXISTS can test.</summary>
+        Bare,
+    }
+
     private sealed record Variable(string Alias, bool IsEhr, bool InsideOr, RmTypeInfo? Type);
 
-    private sealed record ValueRef(string V, string T, string R, bool IsNode, string? NodeKey);
+    private sealed record ValueRef(string V, string T, string R, ValueShape Shape, string? NodeKey);
 
     private sealed class Witness(string alias, AqlClassExpression expression)
     {

@@ -210,7 +210,7 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
         (await NamesAsync(magnitude + " matches {100, 7}")).ShouldBe(["n100"]);
         (await NamesAsync(text + " matches {'120.5', $x}", new() { ["x"] = "y" })).ShouldBe(["text"]);
         (await NamesAsync(magnitude + " = 100 OR " + flag + " = false")).ShouldBe(["n100", "n120.5"]);
-        (await NamesAsync(magnitude + " >= 100 AND NOT " + flag + " = true")).ShouldBe(["n120.5"]);
+        (await NamesAsync(magnitude + " >= 100 AND NOT c/name/value = 'n100'")).ShouldBe(["n120.5"]);
         (await NamesAsync(text + " LIKE '12?.*'")).ShouldBe(["text"]);
         (await NamesAsync(text + " LIKE '12%'")).ShouldBeEmpty();
     }
@@ -260,18 +260,17 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
     }
 
     [SqlServerFact]
-    public async Task GivenWholeNodeSelection_WhenSelectingAVariable_ThenItsCanonicalJsonIsReturned()
+    public async Task GivenAnObjectValuedAttribute_WhenSelectingIt_ThenItsCanonicalJsonIsReturned()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
         await NewEhrWithAsync(store, Tenant, Composition("bp", BloodPressureObservation(("2026-01-01T10:00:00Z", 120, 80))));
 
-        AqlExecutionResult result = await ExecuteAsync(database, "SELECT o, o/" + ItemPath("at0004") + "/value" + FromBp);
+        AqlExecutionResult result = await ExecuteAsync(database, "SELECT o/" + ItemPath("at0004") + "/value, o/name" + FromBp);
 
         object?[] row = [.. Values(result).ShouldHaveSingleItem()];
-        JsonElement observation = row[0].ShouldBeOfType<JsonElement>();
-        observation.GetProperty("archetype_node_id").GetString().ShouldBe(BloodPressure);
-        JsonElement quantity = row[1].ShouldBeOfType<JsonElement>();
+        JsonElement quantity = row[0].ShouldBeOfType<JsonElement>();
         quantity.GetProperty("magnitude").GetDouble().ShouldBe(120);
+        row[1].ShouldBeOfType<JsonElement>().GetProperty("value").GetString().ShouldBe("Observation");
     }
 
     [SqlServerFact]

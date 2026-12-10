@@ -11,7 +11,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 /// <summary>
 /// A path that is only tested in WHERE is an existential test of the occurrences it names. It never adds rows to the
-/// result or to COUNT; a path that is also selected or ordered shares the selected occurrence.
+/// result or to COUNT; a path that is also selected or ordered shares the selected occurrence. Tests that AND together
+/// share one occurrence of a repeated step that nothing projects (see <see cref="SqlServerAqlExecutorCorrelationTests"/>).
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class SqlServerAqlExecutorWhereTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
@@ -77,9 +78,10 @@ public sealed class SqlServerAqlExecutorWhereTests(SqlServerTestDatabases databa
         Values(await ExecuteAsync(database, "SELECT " + EventTime + FromBp + " WHERE " + Systolic + " > 100 AND " + Diastolic + " > 85"))
             .ShouldBe([]);
 
-        // Nothing selects the event here, so each test asks whether some event satisfies it, and the row is the observation.
+        // Nothing selects the event here, so both tests must hold for one and the same event: no event is both high
+        // systolic and high diastolic, so the observation does not qualify.
         Values(await ExecuteAsync(database, "SELECT " + Name + FromBp + " WHERE " + Systolic + " > 100 AND " + Diastolic + " > 85"))
-            .ShouldBe([["bp"]]);
+            .ShouldBe([]);
     }
 
     private static IReadOnlyList<IReadOnlyList<object?>> Values(AqlExecutionResult result) =>

@@ -74,7 +74,7 @@ public sealed class SqlServerAqlExecutorResultLimitTests(SqlServerTestDatabases 
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
         await NewEhrWithAsync(store, Tenant, NoteComposition("big", new string('j', 3000)));
-        string aql = "SELECT o/" + ItemPath("at0004") + FromNote;
+        string aql = "SELECT o/" + ItemPath("at0004") + "/value" + FromNote;
 
         Values(await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 1024 * 1024 })).Count.ShouldBe(1);
         (await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 4000 })).ShouldBeOfType<AqlExecutionResult.NotSupported>();

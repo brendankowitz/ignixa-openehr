@@ -1,0 +1,148 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Aql.Ast;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer;
+
+/// <summary>
+/// Which occurrence of a repeated element (an event, an item) the tests of an AND apply to.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A WHERE path that nothing selects is an existential: "some occurrence satisfies this". Two such tests ANDed
+/// together on the same repeated element, such as a systolic and a diastolic test on the events of one blood pressure,
+/// must be satisfied by the same occurrence; separate existentials would let a systolic from one reading and a
+/// diastolic from another qualify an observation that no reading qualifies.
+/// </para>
+/// <para>
+/// So the NOT-free operands of an AND are compiled in one shared scope, where equal chains are one alias. Operands
+/// that share a repeated chain are one component and become one <c>EXISTS</c> over the joins they touch; operands that
+/// share none stay independent. A chain that is projected is not in the scope: the row already fixes its occurrence.
+/// </para>
+/// <para>
+/// A NOT cannot be placed in a component without choosing a meaning: <c>a AND NOT b</c> over one repeated element could
+/// mean "an occurrence that is a and not b" or "some occurrence is a and no occurrence is b", and the two differ. An
+/// operand that contains a NOT therefore keeps its own scope, and one that shares a repeated chain with a sibling is
+/// refused as ambiguous. <c>NOT (a AND b)</c> as a whole is not ambiguous and is supported.
+/// </para>
+/// </remarks>
+internal sealed partial class AqlSqlCompiler
+{
+    private string Conjunction(AqlAnd and)
+    {
+        OperandTrace? outer = _trace;
+        var scope = new LeafScope();
+        List<(string Text, OperandTrace Trace)> positive = [];
+        List<(string Text, OperandTrace Trace)> negated = [];
+        foreach (AqlCondition operand in AndOperands(and))
+        {
+            var trace = new OperandTrace();
+            _trace = trace;
+            try
+            {
+                if (ContainsNot(operand))
+                {
+                    negated.Add((Condition(operand), trace));
+                    continue;
+                }
+
+                _leaf = scope;
+                try
+                {
+                    positive.Add((Positive(operand), trace));
+                }
+                finally
+                {
+                    _leaf = null;
+                }
+            }
+            finally
+            {
+                _trace = outer;
+            }
+        }
+
+        var claimed = new HashSet<string>(positive.SelectMany(p => p.Trace.Keys), StringComparer.Ordinal);
+        foreach ((_, OperandTrace trace) in negated)
+        {
+            if (trace.Keys.Overlaps(claimed))
+            {
+                throw new AqlNotSupportedException(
+                    "An AND combines a condition containing NOT with another condition on the same repeated element (for example the events of an observation); "
+                    + "whether they test the same occurrence or independent ones is ambiguous. Negate the whole conjunction, as in NOT (a AND b), or select the element's path.");
+            }
+
+            claimed.UnionWith(trace.Keys);
+        }
+
+        outer?.Keys.UnionWith(claimed);
+        List<string> parts = [.. Components(positive).Select(c => Witnessed(scope, c.Aliases, string.Join(" AND ", c.Texts)))];
+        parts.AddRange(negated.Select(n => n.Text));
+        return "(" + string.Join(" AND ", parts) + ")";
+    }
+
+    /// <summary>Groups operands that share a repeated chain; an operand that shares none is a component of its own.</summary>
+    private List<(HashSet<string> Aliases, List<string> Texts)> Components(List<(string Text, OperandTrace Trace)> operands)
+    {
+        List<(HashSet<string> Aliases, HashSet<string> Repeated, List<string> Texts)> components = [];
+        foreach ((string text, OperandTrace trace) in operands)
+        {
+            var aliases = new HashSet<string>(trace.Aliases, StringComparer.Ordinal);
+            var repeated = new HashSet<string>(trace.Aliases.Where(_repeated.Contains), StringComparer.Ordinal);
+            List<string> texts = [text];
+            for (int i = components.Count - 1; i >= 0; i--)
+            {
+                if (components[i].Repeated.Overlaps(repeated))
+                {
+                    aliases.UnionWith(components[i].Aliases);
+                    repeated.UnionWith(components[i].Repeated);
+                    texts.InsertRange(0, components[i].Texts);
+                    components.RemoveAt(i);
+                }
+            }
+
+            components.Add((aliases, repeated, texts));
+        }
+
+        return [.. components.Select(c => (c.Aliases, c.Texts))];
+    }
+
+    /// <summary>A condition without NOT, as one test over the current scope: AND and OR of leaf tests.</summary>
+    private string Positive(AqlCondition condition) => condition switch
+    {
+        AqlAnd and => "(" + string.Join(" AND ", and.Operands.Select(Positive)) + ")",
+        AqlOr or => "(" + string.Join(" OR ", or.Operands.Select(Positive)) + ")",
+        _ => LeafTest(condition),
+    };
+
+    private static IEnumerable<AqlCondition> AndOperands(AqlAnd and) =>
+        and.Operands.SelectMany(o => o is AqlAnd inner ? AndOperands(inner) : [o]);
+
+    private static bool ContainsNot(AqlCondition condition) => condition switch
+    {
+        AqlNot => true,
+        AqlAnd and => and.Operands.Any(ContainsNot),
+        AqlOr or => or.Operands.Any(ContainsNot),
+        _ => false,
+    };
+
+    private string LogicalOf(string alias) => _logical.GetValueOrDefault(alias, alias);
+
+    /// <summary>Records that the current condition needs <paramref name="alias"/>, and tests its occurrence if it is repeated.</summary>
+    private void Touch(string alias)
+    {
+        if (_trace is not { } trace)
+        {
+            return;
+        }
+
+        trace.Aliases.Add(alias);
+        if (_repeated.Contains(alias))
+        {
+            trace.Keys.Add(LogicalOf(alias));
+        }
+    }
+}
