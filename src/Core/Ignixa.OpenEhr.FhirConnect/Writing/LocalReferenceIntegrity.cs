@@ -40,9 +40,8 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
     // Follow schema types so an unrelated URI or text beginning with '#' is never treated as a Reference.
     public void Collect(JsonObject node, string definition, FhirWriteOrigin origin) => Collect(node, definition, origin, bundleEntry, null);
 
-    private void Collect(JsonObject node, string definition, FhirWriteOrigin origin, BundleReferenceIntegrity.Entry? source, SuppliedBundle? scope)
+    private void Collect(JsonObject node, string definition, FhirWriteOrigin origin, BundleReferenceIntegrity.Entry? source, SuppliedBundle? scope, bool memberResource = false)
     {
-        var memberResource = false;
         if (definition == "Bundle")
         {
             scope = new SuppliedBundle(node, source, issues, origin);
@@ -51,16 +50,8 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         }
         else if (definition == "Bundle.entry" && scope is not null)
         {
-            if (!scope.TryRegister(node, origin, out var member))
-            {
-                return; // Ambiguous wrapper: its claims are cleanup-only and it contributes no edges.
-            }
-
-            if (member is not null)
-            {
-                source = member;
-                memberResource = true;
-            }
+            scope.Register(node, origin);
+            return; // The member owns validation and traversal of its wrapper.
         }
         else if (definition == "Reference")
         {
@@ -163,12 +154,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         bool Keep()
         {
-            foreach (var nested in integrity._nestedBundles ?? [])
-            {
-                nested.Prune();
-            }
-
-            if (integrity._embedded?.Any(keep => !keep()) == true)
+            if (!integrity.KeepChildren())
             {
                 return false;
             }
@@ -187,7 +173,8 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         private readonly JsonObject _root;
         private readonly ICollection<FhirConnectIssue> _issues;
         private readonly BundleReferenceIntegrity _graph;
-        private readonly List<(JsonObject Wrapper, JsonObject Resource, BundleReferenceIntegrity.Entry State)> _members = [];
+        private readonly List<(JsonObject Wrapper, JsonObject Resource, BundleReferenceIntegrity.Entry State, Func<bool> KeepWrapper)> _members = [];
+        private List<(JsonObject Wrapper, Func<bool> Keep)>? _resourceLess;
         private List<JsonObject>? _ambiguousWrappers;
         private readonly FhirWriteOrigin _origin;
         private bool _admitted;
@@ -201,21 +188,15 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         public BundleReferenceIntegrity.Entry Header { get; }
 
-        public bool TryRegister(JsonObject wrapper, FhirWriteOrigin origin, out BundleReferenceIntegrity.Entry? state)
+        public void Register(JsonObject wrapper, FhirWriteOrigin origin)
         {
-            state = null;
-            JsonObject resource;
+            JsonObject? resource;
             string? type, id, claim;
             try
             {
-                if (wrapper["resource"] is not JsonObject child)
-                {
-                    return true; // Resource-less wrappers are not reference targets.
-                }
-
-                resource = child;
-                type = StringField(resource, "resourceType");
-                id = StringField(resource, "id");
+                resource = wrapper["resource"] as JsonObject;
+                type = resource is null ? null : StringField(resource, "resourceType");
+                id = resource is null ? null : StringField(resource, "id");
                 claim = StringField(wrapper, "fullUrl");
             }
             catch (ArgumentException)
@@ -224,7 +205,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 (_ambiguousWrappers ??= []).Add(wrapper);
                 _issues.Add(WriteFailure.Schema("the entry has duplicate members, so it is omitted")
                     .ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry"));
-                return false;
+                return;
             }
 
             if (claim is null && wrapper.ContainsKey("fullUrl"))
@@ -234,10 +215,53 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
 
             var fullUrl = BundleFullUrl.Validate(claim, origin, _issues);
-            state = _graph.Add(type, id, fullUrl);
-            state.WrapperRoot = _root;
-            _members.Add((wrapper, resource, state));
-            return true;
+            var state = resource is null ? null : _graph.Add(type, id, fullUrl);
+            var metadata = new LocalReferenceIntegrity(_issues, state ?? Header);
+            var path = "Bundle.entry.fullUrl";
+            try
+            {
+                if (!MemberAdmission.ValidElement(wrapper, "_fullUrl", origin))
+                {
+                    RejectWrapper();
+                    return;
+                }
+
+                path = "Bundle.entry";
+                metadata.Collect(wrapper, path, origin, state ?? Header, scope: null, memberResource: resource is not null);
+            }
+            catch (ArgumentException)
+            {
+                RejectWrapper();
+                return;
+            }
+
+            if (resource is null)
+            {
+                (_resourceLess ??= []).Add((wrapper, KeepWrapper));
+            }
+            else
+            {
+                state!.WrapperRoot = _root;
+                _members.Add((wrapper, resource, state, KeepWrapper));
+            }
+
+            bool KeepWrapper()
+            {
+                if (!metadata.KeepChildren())
+                {
+                    return false;
+                }
+
+                metadata.Apply(_root);
+                return true;
+            }
+
+            void RejectWrapper()
+            {
+                (_ambiguousWrappers ??= []).Add(wrapper);
+                _issues.Add(WriteFailure.Schema("the entry has malformed wrapper metadata, so it is omitted")
+                    .ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
+            }
         }
 
         public void Prune()
@@ -252,12 +276,26 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 _ambiguousWrappers = null;
             }
 
-            foreach (var (wrapper, resource, state) in _members)
+            foreach (var (wrapper, keep) in _resourceLess ?? [])
+            {
+                if (wrapper.Parent is not null && !keep())
+                {
+                    Remove(wrapper, _root);
+                }
+            }
+
+            foreach (var (wrapper, resource, state, keepWrapper) in _members)
             {
                 if (!_admitted)
                 {
-                    if (MemberAdmission.AdmitMember(resource, _origin, _issues, state,
-                        () => CheckSupplied(resource, (string)resource["resourceType"]!, _origin, _issues, state), wrapper: wrapper)
+                    bool CheckMember()
+                    {
+                        var keepResource = PrepareSupplied(resource, (string)resource["resourceType"]!, _origin, _issues, state);
+                        state.Recheck = () => keepWrapper() && keepResource();
+                        return state.Recheck();
+                    }
+
+                    if (MemberAdmission.AdmitMember(resource, _origin, _issues, state, CheckMember)
                         && state.PublishedFullUrl is null && wrapper.Remove("fullUrl"))
                     {
                         wrapper.Remove("_fullUrl");
@@ -271,7 +309,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
             _admitted = true;
             _graph.Prune();
-            foreach (var (wrapper, _, state) in _members)
+            foreach (var (wrapper, _, state, _) in _members)
             {
                 if (state.Resource is null && wrapper.Parent is not null)
                 {
@@ -279,6 +317,16 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 }
             }
         }
+    }
+
+    private bool KeepChildren()
+    {
+        foreach (var nested in _nestedBundles ?? [])
+        {
+            nested.Prune();
+        }
+
+        return !_rejectedChild && _embedded?.Any(keep => !keep()) != true;
     }
 
     public static IEnumerable<(string Fragment, FhirWriteOrigin Origin, string Path)> MetadataLiterals(WriteNode node)

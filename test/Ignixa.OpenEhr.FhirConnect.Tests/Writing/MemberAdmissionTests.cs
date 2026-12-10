@@ -121,6 +121,28 @@ public class MemberAdmissionTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenMalformedWrapperMetadata_WhenAdmittingMembers_ThenTheUnrelatedSiblingSurvives(bool hasResource)
+    {
+        var wrapper = new JsonObject { ["_fullUrl"] = JsonNode.Parse("""{"id":"a","id":"b"}""") };
+        if (hasResource)
+        {
+            wrapper["resource"] = Patient("absent");
+        }
+
+        var sibling = new JsonObject { ["resourceType"] = "Patient", ["id"] = "q" };
+        var inner = new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection",
+            ["entry"] = new JsonArray(wrapper, new JsonObject { ["resource"] = sibling }) };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(inner, WriterSession.Origin);
+        var result = builder.Build()["entry"].ShouldNotBeNull().AsArray().ShouldHaveSingleItem()!["resource"]!;
+        result["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"].ShouldBeJson(sibling.ToJsonString());
+        session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.fullUrl");
+    }
+
     public static TheoryData<bool, string, bool> ChildCases()
     {
         var cases = new TheoryData<bool, string, bool>();

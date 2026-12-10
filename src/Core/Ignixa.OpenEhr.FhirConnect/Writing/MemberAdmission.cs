@@ -17,7 +17,7 @@ internal sealed class MemberAdmission
     public string? Version { get; }
 
     public static bool AdmitMember(JsonObject resource, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues,
-        BundleReferenceIntegrity.Entry? entry = null, Func<bool>? check = null, string? assignedId = null, JsonObject? wrapper = null,
+        BundleReferenceIntegrity.Entry? entry = null, Func<bool>? check = null, string? assignedId = null,
         bool contained = false)
     {
         var path = "Bundle.entry.resource";
@@ -56,12 +56,6 @@ internal sealed class MemberAdmission
 
                     version = LocalReferenceIntegrity.StringField(meta, "versionId");
                 }
-            }
-
-            path = "Bundle.entry.fullUrl";
-            if (wrapper is not null && !ValidElement(wrapper, "_fullUrl", origin))
-            {
-                return Reject();
             }
 
             path = "Bundle.entry.resource";
@@ -139,7 +133,7 @@ internal sealed class MemberAdmission
             || (value is JsonValue scalar && PrimitiveText.HasJsonKind(type, scalar) && PrimitiveText.IsLexicallyValid(type, scalar)))
         && ValidElement(obj, "_" + name, origin);
 
-    private static bool ValidElement(JsonObject obj, string key, FhirWriteOrigin origin) =>
+    internal static bool ValidElement(JsonObject obj, string key, FhirWriteOrigin origin) =>
         !obj.TryGetPropertyValue(key, out var value) || (value is JsonObject element
             && JsonValueImporter.Import(element, WriteNode.CreateRoot(new WriteJournal(), "Element"), origin) is null && element.Count > 0);
 }
