@@ -11,9 +11,10 @@ namespace Ignixa.OpenEhr.Application.Tests;
 /// <see cref="SynchronizationContext.Post"/> is called, then runs the continuation on the thread pool with this context
 /// current. Code started through <see cref="Run{T}"/> posts its continuations here (an await captures the context current
 /// when it suspends). A post made synchronously by the thread completing an awaited task is recorded with that thread's
-/// id. <see cref="SynchronizationContext.Send"/> is not supported. Thread-safe.
+/// id. An optional probe runs within each post, on the posting thread, before the continuation is queued, to observe what
+/// that thread holds as it posts. <see cref="SynchronizationContext.Send"/> is not supported. Thread-safe.
 /// </summary>
-public sealed class PostRecordingSynchronizationContext : SynchronizationContext
+public sealed class PostRecordingSynchronizationContext(Action? onPost = null) : SynchronizationContext
 {
     private readonly ConcurrentQueue<int> _postingThreads = new();
 
@@ -39,6 +40,7 @@ public sealed class PostRecordingSynchronizationContext : SynchronizationContext
     public override void Post(SendOrPostCallback d, object? state)
     {
         _postingThreads.Enqueue(Environment.CurrentManagedThreadId);
+        onPost?.Invoke();
         ThreadPool.QueueUserWorkItem(_ => Run(() =>
         {
             d(state);

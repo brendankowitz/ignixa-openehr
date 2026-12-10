@@ -35,7 +35,7 @@ internal sealed class MappingOrigins
         return origin.File.Fatal(code, key is null ? origin.Pointer : JsonPointerText.Append(origin.Pointer, key), message);
     }
 
-    private MappingOrigin Find(Mapping mapping) =>
+    internal MappingOrigin Find(Mapping mapping) =>
         _origins.TryGetValue(mapping, out var origin)
             ? origin
             : throw new InvalidOperationException($"mapping '{mapping.Name}' has no recorded origin; every merged mapping must be derived from a registered one");

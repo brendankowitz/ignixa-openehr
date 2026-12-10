@@ -1,0 +1,155 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Buffers;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Ignixa.OpenEhr.FhirConnect.Writing;
+
+/// <summary>Copies only R4 wire properties, before any admission, label snapshot or reference collection.</summary>
+internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+{
+    public JsonObject CopyResource(JsonObject input) => CopyObject(input, null, "Resource", false, out _);
+
+    // A null definition denotes a Resource-valued slot: only there is resourceType a discriminator.
+    private JsonObject CopyObject(JsonObject input, string? definition, string path, bool inMetadata, out bool emptied)
+    {
+        emptied = false;
+        JsonElement raw = default;
+        try
+        {
+            _ = input.Count;
+        }
+        catch (ArgumentException)
+        {
+            // JsonObject cannot enumerate duplicate names. Strip unknown names on the wire, but
+            // preserve duplicate *known* names for the existing ambiguity/cleanup admission rule.
+            raw = JsonSerializer.SerializeToElement(input);
+        }
+
+        var duplicate = raw.ValueKind == JsonValueKind.Object;
+        var resource = definition is null;
+        if (resource)
+        {
+            var type = duplicate
+                ? (raw.TryGetProperty("resourceType", out var rt) && rt.ValueKind == JsonValueKind.String ? rt.GetString() : null)
+                : LocalReferenceIntegrity.StringField(input, "resourceType");
+            if (type is null || !R4Schema.IsConcreteResource(type))
+            {
+                return (JsonObject)input.DeepClone(); // Admission rejects an unknown/missing resource type.
+            }
+
+            definition = path = type;
+        }
+
+        if (!duplicate)
+        {
+            var copy = new JsonObject();
+            foreach (var (key, value) in input)
+            {
+                if (TryCopyField(key, value, out var projected))
+                {
+                    copy.Add(key, projected);
+                }
+            }
+
+            emptied = copy.Count == 0 && input.Count != 0;
+            return copy;
+        }
+
+        var buffer = new ArrayBufferWriter<byte>();
+        var repeatedNames = raw.EnumerateObject().Select(p => p.Name).CountBy(name => name, StringComparer.Ordinal)
+            .Where(pair => pair.Value > 1).Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
+        var anyRetained = false;
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (var property in raw.EnumerateObject())
+            {
+                if (TryCopyField(property.Name, JsonNode.Parse(property.Value.GetRawText()), out var projected, repeatedNames.Contains(property.Name)))
+                {
+                    anyRetained = true;
+                    writer.WritePropertyName(property.Name);
+                    JsonSerializer.Serialize(writer, projected);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+
+        emptied = !anyRetained;
+        return JsonNode.Parse(buffer.WrittenSpan)!.AsObject();
+
+        bool TryCopyField(string key, JsonNode? value, out JsonNode? projected, bool repeated = false)
+        {
+            if (resource && key == "resourceType")
+            {
+                projected = value?.DeepClone();
+                return true;
+            }
+
+            var metadata = key.StartsWith('_');
+            var name = metadata ? key[1..] : key;
+            if (R4Schema.ElementForJsonKey(definition!, name) is not { } field || (metadata && !R4Schema.IsPrimitive(field.Type)))
+            {
+                issues.Add(WriteFailure.Schema("a supplied property is not an R4 element at this position and was omitted")
+                    .ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
+                projected = null;
+                return false;
+            }
+
+            var childDefinition = metadata ? "Element" : field.Element.HoldsResources ? null
+                : R4Schema.IsPrimitive(field.Type) ? string.Empty : R4Schema.ChildDefinitionPath(definition!, field.Element, field.Type);
+            projected = CopyValue(value, childDefinition, path + "." + key, inMetadata || metadata, out var strippedAll,
+                aligned: metadata && field.Element.IsCollection);
+            // A single unknown-only companion disappears. A repeated known name must reach
+            // admission twice, even if neither occurrence has content after projection.
+            return repeated || !((inMetadata || metadata) && strippedAll);
+        }
+    }
+
+    private JsonNode? CopyValue(JsonNode? value, string? definition, string path, bool inMetadata, out bool emptied, bool aligned = false)
+    {
+        emptied = false;
+        if (value is JsonValue scalar)
+        {
+            // A CLR-backed JsonValue can serialize as an object or array; inspect its wire shape.
+            value = scalar.DeepClone();
+        }
+
+        if (value is JsonObject obj)
+        {
+            return CopyObject(obj, definition, path, inMetadata, out emptied);
+        }
+
+        if (value is not JsonArray array)
+        {
+            return value;
+        }
+
+        var result = new JsonArray();
+        var removed = false;
+        foreach (var item in array)
+        {
+            var copy = CopyValue(item, item is JsonArray ? string.Empty : definition, path, inMetadata, out var strippedAll);
+            if (inMetadata && strippedAll)
+            {
+                removed = true;
+                if (aligned)
+                {
+                    result.Add((JsonNode?)null); // Preserve its index in the corresponding primitive array.
+                }
+            }
+            else
+            {
+                result.Add(copy);
+            }
+        }
+
+        emptied = removed && result.All(item => item is null);
+        return result;
+    }
+}

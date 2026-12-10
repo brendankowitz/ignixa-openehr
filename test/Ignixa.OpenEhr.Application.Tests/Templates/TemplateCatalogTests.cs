@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Collections.Concurrent;
 using System.Text;
 using System.Xml;
 using Ignixa.OpenEhr.Application.Templates;
@@ -192,7 +193,7 @@ public sealed class TemplateCatalogTests
     {
         var store = new CountingTemplateStore(_app.Store);
         var catalog = new TemplateCatalog(store, _app.Options);
-        var upload = new UploadTemplateHandler(store, _app.Time, catalog);
+        var upload = new UploadTemplateHandler(store, _app.Time, catalog, _app.Options);
         await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
 
         OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
@@ -207,7 +208,7 @@ public sealed class TemplateCatalogTests
     {
         var store = new CountingTemplateStore(_app.Store);
         var catalog = new TemplateCatalog(store, _app.Options);
-        var upload = new UploadTemplateHandler(store, _app.Time, catalog);
+        var upload = new UploadTemplateHandler(store, _app.Time, catalog, _app.Options);
         await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
 
         OperationalTemplate? inB = await catalog.GetAsync(ApplicationHarness.TenantB, MinimalEvaluationId, CancellationToken.None);
@@ -225,7 +226,7 @@ public sealed class TemplateCatalogTests
         await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, MinimalEvaluation);
         string other = OptText.ReplaceFirst(
             CnfFixtures.TemplateXml(MinimalEvaluation), "<concept>Minimal evaluation</concept>", "<concept>Other concept</concept>");
-        var upload = new UploadTemplateHandler(store, _app.Time, catalog);
+        var upload = new UploadTemplateHandler(store, _app.Time, catalog, _app.Options);
 
         OpenEhrResult<TemplateView> result = await upload.HandleAsync(
             new UploadTemplateCommand(ApplicationHarness.TenantA, other), CancellationToken.None);
@@ -246,7 +247,7 @@ public sealed class TemplateCatalogTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         store.Gate = release.Task;
         var catalog = new TemplateCatalog(store, _app.Options);
-        var upload = new UploadTemplateHandler(_app.Store, _app.Time, catalog);
+        var upload = new UploadTemplateHandler(_app.Store, _app.Time, catalog, _app.Options);
         Task<OperationalTemplate?> cold = catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
         await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
 
@@ -309,6 +310,7 @@ public sealed class TemplateCatalogTests
 
         (failure.LineNumber, failure.LinePosition).ShouldBe((line, position));
         failure.Message.ShouldBe(StoredTemplateUnparseableException.FixedMessage);
+        failure.Data.Count.ShouldBe(0);
         failure.InnerException.ShouldBeNull();
         failure.ToString().ShouldNotContain(Marker);
         failure.ToString().ShouldNotContain(templateId);
@@ -390,6 +392,35 @@ public sealed class TemplateCatalogTests
         store.ReadsIn(new TenantId(3)).ShouldBe(2);
     }
 
+    // At a bound of one, the first tenant's cold read is held while upload warms its template, which replaces the load's
+    // entry. Released, the read succeeds, but its load, displaced, gives only its own waiters the template: the warmed
+    // entry stays the one held. Warming the second tenant's template then evicts it, the only entry held, and nothing of
+    // the first tenant's stays resident beyond the bound: its next lookup reads the store and parses again.
+    [Fact]
+    public async Task GivenBoundOfOneAndALoadDisplacedByAWarmThatSucceeds_WhenAnotherTemplateIsWarmed_ThenTheFirstIsReadFromTheStoreAgain()
+    {
+        CountingTemplateStore store = await TemplateInTenantsAsync(2);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.HoldReads(new TenantId(1), release.Task);
+        TemplateCatalog catalog = BoundedCatalog(store, 1);
+        OperationalTemplate warmedFirst = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+        Task<OperationalTemplate?> held = LookUpAsync(catalog, 1);
+        catalog.Warm(new TenantId(1), warmedFirst);
+        release.SetResult();
+        OperationalTemplate loaded = (await held).ShouldNotBeNull();
+        loaded.ShouldNotBeSameAs(warmedFirst);
+        (await LookUpAsync(catalog, 1)).ShouldBeSameAs(warmedFirst);
+        store.ReadsIn(new TenantId(1)).ShouldBe(1);
+
+        catalog.Warm(new TenantId(2), TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml()));
+
+        OperationalTemplate reloaded = (await LookUpAsync(catalog, 1)).ShouldNotBeNull();
+        store.ReadsIn(new TenantId(1)).ShouldBe(2);
+        reloaded.ShouldNotBeSameAs(warmedFirst);
+        reloaded.ShouldNotBeSameAs(loaded);
+        reloaded.TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+    }
+
     // A load gives its waiters its template and is held in one step, under the catalog's lock, and its waiters resume
     // only after, off the load's thread. The lookup is made with no synchronization context, so nothing but that keeps
     // its continuation, run as it returns, off the lock: there another thread warms a second tenant's template, which
@@ -449,6 +480,48 @@ public sealed class TemplateCatalogTests
 
             (await lookup.WaitAsync(guard)).ShouldNotBeNull().TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
             context.PostingThreads.ShouldNotContain(store.ReadingThreads.Single());
+        }
+        finally
+        {
+            // A failed run must not leave the read's thread held.
+            release.Set();
+        }
+    }
+
+    // As above, but the caller itself awaits the lookup under the context, with a token that cannot be canceled, so the
+    // context is posted to at least once: the caller's own continuation. A lookup that handed the caller the load's
+    // shared task, or awaited it on the caller's context, would have the load's thread post while it completes the load,
+    // under the catalog's lock. Each post therefore probes the lock: it warms another tenant's template from another
+    // thread, which takes the lock, and records whether that warm got through. Guard only bounds a failure.
+    [Fact]
+    public async Task GivenCallerAwaitingTheLookupUnderASynchronizationContext_WhenItsLoadCompletes_ThenEveryPostIsMadeWithTheCatalogUnlocked()
+    {
+        TimeSpan guard = TimeSpan.FromSeconds(10);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var store = new SynchronouslyBlockingTemplateStore(_app.Store, entered, release);
+        var catalog = new TemplateCatalog(store, _app.Options);
+        OperationalTemplate warmed = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+        var warmsGotThrough = new ConcurrentQueue<bool>();
+        var context = new PostRecordingSynchronizationContext(() =>
+        {
+            // A thread of its own: a task waited on could be run inline on the posting thread, which may hold the lock.
+            var warm = new Thread(() => catalog.Warm(ApplicationHarness.TenantB, warmed));
+            warm.Start();
+            warmsGotThrough.Enqueue(warm.Join(guard));
+        });
+        try
+        {
+            Task<OperationalTemplate?> lookup = context.Run(
+                async () => await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None));
+            (await Task.Run(() => entered.Wait(guard))).ShouldBeTrue();
+            lookup.IsCompleted.ShouldBeFalse();
+
+            release.Set();
+
+            (await lookup.WaitAsync(4 * guard)).ShouldNotBeNull().TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+            warmsGotThrough.ShouldNotBeEmpty();
+            warmsGotThrough.ShouldAllBe(gotThrough => gotThrough);
         }
         finally
         {

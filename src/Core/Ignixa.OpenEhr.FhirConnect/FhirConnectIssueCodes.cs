@@ -41,7 +41,7 @@ public static class FhirConnectIssueCodes
     /// <summary>Two accepted files declare the same <c>metadata.name</c> (models and extensions share one namespace, contexts another); neither is usable.</summary>
     public const string DuplicateName = "duplicate-name";
 
-    /// <summary>A context names a model, extension or context that no file declares.</summary>
+    /// <summary>A context names a missing dependency, or a local FHIR Reference has no unambiguous emitted target.</summary>
     public const string UnresolvedReference = "unresolved-reference";
 
     /// <summary>A context breaks a context or sub-context rule (start, extends, slots, scope, cycles).</summary>
@@ -58,4 +58,46 @@ public static class FhirConnectIssueCodes
 
     /// <summary>A template id is mapped by more than one root context, so none is chosen.</summary>
     public const string AmbiguousTemplate = "ambiguous-template";
+
+    /// <summary>A FHIR path to write is malformed or uses a construct the writer does not support (functions other than <c>ofType</c>, <c>as</c> and <c>where</c>, indexers, operators, variables).</summary>
+    public const string FhirPath = "fhir-path";
+
+    /// <summary>A write does not fit the FHIR R4 schema: an unknown resource type or element, an incompatible type, a choice element without a type, or a value of the wrong shape.</summary>
+    public const string FhirSchema = "fhir-schema";
+
+    /// <summary>A write would replace or contradict content already written: a populated singleton, a different primitive value, or a conflicting key of a merged value.</summary>
+    public const string FhirConflict = "fhir-conflict";
+
+    /// <summary>A security label could not be written. Its resource cannot be emitted; fidelity is Unmapped.</summary>
+    public const string ResourceWithheld = "resource-withheld";
+
+    /// <summary>Fatal: no root context maps the template id given to the engine.</summary>
+    public const string TemplateNotFound = "template-not-found";
+
+    /// <summary>Fatal: the conversion options request a FHIR version other than R4.</summary>
+    public const string UnsupportedFhirVersion = "unsupported-fhir-version";
+
+    /// <summary>
+    /// An openEHR path of a mapping or condition cannot be evaluated: it does not parse, uses an unknown variable, or names
+    /// an RM attribute that none of the nodes it reached has (a path that only finds no data is not an issue).
+    /// </summary>
+    public const string UnresolvedPath = "unresolved-path";
+
+    /// <summary>A mapping construct or a combination of source and target that the v0.1 engine does not execute; nothing is written for it.</summary>
+    public const string UnsupportedConstruct = "unsupported-construct";
+
+    /// <summary>
+    /// The data-type converter (C-DT@1) could not carry a value, or carried it with losses;
+    /// <see cref="FhirConnectIssue.DataTypeIssue"/> holds the converter's issue.
+    /// </summary>
+    public const string DataType = "data-type";
+
+    /// <summary>No FHIR type can be chosen for a value at a choice element (no explicit cast or type hint, and no preferred type the choice allows).</summary>
+    public const string AmbiguousType = "ambiguous-type";
+
+    /// <summary>An ELEMENT has a null flavour instead of a value, and its target has no place for a data-absent reason.</summary>
+    public const string NullFlavour = "null-flavour";
+
+    /// <summary>A mapping was skipped for one occurrence: its slot does not hold the slotted model's archetype, or openFHIR's fhirCondition type guard excludes the target.</summary>
+    public const string MappingSkipped = "mapping-skipped";
 }

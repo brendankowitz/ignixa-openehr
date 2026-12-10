@@ -1,0 +1,374 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Ignixa.OpenEhr.FhirConnect.Writing;
+
+/// <summary>One Bundle's reference namespace. Omitted entries keep their identities but never their payloads in the output.</summary>
+internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity.Entry? enclosing = null)
+{
+    private readonly List<Entry> _entries = [];
+    private const int ClaimLimit = 64;
+    internal static FhirConnectIssue ExcessClaimsIssue(FhirWriteOrigin origin) =>
+        WriteFailure.Schema("the entry has too many ambiguous identity claims; the Bundle is withheld")
+            .ToIssue(FhirConnectIssueSeverity.Error, origin, "Bundle.entry");
+    private BundleReferenceIntegrity Root => enclosing?.Root ?? this;
+    public bool CanPublish { get; private set; } = true;
+    private readonly List<Edge>? _unresolved = enclosing?.AttachNestedScope();
+    private readonly HashSet<(Key Claim, string? Version)> _admitted = [];
+
+    public Entry Add(string? type, string? id, BundleFullUrl? fullUrl)
+    {
+        var entry = new Entry(type, id, fullUrl, _admitted, issues, Root);
+        _entries.Add(entry);
+        return entry;
+    }
+
+    // A duplicate property prevents JsonObject lookup. Enumerate the wire claims for cleanup only;
+    // never select one of several spellings as the published identity.
+    public static (string? Type, string? Id, string? FullUrl)[]? OmittedClaims(JsonElement resource, string? overrideId, string? fullUrl) =>
+        Bounded(ResourceClaims(resource, overrideId, [fullUrl]));
+
+    private static IEnumerable<(string? Type, string? Id, string? FullUrl)> ResourceClaims(JsonElement resource, string? overrideId, string?[] urls)
+    {
+        var types = StringClaims(resource, "resourceType");
+        var ids = overrideId is null ? StringClaims(resource, "id") : [overrideId];
+        return from type in types from id in ids from url in urls select (type, id, url);
+    }
+
+    public void AddOmittedWrapper(JsonElement wrapper, FhirWriteOrigin origin)
+    {
+        var urls = StringClaims(wrapper, "fullUrl");
+        var claims = Bounded(wrapper.EnumerateObject().Where(p => p.NameEquals("resource")).Select(p => p.Value)
+            .DefaultIfEmpty().SelectMany(resource => ResourceClaims(resource, null, urls)));
+        if (claims is null)
+        {
+            if (Root.CanPublish)
+            {
+                issues.Add(ExcessClaimsIssue(origin));
+                Root.CanPublish = false;
+            }
+
+            return;
+        }
+
+        foreach (var (type, id, fullUrl) in claims)
+        {
+            AddOmitted(type, id, fullUrl);
+        }
+
+    }
+
+    // Limit enumeration before deduplication: repeating a resource property cannot restart an
+    // unbounded product. Never prune with a truncated claim set.
+    private static T[]? Bounded<T>(IEnumerable<T> claims)
+    {
+        var sample = claims.Take(ClaimLimit + 1).ToArray();
+        return sample.Length <= ClaimLimit ? sample : null;
+    }
+
+    public void AddOmitted(string? type, string? id, string? fullUrl) =>
+        Add(type, id is not null && PrimitiveText.IsValidId(id) ? id : null, BundleFullUrl.CleanupOnly(fullUrl));
+
+    private static string?[] StringClaims(JsonElement obj, string name) => obj.ValueKind == JsonValueKind.Object
+        ? [.. obj.EnumerateObject().Where(p => p.NameEquals(name) && p.Value.ValueKind == JsonValueKind.String)
+            .Select(p => p.Value.GetString()).Distinct(StringComparer.Ordinal).Take(ClaimLimit + 1).DefaultIfEmpty()]
+        : [null];
+
+    // The Bundle header and resource-less wrappers own edges, but never a publication identity.
+    public Entry AddUnidentifiedSource(JsonObject bundle)
+    {
+        var header = new Entry(null, null, null, _admitted, issues, Root, bundle) { Recheck = static () => true };
+        _entries.Add(header);
+        return header;
+    }
+
+    public void Prune()
+    {
+        bool withheld;
+        do
+        {
+            while (PruneUntilNamespaceChanges())
+            {
+                // Rebuild the edge lookup after losing a base or introducing a cleanup claim.
+            }
+
+            // A commitment can belong to a descendant rather than to the source of a dropped
+            // edge. No surviving source is released on the strength of its pre-prune check.
+            withheld = false;
+            foreach (var entry in _entries)
+            {
+                if (entry.Resource is not null && !entry.Recheck!())
+                {
+                    entry.Withhold();
+                    withheld = true;
+                }
+            }
+        }
+        while (withheld);
+    }
+
+    private bool PruneUntilNamespaceChanges()
+    {
+        var lost = _entries.Where(entry => entry.Resource is null).ToList();
+        if (lost.Count == 0 && _unresolved is null)
+        {
+            return false;
+        }
+
+        var bases = _entries.Where(e => e.Resource is not null).Select(e => e.ServiceBase).OfType<string>().CountBy(b => b).ToDictionary();
+        var uniqueBase = bases.Count == 1 ? bases.Keys.First() : null;
+        var known = _entries.SelectMany(entry => entry.Keys()).ToHashSet();
+        var surviving = _entries.Where(entry => entry.Resource is not null).SelectMany(entry => entry.Keys())
+            .CountBy(key => key).ToDictionary();
+
+        // Differently spelled claims that normalize alike are distinct identities. A spelling that
+        // matches neither exactly cannot choose between them, so losing any one of them removes it.
+        var ambiguous = known.Where(key => key.Scope == Namespace.Claim).CountBy(key => Entry.Normalized(key.Text))
+            .Where(group => group.Value > 1).Select(group => group.Key).ToHashSet();
+        _unresolved?.Clear();
+        var incoming = ResolveEdges(known, uniqueBase).ToLookup(x => x.Key, x => (entry: x.Source, edge: x.Edge));
+
+        // A dropped Reference may also be part of a source's committed label. Propagate newly withheld
+        // identities until no more entries are lost; nothing is reinstated and sources need not precede targets.
+        HashSet<Key> processed = [];
+        while (lost.Count != 0)
+        {
+            var affected = lost.SelectMany(entry => entry.Keys())
+                .Where(key => (surviving.GetValueOrDefault(key) == 0 || ambiguous.Contains(key)) && processed.Add(key))
+                .SelectMany(key => incoming[key]).Distinct().ToLookup(x => x.entry, x => x.edge);
+            lost.Clear();
+            foreach (var group in affected)
+            {
+                var entry = group.Key;
+                if (entry.Resource is not { } resource)
+                {
+                    continue;
+                }
+
+                // Position all matching References before removing any enclosing Reference.
+                var drops = group.Select(edge => (edge, location: entry.Locate(edge.Reference, resource)))
+                    .Where(x => x.location.HasValue).ToList();
+                foreach (var (edge, location) in drops)
+                {
+                    var (root, path) = location!.Value;
+                    issues.Add(new WriteFailure(FhirConnectIssueCodes.UnresolvedReference, "Reference to a withheld Bundle entry was omitted")
+                        .ToIssue(FhirConnectIssueSeverity.Warning, edge.Origin, path));
+                    LocalReferenceIntegrity.Remove(edge.Reference, root);
+                }
+
+                if (drops.Count > 0 && !entry.Recheck!())
+                {
+                    foreach (var key in entry.Keys())
+                    {
+                        surviving[key]--;
+                    }
+
+                    entry.Withhold();
+                    if (entry.HasRejectedClaim || (entry.ServiceBase is { } service && --bases[service] == 0))
+                    {
+                        return true;
+                    }
+
+                    lost.Add(entry);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private IEnumerable<(Key Key, Entry Source, Edge Edge)> ResolveEdges(HashSet<Key> known, string? uniqueBase)
+    {
+        foreach (var entry in _entries.Where(e => e.Resource is not null))
+        {
+            foreach (var edge in entry.References)
+            {
+                var serviceBase = edge.ServiceBase ?? entry.ServiceBase ?? uniqueBase;
+                if (Entry.Resolve(edge.Text, serviceBase, known) is { } key && known.Contains(key))
+                {
+                    yield return (key, entry, edge);
+                }
+                else if (_unresolved is not null && Uri.TryCreate(edge.Text, UriKind.Absolute, out _))
+                {
+                    // Only an absolute reference not claimed in this namespace can resolve outside it.
+                    _unresolved.Add(edge with { ServiceBase = serviceBase });
+                }
+            }
+        }
+    }
+
+    // Claim: a fullUrl exactly as written, the identity that admission keeps unique per version.
+    // Exact: a normalized absolute identity, consulted only when no claim matches the text exactly.
+    internal enum Namespace { Exact, NoBase, AnyBase, Claim }
+
+    internal readonly record struct Key(string Text, Namespace Scope = Namespace.Exact);
+
+    internal readonly record struct Edge(JsonObject Reference, string Text, FhirWriteOrigin Origin, string? ServiceBase = null);
+
+    internal sealed class Entry(string? type, string? id, BundleFullUrl? fullUrl, HashSet<(Key Claim, string? Version)> admitted,
+        ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity root, JsonObject? header = null)
+    {
+        private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl.Claim);
+        private readonly (string Base, string Relative)? _rest = BundleFullUrl.RestParts(HttpUri(fullUrl?.Claim));
+        private readonly string? _relative = !string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(id) ? type + "/" + id : null;
+        private readonly List<Edge> _direct = [];
+        private List<List<Edge>>? _nested;
+        public string? PublishedFullUrl { get; private set; }
+        public BundleReferenceIntegrity Root { get; } = root;
+        public string? ServiceBase => PublishedFullUrl is null ? null : _rest?.Base;
+        public bool HasRejectedClaim => fullUrl is not null && PublishedFullUrl is null;
+        public JsonObject? WrapperRoot { get; set; }
+        public JsonObject? Resource { get; private set; } = header;
+        public Func<bool>? Recheck { get; set; }
+        public IEnumerable<Edge> References => _nested is null ? _direct : _direct.Concat(_nested.SelectMany(edges => edges));
+
+        internal (JsonObject Root, string Path)? Locate(JsonObject reference, JsonObject resource) =>
+            LocalReferenceIntegrity.PathOf(reference, resource, out _) is { } path ? (resource, path) :
+            WrapperRoot is { } root && LocalReferenceIntegrity.PathOf(reference, root, out _) is { } wrapperPath ? (root, wrapperPath) : null;
+
+        public void Record(JsonObject reference, string text, FhirWriteOrigin origin) => _direct.Add(new(reference, text, origin));
+
+        public List<Edge> AttachNestedScope()
+        {
+            List<Edge> unresolved = [];
+            (_nested ??= []).Add(unresolved);
+            return unresolved;
+        }
+
+        public void Withhold() => Resource = null;
+
+        public void Publish(MemberAdmission member, FhirWriteOrigin origin)
+        {
+            if (AdmitFullUrl(member.Version) is { } problem)
+            {
+                issues.Add(WriteFailure.Conflict(problem).ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.fullUrl"));
+            }
+
+            Resource = member.Resource;
+        }
+
+        private string? AdmitFullUrl(string? version)
+        {
+            if (fullUrl?.Candidate is not { } candidate)
+            {
+                return null;
+            }
+
+            if (_rest is { } rest && rest.Relative != _relative)
+            {
+                return "the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl";
+            }
+
+            if (!admitted.Add((ClaimKey(candidate), version)))
+            {
+                return "another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl";
+            }
+
+            PublishedFullUrl = candidate;
+            return null;
+        }
+
+        public IEnumerable<Key> Keys()
+        {
+            // A withheld entry retains its original claim for cleanup, never for inferring a service base.
+            var omitted = Resource is null;
+            var full = omitted || PublishedFullUrl is not null ? _full : null;
+            var service = omitted ? _rest?.Base : ServiceBase;
+            if (full is not null)
+            {
+                yield return ClaimKey(fullUrl!.Claim);
+                yield return new(full);
+            }
+
+            var relative = _relative ?? (omitted ? _rest?.Relative : null);
+            if (relative is not null)
+            {
+                yield return new(relative, Namespace.AnyBase);
+                if (service is null)
+                {
+                    yield return new(relative, Namespace.NoBase);
+                }
+                else if (service + relative != full)
+                {
+                    yield return new(service + relative);
+                }
+            }
+
+            if (omitted && _rest is { } claim && claim.Relative != relative)
+            {
+                // Resolve first recognizes a relative spelling, then checks the referring base.
+                // A withheld Patient/p claiming A/Patient/wrong has both identities at A, not at B.
+                yield return new(claim.Relative, Namespace.AnyBase);
+                var scoped = claim.Base + claim.Relative;
+                if (scoped != full)
+                {
+                    yield return new(scoped);
+                }
+            }
+        }
+
+        public static Key? Resolve(string text, string? serviceBase, HashSet<Key> known)
+        {
+            // An exact claim, withheld or not, takes priority over every spelling that merely normalizes to it.
+            if (known.Contains(ClaimKey(text)))
+            {
+                return ClaimKey(text);
+            }
+
+            text = Normalize(text);
+            var exact = new Key(text);
+            if (known.Contains(exact))
+            {
+                return exact;
+            }
+
+            if (known.Contains(new Key(text, Namespace.AnyBase)))
+            {
+                // This is a relative Type/id. Never match a different named service just because the
+                // suffix agrees. A target with a URN can be inferred only when no scoped identity matches.
+                var scoped = new Key(serviceBase + text);
+                return serviceBase is null ? new(text, Namespace.AnyBase) :
+                    known.Contains(scoped) ? scoped : new(text, Namespace.NoBase);
+            }
+
+            return BundleFullUrl.RestParts(HttpUri(text)) is { } parts && text.IndexOfAny(['?', '#']) < 0 && parts.Base == serviceBase
+                ? new(parts.Relative, Namespace.NoBase) : null;
+        }
+
+        // Admission and reference resolution share this identity: a fullUrl exactly as written.
+        private static Key ClaimKey(string claim) => new(claim, Namespace.Claim);
+
+        public static Key Normalized(string claim) => new(Normalize(claim));
+
+        private static string Normalize(string text)
+        {
+            const string Uuid = "urn:uuid:";
+            if (text.StartsWith(Uuid, StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(text.AsSpan(Uuid.Length), "D", out var guid))
+            {
+                return Uuid + guid.ToString("D");
+            }
+
+            return WithoutHistory(HttpUri(text) is { } uri ? uri.AbsoluteUri : text);
+        }
+
+        // A version is not a separate disclosure identity. Strip only a terminal path suffix,
+        // never a base segment or text in a query/fragment; the emitted Reference remains untouched.
+        private static string WithoutHistory(string text)
+        {
+            const string History = "/_history/";
+            var end = text.IndexOfAny(['?', '#']);
+            var path = text.AsSpan(0, end < 0 ? text.Length : end);
+            var at = path.LastIndexOf(History, StringComparison.Ordinal);
+            return at >= 0 && path[(at + History.Length)..] is { IsEmpty: false } version && !version.Contains('/')
+                ? text.Remove(at, path.Length - at) : text;
+        }
+
+        private static Uri? HttpUri(string? text) => Uri.TryCreate(text, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) ? uri : null;
+    }
+}

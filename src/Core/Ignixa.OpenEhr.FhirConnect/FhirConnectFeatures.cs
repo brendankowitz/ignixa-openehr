@@ -29,6 +29,12 @@ public static class FhirConnectFeatures
     /// <summary>The DOSAGE mapping type (mapping <c>type</c> or <c>with.type</c>).</summary>
     public const string TypeDosage = "type-dosage";
 
+    /// <summary>
+    /// A <c>with.value</c> constant on a mapping that also has a <c>reference</c>, <c>slotArchetype</c>,
+    /// <c>slotContext</c> or <c>manual</c>: the engine would discard the constant, so the combination is rejected.
+    /// </summary>
+    public const string WithValueCombination = "with-value-combination";
+
     /// <summary>Any <c>grammar</c> other than <see cref="SupportedGrammar"/>.</summary>
     public const string Grammar = "grammar";
 }
