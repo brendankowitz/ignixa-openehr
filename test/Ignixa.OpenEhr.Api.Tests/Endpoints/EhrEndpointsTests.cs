@@ -98,6 +98,26 @@ public sealed class EhrEndpointsTests
     }
 
     [Fact]
+    public async Task GivenAnUpdatedStatus_WhenTheEhrIsRead_ThenItsEhrStatusReferencesTheNewVersion()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await client.CreateEhrAsync();
+        using HttpResponseMessage status = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/ehr/{ehrId}/ehr_status");
+        using HttpResponseMessage update = await client.SendJsonAsync(
+            HttpMethod.Put, $"/openehr/v1/ehr/{ehrId}/ehr_status", EhrStatuses.Anonymous(), Header("If-Match", $"\"{status.ETagUid()}\""));
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/ehr/{ehrId}");
+
+        update.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        string second = update.ETagUid();
+        second.ShouldBe(status.ETagUid()[..^1] + "2");
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using JsonDocument body = await response.ReadJsonAsync();
+        body.RootElement.GetProperty("ehr_status").GetProperty("id").GetProperty("value").GetString().ShouldBe(second);
+    }
+
+    [Fact]
     public async Task GivenAnUnknownEhrId_WhenRead_Then404()
     {
         await using OpenEhrFactory factory = Factory();
