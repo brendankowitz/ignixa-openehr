@@ -286,7 +286,9 @@ parses client XML answers the client's errors itself (template upload: the Appli
 - The EHR resource omits `ehr_access`, which the RM makes mandatory: this server has no EHR_ACCESS. The RM's optional
   `contributions`, `compositions`, `directory` and `folders` are not in the spec's schema and are omitted too.
 - `return=identifier` answers `{"uid": "..."}`, the spec's `Identifier` schema (and the overview's "Prefer only
-  identifier"), for every EHR API write: the EHR id for an EHR create, the version uid otherwise.
+  identifier"), for every EHR API write but a composition `DELETE` (always 204, no body): the EHR id for an EHR create,
+  the contribution uid for a contribution commit, the new version uid otherwise (EHR_STATUS update, composition create
+  and update).
 - A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists
   only 200 and 404: it is a malformed request URL, which the spec's 400 covers.
 - The `openehr-item-tag` and `openehr-version-item-tag` headers and the `/tags` routes are not supported; the item-tag
