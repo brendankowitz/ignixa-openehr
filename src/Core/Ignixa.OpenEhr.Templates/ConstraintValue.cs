@@ -3,7 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Runtime.CompilerServices;
+using System.Numerics;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Rm;
 using RmCodePhrase = Ignixa.OpenEhr.Rm.CodePhrase;
@@ -13,7 +13,10 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>Checks the leaf constraints independently of object traversal and candidate assignment.</summary>
 internal static class ConstraintValue
 {
-    private static readonly ConditionalWeakTable<CString, Regex> StringPatterns = new();
+    private static readonly StringPatternCache StringPatterns = new(TryCompilePattern);
+
+    internal static Regex? GetStringMatcher(CString constraint, Action<string>? observeOptText = null) =>
+        StringPatterns.Get(constraint, observeOptText);
 
     public static bool InRange<T>(T value, Interval<T>? range) where T : struct, IComparable<T> =>
         range is null
@@ -21,7 +24,7 @@ internal static class ConstraintValue
             && (range.Upper is not { } upper || value.CompareTo(upper) <= (range.UpperIncluded ? 0 : -1)));
 
     public static bool IsScalarType(object value, string expected, CObject constraint) =>
-        expected.ToUpperInvariant() switch
+        expected switch
         {
             "ANY" => value is string or int or long or float or double or bool or byte or char or Uri,
             "STRING" => value is string,
@@ -37,40 +40,63 @@ internal static class ConstraintValue
             _ => TemporalConstraint.IsNamedType(expected) && value is string,
         };
 
-    public static (string Code, string Message)? Check(object value, CObject constraint, bool acceptPatternText = false) =>
+    public static (string Code, string Message)? Check(
+        object value, CObject constraint, Action<long> spendWork, bool acceptPatternText = false,
+        Action<string>? observeOptText = null) =>
         (constraint, value) switch
         {
-            (CPrimitiveObject primitive, _) => CheckPrimitive(value, primitive.Item, acceptPatternText),
+            (CPrimitiveObject primitive, _) => CheckPrimitive(value, primitive.Item, spendWork, acceptPatternText, observeOptText),
             (CCodePhrase { ReferenceSetUri: not null }, _) => Unsupported("Terminology reference sets require an external terminology service."),
-            (CCodePhrase codes, RmCodePhrase code) => CheckCode(codes, code),
-            (CDvQuantity quantity, DvQuantity dv) => CheckQuantity(quantity, dv),
-            (CDvOrdinal ordinal, DvOrdinal dv) => CheckOrdinal(ordinal, dv),
+            (CCodePhrase codes, RmCodePhrase code) => CheckCode(codes, code, spendWork),
+            (CDvQuantity quantity, DvQuantity dv) => CheckQuantity(quantity, dv, spendWork),
+            (CDvOrdinal ordinal, DvOrdinal dv) => CheckOrdinal(ordinal, dv, spendWork),
             (CCodePhrase or CDvQuantity or CDvOrdinal, _) => Unsupported("The specialized constraint has an incompatible RM type."),
             (ConstraintRef, _) => Unsupported("External constraint references cannot be resolved."),
             (CComplexObject { Children.Count: > 0 }, _) when !RmTypeRegistry.TryGetByClrType(value.GetType(), out _) =>
                 Unsupported("A scalar cannot have constrained RM attributes."),
-            (CComplexObject complex, string lexical) when TemporalConstraint.IsNamedType(complex.RmTypeName) =>
-                TemporalConstraint.CheckNamed(complex.RmTypeName, lexical),
+            (CComplexObject complex, string lexical) when TemporalConstraint.IsNamedType(complex.ValidationType.ScalarName) =>
+                TemporalConstraint.CheckNamed(complex.ValidationType.ScalarName, lexical, spendWork),
             _ => null,
         };
 
-    public static bool HasValidTemporalValue(object value) =>
-        value switch
+    public static bool HasValidTemporalValue(object value, Action<long> spendWork)
+    {
+        var lexical = value switch
         {
-            DvDate date => Iso8601Date.TryParse(date.Value, out _),
-            DvDateTime dateTime => Iso8601DateTime.TryParse(dateTime.Value, out _),
-            DvTime time => Iso8601Time.TryParse(time.Value, out _),
-            DvDuration duration => Iso8601Duration.TryParse(duration.Value, out _),
+            DvDate date => date.Value,
+            DvDateTime dateTime => dateTime.Value,
+            DvTime time => time.Value,
+            DvDuration duration => duration.Value,
+            _ => null,
+        };
+        if (lexical is not null)
+        {
+            spendWork(TextWork.Units(lexical));
+        }
+
+        return value switch
+        {
+            DvDate => Iso8601Date.TryParse(lexical, out _),
+            DvDateTime => Iso8601DateTime.TryParse(lexical, out _),
+            DvTime => Iso8601Time.TryParse(lexical, out _),
+            DvDuration => Iso8601Duration.TryParse(lexical, out _),
             _ => true,
         };
+    }
 
-    public static (string Code, string Message)? CheckSlot(ArchetypeSlot slot, string id)
+    /// <summary>
+    /// Evaluates each slot assertion in turn, debiting one unit for every assertion examined through
+    /// <paramref name="spendWork"/>.
+    /// </summary>
+    public static (string Code, string Message)? CheckSlot(
+        ArchetypeSlot slot, string id, Action<long> spendWork, Action<string>? observeOptText = null)
     {
         var included = slot.Includes.Count == 0;
         var explicitlyIncluded = false;
         foreach (var assertion in slot.Includes)
         {
-            if (!TrySlotMatch(assertion, id, out var match, out var catchAll))
+            spendWork(1);
+            if (!TrySlotMatch(assertion, id, spendWork, observeOptText, out var match, out var catchAll))
             {
                 return Unsupported("A slot inclusion is not a supported archetype_id/value match.");
             }
@@ -82,7 +108,8 @@ internal static class ConstraintValue
         var excluded = false;
         foreach (var assertion in slot.Excludes)
         {
-            if (!TrySlotMatch(assertion, id, out var match, out var catchAll))
+            spendWork(1);
+            if (!TrySlotMatch(assertion, id, spendWork, observeOptText, out var match, out var catchAll))
             {
                 return Unsupported("A slot exclusion is not a supported archetype_id/value match.");
             }
@@ -94,7 +121,8 @@ internal static class ConstraintValue
         return included && !excluded ? null : ("slot", "The archetype id is not permitted in this slot.");
     }
 
-    private static bool TrySlotMatch(Assertion assertion, string id, out bool match, out bool catchAll)
+    private static bool TrySlotMatch(
+        Assertion assertion, string id, Action<long> spendWork, Action<string>? observeOptText, out bool match, out bool catchAll)
     {
         match = false;
         catchAll = false;
@@ -108,23 +136,24 @@ internal static class ConstraintValue
             return false;
         }
 
-        var failure = CheckString(id, constraint);
+        var failure = CheckString(id, constraint, spendWork, observeOptText: observeOptText);
         match = failure is null;
         catchAll = constraint.Pattern is null or ".*" && (constraint.List.Count == 0 || constraint.ListOpen is true);
         return failure?.Code != "unsupported-constraint";
     }
 
-    private static (string Code, string Message)? CheckPrimitive(object value, CPrimitive constraint, bool acceptPatternText)
+    private static (string Code, string Message)? CheckPrimitive(
+        object value, CPrimitive constraint, Action<long> spendWork, bool acceptPatternText, Action<string>? observeOptText)
     {
         switch (constraint)
         {
             case CString text when value is string lexical:
-                return CheckString(lexical, text, acceptPatternText);
+                return CheckString(lexical, text, spendWork, acceptPatternText, observeOptText);
             case CTemporal or CDuration when value is string lexical:
-                return TemporalConstraint.Check(lexical, constraint);
-            case CInteger integer when TryInteger(value, out var number) && IntegerMatches(number, integer):
+                return TemporalConstraint.Check(lexical, constraint, spendWork, observeOptText);
+            case CInteger integer when TryInteger(value, out var number) && IntegerMatches(number, integer, spendWork):
             case CReal real when value is double realNumber && double.IsFinite(realNumber)
-                && (real.List.Count == 0 || real.List.Contains(realNumber)) && InRange(realNumber, real.Range):
+                && (real.List.Count == 0 || IsListed(real.List, realNumber, spendWork)) && InRange(realNumber, real.Range):
             case CBoolean boolean when value is bool flag && (flag ? boolean.TrueValid : boolean.FalseValid):
                 return null;
             default:
@@ -138,56 +167,101 @@ internal static class ConstraintValue
         return value is long or int;
     }
 
-    private static bool IntegerMatches(long value, CInteger constraint)
+    private static bool IntegerMatches(long value, CInteger constraint, Action<long> spendWork)
     {
         var range = constraint.Range;
-        return (constraint.List.Count == 0 || (value is >= int.MinValue and <= int.MaxValue && constraint.List.Contains((int)value)))
+        return (constraint.List.Count == 0
+                || (value is >= int.MinValue and <= int.MaxValue && IsListed(constraint.List, (int)value, spendWork)))
             && (range?.Lower is not { } lower || (range.LowerIncluded ? value >= lower : value > lower))
             && (range?.Upper is not { } upper || (range.UpperIncluded ? value <= upper : value < upper));
     }
 
-    private static (string Code, string Message)? CheckString(string value, CString constraint, bool acceptPatternText = false)
+    private static (string Code, string Message)? CheckString(
+        string value, CString constraint, Action<long> spendWork, bool acceptPatternText = false,
+        Action<string>? observeOptText = null)
     {
         if (constraint.Pattern is { } pattern)
         {
-            try
+            if (GetStringMatcher(constraint, observeOptText) is not { } regex)
             {
-                var regex = StringPatterns.GetValue(constraint, static text => CompilePattern(text.Pattern!));
-                if (!(acceptPatternText && value == pattern) && !regex.IsMatch(value))
+                return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
+            }
+
+            if (!(acceptPatternText && TextWork.EqualsOrdinal(value, pattern, spendWork)))
+            {
+                spendWork(1 + TextWork.Units(value));
+                if (!regex.IsMatch(value))
                 {
                     return ("primitive", "The text does not match the required pattern.");
                 }
             }
-            catch (ArgumentException)
-            {
-                return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                return Unsupported("The string constraint exceeded the regular expression match time limit.");
-            }
         }
 
-        return constraint.List.Count == 0 || constraint.ListOpen is true || constraint.List.Contains(value, StringComparer.Ordinal)
+        return constraint.List.Count == 0 || constraint.ListOpen is true
+            || IsListed(constraint.List, value, spendWork, TextWork.Units(value))
             ? null : ("primitive", "The text is not in the permitted list.");
     }
 
-    private static Regex CompilePattern(string pattern)
+    /// <summary>
+    /// Returns whether <paramref name="value"/> is an entry of <paramref name="list"/> by the entry type's default
+    /// equality (ordinal for strings). A parsed list is indexed once, so the lookup needs no linear scan; a list the
+    /// caller supplied is read as supplied, so later changes to it count, and each entry examined costs one unit.
+    /// </summary>
+    private static bool IsListed<T>(IReadOnlyList<T> list, T value, Action<long> spendWork, long textUnits = 0)
     {
-        var timeout = TimeSpan.FromMilliseconds(100);
-        // The wrapper can make an invalid standalone pattern syntactically valid.
-        _ = new Regex(pattern, RegexOptions.CultureInvariant, timeout);
-        return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.Compiled, timeout);
+        if (list is IndexedList<T> indexed)
+        {
+            if (textUnits != 0)
+            {
+                // Reserve the maximum binary-search comparisons before entering the runtime search.
+                var probes = indexed.IsOrdered ? BitOperations.Log2((uint)indexed.Count) + 1 : 1;
+                spendWork(textUnits * probes);
+            }
+
+            return indexed.ContainsMember(value);
+        }
+
+        var comparer = EqualityComparer<T>.Default;
+        foreach (var entry in list)
+        {
+            spendWork(1 + textUnits);
+            if (comparer.Equals(entry, value))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
-    private static (string Code, string Message)? CheckCode(CCodePhrase constraint, RmCodePhrase value) =>
+    /// <summary>Compiles the whole-string matcher, or returns <see langword="null"/> when the syntax is invalid or unsupported.</summary>
+    private static Regex? TryCompilePattern(string pattern)
+    {
+        try
+        {
+            // The wrapper can make an invalid standalone pattern syntactically valid.
+            _ = new Regex(pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
+            return new Regex(@"\A(?:" + pattern + @")\z",
+                RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static (string Code, string Message)? CheckCode(CCodePhrase constraint, RmCodePhrase value, Action<long> spendWork) =>
         !string.IsNullOrEmpty(value.CodeString)
         && !string.IsNullOrEmpty(value.TerminologyId?.Value)
-        && (constraint.TerminologyId is null || constraint.TerminologyId == value.TerminologyId.Value)
-        && (constraint.CodeList.Count == 0 || constraint.CodeList.Contains(value.CodeString, StringComparer.Ordinal))
+        && (constraint.TerminologyId is null || TextWork.EqualsOrdinal(value.TerminologyId.Value, constraint.TerminologyId, spendWork))
+        && (constraint.CodeList.Count == 0 || IsListed(constraint.CodeList, value.CodeString, spendWork, TextWork.Units(value.CodeString)))
             ? null : ("code-phrase", "The terminology or code is not permitted.");
 
-    private static (string Code, string Message)? CheckQuantity(CDvQuantity constraint, DvQuantity value)
+    private static (string Code, string Message)? CheckQuantity(CDvQuantity constraint, DvQuantity value, Action<long> spendWork)
     {
         if (constraint.Property is not null && constraint.List.Count == 0)
         {
@@ -195,7 +269,7 @@ internal static class ConstraintValue
         }
 
         if (string.IsNullOrEmpty(value.Units) || !double.IsFinite(value.Magnitude)
-            || (constraint.List.Count != 0 && !constraint.List.Any(item => QuantityMatches(item, value))))
+            || (constraint.List.Count != 0 && !AnyRowMatches(constraint.List, value, spendWork)))
         {
             return ("quantity", "The quantity units, magnitude or precision are not permitted together.");
         }
@@ -203,18 +277,34 @@ internal static class ConstraintValue
         return null;
     }
 
-    private static bool QuantityMatches(CQuantityItem item, DvQuantity value) =>
-        item.Units == value.Units
-        && (item.UnitsSystem is null || item.UnitsSystem == value.UnitsSystem)
+    // Rows are ranges, not exact members, so they cannot be indexed; each row examined costs one unit.
+    private static bool AnyRowMatches(IReadOnlyList<CQuantityItem> rows, DvQuantity value, Action<long> spendWork)
+    {
+        foreach (var row in rows)
+        {
+            spendWork(1);
+            if (QuantityMatches(row, value, spendWork))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool QuantityMatches(CQuantityItem item, DvQuantity value, Action<long> spendWork) =>
+        TextWork.EqualsOrdinal(value.Units, item.Units, spendWork)
+        && (item.UnitsSystem is null || TextWork.EqualsOrdinal(value.UnitsSystem, item.UnitsSystem, spendWork))
         && InRange(value.Magnitude, item.Magnitude)
         && (value.Precision is not { } precision || InRange(precision, item.Precision));
 
-    private static (string Code, string Message)? CheckOrdinal(CDvOrdinal constraint, DvOrdinal value) =>
+    private static (string Code, string Message)? CheckOrdinal(CDvOrdinal constraint, DvOrdinal value, Action<long> spendWork) =>
         value.Symbol?.DefiningCode is { } code
         && !string.IsNullOrEmpty(code.CodeString)
         && !string.IsNullOrEmpty(code.TerminologyId?.Value)
-        && (constraint.List.Count == 0 || constraint.List.Any(item => item.Value == value.Value
-            && item.Symbol.CodeString == code.CodeString && item.Symbol.TerminologyId == code.TerminologyId.Value))
+        && (constraint.List.Count == 0
+            || IsListed(constraint.List, new Ordinal(value.Value, new CodePhrase(code.TerminologyId.Value, code.CodeString)), spendWork,
+                TextWork.Units(code.TerminologyId.Value) + TextWork.Units(code.CodeString)))
             ? null : ("ordinal", "The ordinal value and symbol are not permitted together.");
 
     private static (string Code, string Message) Unsupported(string message) => ("unsupported-constraint", message);

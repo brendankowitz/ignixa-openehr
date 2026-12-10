@@ -11,8 +11,10 @@ namespace Ignixa.OpenEhr.Templates;
 internal static class ParserDiagnostics
 {
     // The parser owns the XDocument. All its readers, including the default-value writer,
-    // report against nodes of that same document, without ambient/thread-local state.
-    private static DiagnosticBudget Budget(XObject at) => at.Document!.Annotation<DiagnosticBudget>()!;
+    // report against nodes of that same document, without ambient/thread-local state. Every element
+    // carries the budget in its ParseScope, so a report reads it from the element, or from the parent
+    // of a text node or attribute, rather than walking up to the document.
+    private static DiagnosticBudget Budget(XObject at) => ParseScope.Of(at as XElement ?? at.Parent!).Budget;
 
     public static OperationalTemplateParseException Error(XObject at, DiagnosticText reason, Exception? inner = null)
     {

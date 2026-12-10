@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
 using System.Xml.Linq;
 using static Ignixa.OpenEhr.Templates.Tests.SyntheticOpt;
 
@@ -16,6 +17,17 @@ public class ParserBoundaryTests
 {
     // The documented bound: the definition is at depth 1 and the top expression of an assertion at depth 1.
     private const int MaxNestingDepth = 64;
+
+    // The XML element depth bound, with the template element at depth 1.
+    private const int MaxElementDepth = 512;
+
+    // A skipped metadata element (depth 2) whose innermost nested element is at the given depth.
+    private static string SkippedSubtree(int innermostDepth)
+    {
+        var nested = innermostDepth - 2;
+        return "<description>" + string.Concat(Enumerable.Repeat("<deep>", nested)) +
+            string.Concat(Enumerable.Repeat("</deep>", nested)) + "</description>";
+    }
 
     [Fact]
     public void GivenObjectsNestedToTheBound_WhenParsing_ThenItParses()
@@ -65,6 +77,45 @@ public class ParserBoundaryTests
 
         error.Reason.ShouldContain($"maximum nesting depth of {MaxNestingDepth}");
         (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, NthIndexOf(xml, "<operand", MaxNestingDepth)));
+    }
+
+    [Fact]
+    public void GivenElementsNestedToTheXmlDepthBound_WhenParsing_ThenItParses()
+    {
+        var template = Fixtures.ParseXml(Template(afterDefinition: SkippedSubtree(MaxElementDepth)));
+
+        template.Concept.ShouldBe("Synthetic");
+    }
+
+    [Fact]
+    public void GivenElementsNestedPastTheXmlDepthBound_WhenParsing_ThenTheFirstElementPastItIsRejectedAtItsPosition()
+    {
+        var xml = Template(afterDefinition: SkippedSubtree(MaxElementDepth + 1));
+
+        var error = Fixtures.ParseXmlFails(xml);
+
+        error.Reason.ShouldContain($"'deep' exceeds the maximum XML element depth of {MaxElementDepth}");
+        (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, NthIndexOf(xml, "<deep>", MaxElementDepth - 1)));
+    }
+
+    [Fact]
+    public void GivenElementsPastTheXmlDepthBound_WhenParsingAStream_ThenTheRemainingXmlIsNotRead()
+    {
+        var xml = Template(afterDefinition: SkippedSubtree(MaxElementDepth + 1) + new string(' ', 64 * 1024));
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+
+        var error = Should.Throw<OperationalTemplateParseException>(() => OperationalTemplateParser.Parse(stream));
+
+        error.Reason.ShouldContain("maximum XML element depth");
+        stream.Position.ShouldBeLessThan(stream.Length);
+    }
+
+    [Fact]
+    public void GivenASyntaxErrorBeforeAnOverDeepSubtree_WhenParsing_ThenTheDepthIsReportedFirst()
+    {
+        var xml = Template(afterDefinition: "<bogus />" + SkippedSubtree(MaxElementDepth + 1));
+
+        Fixtures.ParseXmlFails(xml).Reason.ShouldContain("maximum XML element depth");
     }
 
     [Theory]

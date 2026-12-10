@@ -234,6 +234,106 @@ public abstract class VersionedObjectStoreContractTests : OpenEhrStoreContractTe
         stored.PrecedingVersionUid!.Value.ShouldBe(VersionText(compositionUid, 1));
     }
 
+    // {uid} stands for the object id the selector names, so a selector is malformed only in the way its case names.
+    public static TheoryData<string?> MalformedSelectors { get; } = new()
+    {
+        null,
+        string.Empty,
+        "not an OBJECT_VERSION_ID",
+        "{uid}::test-system",
+        "{uid}::test-system::1::1",
+        "{uid}::test-system::0",
+        "{uid}::test-system::01",
+        "{uid}::test-system::1.1",
+        "{uid}::test system::1",
+        "::test-system::1",
+    };
+
+    [Theory]
+    [MemberData(nameof(MalformedSelectors))]
+    public async Task GivenSelectorThatIsNotAValidObjectVersionId_WhenGetVersionIsCalled_ThenThrowsArgumentException(string? value)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        ObjectVersionId selector = Selector(value, compositionUid);
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.VersionedObjects.GetVersionAsync(Tenant1, ehr.EhrId, selector, CancellationToken.None));
+    }
+
+    // The selector is validated before anything is looked up, so the EHR having no such object is no reason to answer null.
+    [Theory]
+    [MemberData(nameof(MalformedSelectors))]
+    public async Task GivenSelectorThatIsNotAValidObjectVersionIdAndNoSuchObjectInTheEhr_WhenGetVersionIsCalled_ThenThrowsArgumentException(
+        string? value)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        ObjectVersionId selector = Selector(value, Guid.NewGuid());
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.VersionedObjects.GetVersionAsync(Tenant1, ehr.EhrId, selector, CancellationToken.None));
+    }
+
+    // The tenant has data, but not this EHR.
+    [Theory]
+    [MemberData(nameof(MalformedSelectors))]
+    public async Task GivenSelectorThatIsNotAValidObjectVersionIdAndNoSuchEhr_WhenGetVersionIsCalled_ThenThrowsArgumentException(string? value)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        _ = await CreateEhrAsync(stores, Tenant1);
+        ObjectVersionId selector = Selector(value, Guid.NewGuid());
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.VersionedObjects.GetVersionAsync(Tenant1, Guid.NewGuid(), selector, CancellationToken.None));
+    }
+
+    // The tenant has no data at all.
+    [Theory]
+    [MemberData(nameof(MalformedSelectors))]
+    public async Task GivenSelectorThatIsNotAValidObjectVersionIdAndATenantWithoutData_WhenGetVersionIsCalled_ThenThrowsArgumentException(
+        string? value)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        ObjectVersionId selector = Selector(value, Guid.NewGuid());
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.VersionedObjects.GetVersionAsync(Tenant1, Guid.NewGuid(), selector, CancellationToken.None));
+    }
+
+    private static ObjectVersionId Selector(string? value, Guid objectId) =>
+        new() { Value = value?.Replace("{uid}", objectId.ToString("D"), StringComparison.Ordinal) };
+
+    // Each is a valid OBJECT_VERSION_ID, but no stored version can have it: stored object ids are lower-case D-form UUIDs
+    // and only trunk versions are stored.
+    [Theory]
+    [InlineData("1.2.840.113619.2::test-system::1")]
+    [InlineData("composition.example::test-system::1")]
+    [InlineData("{uid-n}::test-system::1")]
+    [InlineData("{uid-upper}::test-system::1")]
+    [InlineData("{uid}::test-system::1.1.1")]
+    [InlineData("{uid}::test-system::1.2.1")]
+    public async Task GivenValidSelectorWithANonCanonicalObjectIdOrABranchVersion_WhenGetVersionIsCalled_ThenNull(string value)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        string text = value
+            .Replace("{uid-n}", compositionUid.ToString("N"), StringComparison.Ordinal)
+            .Replace("{uid-upper}", compositionUid.ToString("D").ToUpperInvariant(), StringComparison.Ordinal)
+            .Replace("{uid}", compositionUid.ToString("D"), StringComparison.Ordinal);
+
+        VersionRecord? found = await stores.VersionedObjects.GetVersionAsync(
+            Tenant1, ehr.EhrId, ObjectVersionId.Parse(text), CancellationToken.None);
+
+        found.ShouldBeNull();
+        (await stores.VersionedObjects.GetVersionAsync(
+            Tenant1, ehr.EhrId, TestRm.VersionId(compositionUid, 1), CancellationToken.None)).ShouldNotBeNull();
+    }
+
     private Task<VersionRecord?> AtAsync(OpenEhrStoreSet stores, Guid ehrId, Guid uid, int minutes) =>
         AtAsync(stores, ehrId, uid, TestRm.At(minutes));
 

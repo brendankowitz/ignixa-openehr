@@ -1,0 +1,352 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Templates;
+using CatalogEntry = System.Threading.Tasks.Task<Ignixa.OpenEhr.Templates.OperationalTemplate?>;
+using CatalogKey = (Ignixa.OpenEhr.Domain.TenantId TenantId, string TemplateId);
+
+namespace Ignixa.OpenEhr.Application.Templates;
+
+/// <summary>
+/// The provisioned operational templates of every tenant, parsed: each is read from the <see cref="ITemplateStore"/> on its
+/// first use (or handed over, parsed, by <see cref="UploadTemplateHandler"/> when it stores the template, see
+/// <see cref="Warm"/>) and cached by
+/// tenant and template id (ordinal), so tenants never see each other's templates. A provisioned
+/// template never changes and is never removed, so a cached entry never goes stale; an unknown template is not cached, so
+/// one provisioned later is found. Thread-safe. Concurrent lookups of one tenant's template that is not yet cached share
+/// one load (one store read, one parse). A load that finds no template, or fails, is evicted as it completes, so the
+/// next lookup reads the store again; the lookups already waiting on it get its result. It must share the template
+/// store's lifetime and state (the module registers it as a single instance, like the store), since a cached entry is
+/// answered without asking the store.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The shared load reads the store without any caller's cancellation token: a caller's token ends only that caller's
+/// wait (<see cref="OperationCanceledException"/>), never the load the other callers wait on, which runs to completion
+/// (bounded by the store's own timeouts) and is cached for them and for later lookups. The load runs as its own
+/// thread-pool work item, never inline on a caller's thread, so a caller's token ends its wait promptly even while a
+/// store read that completes synchronously, or the parse, is still running.
+/// </para>
+/// <para>
+/// The catalog holds at most <see cref="OpenEhrApplicationOptions.TemplateCatalogMaxEntries"/> templates (read when it is
+/// constructed). An entry is held from the moment it has its template: its load has read the store and parsed, and holds
+/// the entry and gives its waiters the template in one step, under the lock (the waiters resume after, on the thread
+/// pool, never under the lock, and find it held; a lookup's wait never resumes on, or posts to, its caller's
+/// synchronization context), or upload has warmed it. So every held entry has completed with its
+/// template, and a load still reading or parsing is not held: it does not count toward the bound and is never evicted,
+/// so lookups of it keep sharing it. Holding one template more evicts the
+/// least recently used one, an entry being used when a lookup finds it, when its load gets its template, and when it is
+/// warmed (kept or installed); the lookups already waiting on an evicted entry still get its template, and a later lookup
+/// reads the store and parses again. The bookkeeping of use is guarded by a lock held only to update it, never across a
+/// store read, a parse or a wait; lookups read the entries without it.
+/// </para>
+/// </remarks>
+public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApplicationOptions options)
+{
+    /// <summary>
+    /// The deepest element nesting the parser accepts, the root element being at depth 1: Core's own limit
+    /// (<c>ParseScope.MaxElementDepth</c>, internal to Core), restated here because the parser checks it only after
+    /// loading the whole document. The two must stay equal; the provisioning tests compare this check with the parser's.
+    /// </summary>
+    internal const int MaxElementDepth = 512;
+
+    private const char ByteOrderMark = '\uFEFF';
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private readonly ITemplateStore _templates = templates ?? throw new ArgumentNullException(nameof(templates));
+    private readonly int _maxEntries = (options ?? throw new ArgumentNullException(nameof(options))).TemplateCatalogMaxEntries;
+    private readonly ConcurrentDictionary<CatalogKey, CatalogEntry> _parsed = new();
+
+    // The held entries (see the remarks), most recently used first, and each held key's node. Guarded by _recencyLock,
+    // under which every change to a held entry of _parsed is also made (admission, warming, eviction), as is the
+    // completion of a load with its template, so a key's node names exactly the entry _parsed holds for it, and, whenever
+    // the lock is free, an entry of _parsed has completed with a template exactly when it is held. Entries not held
+    // (loads still running) are added to _parsed without the lock, and a load that ends without a template removes its
+    // own entry without it: neither is ever in the list.
+    private readonly Lock _recencyLock = new();
+    private readonly LinkedList<KeyValuePair<CatalogKey, CatalogEntry>> _recency = new();
+    private readonly Dictionary<CatalogKey, LinkedListNode<KeyValuePair<CatalogKey, CatalogEntry>>> _recencyNodes = new();
+
+    /// <summary>Gets the tenant's template with <paramref name="templateId"/>, or null when the tenant has none.</summary>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before the template was available.
+    /// </exception>
+    /// <exception cref="StoredTemplateUnparseableException">
+    /// The text the store holds for the template does not parse (it is not well-formed XML, not a valid OPT, or has an
+    /// unpaired surrogate). Upload rejects such text, so this is a server fault. The failed load is not cached: the next
+    /// lookup reads the store and parses again.
+    /// </exception>
+    public async Task<OperationalTemplate?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(templateId);
+        cancellationToken.ThrowIfCancellationRequested();
+        CatalogKey key = (tenantId, templateId);
+        if (!_parsed.TryGetValue(key, out CatalogEntry? entry))
+        {
+            // Only the lookup whose entry GetOrAdd keeps starts its load, so at most one load runs for the key at a time.
+            // The load runs on the thread pool: run inline, a store read that completes synchronously (or a slow parse)
+            // would hold this caller before it reached WaitAsync, where its token can end its wait. Its continuations
+            // run asynchronously since the load completes the entry under _recencyLock (see LoadAsync).
+            var load = new TaskCompletionSource<OperationalTemplate?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            entry = _parsed.GetOrAdd(key, load.Task);
+            if (ReferenceEquals(entry, load.Task))
+            {
+                _ = Task.Run(() => LoadAsync(key, load), CancellationToken.None);
+            }
+        }
+
+        // The entry is used however it was found: GetOrAdd keeps one another thread added (loaded or warmed) since the
+        // key was looked up, which may be held.
+        MarkUsed(key, entry);
+
+        // Not resumed on the caller's synchronization context: the thread completing a load would call that context's
+        // Post itself, under _recencyLock, whatever the entry's continuation options. The caller's own await of this
+        // method still resumes on its context, posted when this method completes, on the thread pool, off the lock.
+        return await entry.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Caches <paramref name="template"/>, which upload has just parsed from the text it stored, for the tenant, so that
+    /// a lookup made after the upload returned finds it without reading the store and parsing again, unless the bound has
+    /// evicted it meanwhile (other templates loaded or warmed concurrently), in which case that lookup reads the store and
+    /// parses the stored text again; it never answers that the template is unknown. An entry the key
+    /// already has is kept only when it has completed with a template: an upload of a taken id is refused, so that
+    /// template was parsed from this same stored text. Any other entry is replaced: one still loading (its store read
+    /// may have run before the upload stored the text, and would answer that the template is unknown), or one that
+    /// completed without a template or failed. The lookups already waiting on a replaced entry
+    /// still get its result, and its load's eviction removes only that entry, never this one. The entry kept or installed
+    /// becomes the most recently used, which may evict the least recently used one (see the remarks).
+    /// </summary>
+    internal void Warm(TenantId tenantId, OperationalTemplate template)
+    {
+        CatalogKey key = (tenantId, template.TemplateId);
+        CatalogEntry warmed = Task.FromResult<OperationalTemplate?>(template);
+        lock (_recencyLock)
+        {
+            Hold(key, _parsed.AddOrUpdate(key, warmed, (_, existing) => HoldsTemplate(existing) ? existing : warmed));
+        }
+    }
+
+    /// <summary>
+    /// Parses OPT 1.4 XML text within the parser's default size limit, as an XML reader over the text itself reads it:
+    /// the text is already decoded, so the encoding its XML declaration names is ignored. What is validated is the text
+    /// as given (and as stored), before it is parsed: that it has no unpaired surrogate, which is no character and so
+    /// cannot occur in XML; that it is well-formed XML, read by a reader over the text with the parser's settings (no
+    /// DTD, no external resource, the same size limit); that no element is nested deeper than the parser allows
+    /// (<see cref="MaxElementDepth"/>), checked while the text is read, at the first element past the limit, since the
+    /// parser loads the whole document, at a cost that grows with the square of its depth, before it checks the depth
+    /// itself; and that an encoding its declaration names is a well-formed encoding name, which a reader over text does
+    /// not check. A leading U+FEFF is a byte order mark, as the parser
+    /// reads it, and not part of the document. The parser reads bytes, so it is then given the text as UTF-8 with the
+    /// declaration's encoding blanked out (each of its characters but line breaks replaced by a space, so every line and
+    /// position the parser reports is the text's own); the text being well-formed, the blanked text is the same document.
+    /// </summary>
+    /// <exception cref="EncoderFallbackException">The text has an unpaired surrogate.</exception>
+    /// <exception cref="XmlException">
+    /// The text is not well-formed XML, is longer than the parser's size limit, or nests an element deeper than
+    /// <see cref="MaxElementDepth"/> (a fixed message naming no element, with that element's line and position; a text
+    /// that is also not well-formed after that element is reported there too).
+    /// </exception>
+    /// <exception cref="OperationalTemplateParseException">The text is not a syntactically valid OPT.</exception>
+    internal static OperationalTemplate Parse(string optXml)
+    {
+        _ = StrictUtf8.GetByteCount(optXml);
+        CheckWellFormed(optXml);
+        Match declaration = EncodingDeclaration().Match(optXml);
+        if (declaration.Success && !EncodingName().IsMatch(declaration.Groups["name"].Value))
+        {
+            (int line, int position) = PositionOf(optXml, declaration.Groups["name"].Index);
+            throw new XmlException("The XML declaration's encoding name is not well-formed.", null, line, position);
+        }
+
+        using var stream = new MemoryStream(StrictUtf8.GetBytes(declaration.Success ? Blanked(optXml, declaration.Groups["encoding"]) : optXml));
+        return OperationalTemplateParser.Parse(stream);
+    }
+
+    private static void CheckWellFormed(string optXml)
+    {
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersInDocument = OperationalTemplateParser.DefaultMaxCharactersInDocument,
+        };
+        using var text = new StringReader(optXml);
+        if (text.Peek() == ByteOrderMark)
+        {
+            _ = text.Read();
+        }
+
+        using var reader = XmlReader.Create(text, settings);
+        while (reader.Read())
+        {
+            // The reader's depth of an element is its number of enclosing elements, so the root is at reader depth 0 and
+            // at the parser's depth 1.
+            if (reader.NodeType == XmlNodeType.Element && reader.Depth + 1 > MaxElementDepth)
+            {
+                (int line, int position) = reader is IXmlLineInfo info ? (info.LineNumber, info.LinePosition) : (0, 0);
+                throw new XmlException("The document nests elements deeper than the parser allows.", null, line, position);
+            }
+        }
+    }
+
+    private static string Blanked(string optXml, Group encoding)
+    {
+        char[] text = optXml.ToCharArray();
+        for (int i = encoding.Index; i < encoding.Index + encoding.Length; i++)
+        {
+            if (text[i] is not ('\r' or '\n'))
+            {
+                text[i] = ' ';
+            }
+        }
+
+        return new string(text);
+    }
+
+    // The 1-based line and position of text[index] as an XML reader counts them: "\r\n", "\r" and "\n" each end a line,
+    // and a leading byte order mark is not counted.
+    private static (int Line, int Position) PositionOf(string text, int index)
+    {
+        int line = 1;
+        int lineStart = text.Length > 0 && text[0] == ByteOrderMark ? 1 : 0;
+        for (int i = lineStart; i < index; i++)
+        {
+            if (text[i] == '\n' || (text[i] == '\r' && (i + 1 == text.Length || text[i + 1] != '\n')))
+            {
+                line++;
+                lineStart = i + 1;
+            }
+        }
+
+        return (line, index - lineStart + 1);
+    }
+
+    // XML 1.0 [23] XMLDecl up to its [80] EncodingDecl, at the start of the text (after a byte order mark); S is
+    // [ \t\r\n]. It is matched only in text already checked well-formed, where whitespace may stand in place of the
+    // EncodingDecl (before an SDDecl or "?>"), so the blanked text is the same document but for the encoding name.
+    [GeneratedRegex(
+        @"\A\uFEFF?<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(?:""[^""]*""|'[^']*')(?<encoding>[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:""(?<name>[^""]*)""|'(?<name>[^']*)'))",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex EncodingDeclaration();
+
+    // XML 1.0 [81] EncName.
+    [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex EncodingName();
+
+    // Whether the entry has completed with a template.
+    private static bool HoldsTemplate(CatalogEntry entry) => entry.IsCompletedSuccessfully && entry.Result is not null;
+
+    // The one load of a key: the store read (without any caller's token, see the remarks) and the parse, whose result it
+    // gives the lookups waiting on its entry, load.Task. With a template, under _recencyLock, it holds the entry as the
+    // most recently used, unless upload warmed the key while it was loading (the warmed entry replaced it, and is held
+    // instead), then gives its waiters the template; so no other holder of the lock sees its entry held and still
+    // loading (none can evict it before its waiters have their template), and a waiter, resuming as soon as it is given
+    // the template, finds it held. Without one, it first removes its own entry, by value so that a newer entry for the
+    // key is never removed, then gives its waiters its result (null, or the failure), and the next lookup loads anew. It
+    // never fails: a failure of the read or the parse is its waiters' result.
+    private async Task LoadAsync(CatalogKey key, TaskCompletionSource<OperationalTemplate?> load)
+    {
+        Task<OperationalTemplate?> loaded = ReadAndParseAsync(key);
+        await ((Task)loaded).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        OperationalTemplate? template = loaded.IsCompletedSuccessfully ? await loaded : null;
+        if (template is not null)
+        {
+            lock (_recencyLock)
+            {
+                if (_parsed.TryGetValue(key, out CatalogEntry? current) && ReferenceEquals(current, load.Task))
+                {
+                    Hold(key, load.Task);
+                }
+
+                load.SetResult(template);
+            }
+        }
+        else
+        {
+            _parsed.TryRemove(new KeyValuePair<CatalogKey, CatalogEntry>(key, load.Task));
+            load.SetFromTask(loaded);
+        }
+    }
+
+    private async Task<OperationalTemplate?> ReadAndParseAsync(CatalogKey key)
+    {
+        TemplateRecord? record = await _templates.GetAsync(key.TenantId, key.TemplateId, CancellationToken.None);
+        return record is null ? null : ParseStored(record.OptXml);
+    }
+
+    // A lookup found the entry: if it is held (not a load still running), it becomes the most recently used. The key's
+    // node is checked to name this entry, since it may have been evicted or replaced since the lookup found it.
+    private void MarkUsed(CatalogKey key, CatalogEntry entry)
+    {
+        lock (_recencyLock)
+        {
+            if (_recencyNodes.TryGetValue(key, out LinkedListNode<KeyValuePair<CatalogKey, CatalogEntry>>? node)
+                && ReferenceEquals(node.Value.Value, entry))
+            {
+                _recency.Remove(node);
+                _recency.AddFirst(node);
+            }
+        }
+    }
+
+    // Under _recencyLock, with entry the one _parsed holds for key: makes it the key's held entry, the most recently used,
+    // then evicts the least recently used held entries past the bound. The entry just held is first, and the bound is
+    // positive, so it is never the one evicted. Each eviction removes exactly the evicted entry from _parsed; every other
+    // held entry has its template (a load gives its waiters its own just after holding it), so no running load is ever
+    // evicted.
+    private void Hold(CatalogKey key, CatalogEntry entry)
+    {
+        if (_recencyNodes.TryGetValue(key, out LinkedListNode<KeyValuePair<CatalogKey, CatalogEntry>>? node))
+        {
+            _recency.Remove(node);
+            node.Value = new(key, entry);
+        }
+        else
+        {
+            node = new(new(key, entry));
+            _recencyNodes.Add(key, node);
+        }
+
+        _recency.AddFirst(node);
+        while (_recencyNodes.Count > _maxEntries)
+        {
+            KeyValuePair<CatalogKey, CatalogEntry> evicted = _recency.Last!.Value;
+            _recency.RemoveLast();
+            _recencyNodes.Remove(evicted.Key);
+            _parsed.TryRemove(evicted);
+        }
+    }
+
+    // A stored text's parse. A failure is reported by its position alone: the reader's and parser's reasons, and so the
+    // exceptions carrying them, quote the OPT (see StoredTemplateUnparseableException).
+    private static OperationalTemplate ParseStored(string optXml)
+    {
+        try
+        {
+            return Parse(optXml);
+        }
+        catch (OperationalTemplateParseException ex)
+        {
+            throw new StoredTemplateUnparseableException(ex.LineNumber, ex.LinePosition);
+        }
+        catch (XmlException ex)
+        {
+            throw new StoredTemplateUnparseableException(ex.LineNumber, ex.LinePosition);
+        }
+        catch (EncoderFallbackException)
+        {
+            throw new StoredTemplateUnparseableException(0, 0);
+        }
+    }
+}

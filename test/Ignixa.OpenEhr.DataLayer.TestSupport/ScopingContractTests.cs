@@ -24,7 +24,7 @@ public abstract class ScopingContractTests : OpenEhrStoreContractTestBase
         await CreateEhrAsync(stores, Tenant1, SubjectA, ehrId, minutes: 1);
         await CreateEhrAsync(stores, Tenant2, SubjectA, ehrId, minutes: 2);
         await CreateCompositionAsync(stores, Tenant1, ehrId, compositionUid);
-        await CreateCompositionAsync(stores, Tenant2, ehrId, compositionUid);
+        await CreateCompositionAsync(stores, Tenant2, ehrId, compositionUid, minutes: 2);
 
         await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehrId, compositionUid, 2, TestRm.At(5)));
 

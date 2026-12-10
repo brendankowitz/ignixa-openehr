@@ -115,16 +115,8 @@ internal static class ConstraintReader
         return new CodePhrase(ReadObjectId(phrase.Required("terminology_id")), phrase.RequiredText("code_string").Trim());
     }
 
-    /// <summary>Reads the non-empty <c>value</c> of an <c>OBJECT_ID</c> such as a template or archetype id.</summary>
-    public static string ReadObjectId(XElement element)
-    {
-        var id = new OptElement(element, ObjectIdShape);
-        var value = id.Required("value");
-        var text = OptElement.Text(value).Trim();
-        return text.Length > 0
-            ? text
-            : throw OptElement.Error(value, $"'{OptElement.Name(element)}' value must not be empty");
-    }
+    /// <summary>Reads a non-empty template identifier without normalizing it.</summary>
+    public static string ReadTemplateId(XElement element) => ReadObjectId(element, requireUnpadded: true);
 
     /// <summary>Reads an <c>ARCHETYPE_TERM</c>: an at-code with its <c>text</c>, <c>description</c> and other items.</summary>
     public static ArchetypeTerm ReadTerm(XElement element)
@@ -204,6 +196,29 @@ internal static class ConstraintReader
             $"{rmTypeName} {nodeId ?? "without node id"} (T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}')";
     }
 
+    private static string ReadObjectId(XElement element, bool requireUnpadded = false)
+    {
+        var value = new OptElement(element, ObjectIdShape).Required("value");
+        var text = OptElement.Text(value);
+        var trimmed = text.AsSpan().Trim();
+        if (trimmed.IsEmpty)
+        {
+            throw OptElement.Error(value, $"'{OptElement.Name(element)}' value must not be empty");
+        }
+
+        if (trimmed.Length == text.Length)
+        {
+            return text;
+        }
+
+        if (requireUnpadded)
+        {
+            throw OptElement.Error(value, "'template_id' value must not have surrounding whitespace");
+        }
+
+        return trimmed.ToString();
+    }
+
     private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues, int depth)
     {
         CheckDepth(element, depth);
@@ -228,9 +243,21 @@ internal static class ConstraintReader
     {
         var nodeId = element.RequiredText("node_id").Trim();
         return (
-            element.RequiredText("rm_type_name").Trim(),
-            nodeId.Length == 0 ? null : nodeId,
+            ShareName(element.Element, element.RequiredText("rm_type_name").Trim()),
+            nodeId.Length == 0 ? null : ShareName(element.Element, nodeId),
             PrimitiveReader.ReadInterval(element.Required("occurrences"), OptElement.ToInt32));
+    }
+
+    private static string ShareName(XElement element, string name)
+    {
+        var names = ParseScope.Of(element).Names;
+        if (names.TryGetValue(name, out var shared))
+        {
+            return shared;
+        }
+
+        names.Add(name, name);
+        return name;
     }
 
     private static void CheckDepth(XElement element, int depth)
@@ -291,7 +318,7 @@ internal static class ConstraintReader
             occurrences,
             ReadAttributes(element, issues, depth),
             ReadObjectId(element.Required("archetype_id")),
-            element.Optional("template_id") is { } templateId ? ReadObjectId(templateId) : null,
+            element.Optional("template_id") is { } templateId ? ReadTemplateId(templateId) : null,
             ReadTerms(element.Many("term_definitions")),
             element.Many("term_bindings").SelectMany(ReadTermBindings).ToReadOnlyList());
     }
@@ -320,7 +347,12 @@ internal static class ConstraintReader
     private static ArchetypeInternalRef ReadInternalRef(OptElement element)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        return new ArchetypeInternalRef(rmTypeName, nodeId, occurrences, element.RequiredText("target_path").Trim());
+        var targetPath = element.RequiredText("target_path").Trim();
+        var segments = TemplateConstraintResolver.PrepareTargetPath(targetPath)?
+            .Select(step => (ShareName(element.Element, step.Name),
+                step.Predicate is { } predicate ? ShareName(element.Element, predicate) : null, step.End))
+            .ToReadOnlyList();
+        return new ArchetypeInternalRef(rmTypeName, nodeId, occurrences, targetPath, segments);
     }
 
     private static ConstraintRef ReadConstraintRef(OptElement element)
@@ -344,7 +376,7 @@ internal static class ConstraintReader
             nodeId,
             occurrences,
             element.Optional("terminology_id") is { } terminology ? ReadObjectId(terminology) : null,
-            element.Many("code_list").Select(ReadListedCode).ToReadOnlyList(),
+            new IndexedList<string>(element.Many("code_list").Select(ReadListedCode)),
             element.Optional("assumed_value") is { } assumed ? ReadCodePhrase(assumed) : null,
             referenceSet ? element.RequiredText("referenceSetUri").Trim() : null);
     }
@@ -394,7 +426,7 @@ internal static class ConstraintReader
             rmTypeName,
             nodeId,
             occurrences,
-            element.Many("list").Select(ReadOrdinal).ToReadOnlyList(),
+            new IndexedList<Ordinal>(element.Many("list").Select(ReadOrdinal), OrdinalRowComparer.Instance),
             element.Optional("assumed_value") is { } assumed ? ReadOrdinal(assumed) : null);
     }
 
@@ -420,7 +452,7 @@ internal static class ConstraintReader
 
         var attribute = new OptElement(element, multiple ? MultipleAttributeShape : SingleAttributeShape);
         return new CAttribute(
-            attribute.RequiredText("rm_attribute_name").Trim(),
+            ShareName(element, attribute.RequiredText("rm_attribute_name").Trim()),
             PrimitiveReader.ReadInterval(attribute.Required("existence"), OptElement.ToInt32),
             multiple ? ReadCardinality(attribute.Required("cardinality")) : null,
             attribute.Optional("match_negated") is { } negated ? OptElement.ToBoolean(negated) : null,

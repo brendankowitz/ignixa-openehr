@@ -40,7 +40,8 @@ public abstract record CommitResult
     /// A delete names the latest version as its expected preceding version, but that version is already a deletion
     /// (lifecycle state <see cref="OpenEhrTerms.LifecycleDeleted"/>), so there is nothing to delete.
     /// <paramref name="LatestVersionUid"/> is that deleted latest version. Checked after the stale check (see
-    /// <see cref="NotLatest"/>). The Application answers it as invalid input (HTTP 400, "already deleted").
+    /// <see cref="NotLatest"/>) and after the commit-time check: a delete committed earlier than the deletion it names
+    /// throws <see cref="ArgumentException"/> instead. The Application answers it as invalid input (HTTP 400, "already deleted").
     /// </summary>
     public sealed record AlreadyDeleted(Guid VersionedObjectUid, ObjectVersionId LatestVersionUid) : CommitResult;
 

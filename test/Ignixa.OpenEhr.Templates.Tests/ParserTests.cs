@@ -28,6 +28,47 @@ public class ParserTests
     }
 
     [Fact]
+    public void GivenPaddedTopLevelTemplateId_WhenParsing_ThenItIsRejectedAtTheValue()
+    {
+        const string value = "<value> synthetic.en.v1</value>";
+        var xml = Template().Replace("<value>synthetic.en.v1</value>", value, StringComparison.Ordinal);
+
+        var error = Fixtures.ParseXmlFails(xml);
+
+        error.Reason.ShouldBe("'template_id' value must not have surrounding whitespace");
+        (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, xml.IndexOf(value, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void GivenPaddedNestedTemplateId_WhenParsing_ThenItIsRejectedAtTheValue()
+    {
+        const string value = "<value>nested.en.v1&#x9;</value>";
+        var child = "<children xsi:type=\"C_ARCHETYPE_ROOT\"><rm_type_name>OBSERVATION</rm_type_name>" +
+            Occurrences("0", "1") + "<node_id>at0001</node_id>" +
+            "<archetype_id><value>openEHR-EHR-OBSERVATION.nested.v1</value></archetype_id>" +
+            $"<template_id>{value}</template_id></children>";
+        var xml = Template(definitionContent: Attribute("content", child));
+
+        var error = Fixtures.ParseXmlFails(xml);
+
+        error.Reason.ShouldBe("'template_id' value must not have surrounding whitespace");
+        (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, xml.IndexOf(value, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void GivenOtherPaddedObjectIds_WhenParsing_ThenTheyAreStillTrimmed()
+    {
+        var xml = Template()
+            .Replace($"<value>{RootArchetypeId}</value>", $"<value> {RootArchetypeId} </value>", StringComparison.Ordinal)
+            .Replace("<value>ISO_639-1</value>", "<value> ISO_639-1 </value>", StringComparison.Ordinal);
+
+        var template = Fixtures.ParseXml(xml);
+
+        template.Definition.ArchetypeId.ShouldBe(RootArchetypeId);
+        template.Language.ShouldNotBeNull().TerminologyId.ShouldBe("ISO_639-1");
+    }
+
+    [Fact]
     public void GivenNullStream_WhenParsing_ThenArgumentNullExceptionIsThrown()
     {
         Should.Throw<ArgumentNullException>(() => OperationalTemplateParser.Parse(null!));

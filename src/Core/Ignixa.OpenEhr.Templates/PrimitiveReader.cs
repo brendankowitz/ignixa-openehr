@@ -35,7 +35,20 @@ internal static partial class PrimitiveReader
     };
 
     /// <summary>Reads a primitive item whose resolved <c>xsi:type</c> is one of <see cref="TypeNames"/>.</summary>
-    public static CPrimitive Read(XElement item, string type) => type switch
+    public static CPrimitive Read(XElement item, string type)
+    {
+        var constraint = ReadItem(item, type);
+        TemporalConstraint.PrepareRange(constraint);
+        TemporalConstraint.PreparePattern(constraint);
+        if (constraint is CString { Pattern: not null } text)
+        {
+            ConstraintValue.GetStringMatcher(text);
+        }
+
+        return constraint;
+    }
+
+    private static CPrimitive ReadItem(XElement item, string type) => type switch
     {
         "C_STRING" => ReadString(new OptElement(item, StringShape)),
         "C_INTEGER" => ReadInteger(new OptElement(item, NumberShape)),
@@ -94,17 +107,17 @@ internal static partial class PrimitiveReader
 
     private static CString ReadString(OptElement item) => new(
         item.OptionalText("pattern"),
-        item.Many("list").Select(OptElement.Text).ToReadOnlyList(),
+        new IndexedList<string>(item.Many("list").Select(OptElement.Text)),
         item.Optional("list_open") is { } open ? OptElement.ToBoolean(open) : null,
         item.OptionalText("assumed_value"));
 
     private static CInteger ReadInteger(OptElement item) => new(
-        item.Many("list").Select(OptElement.ToInt32).ToReadOnlyList(),
+        new IndexedList<int>(item.Many("list").Select(OptElement.ToInt32), Comparer<int>.Default),
         item.Optional("range") is { } range ? ReadInterval(range, OptElement.ToInt32) : null,
         item.Optional("assumed_value") is { } assumed ? OptElement.ToInt32(assumed) : null);
 
     private static CReal ReadReal(OptElement item) => new(
-        item.Many("list").Select(OptElement.ToDouble).ToReadOnlyList(),
+        new IndexedList<double>(item.Many("list").Select(OptElement.ToDouble), Comparer<double>.Default),
         item.Optional("range") is { } range ? ReadInterval(range, OptElement.ToDouble) : null,
         item.Optional("assumed_value") is { } assumed ? OptElement.ToDouble(assumed) : null);
 

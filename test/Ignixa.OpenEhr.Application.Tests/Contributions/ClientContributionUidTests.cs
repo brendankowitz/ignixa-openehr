@@ -95,7 +95,7 @@ public sealed class ClientContributionUidTests
         var contributions = new InterleavingContributionStore(_app.Store);
         OpenEhrResult<ContributionView>? concurrent = null;
         contributions.AfterNextExistsCheck(async () => concurrent = await _app.CommitContribution.HandleAsync(command, CancellationToken.None));
-        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time, _app.Templates);
 
         OpenEhrResult<ContributionView> replay = await handler.HandleAsync(command, CancellationToken.None);
 
@@ -116,7 +116,7 @@ public sealed class ClientContributionUidTests
             ClientUid);
         var contributions = new InterleavingContributionStore(_app.Store);
         contributions.AfterNextExistsCheck(async () => (await _app.CommitContribution.HandleAsync(command, CancellationToken.None)).IsSuccess.ShouldBeTrue());
-        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time, _app.Templates);
 
         OpenEhrResult<ContributionView> replay = await handler.HandleAsync(command, CancellationToken.None);
 
@@ -135,7 +135,7 @@ public sealed class ClientContributionUidTests
             ClientUid);
         var contributions = new InterleavingContributionStore(_app.Store);
         contributions.AfterNextExistsCheck(async () => (await _app.CommitContribution.HandleAsync(command, CancellationToken.None)).IsSuccess.ShouldBeTrue());
-        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time, _app.Templates);
         int commits = _app.UnitOfWork.Commits.Count;
 
         OpenEhrResult<ContributionView> replay = await handler.HandleAsync(command, CancellationToken.None);
@@ -153,7 +153,7 @@ public sealed class ClientContributionUidTests
         EhrView other = await _app.CreateEhrAsync(Tenant);
         var contributions = new InterleavingContributionStore(_app.Store);
         contributions.AfterNextExistsCheck(async () => (await CommitAsync(other.EhrId, ClientUid)).IsSuccess.ShouldBeTrue());
-        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time, _app.Templates);
 
         OpenEhrResult<ContributionView> result = await handler.HandleAsync(
             new CommitContributionCommand(
@@ -170,7 +170,7 @@ public sealed class ClientContributionUidTests
         EhrView other = await _app.CreateEhrAsync(Tenant);
         var contributions = new InterleavingContributionStore(_app.Store);
         contributions.AfterNextExistsCheck(async () => (await CommitAsync(ehr.EhrId, ClientUid)).IsSuccess.ShouldBeTrue());
-        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time);
+        var handler = new CommitContributionHandler(_app.Store, _app.Store, contributions, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time, _app.Templates);
         int commits = _app.UnitOfWork.Commits.Count;
 
         OpenEhrResult<ContributionView> result = await handler.HandleAsync(

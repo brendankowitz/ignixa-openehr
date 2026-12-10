@@ -38,13 +38,13 @@ internal sealed class DiagnosticPath
 
     public DiagnosticPath Suffix(ReadOnlyMemory<char> suffix) => new(this, "", DiagnosticField.Excerpt(suffix), "");
 
-    public bool SameLocation(DiagnosticPath other)
+    public bool SameLocation(DiagnosticPath other, Action<long> spendWork)
     {
         DiagnosticPath? left = this, right = other;
         while (left != right)
         {
             if (left is null || right is null || left._prefix != right._prefix || left._suffix != right._suffix
-                || !left._field.SameValue(right._field))
+                || !left._field.SameValue(right._field, spendWork))
             {
                 return false;
             }

@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Application.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Medino" />
     <PackageReference Include="Autofac" />
   </ItemGroup>
@@ -15,6 +19,7 @@
     <ProjectReference Include="..\Ignixa.OpenEhr.Domain\Ignixa.OpenEhr.Domain.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />
+    <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Templates\Ignixa.OpenEhr.Templates.csproj" />
   </ItemGroup>
 
 </Project>
