@@ -81,25 +81,21 @@ public class TemplateQueryFixtureTests
     }
 
     [Fact]
-    public void GivenAllTypesCnfQueryPair_WhenValidating_ThenDataViolationsAndUnsupportedTerminologyAreDistinguished()
+    public void GivenAllTypesCnfQueryPair_WhenValidating_ThenOnlyTheDateViolationIsReportedAndTheSnomedReferenceHolds()
     {
         var template = Fixtures.Parse("valid_templates/all_types/Test_all_types.opt");
         var composition = Load("all_types");
         const string activityPath = SectionEntries + "[openEHR-EHR-INSTRUCTION.test_all_types.v1]/activities[at0001]";
-        const string terminologyPath = "/content[openEHR-EHR-OBSERVATION.test_all_types.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0006]/value/defining_code";
         const string datePath = activityPath + "/description[at0002]/items[at0003]/value/value";
         var activity = SectionEntriesOf(composition).OfType<Instruction>().Single().Activities!.Single();
         var date = activity.Description.ShouldBeOfType<ItemList>().Items!
             .Single(item => item.ArchetypeNodeId == "at0003").Value.ShouldBeOfType<DvDate>();
         activity.ActionArchetypeId.ShouldBe(@"openEHR-EHR-ACTION\.test_all_types\.v1");
         date.Value.ShouldBe("2021-10-18");
-        Findings(composition, template).ShouldBe([
-            (terminologyPath, "unsupported-constraint"),
-            (datePath, "temporal"),
-        ]);
+        Findings(composition, template).ShouldBe([(datePath, "temporal")]);
 
         date.Value = "2021-10";
-        Findings(composition, template).ShouldBe([(terminologyPath, "unsupported-constraint")]);
+        Findings(composition, template).ShouldBeEmpty();
     }
 
     [Theory]
@@ -127,8 +123,6 @@ public class TemplateQueryFixtureTests
         var template = Fixtures.Parse("valid_templates/all_types/Test_all_types_v2.opt");
 
         Findings(Load("all_types_v2"), template).ShouldBe([
-            ("/content[openEHR-EHR-OBSERVATION.test_all_types.v2]/data[at0001]/events[at0002]/data[at0003]/items[at0006]/value/defining_code",
-                "unsupported-constraint"),
             (SectionEntries + "[openEHR-EHR-INSTRUCTION.test_all_types.v1]/activities[at0001]/description[at0002]/items[at0003]/value/value",
                 "temporal"),
         ]);

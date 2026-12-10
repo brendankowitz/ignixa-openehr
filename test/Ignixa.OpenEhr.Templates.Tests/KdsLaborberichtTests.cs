@@ -17,10 +17,12 @@ public class KdsLaborberichtTests
     private const string Specimen = Tree + "/items[openEHR-EHR-CLUSTER.specimen.v1]";
     private const string OtherContext = "/context/other_context[at0001]";
     private const string CaseIdentification = OtherContext + "/items[openEHR-EHR-CLUSTER.case_identification.v0]";
+    private const string ReportStatusCode = OtherContext + "/items[at0005]/value/defining_code";
 
     private static readonly string FixtureDirectory = Path.Combine(AppContext.BaseDirectory, "kds-laborbericht");
 
     private static readonly OperationalTemplate Lab = Load();
+    private static readonly TemplateValidationOptions LexicalOptions = new() { ValueSetMembershipPolicy = ValueSetMembershipPolicy.LexicalOnly };
 
     [Fact]
     public void GivenTheVendoredLabReport_WhenFindingEveryNodePath_ThenItReturnsAllDeclaredAlternativesInOrder()
@@ -113,6 +115,31 @@ public class KdsLaborberichtTests
             var findings = TemplateValidator.Validate(composition, Lab);
             findings.ShouldAllBe(issue => issue.LimitReason == TemplateValidationLimitReason.None, Path.GetFileName(path));
         }
+    }
+
+    [Fact]
+    public void GivenTheVendoredLabGoldens_WhenValidatingLexically_ThenTheCodeReferencePolicyAcceptsThem()
+    {
+        var paths = Directory.GetFiles(FixtureDirectory, "Composition-mii-*.json");
+        paths.Length.ShouldBe(10);
+        foreach (var path in paths.Append(Path.Combine(FixtureDirectory, "Composition_Laborbericht_bundle.json")))
+        {
+            var composition = OpenEhrJson.Deserialize<Composition>(File.ReadAllBytes(path));
+            TemplateValidator.Validate(composition, Lab, LexicalOptions).ShouldBeEmpty(Path.GetFileName(path));
+        }
+    }
+
+    [Fact]
+    public void GivenALabGoldenWithAnotherValueSetTerminology_WhenValidating_ThenTheReferenceMismatchIsReported()
+    {
+        const string StatusValueSet = "ValueSet/$expand?url=http://hl7.org/fhir/ValueSet/diagnostic-report-status";
+        var json = File.ReadAllText(Path.Combine(FixtureDirectory, "Composition-mii-exa-test-data-patient-1-labreport-1.json"));
+        json.ShouldContain(StatusValueSet);
+        var composition = OpenEhrJson.Deserialize<Composition>(
+            System.Text.Encoding.UTF8.GetBytes(json.Replace(StatusValueSet, "http://hl7.org/fhir/ValueSet/observation-status", StringComparison.Ordinal)));
+
+        var issue = TemplateValidator.Validate(composition, Lab, LexicalOptions).ShouldHaveSingleItem();
+        (issue.Path, issue.Code).ShouldBe((ReportStatusCode, "code-phrase"));
     }
 
     private static OperationalTemplate Load()
