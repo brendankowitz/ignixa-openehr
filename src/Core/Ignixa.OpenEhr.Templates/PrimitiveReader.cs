@@ -39,6 +39,7 @@ internal static partial class PrimitiveReader
     {
         var constraint = ReadItem(item, type);
         TemporalConstraint.PrepareRange(constraint);
+        TemporalConstraint.PreparePattern(constraint);
         return constraint;
     }
 

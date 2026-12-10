@@ -175,6 +175,26 @@ public class PrimitiveRestrictionTests
     }
 
     [Theory]
+    [InlineData("DATE", "yyyy-mm-dd", "2024-02-29", null)]
+    [InlineData("DATE_TIME", "yyyy-mm-ddtHH:MM:SS", "2024-02-29T12:00:00", null)]
+    [InlineData("TIME", "HH:MM:SS", "12:00:00", null)]
+    [InlineData("DURATION", "PYMWDTHMS", "PT1H", null)]
+    [InlineData("DURATION", "pymwdthms", "PT1H", "unsupported-constraint")]
+    [InlineData("DURATION", "PD", "PT1H", "temporal")]
+    [InlineData("TIME", "*", "12", null)]
+    [InlineData("TIME", "HH:MM:SS:XX", "12:00:00", "unsupported-constraint")]
+    public void GivenAnOptComponentPattern_WhenValidating_ThenThePreparedRulesAreUsed(
+        string type, string pattern, string value, string? issue)
+    {
+        var xml = Template(Attribute("test", Primitive(type, $"C_{type}", $"<pattern>{pattern}</pattern>")));
+        var constraint = TemplateWalker.Single<CPrimitiveObject>(Fixtures.ParseXml(xml), "/test").Item;
+        var reads = new List<string>();
+
+        TemporalConstraint.Check(value, constraint, static _ => { }, reads.Add)?.Code.ShouldBe(issue);
+        reads.ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData("TIME", "23:59:60.5Z", true)]
     [InlineData("TIME", "235960Z", true)]
     [InlineData("DATE_TIME", "2016-12-31T23:59:60Z", true)]
