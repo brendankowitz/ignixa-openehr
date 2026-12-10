@@ -41,9 +41,10 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// <para>
 /// The first problem found, in document order of the spec's attributes, is the answer, once the number of versions is
 /// within the server's bound (see <see cref="Parse"/>): <see cref="OpenEhrProblem.Invalid"/>
-/// with one fixed message that names the attribute (a JSON location, as <see cref="OpenEhrJsonContent"/> reports it) and
-/// never a value. Whether the versions and audits make a valid commit (change types, lifecycle states, content) is the
-/// Application's to judge.
+/// with one fixed message that names the attribute (a JSON location, as <see cref="OpenEhrJsonContent"/> reports it, or
+/// for a name that does not decode its object) and never a value. A name or string that is not valid UTF-8 or escapes a
+/// lone surrogate is not canonical JSON. Whether the versions and audits make a valid commit (change types, lifecycle
+/// states, content) is the Application's to judge.
 /// </para>
 /// </remarks>
 internal sealed class ContributionRequest
@@ -301,9 +302,8 @@ internal sealed class ContributionRequest
                 return null;
             }
 
-            if (attributes.TryGetValue("system_id", out JsonElement systemId) && !IsSystemId(systemId))
+            if (attributes.TryGetValue("system_id", out JsonElement systemId) && !SystemId(systemId, $"{path}.system_id", field))
             {
-                Fail(Invalid($"{field}.system_id is not a system id (a UID with no '::' extension)."));
                 return null;
             }
 
@@ -320,11 +320,26 @@ internal sealed class ContributionRequest
             return read ? new AuditInput(committer, description, changeType) : null;
         }
 
-        // The rule ConfiguredSystemIdProvider applies to configured system ids, from the same public Rm check.
-        private static bool IsSystemId(JsonElement element) =>
-            element.ValueKind == JsonValueKind.String
-            && HierObjectId.TryParse(element.GetString(), out HierObjectId? id)
-            && id.Extension is null;
+        // Whether a client system id follows the rule ConfiguredSystemIdProvider applies to configured system ids, from the
+        // same public Rm check; false (with the problem) when it does not or does not decode.
+        private bool SystemId(JsonElement element, string path, string field)
+        {
+            if (element.ValueKind == JsonValueKind.String)
+            {
+                if (Decode(element, static value => value.GetString()!, path) is not { } text)
+                {
+                    return false;
+                }
+
+                if (HierObjectId.TryParse(text, out HierObjectId? id) && id.Extension is null)
+                {
+                    return true;
+                }
+            }
+
+            Fail(Invalid($"{field}.system_id is not a system id (a UID with no '::' extension)."));
+            return false;
+        }
 
         // The object's attributes that are not null, by name; null when it is not an object, repeats or does not know an
         // attribute, or has a _type other than the accepted ones.
@@ -340,24 +355,74 @@ internal sealed class ContributionRequest
             HashSet<string> seen = new(StringComparer.Ordinal);
             foreach (JsonProperty property in element.EnumerateObject())
             {
-                string propertyPath = $"{path}.{property.Name}";
-                bool known = property.Name == "_type" || names.Contains(property.Name, StringComparer.Ordinal);
-                bool typeAccepted = property.Name != "_type"
-                    || property.Value.ValueKind == JsonValueKind.Null
-                    || (property.Value.ValueKind == JsonValueKind.String && types.Contains(property.Value.GetString(), StringComparer.Ordinal));
-                if (!known || !seen.Add(property.Name) || !typeAccepted)
+                if (Decode(property, static p => p.Name, path) is not { } name)
+                {
+                    return null;
+                }
+
+                string propertyPath = $"{path}.{name}";
+                bool isType = name == "_type";
+                if ((!isType && !names.Contains(name, StringComparer.Ordinal)) || !seen.Add(name))
                 {
                     Fail(NotCanonical(propertyPath));
                     return null;
                 }
 
-                if (property.Name != "_type" && property.Value.ValueKind != JsonValueKind.Null)
+                if (isType)
                 {
-                    attributes[property.Name] = property.Value;
+                    if (!TypeAccepted(property.Value, propertyPath, types))
+                    {
+                        return null;
+                    }
+                }
+                else if (property.Value.ValueKind != JsonValueKind.Null)
+                {
+                    attributes[name] = property.Value;
                 }
             }
 
             return attributes;
+        }
+
+        // A _type is absent (null) or one of the accepted type names; false (with the problem) otherwise.
+        private bool TypeAccepted(JsonElement value, string path, string[] types)
+        {
+            switch (value.ValueKind)
+            {
+                case JsonValueKind.Null:
+                    return true;
+                case JsonValueKind.String:
+                    if (Decode(value, static v => v.GetString()!, path) is not { } type)
+                    {
+                        return false;
+                    }
+
+                    if (types.Contains(type, StringComparer.Ordinal))
+                    {
+                        return true;
+                    }
+
+                    break;
+            }
+
+            Fail(NotCanonical(path));
+            return false;
+        }
+
+        // System.Text.Json keeps names and strings as the body's bytes and decodes them only when asked, throwing
+        // InvalidOperationException when they are not UTF-8 or escape a lone surrogate. Every name and string this reader
+        // reads itself (RM values are OpenEhrJson's) is decoded here, so such a body is not canonical JSON, at path.
+        private string? Decode<TSource>(TSource source, Func<TSource, string> decode, string path)
+        {
+            try
+            {
+                return decode(source);
+            }
+            catch (InvalidOperationException)
+            {
+                Fail(NotCanonical(path));
+                return null;
+            }
         }
 
         // Reads the attribute when present; false (with the problem) when it is not canonical JSON for a T.

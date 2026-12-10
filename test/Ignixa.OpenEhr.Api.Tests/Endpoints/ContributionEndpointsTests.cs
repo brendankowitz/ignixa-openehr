@@ -476,7 +476,37 @@ public sealed class ContributionEndpointsTests
         { """{"audit":{}}""", "versions is required." },
         { """{"versions":[]}""", "audit is required." },
         { """{"versions":null,"audit":{}}""", "versions is required." },
+
+        // Names and strings that do not decode (an escaped lone surrogate): the object for a name, the attribute for a value.
+        { """{"\uD800":1,"versions":[],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /)." },
+        { """{"versio\uD800":[],"versions":[],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /)." },
+        { """{"\uDC00versions":[],"versions":[],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /)." },
+        { """{"_type":"\uDC00","versions":[],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /_type)." },
+        { """{"versions":[],"audit":{"system_id":"\uD800"}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /audit/system_id)." },
+        { """{"versions":[{"\uD800":1}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0])." },
+        { """{"versions":[{"_type":"\uD800"}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/_type)." },
+        { """{"versions":[{"commit_audit":{"system_id":"\uDC00"}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/commit_audit/system_id)." },
+        { """{"versions":[],"audit":{"\uDBFF\u0041":1}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /audit)." },
     };
+
+    // Raw bytes that are not UTF-8 (0xFF never occurs in UTF-8), sent as bytes so no .NET string repairs them.
+    [Theory]
+    [InlineData("{\"\xFF\":1,\"versions\":[],\"audit\":{}}", "/")]
+    [InlineData("{\"_type\":\"\xFF\",\"versions\":[],\"audit\":{}}", "/_type")]
+    [InlineData("{\"versions\":[],\"audit\":{\"system_id\":\"\xFF\"}}", "/audit/system_id")]
+    [InlineData("{\"versions\":[{\"\xFF\":1}],\"audit\":{}}", "/versions[0]")]
+    public async Task GivenInvalidUtf8BytesInANameOrString_WhenPosted_Then400AtItsLocation(string latin1Body, string path)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        using var content = new ByteArrayContent(System.Text.Encoding.Latin1.GetBytes(latin1Body));
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+
+        using HttpResponseMessage response = await client.PostAsync($"{Base}/ehr/{ehrId}/contribution", content);
+
+        await ShouldBeInvalidAsync(response, $"The request body is not canonical JSON for a CONTRIBUTION (at {path}).");
+    }
 
     [Theory]
     [MemberData(nameof(MalformedBodies))]

@@ -171,10 +171,11 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   `system_id` and `time_committed`.
 - `_type` is optional; when given it must be `CONTRIBUTION`, `UPDATE_VERSION` or `ORIGINAL_VERSION`, and `UPDATE_AUDIT` or
   `AUDIT_DETAILS` for the audits (the spec asks servers to accept both).
-- Anything else (malformed JSON, another JSON kind, an unknown or repeated attribute, an RM value that is not canonical
-  JSON) is 400 `The request body is not canonical JSON for a CONTRIBUTION (at <path>).`, the path naming the attribute
-  as `OpenEhrJsonContent` does (names and indices, never a value). The first problem found, after the versions bound,
-  is the answer.
+- Anything else (malformed JSON, another JSON kind, an unknown or repeated attribute, a name or string that is not
+  valid UTF-8 or escapes a lone surrogate, an RM value that is not canonical JSON) is 400
+  `The request body is not canonical JSON for a CONTRIBUTION (at <path>).`, the path naming the attribute
+  as `OpenEhrJsonContent` does (names and indices, never a value; for a name that does not decode, its object). The
+  first problem found, after the versions bound, is the answer.
 - **System ids (F44).** The server stamps the tenant's system id and the commit time on every audit. A client
   `system_id` (`audit.system_id`, `versions[i].commit_audit.system_id`) is checked at the boundary by the rule
   configured system ids follow (`ConfiguredSystemIdProvider`: a `HierObjectId` that parses, with no `::` extension, so
