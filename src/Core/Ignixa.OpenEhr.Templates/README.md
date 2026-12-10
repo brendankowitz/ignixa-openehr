@@ -341,12 +341,15 @@ Syntax errors throw `OperationalTemplateParseException` with a `Reason` and a 1-
 rejects:
 
 - a root other than `template` in the `http://schemas.openehr.org/v1` or `/v2` namespace
-- an XML element nested more than 512 levels deep (the root is level 1), anywhere in the document,
-  including skipped metadata. The check runs after the XML is read and before any element is interpreted, so it
-  is reported before any template syntax error, at the first element past the bound. The CNF corpus reaches 26.
+- an XML element nested more than `OperationalTemplateParser.MaxElementDepth` (512) levels deep
+  (the root is level 1), anywhere in the document,
+  including skipped metadata. The streaming reader rejects the first start element past the bound
+  before adding it to the XML tree or interpreting template syntax. The CNF corpus reaches 26.
 - unknown elements, and stray text
 - a repeated single-valued element. It never picks the first.
 - missing required elements, and empty identifiers
+- surrounding whitespace in `template_id/value`, including inside the definition and nested archetype
+  roots. Archetype and terminology identifiers still have surrounding whitespace trimmed.
 - unknown or non-openEHR `xsi:type`s, and malformed `xsi:type` QNames (an empty prefix or local name,
   or more than one colon)
 - constraint objects or assertion expressions nested more than 64 levels deep (counted separately), and

@@ -60,6 +60,9 @@ public static class OperationalTemplateParser
     /// </summary>
     public const long DefaultMaxCharactersInDocument = 50L * 1024 * 1024;
 
+    /// <summary>The maximum XML element depth accepted by the parser, counting the root as depth 1.</summary>
+    public const int MaxElementDepth = 512;
+
     /// <summary>
     /// Parses an OPT from <paramref name="stream"/>, which is read but not closed, reading at most
     /// <see cref="DefaultMaxCharactersInDocument"/> characters.
@@ -107,7 +110,7 @@ public static class OperationalTemplateParser
 
         var template = new OptElement(root, TemplateShape);
         var language = template.Optional("language") is { } lang ? ConstraintReader.ReadCodePhrase(lang) : null;
-        var templateId = ConstraintReader.ReadObjectId(template.Required("template_id"));
+        var templateId = ConstraintReader.ReadTemplateId(template.Required("template_id"));
         var concept = template.RequiredText("concept");
         var issues = new List<OperationalTemplateIssue>();
         var definition = ConstraintReader.ReadDefinition(template.Required("definition"), issues);
@@ -220,7 +223,8 @@ public static class OperationalTemplateParser
         try
         {
             using var reader = XmlReader.Create(stream, settings);
-            return XDocument.Load(reader, LoadOptions.SetLineInfo);
+            using var limited = new DepthLimitedXmlReader(reader, budget);
+            return XDocument.Load(limited, LoadOptions.SetLineInfo);
         }
         catch (XmlException e)
         {
