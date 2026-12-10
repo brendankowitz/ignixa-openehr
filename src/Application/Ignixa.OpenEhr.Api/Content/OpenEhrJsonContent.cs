@@ -1,0 +1,97 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.RegularExpressions;
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+
+namespace Ignixa.OpenEhr.Api.Content;
+
+/// <summary>
+/// Reads and writes openEHR canonical JSON request and response bodies through <see cref="OpenEhrJson"/>.
+/// </summary>
+public static partial class OpenEhrJsonContent
+{
+    /// <summary>The content type of every canonical JSON response.</summary>
+    public const string ContentType = "application/json; charset=utf-8";
+
+    private const int MaxReportedPathLength = 256;
+
+    /// <summary>
+    /// Reads the request body as canonical JSON whose static type is <typeparamref name="T"/>. A body that is not
+    /// canonical JSON for <typeparamref name="T"/> (malformed JSON, another RM type, an unknown property, a wrong JSON
+    /// kind) is <see cref="OpenEhrProblem.Invalid"/> with a fixed message and the location the serializer reports, as
+    /// attribute names and list indices only (it stops before a Hash key, which is data), never a value.
+    /// </summary>
+    /// <exception cref="BadHttpRequestException">
+    /// The body is longer than the server's request body limit (<see cref="IHttpMaxRequestBodySizeFeature"/>): status
+    /// 413, as the server itself reports it. Kestrel enforces that limit while the body is read; this repeats it for
+    /// hosts that do not.
+    /// </exception>
+    public static async Task<OpenEhrResult<T>> ReadAsync<T>(HttpRequest request, CancellationToken cancellationToken)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        long limit = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize ?? Array.MaxLength - 1;
+        byte[] body = await OpenEhrRequestBody.ReadAsync(request, Math.Min(limit, Array.MaxLength - 1), cancellationToken)
+            ?? throw new BadHttpRequestException("The request body is larger than the server accepts.", StatusCodes.Status413PayloadTooLarge);
+        try
+        {
+            return OpenEhrJson.Deserialize<T>(body);
+        }
+        catch (OpenEhrJsonException exception)
+        {
+            return new OpenEhrProblem.Invalid(
+                [$"The request body is not canonical JSON for a {RmTypeName<T>()} (at {SafePath(exception.JsonPath)})."]);
+        }
+    }
+
+    /// <summary>A response with <paramref name="statusCode"/> whose body is <paramref name="rmObject"/> as canonical JSON.</summary>
+    /// <exception cref="OpenEhrJsonException"><paramref name="rmObject"/> has no canonical JSON form.</exception>
+    public static IResult Result(object rmObject, int statusCode = StatusCodes.Status200OK)
+    {
+        ArgumentNullException.ThrowIfNull(rmObject);
+
+        return new CanonicalJsonResult(OpenEhrJson.SerializeToUtf8Bytes(rmObject), statusCode);
+    }
+
+    private static string RmTypeName<T>() =>
+        RmTypeRegistry.TryGetByClrType(typeof(T), out RmTypeInfo? info) ? info.RmName : typeof(T).Name;
+
+    // $.content[0].name becomes /content[0]/name and $ becomes /, like the Application's validation paths.
+    private static string SafePath(string jsonPath)
+    {
+        string names = SafePathPrefix().Match(jsonPath).Value;
+        string path = names.Length <= 1 ? "/" : names[1..].Replace('.', '/');
+        if (path.Length <= MaxReportedPathLength)
+        {
+            return path;
+        }
+
+        int cut = path.LastIndexOfAny(['/', '['], MaxReportedPathLength);
+
+        return cut <= 0 ? "/" : path[..cut];
+    }
+
+    [GeneratedRegex(@"\A\$(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[0-9]+\])*", RegexOptions.CultureInvariant)]
+    private static partial Regex SafePathPrefix();
+
+    private sealed class CanonicalJsonResult(byte[] body, int statusCode) : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext)
+        {
+            ArgumentNullException.ThrowIfNull(httpContext);
+            httpContext.Response.StatusCode = statusCode;
+            httpContext.Response.ContentType = ContentType;
+            httpContext.Response.ContentLength = body.Length;
+
+            return httpContext.Response.Body.WriteAsync(body, httpContext.RequestAborted).AsTask();
+        }
+    }
+}
