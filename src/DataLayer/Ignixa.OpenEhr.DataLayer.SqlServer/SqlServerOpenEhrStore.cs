@@ -91,7 +91,7 @@ public sealed partial class SqlServerOpenEhrStore :
     {
         await using SqlConnection connection = await OpenConnectionAsync(tenantId, cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-        await TransactionSession.EnableXactAbortAsync(transaction, cancellationToken);
+        await TransactionSession.EnableXactAbortAsync(transaction, connection.CommandTimeout, cancellationToken);
         await AcquireTenantWriteLockAsync(transaction, tenantId, cancellationToken);
         T result = await work(transaction, cancellationToken);
         await transaction.CommitAsync(cancellationToken);

@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Templates;
+using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
@@ -25,5 +26,21 @@ public sealed class SqlServerWriteSessionTests(SqlServerTestDatabases databases)
 
         added.ShouldBeTrue();
         (await store.GetAsync(new TenantId(1), "vitals", CancellationToken.None)).ShouldBe(template);
+    }
+
+    [SqlServerFact]
+    public async Task GivenConnectionStringWithACommandTimeout_WhenTheStoreWrites_ThenEveryCommandIncludingSessionSetupUsesIt()
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        string withTimeout = new SqlConnectionStringBuilder(database) { CommandTimeout = 7 }.ConnectionString;
+        var store = new SqlServerOpenEhrStore(_ => withTimeout);
+        var template = new TemplateRecord("vitals", "<template/>", null, null, new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.Zero));
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(database);
+
+        (await store.AddAsync(new TenantId(1), template, CancellationToken.None)).ShouldBeTrue();
+
+        IReadOnlyList<(string Text, int Timeout)> commands = recorder.Commands;
+        commands.ShouldContain(c => c.Text.Contains("XACT_ABORT", StringComparison.Ordinal));
+        commands.Where(c => c.Timeout != 7).Select(c => c.Text).ShouldBeEmpty();
     }
 }

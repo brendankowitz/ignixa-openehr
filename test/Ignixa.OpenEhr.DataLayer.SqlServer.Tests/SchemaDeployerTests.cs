@@ -153,6 +153,21 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     [SqlServerFact]
+    public async Task GivenConnectionStringWithACommandTimeout_WhenDeploying_ThenEveryDeploymentCommandRunsWithoutATimeout()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        string withTimeout = new SqlConnectionStringBuilder(database) { CommandTimeout = 7 }.ConnectionString;
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(database);
+
+        await SchemaDeployer.DeployAsync(withTimeout, CancellationToken.None);
+
+        IReadOnlyList<(string Text, int Timeout)> commands = recorder.Commands;
+        commands.ShouldContain(c => c.Text.Contains("compatibility_level", StringComparison.Ordinal));
+        commands.ShouldContain(c => c.Text.Contains("XACT_ABORT", StringComparison.Ordinal));
+        commands.Where(c => c.Timeout != 0).Select(c => c.Text).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
     public async Task GivenDatabaseAtCompatibilityLevel130_WhenDeploying_ThenItDeploysEveryMigration()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);

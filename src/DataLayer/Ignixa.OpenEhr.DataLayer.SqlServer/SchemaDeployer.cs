@@ -25,9 +25,10 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// or none is.
 /// </para>
 /// <para>
-/// Commands and the lock wait have no timeout; the caller's cancellation token bounds the
-/// deployment. The deployer sets <c>XACT_ABORT ON</c> for its session. Before it starts the transaction it
-/// requires the database to be at compatibility level 130 or higher, which <c>OPENJSON</c> needs.
+/// Commands and the lock wait have no timeout, whatever the connection string sets, including the compatibility check
+/// and the session setup; the caller's cancellation token bounds the deployment. The deployer sets
+/// <c>XACT_ABORT ON</c> for its session. Before it starts the transaction it requires the database to be at
+/// compatibility level 130 or higher, which <c>OPENJSON</c> needs, and fails if that level cannot be determined.
 /// </para>
 /// </remarks>
 public static class SchemaDeployer
@@ -37,6 +38,10 @@ public static class SchemaDeployer
     private const string LockResource = "Ignixa.OpenEhr.SchemaDeployment";
     private const int MaxNameLength = 128;
     private const int MinimumCompatibilityLevel = 130;
+
+    // Every deployment command runs without a timeout, whatever the connection string sets; the caller's cancellation
+    // token bounds the deployment.
+    private const int NoTimeout = 0;
 
     private static readonly IReadOnlyList<SchemaMigration> Migrations = LoadMigrations();
 
@@ -62,7 +67,7 @@ public static class SchemaDeployer
         await RequireSupportedCompatibilityLevelAsync(connection, cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
 
-        await TransactionSession.EnableXactAbortAsync(transaction, cancellationToken);
+        await TransactionSession.EnableXactAbortAsync(transaction, NoTimeout, cancellationToken);
         await AcquireDeploymentLockAsync(transaction, cancellationToken);
         int currentVersion = await ReadCurrentVersionAsync(transaction, cancellationToken);
         if (currentVersion > targetVersion)
@@ -89,11 +94,26 @@ public static class SchemaDeployer
     /// The store reads composition nodes through <c>OPENJSON</c>, which SQL Server accepts only at database
     /// compatibility level 130 or higher. A lower level would otherwise deploy cleanly and fail at the first commit.
     /// </summary>
+    /// <remarks>
+    /// The current database is found by name: on Azure SQL Database, <c>DB_ID()</c> in a user database need not equal
+    /// that database's <c>database_id</c> in <c>sys.databases</c>. No row (or a NULL level) means the level cannot be
+    /// determined, which fails the deployment rather than being read as a level.
+    /// </remarks>
     private static async Task RequireSupportedCompatibilityLevelAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
-            "SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID();", connection);
-        int level = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+            "SELECT compatibility_level FROM sys.databases WHERE name = DB_NAME();", connection)
+        {
+            CommandTimeout = NoTimeout,
+        };
+        object? result = await command.ExecuteScalarAsync(cancellationToken);
+        if (result is null or DBNull)
+        {
+            throw new InvalidOperationException(
+                $"Could not determine the compatibility level of database '{connection.Database}': it is not visible in sys.databases. Schema deployment requires compatibility level {MinimumCompatibilityLevel} or higher (OPENJSON). No schema was applied.");
+        }
+
+        int level = Convert.ToInt32(result, CultureInfo.InvariantCulture);
         if (level < MinimumCompatibilityLevel)
         {
             throw new InvalidOperationException(
@@ -170,7 +190,7 @@ public static class SchemaDeployer
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "SQL is either a constant in this class or a migration script embedded at build time; values are bound as parameters.")]
     private static SqlCommand CreateCommand(SqlTransaction transaction, string sql, SqlParameter[] parameters)
     {
-        var command = new SqlCommand(sql, transaction.Connection, transaction) { CommandTimeout = 0 };
+        var command = new SqlCommand(sql, transaction.Connection, transaction) { CommandTimeout = NoTimeout };
         command.Parameters.AddRange(parameters);
         return command;
     }
