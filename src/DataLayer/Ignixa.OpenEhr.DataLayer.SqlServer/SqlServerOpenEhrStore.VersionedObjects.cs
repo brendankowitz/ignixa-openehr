@@ -84,9 +84,19 @@ public sealed partial class SqlServerOpenEhrStore
         ArgumentNullException.ThrowIfNull(versionUid);
         TenantId.ThrowIfDefault(tenantId);
 
-        // A uid whose object part is not a GUID names no stored object. The object part only narrows the lookup to
-        // one object; the whole uid must still match exactly, so a differently-cased GUID does not match.
-        if (!Guid.TryParse(versionUid.ObjectIdPart, out Guid uid))
+        // The caller's object is mutable: its value is read once, and only the parsed copy is used after that. A
+        // malformed selector is the caller's error, refused before any database access.
+        if (!ObjectVersionId.TryParse(versionUid.Value, out ObjectVersionId? selector))
+        {
+            throw new ArgumentException("The version uid is not a valid OBJECT_VERSION_ID.", nameof(versionUid));
+        }
+
+        // Every stored uid's object id is a lower-case D-form UUID (VersionWrite enforces it), so a selector spelled any
+        // other way (not a UUID, the N form, upper case) names no stored object. The whole uid must still match exactly,
+        // so a branch version matches nothing, since only trunk versions are stored.
+        string objectId = selector.ObjectIdPart;
+        if (!Guid.TryParseExact(objectId, "D", out Guid uid)
+            || !string.Equals(objectId, uid.ToString("D"), StringComparison.Ordinal))
         {
             return null;
         }
@@ -98,7 +108,7 @@ public sealed partial class SqlServerOpenEhrStore
             cancellationToken,
             SqlParameters.UniqueIdentifier("@ehrId", ehrId),
             SqlParameters.UniqueIdentifier("@objectUid", uid),
-            SqlParameters.NVarCharMax("@versionUid", versionUid.Value));
+            SqlParameters.NVarCharMax("@versionUid", selector.Value));
     }
 
     /// <inheritdoc />

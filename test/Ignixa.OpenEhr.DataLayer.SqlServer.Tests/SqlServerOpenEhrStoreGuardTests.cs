@@ -6,6 +6,7 @@
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
@@ -82,6 +83,18 @@ public sealed class SqlServerOpenEhrStoreGuardTests
             await Should.ThrowAsync<ArgumentNullException>(task);
         }
 
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenMalformedVersionSelector_WhenGettingAVersion_ThenItThrowsArgumentExceptionWithoutResolvingAConnection()
+    {
+        SqlServerOpenEhrStore store = CreateStore();
+        var selector = new ObjectVersionId { Value = $"{Guid.NewGuid():D}::test-system" };
+
+        Task task = store.GetVersionAsync(Tenant, Guid.NewGuid(), selector, CancellationToken.None);
+
+        (await Should.ThrowAsync<ArgumentException>(task)).ParamName.ShouldBe("versionUid");
         _resolverCalls.ShouldBe(0);
     }
 
