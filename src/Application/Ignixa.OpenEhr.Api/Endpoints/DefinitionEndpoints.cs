@@ -35,14 +35,6 @@ internal static class DefinitionEndpoints
     private const string Xml = "application/xml";
     private const string Json = "application/json";
 
-    // F84: the most UTF-8 bytes a template_id route value may have; a longer one is refused before Medino. It is an Api
-    // constant only until Ibis's p17c adds OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes (the upload-side check);
-    // the route must then read that option, so upload and read share one bound (README, "Definition endpoints").
-    private const int TemplateIdMaxUtf8Bytes = 256;
-
-    private static readonly OpenEhrProblem.Invalid TemplateIdTooLong =
-        new([string.Create(CultureInfo.InvariantCulture, $"template_id exceeds {TemplateIdMaxUtf8Bytes} UTF-8 bytes.")]);
-
     private static readonly string[] TemplatesSegments = ["definition", "template", "adl1.4"];
 
     /// <summary>Maps upload, list and get under <c>/definition/template/adl1.4</c>.</summary>
@@ -119,17 +111,22 @@ internal static class DefinitionEndpoints
             : OpenEhrProblemResults.ToResult(result.Problem, OpenEhrProblemContext.None);
     }
 
-    // GET: the stored OPT in the encoding its declaration names, with a matching charset (F53). A template id over the byte
-    // budget is refused before Medino (F84).
+    // GET: the stored OPT in the encoding its declaration names, with a matching charset (F53). A template id over
+    // OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes is refused before Medino (F84); upload enforces the same option, so
+    // no stored template is unreadable for its length. The message names the bound, never the id.
     private static async Task<IResult> GetTemplateAsync(
         [FromRoute(Name = TemplateIdRouteKey)] string templateId,
         TenantContext tenant,
         IMediator mediator,
+        [FromServices] OpenEhrApplicationOptions applicationOptions,
         CancellationToken cancellationToken)
     {
-        if (Encoding.UTF8.GetByteCount(templateId) > TemplateIdMaxUtf8Bytes)
+        int maxUtf8Bytes = applicationOptions.TemplateIdMaxUtf8Bytes;
+        if (Encoding.UTF8.GetByteCount(templateId) > maxUtf8Bytes)
         {
-            return OpenEhrProblemResults.ToResult(TemplateIdTooLong, OpenEhrProblemContext.None);
+            OpenEhrProblem.Invalid tooLong = new([string.Create(CultureInfo.InvariantCulture, $"template_id exceeds {maxUtf8Bytes} UTF-8 bytes.")]);
+
+            return OpenEhrProblemResults.ToResult(tooLong, OpenEhrProblemContext.None);
         }
 
         OpenEhrResult<TemplateDocument> result = await mediator.SendAsync(new GetTemplateQuery(tenant.TenantId, templateId), cancellationToken);
