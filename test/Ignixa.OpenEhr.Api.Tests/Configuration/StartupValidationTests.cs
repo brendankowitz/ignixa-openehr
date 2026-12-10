@@ -4,6 +4,8 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Net;
+using Autofac;
+using Microsoft.Extensions.Options;
 
 namespace Ignixa.OpenEhr.Api.Tests.Configuration;
 
@@ -75,20 +77,39 @@ public sealed class StartupValidationTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    // The test host starts the host the entry point built while the entry point goes on running. A failure the entry
+    // point raised only in RunAsync disposed the host first, so the test host failed resolving from it instead.
+    [Fact]
+    public void GivenAnInvalidSettingValidatedOnStart_WhenTheEntryPointRunsAheadOfTheTestHost_ThenTheFailureIsTheValidationError()
+    {
+        using var hostDisposed = new ManualResetEventSlim();
+        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithSetting("OpenEhr:Api:MaxTemplateUploadBytes", "0")
+            .WithContainer(container => container.RegisterBuildCallback(scope => scope.CurrentScopeEnding += (_, _) => hostDisposed.Set()))
+            .WithBeforeHostStart(() => hostDisposed.Wait(TimeSpan.FromSeconds(2)));
+
+        Exception exception = Should.Throw<Exception>(() => factory.CreateClient().Dispose());
+
+        List<Exception> chain = Chain(exception);
+        chain.ShouldNotContain(e => e is ObjectDisposedException);
+        chain.OfType<OptionsValidationException>().ShouldHaveSingleItem()
+            .Message.ShouldContain("OpenEhr:Api:MaxTemplateUploadBytes must be between 1 and 209715200 bytes");
+    }
+
     private static string StartupFailure(OpenEhrFactory factory)
     {
         Exception exception = Should.Throw<Exception>(() => factory.CreateClient().Dispose());
 
-        return Flatten(exception);
+        return string.Join(Environment.NewLine, Chain(exception).Select(e => e.Message));
     }
 
-    private static string Flatten(Exception exception)
+    private static List<Exception> Chain(Exception exception)
     {
-        List<string> messages = [];
+        List<Exception> chain = [];
         Queue<Exception> pending = new([exception]);
         while (pending.TryDequeue(out Exception? current))
         {
-            messages.Add(current.Message);
+            chain.Add(current);
             if (current is AggregateException aggregate)
             {
                 foreach (Exception inner in aggregate.InnerExceptions)
@@ -102,6 +123,6 @@ public sealed class StartupValidationTests
             }
         }
 
-        return string.Join(Environment.NewLine, messages);
+        return chain;
     }
 }

@@ -53,6 +53,11 @@ builder.Services.AddHealthChecks()
 
 WebApplication app = builder.Build();
 
+// Validates every ValidateOnStart option now. Left to RunAsync, a failure there disposes the host, and
+// WebApplicationFactory, which starts the built host on its own thread while this entry point runs on, can then fail
+// resolving from the disposed host instead of reporting the validation error.
+app.Services.GetRequiredService<IStartupValidator>().Validate();
+
 StartupLog.LogAuthenticationPosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrAuthenticationOptions>>().Value);
 StartupLog.LogStoragePosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrStorageOptions>>().Value);
 
