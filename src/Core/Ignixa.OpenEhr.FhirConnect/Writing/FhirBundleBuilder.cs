@@ -105,7 +105,7 @@ public sealed partial class FhirBundleBuilder
             copy.Remove("_id");
         }
 
-        _entries.Add(new BundleEntry(copy, null, origin, assignedId, ValidFullUrl(fullUrl, origin)));
+        _entries.Add(new BundleEntry(copy, null, origin, assignedId, BundleFullUrl.Validate(fullUrl, origin, _issues)));
     }
 
     /// <summary>
@@ -132,7 +132,7 @@ public sealed partial class FhirBundleBuilder
         if (writer is not null)
         {
             var assignedId = ValidLogicalId(logicalId, origin, resourceType);
-            _entries.Add(new BundleEntry(null, writer, origin, assignedId, ValidFullUrl(fullUrl, origin), OmitResourceId: !allowMappedId && assignedId is null));
+            _entries.Add(new BundleEntry(null, writer, origin, assignedId, BundleFullUrl.Validate(fullUrl, origin, _issues), OmitResourceId: !allowMappedId && assignedId is null));
         }
         else
         {
@@ -157,7 +157,7 @@ public sealed partial class FhirBundleBuilder
         foreach (var (type, id, fullUrl) in _rejected ?? [])
         {
             // These entries were rejected before normal identity validation. An invalid id is not an alias.
-            integrity.Add(type, id is not null && FhirIdPattern().IsMatch(id) ? id : null, fullUrl);
+            integrity.Add(type, id is not null && FhirIdPattern().IsMatch(id) ? id : null, BundleFullUrl.CleanupOnly(fullUrl));
         }
 
         List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State)> ready = [];
@@ -172,7 +172,7 @@ public sealed partial class FhirBundleBuilder
             var id = entry.LogicalId ?? (entry.Inline is { } writer
                 ? writer.Root.Node.ChildrenOf("id").FirstOrDefault(n => n.Populated)?.Value?.GetValue<string>()
                 : LocalReferenceIntegrity.StringField(entry.Resource!, "id"));
-            var state = integrity.Add(type, id, entry.FullUrl?.Text);
+            var state = integrity.Add(type, id, entry.FullUrl);
             var resource = entry.Resource ?? entry.Inline!.Build(state);
             if (resource is null || (entry.Inline is not null && resource.Count == 1))
             {
@@ -247,12 +247,6 @@ public sealed partial class FhirBundleBuilder
     [GeneratedRegex(@"\A[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex FhirIdPattern();
 
-    [GeneratedRegex(@"\A(?i:urn:uuid:)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex UuidUrnPattern();
-
-    [GeneratedRegex(@"\A(?i:urn:oid:)[0-2](\.(0|[1-9][0-9]*))+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex OidUrnPattern();
-
     private static bool TryReadVersionId(JsonObject resource, out string? versionId)
     {
         versionId = null;
@@ -286,25 +280,6 @@ public sealed partial class FhirBundleBuilder
     private void ReportInvalidEntry(string problem, string path, FhirWriteOrigin origin) =>
         _issues.Add(WriteFailure.Schema($"{problem}, so this entry is omitted").ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
 
-    private static string? FullUrlProblem(Uri uri)
-    {
-        var path = uri.AbsolutePath;
-        if (path.Contains("/_history/", StringComparison.Ordinal))
-        {
-            return "is version-specific (/_history/), but a fullUrl must be version-independent";
-        }
-
-        if (uri.Scheme != "urn")
-        {
-            return null;
-        }
-
-        // The scheme and namespace are case-insensitive, not the R4 lexical form of the identifier.
-        return path.StartsWith("uuid:", StringComparison.OrdinalIgnoreCase) && !UuidUrnPattern().IsMatch(uri.OriginalString) ? "is not a valid urn:uuid (lower-case hyphenated UUID)"
-            : path.StartsWith("oid:", StringComparison.OrdinalIgnoreCase) && !OidUrnPattern().IsMatch(uri.OriginalString) ? "is not a valid urn:oid"
-            : null;
-    }
-
     private string? ValidLogicalId(string? logicalId, FhirWriteOrigin origin, string resourceType)
     {
         if (logicalId is null || FhirIdPattern().IsMatch(logicalId))
@@ -315,27 +290,6 @@ public sealed partial class FhirBundleBuilder
         _issues.Add(WriteFailure.InvalidValue("the logical id is not a valid FHIR id ([A-Za-z0-9-.]{1,64}), so the entry gets no id").ToIssue(FhirConnectIssueSeverity.Warning, origin, resourceType + ".id"));
         return null;
     }
-
-    private BundleFullUrl? ValidFullUrl(string? fullUrl, FhirWriteOrigin origin)
-    {
-        if (fullUrl is null)
-        {
-            return null;
-        }
-
-        var parsed = BundleFullUrl.Parse(fullUrl);
-        var problem = parsed is null ? "is not a well-formed absolute URI as written" : FullUrlProblem(parsed.Parsed);
-        if (problem is null)
-        {
-            return parsed;
-        }
-
-        ReportFullUrl(WriteFailure.InvalidValue($"the fullUrl {problem}, so the entry gets no fullUrl"), origin);
-        return null;
-    }
-
-    private void ReportFullUrl(WriteFailure failure, FhirWriteOrigin origin) =>
-        _issues.Add(failure.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.fullUrl"));
 
     /// <summary>Returns the resource with <paramref name="id"/> right after <c>resourceType</c>; a different existing id is replaced with a warning.</summary>
     private JsonObject WithId(JsonObject resource, string id, FhirWriteOrigin origin)

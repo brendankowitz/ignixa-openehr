@@ -290,7 +290,7 @@ A Reference is removed only if no target for its resolved identity survives. For
 
 Each removal drops the entire Reference, reports a positioned, value-free `unresolved-reference` and contributes `Unmapped`. Empty extensions are pruned and committed labels are rechecked. If the last surviving target is subsequently withheld, its incoming references are then removed, independent of entry order. Unrelated external references are not fetched or changed.
 
-A version-specific Reference such as `Observation/a/_history/2` uses `Observation/a` for this check. Removing the terminal history suffix does not discard the service base, and the original Reference text is preserved if its target is not withheld.
+A version-specific Reference such as `Observation/a/_history/2` uses `Observation/a` for this check. Removing the terminal history suffix does not discard the service base, and the original Reference text is preserved if its target is not withheld. This normalization applies to lookups, not publication: outer and nested entry `fullUrl` values must be valid, version-independent identities. An invalid `fullUrl` is omitted with an `invalid-value` warning and cannot count as a surviving target.
 
 ### Conditions (input-side)
 

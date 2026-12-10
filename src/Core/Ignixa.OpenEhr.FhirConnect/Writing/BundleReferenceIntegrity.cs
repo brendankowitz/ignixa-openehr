@@ -14,7 +14,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     private readonly List<Edge>? _unresolved = enclosing?.AttachNestedScope();
     private readonly HashSet<(string FullUrl, string? Version)> _admitted = [];
 
-    public Entry Add(string? type, string? id, string? fullUrl)
+    public Entry Add(string? type, string? id, BundleFullUrl? fullUrl)
     {
         var entry = new Entry(type, id, fullUrl);
         _entries.Add(entry);
@@ -128,10 +128,10 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     internal readonly record struct Edge(JsonObject Reference, string Text, FhirWriteOrigin Origin, string? ServiceBase = null);
 
-    internal sealed class Entry(string? type, string? id, string? fullUrl)
+    internal sealed class Entry(string? type, string? id, BundleFullUrl? fullUrl)
     {
-        private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl);
-        private readonly (string Base, string Relative)? _rest = BundleFullUrl.RestParts(HttpUri(fullUrl));
+        private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl.Claim);
+        private readonly (string Base, string Relative)? _rest = BundleFullUrl.RestParts(HttpUri(fullUrl?.Claim));
         private readonly string? _relative = !string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(id) ? type + "/" + id : null;
         private readonly List<Edge> _direct = [];
         private List<List<Edge>>? _nested;
@@ -158,7 +158,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         public string? AdmitFullUrl(HashSet<(string FullUrl, string? Version)> admitted, string? version)
         {
-            if (fullUrl is null)
+            if (fullUrl?.Candidate is not { } candidate)
             {
                 return null;
             }
@@ -168,12 +168,12 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 return "the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl";
             }
 
-            if (!admitted.Add((fullUrl, version)))
+            if (!admitted.Add((candidate, version)))
             {
                 return "another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl";
             }
 
-            PublishedFullUrl = fullUrl;
+            PublishedFullUrl = candidate;
             return null;
         }
 

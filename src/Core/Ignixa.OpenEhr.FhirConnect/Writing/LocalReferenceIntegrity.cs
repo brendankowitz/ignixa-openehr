@@ -172,7 +172,8 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         public BundleReferenceIntegrity.Entry AddMember(JsonObject wrapper, JsonObject resource, string type, FhirWriteOrigin origin)
         {
-            var state = _graph.Add(type, StringField(resource, "id"), StringField(wrapper, "fullUrl"));
+            var fullUrl = BundleFullUrl.Validate(StringField(wrapper, "fullUrl"), origin, _issues);
+            var state = _graph.Add(type, StringField(resource, "id"), fullUrl);
             state.Resource = resource;
             state.WrapperRoot = _root;
             state.Recheck = PrepareSupplied(resource, type, origin, _issues, state);

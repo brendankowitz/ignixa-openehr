@@ -7,10 +7,35 @@ using System.Text.RegularExpressions;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
-/// <summary>The original spelling for FHIR output and equality, and the parsed URI for resource identity checks.</summary>
-internal sealed partial record BundleFullUrl(string Text, Uri Parsed)
+/// <summary>Retains the original claim for omission cleanup; only a validated candidate may be published.</summary>
+internal sealed partial class BundleFullUrl
 {
-    public static BundleFullUrl? Parse(string text)
+    private BundleFullUrl(string claim, bool valid) => (Claim, Candidate) = (claim, valid ? claim : null);
+
+    public string Claim { get; }
+    public string? Candidate { get; }
+
+    public static BundleFullUrl? CleanupOnly(string? claim) => claim is null ? null : new(claim, valid: false);
+
+    public static BundleFullUrl? Validate(string? claim, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+    {
+        if (claim is null)
+        {
+            return null;
+        }
+
+        var uri = Parse(claim);
+        var problem = uri is null ? "is not a well-formed absolute URI as written" : FullUrlProblem(uri);
+        if (problem is not null)
+        {
+            issues.Add(WriteFailure.InvalidValue($"the fullUrl {problem}, so the entry gets no fullUrl")
+                .ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.fullUrl"));
+        }
+
+        return new(claim, valid: problem is null);
+    }
+
+    private static Uri? Parse(string text)
     {
         if (!UriSpellingPattern().IsMatch(text))
         {
@@ -42,8 +67,33 @@ internal sealed partial record BundleFullUrl(string Text, Uri Parsed)
             return null;
         }
 
-        return new BundleFullUrl(text, uri);
+        return uri;
     }
+
+    private static string? FullUrlProblem(Uri uri)
+    {
+        var path = uri.AbsolutePath;
+        if (path.Contains("/_history/", StringComparison.Ordinal))
+        {
+            return "is version-specific (/_history/), but a fullUrl must be version-independent";
+        }
+
+        if (uri.Scheme != "urn")
+        {
+            return null;
+        }
+
+        // The scheme and namespace are case-insensitive, not the R4 lexical form of the identifier.
+        return path.StartsWith("uuid:", StringComparison.OrdinalIgnoreCase) && !UuidUrnPattern().IsMatch(uri.OriginalString) ? "is not a valid urn:uuid (lower-case hyphenated UUID)"
+            : path.StartsWith("oid:", StringComparison.OrdinalIgnoreCase) && !OidUrnPattern().IsMatch(uri.OriginalString) ? "is not a valid urn:oid"
+            : null;
+    }
+
+    [GeneratedRegex(@"\A(?i:urn:uuid:)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex UuidUrnPattern();
+
+    [GeneratedRegex(@"\A(?i:urn:oid:)[0-2](\.(0|[1-9][0-9]*))+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex OidUrnPattern();
 
     // Admission and reference resolution use the same definition of an HTTP(S) REST identity.
     public static (string Base, string Relative)? RestParts(Uri? uri)

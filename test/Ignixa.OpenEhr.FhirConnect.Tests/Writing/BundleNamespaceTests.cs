@@ -191,6 +191,76 @@ public class BundleNamespaceTests
         }
     }
 
+    [Theory]
+    [InlineData(false, A + "Patient/p/_history/2", false)]
+    [InlineData(true, A + "Patient/p/_history/2", false)]
+    [InlineData(true, "Patient/p", false)]
+    [InlineData(true, "urn:uuid:not-a-uuid", false)]
+    [InlineData(true, "urn:oid:1.02.3", false)]
+    [InlineData(true, "file:/example?query", false)]
+    [InlineData(false, A + "Patient/p", true)]
+    [InlineData(true, A + "Patient/p", true)]
+    public void GivenAMemberFullUrl_WhenAdmittingAnIdentity_ThenOuterAndNestedBoundariesApplyTheSamePolicy(bool nested, string claim, bool valid)
+    {
+        var (bundle, issues) = Assemble(nested, (claim, Patient(withhold: false)));
+        var member = bundle["entry"]!.AsArray().ShouldHaveSingleItem()!.AsObject();
+        ((string?)member["fullUrl"]).ShouldBe(valid ? claim : null);
+        if (valid)
+        {
+            issues.ShouldBeEmpty();
+        }
+        else
+        {
+            var issue = issues.ShouldHaveSingleItem();
+            (issue.Code, issue.FhirPath, issue.File, issue.Line, issue.Column)
+                .ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry.fullUrl", "test.yml", 3, 5));
+            issue.Message.ShouldNotContain(claim);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAWithheldMember_WhenCheckingAVersionedReference_ThenOnlyAnAdmittedWitnessPreservesIt(bool hasAdmittedIdentity)
+    {
+        const string Identity = A + "Patient/p";
+        const string Reference = Identity + "/_history/3";
+        var claim = hasAdmittedIdentity ? Identity : Identity + "/_history/2";
+        // An empty outer entry is omitted without a label failure. A reference not resolved by
+        // an admitted nested member must still reach that omission in the enclosing namespace.
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddInlineEntry("Patient", WriterSession.Origin, "p", Identity).ShouldNotBeNull();
+        var source = new JsonObject { ["resourceType"] = "Observation", ["subject"] = new JsonObject { ["reference"] = Reference } };
+        var supplied = new JsonObject
+        {
+            ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray(
+                new JsonObject { ["resource"] = source },
+                new JsonObject { ["fullUrl"] = claim, ["resource"] = Patient(withhold: false) }),
+        };
+        builder.AddEntry(supplied, WriterSession.Origin);
+        var members = builder.Build()["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!["entry"]!.AsArray();
+        members.Count.ShouldBe(2);
+        var subject = members[0]!["resource"]!["subject"];
+        var drops = session.Issues.Where(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ToList();
+        if (hasAdmittedIdentity)
+        {
+            ((string?)subject?["reference"]).ShouldBe(Reference);
+            drops.ShouldBeEmpty();
+        }
+        else
+        {
+            subject.ShouldBeNull();
+            var drop = drops.ShouldHaveSingleItem();
+            (drop.File, drop.Line, drop.Column).ShouldBe(("test.yml", 3, 5));
+            drop.FhirPath.ShouldEndWith("subject.reference");
+            drop.Message.ShouldNotContain(Identity);
+            drop.Message.ShouldNotContain("example");
+        }
+
+        members[1]!.AsObject().ContainsKey("fullUrl").ShouldBe(hasAdmittedIdentity);
+    }
+
     private static JsonObject Source(string reference) => new()
     {
         ["resourceType"] = "Observation", ["id"] = "o", ["status"] = "final",
