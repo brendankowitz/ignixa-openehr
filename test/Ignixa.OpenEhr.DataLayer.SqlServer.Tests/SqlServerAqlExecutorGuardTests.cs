@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
@@ -141,6 +142,51 @@ public sealed class SqlServerAqlExecutorGuardTests
         _resolverCalls.ShouldBe(0);
     }
 
+    /// <summary>
+    /// The parser rejects a repeated variable itself, so these ASTs are built by hand: the compiler receives
+    /// <see cref="AqlQuery"/> values and must not rely on how they were produced.
+    /// </summary>
+    public static TheoryData<string> DuplicateVariableCases => new()
+    {
+        "same name nested",
+        "same name differing only by case",
+        "composition reuses the EHR variable",
+        "same name in both OR branches",
+        "same name in AND branches",
+    };
+
+    [Theory]
+    [MemberData(nameof(DuplicateVariableCases))]
+    public async Task GivenVariableDeclaredTwice_WhenExecuting_ThenNotSupportedNamesTheDuplicateWithoutResolving(string scenario)
+    {
+        AqlPosition p = AqlPosition.None;
+        AqlClassExpression Cls(string type, string variable, AqlContainment? contains = null) =>
+            new(type, variable, null, null, contains, p);
+
+        AqlClassExpression from = scenario switch
+        {
+            "same name nested" => Cls("EHR", "e", Cls("COMPOSITION", "c", Cls("OBSERVATION", "c"))),
+            "same name differing only by case" => Cls("EHR", "e", Cls("COMPOSITION", "c", Cls("OBSERVATION", "C"))),
+            "composition reuses the EHR variable" => Cls("EHR", "e", Cls("COMPOSITION", "E")),
+            "same name in both OR branches" => Cls(
+                "EHR",
+                "e",
+                Cls("COMPOSITION", "c", new AqlContainmentOr([Cls("OBSERVATION", "o"), Cls("OBSERVATION", "o")], p))),
+            "same name in AND branches" => Cls(
+                "EHR",
+                "e",
+                Cls("COMPOSITION", "c", new AqlContainmentAnd([Cls("OBSERVATION", "o"), Cls("EVALUATION", "o")], p))),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, null),
+        };
+        AqlQuery parsed = AqlTestData.Parse("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c");
+        var query = new AqlQuery(parsed.Select, from, null, [], null, null, p);
+
+        AqlExecutionResult result = await ExecuteAsync(query);
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("more than once");
+        _resolverCalls.ShouldBe(0);
+    }
+
     [Fact]
     public async Task GivenNullOrUnsupportedParameterValue_WhenExecuting_ThenNotSupportedWithoutResolving()
     {
@@ -161,9 +207,18 @@ public sealed class SqlServerAqlExecutorGuardTests
         int? fetch = null,
         int? offset = null,
         SqlServerAqlOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(AqlTestData.Parse(aql), parameters, tenant, fetch, offset, options, cancellationToken);
+
+    private Task<AqlExecutionResult> ExecuteAsync(
+        AqlQuery query,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        TenantId? tenant = null,
+        int? fetch = null,
+        int? offset = null,
+        SqlServerAqlOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        AqlQuery query = AqlTestData.Parse(aql);
         var executor = new SqlServerAqlExecutor(
             _ =>
             {
