@@ -15,7 +15,8 @@ internal static class ConstraintValue
 {
     private static readonly StringPatternCache StringPatterns = new(TryCompilePattern);
 
-    internal static Regex? GetStringMatcher(CString constraint) => StringPatterns.Get(constraint);
+    internal static Regex? GetStringMatcher(CString constraint, Action<string>? observeOptText = null) =>
+        StringPatterns.Get(constraint, observeOptText);
 
     public static bool InRange<T>(T value, Interval<T>? range) where T : struct, IComparable<T> =>
         range is null
@@ -40,10 +41,11 @@ internal static class ConstraintValue
         };
 
     public static (string Code, string Message)? Check(
-        object value, CObject constraint, Action<long> spendWork, bool acceptPatternText = false) =>
+        object value, CObject constraint, Action<long> spendWork, bool acceptPatternText = false,
+        Action<string>? observeOptText = null) =>
         (constraint, value) switch
         {
-            (CPrimitiveObject primitive, _) => CheckPrimitive(value, primitive.Item, spendWork, acceptPatternText),
+            (CPrimitiveObject primitive, _) => CheckPrimitive(value, primitive.Item, spendWork, acceptPatternText, observeOptText),
             (CCodePhrase { ReferenceSetUri: not null }, _) => Unsupported("Terminology reference sets require an external terminology service."),
             (CCodePhrase codes, RmCodePhrase code) => CheckCode(codes, code, spendWork),
             (CDvQuantity quantity, DvQuantity dv) => CheckQuantity(quantity, dv, spendWork),
@@ -86,14 +88,15 @@ internal static class ConstraintValue
     /// Evaluates each slot assertion in turn, debiting one unit for every assertion examined through
     /// <paramref name="spendWork"/>.
     /// </summary>
-    public static (string Code, string Message)? CheckSlot(ArchetypeSlot slot, string id, Action<long> spendWork)
+    public static (string Code, string Message)? CheckSlot(
+        ArchetypeSlot slot, string id, Action<long> spendWork, Action<string>? observeOptText = null)
     {
         var included = slot.Includes.Count == 0;
         var explicitlyIncluded = false;
         foreach (var assertion in slot.Includes)
         {
             spendWork(1);
-            if (!TrySlotMatch(assertion, id, spendWork, out var match, out var catchAll))
+            if (!TrySlotMatch(assertion, id, spendWork, observeOptText, out var match, out var catchAll))
             {
                 return Unsupported("A slot inclusion is not a supported archetype_id/value match.");
             }
@@ -106,7 +109,7 @@ internal static class ConstraintValue
         foreach (var assertion in slot.Excludes)
         {
             spendWork(1);
-            if (!TrySlotMatch(assertion, id, spendWork, out var match, out var catchAll))
+            if (!TrySlotMatch(assertion, id, spendWork, observeOptText, out var match, out var catchAll))
             {
                 return Unsupported("A slot exclusion is not a supported archetype_id/value match.");
             }
@@ -118,7 +121,8 @@ internal static class ConstraintValue
         return included && !excluded ? null : ("slot", "The archetype id is not permitted in this slot.");
     }
 
-    private static bool TrySlotMatch(Assertion assertion, string id, Action<long> spendWork, out bool match, out bool catchAll)
+    private static bool TrySlotMatch(
+        Assertion assertion, string id, Action<long> spendWork, Action<string>? observeOptText, out bool match, out bool catchAll)
     {
         match = false;
         catchAll = false;
@@ -132,21 +136,21 @@ internal static class ConstraintValue
             return false;
         }
 
-        var failure = CheckString(id, constraint, spendWork);
+        var failure = CheckString(id, constraint, spendWork, observeOptText: observeOptText);
         match = failure is null;
         catchAll = constraint.Pattern is null or ".*" && (constraint.List.Count == 0 || constraint.ListOpen is true);
         return failure?.Code != "unsupported-constraint";
     }
 
     private static (string Code, string Message)? CheckPrimitive(
-        object value, CPrimitive constraint, Action<long> spendWork, bool acceptPatternText)
+        object value, CPrimitive constraint, Action<long> spendWork, bool acceptPatternText, Action<string>? observeOptText)
     {
         switch (constraint)
         {
             case CString text when value is string lexical:
-                return CheckString(lexical, text, spendWork, acceptPatternText);
+                return CheckString(lexical, text, spendWork, acceptPatternText, observeOptText);
             case CTemporal or CDuration when value is string lexical:
-                return TemporalConstraint.Check(lexical, constraint, spendWork);
+                return TemporalConstraint.Check(lexical, constraint, spendWork, observeOptText);
             case CInteger integer when TryInteger(value, out var number) && IntegerMatches(number, integer, spendWork):
             case CReal real when value is double realNumber && double.IsFinite(realNumber)
                 && (real.List.Count == 0 || IsListed(real.List, realNumber, spendWork)) && InRange(realNumber, real.Range):
@@ -173,11 +177,12 @@ internal static class ConstraintValue
     }
 
     private static (string Code, string Message)? CheckString(
-        string value, CString constraint, Action<long> spendWork, bool acceptPatternText = false)
+        string value, CString constraint, Action<long> spendWork, bool acceptPatternText = false,
+        Action<string>? observeOptText = null)
     {
         if (constraint.Pattern is { } pattern)
         {
-            if (GetStringMatcher(constraint) is not { } regex)
+            if (GetStringMatcher(constraint, observeOptText) is not { } regex)
             {
                 return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
             }

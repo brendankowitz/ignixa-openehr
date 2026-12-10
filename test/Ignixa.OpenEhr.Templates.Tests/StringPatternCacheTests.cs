@@ -14,6 +14,22 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 /// </summary>
 public class StringPatternCacheTests
 {
+    [Theory]
+    [InlineData("a|b", "b", null)]
+    [InlineData("[", "b", "unsupported-constraint")]
+    [InlineData("(?=a)a", "a", "unsupported-constraint")]
+    public void GivenAnOptStringPattern_WhenCheckedForTheFirstTime_ThenTheMatcherIsAlreadyPrepared(
+        string pattern, string value, string? issue)
+    {
+        var xml = SyntheticOpt.Template(SyntheticOpt.Attribute("test",
+            SyntheticOpt.Primitive("STRING", "C_STRING", $"<pattern>{pattern}</pattern>")));
+        var constraint = TemplateWalker.Single<CPrimitiveObject>(Fixtures.ParseXml(xml), "/test");
+        var reads = new List<string>();
+
+        ConstraintValue.Check(value, constraint, NoWork, observeOptText: reads.Add)?.Code.ShouldBe(issue);
+        reads.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenAValidPattern_WhenRequestedRepeatedly_ThenItIsCompiledOnceAndReused()
     {
