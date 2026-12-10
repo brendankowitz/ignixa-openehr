@@ -64,7 +64,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 - `OPTIONS /` (the system information document) is anonymous (`security: []` in the spec) and tenant-agnostic: it is
   served without a token and returns the same document for every route-valid tenant id, whether or not the tenant exists.
   It is answered through Medino (`GetSystemInfoQuery`, an Api query) and lists only the implemented groups
-  (`OpenEhrSystemInfo`): `/definition` today.
+  (`OpenEhrSystemInfo`): `/definition` and `/ehr` today.
 - Every endpoint calls Medino requests only, with the request's `CancellationToken`, and passes the resolved
   `TenantContext.TenantId` (the Domain `TenantId`) on every request.
 
@@ -99,6 +99,44 @@ tenant's templates is returned whatever they say. Supporting them is a tracked f
   declaration rewritten to `encoding="UTF-8"` and is served as UTF-8. So the declaration, the `charset` and the bytes
   always agree.
 
+## EHR endpoints
+
+Canonical JSON only (`application/json` in and out): an `Accept` without JSON is 406, another request content type is
+415. Every endpoint below is under both tenant bases with the tenant policy, and every write takes the
+`openehr-version` and `openehr-audit-details` headers as its audit (see [Headers](#headers)). Problems follow the
+table on `OpenEhrProblem` through `OpenEhrProblemResults`.
+
+| Endpoint | Answer |
+| --- | --- |
+| `POST /ehr`, `PUT /ehr/{ehr_id}` | Optional EHR_STATUS body (none: the default status). 201, `Location` `ehr/{ehr_id}`, `ETag` the EHR id, `Last-Modified` its creation; body per `Prefer`: none, `{"uid": ehr_id}` or the EHR resource. |
+| `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=` | 200, the EHR resource. Both subject parameters are required, once each and not empty (else 400). |
+| `GET /ehr/{ehr_id}/ehr_status[?version_at_time=]`, `.../ehr_status/{version_uid}` | 200, the EHR_STATUS; `ETag` its version uid, `Last-Modified` its commit time. |
+| `PUT /ehr/{ehr_id}/ehr_status` | `If-Match` required. 204 (`return=minimal`, the default) or 200 with `{"uid": version uid}` or the committed EHR_STATUS; `ETag`, `Location` (`ehr/{ehr_id}/ehr_status/{version_uid}`) and `Last-Modified` of the new version. Stale `If-Match`: 412 with the latest version as `ETag`. |
+| `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../revision_history` | 200, the VERSIONED_EHR_STATUS (`uid`, `owner_id`, `time_created`) or the REVISION_HISTORY (`items[]`, each with its commit audit). |
+| `GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=]`, `.../version/{version_uid}` | 200, the ORIGINAL_VERSION, with `ETag` and `Last-Modified`. |
+| `POST /ehr/{ehr_id}/composition` | 201, `Location` `ehr/{ehr_id}/composition/{version_uid}`, `ETag` the version uid, `Last-Modified`; body per `Prefer`: none, `{"uid": version uid}` or the committed COMPOSITION. |
+| `GET /ehr/{ehr_id}/composition/{uid_based_id}[?version_at_time=]` | A version uid reads that version; a versioned object uid the latest or the one at the time. 200 with `ETag` and `Last-Modified`; a deleted version is 204 with no body and no headers. |
+| `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
+| `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
+| `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
+
+- **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
+  `ORIGINAL_VERSION` (its `contribution` an OBJECT_REF to the CONTRIBUTION, `lifecycle_state` coded in the openEHR
+  terminology), `VERSIONED_COMPOSITION`, `VERSIONED_EHR_STATUS` and `REVISION_HISTORY`. Every OBJECT_REF is in the
+  `local` namespace. The EHR resource has `system_id`, `ehr_id`, `ehr_status` (an OBJECT_REF whose id is the latest
+  EHR_STATUS version uid, as the spec's 1.1 schema has it) and `time_created`. Only the `return=identifier` body
+  (`ResourceIdentifier`, the spec's `Identifier` schema) is not an RM type.
+- **Route identifiers.** `ehr_id` and a versioned object uid (`PUT` composition, `versioned_composition`) must be a
+  UUID in its canonical hyphenated form (else 400, naming the parameter); a version uid (`ehr_status/{version_uid}`,
+  `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400). `uid_based_id` on the composition read
+  is passed on as text: the Application reads either form.
+- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body; the first that fails
+  is the answer (400), before anything reaches Medino. `version_at_time` is read on every version read; a version uid
+  given with it is 400 (the Application's answer).
+- **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
+  `time_committed` are written to the millisecond with their offset. A composition's first commit is always strictly
+  after its EHR's creation, so the two never share an instant.
+
 ## Headers
 
 Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint that needs them:
@@ -109,8 +147,9 @@ Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint t
 - `ETag` (`OpenEhrETag`): always weak, `W/"<uid>"`.
 - `If-Match` (`OpenEhrIfMatch`): exactly one version uid as `"uid"`, `W/"uid"` or legacy unquoted `uid`; missing or
   malformed is 400.
-- `Location` (`OpenEhrLocation`): 201 only; an absolute path under the base the request used
-  (`/tenant/{id}/openehr/v1` or `/openehr/v1`, after the server path base), never built from `Host`.
+- `Location` (`OpenEhrLocation`): on a 201, and on the 200 or 204 of an update (the new version); an absolute path
+  under the base the request used (`/tenant/{id}/openehr/v1` or `/openehr/v1`, after the server path base), never built
+  from `Host`. Reads, where the spec deprecates it, and deletes do not set it.
 - `Last-Modified` (`OpenEhrLastModified`): RFC 1123 GMT from the version's `TimeCommitted`.
 - `openehr-version` and `openehr-audit-details` (`OpenEhrAuditHeaders`; the legacy `openEHR-VERSION` and
   `openEHR-AUDIT_DETAILS` are accepted): comma-separated `key="value"` items over any number of lines, keys
@@ -185,3 +224,16 @@ does: the Application reports an unparsable OPT as `Invalid`); letting one escap
   is absent is not applied either; every stored template is returned (see [Definition endpoints](#definition-endpoints)).
 - A template id containing `/` cannot be addressed by `GET /definition/template/adl1.4/{template_id}` (see
   [Definition endpoints](#definition-endpoints)).
+- EHR API representations other than canonical JSON (canonical XML, `application/openehr.wt.flat+json`,
+  `application/openehr.wt.structured+json`) are not supported: 406 for `Accept`, 415 for a request body.
+- The EHR resource omits `ehr_access`, which the RM makes mandatory: this server has no EHR_ACCESS. The RM's optional
+  `contributions`, `compositions`, `directory` and `folders` are not in the spec's schema and are omitted too.
+- `return=identifier` answers `{"uid": "..."}`, the spec's `Identifier` schema (and the overview's "Prefer only
+  identifier"), for every EHR API write: the EHR id for an EHR create, the version uid otherwise.
+- A malformed `ehr_id`, versioned object uid or version uid is 400, also on reads whose spec lists only 200 and 404: it
+  is a malformed request URL, which the spec's 400 covers.
+- The `openehr-item-tag` and `openehr-version-item-tag` headers and the `/tags` routes are not supported; the item-tag
+  request headers are ignored. `/directory` and `/contribution` are not mapped here (a later sub-task maps
+  `/contribution`).
+- `GET /ehr/{ehr_id}` and `GET /ehr?subject_id=...` answer without `ETag` or `Last-Modified`, as their spec responses
+  define none.
