@@ -47,9 +47,15 @@ internal static class SqlCompositionNodeIndex
     /// <summary>
     /// The most UTF-8 bytes of encoded node rows (the JSON sent to SQL Server for one version) that are built. Each
     /// row repeats its whole subtree as <c>JsonFragment</c>, so the rows are about the input size times the nesting
-    /// depth; this bounds the memory of one write and the size of the statement, whatever the input.
+    /// depth. This limits the payload only, not process memory: the rows are also held as UTF-16 (the fragment's
+    /// raw text and the final parameter string), and the output buffer grows by doubling, so a write can transiently
+    /// use a multiple of this size.
     /// </summary>
     internal const int MaxPayloadBytes = 32 * 1024 * 1024;
+
+    // Characters written, then measured, at a time for a fragment: small enough to stop promptly at the limit or on
+    // cancellation, large enough that the per-piece checks are negligible.
+    private const int FragmentPieceChars = 16 * 1024;
 
     private const string TypeProperty = "_type";
     private const string ArchetypeNodeIdProperty = "archetype_node_id";
@@ -200,7 +206,7 @@ internal static class SqlCompositionNodeIndex
             writer.WriteString("n", archetypeNodeId);
             writer.WriteString("t", value.GetProperty(TypeProperty).GetString());
             writer.WriteString("ap", isRoot ? "/" : archetypePath);
-            writer.WriteString("f", fragment);
+            WriteFragment(writer, fragment, cancellationToken);
             writer.WriteEndObject();
             EnsureWithinLimit(writer, 0);
 
@@ -238,6 +244,29 @@ internal static class SqlCompositionNodeIndex
                 VisitValue(writer, property.Value, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal, cancellationToken);
             }
         }
+    }
+
+    /// <summary>
+    /// Writes <paramref name="fragment"/> as the row's <c>f</c> string in pieces, checking the actual escaped size
+    /// and cancellation after each. Escaping can multiply a piece by up to six, so measuring after one whole-string
+    /// write would first escape the entire fragment into a scratch buffer; piecewise, the escaped bytes are counted
+    /// as they are produced and a payload past the limit stops within one piece of crossing it, with no separate
+    /// escaped copy and no rejection of a row whose real size fits.
+    /// </summary>
+    private static void WriteFragment(Utf8JsonWriter writer, string fragment, CancellationToken cancellationToken)
+    {
+        writer.WritePropertyName("f");
+        ReadOnlySpan<char> remaining = fragment;
+        do
+        {
+            // A surrogate pair split between pieces is carried over by the writer.
+            ReadOnlySpan<char> piece = remaining[..Math.Min(remaining.Length, FragmentPieceChars)];
+            remaining = remaining[piece.Length..];
+            writer.WriteStringValueSegment(piece, isFinalSegment: remaining.IsEmpty);
+            EnsureWithinLimit(writer, 0);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        while (!remaining.IsEmpty);
     }
 
     private static void EnsureWithinLimit(Utf8JsonWriter writer, int additionalBytes)

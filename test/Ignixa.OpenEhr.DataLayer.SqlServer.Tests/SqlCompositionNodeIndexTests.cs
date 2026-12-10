@@ -293,6 +293,68 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
         (await NodesAsync(version)).ShouldBeEmpty();
     }
 
+    [SqlServerFact]
+    public async Task GivenQuoteHeavyCompositionWhoseEscapedRowFitsTheLimit_WhenInserting_ThenItIsStoredVerbatim()
+    {
+        // Each quote in the stored JSON is escaped again in the payload, so the row is a few times the input size; a
+        // bound assuming the worst-case escape for every character (6 bytes) would reject this legitimate composition.
+        string canonicalJson = CompositionWithName(QuoteHeavyText(quotes: 2 * 1024 * 1024));
+        canonicalJson.Length.ShouldBeGreaterThan(SqlCompositionNodeIndex.MaxPayloadBytes / 8);
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, canonicalJson);
+
+        NodeRow root = (await NodesAsync(version)).ShouldHaveSingleItem();
+        root.JsonFragment.ShouldBe(canonicalJson);
+    }
+
+    [SqlServerFact]
+    public async Task GivenQuoteHeavyCompositionWhoseEscapedRowExceedsTheLimit_WhenInserting_ThenItIsRejectedAndNothingIsStored()
+    {
+        // The input is under the limit in characters, but its escaped row is over it.
+        string canonicalJson = CompositionWithName(QuoteHeavyText(quotes: 9 * 1024 * 1024));
+        canonicalJson.Length.ShouldBeLessThan(SqlCompositionNodeIndex.MaxPayloadBytes);
+        StoredVersion version = await StoredVersionAsync();
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(version.Database);
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(() => InsertCommittedAsync(version, canonicalJson));
+
+        ex.Message.ShouldContain("limit");
+        recorder.Commands.ShouldNotContain(c => c.Text.Contains("dbo.Node", StringComparison.Ordinal));
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenOneLargeFragmentWithinTheLimit_WhenBuildingTheRows_ThenNoEscapedCopyOfTheWholeFragmentIsMade()
+    {
+        // A whole-string write escapes into a scratch buffer sized for the worst case (6 bytes per character) before
+        // anything can be measured; the rows are built in bounded pieces, so the work is about the payload itself.
+        const int characters = 8 * 1024 * 1024;
+        string canonicalJson = CompositionWithName(new string('a', characters));
+        StoredVersion version = await StoredVersionAsync();
+        await using var connection = new SqlConnection(version.Database);
+        await connection.OpenAsync();
+        await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+
+        // The rows are built synchronously before the first SQL await, so the caller's thread allocation up to the
+        // call's return covers the whole serialization.
+        long before = GC.GetAllocatedBytesForCurrentThread();
+#pragma warning disable CA2025 // The task is awaited below, before the connection and transaction are disposed; it is held only to measure the synchronous prefix.
+        Task insert = SqlCompositionNodeIndex.InsertAsync(
+            connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, canonicalJson, CancellationToken.None);
+#pragma warning restore CA2025
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        await insert;
+        await transaction.CommitAsync();
+
+        // Measured: about 13 bytes per character piecewise (raw text, document, doubling buffer, final string), against
+        // about 29 when the whole fragment is escaped into a worst-case scratch buffer first.
+        allocated.ShouldBeLessThan(characters * 16L);
+    }
+
+    /// <summary>JSON string content of <paramref name="quotes"/> escaped quotes (two characters each).</summary>
+    private static string QuoteHeavyText(int quotes) => string.Concat(Enumerable.Repeat("\\\"", quotes));
+
     /// <summary>A COMPOSITION whose own name text is <paramref name="text"/>.</summary>
     private static string CompositionWithName(string text) =>
         $$$"""{"_type":"COMPOSITION","archetype_node_id":"{{{CompositionArchetype}}}","name":{"_type":"DV_TEXT","value":"{{{text}}}"}}""";
