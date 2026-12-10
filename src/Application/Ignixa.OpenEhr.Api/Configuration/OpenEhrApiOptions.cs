@@ -30,9 +30,26 @@ public sealed class OpenEhrApiOptions
     public const long MaxTemplateUploadBytesLimit = OperationalTemplateParser.DefaultMaxCharactersInDocument * 4;
 
     /// <summary>
+    /// The default <see cref="MaxContributionVersions"/>: 500. A contribution groups the versions of one clinical event or
+    /// one data migration step; hundreds are already far beyond either, while each version is read, validated against its
+    /// template and committed in one transaction, so the bound keeps one request's work and error report proportionate.
+    /// </summary>
+    public const int DefaultMaxContributionVersions = 500;
+
+    /// <summary>The highest <see cref="MaxContributionVersions"/>: 10,000.</summary>
+    public const int MaxContributionVersionsLimit = 10_000;
+
+    /// <summary>
     /// Gets or sets the most bytes a template upload may have. The body is read only up to this many bytes plus one, so
     /// a larger upload is answered 413 without being buffered. Kestrel's <c>Kestrel:Limits:MaxRequestBodySize</c> still
     /// applies first; raise it too when raising this above it.
     /// </summary>
     public long MaxTemplateUploadBytes { get; set; } = DefaultMaxTemplateUploadBytes;
+
+    /// <summary>
+    /// Gets or sets the most versions a contribution may have. The <c>versions</c> array is counted as the body is read,
+    /// before the envelope is parsed, and a longer one is answered 400 (<c>versions has more than N items.</c>) without
+    /// reading further.
+    /// </summary>
+    public int MaxContributionVersions { get; set; } = DefaultMaxContributionVersions;
 }

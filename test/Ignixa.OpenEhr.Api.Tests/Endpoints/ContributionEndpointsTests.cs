@@ -3,12 +3,14 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Api.Headers;
+using Ignixa.OpenEhr.Application.Contributions;
 using static Ignixa.OpenEhr.Api.Tests.Endpoints.OpenEhrRequests;
 
 namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
@@ -248,6 +250,85 @@ public sealed class ContributionEndpointsTests
         using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([]));
 
         await ShouldBeInvalidAsync(response, "A contribution needs at least one version.");
+    }
+
+    [Fact]
+    public async Task GivenAsManyVersionsAsTheConfiguredBound_WhenPosted_Then201()
+    {
+        await using OpenEhrFactory factory = Factory().WithSetting("OpenEhr:Api:MaxContributionVersions", "3");
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject[] versions = [.. Enumerable.Range(0, 3).Select(_ => Contributions.Create(Compositions.Evaluation))];
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body(versions), Header("Prefer", "return=representation"));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        using JsonDocument created = await response.ReadJsonAsync();
+        created.RootElement.GetProperty("versions").GetArrayLength().ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task GivenOneVersionMoreThanTheConfiguredBound_WhenPosted_Then400NamingTheBoundAndNothingIsSent()
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = Factory()
+            .WithSetting("OpenEhr:Api:MaxContributionVersions", "3")
+            .WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject[] versions = [.. Enumerable.Range(0, 4).Select(_ => Contributions.Create(Compositions.Evaluation))];
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body(versions, uid: ContributionUid));
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}");
+
+        await ShouldBeInvalidAsync(response, "versions has more than 3 items.");
+        requests.OfType<CommitContributionCommand>().ShouldBeEmpty();
+        read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    // The bound is checked by counting the array as it is read, before the envelope is parsed: the count stops at the
+    // first version past the bound, so what follows it (here, not even JSON) is never read.
+    [Fact]
+    public async Task GivenMoreVersionsThanTheBoundFollowedByAnythingElse_WhenPosted_ThenTheBoundIsTheAnswer()
+    {
+        await using OpenEhrFactory factory = Factory().WithSetting("OpenEhr:Api:MaxContributionVersions", "3");
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, """{"versions":[{},{},{},{},{"Zq7Secret""");
+
+        await ShouldBeInvalidAsync(response, "versions has more than 3 items.");
+    }
+
+    [Fact]
+    public async Task GivenMoreVersionsThanTheDefaultBound_WhenPosted_Then400NamingTheDefault()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        static string EmptyVersions(int count) => $$"""{"versions":[{{string.Join(',', Enumerable.Repeat("{}", count))}}],"audit":null}""";
+
+        using HttpResponseMessage atBound = await PostAsync(client, ehrId, EmptyVersions(500));
+        using HttpResponseMessage overBound = await PostAsync(client, ehrId, EmptyVersions(501));
+
+        // 500 versions pass the bound and the envelope is read on, to its missing audit.
+        await ShouldBeInvalidAsync(atBound, "audit is required.");
+        await ShouldBeInvalidAsync(overBound, "versions has more than 500 items.");
+    }
+
+    // A second versions attribute, or one whose name is escaped, is counted too: the bound cannot be passed by spelling.
+    [Theory]
+    [InlineData("""{"versions":[],"versions":[{},{},{},{}],"audit":{}}""")]
+    [InlineData("""{"versio\u006es":[{},{},{},{}],"audit":{}}""")]
+    public async Task GivenOverBoundVersionsUnderAnotherSpelling_WhenPosted_ThenTheBoundIsTheAnswer(string body)
+    {
+        await using OpenEhrFactory factory = Factory().WithSetting("OpenEhr:Api:MaxContributionVersions", "3");
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        await ShouldBeInvalidAsync(response, "versions has more than 3 items.");
     }
 
     [Fact]

@@ -39,7 +39,8 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// non-empty <c>attestations</c> are refused: the server does not keep them, and dropping them would be silent.
 /// </para>
 /// <para>
-/// The first problem found, in document order of the spec's attributes, is the answer: <see cref="OpenEhrProblem.Invalid"/>
+/// The first problem found, in document order of the spec's attributes, is the answer, once the number of versions is
+/// within the server's bound (see <see cref="Parse"/>): <see cref="OpenEhrProblem.Invalid"/>
 /// with one fixed message that names the attribute (a JSON location, as <see cref="OpenEhrJsonContent"/> reports it) and
 /// never a value. Whether the versions and audits make a valid commit (change types, lifecycle states, content) is the
 /// Application's to judge.
@@ -75,9 +76,20 @@ internal sealed class ContributionRequest
     /// <summary>Gets the contribution's own audit.</summary>
     public AuditInput Audit { get; }
 
-    /// <summary>Reads <paramref name="body"/> (see the remarks).</summary>
-    public static OpenEhrResult<ContributionRequest> Parse(ReadOnlyMemory<byte> body)
+    /// <summary>Reads <paramref name="body"/> (see the remarks), refusing more than <paramref name="maxVersions"/> versions.</summary>
+    /// <remarks>
+    /// The bound is a resource bound, checked before the envelope is read at all, like the body size: the reader counts
+    /// each <c>versions</c> array of the root object and stops at the first item past the bound, so an oversized array is
+    /// never parsed into a document nor into versions, and is <see cref="OpenEhrProblem.Invalid"/>
+    /// (<c>versions has more than N items.</c>, N the server's bound) whatever else the body holds.
+    /// </remarks>
+    public static OpenEhrResult<ContributionRequest> Parse(ReadOnlyMemory<byte> body, int maxVersions)
     {
+        if (HasMoreVersionsThan(body.Span, maxVersions))
+        {
+            return Invalid(string.Create(CultureInfo.InvariantCulture, $"versions has more than {maxVersions} items."));
+        }
+
         JsonDocument document;
         try
         {
@@ -100,6 +112,62 @@ internal sealed class ContributionRequest
     private static OpenEhrProblem.Invalid NotCanonical(string jsonPath) => OpenEhrJsonContent.NotCanonical(RmTypeName, jsonPath);
 
     private static OpenEhrProblem.Invalid Invalid(string error) => new([error]);
+
+    // One pass of the reader over the root object's attributes, with the envelope's MaxDepth so that it reads as far as
+    // the parse would. JSON the parse refuses ends the count (the parse then answers); a name that does not decode is not
+    // versions (the parse answers that too). An escaped or repeated versions is counted like any other.
+    private static bool HasMoreVersionsThan(ReadOnlySpan<byte> body, int maxVersions)
+    {
+        var reader = new Utf8JsonReader(body, new JsonReaderOptions { MaxDepth = MaxDepth });
+        try
+        {
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return false;
+            }
+
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            {
+                bool versions = IsVersions(ref reader);
+                reader.Read();
+                if (versions && reader.TokenType == JsonTokenType.StartArray)
+                {
+                    int count = 0;
+                    while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                    {
+                        if (++count > maxVersions)
+                        {
+                            return true;
+                        }
+
+                        reader.Skip();
+                    }
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Not JSON the envelope accepts: the parse refuses it.
+        }
+
+        return false;
+    }
+
+    private static bool IsVersions(ref Utf8JsonReader reader)
+    {
+        try
+        {
+            return reader.ValueTextEquals("versions"u8);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
 
     // Reads depth first and keeps the first problem; a method that meets one returns null, and its caller stops.
     private sealed class Reader

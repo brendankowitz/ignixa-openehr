@@ -66,6 +66,45 @@ public sealed class StartupValidationTests
         message.ShouldContain("OpenEhr:Api:MaxTemplateUploadBytes must be between 1 and 209715200 bytes");
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("10001")]
+    public void GivenAContributionVersionsLimitOutOfRange_WhenHostStarts_ThenFailsNamingTheSettingAndItsRange(string value)
+    {
+        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:MaxContributionVersions", value);
+
+        string message = StartupFailure(factory);
+
+        message.ShouldContain("OpenEhr:Api:MaxContributionVersions must be between 1 and 10000");
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("10000")]
+    public async Task GivenAContributionVersionsLimitAtItsRangeEnds_WhenHostStarts_ThenStarts(string value)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:MaxContributionVersions", value);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/health/live");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public void GivenBothApiLimitsOutOfRange_WhenHostStarts_ThenTheFailureNamesBoth()
+    {
+        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithSetting("OpenEhr:Api:MaxTemplateUploadBytes", "0")
+            .WithSetting("OpenEhr:Api:MaxContributionVersions", "0");
+
+        string message = StartupFailure(factory);
+
+        message.ShouldContain("OpenEhr:Api:MaxTemplateUploadBytes must be between 1 and 209715200 bytes");
+        message.ShouldContain("OpenEhr:Api:MaxContributionVersions must be between 1 and 10000");
+    }
+
     [Fact]
     public async Task GivenLocalDemoInDevelopment_WhenHostStarts_ThenStarts()
     {

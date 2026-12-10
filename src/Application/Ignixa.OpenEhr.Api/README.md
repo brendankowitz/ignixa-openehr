@@ -18,7 +18,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
     "TemplateValidationMaxWorkUnitsPerComposition": 100000,
     "TemplateCatalogMaxEntries": 256
   },
-  "Api": { "MaxTemplateUploadBytes": 16777216 },
+  "Api": { "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500 },
   "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
   "Authentication": {
     "Mode": "JwtBearer",
@@ -35,6 +35,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `Storage:Provider` | `InMemory` (the default and, for now, the only provider; case-insensitive). Anything else fails startup. The Web host logs a Warning at startup: the in-memory store is not durable. |
 | `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits and `TemplateCatalogMaxEntries` (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value. `TemplateCatalogMaxEntries` (default 256) bounds the parsed templates the catalog keeps across all tenants; the least recently used one is evicted and parsed again when next needed. |
 | `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that. |
+| `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The `versions` array is counted as the body is read, before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
 | `Tenancy:Mode` | `SingleTenant` (exactly one tenant) or `MultiTenant`. |
 | `Tenancy:Tenants` | Served tenant ids. At least one, all greater than 0, no duplicates. Tenant 0 is reserved. |
 | `Authentication:Mode` | `JwtBearer` (production) or `LocalDemo`. |
@@ -158,6 +159,9 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
 
 - `uid` (optional): a HIER_OBJECT_ID whose value is a bare UUID (else 400, `uid is not a contribution uid ...`, without
   the value); none, and the server mints one. `versions` and `audit` are required (400 when absent).
+- **Versions bound.** More than `Api:MaxContributionVersions` versions is 400 `versions has more than N items.`, checked
+  first: a single reader pass counts every root `versions` array (escaped or repeated names included) and stops at the
+  first item past the bound, so neither the rest of the body nor any version is read.
 - Each of `versions[]` (UPDATE_VERSION): `preceding_version_uid` (OBJECT_VERSION_ID), `lifecycle_state`
   (DV_CODED_TEXT), `data` (COMPOSITION or EHR_STATUS with its `_type`; none for a delete) and `commit_audit`. The
   `commit_audit.change_type` decides the operation (249 create, 250/251/252 update, 523 delete; the Application's
@@ -169,7 +173,8 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   `AUDIT_DETAILS` for the audits (the spec asks servers to accept both).
 - Anything else (malformed JSON, another JSON kind, an unknown or repeated attribute, an RM value that is not canonical
   JSON) is 400 `The request body is not canonical JSON for a CONTRIBUTION (at <path>).`, the path naming the attribute
-  as `OpenEhrJsonContent` does (names and indices, never a value). The first problem found is the answer.
+  as `OpenEhrJsonContent` does (names and indices, never a value). The first problem found, after the versions bound,
+  is the answer.
 - **System ids (F44).** The server stamps the tenant's system id and the commit time on every audit. A client
   `system_id` (`audit.system_id`, `versions[i].commit_audit.system_id`) is checked at the boundary by the rule
   configured system ids follow (`ConfiguredSystemIdProvider`: a `HierObjectId` that parses, with no `::` extension, so
