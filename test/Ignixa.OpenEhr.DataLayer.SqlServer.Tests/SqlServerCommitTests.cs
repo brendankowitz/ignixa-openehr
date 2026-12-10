@@ -174,6 +174,39 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
         (await store.ExistsAsync(Tenant, update.Uid, CancellationToken.None)).ShouldBeFalse();
     }
 
+    [SqlServerFact]
+    public async Task GivenAuditsNamingALeapSecond_WhenCommittedAtTheInstantItRollsOverTo_ThenCommittedAndTheAuditTextIsStoredAsWritten()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        const string LeapSecond = "2016-12-31T23:59:60.500Z";
+        var rolledOver = new DateTimeOffset(2017, 1, 1, 0, 0, 0, 500, TimeSpan.Zero);
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, new DateTimeOffset(2016, 12, 31, 0, 0, 0, TimeSpan.Zero)));
+        VersionWrite version = TestWrites.CreateCompositionVersion(compositionUid, rolledOver);
+        version.CommitAudit.TimeCommitted = new DvDateTime { Value = LeapSecond };
+        ContributionWrite write = TestWrites.Contribution(ehrId, rolledOver, [version]);
+        write.Audit.TimeCommitted = new DvDateTime { Value = LeapSecond };
+
+        await CommitAsync(store, Tenant, write);
+
+        IReadOnlyList<(string Table, string TimeCommitted, DateTime Indexed)> stored = await TestSql.QueryAsync(
+            database,
+            """
+            SELECT 'Contribution', JSON_VALUE(AuditJson, '$.time_committed.value'), TimeCommitted
+            FROM dbo.Contribution WHERE TenantId = 1 AND ContributionUid = @contributionUid
+            UNION ALL
+            SELECT 'ObjectVersion', JSON_VALUE(AuditJson, '$.time_committed.value'), TimeCommitted
+            FROM dbo.ObjectVersion WHERE TenantId = 1 AND ObjectUid = @objectUid;
+            """,
+            reader => (reader.GetString(0), reader.GetString(1), reader.GetDateTime(2)),
+            ("@contributionUid", write.Uid),
+            ("@objectUid", compositionUid));
+        stored.ShouldBe(
+            [("Contribution", LeapSecond, rolledOver.UtcDateTime), ("ObjectVersion", LeapSecond, rolledOver.UtcDateTime)],
+            ignoreOrder: true);
+    }
+
     private static async Task CommitAsync(
         SqlServerOpenEhrStore store, TenantId tenant, ContributionWrite write, IngestionWrite? ingestion = null) =>
         (await store.CommitAsync(tenant, write, ingestion, CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();

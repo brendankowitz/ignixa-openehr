@@ -156,12 +156,22 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         // too, so building it cannot fail after rows are written. Writing can still fail (a database error, a lost
         // connection, cancellation, or a composition the node index cannot derive); the transaction then rolls the
         // whole contribution back.
+        // Each captured audit's time_committed must name its TimeCommitted (AuditTimeCommitted.Matches), checked on the
+        // capture and before connecting, so it wins over every precondition (an unknown EHR included).
         CapturedVersion[] versions = [.. contribution.Versions.Select(CapturedVersion.From)];
         string auditJson = OpenEhrJson.Serialize(contribution.Audit);
+        AuditDetails audit = OpenEhrJson.Deserialize<AuditDetails>(auditJson);
+        if (!AuditTimeCommitted.Matches(audit, contribution.TimeCommitted))
+        {
+            throw new ArgumentException(
+                "The contribution audit's time_committed does not name the contribution's TimeCommitted to the millisecond.",
+                nameof(contribution));
+        }
+
         var committed = new CommitResult.Committed(new ContributionRecord(
             contribution.Uid,
             contribution.EhrId,
-            OpenEhrJson.Deserialize<AuditDetails>(auditJson),
+            audit,
             versions.Select(v => new ContributionVersionRef(ObjectVersionId.Parse(v.Uid), v.Kind)).ToArray(),
             contribution.TimeCommitted));
 
@@ -617,11 +627,23 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
     {
         /// <exception cref="OpenEhrJsonException">The audit or data has no canonical JSON form.</exception>
         /// <exception cref="ArgumentException">
-        /// The captured data's root uid is not an OBJECT_VERSION_ID equal to the version uid, or the status was changed
-        /// after the write was built so that its subject external reference lacks a namespace or id value.
+        /// The captured data's root uid is not an OBJECT_VERSION_ID equal to the version uid; the captured commit audit's
+        /// time_committed does not name <see cref="VersionWrite.TimeCommitted"/> (<see cref="AuditTimeCommitted.Matches"/>);
+        /// or the status was changed after the write was built so that its subject external reference lacks a namespace or
+        /// id value.
         /// </exception>
         public static CapturedVersion From(VersionWrite write)
         {
+            // The audit is read once and its time_committed checked on that capture, so the stored audit and the stored
+            // TimeCommitted name one instant.
+            string auditJson = OpenEhrJson.Serialize(write.CommitAudit);
+            if (!AuditTimeCommitted.Matches(OpenEhrJson.Deserialize<AuditDetails>(auditJson), write.TimeCommitted))
+            {
+                throw new ArgumentException(
+                    "The commit audit's time_committed does not name the version's TimeCommitted to the millisecond.",
+                    nameof(write));
+            }
+
             Locatable? data = write.Data;
             string? dataJson = data is null ? null : OpenEhrJson.Serialize(data);
             Locatable? snapshot = dataJson is null ? null : ReadData(write.Kind, dataJson);
@@ -652,7 +674,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
                 uid.Value!,
                 uid.TrunkVersion,
                 write.ExpectedPrecedingVersionUid?.Value,
-                OpenEhrJson.Serialize(write.CommitAudit),
+                auditJson,
                 write.LifecycleState,
                 write.TimeCommitted,
                 dataJson,
