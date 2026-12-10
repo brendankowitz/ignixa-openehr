@@ -297,12 +297,15 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
   `FindByPath` path.
 - `RmAttributeName`: the RM attribute the default is for, such as `value`.
 - `RmTypeName`: the default value's `xsi:type`, such as `DV_PROPORTION`.
-- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on);
+- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on,
+  nearest ancestor first; the parser resolves prefixes, including `xsi:type`, from one namespace index
+  built in a single pass over the document, so the work does not grow with element depth);
   the parser does not materialize it as an RM value. Line breaks are written as character references
   where needed, so text containing a carriage return (written in the OPT as `&#xD;`) reads back exactly.
 
-The parser allows at most 128 in-scope namespace declarations per retained default and at most
-4 Mi characters of serialized default XML in total (or the document character limit, if lower).
+The parser allows at most 128 in-scope namespace declarations per retained default (distinct
+prefixes, with the nearest declaration of a prefix winning, and one element declaring more than 128
+is over the limit too) and at most 4 Mi characters of serialized default XML in total (or the document character limit, if lower).
 Exceeding either limit raises a positioned parse exception. The parser retains up to 1,024
 warnings across both the definition and the override section. Text from the OPT in warning
 messages and warning node IDs follows the diagnostic text limits above. A warning beyond the

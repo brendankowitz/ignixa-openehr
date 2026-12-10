@@ -29,7 +29,6 @@ namespace Ignixa.OpenEhr.Templates;
 public static class OperationalTemplateParser
 {
     private const int MaxRetainedDefaultCharacters = 4 * 1024 * 1024;
-    private const int MaxDefaultNamespaces = 128;
 
     private static readonly HashSet<string> OpenEhrNamespaces = new(StringComparer.Ordinal)
     {
@@ -98,8 +97,7 @@ public static class OperationalTemplateParser
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCharactersInDocument);
         var document = Load(stream, maxCharactersInDocument, budget);
-        document.AddAnnotation(budget);
-        document.AddAnnotation(new Dictionary<string, string>(StringComparer.Ordinal));
+        ParseScope.Build(document, budget);
         var root = document.Root!;
         if (!OpenEhrNamespaces.Contains(root.Name.NamespaceName) || root.Name.LocalName != "template")
         {
@@ -125,7 +123,6 @@ public static class OperationalTemplateParser
         XElement element, List<OperationalTemplateIssue> issues, int remainingCharacters)
     {
         var values = new List<TemplateDefaultValue>();
-        var inheritedDeclarations = new Dictionary<XElement, XAttribute[]>();
         foreach (var attribute in new OptElement(element, ConstraintsShape).Many("attributes").Select(a => new OptElement(a, ConstraintAttributeShape)))
         {
             var rmAttributeName = attribute.RequiredText("rm_attribute_name").Trim();
@@ -135,7 +132,7 @@ public static class OperationalTemplateParser
                 if (ConstraintReader.ReadTemplateObject(child, rmAttributeName, differentialPath, issues) is { } value)
                 {
                     var type = XsiType.Resolve(value);
-                    var xml = SelfContainedXml(value, remainingCharacters, inheritedDeclarations);
+                    var xml = SelfContainedXml(value, remainingCharacters);
                     remainingCharacters -= xml.Length;
                     values.Add(new TemplateDefaultValue(differentialPath, rmAttributeName, type, xml));
                 }
@@ -149,28 +146,21 @@ public static class OperationalTemplateParser
     // prefixed xsi:type still resolve when the XML is read on its own. The nearest declaration of a prefix wins.
     // Line breaks are entitized so that a carriage return the source wrote as a character reference survives
     // a reparse instead of being normalized to a line feed.
-    private static string SelfContainedXml(
-        XElement element, int remainingCharacters, Dictionary<XElement, XAttribute[]> inheritedDeclarations)
+    internal static string SelfContainedXml(XElement element, int remainingCharacters)
     {
-        var copy = new XElement(element);
-        var prefixes = copy.Attributes().Where(a => a.IsNamespaceDeclaration).Select(a => a.Name).ToHashSet();
-        CheckNamespaceCount(prefixes.Count);
-        foreach (var ancestor in element.Ancestors())
+        var scope = ParseScope.Of(element);
+        if (scope.ExceedsDeclarationLimit)
         {
-            if (!inheritedDeclarations.TryGetValue(ancestor, out var declarations))
-            {
-                declarations = ancestor.Attributes().Where(a => a.IsNamespaceDeclaration).Take(MaxDefaultNamespaces + 1).ToArray();
-                CheckNamespaceCount(declarations.Length);
-                inheritedDeclarations.Add(ancestor, declarations);
-            }
+            throw OptElement.Error(element, "A template default value exceeds the in-scope namespace limit.");
+        }
 
-            foreach (var declaration in declarations)
+        var copy = new XElement(element);
+        var declared = copy.Attributes().Where(a => a.IsNamespaceDeclaration).Select(a => a.Name).ToHashSet();
+        foreach (var (name, value) in scope.DeclarationsNearestFirst())
+        {
+            if (declared.Add(name))
             {
-                if (prefixes.Add(declaration.Name))
-                {
-                    CheckNamespaceCount(prefixes.Count);
-                    copy.Add(new XAttribute(declaration.Name, declaration.Value));
-                }
+                copy.Add(new XAttribute(name, value));
             }
         }
 
@@ -182,14 +172,6 @@ public static class OperationalTemplateParser
         }
 
         return text.ToString();
-
-        void CheckNamespaceCount(int count)
-        {
-            if (count > MaxDefaultNamespaces)
-            {
-                throw OptElement.Error(element, "A template default value exceeds the in-scope namespace limit.");
-            }
-        }
     }
 
     private sealed class DefaultXmlWriter(XElement element, int limit) : StringWriter(CultureInfo.InvariantCulture)
