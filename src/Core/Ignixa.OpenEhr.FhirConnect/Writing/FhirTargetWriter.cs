@@ -36,7 +36,7 @@ public sealed class FhirTargetWriter
     private readonly SecurityLabelLedger _labelLedger = new();
     private bool _built;
 
-    // Null outside WriteLeaf; inside it, whether a write of the unit succeeded (only then are its resolves kept).
+    // Null outside WriteLeaf; inside it, whether a write of the unit populated its target (only then are its resolves kept).
     private bool? _leafWritten;
 
     private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
@@ -146,8 +146,9 @@ public sealed class FhirTargetWriter
     /// <summary>
     /// Runs a leaf mapping's resolve and the write through the handle it returns as one change. A resolve has effects of
     /// its own (new pending occurrences, the type of a choice cast, the caller's cache entries); inside the unit they are
-    /// kept only when a write of the unit succeeds. A leaf that is refused, or never written because its value did not
-    /// convert, therefore leaves no choice typed behind it for a later write to another branch. A refused operation inside
+    /// kept only when a write of the unit succeeds and leaves its target populated. A leaf that is refused, accepted as a
+    /// no-op (an empty complex value), or never written because its value did not convert, therefore leaves no choice
+    /// typed behind it for a later write to another branch. A refused operation inside
     /// the unit undoes only its own changes. Units do not nest, and a handle resolved inside one must not be used after it.
     /// </summary>
     internal void WriteLeaf(Action leaf)
@@ -1179,7 +1180,7 @@ public sealed class FhirTargetWriter
         {
             _labelLedger.EndWrite();
             Finish(succeeded, mark);
-            if (succeeded && _leafWritten is not null)
+            if (succeeded && _leafWritten is not null && target.Node.Populated)
             {
                 _leafWritten = true;
             }

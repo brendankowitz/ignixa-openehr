@@ -3,6 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json.Nodes;
+using Ignixa.Abstractions;
+using Ignixa.OpenEhr.Fhir.DataTypes;
 using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineFixtures;
 using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineHarness;
 
@@ -102,4 +105,59 @@ public class ChoiceLeafWriteTests
         SingleResource(result)["valueQuantity"]!.ToJsonString().ShouldBe("""{"unit":"mg"}""");
         result.Issues.ShouldHaveSingleItem().FhirPath.ShouldBe("Observation.value.ofType(Quantity).value");
     }
+
+    [Fact]
+    public void GivenAConverterReturningAnEmptyQuantity_WhenALaterMappingWritesAnotherBranch_ThenThatBranchIsWrittenAndTheEmptyValueIsUnmapped()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: first
+                  with: { fhir: "$resource.value.as(Quantity)", openehr: "{{Item}}" }
+                - name: second
+                  with: { fhir: "$resource.value", openehr: "{{Item}}" }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0005", DvText("a string value"))))), converter: EmptyQuantity());
+
+        var resource = SingleResource(result);
+        ((string?)resource["valueString"]).ShouldBe("a string value");
+        resource.ContainsKey("valueQuantity").ShouldBeFalse();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.DataType, "first", "Observation.value.as(Quantity)"));
+        issue.OpenEhrPath.ShouldNotBeNull();
+        issue.Message.ShouldNotContain("a string value");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAnUntypedOccurrenceCastByARejectedLeaf_WhenAnotherTypeIsWrittenThroughTheSameOccurrence_ThenItIsWritten(bool emptyConversion)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: value
+                  with: { fhir: "$resource.value", openehr: "{{Item}}", type: NONE }
+                  followedBy:
+                    mappings:
+                      - name: quantity
+                        with: { fhir: "$fhirRoot.as(Quantity)", openehr: "$openehrRoot" }
+                      - name: text
+                        with: { fhir: "$fhirRoot", openehr: "$openehrRoot" }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0005", DvText("a string value"))))), converter: emptyConversion ? EmptyQuantity() : null);
+
+        var resource = SingleResource(result);
+        ((string?)resource["valueString"]).ShouldBe("a string value");
+        resource.ContainsKey("valueQuantity").ShouldBeFalse();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        result.Issues.ShouldAllBe(issue => issue.MappingName == "quantity" && issue.Code == FhirConnectIssueCodes.DataType);
+    }
+
+    private static OverridingConverter EmptyQuantity() => new(fhirType => fhirType == "Quantity"
+        ? new ConversionResult<FhirValue>(new FhirValue("Quantity", FhirVersion.R4, new JsonObject(), null), Fidelity.Lossless, [])
+        : null);
 }

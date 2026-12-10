@@ -99,8 +99,22 @@ internal sealed partial class ToFhirRun
                 Redacted(issue));
         }
 
-        if (result.Value is not { } converted || !position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement)
-            || (Issues.Guard is not null && !CommittedSecurityLabel.HasContent(converted.Value)))
+        if (result.Value is not { } converted)
+        {
+            HasUnmappedValue = true;
+            return false;
+        }
+
+        // An empty object would be accepted by the writer as a no-op: nothing mapped, yet no refusal either.
+        if (!CommittedSecurityLabel.HasContent(converted.Value))
+        {
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.DataType, mapping.Name, mapping.Location,
+                $"the {FhirTypeChoice.RmTypeOf(value)} value converted to an empty FHIR {fhirType}, so nothing is written", position.PathText, match.Path.Text);
+            HasUnmappedValue = true;
+            return false;
+        }
+
+        if (!position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement))
         {
             HasUnmappedValue = true;
             return false;
