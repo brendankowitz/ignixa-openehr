@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
@@ -145,6 +146,88 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
 
         (await NodesAsync(version)).ShouldBeEmpty();
     }
+
+    [SqlServerTheory]
+    [InlineData("at0001")]
+    [InlineData("at0001.1")]
+    [InlineData("id5")]
+    [InlineData("openEHR-EHR-OBSERVATION.test-x.v1.2")]
+    [InlineData("org.openehr::openEHR-EHR-OBSERVATION.test.v1")]
+    public async Task GivenValidNodeId_WhenInserting_ThenItIsStoredVerbatimInTheColumnAndThePath(string nodeId)
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, CompositionWithContentNodeId(nodeId));
+
+        NodeRow content = (await NodesAsync(version)).Single(n => n.Ordinal == 1);
+        content.ArchetypeNodeId.ShouldBe(nodeId);
+        content.ArchetypePath.ShouldBe($"/content[{nodeId}]");
+    }
+
+    [SqlServerTheory]
+    [InlineData("at0001]/events[at0002")]
+    [InlineData("at0001][2")]
+    [InlineData("at0001 and name/value='x'")]
+    [InlineData("at0001,'x'")]
+    [InlineData("at0001 ")]
+    [InlineData(" at0001")]
+    [InlineData("at0001\n")]
+    [InlineData("[at0001]")]
+    [InlineData("at 0001")]
+    [InlineData("at0001/x")]
+    [InlineData("at0001'")]
+    [InlineData("openEHR-EHR-OBSERVATION.test")]
+    [InlineData("OBSERVATION")]
+    public async Task GivenInvalidNonEmptyNodeId_WhenInserting_ThenItIsRejectedAndNothingIsStored(string nodeId)
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => InsertCommittedAsync(version, CompositionWithContentNodeId(nodeId)));
+
+        ex.Message.ShouldContain("archetype_node_id");
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenInvalidNonEmptyRootNodeId_WhenInserting_ThenItIsRejectedAndNothingIsStored()
+    {
+        const string canonicalJson = """{"_type":"COMPOSITION","archetype_node_id":"not a node id"}""";
+        StoredVersion version = await StoredVersionAsync();
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(() => InsertCommittedAsync(version, canonicalJson));
+
+        ex.Message.ShouldContain("archetype_node_id");
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenInvalidNodeIdAfterRowsWereInserted_WhenTheTransactionRollsBack_ThenNoPartialNodesRemain()
+    {
+        string valid = OpenEhrJson.Serialize(NestedComposition().Composition);
+        StoredVersion version = await StoredVersionAsync();
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await SqlCompositionNodeIndex.InsertAsync(
+                connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, valid, CancellationToken.None);
+
+            await Should.ThrowAsync<InvalidOperationException>(
+                () => SqlCompositionNodeIndex.InsertAsync(
+                    connection, transaction, Tenant, version.EhrId, version.ObjectUid, 2, CompositionWithContentNodeId("bad id"), CancellationToken.None));
+
+            (await CountNodesAsync(connection, transaction, version)).ShouldBe(11);
+            await transaction.RollbackAsync();
+        }
+
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    /// <summary>A COMPOSITION with one content ELEMENT-like node whose archetype_node_id is exactly <paramref name="nodeId"/>.</summary>
+    private static string CompositionWithContentNodeId(string nodeId) =>
+        $$"""{"_type":"COMPOSITION","archetype_node_id":"{{CompositionArchetype}}","content":[{"_type":"SECTION","archetype_node_id":{{JsonSerializer.Serialize(nodeId)}}}]}""";
 
     /// <summary>
     /// A COMPOSITION whose context holds a LOCATABLE under the non-LOCATABLE EVENT_CONTEXT, and whose OBSERVATION

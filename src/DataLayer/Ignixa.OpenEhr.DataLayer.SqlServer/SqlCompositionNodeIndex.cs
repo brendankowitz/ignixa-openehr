@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Paths;
 using Ignixa.OpenEhr.Rm;
 using Microsoft.Data.SqlClient;
 
@@ -30,7 +31,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </para>
 /// <para>
 /// The document must be canonical RM JSON (every object carries a registered <c>_type</c>; every other property
-/// is an attribute of that type), otherwise <see cref="InvalidOperationException"/> is thrown before any SQL runs.
+/// is an attribute of that type, and every nonempty <c>archetype_node_id</c> is one valid node id), otherwise
+/// <see cref="InvalidOperationException"/> is thrown before any SQL runs.
 /// Hash attributes are JSON objects keyed by the hash key; only their values are traversed, so keys are never
 /// mistaken for RM attributes.
 /// </para>
@@ -229,10 +231,33 @@ internal static class SqlCompositionNodeIndex
     /// <summary>
     /// Returns the node's <c>archetype_node_id</c>, or empty when a structurally incomplete payload omits it: the
     /// column is NOT NULL and an empty string is never a valid node id, so it stays distinguishable and adds no
-    /// path predicate.
+    /// path predicate. A present, nonempty value must be one whole node id of the archetype path grammar; it is
+    /// stored as written, never rewritten, because it is interpolated into <c>ArchetypePath</c> and matched exactly by
+    /// AQL.
     /// </summary>
-    private static string ArchetypeNodeId(JsonElement locatable) =>
-        locatable.TryGetProperty(ArchetypeNodeIdProperty, out JsonElement nodeId) && nodeId.ValueKind == JsonValueKind.String
-            ? nodeId.GetString()!
-            : string.Empty;
+    /// <exception cref="InvalidOperationException">The value is not exactly one node id.</exception>
+    private static string ArchetypeNodeId(JsonElement locatable)
+    {
+        if (!locatable.TryGetProperty(ArchetypeNodeIdProperty, out JsonElement nodeId) || nodeId.ValueKind != JsonValueKind.String)
+        {
+            return string.Empty;
+        }
+
+        string value = nodeId.GetString()!;
+        if (value.Length > 0 && !IsNodeId(value))
+        {
+            throw new InvalidOperationException(
+                $"The {ArchetypeNodeIdProperty} of a {locatable.GetProperty(TypeProperty).GetString()} is not a valid node id; the stored data is not canonical RM JSON.");
+        }
+
+        return value;
+    }
+
+    // The path grammar's own parser decides: the value is a node id exactly when a one-step path built around it
+    // parses to a single segment whose only predicate is that node id, which rejects text that closes the bracket
+    // early, adds name/position predicates or surrounds the id with other characters.
+    private static bool IsNodeId(string value) =>
+        ArchetypePath.TryParse("/n[" + value + "]", out ArchetypePath? path)
+        && path.Segments is [{ Attribute: "n", Predicates: [NodeIdPredicate predicate] }]
+        && string.Equals(predicate.Value, value, StringComparison.Ordinal);
 }
