@@ -17,7 +17,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// it, so the value is the set of those members. An attribute is accepted when at least one of them has it, which keeps
 /// polymorphic projection such as <c>value/magnitude</c> working, and refused with a named reason when none does,
 /// instead of becoming a column that is always NULL. A primitive (String, Real, ...) has no attributes. <c>Any</c> is
-/// the one declared type that says nothing, so it is open: nothing is known and nothing is refused.
+/// the one declared type that says nothing, so it is open: nothing is known and nothing is refused. A declared generic
+/// closure keeps its arguments, so DV_INTERVAL&lt;DV_DATE_TIME&gt; has DV_DATE_TIME bounds and not those of any interval.
 /// </remarks>
 internal sealed class AqlRmPathType
 {
@@ -74,7 +75,9 @@ internal sealed class AqlRmPathType
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (RmAttributeInfo owner in owned)
         {
-            string declared = Unwrap(owner.RmTypeName);
+            // The declared name keeps its generic arguments: DV_INTERVAL<DV_DATE_TIME> is that closure, whose bounds are
+            // DV_DATE_TIME, and not every DV_INTERVAL.
+            string declared = owner.RmTypeName;
             if (declared == "Any")
             {
                 return (Open, multiple);
@@ -103,12 +106,6 @@ internal sealed class AqlRmPathType
         return locatable.IsEmpty
             ? throw new AqlNotSupportedException($"'{attribute}' is of type {(reached.Count == 0 ? "a primitive" : Describe(reached))}, which has no archetype node id to put a predicate on.")
             : (new AqlRmPathType(locatable, isOpen: false), multiple);
-    }
-
-    private static string Unwrap(string name)
-    {
-        int generic = name.IndexOf('<', StringComparison.Ordinal);
-        return generic >= 0 ? name[..generic] : name;
     }
 
     private static string Describe(IReadOnlyList<RmTypeInfo> types) =>
