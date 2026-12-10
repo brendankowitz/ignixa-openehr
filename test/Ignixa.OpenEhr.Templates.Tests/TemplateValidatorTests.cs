@@ -454,12 +454,15 @@ public class TemplateValidatorTests
             """;
         var template = Fixtures.ParseXml(Template(Content(ComplexObject("SECTION", "at0001"), reference)));
         var debits = new List<long>();
+        var reads = new List<string>();
 
-        var descent = TemplateConstraintResolver.Children(TemplateNode.Root(template), template.Definition.Children.Single(), debits.Add);
+        var descent = TemplateConstraintResolver.Children(
+            TemplateNode.Root(template), template.Definition.Children.Single(), debits.Add, reads.Add);
 
         descent.Issue.ShouldBeNull();
         descent.Nodes.Count.ShouldBe(2);
         debits.ShouldContain(16L);
+        reads.ShouldBeEmpty();
     }
 
     [Fact]

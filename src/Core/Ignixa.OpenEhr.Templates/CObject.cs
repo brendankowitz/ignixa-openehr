@@ -14,6 +14,7 @@ namespace Ignixa.OpenEhr.Templates;
 public abstract class CObject
 {
     private readonly Dictionary<string, ReadOnlyCollection<CAttribute>>? _attributesByName;
+    private readonly Dictionary<string, ReadOnlyCollection<CAttribute>>? _attributesByKey;
 
     private protected CObject(string rmTypeName, string? nodeId, Interval<int> occurrences, IReadOnlyList<CAttribute> children)
     {
@@ -26,6 +27,7 @@ public abstract class CObject
         {
             _attributesByName = children.GroupBy(attribute => attribute.RmAttributeName, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.ToReadOnlyList(), StringComparer.Ordinal);
+            _attributesByKey = new Dictionary<string, ReadOnlyCollection<CAttribute>>(_attributesByName, ReferenceEqualityComparer.Instance);
         }
     }
 
@@ -53,4 +55,10 @@ public abstract class CObject
         _attributesByName is { } byName
             ? (IReadOnlyList<CAttribute>?)byName.GetValueOrDefault(name) ?? []
             : Children.Count == 1 && Children[0].RmAttributeName == name ? Children : [];
+
+    // Imported attribute names and reference selectors share the same document-local instances.
+    internal IReadOnlyList<CAttribute> FindAttributesByKey(string name) =>
+        _attributesByKey is { } byKey
+            ? (IReadOnlyList<CAttribute>?)byKey.GetValueOrDefault(name) ?? []
+            : Children.Count == 1 && ReferenceEquals(Children[0].RmAttributeName, name) ? Children : [];
 }
