@@ -61,13 +61,15 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
         }
 
         var buffer = new ArrayBufferWriter<byte>();
+        var repeatedNames = raw.EnumerateObject().Select(p => p.Name).CountBy(name => name, StringComparer.Ordinal)
+            .Where(pair => pair.Value > 1).Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
         var anyRetained = false;
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
             foreach (var property in raw.EnumerateObject())
             {
-                if (TryCopyField(property.Name, JsonNode.Parse(property.Value.GetRawText()), out var projected))
+                if (TryCopyField(property.Name, JsonNode.Parse(property.Value.GetRawText()), out var projected, repeatedNames.Contains(property.Name)))
                 {
                     anyRetained = true;
                     writer.WritePropertyName(property.Name);
@@ -81,7 +83,7 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
         emptied = !anyRetained;
         return JsonNode.Parse(buffer.WrittenSpan)!.AsObject();
 
-        bool TryCopyField(string key, JsonNode? value, out JsonNode? projected)
+        bool TryCopyField(string key, JsonNode? value, out JsonNode? projected, bool repeated = false)
         {
             if (resource && key == "resourceType")
             {
@@ -103,9 +105,9 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
                 : R4Schema.IsPrimitive(field.Type) ? string.Empty : R4Schema.ChildDefinitionPath(definition!, field.Element, field.Type);
             projected = CopyValue(value, childDefinition, path + "." + key, inMetadata || metadata, out var strippedAll,
                 aligned: metadata && field.Element.IsCollection);
-            // Unknown-only primitive metadata is absent after projection, not a malformed empty
-            // companion. An originally empty companion still goes through normal admission.
-            return !((inMetadata || metadata) && strippedAll);
+            // A single unknown-only companion disappears. A repeated known name must reach
+            // admission twice, even if neither occurrence has content after projection.
+            return repeated || !((inMetadata || metadata) && strippedAll);
         }
     }
 

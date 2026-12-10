@@ -11,6 +11,32 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 public class SuppliedKeyTests
 {
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void GivenADuplicateKnownName_WhenAValueProjectsEmpty_ThenTheMemberIsStillRejected(bool firstEmpty, bool secondEmpty)
+    {
+        const string Empty = """{"foo":1}""";
+        const string Known = """{"extension":[{"url":"urn:test:marker","valueBoolean":true}]}""";
+        var candidate = JsonNode.Parse($$"""
+            {"resourceType":"Patient","id":"p","_id":{{(firstEmpty ? Empty : Known)}},"_id":{{(secondEmpty ? Empty : Known)}}}
+            """)!;
+        var inner = new JsonObject
+        {
+            ["resourceType"] = "Bundle", ["type"] = "collection",
+            ["entry"] = new JsonArray(new JsonObject { ["resource"] = candidate },
+                new JsonObject { ["resource"] = new JsonObject { ["resourceType"] = "Patient", ["id"] = "q" } }),
+        };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(inner, WriterSession.Origin);
+
+        var members = builder.Build()["entry"]![0]!["resource"]!["entry"]!.AsArray();
+        ((string?)members.ShouldHaveSingleItem()!["resource"]!["id"]).ShouldBe("q");
+        session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.FhirSchema && i.FhirPath == "Bundle.entry");
+    }
+
+    [Theory]
     [InlineData("""{"resourceType":"Observation","status":"final","privateKey":{"reference":"Patient/w"}}""", """{"resourceType":"Observation","status":"final"}""", "Observation", 1)]
     [InlineData("""{"resourceType":"Patient","id":"p","privateKey":null,"private2":[17],"private3":"sample"}""", """{"resourceType":"Patient","id":"p"}""", "Patient", 3)]
     [InlineData("""{"resourceType":"Bundle","type":"collection","contained":[{"resourceType":"Patient","id":"w"}],"extension":[{"valueReference":{"reference":"Patient/w"}}]}""", """{"resourceType":"Bundle","type":"collection"}""", "Bundle", 2)]
