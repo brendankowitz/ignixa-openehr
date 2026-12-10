@@ -445,6 +445,7 @@ public sealed class FhirTargetWriter
         HashSet<JsonObject> liftedJson = [];
         Dictionary<WriteNode, JsonObject> emittedLabels = [];
         var containedJson = new JsonArray();
+        var childrenAdmitted = true;
         ResourceEmitter numbering = null!;
         numbering = new ResourceEmitter(contained =>
         {
@@ -459,7 +460,9 @@ public sealed class FhirTargetWriter
                 ids.Add(contained, id);
                 var slot = containedJson.Count;
                 containedJson.Add((JsonNode?)null);
-                containedJson[slot] = numbering.EmitResource(contained.Node, id, null);
+                var child = numbering.EmitResource(contained.Node, id, null);
+                containedJson[slot] = child;
+                childrenAdmitted &= MemberAdmission.AdmitMember(child, contained.Root.Origin, _issues, contained: true);
                 ReportWrittenId(contained, id);
             }
 
@@ -481,7 +484,7 @@ public sealed class FhirTargetWriter
         {
             resource.Remove("contained");
         }
-        else if (containedJson.OfType<JsonObject>().Any(child => !MemberAdmission.AdmitMember(child, Root.Origin, _issues, contained: true)))
+        else if (!childrenAdmitted)
         {
             return null;
         }
