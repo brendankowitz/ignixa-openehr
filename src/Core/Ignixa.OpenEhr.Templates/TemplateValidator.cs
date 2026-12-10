@@ -36,14 +36,15 @@ public static class TemplateValidator
 
     internal static IReadOnlyList<TemplateValidationIssue> ValidateCore(
         Composition composition, OperationalTemplate template, TemplateValidationOptions options,
-        TemplateValidationWorkBudget? sharedBudget, CancellationToken cancellationToken, DiagnosticBudget? diagnosticBudget = null)
+        TemplateValidationWorkBudget? sharedBudget, CancellationToken cancellationToken, DiagnosticBudget? diagnosticBudget = null,
+        Action<string>? observeOptText = null)
     {
         ArgumentNullException.ThrowIfNull(composition);
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(options);
         cancellationToken.ThrowIfCancellationRequested();
         var issues = new ReportedFindings(diagnosticBudget ?? new DiagnosticBudget());
-        var walk = new Walk(template.TemplateId, options.MaxWorkUnits, sharedBudget, cancellationToken);
+        var walk = new Walk(template.TemplateId, options.MaxWorkUnits, sharedBudget, observeOptText, cancellationToken);
         try
         {
             foreach (var issue in template.Issues)
@@ -124,15 +125,15 @@ public static class TemplateValidator
 
     private static string? NodeId(object? value) => (value as Locatable)?.ArchetypeNodeId;
 
-    private static bool Conforms(object value, RmTypeInfo? type, string expected, CObject constraint)
+    private static bool Conforms(object value, RmTypeInfo? type, PreparedRmType expected, CObject constraint)
     {
         if (type is null)
         {
-            return ConstraintValue.IsScalarType(value, expected, constraint);
+            return ConstraintValue.IsScalarType(value, expected.ScalarName, constraint);
         }
 
-        return RmTypeConformance.ConformsTo(type, expected) || (value is DvInterval<DvOrdered> interval
-            && RmTypeRegistry.TryGet(expected, out var closure) && closure.RmGenericName == "DV_INTERVAL"
+        return expected.Accepts(type) || (value is DvInterval<DvOrdered> interval
+            && expected.Registered is { RmGenericName: "DV_INTERVAL" } closure
             && (interval.Lower is not null || interval.Upper is not null)
             && FitsIntervalBound(interval.Lower, closure.FindAttribute("lower")!)
             && FitsIntervalBound(interval.Upper, closure.FindAttribute("upper")!));
@@ -143,8 +144,8 @@ public static class TemplateValidator
         bound is null || (RmTypeRegistry.TryGetByClrType(bound.GetType(), out var type) && RmTypeConformance.ConformsTo(type, expected.RmTypeName));
 
     private static bool MatchesType(object value, RmTypeInfo? type, TemplateNode node) =>
-        Conforms(value, type, node.Effective.RmTypeName, node.Effective)
-        && (ReferenceEquals(node.UseSite, node.Effective) || Conforms(value, type, node.UseSite.RmTypeName, node.Effective));
+        Conforms(value, type, node.Effective.ValidationType, node.Effective)
+        && (ReferenceEquals(node.UseSite, node.Effective) || Conforms(value, type, node.UseSite.ValidationType, node.Effective));
 
 #pragma warning disable CA1064 // Internal unwind caught by Validate and converted to a finding.
     private sealed class WorkBudgetExceededException(DiagnosticPath path) : Exception
@@ -226,7 +227,8 @@ public static class TemplateValidator
     }
 
     private sealed class Walk(
-        string templateId, int maxWorkUnits, TemplateValidationWorkBudget? sharedBudget, CancellationToken cancellationToken)
+        string templateId, int maxWorkUnits, TemplateValidationWorkBudget? sharedBudget, Action<string>? observeOptText,
+        CancellationToken cancellationToken)
     {
         private const int MaxDepth = 256;
         private readonly HashSet<object> _active = new(ReferenceEqualityComparer.Instance);
@@ -310,7 +312,7 @@ public static class TemplateValidator
                 return;
             }
 
-            if (ConstraintValue.Check(value, node.Effective, units => SpendWork(path, units), acceptPatternText) is { } failure)
+            if (ConstraintValue.Check(value, node.Effective, units => SpendWork(path, units), acceptPatternText, observeOptText) is { } failure)
             {
                 issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
             }
@@ -381,7 +383,7 @@ public static class TemplateValidator
             }
 
             CheckDetails(locatable, id, expectedTemplateId: null, path, issues);
-            if (ConstraintValue.CheckSlot(slot, id, units => SpendWork(path, units)) is { } failure)
+            if (ConstraintValue.CheckSlot(slot, id, units => SpendWork(path, units), observeOptText) is { } failure)
             {
                 issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
             }
@@ -389,7 +391,7 @@ public static class TemplateValidator
 
         private void CheckAttribute(object owner, RmTypeInfo type, TemplateNode node, CAttribute attribute, DiagnosticPath path, Findings issues)
         {
-            if (type.FindAttribute(attribute.RmAttributeName) is not { } member)
+            if (attribute.ValidationName is not { } name || type.FindAttribute(name) is not { } member)
             {
                 issues.Add(path, "unknown-attribute", $"No such RM attribute exists on {type.RmName}.");
                 return;

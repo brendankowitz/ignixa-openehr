@@ -99,6 +99,7 @@ public static class OperationalTemplateParser
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCharactersInDocument);
         var document = Load(stream, maxCharactersInDocument, budget);
         document.AddAnnotation(budget);
+        document.AddAnnotation(new Dictionary<string, string>(StringComparer.Ordinal));
         var root = document.Root!;
         if (!OpenEhrNamespaces.Contains(root.Name.NamespaceName) || root.Name.LocalName != "template")
         {

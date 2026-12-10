@@ -77,12 +77,12 @@ internal static partial class TemporalConstraint
     }
 
     public static bool IsNamedType(string name) =>
-        name.ToUpperInvariant() is "ISO8601_DATE" or "ISO8601_DATE_TIME" or "ISO8601_TIME"
+        name is "ISO8601_DATE" or "ISO8601_DATE_TIME" or "ISO8601_TIME"
             or "ISO8601_DURATION" or "ISO8601_TIMEZONE" or "ISO8601_TYPE";
 
     public static (string Code, string Message)? CheckNamed(string name, string value, Action<long> spendWork)
     {
-        var valid = name.ToUpperInvariant() switch
+        var valid = name switch
         {
             "ISO8601_DATE" => Read(static text => Iso8601Date.TryParse(text, out _)),
             "ISO8601_DATE_TIME" => Read(static text => Iso8601DateTime.TryParse(text, out _)),

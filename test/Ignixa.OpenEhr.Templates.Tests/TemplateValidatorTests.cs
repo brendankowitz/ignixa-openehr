@@ -28,6 +28,25 @@ public class TemplateValidatorTests
         Validate(composition, template).ShouldContain(("/category/defining_code", "code-phrase"));
     }
 
+    [Theory]
+    [InlineData("nested/nested.opt", "nested.en.v1__full", true)]
+    [InlineData("validation/composition_evaluation_test.opt", "composition_evaluation_test__full", true)]
+    [InlineData("validation/clinical_content_validation.opt", "clinical_content_validation__full", false)]
+    public void GivenAParsedCnfOpt_WhenValidatingForTheFirstTime_ThenNoOptTextIsReprocessed(
+        string opt, string fixture, bool valid)
+    {
+        var template = Fixtures.Parse("valid_templates/" + opt);
+        var composition = CnfComposition(fixture);
+        var reads = new List<string>();
+
+        var findings = TemplateValidator.ValidateCore(composition, template, new(), null, CancellationToken.None,
+            observeOptText: reads.Add);
+
+        findings.All(issue => issue.LimitReason == TemplateValidationLimitReason.None).ShouldBeTrue();
+        (findings.Count == 0).ShouldBe(valid);
+        reads.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenCnfCompositionForUnknownTemplate_WhenValidating_ThenTemplateIdentityIsReported()
     {
@@ -366,6 +385,32 @@ public class TemplateValidatorTests
         Validate(composition, template).ShouldBeEmpty();
         useSite.Name.Value = "not allowed";
         Validate(composition, template).ShouldBe([("/content[at0002]/name/value", "primitive")]);
+    }
+
+    [Theory]
+    [InlineData("UNKNOWN_SECTION", null)]
+    [InlineData("UNKNOWN_SECTIOM", "internal-reference")]
+    public void GivenAnUnregisteredReferenceType_WhenCheckingItsTarget_ThenOnlyTheExactTypeNameMatches(
+        string referenceType, string? issueCode)
+    {
+        var reference = $"""
+            <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>{referenceType}</rm_type_name>
+            {Occurrences("0", "1")}<node_id>at0002</node_id><target_path>/content[ at0001 ]</target_path></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(ComplexObject("UNKNOWN_SECTION", "at0001"), reference)));
+        var composition = Root();
+        composition.Content = null;
+
+        var findings = TemplateValidator.Validate(composition, template);
+
+        if (issueCode is null)
+        {
+            findings.ShouldBeEmpty();
+        }
+        else
+        {
+            findings.ShouldHaveSingleItem().Code.ShouldBe(issueCode);
+        }
     }
 
     [Fact]

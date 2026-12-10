@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics.CodeAnalysis;
-using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Templates;
 
@@ -182,7 +181,7 @@ internal static class TemplateConstraintResolver
                 target = descent.Nodes[0];
             }
 
-            if (!Conforms(target.Effective.RmTypeName, reference.RmTypeName))
+            if (!Conforms(target.Effective, reference))
             {
                 issue = Issue(TemplateReferenceIssueKind.IncompatibleTarget, reference, scope, $"the target is a {target.Effective.RmTypeName}");
                 return false;
@@ -238,11 +237,11 @@ internal static class TemplateConstraintResolver
     }
 
     // Generic arguments conform covariantly (DV_INTERVAL<DV_QUANTITY> for DV_INTERVAL<DV_ORDERED>). A type the
-    // registry does not know (the template parser does not check RM names) conforms only to itself.
-    private static bool Conforms(string targetType, string referenceType) =>
-        RmTypeRegistry.TryGet(targetType, out var info)
-            ? RmTypeConformance.ConformsTo(info, referenceType)
-            : string.Equals(targetType, referenceType, StringComparison.Ordinal);
+    // registry does not know conforms only to the same spelling. The parser shares equal names within an OPT.
+    private static bool Conforms(CObject target, ArchetypeInternalRef reference) =>
+        target.ValidationType.Registered is { } info
+            ? reference.ValidationType.Accepts(info)
+            : ReferenceEquals(target.RmTypeName, reference.RmTypeName);
 
     private static TemplateReferenceIssue Issue(TemplateReferenceIssueKind kind, ArchetypeInternalRef reference, CArchetypeRoot scope, DiagnosticText detail) =>
         new(kind, reference, scope, detail);

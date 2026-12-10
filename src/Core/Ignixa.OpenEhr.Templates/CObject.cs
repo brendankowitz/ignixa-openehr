@@ -18,6 +18,7 @@ public abstract class CObject
     private protected CObject(string rmTypeName, string? nodeId, Interval<int> occurrences, IReadOnlyList<CAttribute> children)
     {
         RmTypeName = rmTypeName;
+        ValidationType = PreparedRmType.For(rmTypeName);
         NodeId = nodeId;
         Occurrences = occurrences;
         Children = children;
@@ -30,6 +31,8 @@ public abstract class CObject
 
     /// <summary>Gets the constrained RM type name, such as <c>ELEMENT</c> or <c>DV_QUANTITY</c>.</summary>
     public string RmTypeName { get; }
+
+    internal PreparedRmType ValidationType { get; }
 
     /// <summary>
     /// Gets the at-code, or <see langword="null"/> when the template gives none (an empty <c>node_id</c>,

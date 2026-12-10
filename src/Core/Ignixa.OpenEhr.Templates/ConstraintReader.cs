@@ -227,8 +227,21 @@ internal static class ConstraintReader
     private static (string RmTypeName, string? NodeId, Interval<int> Occurrences) ReadObjectHeader(OptElement element)
     {
         var nodeId = element.RequiredText("node_id").Trim();
+        var typeName = element.RequiredText("rm_type_name").Trim();
+        if (element.Element.Document?.Annotation<Dictionary<string, string>>() is { } typeNames)
+        {
+            if (typeNames.TryGetValue(typeName, out var canonical))
+            {
+                typeName = canonical;
+            }
+            else
+            {
+                typeNames.Add(typeName, typeName);
+            }
+        }
+
         return (
-            element.RequiredText("rm_type_name").Trim(),
+            typeName,
             nodeId.Length == 0 ? null : nodeId,
             PrimitiveReader.ReadInterval(element.Required("occurrences"), OptElement.ToInt32));
     }

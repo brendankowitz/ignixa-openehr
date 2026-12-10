@@ -24,7 +24,7 @@ internal static class ConstraintValue
             && (range.Upper is not { } upper || value.CompareTo(upper) <= (range.UpperIncluded ? 0 : -1)));
 
     public static bool IsScalarType(object value, string expected, CObject constraint) =>
-        expected.ToUpperInvariant() switch
+        expected switch
         {
             "ANY" => value is string or int or long or float or double or bool or byte or char or Uri,
             "STRING" => value is string,
@@ -54,8 +54,8 @@ internal static class ConstraintValue
             (ConstraintRef, _) => Unsupported("External constraint references cannot be resolved."),
             (CComplexObject { Children.Count: > 0 }, _) when !RmTypeRegistry.TryGetByClrType(value.GetType(), out _) =>
                 Unsupported("A scalar cannot have constrained RM attributes."),
-            (CComplexObject complex, string lexical) when TemporalConstraint.IsNamedType(complex.RmTypeName) =>
-                TemporalConstraint.CheckNamed(complex.RmTypeName, lexical, spendWork),
+            (CComplexObject complex, string lexical) when TemporalConstraint.IsNamedType(complex.ValidationType.ScalarName) =>
+                TemporalConstraint.CheckNamed(complex.ValidationType.ScalarName, lexical, spendWork),
             _ => null,
         };
 
