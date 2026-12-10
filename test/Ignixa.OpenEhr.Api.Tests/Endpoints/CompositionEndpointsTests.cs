@@ -577,6 +577,22 @@ public sealed class CompositionEndpointsTests
     }
 
     [Fact]
+    public async Task GivenAnAcceptWithoutJson_WhenAStaleVersionIsDeleted_Then409WithJsonAndTheLatestVersionAsETag()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        (string ehrId, string first, string second) = await TwoVersionsAsync(client);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Delete, $"{Base}/ehr/{ehrId}/composition/{first}", null, Header("Accept", "application/xml"));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("application/json");
+        (await response.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The preceding version is not the latest version of the versioned object.");
+        response.ETagUid().ShouldBe(second);
+    }
+
+    [Fact]
     public async Task GivenADeletedComposition_WhenTheDeletionIsDeleted_Then400()
     {
         await using OpenEhrFactory factory = Factory();
