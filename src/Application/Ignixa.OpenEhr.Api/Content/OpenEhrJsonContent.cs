@@ -58,7 +58,7 @@ public static partial class OpenEhrJsonContent
     {
         ArgumentNullException.ThrowIfNull(rmObject);
 
-        return new CanonicalJsonResult(OpenEhrJson.SerializeToUtf8Bytes(rmObject), statusCode);
+        return new OpenEhrBytesResult(OpenEhrJson.SerializeToUtf8Bytes(rmObject), ContentType, statusCode);
     }
 
     private static string RmTypeName<T>() =>
@@ -81,17 +81,4 @@ public static partial class OpenEhrJsonContent
 
     [GeneratedRegex(@"\A\$(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[0-9]+\])*", RegexOptions.CultureInvariant)]
     private static partial Regex SafePathPrefix();
-
-    private sealed class CanonicalJsonResult(byte[] body, int statusCode) : IResult
-    {
-        public Task ExecuteAsync(HttpContext httpContext)
-        {
-            ArgumentNullException.ThrowIfNull(httpContext);
-            httpContext.Response.StatusCode = statusCode;
-            httpContext.Response.ContentType = ContentType;
-            httpContext.Response.ContentLength = body.Length;
-
-            return httpContext.Response.Body.WriteAsync(body, httpContext.RequestAborted).AsTask();
-        }
-    }
 }
