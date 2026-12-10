@@ -35,6 +35,13 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// </remarks>
 public sealed partial class TemplateCatalog(ITemplateStore templates)
 {
+    /// <summary>
+    /// The deepest element nesting the parser accepts, the root element being at depth 1: Core's own limit
+    /// (<c>ParseScope.MaxElementDepth</c>, internal to Core), restated here because the parser checks it only after
+    /// loading the whole document. The two must stay equal; the provisioning tests compare this check with the parser's.
+    /// </summary>
+    internal const int MaxElementDepth = 512;
+
     private const char ByteOrderMark = '\uFEFF';
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -91,14 +98,21 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
     /// the text is already decoded, so the encoding its XML declaration names is ignored. What is validated is the text
     /// as given (and as stored), before it is parsed: that it has no unpaired surrogate, which is no character and so
     /// cannot occur in XML; that it is well-formed XML, read by a reader over the text with the parser's settings (no
-    /// DTD, no external resource, the same size limit); and that an encoding its declaration names is a well-formed
-    /// encoding name, which a reader over text does not check. A leading U+FEFF is a byte order mark, as the parser
+    /// DTD, no external resource, the same size limit); that no element is nested deeper than the parser allows
+    /// (<see cref="MaxElementDepth"/>), checked while the text is read, at the first element past the limit, since the
+    /// parser loads the whole document, at a cost that grows with the square of its depth, before it checks the depth
+    /// itself; and that an encoding its declaration names is a well-formed encoding name, which a reader over text does
+    /// not check. A leading U+FEFF is a byte order mark, as the parser
     /// reads it, and not part of the document. The parser reads bytes, so it is then given the text as UTF-8 with the
     /// declaration's encoding blanked out (each of its characters but line breaks replaced by a space, so every line and
     /// position the parser reports is the text's own); the text being well-formed, the blanked text is the same document.
     /// </summary>
     /// <exception cref="EncoderFallbackException">The text has an unpaired surrogate.</exception>
-    /// <exception cref="XmlException">The text is not well-formed XML, or is longer than the parser's size limit.</exception>
+    /// <exception cref="XmlException">
+    /// The text is not well-formed XML, is longer than the parser's size limit, or nests an element deeper than
+    /// <see cref="MaxElementDepth"/> (a fixed message naming no element, with that element's line and position; a text
+    /// that is also not well-formed after that element is reported there too).
+    /// </exception>
     /// <exception cref="OperationalTemplateParseException">The text is not a syntactically valid OPT.</exception>
     internal static OperationalTemplate Parse(string optXml)
     {
@@ -132,6 +146,13 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
         using var reader = XmlReader.Create(text, settings);
         while (reader.Read())
         {
+            // The reader's depth of an element is its number of enclosing elements, so the root is at reader depth 0 and
+            // at the parser's depth 1.
+            if (reader.NodeType == XmlNodeType.Element && reader.Depth + 1 > MaxElementDepth)
+            {
+                (int line, int position) = reader is IXmlLineInfo info ? (info.LineNumber, info.LinePosition) : (0, 0);
+                throw new XmlException("The document nests elements deeper than the parser allows.", null, line, position);
+            }
         }
     }
 

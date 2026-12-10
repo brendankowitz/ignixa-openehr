@@ -15,7 +15,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// <summary>
 /// Handles <see cref="UploadTemplateCommand"/>. The OPT is parsed as text (see <see cref="TemplateCatalog"/>: the
 /// encoding its XML declaration names is ignored, since the text is already decoded, but the declaration and the rest of
-/// the text as stored must be well-formed XML; within the parser's default size limit; the parser rejects a blank
+/// the text as stored must be well-formed XML; within the parser's default size limit and element nesting depth, checked
+/// while the text is read; the parser rejects a blank
 /// template id) and must name a non-blank concept; otherwise the command is
 /// <see cref="OpenEhrProblem.Invalid"/> with a fixed message, naming only the line and position of a parse failure, never
 /// the reader's or parser's reason, which quotes the document. Text with an unpaired surrogate is no XML and is Invalid too. The

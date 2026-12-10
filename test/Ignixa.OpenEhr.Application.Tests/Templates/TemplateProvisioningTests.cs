@@ -2,11 +2,14 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Xml;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Application.Tests.Templates;
 
@@ -412,6 +415,85 @@ public sealed class TemplateProvisioningTests
         (await GetAsync(TenantB, "minimal_evaluation.en.v1")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
         (await UploadAsync(TenantB, xml)).Value.TemplateId.ShouldBe("minimal_evaluation.en.v1");
         (await ListAsync(TenantA)).Value.ShouldHaveSingleItem();
+    }
+
+    // The parser's element depth limit, compared with the parser itself: the root is at depth 1 and only an element deeper
+    // than the limit is refused. At the limit, the check while reading lets the document through, and it fails as the
+    // parser alone fails it, for something else.
+    [Fact]
+    public void GivenDocumentNestedToTheParsersDepthLimit_WhenParsing_ThenTheDepthCheckLetsItThroughAndItFailsAsTheParserFailsIt()
+    {
+        string xml = Nested(TemplateCatalog.MaxElementDepth);
+        OperationalTemplateParseException parser = Should.Throw<OperationalTemplateParseException>(() => ParseWithTheParserAlone(xml));
+        parser.Reason.ShouldNotContain("depth");
+
+        OperationalTemplateParseException parsed = Should.Throw<OperationalTemplateParseException>(() => TemplateCatalog.Parse(xml));
+
+        parsed.Reason.ShouldBe(parser.Reason);
+        (parsed.LineNumber, parsed.LinePosition).ShouldBe((parser.LineNumber, parser.LinePosition));
+    }
+
+    // One deeper, the check while reading refuses the element the parser refuses for its depth, at the same position,
+    // without naming it.
+    [Fact]
+    public void GivenDocumentNestedOneDeeperThanTheParsersDepthLimit_WhenParsing_ThenTheDeepestElementIsRefusedWhereTheParserRefusesIt()
+    {
+        string xml = Nested(TemplateCatalog.MaxElementDepth + 1);
+        OperationalTemplateParseException parser = Should.Throw<OperationalTemplateParseException>(() => ParseWithTheParserAlone(xml));
+        parser.Reason.ShouldContain("depth");
+
+        XmlException refused = Should.Throw<XmlException>(() => TemplateCatalog.Parse(xml));
+
+        (refused.LineNumber, refused.LinePosition).ShouldBe((parser.LineNumber, parser.LinePosition));
+        (refused.LineNumber, refused.LinePosition).ShouldBe(OptText.PositionOf(xml, Marker));
+        refused.Message.ShouldNotContain(Marker);
+    }
+
+    [Fact]
+    public async Task GivenDocumentNestedDeeperThanTheParserAllows_WhenUploading_ThenInvalidWithOnlyThePositionOfTheFirstElementTooDeep()
+    {
+        string xml = Nested(TemplateCatalog.MaxElementDepth + 1);
+        (int line, int position) = OptText.PositionOf(xml, Marker);
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([string.Create(
+            CultureInfo.InvariantCulture, $"The template is not a valid OPT 1.4 document (line {line}, position {position}).")]);
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    // The parser loads the whole document before it checks the depth, at a cost that grows with the square of the depth
+    // (minutes at this one); the check while reading stops at the first element past the limit. The bound is generous.
+    [Fact]
+    public async Task GivenDocumentNestedVeryDeeply_WhenUploading_ThenInvalidAtTheFirstElementTooDeepWithinSeconds()
+    {
+        const int depth = 200_000;
+        const string root = "<template xmlns=\"http://schemas.openehr.org/v1\">";
+        string xml = root + string.Concat(Enumerable.Repeat("<a>", depth - 1)) + string.Concat(Enumerable.Repeat("</a>", depth - 1)) + "</template>";
+
+        // The root is at depth 1, so the first element too deep is the limit's "<a>"; its position is its name's.
+        int firstTooDeep = root.Length + ((TemplateCatalog.MaxElementDepth - 1) * "<a>".Length) + 2;
+        var elapsed = Stopwatch.StartNew();
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+        elapsed.Stop();
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([string.Create(
+            CultureInfo.InvariantCulture, $"The template is not a valid OPT 1.4 document (line 1, position {firstTooDeep}).")]);
+        elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+    }
+
+    // A template root (depth 1) holding a chain of elements, one per line, down to a Marker element at depth.
+    private static string Nested(int depth) =>
+        "<template xmlns=\"http://schemas.openehr.org/v1\">\n"
+        + string.Concat(Enumerable.Repeat("<a>\n", depth - 2))
+        + $"<{Marker}/>\n"
+        + string.Concat(Enumerable.Repeat("</a>", depth - 2))
+        + "</template>";
+
+    private static OperationalTemplate ParseWithTheParserAlone(string xml)
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        return OperationalTemplateParser.Parse(stream);
     }
 
     // The test template with a <constraints> section (declaring namespaces) holding the given default values of the
