@@ -19,7 +19,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     private BundleReferenceIntegrity Root => enclosing?.Root ?? this;
     public bool CanPublish { get; private set; } = true;
     private readonly List<Edge>? _unresolved = enclosing?.AttachNestedScope();
-    private readonly HashSet<(Key Claim, string? Version)> _admitted = [];
+    private readonly HashSet<(Key Identity, string? Version)> _admitted = [];
 
     public Entry Add(string? type, string? id, BundleFullUrl? fullUrl)
     {
@@ -202,7 +202,8 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         }
     }
 
-    // Claim: a fullUrl exactly as written, the identity that admission keeps unique per version.
+    // Claim: a fullUrl exactly as written, which decides a Reference spelled the same way. Admission keeps its
+    // normalized identity unique per version, so differently spelled claims coexist only with distinct versions.
     // Exact: a normalized absolute identity, consulted only when no claim matches the text exactly.
     internal enum Namespace { Exact, NoBase, AnyBase, Claim }
 
@@ -210,7 +211,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     internal readonly record struct Edge(JsonObject Reference, string Text, FhirWriteOrigin Origin, string? ServiceBase = null);
 
-    internal sealed class Entry(string? type, string? id, BundleFullUrl? fullUrl, HashSet<(Key Claim, string? Version)> admitted,
+    internal sealed class Entry(string? type, string? id, BundleFullUrl? fullUrl, HashSet<(Key Identity, string? Version)> admitted,
         ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity root, JsonObject? header = null)
     {
         private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl.Claim);
@@ -264,9 +265,11 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 return "the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl";
             }
 
-            if (!admitted.Add((ClaimKey(candidate), version)))
+            // Admission is canonical: the first spelling of an identity and version wins, and a later spelling
+            // that only differs in case, default port or namespace case is refused rather than published as distinct.
+            if (!admitted.Add((Normalized(candidate), version)))
             {
-                return "another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl";
+                return "another entry already has this fullUrl, or an equivalent spelling of it, and version, and fullUrls must be unique per version, so this entry gets no fullUrl";
             }
 
             PublishedFullUrl = candidate;
@@ -340,7 +343,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 ? new(parts.Relative, Namespace.NoBase) : null;
         }
 
-        // Admission and reference resolution share this identity: a fullUrl exactly as written.
+        // Reference resolution consults this identity first: a fullUrl exactly as written.
         private static Key ClaimKey(string claim) => new(claim, Namespace.Claim);
 
         public static Key Normalized(string claim) => new(Normalize(claim));

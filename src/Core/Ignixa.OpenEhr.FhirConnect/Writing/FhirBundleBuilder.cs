@@ -18,7 +18,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// </summary>
 /// <remarks>
 /// Data problems never throw: an invalid logical id or fullUrl is dropped with an issue (a fullUrl must be an absolute,
-/// whitespace-free, version-independent URI, a well-formed urn:uuid or urn:oid, unique in the Bundle, and when RESTful
+/// whitespace-free, version-independent URI, a well-formed urn:uuid or urn:oid, unique in the Bundle per version in any equivalent spelling, and when RESTful
 /// end in the final resource type and id), and when the resource already
 /// has another id the caller's logical id wins with a warning at the entry's origin. Not thread-safe; one builder per
 /// conversion.

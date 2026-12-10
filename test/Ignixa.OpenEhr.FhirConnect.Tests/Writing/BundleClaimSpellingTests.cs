@@ -15,6 +15,12 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 public class BundleClaimSpellingTests
 {
     private const string SourceUrl = "urn:uuid:bbbbbbbb-bbbb-4bbb-8bbb-000000000001";
+    private const string Uuid = "urn:uuid:aaaaaaaa-aaaa-4aaa-8aaa-000000000001";
+    private const string UpperUuid = "URN:UUID:aaaaaaaa-aaaa-4aaa-8aaa-000000000001";
+    private const string MixedUuid = "Urn:Uuid:AAAAAAAA-aaaa-4aaa-8AAA-000000000001";
+    private const string Http = "https://a.example/fhir/Patient/p";
+    private const string UpperHttp = "HTTPS://A.EXAMPLE/fhir/Patient/p";
+    private const string PortHttp = "https://a.example:443/fhir/Patient/p";
     private const string Oid = "urn:oid:1.2.3";
     private const string UpperOid = "URN:OID:1.2.3";
     private const string MixedOid = "Urn:Oid:1.2.3";
@@ -147,6 +153,90 @@ public class BundleClaimSpellingTests
 
         ((string?)bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["fullUrl"]).ShouldBe(claim);
         issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(Uuid, UpperUuid)]
+    [InlineData(UpperUuid, Uuid)]
+    [InlineData(Http, UpperHttp)]
+    [InlineData(UpperHttp, Http)]
+    [InlineData(Http, PortHttp)]
+    [InlineData(Oid, UpperOid)]
+    [InlineData(MixedOid, Oid)]
+    public void GivenTwoSpellingsOfOneFullUrlAndVersion_WhenAdmitting_ThenTheFirstSpellingWinsAndTheLaterOneIsRefused(string first, string later)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (bundle, issues) = Assemble(nested, (first, Patient("1")), (later, Patient("1")));
+
+            var entries = bundle["entry"]!.AsArray();
+            entries.Count.ShouldBe(2, $"nested: {nested}");
+            ((string?)entries[0]!["fullUrl"]).ShouldBe(first);
+            entries[1]!.AsObject().ContainsKey("fullUrl").ShouldBeFalse($"nested: {nested}");
+            ((bool?)entries[1]!["resource"]!["active"]).ShouldBe(true);
+            var issue = issues.ShouldHaveSingleItem();
+            (issue.Code, issue.FhirPath, issue.File, issue.Line, issue.Column)
+                .ShouldBe((FhirConnectIssueCodes.FhirConflict, "Bundle.entry.fullUrl", "test.yml", 3, 5));
+            issue.Message.ShouldNotContain("example", Case.Insensitive);
+            issue.Message.ShouldNotContain("aaaa", Case.Insensitive);
+            issue.Message.ShouldNotContain("1.2.3");
+        }
+    }
+
+    [Theory]
+    [InlineData(Uuid, UpperUuid)]
+    [InlineData(UpperHttp, Http)]
+    [InlineData(Oid, MixedOid)]
+    public void GivenTwoSpellingsOfOneFullUrlWithDistinctVersions_WhenAdmitting_ThenBothArePublishedAsWritten(string first, string later)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (bundle, issues) = Assemble(nested, (first, Patient("1")), (later, Patient("2")));
+
+            bundle["entry"]!.AsArray().Select(e => (string?)e!["fullUrl"]).ShouldBe([first, later]);
+            issues.ShouldBeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData(UpperUuid, true)]
+    [InlineData(Uuid, false)]
+    [InlineData(MixedUuid, false)]
+    [InlineData("urn:uuid:aaaaaaaa-aaaa-4aaa-8aaa-000000000002", true)]
+    public void GivenAWithheldSpellingAndALiveSpellingOfOneVersion_WhenResolvingAReference_ThenOnlyTheLiveMemberIsAdmittedAndAnExactClaimDecides(
+        string reference, bool kept)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            // The withheld entry never becomes a member, so it does not take the identity from the live one.
+            var input = new (string, JsonObject)[] { (Uuid, Patient("1", withhold: true)), (SourceUrl, Source(reference)), (UpperUuid, Patient("1")) };
+            var (bundle, issues) = Assemble(nested, input);
+
+            var entries = bundle["entry"]!.AsArray();
+            ((string?)entries.Single(e => (string?)e!["resource"]!["resourceType"] == "Patient")!["fullUrl"]).ShouldBe(UpperUuid);
+            var observation = entries.Single(e => (string?)e!["resource"]!["resourceType"] == "Observation")!["resource"]!;
+            ((string?)observation["subject"]?["reference"]).ShouldBe(kept ? reference : null, $"nested: {nested}");
+            AssertDropReported(issues, dropped: !kept);
+            issues.ShouldNotContain(i => i.Code == FhirConnectIssueCodes.FhirConflict);
+        }
+    }
+
+    [Theory]
+    [InlineData(UpperUuid)]
+    [InlineData(MixedUuid)]
+    [InlineData(PortHttp)]
+    public void GivenARefusedLaterSpelling_WhenAReferenceUsesIt_ThenItResolvesToTheAdmittedIdentityAndSurvivesWithIt(string reference)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var first = reference == PortHttp ? Http : Uuid;
+            var later = reference == PortHttp ? UpperHttp : UpperUuid;
+            var (bundle, issues) = Assemble(nested, (first, Patient("1")), (later, Patient("1")), (SourceUrl, Source(reference)));
+
+            var observation = bundle["entry"]!.AsArray().Single(e => (string?)e!["resource"]!["resourceType"] == "Observation")!["resource"]!;
+            ((string?)observation["subject"]?["reference"]).ShouldBe(reference, $"nested: {nested}");
+            AssertDropReported(issues, dropped: false);
+        }
     }
 
     private static (JsonObject Observation, List<FhirConnectIssue> Issues) Resolve(bool nested, string withheld, string? live, string reference)
