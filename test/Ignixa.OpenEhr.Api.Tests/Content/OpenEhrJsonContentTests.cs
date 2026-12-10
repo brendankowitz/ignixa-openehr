@@ -52,6 +52,39 @@ public sealed class OpenEhrJsonContentTests
         string.Join(" ", result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors).ShouldNotContain("secret-value-123");
     }
 
+    // The serializer reports $.other_details['patient-secret']: a Hash key is data, so the path stops before it.
+    [Fact]
+    public async Task GivenAWrongValueUnderAHashKey_WhenRead_ThenThePathStopsAtTheHashAttributeAndNeverQuotesTheKey()
+    {
+        HttpRequest request = Request("""{"_type":"TRANSLATION_DETAILS","other_details":{"patient-secret":7}}""");
+
+        OpenEhrResult<TranslationDetails> result = await OpenEhrJsonContent.ReadAsync<TranslationDetails>(request, CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The request body is not canonical JSON for a TRANSLATION_DETAILS (at /other_details)."]);
+    }
+
+    // 30 nested clusters put the error at /items[0] x 30 /name/value, 281 characters; the reported path is cut at the
+    // last segment boundary within 256 characters.
+    [Fact]
+    public async Task GivenAnErrorPathLongerThanTheReportedLimit_WhenRead_ThenThePathIsCutAtASegmentBoundaryWithinTheLimit()
+    {
+        string body = """{"_type":"CLUSTER","archetype_node_id":"at1","name":{"_type":"DV_TEXT","value":12}}""";
+        for (int level = 0; level < 30; level++)
+        {
+            body = $$"""{"_type":"CLUSTER","archetype_node_id":"at1","items":[{{body}}]}""";
+        }
+
+        HttpRequest request = Request(body);
+
+        OpenEhrResult<Cluster> result = await OpenEhrJsonContent.ReadAsync<Cluster>(request, CancellationToken.None);
+
+        string path = string.Concat(Enumerable.Repeat("/items[0]", 28));
+        path.Length.ShouldBe(252);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe([$"The request body is not canonical JSON for a CLUSTER (at {path})."]);
+    }
+
     [Fact]
     public async Task GivenABodyLargerThanTheServerBodyLimit_WhenRead_ThenAPayloadTooLargeRequestException()
     {
