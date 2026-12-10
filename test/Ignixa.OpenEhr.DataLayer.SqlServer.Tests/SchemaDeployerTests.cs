@@ -148,7 +148,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => SchemaDeployer.DeployAsync(database, CancellationToken.None))));
 
-                (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 
     [SqlServerFact]
