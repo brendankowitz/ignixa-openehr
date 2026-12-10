@@ -90,6 +90,30 @@ public class SecurityLabelWriteTests
         _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld]);
     }
 
+    [Theory]
+    [InlineData("", "meta[0].security.code", true)]
+    [InlineData("", "meta.first().security", true)]
+    [InlineData("", "meta[0].tag", true)]
+    [InlineData("meta", "[0].security", true)]
+    [InlineData("", "code[0].text", false)]
+    [InlineData("", "extension.value.ofType(Meta)[0].security", false)]
+    public void GivenARefusedPublicTargetThatStopsParsingAtTheResourceMeta_WhenResolving_ThenTheOwnerIsWithheldConservatively(string parent, string path, bool withheld)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var start = parent.Length == 0 ? writer.Root : writer.Resolve(writer.Root, parent, false, LabelOrigin).ShouldNotBeNull();
+
+        // Whether the unparsed rest named a label is unknown, and the grammar does not admit either spelling: a refused
+        // write target at the resource's own Meta is a write failure, classified conservatively (p10, D6).
+        writer.Resolve(start, path, false, LabelOrigin).ShouldBeNull();
+
+        (writer.Build() is null).ShouldBe(withheld);
+        _session.Issues.Select(issue => issue.Code).ShouldBe(withheld
+            ? [FhirConnectIssueCodes.FhirPath, FhirConnectIssueCodes.ResourceWithheld]
+            : [FhirConnectIssueCodes.FhirPath]);
+        _session.Issues.ShouldAllBe(issue => issue.MappingName == "label" && issue.Line == 11);
+    }
+
     [Fact]
     public void GivenAWrittenLabel_WhenTheSameCodingIsWrittenAgain_ThenTheRepeatSucceeds()
     {

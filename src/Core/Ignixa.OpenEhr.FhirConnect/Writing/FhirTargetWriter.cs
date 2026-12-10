@@ -1388,7 +1388,10 @@ public sealed class FhirTargetWriter
                 }
             }
 
-            return false;
+            // The parsed steps stop at the resource's own Meta (meta[0].security, meta.first().security): whether the
+            // unparsed rest named a label is unknown. A refused write target is a write failure, classified
+            // conservatively, even when the rest would have named other metadata (meta[0].tag).
+            return atMeta && !FhirPathParser.TryParse(path, out _, out _);
         }
     }
 
