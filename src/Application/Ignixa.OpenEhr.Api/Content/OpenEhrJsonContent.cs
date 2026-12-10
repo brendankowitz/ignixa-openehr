@@ -38,18 +38,22 @@ public static partial class OpenEhrJsonContent
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        long limit = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize ?? Array.MaxLength - 1;
-        byte[] body = await OpenEhrRequestBody.ReadAsync(request, Math.Min(limit, Array.MaxLength - 1), cancellationToken)
-            ?? throw new BadHttpRequestException("The request body is larger than the server accepts.", StatusCodes.Status413PayloadTooLarge);
-        try
-        {
-            return OpenEhrJson.Deserialize<T>(body);
-        }
-        catch (OpenEhrJsonException exception)
-        {
-            return new OpenEhrProblem.Invalid(
-                [$"The request body is not canonical JSON for a {RmTypeName<T>()} (at {SafePath(exception.JsonPath)})."]);
-        }
+        return Deserialize<T>(await ReadBodyAsync(request, cancellationToken));
+    }
+
+    /// <summary>
+    /// Reads an optional request body as <see cref="ReadAsync{T}"/> does; null when the body is empty (no bytes at all,
+    /// so whitespace is a body, and not canonical JSON).
+    /// </summary>
+    /// <exception cref="BadHttpRequestException">As for <see cref="ReadAsync{T}"/>.</exception>
+    public static async Task<OpenEhrResult<T>?> ReadOptionalAsync<T>(HttpRequest request, CancellationToken cancellationToken)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        byte[] body = await ReadBodyAsync(request, cancellationToken);
+
+        return body.Length == 0 ? null : Deserialize<T>(body);
     }
 
     /// <summary>A response with <paramref name="statusCode"/> whose body is <paramref name="rmObject"/> as canonical JSON.</summary>
@@ -59,6 +63,28 @@ public static partial class OpenEhrJsonContent
         ArgumentNullException.ThrowIfNull(rmObject);
 
         return new OpenEhrBytesResult(OpenEhrJson.SerializeToUtf8Bytes(rmObject), ContentType, statusCode);
+    }
+
+    private static async Task<byte[]> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        long limit = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize ?? Array.MaxLength - 1;
+
+        return await OpenEhrRequestBody.ReadAsync(request, Math.Min(limit, Array.MaxLength - 1), cancellationToken)
+            ?? throw new BadHttpRequestException("The request body is larger than the server accepts.", StatusCodes.Status413PayloadTooLarge);
+    }
+
+    private static OpenEhrResult<T> Deserialize<T>(byte[] body)
+        where T : class
+    {
+        try
+        {
+            return OpenEhrJson.Deserialize<T>(body);
+        }
+        catch (OpenEhrJsonException exception)
+        {
+            return new OpenEhrProblem.Invalid(
+                [$"The request body is not canonical JSON for a {RmTypeName<T>()} (at {SafePath(exception.JsonPath)})."]);
+        }
     }
 
     private static string RmTypeName<T>() =>

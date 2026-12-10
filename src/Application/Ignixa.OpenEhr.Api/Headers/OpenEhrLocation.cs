@@ -12,7 +12,8 @@ using Microsoft.AspNetCore.Http;
 namespace Ignixa.OpenEhr.Api.Headers;
 
 /// <summary>
-/// Builds the <c>Location</c> of a resource created by a <c>201</c> answer, as an absolute-path reference under the
+/// Builds the <c>Location</c> of a resource a write created or updated (a <c>201</c>, or the <c>200</c>/<c>204</c> of an
+/// update, which locates the new version), as an absolute-path reference under the
 /// openEHR base the request used: <c>/tenant/{tenantId}/openehr/v1</c> on the tenant-qualified routes and
 /// <c>/openehr/v1</c> on the single-tenant route, after the server's path base. It is never built from the <c>Host</c>
 /// header (or any forwarded host), so a client cannot steer it to another origin.

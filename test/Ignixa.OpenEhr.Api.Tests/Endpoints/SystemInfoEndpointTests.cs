@@ -32,7 +32,7 @@ public sealed class SystemInfoEndpointTests
         root.GetProperty("vendor").GetString().ShouldBe("Ignixa");
         root.GetProperty("restapi_specs_version").GetString().ShouldBe("1.1.0");
         root.GetProperty("conformance_profile").GetString().ShouldBe("CORE");
-        root.GetProperty("endpoints").EnumerateArray().Select(endpoint => endpoint.GetString()).ShouldBe(["/definition"]);
+        root.GetProperty("endpoints").EnumerateArray().Select(endpoint => endpoint.GetString()).ShouldBe(["/definition", "/ehr"]);
     }
 
     [Theory]

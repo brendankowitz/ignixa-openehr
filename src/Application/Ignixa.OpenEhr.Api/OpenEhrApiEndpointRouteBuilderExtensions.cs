@@ -42,10 +42,11 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
         MapOpenEhrEndpoints(endpoints.MapGroup(prefix).WithOpenEhrTenantScope(routeQualified));
     }
 
-    // Both base routes serve the same endpoints. Later sub-tasks add the /ehr and /query groups here.
+    // Both base routes serve the same endpoints. A later sub-task adds the contribution endpoints and the /query group.
     private static void MapOpenEhrEndpoints(RouteGroupBuilder group)
     {
         group.MapSystemEndpoints();
         group.MapDefinitionEndpoints();
+        group.MapEhrEndpoints();
     }
 }

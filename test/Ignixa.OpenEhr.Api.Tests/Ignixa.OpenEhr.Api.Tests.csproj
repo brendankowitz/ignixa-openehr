@@ -34,6 +34,8 @@
   <ItemGroup>
     <!-- Vendored openEHR CNF minimal templates (Apache-2.0, see vendor/openehr-cnf-templates), copied under cnf/ in the output. -->
     <None Include="../../vendor/openehr-cnf-templates/valid_templates/minimal/*.opt" LinkBase="cnf/templates" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Vendored openEHR CNF canonical JSON compositions that conform to those templates (Apache-2.0, see vendor/openehr-cnf-compositions). -->
+    <None Include="../../vendor/openehr-cnf-compositions/query/data_load/compositions/*.composition.json" LinkBase="cnf/compositions" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

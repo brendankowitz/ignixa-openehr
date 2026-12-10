@@ -109,7 +109,7 @@ public sealed class DefinitionTenancyTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         string body = await response.Content.ReadAsStringAsync();
         body.ShouldBe(await reference.Content.ReadAsStringAsync());
-        body.ShouldContain("\"endpoints\":[\"/definition\"]");
+        body.ShouldContain("\"endpoints\":[\"/definition\",\"/ehr\"]");
     }
 
     private static TenantId TenantOf(object request) => request switch

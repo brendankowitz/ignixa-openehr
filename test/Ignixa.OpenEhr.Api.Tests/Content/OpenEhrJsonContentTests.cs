@@ -97,6 +97,47 @@ public sealed class OpenEhrJsonContentTests
     }
 
     [Fact]
+    public async Task GivenAnEmptyBody_WhenReadAsOptional_ThenNoResult()
+    {
+        HttpRequest request = Request(string.Empty);
+
+        OpenEhrResult<DvText>? result = await OpenEhrJsonContent.ReadOptionalAsync<DvText>(request, CancellationToken.None);
+
+        result.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("""{"_type":"DV_TEXT","value":"hello"}""", null)]
+    [InlineData(" ", "The request body is not canonical JSON for a DV_TEXT (at /).")]
+    [InlineData("""{"_type":"DV_BOOLEAN","value":true}""", "The request body is not canonical JSON for a DV_TEXT (at /_type).")]
+    public async Task GivenANonEmptyBody_WhenReadAsOptional_ThenItIsReadAsARequiredBodyIs(string body, string? error)
+    {
+        HttpRequest request = Request(body);
+
+        OpenEhrResult<DvText>? result = await OpenEhrJsonContent.ReadOptionalAsync<DvText>(request, CancellationToken.None);
+
+        if (error is null)
+        {
+            result.ShouldNotBeNull().Value.Value.ShouldBe("hello");
+        }
+        else
+        {
+            result.ShouldNotBeNull().Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([error]);
+        }
+    }
+
+    [Fact]
+    public async Task GivenAnOptionalBodyLargerThanTheServerBodyLimit_WhenRead_ThenAPayloadTooLargeRequestException()
+    {
+        HttpRequest request = Request("""{"_type":"DV_TEXT","value":"hello"}""", maxRequestBodySize: 10);
+
+        BadHttpRequestException exception = await Should.ThrowAsync<BadHttpRequestException>(
+            () => OpenEhrJsonContent.ReadOptionalAsync<DvText>(request, CancellationToken.None));
+
+        exception.StatusCode.ShouldBe(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    [Fact]
     public async Task GivenAnRmObject_WhenTheResultIsExecuted_ThenItIsWrittenAsCanonicalUtf8Json()
     {
         var context = new DefaultHttpContext { RequestServices = new ServiceCollection().BuildServiceProvider() };
