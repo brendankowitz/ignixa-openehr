@@ -49,6 +49,35 @@ public class BundleClaimSpellingTests
         issues.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(false, "file:/C:/fixtures/a%5Cb.json")]
+    [InlineData(true, "file:/C:/fixtures/a%5Cb.json")]
+    [InlineData(false, "file://host/fixtures/a%5cb.json")]
+    [InlineData(true, "file:///fixtures/a%5C%5Cb.json")]
+    [InlineData(false, "file:///fixtures/a%2Fb.json")]
+    [InlineData(true, "file:///fixtures/p%2F_history%2F2")]
+    public void GivenAnEncodedSeparatorInAFilePath_WhenAdmittingAFullUrl_ThenItIsPathDataAndTheOriginalSpellingIsPublished(bool nested, string claim)
+    {
+        var (bundle, issues) = Assemble(nested, (claim, Patient("1")));
+
+        ((string?)bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["fullUrl"]).ShouldBe(claim);
+        issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, @"file:/C:/fixtures/a\b.json")]
+    [InlineData(true, @"file:///fixtures/a\b.json")]
+    [InlineData(false, @"https://a.example/fhir\Patient/p")]
+    public void GivenALiteralBackslash_WhenAdmittingAFullUrl_ThenOnlyTheFullUrlIsOmitted(bool nested, string claim)
+    {
+        var (bundle, issues) = Assemble(nested, (claim, Patient("1")));
+
+        bundle["entry"]!.AsArray().ShouldHaveSingleItem()!.AsObject().ContainsKey("fullUrl").ShouldBeFalse();
+        var issue = issues.ShouldHaveSingleItem();
+        (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry.fullUrl"));
+        issue.Message.ShouldNotContain("fixtures");
+    }
+
     private static JsonObject Patient(string version) => new()
     {
         ["resourceType"] = "Patient", ["id"] = "p", ["meta"] = new JsonObject { ["versionId"] = version }, ["active"] = true,

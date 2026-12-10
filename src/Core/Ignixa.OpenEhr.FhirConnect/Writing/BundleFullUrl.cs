@@ -61,6 +61,11 @@ internal sealed partial class BundleFullUrl
             {
                 parserText = text.Insert(FileScheme.Length, "//");
             }
+
+            // System.Uri decodes %5C and %2F in a file path into separators and then calls the original
+            // ill-formed. They are path data (RFC 3986 §2.2); show the parser another escaped octet instead.
+            parserText = parserText.Replace("%5C", "%25", StringComparison.OrdinalIgnoreCase)
+                .Replace("%2F", "%25", StringComparison.OrdinalIgnoreCase);
         }
 
         if (!Uri.TryCreate(parserText, UriKind.Absolute, out var uri)
