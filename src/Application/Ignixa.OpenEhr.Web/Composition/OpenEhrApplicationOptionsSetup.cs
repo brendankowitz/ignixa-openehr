@@ -28,6 +28,7 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         [nameof(OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand)] = (o, v) => o.TemplateValidationMaxFindingCharactersPerCommand = v,
         [nameof(OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand)] = (o, v) => o.TemplateValidationMaxTemplatesPerCommand = v,
         [nameof(OpenEhrApplicationOptions.TemplateCatalogMaxEntries)] = (o, v) => o.TemplateCatalogMaxEntries = v,
+        [nameof(OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes)] = (o, v) => o.TemplateIdMaxUtf8Bytes = v,
     };
 
     /// <inheritdoc />

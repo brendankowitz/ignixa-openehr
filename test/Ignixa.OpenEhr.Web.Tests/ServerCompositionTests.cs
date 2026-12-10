@@ -94,6 +94,7 @@ public sealed class ServerCompositionTests
     [InlineData("OpenEhr:Application:TemplateValidationMaxTemplatesPerCommand", "0", "OpenEhr:Application:TemplateValidationMaxTemplatesPerCommand must be a positive integer.")]
     [InlineData("OpenEhr:Application:TemplateCatalogMaxEntries", "0", "OpenEhr:Application:TemplateCatalogMaxEntries must be a positive integer.")]
     [InlineData("OpenEhr:Application:TemplateCatalogMaxEntries", "lots", "OpenEhr:Application:TemplateCatalogMaxEntries must be a positive integer.")]
+    [InlineData("OpenEhr:Application:TemplateIdMaxUtf8Bytes", "0", "OpenEhr:Application:TemplateIdMaxUtf8Bytes must be a positive integer.")]
     [InlineData("OpenEhr:Application:DefaultSystemId", "not a system id", "DefaultSystemId: a system id must be a UID")]
     [InlineData("OpenEhr:Application:TenantSystemIds:1", "bad id", "TenantSystemIds[1]: a system id must be a UID")]
     [InlineData("OpenEhr:Application:TenantSystemIds:0", "tenant-zero", "OpenEhr:Application:TenantSystemIds:0 is not a tenant number")]
@@ -165,6 +166,7 @@ public sealed class ServerCompositionTests
             nameof(OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand),
             nameof(OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand),
             nameof(OpenEhrApplicationOptions.TemplateCatalogMaxEntries),
+            nameof(OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes),
             nameof(OpenEhrApplicationOptions.DefaultSystemId),
             nameof(OpenEhrApplicationOptions.TenantSystemIds),
             nameof(OpenEhrApplicationOptions.DefaultCommitterName),
