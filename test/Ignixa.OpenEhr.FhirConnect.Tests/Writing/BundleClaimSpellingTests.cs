@@ -306,6 +306,75 @@ public class BundleClaimSpellingTests
         }
     }
 
+    [Theory]
+    [InlineData("FILE:///fixtures/p.json", "file:///fixtures/p.json")]
+    [InlineData("file:///fixtures/p.json", "File:///fixtures/p.json")]
+    [InlineData("file://HOST/fixtures/p.json", "file://host/fixtures/p.json")]
+    [InlineData("file://[2001:DB8::1]/fixtures/p.json", "file://[2001:db8::1]/fixtures/p.json")]
+    [InlineData("file://[2001:db8::1]/fixtures/p.json", "file://[2001:0DB8:0::1]/fixtures/p.json")]
+    [InlineData("file:/C:/fixtures/p.json", "file:///C:/fixtures/p.json")]
+    [InlineData("file:///C:/fixtures/p.json", "file:/C:/fixtures/p.json")]
+    [InlineData("file:///fixtures/p.json", "file://localhost/fixtures/p.json")]
+    [InlineData("file:///fixtures/p.json", "file:///fixtures/a/../p.json")]
+    [InlineData("file:///fixtures/p.json", "file:///fixtures/%70.json")]
+    [InlineData("file:///fixtures/a%2fb.json", "file:///fixtures/a%2Fb.json")]
+    [InlineData("FTP://A.EXAMPLE/p", "ftp://a.example/p")]
+    [InlineData("ftp://a.example/p", "Ftp://A.Example/p")]
+    [InlineData("URN:IETF:rfc:2648", "urn:ietf:rfc:2648")]
+    [InlineData("urn:ietf:rfc:2648", "URN:Ietf:rfc:2648")]
+    public void GivenAWithheldClaimInAnotherScheme_WhenAReferenceSpellsItsCanonicalForm_ThenTheReferenceIsDropped(string withheld, string reference)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (observation, issues) = Resolve(nested, withheld, null, reference);
+
+            observation.ContainsKey("subject").ShouldBeFalse($"nested: {nested}");
+            AssertDropReported(issues, dropped: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("file:///fixtures/a%5Cb.json", "file:///fixtures/a/b.json")]
+    [InlineData("file:///fixtures/a%2Fb.json", "file:///fixtures/a/b.json")]
+    [InlineData("file:///fixtures/p.json", "file:///fixtures/P.json")]
+    [InlineData("file://host/fixtures/p.json", "file://other/fixtures/p.json")]
+    [InlineData("ftp://a.example/p", "ftp://a.example/P")]
+    [InlineData("urn:ietf:rfc:2648", "urn:ietf:RFC:2648")]
+    public void GivenAWithheldClaimInAnotherScheme_WhenAReferenceDiffersBeyondItsCanonicalForm_ThenItStaysUnresolved(string withheld, string reference)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (observation, issues) = Resolve(nested, withheld, null, reference);
+
+            ((string?)observation["subject"]?["reference"]).ShouldBe(reference, $"nested: {nested}");
+            AssertDropReported(issues, dropped: false);
+        }
+    }
+
+    [Theory]
+    [InlineData("file:///fixtures/p.json", "FILE:///fixtures/p.json")]
+    [InlineData("file://host/fixtures/p.json", "file://HOST/fixtures/p.json")]
+    [InlineData("file://[2001:db8::1]/fixtures/p.json", "file://[2001:DB8::1]/fixtures/p.json")]
+    [InlineData("file:/C:/fixtures/p.json", "file:///C:/fixtures/p.json")]
+    [InlineData("ftp://a.example/p", "FTP://A.EXAMPLE/p")]
+    [InlineData("urn:ietf:rfc:2648", "URN:IETF:rfc:2648")]
+    public void GivenTwoSpellingsInAnotherSchemeOfOneVersion_WhenAdmitting_ThenTheLaterOneIsRefused(string first, string later)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (bundle, issues) = Assemble(nested, (first, Patient("1")), (later, Patient("1")));
+
+            var entries = bundle["entry"]!.AsArray();
+            ((string?)entries[0]!["fullUrl"]).ShouldBe(first, $"nested: {nested}");
+            entries[1]!.AsObject().ContainsKey("fullUrl").ShouldBeFalse($"nested: {nested}");
+            var issue = issues.ShouldHaveSingleItem();
+            (issue.Code, issue.FhirPath, issue.File, issue.Line, issue.Column)
+                .ShouldBe((FhirConnectIssueCodes.FhirConflict, "Bundle.entry.fullUrl", "test.yml", 3, 5));
+            issue.Message.ShouldNotContain("fixtures");
+            issue.Message.ShouldNotContain("example", Case.Insensitive);
+        }
+    }
+
     private static (JsonObject Observation, List<FhirConnectIssue> Issues) Resolve(bool nested, string withheld, string? live, string reference)
     {
         List<(string, JsonObject)> input = [(withheld, Patient("1", withhold: true)), (SourceUrl, Source(reference))];

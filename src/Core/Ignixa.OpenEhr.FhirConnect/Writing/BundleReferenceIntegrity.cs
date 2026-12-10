@@ -266,7 +266,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             }
 
             // Admission is canonical: the first spelling of an identity and version wins, and a later spelling
-            // that only differs in case, default port or namespace case is refused rather than published as distinct.
+            // with the same UriIdentity canonical form is refused rather than published as distinct.
             if (!admitted.Add((Normalized(candidate), version)))
             {
                 return "another entry already has this fullUrl, or an equivalent spelling of it, and version, and fullUrls must be unique per version, so this entry gets no fullUrl";
@@ -359,20 +359,13 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         {
             // Remove the version before folding: a GUID followed by a history suffix is not a GUID.
             const string Uuid = "urn:uuid:";
-            var versionless = WithoutHistory(text);
-            if (versionless.StartsWith(Uuid, StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(versionless.AsSpan(Uuid.Length), "D", out var guid))
+            var versionless = WithoutHistory(UriIdentity.Canonical(text));
+            if (versionless.StartsWith(Uuid, StringComparison.Ordinal) && Guid.TryParseExact(versionless.AsSpan(Uuid.Length), "D", out var guid))
             {
                 return Uuid + guid.ToString("D");
             }
 
-            // RFC 8141: the scheme and namespace identifier are case-insensitive; the dotted OID is not text to fold.
-            const string Oid = "urn:oid:";
-            if (text.StartsWith(Oid, StringComparison.OrdinalIgnoreCase))
-            {
-                return WithoutHistory(Oid + text[Oid.Length..]);
-            }
-
-            return WithoutHistory(HttpUri(text) is { } uri ? uri.AbsoluteUri : text);
+            return versionless;
         }
 
         // A version is not a separate disclosure identity. Strip only a terminal path suffix,
