@@ -11,6 +11,18 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 public sealed class AqlSqlCompilerAdmissionTests
 {
+    [Fact]
+    public void GivenCancelledTokenAndOverBudgetAst_WhenPreflighting_ThenCancellationWins()
+    {
+        AqlQuery query = Parse("SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value");
+        var budget = new AqlSqlShapeBudget(new SqlServerAqlOptions { MaxProjectedPaths = 1 });
+        var cancellationToken = new CancellationToken(canceled: true);
+
+        OperationCanceledException error = Should.Throw<OperationCanceledException>(() => budget.Check(query, cancellationToken));
+
+        error.CancellationToken.ShouldBe(cancellationToken);
+    }
+
     [Theory]
     [InlineData("SELECT e/ehr_id/value FROM EHR e")]
     [InlineData("SELECT COUNT(e) FROM EHR e")]

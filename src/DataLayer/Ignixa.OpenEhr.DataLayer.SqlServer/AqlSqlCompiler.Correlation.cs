@@ -39,6 +39,7 @@ internal sealed partial class AqlSqlCompiler
         List<(string Text, OperandTrace Trace)> negated = [];
         foreach (AqlCondition operand in AndOperands(and))
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             var trace = new OperandTrace();
             _trace = trace;
             try
@@ -68,6 +69,7 @@ internal sealed partial class AqlSqlCompiler
         var claimed = new HashSet<string>(positive.SelectMany(p => p.Trace.Keys), StringComparer.Ordinal);
         foreach ((_, OperandTrace trace) in negated)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             if (trace.Keys.Overlaps(claimed))
             {
                 throw new AqlNotSupportedException(
@@ -90,11 +92,13 @@ internal sealed partial class AqlSqlCompiler
         List<(HashSet<string> Aliases, HashSet<string> Repeated, List<string> Texts)> components = [];
         foreach ((string text, OperandTrace trace) in operands)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             var aliases = new HashSet<string>(trace.Aliases, StringComparer.Ordinal);
             var repeated = new HashSet<string>(trace.Aliases.Where(_repeated.Contains), StringComparer.Ordinal);
             List<string> texts = [text];
             for (int i = components.Count - 1; i >= 0; i--)
             {
+                _cancellationToken.ThrowIfCancellationRequested();
                 if (components[i].Repeated.Overlaps(repeated))
                 {
                     aliases.UnionWith(components[i].Aliases);
@@ -111,23 +115,31 @@ internal sealed partial class AqlSqlCompiler
     }
 
     /// <summary>A condition without NOT, as one test over the current scope: AND and OR of leaf tests.</summary>
-    private string Positive(AqlCondition condition) => condition switch
+    private string Positive(AqlCondition condition)
     {
-        AqlAnd and => "(" + string.Join(" AND ", and.Operands.Select(Positive)) + ")",
-        AqlOr or => "(" + string.Join(" OR ", or.Operands.Select(Positive)) + ")",
-        _ => LeafTest(condition),
-    };
+        _cancellationToken.ThrowIfCancellationRequested();
+        return condition switch
+        {
+            AqlAnd and => "(" + string.Join(" AND ", and.Operands.Select(Positive)) + ")",
+            AqlOr or => "(" + string.Join(" OR ", or.Operands.Select(Positive)) + ")",
+            _ => LeafTest(condition),
+        };
+    }
 
     private static IEnumerable<AqlCondition> AndOperands(AqlAnd and) =>
         and.Operands.SelectMany(o => o is AqlAnd inner ? AndOperands(inner) : [o]);
 
-    private static bool ContainsNot(AqlCondition condition) => condition switch
+    private bool ContainsNot(AqlCondition condition)
     {
-        AqlNot => true,
-        AqlAnd and => and.Operands.Any(ContainsNot),
-        AqlOr or => or.Operands.Any(ContainsNot),
-        _ => false,
-    };
+        _cancellationToken.ThrowIfCancellationRequested();
+        return condition switch
+        {
+            AqlNot => true,
+            AqlAnd and => and.Operands.Any(ContainsNot),
+            AqlOr or => or.Operands.Any(ContainsNot),
+            _ => false,
+        };
+    }
 
     private string LogicalOf(string alias) => _logical.GetValueOrDefault(alias, alias);
 

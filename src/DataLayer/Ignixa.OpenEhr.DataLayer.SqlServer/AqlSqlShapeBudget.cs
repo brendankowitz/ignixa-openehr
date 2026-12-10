@@ -17,30 +17,32 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
     private int _joinsLeft = options.MaxJoinUnits;
     private int _termsLeft = options.MaxPredicateTerms;
 
-    public void Check(AqlQuery query)
+    public void Check(AqlQuery query, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         int projected = options.MaxProjectedPaths;
         Spend(ref projected, (long)query.Select.Columns.Length + query.OrderBy.Length, "projected paths");
-        Walk<AqlContainment>(query.From, CheckContainment);
+        Walk<AqlContainment>(query.From, CheckContainment, cancellationToken);
 
         foreach (AqlColumn column in query.Select.Columns)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             CheckPath(column.Expression switch
             {
                 AqlIdentifiedPath path => path,
                 AqlAggregate aggregate => aggregate.Argument,
                 _ => null,
-            });
+            }, cancellationToken);
         }
 
         foreach (AqlOrderBy order in query.OrderBy)
         {
-            CheckPath(order.Path);
+            CheckPath(order.Path, cancellationToken);
         }
 
         if (query.Where is { } where)
         {
-            Walk<AqlCondition>(where, CheckCondition);
+            Walk<AqlCondition>(where, condition => CheckCondition(condition, cancellationToken), cancellationToken);
         }
     }
 
@@ -72,7 +74,7 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
         }
     }
 
-    private IReadOnlyList<AqlCondition> CheckCondition(AqlCondition condition)
+    private IReadOnlyList<AqlCondition> CheckCondition(AqlCondition condition, CancellationToken cancellationToken)
     {
         Spend(ref _termsLeft, 1, "predicate terms");
         switch (condition)
@@ -84,29 +86,30 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
             case AqlNot not:
                 return [not.Operand];
             case AqlComparison comparison:
-                CheckPath(comparison.Left);
-                CheckPath(comparison.Right as AqlIdentifiedPath);
+                CheckPath(comparison.Left, cancellationToken);
+                CheckPath(comparison.Right as AqlIdentifiedPath, cancellationToken);
                 break;
             case AqlExists exists:
-                CheckPath(exists.Path);
+                CheckPath(exists.Path, cancellationToken);
                 break;
             case AqlLike like:
-                CheckPath(like.Left);
+                CheckPath(like.Left, cancellationToken);
                 break;
             case AqlMatches matches:
                 Spend(ref _termsLeft, matches.Values.Length - 1, "predicate terms");
-                CheckPath(matches.Left, matches.Values.Length);
+                CheckPath(matches.Left, cancellationToken, matches.Values.Length);
                 break;
         }
 
         return [];
     }
 
-    private void CheckPath(AqlIdentifiedPath? path, int uses = 1)
+    private void CheckPath(AqlIdentifiedPath? path, CancellationToken cancellationToken, int uses = 1)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (path is not null)
         {
-            Walk<AqlNode>(path, CheckPathNode);
+            Walk<AqlNode>(path, CheckPathNode, cancellationToken);
         }
 
         IReadOnlyList<AqlNode> CheckPathNode(AqlNode node)
@@ -140,13 +143,14 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
         }
     }
 
-    private static void Walk<T>(T root, Func<T, IReadOnlyList<T>> visit)
+    private static void Walk<T>(T root, Func<T, IReadOnlyList<T>> visit, CancellationToken cancellationToken)
     {
         // Keep only a cursor per level. Even a wide direct-AST group is not copied or queued before it is charged.
         var frames = new Stack<(IReadOnlyList<T> Siblings, int Next)>();
         frames.Push(([root], 0));
         while (frames.TryPop(out (IReadOnlyList<T> Siblings, int Next) frame))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (frame.Next == frame.Siblings.Count)
             {
                 continue;

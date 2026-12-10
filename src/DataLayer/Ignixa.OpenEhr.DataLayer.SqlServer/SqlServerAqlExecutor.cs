@@ -75,13 +75,15 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         try
         {
             // Without an explicit window one extra row is read, to tell an exact fit from an overflow.
-            compiled = AqlSqlCompiler.Compile(query, parameters, tenantId.Value, skip, take ?? _options.MaxRows + 1L, _options);
+            compiled = AqlSqlCompiler.Compile(query, parameters, tenantId.Value, skip, take ?? _options.MaxRows + 1L, _options, cancellationToken);
         }
         catch (AqlNotSupportedException ex)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new AqlExecutionResult.NotSupported(ex.Message);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (take == 0 || (compiled.IsAggregate && skip > 0))
         {
             return new AqlExecutionResult.Rows(compiled.Columns, []);

@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.ObjectModel;
 using Ignixa.OpenEhr.Aql;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain;
@@ -87,6 +88,23 @@ public sealed class SqlServerAqlExecutorGuardTests
         await Should.ThrowAsync<OperationCanceledException>(() =>
             ExecuteAsync("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c", cancellationToken: cancelled.Token));
 
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenCancellationDuringMatchesLowering_WhenExecuting_ThenNoMoreValuesAreRead()
+    {
+        using var source = new CancellationTokenSource();
+        var parameters = new CancellingParameters(source);
+
+        OperationCanceledException error = await Should.ThrowAsync<OperationCanceledException>(() => ExecuteAsync(
+            "SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {$first, $second}",
+            parameters,
+            fetch: 0,
+            cancellationToken: source.Token));
+
+        error.CancellationToken.ShouldBe(source.Token);
+        parameters.Lookups.ShouldBe(["first"]);
         _resolverCalls.ShouldBe(0);
     }
 
@@ -363,5 +381,23 @@ public sealed class SqlServerAqlExecutorGuardTests
             fetch,
             offset,
             cancellationToken);
+    }
+
+    private sealed class CancellingParameters(CancellationTokenSource source)
+        : ReadOnlyDictionary<string, object?>(new Dictionary<string, object?> { ["first"] = "alpha", ["second"] = "beta" }),
+          IReadOnlyDictionary<string, object?>
+    {
+        public List<string> Lookups { get; } = [];
+
+        bool IReadOnlyDictionary<string, object?>.TryGetValue(string key, out object? value)
+        {
+            Lookups.Add(key);
+            if (Lookups.Count == 1)
+            {
+                source.Cancel();
+            }
+
+            return TryGetValue(key, out value);
+        }
     }
 }

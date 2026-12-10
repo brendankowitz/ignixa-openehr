@@ -62,6 +62,7 @@ internal sealed partial class AqlSqlCompiler
 
     private readonly AqlQuery _query;
     private readonly IReadOnlyDictionary<string, object?> _arguments;
+    private readonly CancellationToken _cancellationToken;
     private readonly Dictionary<string, Variable> _variables = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SqlParameter> _parameters = [];
     private readonly List<string> _joins = [];
@@ -77,10 +78,11 @@ internal sealed partial class AqlSqlCompiler
     private int _aliasCounter;
     private string _ehr = string.Empty;
 
-    private AqlSqlCompiler(AqlQuery query, IReadOnlyDictionary<string, object?> arguments)
+    private AqlSqlCompiler(AqlQuery query, IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken)
     {
         _query = query;
         _arguments = arguments;
+        _cancellationToken = cancellationToken;
     }
 
     /// <summary>
@@ -90,10 +92,12 @@ internal sealed partial class AqlSqlCompiler
     /// <exception cref="AqlNotSupportedException">The query is outside the supported subset.</exception>
     public static CompiledAqlQuery Compile(
         AqlQuery query, IReadOnlyDictionary<string, object?> arguments, int tenantId, long skip, long take,
-        SqlServerAqlOptions? options = null)
+        SqlServerAqlOptions? options = null, CancellationToken cancellationToken = default)
     {
-        new AqlSqlShapeBudget(options ?? new SqlServerAqlOptions()).Check(query);
-        return new AqlSqlCompiler(query, arguments).Build(tenantId, skip, take);
+        new AqlSqlShapeBudget(options ?? new SqlServerAqlOptions()).Check(query, cancellationToken);
+        CompiledAqlQuery compiled = new AqlSqlCompiler(query, arguments, cancellationToken).Build(tenantId, skip, take);
+        cancellationToken.ThrowIfCancellationRequested();
+        return compiled;
     }
 
     private static string Symbol(AqlComparisonOperator op) => op switch
@@ -140,6 +144,7 @@ internal sealed partial class AqlSqlCompiler
 
     private void Declare(AqlContainment? containment, bool inOr, bool atTop)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
         switch (containment)
         {
             case AqlClassExpression x:
@@ -211,8 +216,9 @@ internal sealed partial class AqlSqlCompiler
         return type;
     }
 
-    private static IEnumerable<AqlContainment> Flatten(AqlContainment? containment)
+    private IEnumerable<AqlContainment> Flatten(AqlContainment? containment)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
         switch (containment)
         {
             case null:
@@ -234,12 +240,16 @@ internal sealed partial class AqlSqlCompiler
     }
 
     /// <summary>True when the subtree declares a variable that stays bound, that is, one outside every OR.</summary>
-    private static bool HasNamed(AqlContainment? containment) => containment switch
+    private bool HasNamed(AqlContainment? containment)
     {
-        AqlClassExpression x => x.Variable is not null || HasNamed(x.Contains),
-        AqlContainmentAnd and => and.Operands.Any(HasNamed),
-        _ => false,
-    };
+        _cancellationToken.ThrowIfCancellationRequested();
+        return containment switch
+        {
+            AqlClassExpression x => x.Variable is not null || HasNamed(x.Contains),
+            AqlContainmentAnd and => and.Operands.Any(HasNamed),
+            _ => false,
+        };
+    }
 
     private void BindChildren(AqlContainment? containment, string? anchor, IReadOnlyList<Witness> chain)
     {
@@ -315,6 +325,7 @@ internal sealed partial class AqlSqlCompiler
 
     private string WitnessChain(IReadOnlyList<Witness> chain, int index, string? anchor, string final)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
         Witness witness = chain[index];
         string? container = index == 0 ? anchor : chain[index - 1].Alias;
         List<string> parts = [SameVersionAs(witness.Alias, final), Match(witness.Alias, witness.Expression)];
@@ -330,13 +341,17 @@ internal sealed partial class AqlSqlCompiler
         return $"EXISTS (SELECT 1 FROM dbo.Node AS {witness.Alias} WHERE {string.Join(" AND ", parts)})";
     }
 
-    private string Subtree(AqlContainment containment, string? anchor) => containment switch
+    private string Subtree(AqlContainment containment, string? anchor)
     {
-        AqlClassExpression x => ExistsClass(x, anchor),
-        AqlContainmentAnd and => "(" + string.Join(" AND ", and.Operands.Select(o => Subtree(o, anchor))) + ")",
-        AqlContainmentOr or => "(" + string.Join(" OR ", or.Operands.Select(o => Subtree(o, anchor))) + ")",
-        _ => throw new AqlNotSupportedException("Unsupported containment."),
-    };
+        _cancellationToken.ThrowIfCancellationRequested();
+        return containment switch
+        {
+            AqlClassExpression x => ExistsClass(x, anchor),
+            AqlContainmentAnd and => "(" + string.Join(" AND ", and.Operands.Select(o => Subtree(o, anchor))) + ")",
+            AqlContainmentOr or => "(" + string.Join(" OR ", or.Operands.Select(o => Subtree(o, anchor))) + ")",
+            _ => throw new AqlNotSupportedException("Unsupported containment."),
+        };
+    }
 
     private string ExistsClass(AqlClassExpression x, string? anchor)
     {
@@ -458,6 +473,7 @@ internal sealed partial class AqlSqlCompiler
 
     private ValueRef Resolve(AqlIdentifiedPath path)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
         RejectVariablePredicate(path);
         Variable variable = Lookup(path.Variable);
         if (variable.IsEhr)
@@ -469,6 +485,7 @@ internal sealed partial class AqlSqlCompiler
         int lastPredicated = -1;
         for (int i = 0; i < segments.Length; i++)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             if (segments[i].Predicate is not null)
             {
                 lastPredicated = i;
@@ -483,6 +500,7 @@ internal sealed partial class AqlSqlCompiler
         bool bare = false;
         for (int i = 0; i < segments.Length; i++)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             AqlPathSegment segment = segments[i];
             (AqlRmPathType next, bool multiple, bool mayMultiply) = current.Advance(segment.Attribute, segment.Predicate is not null);
             if (segment.Predicate is { } predicate)
@@ -627,6 +645,7 @@ internal sealed partial class AqlSqlCompiler
     {
         foreach (AqlColumn column in _query.Select.Columns)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             switch (column.Expression)
             {
                 case AqlAggregate { Function: AqlAggregateFunction.Count, Argument: { } argument }:
@@ -679,8 +698,17 @@ internal sealed partial class AqlSqlCompiler
 
     private string Witnessed(LeafScope scope, HashSet<string> aliases, string text)
     {
-        string[] joins = [.. scope.Joins.Where(j => aliases.Contains(j.Alias)).Select(j => " " + j.Sql)];
-        return joins.Length == 0
+        List<string> joins = [];
+        foreach ((string alias, string sql) in scope.Joins)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            if (aliases.Contains(alias))
+            {
+                joins.Add(" " + sql);
+            }
+        }
+
+        return joins.Count == 0
             ? text
             : $"EXISTS (SELECT 1 FROM (SELECT 1 AS o) AS {NewAlias("g")}{string.Concat(joins)} WHERE {text})";
     }
@@ -735,13 +763,17 @@ internal sealed partial class AqlSqlCompiler
         _ => throw new AqlNotSupportedException($"The operand {operand} is not supported."),
     };
 
-    private string Condition(AqlCondition condition) => condition switch
+    private string Condition(AqlCondition condition)
     {
-        AqlAnd and => Conjunction(and),
-        AqlOr or => "(" + string.Join(" OR ", or.Operands.Select(Condition)) + ")",
-        AqlNot not => "(NOT " + Condition(not.Operand) + ")",
-        _ => Leaf(() => LeafTest(condition)),
-    };
+        _cancellationToken.ThrowIfCancellationRequested();
+        return condition switch
+        {
+            AqlAnd and => Conjunction(and),
+            AqlOr or => "(" + string.Join(" OR ", or.Operands.Select(Condition)) + ")",
+            AqlNot not => "(NOT " + Condition(not.Operand) + ")",
+            _ => Leaf(() => LeafTest(condition)),
+        };
+    }
 
     /// <summary>The unwrapped test of one leaf condition, over whatever scope is current.</summary>
     private string LeafTest(AqlCondition condition) => condition switch
@@ -749,9 +781,21 @@ internal sealed partial class AqlSqlCompiler
         AqlExists exists => Exists(exists.Path),
         AqlComparison comparison => Comparison(comparison.Left, comparison.Operator, Operand(comparison.Right)),
         AqlLike like => Like(like),
-        AqlMatches matches => "(" + string.Join(" OR ", matches.Values.Select(v => Comparison(matches.Left, AqlComparisonOperator.Equal, Operand(v)))) + ")",
+        AqlMatches matches => Matches(matches),
         _ => throw new AqlNotSupportedException($"The condition {condition} is not supported."),
     };
+
+    private string Matches(AqlMatches matches)
+    {
+        List<string> tests = [];
+        foreach (AqlOperand value in matches.Values)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            tests.Add(Comparison(matches.Left, AqlComparisonOperator.Equal, Operand(value)));
+        }
+
+        return "(" + string.Join(" OR ", tests) + ")";
+    }
 
     private static string Flag(string predicate) => $"(CASE WHEN {predicate} THEN 1 ELSE 0 END = 1)";
 
@@ -820,6 +864,7 @@ internal sealed partial class AqlSqlCompiler
         var translated = new StringBuilder(pattern.Length);
         foreach (char c in pattern)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             switch (c)
             {
                 case '*':
@@ -853,6 +898,7 @@ internal sealed partial class AqlSqlCompiler
 
     private CompiledAqlQuery Assemble(string status, long skip, long take)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
         AqlColumn[] columns = [.. _query.Select.Columns];
         bool aggregate = columns.Any(c => c.Expression is AqlAggregate);
         if (aggregate && columns.Any(c => c.Expression is not AqlAggregate))
@@ -871,6 +917,7 @@ internal sealed partial class AqlSqlCompiler
         var selectedPaths = new List<(string Key, ValueRef Reference)>();
         for (int i = 0; i < columns.Length; i++)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             AqlColumn column = columns[i];
             string name = column.Alias ?? "#" + i.ToString(CultureInfo.InvariantCulture);
             if (column.Expression is AqlAggregate function)
@@ -918,6 +965,7 @@ internal sealed partial class AqlSqlCompiler
 
         foreach (AqlOrderBy order in _query.OrderBy)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             string direction = order.Direction == AqlSortDirection.Descending ? "DESC" : "ASC";
             if (distinct)
             {
@@ -946,6 +994,7 @@ internal sealed partial class AqlSqlCompiler
             var outer = new List<string>();
             for (int i = 0; i < selectedPaths.Count; i++)
             {
+                _cancellationToken.ThrowIfCancellationRequested();
                 ValueRef reference = selectedPaths[i].Reference;
                 inner.Add($"{reference.V} COLLATE {Bin2} AS v{i}, {reference.T} AS t{i}, MIN({reference.R}) AS r{i}");
                 groups.Add($"{reference.V} COLLATE {Bin2}, {reference.T}, DATALENGTH({reference.V})");
@@ -963,12 +1012,14 @@ internal sealed partial class AqlSqlCompiler
 
         for (int i = 0; i < selectedPaths.Count; i++)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             select.Add($"{selectedPaths[i].Reference.V} AS v{i}, {selectedPaths[i].Reference.T} AS t{i}");
         }
 
         orderKeys.Add($"{_ehr}.EhrId");
         foreach (string node in _orderNodes)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             orderKeys.Add($"{node}.EhrId, {node}.ObjectUid, {node}.TrunkVersion, {node}.Ordinal");
         }
 
