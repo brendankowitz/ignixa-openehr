@@ -182,6 +182,25 @@ public class SecurityLabelWriteTests
         _session.Issues.Select(issue => issue.Code).ShouldBe(accepted ? [] : [FhirConnectIssueCodes.FhirSchema]);
     }
 
+    [Theory]
+    [InlineData(null, "meta.where(security.code='R')", false)]
+    [InlineData("meta.where(security.code='R')", "", false)]
+    [InlineData(null, "meta", true)]
+    public void GivenALabelWrittenFirst_WhenAnEmptyMetaIsWrittenThroughALaterSecuritySelector_ThenItIsRefused(string? parent, string path, bool accepted)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        _session.Write(writer, writer.Root, "meta.security.code", "R");
+        var start = parent is null ? writer.Root : writer.Resolve(writer.Root, parent, false, LabelOrigin).ShouldNotBeNull();
+
+        // The selector finds the populated Meta it would otherwise have created; the handle keeps its write intent.
+        var target = writer.Resolve(start, path, false, LabelOrigin).ShouldNotBeNull();
+        writer.SetValue(target, "Meta", new JsonObject(), null).ShouldBe(accepted);
+
+        (writer.Build() is null).ShouldBe(!accepted);
+        _session.Issues.Select(issue => issue.Code).ShouldBe(accepted ? [] : [FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld]);
+    }
+
     [Fact]
     public void GivenAWrittenLabel_WhenTheSameCodingIsWrittenAgain_ThenTheRepeatSucceeds()
     {

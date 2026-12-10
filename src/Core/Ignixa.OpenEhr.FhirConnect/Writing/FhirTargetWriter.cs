@@ -249,7 +249,18 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        return new FhirWriteTarget(this, node, path, origin);
+        // Steps after the last element step select the resolved occurrence itself; without an element step it is the
+        // parent's, whose own selector intent carries over.
+        var lastElement = -1;
+        for (var index = 0; index < steps.Count; index++)
+        {
+            lastElement = steps[index].Kind == PathStepKind.Element ? index : lastElement;
+        }
+
+        var selectsSecurity = IsResourceMeta(node)
+            && (steps.Skip(lastElement + 1).Any(step => step.Kind == PathStepKind.Where && step.WherePath[0] == "security")
+                || (lastElement < 0 && parent.SelectsSecurity));
+        return new FhirWriteTarget(this, node, path, origin, selectsSecurity);
     }
 
     /// <summary>
@@ -312,7 +323,7 @@ public sealed class FhirTargetWriter
         // carries no obligation.
         bool WroteLabel()
         {
-            if (!empty || !(IsSecurityTarget(target.Node) || SelectsSecurity(target.Node)))
+            if (!empty || !(IsSecurityTarget(target.Node) || SelectsSecurity(target.Node) || target.SelectsSecurity))
             {
                 return true;
             }
