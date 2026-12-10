@@ -144,7 +144,7 @@ internal static class TemplateConstraintResolver
                 return false;
             }
 
-            if (!TryParseTargetPath(reference, resolution.SpendWork, out var path))
+            if (!TryGetTargetPath(reference, resolution.SpendWork, out var path))
             {
                 issue = Issue(TemplateReferenceIssueKind.InvalidTargetPath, reference, scope,
                     $"the target must be an absolute path of attribute and node-id steps up to {MaxTargetPathLength} characters");
@@ -201,12 +201,12 @@ internal static class TemplateConstraintResolver
     // The id the reference has once resolved (TemplateNode.Reference); null when that depends on the target.
     private static string? ProspectiveNodeId(ArchetypeInternalRef reference, Action<long>? spendWork) =>
         reference.NodeId
-        ?? (TryParseTargetPath(reference, spendWork, out var path) && path.Count != 0 ? path[^1].Predicate : null);
+        ?? (TryGetTargetPath(reference, spendWork, out var path) && path.Count != 0 ? path[^1].Predicate : null);
 
-    private static bool TryParseTargetPath(
+    private static bool TryGetTargetPath(
         ArchetypeInternalRef reference,
         Action<long>? spendWork,
-        [NotNullWhen(true)] out List<(string Name, string? Predicate, int End)>? path)
+        [NotNullWhen(true)] out IReadOnlyList<(string Name, string? Predicate, int End)>? path)
     {
         if (reference.TargetPath.Length > MaxTargetPathLength)
         {
@@ -214,16 +214,26 @@ internal static class TemplateConstraintResolver
             return false;
         }
 
+        // Preserve the established validation budget for this lookup, including malformed short paths.
+        spendWork?.Invoke(reference.TargetPath.Length);
+        path = reference.TargetSegments;
+        return path is not null;
+    }
+
+    internal static IReadOnlyList<(string Name, string? Predicate, int End)>? PrepareTargetPath(string targetPath)
+    {
+        if (targetPath.Length > MaxTargetPathLength)
+        {
+            return null;
+        }
+
         try
         {
-            spendWork?.Invoke(reference.TargetPath.Length);
-            path = OperationalTemplate.Segments(reference.TargetPath, reference: true);
-            return true;
+            return OperationalTemplate.Segments(targetPath, reference: true);
         }
         catch (Exception exception) when (exception is FormatException or ArgumentException)
         {
-            path = null;
-            return false;
+            return null;
         }
     }
 

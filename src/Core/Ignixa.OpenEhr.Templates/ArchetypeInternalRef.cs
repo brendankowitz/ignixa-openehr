@@ -15,8 +15,11 @@ public sealed class ArchetypeInternalRef : CObject
         : base(rmTypeName, nodeId, occurrences, [])
     {
         TargetPath = targetPath;
+        TargetSegments = TemplateConstraintResolver.PrepareTargetPath(targetPath);
     }
 
     /// <summary>Gets the archetype path of the referenced constraint, as written.</summary>
     public string TargetPath { get; }
+
+    internal IReadOnlyList<(string Name, string? Predicate, int End)>? TargetSegments { get; }
 }
