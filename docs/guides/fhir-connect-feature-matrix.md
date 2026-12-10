@@ -220,6 +220,8 @@ An absent optional element is not an issue. An openEHR path (of a mapping or a c
 
   For a `file:` fullUrl, the builder uses the [RFC 8089 §2 file-URI grammar](https://www.rfc-editor.org/rfc/rfc8089#section-2): an optional host and a required absolute path, with **no query or fragment**. A raw `?` or `#` causes the fullUrl to be omitted with an `invalid-value` warning; the Bundle entry stays. `%3F` and `%23` in the path are accepted and preserved as written. This restriction does not apply to HTTP(S) queries or fragments.
 
+  In any fullUrl with an authority, a bracketed host must be a plain IPv6 address, for example `https://[2001:db8::1]/fhir/Patient/p`. A prefix length (`[::1/64]`), a zone id (`[fe80::1%25eth0]`) or an IPvFuture literal causes the fullUrl to be omitted with an `invalid-value` warning, because the parsed host would not be the authority the published spelling names.
+
 ### Variables
 
 | Variable | Meaning |
