@@ -60,6 +60,9 @@ public static class OperationalTemplateParser
     /// </summary>
     public const long DefaultMaxCharactersInDocument = 50L * 1024 * 1024;
 
+    /// <summary>The maximum XML element depth accepted by the parser, counting the root as depth 1.</summary>
+    public const int MaxElementDepth = 512;
+
     /// <summary>
     /// Parses an OPT from <paramref name="stream"/>, which is read but not closed, reading at most
     /// <see cref="DefaultMaxCharactersInDocument"/> characters.

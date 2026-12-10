@@ -10,9 +10,6 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>Rejects an out-of-range start element before LINQ to XML adds it to the tree.</summary>
 internal sealed class DepthLimitedXmlReader(XmlReader reader, DiagnosticBudget budget) : XmlReader, IXmlLineInfo
 {
-    // XmlReader reports depth zero for the root element.
-    public const int MaxElementDepth = 512;
-
     private readonly IXmlLineInfo _lineInfo = (IXmlLineInfo)reader;
 
     public override int AttributeCount => reader.AttributeCount;
@@ -54,10 +51,11 @@ internal sealed class DepthLimitedXmlReader(XmlReader reader, DiagnosticBudget b
             return false;
         }
 
-        if (reader.NodeType == XmlNodeType.Element && reader.Depth >= MaxElementDepth)
+        // XmlReader reports depth zero for the root element.
+        if (reader.NodeType == XmlNodeType.Element && reader.Depth >= OperationalTemplateParser.MaxElementDepth)
         {
             throw ParserDiagnostics.Error(budget,
-                $"'{reader.LocalName}' exceeds the maximum XML element depth of {MaxElementDepth}",
+                $"'{reader.LocalName}' exceeds the maximum XML element depth of {OperationalTemplateParser.MaxElementDepth}",
                 LineNumber, LinePosition, inner: null);
         }
 
