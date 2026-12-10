@@ -8,7 +8,8 @@ namespace Ignixa.OpenEhr.Application;
 
 /// <summary>
 /// Configuration of the openEHR application layer. <see cref="ConfiguredSystemIdProvider"/> validates and snapshots
-/// the system ids when it is constructed; the template validation limits are validated when they are set.
+/// the system ids when it is constructed; the template validation limits and the template catalog's bound are validated
+/// when they are set.
 /// </summary>
 public sealed class OpenEhrApplicationOptions
 {
@@ -106,6 +107,24 @@ public sealed class OpenEhrApplicationOptions
             field = value;
         }
     } = 16;
+
+    /// <summary>
+    /// Gets or sets the most parsed templates, across all tenants, the <see cref="Templates.TemplateCatalog"/> keeps,
+    /// so the tenants' templates cannot make the server hold every parse it has made. Default 256. Read once, when the
+    /// catalog is constructed. Only templates the catalog holds count: a load still reading the store or parsing does
+    /// not, and is never evicted. When one more is held, the least recently used one (by lookup, load or upload) is
+    /// evicted; a later lookup of it reads the store and parses again.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateCatalogMaxEntries
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 256;
 
     /// <summary>
     /// Gets or sets the system id of tenants without an entry in <see cref="TenantSystemIds"/>. It becomes the

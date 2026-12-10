@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
 using System.Xml.Linq;
 using static Ignixa.OpenEhr.Templates.Tests.SyntheticOpt;
 
@@ -95,6 +96,18 @@ public class ParserBoundaryTests
 
         error.Reason.ShouldContain($"'deep' exceeds the maximum XML element depth of {MaxElementDepth}");
         (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, NthIndexOf(xml, "<deep>", MaxElementDepth - 1)));
+    }
+
+    [Fact]
+    public void GivenElementsPastTheXmlDepthBound_WhenParsingAStream_ThenTheRemainingXmlIsNotRead()
+    {
+        var xml = Template(afterDefinition: SkippedSubtree(MaxElementDepth + 1) + new string(' ', 64 * 1024));
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+
+        var error = Should.Throw<OperationalTemplateParseException>(() => OperationalTemplateParser.Parse(stream));
+
+        error.Reason.ShouldContain("maximum XML element depth");
+        stream.Position.ShouldBeLessThan(stream.Length);
     }
 
     [Fact]

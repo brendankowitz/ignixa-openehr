@@ -115,16 +115,8 @@ internal static class ConstraintReader
         return new CodePhrase(ReadObjectId(phrase.Required("terminology_id")), phrase.RequiredText("code_string").Trim());
     }
 
-    /// <summary>Reads the non-empty <c>value</c> of an <c>OBJECT_ID</c> such as a template or archetype id.</summary>
-    public static string ReadObjectId(XElement element)
-    {
-        var id = new OptElement(element, ObjectIdShape);
-        var value = id.Required("value");
-        var text = OptElement.Text(value).Trim();
-        return text.Length > 0
-            ? text
-            : throw OptElement.Error(value, $"'{OptElement.Name(element)}' value must not be empty");
-    }
+    /// <summary>Reads a non-empty template identifier without normalizing it.</summary>
+    public static string ReadTemplateId(XElement element) => ReadObjectId(element, requireUnpadded: true);
 
     /// <summary>Reads an <c>ARCHETYPE_TERM</c>: an at-code with its <c>text</c>, <c>description</c> and other items.</summary>
     public static ArchetypeTerm ReadTerm(XElement element)
@@ -202,6 +194,29 @@ internal static class ConstraintReader
 
         DiagnosticText Owner() =>
             $"{rmTypeName} {nodeId ?? "without node id"} (T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}')";
+    }
+
+    private static string ReadObjectId(XElement element, bool requireUnpadded = false)
+    {
+        var value = new OptElement(element, ObjectIdShape).Required("value");
+        var text = OptElement.Text(value);
+        var trimmed = text.AsSpan().Trim();
+        if (trimmed.IsEmpty)
+        {
+            throw OptElement.Error(value, $"'{OptElement.Name(element)}' value must not be empty");
+        }
+
+        if (trimmed.Length == text.Length)
+        {
+            return text;
+        }
+
+        if (requireUnpadded)
+        {
+            throw OptElement.Error(value, "'template_id' value must not have surrounding whitespace");
+        }
+
+        return trimmed.ToString();
     }
 
     private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues, int depth)
@@ -303,7 +318,7 @@ internal static class ConstraintReader
             occurrences,
             ReadAttributes(element, issues, depth),
             ReadObjectId(element.Required("archetype_id")),
-            element.Optional("template_id") is { } templateId ? ReadObjectId(templateId) : null,
+            element.Optional("template_id") is { } templateId ? ReadTemplateId(templateId) : null,
             ReadTerms(element.Many("term_definitions")),
             element.Many("term_bindings").SelectMany(ReadTermBindings).ToReadOnlyList());
     }
