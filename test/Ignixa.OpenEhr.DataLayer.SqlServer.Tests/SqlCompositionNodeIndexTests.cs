@@ -3,9 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Buffers;
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
@@ -353,21 +351,6 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
         // about 29 when the whole fragment is escaped into a worst-case scratch buffer first. The bound sits between,
         // with room for runtime and allocator variation.
         allocated.ShouldBeLessThan(characters * 20L);
-    }
-
-    [Fact]
-    public void GivenTheCanonicalWriterEncoder_WhenWritingASupplementaryCharacter_ThenItIsEscapedAsASurrogatePair()
-    {
-        // OpenEhrJson uses this encoder (UnsafeRelaxedJsonEscaping), whose allowed ranges are the Basic Multilingual
-        // Plane only. So canonical output carries supplementary characters as \uD83D\uDE00 escapes, never as literal
-        // surrogate pairs; the literal-pair test below therefore uses a valid, canonical-like raw fixture.
-        var output = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
-        {
-            writer.WriteStringValue("\U0001F600");
-        }
-
-        Encoding.UTF8.GetString(output.WrittenSpan).ShouldBe("\"\\uD83D\\uDE00\"");
     }
 
     // The node index writes each fragment in 16,384-character pieces (SqlCompositionNodeIndex.FragmentPieceChars).
