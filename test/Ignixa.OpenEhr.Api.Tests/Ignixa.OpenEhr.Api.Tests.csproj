@@ -31,4 +31,9 @@
     <Using Include="Shouldly" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Vendored openEHR CNF minimal templates (Apache-2.0, see vendor/openehr-cnf-templates), copied under cnf/ in the output. -->
+    <None Include="../../vendor/openehr-cnf-templates/valid_templates/minimal/*.opt" LinkBase="cnf/templates" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

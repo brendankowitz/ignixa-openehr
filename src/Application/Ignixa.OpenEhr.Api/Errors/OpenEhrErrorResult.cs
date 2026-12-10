@@ -20,6 +20,9 @@ public sealed class OpenEhrErrorResult : IResult
         ETag = eTag;
     }
 
+    /// <summary>An error the Api itself detects (no <see cref="Application.OpenEhrProblem"/>): a status and a fixed message.</summary>
+    internal static OpenEhrErrorResult Of(int status, string message) => new(new OpenEhrErrorResponse(message, status, []), eTag: null);
+
     /// <summary>Gets the HTTP status, which is also the body's <c>code</c>.</summary>
     public int StatusCode => Body.Code;
 

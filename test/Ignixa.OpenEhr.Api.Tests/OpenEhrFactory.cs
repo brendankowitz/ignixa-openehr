@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Autofac;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -24,6 +25,21 @@ internal sealed class OpenEhrFactory : WebApplicationFactory<Program>
     private string _environment = "Development";
 
     public static OpenEhrFactory LocalDemo() => new OpenEhrFactory().WithSetting("OpenEhr:Authentication:Mode", "LocalDemo");
+
+    /// <summary>
+    /// Tenants 1 and 2 in <c>MultiTenant</c> mode with JwtBearer authentication that trusts the <see cref="TestTokens"/>
+    /// key, so tenant authorization runs as in production.
+    /// </summary>
+    public static OpenEhrFactory MultiTenantJwt() => new OpenEhrFactory()
+        .WithSetting("OpenEhr:Tenancy:Mode", "MultiTenant")
+        .WithSetting("OpenEhr:Tenancy:Tenants:1:TenantId", "2")
+        .WithSetting("OpenEhr:Authentication:Mode", "JwtBearer")
+        .WithSetting("OpenEhr:Authentication:Audience", TestTokens.Audience)
+        .WithServices(services => services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+        {
+            options.TokenValidationParameters.ValidIssuer = TestTokens.Issuer;
+            options.TokenValidationParameters.IssuerSigningKey = TestTokens.SigningKey;
+        }));
 
     public OpenEhrFactory WithSetting(string key, string? value)
     {

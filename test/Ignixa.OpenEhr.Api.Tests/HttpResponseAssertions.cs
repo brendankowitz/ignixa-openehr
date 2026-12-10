@@ -13,6 +13,18 @@ internal static class HttpResponseAssertions
     /// <summary>Asserts the response is an openEHR error body and returns its message.</summary>
     public static async Task<string> ShouldBeOpenEhrErrorAsync(this HttpResponseMessage response, int status)
     {
+        (string message, IReadOnlyList<string> items) = await response.ShouldBeOpenEhrErrorWithItemsAsync(status);
+        items.ShouldBeEmpty();
+
+        return message;
+    }
+
+    /// <summary>
+    /// Asserts the response is an openEHR error body whose items are <c>DV_CODED_TEXT</c> in the <c>local</c> terminology
+    /// coded with the status, and returns the message and the items' values.
+    /// </summary>
+    public static async Task<(string Message, IReadOnlyList<string> Items)> ShouldBeOpenEhrErrorWithItemsAsync(this HttpResponseMessage response, int status)
+    {
         ((int)response.StatusCode).ShouldBe(status);
         response.Content.Headers.ContentType.ShouldNotBeNull();
         response.Content.Headers.ContentType.MediaType.ShouldBe("application/json");
@@ -23,9 +35,16 @@ internal static class HttpResponseAssertions
 
         root.EnumerateObject().Select(property => property.Name).ShouldBe(["message", "code", "errors"]);
         root.GetProperty("code").GetInt32().ShouldBe(status);
-        root.GetProperty("errors").GetArrayLength().ShouldBe(0);
+        List<string> items = [];
+        foreach (JsonElement item in root.GetProperty("errors").EnumerateArray())
+        {
+            item.GetProperty("_type").GetString().ShouldBe("DV_CODED_TEXT");
+            item.GetProperty("defining_code").GetProperty("terminology_id").GetProperty("value").GetString().ShouldBe("local");
+            item.GetProperty("defining_code").GetProperty("code_string").GetString().ShouldBe(status.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            items.Add(item.GetProperty("value").GetString()!);
+        }
 
-        return root.GetProperty("message").GetString()!;
+        return (root.GetProperty("message").GetString()!, items);
     }
 
     public static async Task<JsonDocument> ReadJsonAsync(this HttpResponseMessage response) =>
