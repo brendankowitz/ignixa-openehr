@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Authorization;
+using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Api.Routing;
 using Ignixa.OpenEhr.Api.Tenancy;
 using Microsoft.AspNetCore.Authorization;
@@ -29,6 +30,28 @@ public sealed class TenantRouteGroupGuardTests
 
         AssertGuarded(tenantEndpoints, routeQualified: true);
         AssertGuarded(unqualifiedEndpoints, routeQualified: false);
+    }
+
+    [Fact]
+    public async Task GivenSingleTenantMode_WhenTheWebHostMapsItsEndpoints_ThenOnlyDeleteCompositionOptsOutOfRepresentation()
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant");
+        string[] expected =
+        [
+            "DELETE /tenant/{tenantId:openEhrTenantId}/openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}",
+            "DELETE /openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}",
+        ];
+
+        string[] actual = factory.Services
+            .GetRequiredService<EndpointDataSource>()
+            .Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<OpenEhrMediaTypesMetadata>()?.Produces.Count == 0)
+            .SelectMany(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods
+                .Select(method => $"{method} {endpoint.RoutePattern.RawText}"))
+            .ToArray();
+
+        actual.ShouldBe(expected, ignoreOrder: true);
     }
 
     [Fact]
