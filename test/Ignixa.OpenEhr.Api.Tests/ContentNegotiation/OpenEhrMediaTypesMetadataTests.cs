@@ -38,6 +38,20 @@ public sealed class OpenEhrMediaTypesMetadataTests
     }
 
     [Fact]
+    public void GivenNoProducedMediaType_WhenCreated_ThenThrowsArgumentException()
+    {
+        Should.Throw<ArgumentException>(() => new OpenEhrMediaTypesMetadata(["application/json"], []));
+    }
+
+    [Fact]
+    public void GivenNoConsumedMediaType_WhenCreated_ThenItIsAllowedForEndpointsWithoutABody()
+    {
+        var metadata = new OpenEhrMediaTypesMetadata([], ["application/json"]);
+
+        metadata.Consumes.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenConcreteMediaTypes_WhenCreated_ThenTheyAreKept()
     {
         var metadata = new OpenEhrMediaTypesMetadata(["application/json", "application/xml"], ["application/json"]);

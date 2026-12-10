@@ -15,13 +15,20 @@ namespace Ignixa.OpenEhr.Api.ContentNegotiation;
 public sealed class OpenEhrMediaTypesMetadata
 {
     /// <summary>Initializes a new instance of the <see cref="OpenEhrMediaTypesMetadata"/> class.</summary>
-    /// <param name="consumes">Request content types the endpoint accepts.</param>
-    /// <param name="produces">Response content types the endpoint can return.</param>
-    /// <exception cref="ArgumentException">A media type is not a concrete <c>type/subtype</c>.</exception>
+    /// <param name="consumes">Request content types the endpoint accepts; empty for an endpoint that takes no body.</param>
+    /// <param name="produces">Response content types the endpoint can return; at least one.</param>
+    /// <exception cref="ArgumentException">
+    /// A media type is not a concrete <c>type/subtype</c>, or <paramref name="produces"/> is empty (no <c>Accept</c> could
+    /// ever match, so every request would be 406).
+    /// </exception>
     public OpenEhrMediaTypesMetadata(IReadOnlyList<string> consumes, IReadOnlyList<string> produces)
     {
         Consumes = Validate(consumes, nameof(consumes));
         Produces = Validate(produces, nameof(produces));
+        if (Produces.Count == 0)
+        {
+            throw new ArgumentException("An endpoint produces at least one media type.", nameof(produces));
+        }
     }
 
     /// <summary>Gets the default: JSON in, JSON out.</summary>
