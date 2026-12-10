@@ -183,6 +183,27 @@ public sealed class ContributionEndpointsTests
     }
 
     [Fact]
+    public async Task GivenAVersionWithLifecycleStateIncomplete_WhenPosted_ThenTheCommittedVersionIsIncomplete()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject version = Contributions.Version(
+            Compositions.Evaluation, precedingVersionUid: null, Contributions.Audit("249", "Dr. Draft"), lifecycleState: ("553", "incomplete"));
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([version], uid: ContributionUid), Header("Prefer", "return=representation"));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        using JsonDocument created = await response.ReadJsonAsync();
+        string versionUid = created.RootElement.GetProperty("versions")[0].GetProperty("id").GetProperty("value").GetString()!;
+        using HttpResponseMessage byUid = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_composition/{ObjectIdOf(versionUid)}/version/{versionUid}");
+        using HttpResponseMessage latest = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_composition/{ObjectIdOf(versionUid)}/version");
+        await ShouldBeVersionAsync(byUid, ContributionUid, "249", "Dr. Draft", description: null, "553");
+        await ShouldBeVersionAsync(latest, ContributionUid, "249", "Dr. Draft", description: null, "553");
+    }
+
+    [Fact]
     public async Task GivenAContributionUidAlreadyUsed_WhenPostedAgain_Then409WithoutETag()
     {
         await using OpenEhrFactory factory = Factory();
