@@ -614,6 +614,46 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
             .ContributionUid.ShouldBe(write.Uid);
     }
 
+    // Each version keeps its own commit instant, distinct from its sibling's and from the contribution's: a store that
+    // recorded the contribution's time on every version would answer the reads at each version's instant wrongly. The
+    // update follows a version committed earlier, so the read just before its instant selects that earlier version.
+    [Fact]
+    public async Task GivenContributionWhoseVersionsHaveDistinctCommitInstants_WhenCommitted_ThenEachVersionKeepsItsOwnInstant()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var updatedUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, updatedUid, minutes: 1);
+        var createdUid = Guid.NewGuid();
+        DateTimeOffset createdAt = TestRm.At(2);
+        DateTimeOffset updatedAt = TestRm.At(3);
+        DateTimeOffset contributionAt = TestRm.At(4);
+        ContributionWrite write = TestWrites.Contribution(
+            ehr.EhrId,
+            contributionAt,
+            [TestWrites.CreateCompositionVersion(createdUid, createdAt), TestWrites.UpdateCompositionVersion(updatedUid, 2, updatedAt)]);
+
+        await CommitAsync(stores, Tenant1, write);
+
+        VersionRecord created = (await stores.VersionedObjects.GetLatestVersionAsync(
+            Tenant1, ehr.EhrId, createdUid, CancellationToken.None)).ShouldNotBeNull();
+        created.TimeCommitted.ShouldBe(createdAt);
+        AuditTimeCommitted.Matches(created.CommitAudit, createdAt).ShouldBeTrue();
+        VersionRecord updated = (await stores.VersionedObjects.GetLatestVersionAsync(
+            Tenant1, ehr.EhrId, updatedUid, CancellationToken.None)).ShouldNotBeNull();
+        updated.Version.ShouldBe(2);
+        updated.TimeCommitted.ShouldBe(updatedAt);
+        AuditTimeCommitted.Matches(updated.CommitAudit, updatedAt).ShouldBeTrue();
+        (await stores.Contributions.GetAsync(Tenant1, ehr.EhrId, write.Uid, CancellationToken.None))
+            .ShouldNotBeNull().TimeCommitted.ShouldBe(contributionAt);
+
+        TimeSpan justBefore = TimeSpan.FromMilliseconds(1);
+        (await VersionAtAsync(stores, ehr.EhrId, createdUid, createdAt)).ShouldNotBeNull().Uid.Value.ShouldBe(VersionText(createdUid, 1));
+        (await VersionAtAsync(stores, ehr.EhrId, createdUid, createdAt - justBefore)).ShouldBeNull();
+        (await VersionAtAsync(stores, ehr.EhrId, updatedUid, updatedAt)).ShouldNotBeNull().Uid.Value.ShouldBe(VersionText(updatedUid, 2));
+        (await VersionAtAsync(stores, ehr.EhrId, updatedUid, updatedAt - justBefore)).ShouldNotBeNull().Uid.Value.ShouldBe(VersionText(updatedUid, 1));
+    }
+
     [Fact]
     public async Task GivenCommittedContribution_WhenRead_ThenItCarriesTheAuditAndVersionUids()
     {
@@ -1260,6 +1300,9 @@ public abstract class UnitOfWorkContractTests : OpenEhrStoreContractTestBase
 
     private static DateTimeOffset ParseInstant(string text) =>
         DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.None);
+
+    private Task<VersionRecord?> VersionAtAsync(OpenEhrStoreSet stores, Guid ehrId, Guid versionedObjectUid, DateTimeOffset time) =>
+        stores.VersionedObjects.GetVersionAtTimeAsync(Tenant1, ehrId, versionedObjectUid, time, CancellationToken.None);
 
     // In Tenant1: the contribution is not stored, and the versioned object's latest version is still latestVersion (null:
     // the object does not exist).

@@ -15,7 +15,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// <summary>
 /// Handles <see cref="UploadTemplateCommand"/>. The OPT is parsed as text (see <see cref="TemplateCatalog"/>: the
 /// encoding its XML declaration names is ignored, since the text is already decoded, but the declaration and the rest of
-/// the text as stored must be well-formed XML; within the parser's default size limit; the parser rejects a blank
+/// the text as stored must be well-formed XML; within the parser's default size limit and element nesting depth, checked
+/// while the text is read; the parser rejects a blank
 /// template id) and must name a non-blank concept; otherwise the command is
 /// <see cref="OpenEhrProblem.Invalid"/> with a fixed message, naming only the line and position of a parse failure, never
 /// the reader's or parser's reason, which quotes the document. Text with an unpaired surrogate is no XML and is Invalid too. The
@@ -25,7 +26,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// reported by <see cref="TemplateValidator"/>, so every composition commit against it is
 /// <see cref="OpenEhrProblem.Unprocessable"/>. A template id already used in the tenant is
 /// <see cref="OpenEhrProblem.AlreadyExists"/> and the stored template is kept. A template stored is also handed, parsed,
-/// to the <see cref="TemplateCatalog"/>, so the first lookup after the upload does not read the store again.
+/// to the <see cref="TemplateCatalog"/>, so a lookup after the upload does not read the store again unless the catalog's
+/// bound has evicted it meanwhile.
 /// </summary>
 public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider timeProvider, TemplateCatalog catalog)
     : IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>
