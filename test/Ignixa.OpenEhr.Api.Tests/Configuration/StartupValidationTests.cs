@@ -51,6 +51,19 @@ public sealed class StartupValidationTests
         message.ShouldContain("LocalDemo is allowed only in the Development environment");
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("209715201")]
+    public void GivenATemplateUploadLimitOutOfRange_WhenHostStarts_ThenFailsNamingTheSettingAndItsRange(string value)
+    {
+        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:MaxTemplateUploadBytes", value);
+
+        string message = StartupFailure(factory);
+
+        message.ShouldContain("OpenEhr:Api:MaxTemplateUploadBytes must be between 1 and 209715200 bytes");
+    }
+
     [Fact]
     public async Task GivenLocalDemoInDevelopment_WhenHostStarts_ThenStarts()
     {
