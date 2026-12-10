@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using System.Text;
 using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Application;
 using Microsoft.AspNetCore.Http;
@@ -23,12 +24,14 @@ namespace Ignixa.OpenEhr.Api.Errors;
 /// <item><term>VersionConflict</term><description>412 and <c>ETag</c> for <see cref="OpenEhrProblemContext.IfMatchUpdate"/>, else 409; the handler's message.</description></item>
 /// <item><term>NotLatest</term><description>409; <c>ETag</c> for <see cref="OpenEhrProblemContext.DirectDelete"/>; the handler's message.</description></item>
 /// <item><term>NotModifiable</term><description>409, fixed message.</description></item>
-/// <item><term>Invalid</term><description>400, fixed message, <c>errors[]</c> from the problem.</description></item>
-/// <item><term>Unprocessable</term><description>422, fixed message, <c>errors[]</c> from the problem.</description></item>
+/// <item><term>Invalid</term><description>400, fixed message, <c>errors[]</c> from the problem (bounded, see below).</description></item>
+/// <item><term>Unprocessable</term><description>422, fixed message, <c>errors[]</c> from the problem (bounded, see below).</description></item>
 /// <item><term>NotSupported</term><description>501, fixed message.</description></item>
 /// </list>
 /// The handlers' messages and errors never quote client values (the Application contract), so they are written as they
-/// are. Each error becomes a <c>DV_CODED_TEXT</c> in the <c>local</c> terminology whose code is the status.
+/// are. Each error becomes a <c>DV_CODED_TEXT</c> in the <c>local</c> terminology whose code is the status. At most the
+/// first 100 errors, and at most 64 KiB of their UTF-8 text, are written; when any is left out, one more item,
+/// <see cref="ErrorsOmittedMessage"/>, says so.
 /// </remarks>
 public static class OpenEhrProblemResults
 {
@@ -46,6 +49,16 @@ public static class OpenEhrProblemResults
 
     /// <summary>The message of <see cref="OpenEhrProblem.NotSupported"/>.</summary>
     public const string NotSupportedMessage = "The server does not support this request.";
+
+    /// <summary>The item written after the errors kept when a problem has more than the bounds allow.</summary>
+    public const string ErrorsOmittedMessage = "Further errors were omitted.";
+
+    // Bounds on the errors[] of Invalid and Unprocessable. A problem's errors grow with the request (one per bad version or
+    // content node), so the answer is bounded whatever the request: the first errors in order, at most MaxErrorItems of
+    // them and at most MaxErrorTextBytes of their UTF-8 text together, then ErrorsOmittedMessage when any was left out.
+    // Endpoints bound their input too (a contribution's versions); this is the backstop for every problem.
+    private const int MaxErrorItems = 100;
+    private const int MaxErrorTextBytes = 64 * 1024;
 
     /// <summary>Maps <paramref name="problem"/> as the endpoint described by <paramref name="context"/> answers it.</summary>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -77,8 +90,27 @@ public static class OpenEhrProblemResults
     private static OpenEhrErrorResult Error(int status, string message, IReadOnlyList<string>? errors = null, string? eTag = null)
     {
         string code = status.ToString(CultureInfo.InvariantCulture);
-        OpenEhrErrorItem[] items = errors is null ? [] : [.. errors.Select(error => OpenEhrErrorItem.Local(error, code))];
+        OpenEhrErrorItem[] items = errors is null ? [] : Items(errors, code);
 
         return new OpenEhrErrorResult(new OpenEhrErrorResponse(message, status, items), eTag);
+    }
+
+    private static OpenEhrErrorItem[] Items(IReadOnlyList<string> errors, string code)
+    {
+        List<OpenEhrErrorItem> items = new(Math.Min(errors.Count, MaxErrorItems + 1));
+        long textBytes = 0;
+        foreach (string error in errors)
+        {
+            textBytes += Encoding.UTF8.GetByteCount(error);
+            if (items.Count == MaxErrorItems || textBytes > MaxErrorTextBytes)
+            {
+                items.Add(OpenEhrErrorItem.Local(ErrorsOmittedMessage, code));
+                break;
+            }
+
+            items.Add(OpenEhrErrorItem.Local(error, code));
+        }
+
+        return [.. items];
     }
 }

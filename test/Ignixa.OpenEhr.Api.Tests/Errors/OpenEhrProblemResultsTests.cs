@@ -13,6 +13,7 @@ namespace Ignixa.OpenEhr.Api.Tests.Errors;
 
 public sealed class OpenEhrProblemResultsTests
 {
+    private const string Omitted = "Further errors were omitted.";
     private const string Latest = "8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::2";
 
     public static TheoryData<OpenEhrProblem, int, string> FixedStatusCases => new()
@@ -127,6 +128,50 @@ public sealed class OpenEhrProblemResultsTests
 
         result.StatusCode.ShouldBe(409);
         result.ETag.ShouldBeNull();
+    }
+
+    // The written errors are bounded whatever the request: they grow with it (one per bad version or content node).
+    public static TheoryData<int, int, bool> ErrorCountCases => new()
+    {
+        { 1, 1, false },
+        { 100, 100, false },
+        { 101, 100, true },
+        { 100_000, 100, true },
+    };
+
+    [Theory]
+    [MemberData(nameof(ErrorCountCases))]
+    public void GivenManyErrors_WhenAnInvalidOrUnprocessableProblemIsMapped_ThenTheFirstHundredAreWrittenAndTheRestNoted(int count, int kept, bool omitted)
+    {
+        string[] errors = [.. Enumerable.Range(0, count).Select(i => $"error {i}")];
+
+        foreach (OpenEhrProblem problem in new OpenEhrProblem[] { new OpenEhrProblem.Invalid(errors), new OpenEhrProblem.Unprocessable(errors) })
+        {
+            OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
+
+            string code = result.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            OpenEhrErrorItem[] expected = [.. errors.Take(kept).Select(error => OpenEhrErrorItem.Local(error, code))];
+            result.Body.Errors.ShouldBe(omitted ? [.. expected, OpenEhrErrorItem.Local(Omitted, code)] : expected);
+        }
+    }
+
+    // 64 KiB of UTF-8: 64 errors of 1,024 bytes fill it exactly; two-byte characters count twice.
+    [Theory]
+    [InlineData('e', 1024, 64, 64, false)]
+    [InlineData('e', 1024, 65, 64, true)]
+    [InlineData('\u00e9', 512, 64, 64, false)]
+    [InlineData('\u00e9', 512, 65, 64, true)]
+    [InlineData('\u00e9', 1024, 33, 32, true)]
+    [InlineData('e', 65_536, 1, 1, false)]
+    [InlineData('e', 65_537, 1, 0, true)]
+    public void GivenLongErrors_WhenMapped_ThenTheWrittenTextIsAtMost64KiBOfUtf8AndTheRestNoted(char character, int length, int count, int kept, bool omitted)
+    {
+        string[] errors = [.. Enumerable.Range(0, count).Select(i => new string(character, length))];
+
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(new OpenEhrProblem.Invalid(errors), OpenEhrProblemContext.None);
+
+        OpenEhrErrorItem[] expected = [.. errors.Take(kept).Select(error => OpenEhrErrorItem.Local(error, "400"))];
+        result.Body.Errors.ShouldBe(omitted ? [.. expected, OpenEhrErrorItem.Local(Omitted, "400")] : expected);
     }
 
     [Fact]

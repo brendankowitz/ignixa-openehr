@@ -218,12 +218,15 @@ Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint t
 | `AlreadyExists`, `NotModifiable` | 409 |
 | `VersionConflict` | 412 with `ETag` (latest version) on a direct `If-Match` update; 409 otherwise (a contribution) |
 | `NotLatest` | 409; with `ETag` (latest version) on a direct `DELETE` |
-| `Invalid` | 400, `errors[]` from the problem |
-| `Unprocessable` | 422, `errors[]` from the problem |
+| `Invalid` | 400, `errors[]` from the problem (bounded, below) |
+| `Unprocessable` | 422, `errors[]` from the problem (bounded, below) |
 | `NotSupported` | 501 |
 
 Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict` and `NotLatest`, whose handler
 messages never quote client values. Each error is a `DV_CODED_TEXT` in the `local` terminology coded with the status.
+`errors[]` is bounded whatever the request: at most the first 100 errors, and at most 64 KiB of their UTF-8 text, are
+written, in order; when any is left out, one more item says `Further errors were omitted.` (a backstop: endpoints also
+bound their input, such as a contribution's versions).
 
 ## Authentication and tenant authorization
 
