@@ -289,6 +289,24 @@ public class SecurityLabelWriteTests
     }
 
     [Theory]
+    [InlineData(256, false, false)]
+    [InlineData(257, true, false)]
+    [InlineData(257, true, true)]
+    public void GivenARefusedPayloadWithManyMalformedContainedSlots_WhenRefused_ThenEverySlotIsChargedToTheBudget(int count, bool withheld, bool parsed)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var payload = parsed
+            ? JsonNode.Parse("{\"contained\":[" + string.Join(",", Enumerable.Repeat("1", count)) + "]}")!.AsObject()
+            : new JsonObject { ["contained"] = new JsonArray([.. Enumerable.Range(0, count).Select(_ => (JsonNode?)JsonValue.Create("x"))]) };
+
+        writer.SetValue(writer.Root, "Observation", payload, null).ShouldBeFalse();
+
+        (writer.Build() is null).ShouldBe(withheld);
+        _session.Issues.Any(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(withheld);
+    }
+
+    [Theory]
     [InlineData("Observation", """{"contained":[{"resourceType":"Patient","active":true}]}""", "fhir-schema")]
     [InlineData("Observation", """{"extension":[{"url":"urn:test","valueMeta":{"security":[{"code":"R"}]}}],"status":"amended"}""", "fhir-conflict")]
     [InlineData("Parameters", """{"parameter":[{"name":"p","resource":{"resourceType":"Patient","meta":{"security":[{"code":"R"}]}}}]}""", "fhir-schema")]

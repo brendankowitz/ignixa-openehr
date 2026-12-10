@@ -1431,14 +1431,18 @@ public sealed class FhirTargetWriter
                 }
 
                 IEnumerable<JsonNode?> children = contained switch { JsonArray items => items, JsonObject child => [child], _ => [] };
-                foreach (var child in children.OfType<JsonObject>())
+                foreach (var child in children)
                 {
+                    // Every slot is charged, whatever it holds: a malformed entry is inspected too.
                     if (--budget < 0)
                     {
                         return true;
                     }
 
-                    pending.Push((child, depth + 1));
+                    if (child is JsonObject containedResource)
+                    {
+                        pending.Push((containedResource, depth + 1));
+                    }
                 }
             }
 
