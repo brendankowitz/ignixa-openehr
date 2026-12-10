@@ -179,31 +179,12 @@ public sealed partial class FhirBundleBuilder
                 continue;
             }
 
-            if (!TryReadVersionId(resource, out var versionId))
+            if (!MemberAdmission.AdmitMember(resource, entry.Origin, _issues, state,
+                entry.Resource is null ? null : () => LocalReferenceIntegrity.CheckSupplied(resource, type, entry.Origin, _issues, state), entry.LogicalId))
             {
-                ReportInvalidEntry("the resource has malformed version metadata", "Bundle.entry.resource.meta", entry.Origin);
                 continue;
             }
 
-            if (entry.Resource is not null)
-            {
-                // Inline writers have already checked their final output with per-write origins.
-                try
-                {
-                    if (!LocalReferenceIntegrity.CheckSupplied(resource, type, entry.Origin, _issues, state))
-                    {
-                        continue;
-                    }
-                }
-                catch (ArgumentException)
-                {
-                    ReportInvalidEntry("the resource has duplicate members", "Bundle.entry.resource", entry.Origin);
-                    continue;
-                }
-            }
-
-            state.Resource = resource;
-            integrity.AdmitFullUrl(state, versionId, entry.Origin);
             ready.Add((entry, state));
         }
 
@@ -246,36 +227,6 @@ public sealed partial class FhirBundleBuilder
 
     [GeneratedRegex(@"\A[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex FhirIdPattern();
-
-    private static bool TryReadVersionId(JsonObject resource, out string? versionId)
-    {
-        versionId = null;
-        if (!resource.TryGetPropertyValue("meta", out var node))
-        {
-            return true;
-        }
-
-        if (node is not JsonObject meta)
-        {
-            return false;
-        }
-
-        JsonNode? version;
-        try
-        {
-            if (!meta.TryGetPropertyValue("versionId", out version))
-            {
-                return true;
-            }
-        }
-        catch (ArgumentException)
-        {
-            // Duplicate members in lazy metadata are not the same as an absent version.
-            return false;
-        }
-
-        return version is JsonValue value && value.TryGetValue<string>(out versionId) && FhirIdPattern().IsMatch(versionId);
-    }
 
     private void ReportInvalidEntry(string problem, string path, FhirWriteOrigin origin) =>
         _issues.Add(WriteFailure.Schema($"{problem}, so this entry is omitted").ToIssue(FhirConnectIssueSeverity.Warning, origin, path));

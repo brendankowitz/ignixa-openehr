@@ -1,0 +1,159 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.FhirConnect.Writing;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
+
+public class MemberAdmissionTests
+{
+    private const string Target = "urn:test:member";
+
+    public static TheoryData<string, string, bool> EntryCases()
+    {
+        var cases = new TheoryData<string, string, bool>();
+        foreach (var route in new[] { "outer", "bundle", "contained-bundle", "embedded-bundle" })
+        {
+            foreach (var input in new[] { "absent", "valid", "metadata-only", "bad-url", "bad-id", "null-id", "bad-_id",
+                "null-meta", "array-meta", "number-version", "null-version", "space-version", "duplicate-version", "bad-_version",
+                "null-updated", "offsetless-updated", "bad-date", "bad-_updated", "no-url-bad-version" })
+            {
+                cases.Add(route, input, input is "absent" or "valid" or "metadata-only" or "bad-url");
+            }
+        }
+
+        return cases;
+    }
+
+    [Theory]
+    [MemberData(nameof(EntryCases))]
+    public void GivenIdenticalMemberMetadata_WhenAssemblingByDifferentRoutes_ThenAdmissionAndReferenceOutcomesAgree(string route, string input, bool keep)
+    {
+        var member = Patient(input);
+        var url = input switch { "bad-url" => "not a URL", "no-url-bad-version" => null, _ => Target };
+        var reference = url == Target ? Target : "Patient/p";
+        var source = new JsonObject { ["resourceType"] = "Observation", ["subject"] = new JsonObject { ["reference"] = reference } };
+        var omitted = JsonNode.Parse("""{"resourceType":"Patient","id":"p","meta":{"security":[{}]}}""")!.AsObject();
+        var issues = new List<FhirConnectIssue>();
+        var builder = new FhirBundleBuilder(issues);
+        if (route == "outer")
+        {
+            builder.AddEntry(source, WriterSession.Origin);
+            builder.AddEntry(omitted, WriterSession.Origin, fullUrl: Target);
+            builder.AddEntry(member, WriterSession.Origin, fullUrl: url);
+        }
+        else
+        {
+            var candidate = new JsonObject { ["resource"] = member };
+            if (url is not null)
+            {
+                candidate["fullUrl"] = url;
+            }
+
+            var inner = new JsonObject
+            {
+                ["resourceType"] = "Bundle", ["id"] = "inner", ["type"] = "collection",
+                ["entry"] = new JsonArray(new JsonObject { ["resource"] = source },
+                    new JsonObject { ["fullUrl"] = Target, ["resource"] = omitted }, candidate),
+            };
+            builder.AddEntry(Wrap(route, inner), WriterSession.Origin);
+        }
+
+        var result = builder.Build();
+        var entries = (route == "outer" ? result : Unwrap(route, result["entry"]![0]!["resource"]!))["entry"]!.AsArray();
+        entries.Count.ShouldBe(keep ? 2 : 1);
+        entries[0]!["resource"]!.AsObject().ContainsKey("subject").ShouldBe(keep);
+        if (keep)
+        {
+            ((string?)entries[1]!["fullUrl"]).ShouldBe(input == "bad-url" ? null : url);
+        }
+        else
+        {
+            var drop = issues.Single(i => i.Code == FhirConnectIssueCodes.UnresolvedReference);
+            (drop.File, drop.Line, drop.Column, drop.FhirPath).ShouldBe(("test.yml", 3, 5, "Observation.subject.reference"));
+            drop.Message.ShouldNotContain(reference);
+        }
+    }
+
+    [Theory]
+    [InlineData("null", true)]
+    [InlineData("42", true)]
+    [InlineData("""{"id":"mark"}""", false)]
+    [InlineData("[]", false)]
+    public void GivenANestedWrapper_WhenAnIdentityFieldIsNotText_ThenMalformedAndMissingAreDistinct(string json, bool fullUrl)
+    {
+        var wrapper = new JsonObject { ["resource"] = Patient("absent"), [fullUrl ? "fullUrl" : "_fullUrl"] = JsonNode.Parse(json) };
+        var bundle = new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray(wrapper) };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(bundle, WriterSession.Origin);
+        var output = builder.Build()["entry"]![0]!["resource"]!;
+        if (fullUrl)
+        {
+            output["entry"]![0]!.AsObject().ContainsKey("fullUrl").ShouldBeFalse();
+            session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.InvalidValue);
+        }
+        else if (json == "[]")
+        {
+            output.AsObject().ContainsKey("entry").ShouldBeFalse();
+            session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+        }
+        else
+        {
+            ((string?)output["entry"]![0]!["_fullUrl"]!["id"]).ShouldBe("mark");
+            session.Issues.ShouldBeEmpty();
+        }
+    }
+
+    private static JsonObject Patient(string input)
+    {
+        var member = new JsonObject { ["resourceType"] = "Patient", ["id"] = "p", ["active"] = true };
+        switch (input)
+        {
+            case "bad-id": member["id"] = "bad id"; break;
+            case "null-id": member["id"] = null; break;
+            case "bad-_id": member["_id"] = new JsonArray(); break;
+            case "null-meta": member["meta"] = null; break;
+            case "array-meta": member["meta"] = new JsonArray(); break;
+            case "absent": case "bad-url": break;
+            default:
+                member["meta"] = JsonNode.Parse(input switch
+                {
+                    "valid" => """{"versionId":"v1","lastUpdated":"2024-02-29T01:00:00Z"}""",
+                    "metadata-only" => """{"_versionId":{"id":"marker"}}""",
+                    "number-version" or "no-url-bad-version" => """{"versionId":1}""",
+                    "null-version" => """{"versionId":null}""",
+                    "space-version" => """{"versionId":"bad version"}""",
+                    "duplicate-version" => """{"versionId":"one","versionId":"two"}""",
+                    "bad-_version" => """{"_versionId":false}""",
+                    "null-updated" => """{"lastUpdated":null}""",
+                    "offsetless-updated" => """{"lastUpdated":"2024-02-29T01:00:00"}""",
+                    "bad-date" => """{"lastUpdated":"2024-02-30T01:00:00Z"}""",
+                    "bad-_updated" => """{"_lastUpdated":[]}""",
+                    _ => throw new ArgumentOutOfRangeException(nameof(input)),
+                });
+                break;
+        }
+
+        return member;
+    }
+
+    private static JsonObject Wrap(string route, JsonObject child) => route switch
+    {
+        "bundle" => child,
+        "contained-bundle" => new JsonObject { ["resourceType"] = "Observation", ["contained"] = new JsonArray(child), ["focus"] = new JsonArray(new JsonObject { ["reference"] = "#inner" }) },
+        "embedded-bundle" => new JsonObject { ["resourceType"] = "Parameters", ["parameter"] = new JsonArray(new JsonObject { ["name"] = "data", ["resource"] = child }) },
+        _ => throw new ArgumentOutOfRangeException(nameof(route)),
+    };
+
+    private static JsonNode Unwrap(string route, JsonNode resource) => route switch
+    {
+        "bundle" => resource,
+        "contained-bundle" => resource["contained"]![0]!,
+        "embedded-bundle" => resource["parameter"]![0]!["resource"]!,
+        _ => throw new ArgumentOutOfRangeException(nameof(route)),
+    };
+}

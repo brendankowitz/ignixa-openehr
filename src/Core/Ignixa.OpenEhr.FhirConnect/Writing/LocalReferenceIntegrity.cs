@@ -155,7 +155,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         private readonly JsonObject _root;
         private readonly ICollection<FhirConnectIssue> _issues;
         private readonly BundleReferenceIntegrity _graph;
-        private readonly List<(JsonObject Wrapper, BundleReferenceIntegrity.Entry State)> _members = [];
+        private readonly List<(JsonObject Wrapper, JsonObject Resource, string Type, BundleReferenceIntegrity.Entry State)> _members = [];
         private readonly FhirWriteOrigin _origin;
         private bool _admitted;
 
@@ -163,51 +163,49 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         {
             (_root, _issues, _origin) = (root, issues, origin);
             _graph = new(issues, enclosing);
-            Header = _graph.Add(null, null, null);
-            Header.Resource = root;
-            Header.Recheck = static () => true; // The enclosing resource check owns the header's label commitments.
+            Header = _graph.AddHeader(root);
         }
 
         public BundleReferenceIntegrity.Entry Header { get; }
 
         public BundleReferenceIntegrity.Entry AddMember(JsonObject wrapper, JsonObject resource, string type, FhirWriteOrigin origin)
         {
-            var fullUrl = BundleFullUrl.Validate(StringField(wrapper, "fullUrl"), origin, _issues);
+            var claim = StringField(wrapper, "fullUrl");
+            if (claim is null && wrapper.ContainsKey("fullUrl"))
+            {
+                _issues.Add(WriteFailure.InvalidValue("the entry fullUrl is not a string, so the entry gets no fullUrl")
+                    .ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.fullUrl"));
+            }
+
+            var fullUrl = BundleFullUrl.Validate(claim, origin, _issues);
             var state = _graph.Add(type, StringField(resource, "id"), fullUrl);
-            state.Resource = resource;
             state.WrapperRoot = _root;
-            state.Recheck = PrepareSupplied(resource, type, origin, _issues, state);
-            _members.Add((wrapper, state));
+            _members.Add((wrapper, resource, type, state));
             return state;
         }
 
         public void Prune()
         {
-            foreach (var (wrapper, state) in _members)
+            foreach (var (wrapper, resource, type, state) in _members)
             {
-                if (state.Resource is not { } resource)
+                if (!_admitted)
                 {
-                    continue;
-                }
-
-                if (!state.Recheck!())
-                {
-                    state.Resource = null;
-                }
-                else if (!_admitted && wrapper.ContainsKey("fullUrl"))
-                {
-                    var version = resource["meta"] is JsonObject meta ? StringField(meta, "versionId") : null;
-                    _graph.AdmitFullUrl(state, version, _origin);
-                    if (state.PublishedFullUrl is null)
+                    if (MemberAdmission.AdmitMember(resource, _origin, _issues, state,
+                        () => CheckSupplied(resource, type, _origin, _issues, state), wrapper: wrapper)
+                        && state.PublishedFullUrl is null && wrapper.Remove("fullUrl"))
                     {
-                        wrapper.Remove("fullUrl");
+                        wrapper.Remove("_fullUrl");
                     }
+                }
+                else if (state.Resource is not null && !state.Recheck!())
+                {
+                    state.Withhold();
                 }
             }
 
             _admitted = true;
             _graph.Prune();
-            foreach (var (wrapper, state) in _members)
+            foreach (var (wrapper, _, _, state) in _members)
             {
                 if (state.Resource is null && wrapper.Parent is not null)
                 {

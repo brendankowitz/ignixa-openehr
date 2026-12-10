@@ -16,17 +16,17 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     public Entry Add(string? type, string? id, BundleFullUrl? fullUrl)
     {
-        var entry = new Entry(type, id, fullUrl);
+        var entry = new Entry(type, id, fullUrl, _admitted, issues);
         _entries.Add(entry);
         return entry;
     }
 
-    public void AdmitFullUrl(Entry entry, string? version, FhirWriteOrigin origin)
+    // The synthetic header can own edges but never has an entry identity or a publication URL.
+    public Entry AddHeader(JsonObject bundle)
     {
-        if (entry.AdmitFullUrl(_admitted, version) is { } problem)
-        {
-            issues.Add(WriteFailure.Conflict(problem).ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.fullUrl"));
-        }
+        var header = new Entry(null, null, null, _admitted, issues, bundle) { Recheck = static () => true };
+        _entries.Add(header);
+        return header;
     }
 
     public void Prune()
@@ -88,7 +88,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                         surviving[key]--;
                     }
 
-                    entry.Resource = null;
+                    entry.Withhold();
                     if (entry.HasRejectedClaim || (entry.ServiceBase is { } service && --bases[service] == 0))
                     {
                         return true;
@@ -128,7 +128,8 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     internal readonly record struct Edge(JsonObject Reference, string Text, FhirWriteOrigin Origin, string? ServiceBase = null);
 
-    internal sealed class Entry(string? type, string? id, BundleFullUrl? fullUrl)
+    internal sealed class Entry(string? type, string? id, BundleFullUrl? fullUrl, HashSet<(string FullUrl, string? Version)> admitted,
+        ICollection<FhirConnectIssue> issues, JsonObject? header = null)
     {
         private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl.Claim);
         private readonly (string Base, string Relative)? _rest = BundleFullUrl.RestParts(HttpUri(fullUrl?.Claim));
@@ -139,7 +140,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         public string? ServiceBase => PublishedFullUrl is null ? null : _rest?.Base;
         public bool HasRejectedClaim => fullUrl is not null && PublishedFullUrl is null;
         public JsonObject? WrapperRoot { get; set; }
-        public JsonObject? Resource { get; set; }
+        public JsonObject? Resource { get; private set; } = header;
         public Func<bool>? Recheck { get; set; }
         public IEnumerable<Edge> References => _nested is null ? _direct : _direct.Concat(_nested.SelectMany(edges => edges));
 
@@ -156,7 +157,19 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             return unresolved;
         }
 
-        public string? AdmitFullUrl(HashSet<(string FullUrl, string? Version)> admitted, string? version)
+        public void Withhold() => Resource = null;
+
+        public void Publish(MemberAdmission member, FhirWriteOrigin origin)
+        {
+            if (AdmitFullUrl(member.Version) is { } problem)
+            {
+                issues.Add(WriteFailure.Conflict(problem).ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.fullUrl"));
+            }
+
+            Resource = member.Resource;
+        }
+
+        private string? AdmitFullUrl(string? version)
         {
             if (fullUrl?.Candidate is not { } candidate)
             {
