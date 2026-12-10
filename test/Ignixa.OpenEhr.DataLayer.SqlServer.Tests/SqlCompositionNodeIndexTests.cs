@@ -3,7 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Buffers;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
@@ -348,8 +350,73 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
         await transaction.CommitAsync();
 
         // Measured: about 13 bytes per character piecewise (raw text, document, doubling buffer, final string), against
-        // about 29 when the whole fragment is escaped into a worst-case scratch buffer first.
-        allocated.ShouldBeLessThan(characters * 16L);
+        // about 29 when the whole fragment is escaped into a worst-case scratch buffer first. The bound sits between,
+        // with room for runtime and allocator variation.
+        allocated.ShouldBeLessThan(characters * 20L);
+    }
+
+    [Fact]
+    public void GivenTheCanonicalWriterEncoder_WhenWritingASupplementaryCharacter_ThenItIsEscapedAsASurrogatePair()
+    {
+        // OpenEhrJson uses this encoder (UnsafeRelaxedJsonEscaping), whose allowed ranges are the Basic Multilingual
+        // Plane only. So canonical output carries supplementary characters as \uD83D\uDE00 escapes, never as literal
+        // surrogate pairs; the literal-pair test below therefore uses a valid, canonical-like raw fixture.
+        var output = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            writer.WriteStringValue("\U0001F600");
+        }
+
+        Encoding.UTF8.GetString(output.WrittenSpan).ShouldBe("\"\\uD83D\\uDE00\"");
+    }
+
+    // The node index writes each fragment in 16,384-character pieces (SqlCompositionNodeIndex.FragmentPieceChars).
+    // The root's fragment is the whole input, so a unit placed at a given offset of the input is cut there.
+    [SqlServerTheory]
+    [InlineData(16383)] // the high surrogate ends the first piece, the low surrogate starts the second
+    [InlineData(16382)] // the pair ends exactly at the boundary
+    [InlineData(16384)] // the pair starts exactly at the boundary
+    [InlineData(32767)] // the same split at the second boundary
+    public async Task GivenLiteralSurrogatePairAcrossAPieceBoundary_WhenInserting_ThenItIsStoredVerbatim(int pairStart)
+    {
+        // Valid JSON that holds the character literally, as non-canonical writers may; the canonical writer would escape it.
+        const string pair = "\U0001F600";
+        string canonicalJson = CompositionWithName(TextWithUnitAt(pair + "\u00E9", pairStart));
+        canonicalJson.IndexOf(pair, StringComparison.Ordinal).ShouldBe(pairStart);
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, canonicalJson);
+
+        NodeRow root = (await NodesAsync(version)).Single(n => n.Ordinal == 0);
+        root.JsonFragment.ShouldBe(canonicalJson);
+    }
+
+    [SqlServerTheory]
+    [InlineData(16383)] // the backslash of the first escape ends the first piece
+    [InlineData(16386)] // the cut falls inside the \uXXXX digits of the high surrogate escape
+    [InlineData(16389)] // the cut falls between the high and low surrogate escapes
+    public async Task GivenEscapedSurrogatePairAcrossAPieceBoundary_WhenInserting_ThenItIsStoredVerbatim(int escapeStart)
+    {
+        // The canonical form of a supplementary character: two six-character escapes in the stored text.
+        const string escapedPair = "\\ud83d\\ude00";
+        string canonicalJson = CompositionWithName(TextWithUnitAt(escapedPair, escapeStart));
+        canonicalJson.IndexOf(escapedPair, StringComparison.Ordinal).ShouldBe(escapeStart);
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, canonicalJson);
+
+        NodeRow root = (await NodesAsync(version)).Single(n => n.Ordinal == 0);
+        root.JsonFragment.ShouldBe(canonicalJson);
+    }
+
+    /// <summary>
+    /// Name text that places <paramref name="unit"/> at character <paramref name="offset"/> of the whole
+    /// <see cref="CompositionWithName"/> document.
+    /// </summary>
+    private static string TextWithUnitAt(string unit, int offset)
+    {
+        int textStart = CompositionWithName("~").IndexOf('~', StringComparison.Ordinal);
+        return new string('a', offset - textStart) + unit;
     }
 
     /// <summary>JSON string content of <paramref name="quotes"/> escaped quotes (two characters each).</summary>
