@@ -27,4 +27,11 @@
     <Using Include="Shouldly" />
   </ItemGroup>
 
+  <!-- The vendored openEHR CNF templates and their canonical JSON compositions, copied under cnf/ in the test output. -->
+  <ItemGroup>
+    <None Include="../../vendor/openehr-cnf-templates/**/*.opt" LinkBase="cnf/templates" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openehr-cnf-compositions/compositions/CANONICAL_JSON/*.json" LinkBase="cnf/compositions" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openehr-cnf-compositions/query/data_load/compositions/*.composition.json" LinkBase="cnf/query-compositions" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

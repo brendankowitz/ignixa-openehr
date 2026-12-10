@@ -37,8 +37,10 @@ internal sealed record StoredVersion(
     /// <summary>Captures <paramref name="write"/> as part of the contribution <paramref name="contributionUid"/>.</summary>
     /// <exception cref="OpenEhrJsonException">The audit or data has no canonical JSON form.</exception>
     /// <exception cref="ArgumentException">
-    /// The data's root uid, as captured, is not an OBJECT_VERSION_ID equal to the version uid; or the status was changed
-    /// after the write was built so that its subject external reference lacks a namespace or id value.
+    /// The data's root uid, as captured, is not an OBJECT_VERSION_ID equal to the version uid; the captured commit audit's
+    /// time_committed does not name <see cref="VersionWrite.TimeCommitted"/> (<see cref="AuditTimeCommitted.Matches"/>);
+    /// or the status was changed after the write was built so that its subject external reference lacks a namespace or
+    /// id value.
     /// </exception>
     public static StoredVersion From(Guid contributionUid, Guid ehrId, VersionWrite write)
     {
@@ -47,6 +49,16 @@ internal sealed record StoredVersion(
         string? dataJson = data is null ? null : OpenEhrJson.Serialize(data);
         Locatable? snapshot = dataJson is null ? null : ReadData(write.Kind, dataJson);
         string uid = write.Uid.Value!;
+
+        // The audit is read once too, and its time_committed checked on that capture, so the stored audit and the stored
+        // TimeCommitted name one instant.
+        string auditJson = OpenEhrJson.Serialize(write.CommitAudit);
+        if (!AuditTimeCommitted.Matches(OpenEhrJson.Deserialize<AuditDetails>(auditJson), write.TimeCommitted))
+        {
+            throw new ArgumentException(
+                "The commit audit's time_committed does not name the version's TimeCommitted to the millisecond.",
+                nameof(write));
+        }
 
         // ADR 2612: the stored content's uid is the version uid, so a reader of the content and of the version index
         // sees one identity. The caller stamps it; content that disagrees (or names none) is refused, not restamped.
@@ -75,7 +87,7 @@ internal sealed record StoredVersion(
             write.Uid.TrunkVersion,
             write.ExpectedPrecedingVersionUid?.Value,
             contributionUid,
-            OpenEhrJson.Serialize(write.CommitAudit),
+            auditJson,
             write.LifecycleState,
             write.TimeCommitted,
             dataJson,
@@ -103,6 +115,6 @@ internal sealed record StoredVersion(
         {
             VersionedObjectKind.Composition => OpenEhrJson.Deserialize<Composition>(json),
             VersionedObjectKind.EhrStatus => OpenEhrJson.Deserialize<EhrStatus>(json),
-            _ => throw new InvalidOperationException($"Unknown versioned object kind {kind}."),
+            _ => throw new InvalidOperationException("Unknown versioned object kind."),
         };
 }
