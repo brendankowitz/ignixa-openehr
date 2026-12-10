@@ -6,10 +6,10 @@
 namespace Ignixa.OpenEhr.Application.Templates;
 
 /// <summary>
-/// Whether a template id has the shape to round-trip as the single path segment of
-/// <c>GET /definition/template/adl1.4/{template_id}</c>. A stored template whose id lacks that shape would be listed
-/// but never be readable, so upload refuses it (<see cref="UploadTemplateHandler"/>). An id lacks that shape for any
-/// of these reasons:
+/// Whether a template id meets the upload policy for being addressed reliably as the single path segment of
+/// <c>GET /definition/template/adl1.4/{template_id}</c>. Upload refuses an id that does not
+/// (<see cref="UploadTemplateHandler"/>): one that cannot reach the route as itself (required), or one that may not
+/// across clients, proxies and servers (conservative policy). An id fails the policy for any of these reasons:
 /// <list type="bullet">
 /// <item>it contains <c>/</c>: ASP.NET Core does not decode <c>%2F</c> in a path segment, so the route value is not the
 /// id;</item>
@@ -26,7 +26,7 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// </summary>
 internal static class TemplateIdPathSegment
 {
-    /// <summary>Returns whether <paramref name="templateId"/> round-trips as one route segment (see the type).</summary>
+    /// <summary>Returns whether <paramref name="templateId"/> meets the path-segment policy (see the type).</summary>
     public static bool CanRoundTrip(string templateId) =>
         templateId is not ("." or "..")
         && templateId.AsSpan().IndexOfAny('/', '\\') < 0
