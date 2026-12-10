@@ -67,10 +67,21 @@ submitted text once; sorted ordinal rows pay for both symbol fields at the binar
 ceiling. Caller-supplied lists pay text work per comparison in addition to the per-entry charge.
 Before each regex match, the validator charges one unit plus one per 64 UTF-16 code units of input
 (rounded up), for both primitive values and slot assertions. This bounds aggregate match work in
-the same work units as traversal; it is not a deadline or a bound on cold pattern compilation.
+the same work units as traversal; it is not a deadline and does not account for the matcher-specific
+constant factor.
+
+Validation of a parsed OPT uses prepared constraints rather than reparsing their lexical text.
+Import prepares component masks within the supported temporal grammars, range bounds and their
+fractional precision, whole-string and slot matchers, exact-membership indexes, RM type and attribute
+metadata, and internal reference path segments, under the parser's admission limits. Units, terminology
+identifiers, and literal exceptions use ordinal comparisons bounded by the metered submitted text.
+Assumed values are retained in the model but are not consulted by validation. Traversal still pays for
+the template declarations it visits, and diagnostic excerpts remain bounded separately.
+
 Reference preflight and on-demand resolution use the same limit:
 one unit per declaration visited in preflight, reference followed, target path step, and
-candidate attribute or child inspected, plus one unit per character of each target path parsed.
+candidate attribute or child inspected. The existing debit of one unit per target path character is
+retained even though the lexical path is parsed only at import.
 Attribute descent uses the selected declaration directly; by-name descent uses an immutable
 attribute index and inspects only declarations for that name. Alternatives under those
 declarations still require scanning.
@@ -105,9 +116,9 @@ truncation from ordinary validation findings without comparing display messages.
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
 - String patterns must be valid standalone .NET regexes and supported by the nonbacktracking engine,
   which matches in linear time in the input length for a fixed pattern. Constructs the engine cannot
-  handle, such as backreferences or lookarounds, report `unsupported-constraint`. The validator creates the whole-string matcher
-  at most once per constraint, including when the syntax is unsupported (that outcome is cached too, and
-  concurrent first checks share one compilation), and keeps it only as long as the constraint is reachable.
+  handle, such as backreferences or lookarounds, report `unsupported-constraint`. OPT import prepares the
+  whole-string matcher (or an unsupported outcome) once per constraint. For a caller-supplied constraint,
+  concurrent first checks share one compilation. The outcome is kept only as long as the constraint is reachable.
   Matching uses the input-length debit above rather than a wall-clock timeout, so machine load does
   not turn a match into an unsupported result. Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
@@ -128,8 +139,8 @@ truncation from ordinary validation findings without comparing display messages.
   the existing XML admission limits, while retaining the original lexical bounds. Validation
   reports `unsupported-constraint` only if it reaches a bound that the RM parser could not interpret.
   Manually constructed constraints still accept lexical bounds and interpret them during validation.
-  Temporal ranges compare partial
-  values from the beginning of their stated precision and normalize explicit offsets. If only one
+  Temporal ranges compare partial values from the beginning of their stated precision and normalize
+  explicit offsets. If only one
   operand has an offset, the comparison reports `unsupported-constraint`: a date-time without a time
   component has no offset, and the validator does not assume UTC or a local zone for it. This applies
   whether the value or the bound is partial. Time and date-time constraints accept second `60`,

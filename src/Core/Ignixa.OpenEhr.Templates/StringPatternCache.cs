@@ -29,7 +29,7 @@ internal sealed class StringPatternCache
         };
     }
 
-    /// <summary>Gets the matcher for a constraint whose <see cref="CString.Pattern"/> is not <see langword="null"/>.</summary>
+    /// <summary>Gets the prepared matcher, or compiles it on demand for a caller-supplied constraint.</summary>
     public Regex? Get(CString constraint, Action<string>? observeOptText = null)
     {
         var outcome = _outcomes.GetValue(constraint, _create);
