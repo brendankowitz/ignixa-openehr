@@ -63,6 +63,31 @@ public class EngineValueTests
     }
 
     [Theory]
+    [InlineData("""{"meta":{"security":[]}}""")]
+    [InlineData("""{"contained":[{"meta":{"security":[]}}]}""")]
+    public void GivenAnEmptyWholeResourcePayloadWithALabelObligation_WhenAnotherMappingWroteTheOwner_ThenTheOwnerIsWithheld(string json)
+    {
+        // The writer, not the engine, decides an empty conversion: only it can see that the payload carried a label
+        // obligation (its own meta.security, or a contained resource's lifted to the owner).
+        var repository = LabelRepository("""
+            - name: label
+              with: { fhir: "$resource", openehr: "$archetype/data/events/data/items[at0004]" }
+            """);
+        var converter = new StubConverter(new ConversionResult<FhirValue>(
+            new FhirValue("Observation", Ignixa.Abstractions.FhirVersion.R4, JsonNode.Parse(json)!, null), Fidelity.Lossless, []));
+
+        var result = Run(repository, WithElement(DvText("sample payload")), converter: converter);
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+        (issue.MappingName, issue.File, issue.FhirPath).ShouldBe(("label", "maps/OBSERVATION.a.yml", "Observation"));
+        (issue.Line > 0 && issue.Column > 0).ShouldBeTrue();
+        issue.OpenEhrPath.ShouldNotBeNull().ShouldEndWith("/items[at0004][1]");
+        result.Issues.ShouldAllBe(i => !i.Message.Contains("sample payload") && !i.Message.Contains("security\":"));
+    }
+
+    [Theory]
     [InlineData("$fhirRoot.meta.security", null)]
     [InlineData("$resource.meta.security", "{}")]
     [InlineData("$resource", """{"meta":{"security":[{},{"code":"R"}]}}""")]
