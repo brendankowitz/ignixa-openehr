@@ -14,7 +14,8 @@ public interface IAqlExecutor
     /// <summary>
     /// Executes <paramref name="query"/> with the bound <paramref name="parameters"/>, optionally restricted by
     /// <paramref name="fetch"/> and <paramref name="offset"/>. A query the store cannot run is reported as
-    /// <see cref="AqlExecutionResult.NotSupported"/>, not thrown.
+    /// <see cref="AqlExecutionResult.NotSupported"/>, not thrown. A query the store declines to admit now, for a
+    /// transient capacity reason, is reported as <see cref="AqlExecutionResult.Busy"/>, not thrown.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<AqlExecutionResult> ExecuteAsync(

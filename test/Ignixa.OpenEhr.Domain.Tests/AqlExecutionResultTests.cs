@@ -4,6 +4,8 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections;
+using System.Diagnostics;
+using System.Reflection;
 using Ignixa.OpenEhr.Domain.Aql;
 
 namespace Ignixa.OpenEhr.Domain.Tests;
@@ -55,5 +57,58 @@ public sealed class AqlExecutionResultTests
 
         rows.Columns.ShouldBe([Column]);
         rows.Values.ShouldHaveSingleItem().ShouldBe(["a"]);
+    }
+
+    [Fact]
+    public void GivenTwoBusyResults_WhenCompared_ThenTheyAreEqualAndDistinctFromTheOtherKinds()
+    {
+        var first = new AqlExecutionResult.Busy();
+        var second = new AqlExecutionResult.Busy();
+
+        first.ShouldBe(second);
+        first.GetHashCode().ShouldBe(second.GetHashCode());
+        first.ShouldNotBe<AqlExecutionResult>(new AqlExecutionResult.NotSupported("x"));
+        first.ShouldNotBe<AqlExecutionResult>(new AqlExecutionResult.Rows([], []));
+    }
+
+    [Fact]
+    public void GivenTheBusyResult_WhenItsPublicStateIsInspected_ThenItCarriesNoCallerData()
+    {
+        typeof(AqlExecutionResult.Busy)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenTheResultHierarchy_WhenItsKindsAreListed_ThenThereAreExactlyRowsNotSupportedAndBusy()
+    {
+        // Pins the closed hierarchy so adding a kind is a deliberate contract change that callers' switches must handle.
+        Type[] resultKinds = typeof(AqlExecutionResult)
+            .GetNestedTypes()
+            .Where(type => typeof(AqlExecutionResult).IsAssignableFrom(type))
+            .ToArray();
+
+        resultKinds
+            .Select(type => type.Name)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ShouldBe(["Busy", "NotSupported", "Rows"]);
+        resultKinds.ShouldAllBe(type => type.IsSealed);
+    }
+
+    [Fact]
+    public void GivenEachResultKind_WhenSwitchedOnExhaustively_ThenEveryKindIsHandled()
+    {
+        static string Describe(AqlExecutionResult result) =>
+            result switch
+            {
+                AqlExecutionResult.Rows => "rows",
+                AqlExecutionResult.NotSupported => "not-supported",
+                AqlExecutionResult.Busy => "busy",
+                _ => throw new UnreachableException(),
+            };
+
+        Describe(new AqlExecutionResult.Rows([], [])).ShouldBe("rows");
+        Describe(new AqlExecutionResult.NotSupported("x")).ShouldBe("not-supported");
+        Describe(new AqlExecutionResult.Busy()).ShouldBe("busy");
     }
 }

@@ -32,4 +32,11 @@ public abstract record AqlExecutionResult
 
     /// <summary>The store cannot execute the query; <paramref name="Reason"/> says why.</summary>
     public sealed record NotSupported(string Reason) : AqlExecutionResult;
+
+    /// <summary>
+    /// The store refused to run the query now for a transient capacity or admission reason; the same query may succeed
+    /// later. It carries nothing derived from the caller (no query text, parameters or tenant data), so it can be
+    /// reported with fixed text (the Api answers 503).
+    /// </summary>
+    public sealed record Busy : AqlExecutionResult;
 }

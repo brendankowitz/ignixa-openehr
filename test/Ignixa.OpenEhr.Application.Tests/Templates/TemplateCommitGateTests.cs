@@ -115,7 +115,7 @@ public sealed class TemplateCommitGateTests
     [Theory]
     [InlineData("query:all_types", "valid_templates/all_types/Test_all_types.opt")]
     [InlineData("query:all_types_v2", "valid_templates/all_types/Test_all_types_v2.opt")]
-    public async Task GivenCompositionMeetingAnUnsupportedConstraint_WhenCreatingIt_ThenUnprocessable(string composition, string template)
+    public async Task GivenAllTypesCnfComposition_WhenCreatingIt_ThenUnprocessableForItsDayPrecisionDateAndNothingIsCommitted(string composition, string template)
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         await ProvisionAsync(Tenant, template);
@@ -123,8 +123,30 @@ public sealed class TemplateCommitGateTests
         OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load(composition));
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
-            .ShouldContain(e => e.EndsWith(
-                ": The OPT uses a constraint this server cannot validate. (unsupported-constraint)", StringComparison.Ordinal));
+            .ShouldContain("/content/items/items/items/activities/description/items/value/value: The value is not valid ISO 8601 text or does not satisfy the OPT date and time constraint. (temporal)");
+        _app.UnitOfWork.Commits.Count.ShouldBe(1);
+    }
+
+    // Schemes other than terminology: and ValueSet/$expand?url= remain unsupported once Core validates those forms.
+    [Theory]
+    [InlineData("query:all_types", "valid_templates/all_types/Test_all_types.opt")]
+    [InlineData("query:all_types_v2", "valid_templates/all_types/Test_all_types_v2.opt")]
+    public async Task GivenCompositionMeetingAnUnrecognizedCodeReferenceSet_WhenCreatingIt_ThenUnprocessableAsAnUnsupportedConstraint(string composition, string template)
+    {
+        const string originalReferenceSet = "<referenceSetUri>terminology:SNOMED-CT</referenceSetUri>";
+        const string unrecognizedReferenceSet = "<referenceSetUri>urn:example:unrecognized-reference-set</referenceSetUri>";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        string templateXml = CnfFixtures.TemplateXml(template);
+        templateXml.Split(originalReferenceSet, StringSplitOptions.None).Length.ShouldBe(2);
+        await ProvisionXmlAsync(
+            Tenant,
+            templateXml.Replace(originalReferenceSet, unrecognizedReferenceSet, StringComparison.Ordinal));
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load(composition));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldContain("/content/data/events/data/items/value/defining_code: The OPT uses a constraint this server cannot validate. (unsupported-constraint)");
+        _app.UnitOfWork.Commits.Count.ShouldBe(1);
     }
 
     [Fact]
