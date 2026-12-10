@@ -22,6 +22,7 @@ internal static class FeatureScanner
     private static readonly string[] WithExpressionKeys = ["fhir", "openehr", "value"];
     private static readonly string[] ConditionExpressionKeys = ["targetRoot", "targetAttribute", "targetAttributes", "criteria", "criterias"];
     private static readonly string[] ConditionKeys = ["fhirCondition", "openehrCondition"];
+    private static readonly string[] WithValueExclusiveKeys = ["reference", "slotArchetype", "slotContext", "manual"];
 
     /// <summary>Reports an unsupported grammar once, at <c>/grammar</c>. A missing or non-string grammar is left to the schema.</summary>
     /// <returns>False when the grammar is a string other than <see cref="FhirConnectFeatures.SupportedGrammar"/>.</returns>
@@ -147,6 +148,7 @@ internal static class FeatureScanner
             var withPointer = JsonPointerText.Append(pointer, "with");
             ScanDosage(with, withPointer, issues);
             ScanExpressions(with, withPointer, WithExpressionKeys, issues);
+            ScanWithValueCombination(mapping, with, withPointer, issues);
         }
 
         ScanConditions(mapping, pointer, issues);
@@ -212,6 +214,28 @@ internal static class FeatureScanner
             {
                 ScanExpressions(condition, JsonPointerText.Append(pointer, key), ConditionExpressionKeys, issues);
             }
+        }
+    }
+
+    /// <summary>
+    /// Reports a <c>with.value</c> on a mapping that also has a reference, a slot or manual items: those write the mapping's
+    /// target themselves, so the engine would discard the constant. Reported once, at <c>with/value</c>, naming each key.
+    /// </summary>
+    private static void ScanWithValueCombination(JsonObject mapping, JsonObject with, string withPointer, IssueCollector issues)
+    {
+        if (!with.ContainsKey("value"))
+        {
+            return;
+        }
+
+        var keys = WithValueExclusiveKeys.Where(mapping.ContainsKey).ToList();
+        if (keys.Count > 0)
+        {
+            Report(
+                issues,
+                FhirConnectFeatures.WithValueCombination,
+                JsonPointerText.Append(withPointer, "value"),
+                $"with.value together with {string.Join(", ", keys.Select(key => $"'{key}'"))} is not supported: the constant would be discarded");
         }
     }
 
