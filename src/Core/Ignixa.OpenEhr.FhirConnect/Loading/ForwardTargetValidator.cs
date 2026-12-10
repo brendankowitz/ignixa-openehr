@@ -11,7 +11,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Loading;
 
 internal static class ForwardTargetValidator
 {
-    private const string Message = "invalid forward FHIR target: expected $resource, $fhirRoot or a relative path of ASCII identifiers; only as(), ofType() and where() are supported, and metadata targets must be canonical plain element steps";
+    private const string Message = "invalid forward FHIR target: expected $resource, $fhirRoot or a relative path of ASCII identifiers; only as(), ofType() and where() are supported, a cast at a resource root must name a concrete R4 resource type, and metadata targets must be canonical plain steps through R4 Meta elements";
 
     public static void CheckDocument(ModelDocument model, SourcePositions positions, IssueCollector issues)
     {
@@ -27,9 +27,12 @@ internal static class ForwardTargetValidator
     // Merging an extension or entering a model through a slot can put an otherwise ordinary relative
     // path under meta. Validate those bindings before publishing the context; recursive slots are finite
     // because only the finite canonical prefixes, not arbitrary path strings, are carried across slots.
+    // A root context's start model is the one model whose root type the engine fixes from its structure
+    // definition; a sub-context start is only typed by the slot that enters it.
     public static void CheckContext(ResolvedContext context, DocumentRegistry registry, List<FhirConnectIssue> issues)
     {
-        Stack<(ResolvedContext Context, EffectiveModel Model, Site Site)> pending = new([(context, context.Start, Site.Root)]);
+        var start = context.Document.Scope == ContextScope.Root ? ForwardTargetPath.StartOf(context.Start.Spec) : Site.Root;
+        Stack<(ResolvedContext Context, EffectiveModel Model, Site Site)> pending = new([(context, context.Start, start)]);
         HashSet<(ResolvedContext, EffectiveModel, Site)> seen = [];
         while (pending.TryPop(out var frame))
         {
@@ -140,7 +143,8 @@ internal static class ForwardTargetValidator
             Walk(mapping.FollowedBy, pointer + "/followedBy/mappings", resource, site, report, slot, canonicalChildren);
             if (mapping.Reference is { } reference)
             {
-                Walk(reference.Mappings, pointer + "/reference/mappings", resource, Site.Root, report, slot);
+                // `$fhirRoot` of reference.mappings is the concrete resource the reference creates.
+                Walk(reference.Mappings, pointer + "/reference/mappings", resource, Site.Resource, report, slot);
             }
 
             slot?.Invoke(mapping, site);
