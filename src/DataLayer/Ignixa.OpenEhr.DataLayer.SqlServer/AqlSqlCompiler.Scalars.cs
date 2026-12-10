@@ -1,0 +1,87 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer;
+
+/// <summary>
+/// The SQL fragments that give stored scalars an exact comparison, ordering and extremum: numbers as exact
+/// decimals, text by code unit, and RM date-times by instant. Every fragment is fixed text over generated aliases.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A stored number is converted only when the conversion is exact; anything else raises
+/// <see cref="AqlUnsupportedValue.Number"/>. Text is ordered by a prefix-free key whose binary order is the
+/// ordinal order of the string: each NUL becomes SOH SOH, each SOH becomes SOH STX, and a terminal NUL ends the key,
+/// so a string sorts before its extensions and SQL's padding of the shorter operand never decides a comparison.
+/// An instant key is the UTC time at 100 ns (fixed 27 chars) followed by the text key of the stored lexeme, so
+/// equal instants fall back to text order and the stored lexeme can be read back from the key.
+/// </para>
+/// </remarks>
+internal sealed partial class AqlSqlCompiler
+{
+    /// <summary>Length of the fixed-width UTC prefix of an instant key (<c>yyyy-mm-dd hh:mi:ss.fffffff</c>).</summary>
+    internal const int InstantKeyPrefixLength = 27;
+
+    private const string DateTimeType = "N'DV_DATE_TIME'";
+    private const string PartialTypes = "(N'DV_DATE', N'DV_TIME', N'DV_DURATION')";
+
+    // JSON type codes reported by OPENJSON.
+    private const string JsonString = "1";
+    private const string JsonNumber = "2";
+
+    /// <summary>The ordinal text key of <paramref name="v"/>; its binary order is the code unit order of the string.</summary>
+    private static string TextKey(string v) =>
+        $"(REPLACE(REPLACE({v} COLLATE {Bin2}, NCHAR(1), NCHAR(1) + NCHAR(2)), NCHAR(0), NCHAR(1) + NCHAR(1)) + NCHAR(0))";
+
+    /// <summary>The exact decimal of a stored JSON number (NULL for other types); raises for a value that is not exact.</summary>
+    private static string ExactNumber(ValueRef reference)
+    {
+        string v = reference.V;
+        string exact =
+            $"{v} COLLATE {Bin2} NOT LIKE N'%[eE]%' AND TRY_CONVERT({NumberText}, {v}) IS NOT NULL "
+            + $"AND (CHARINDEX(N'.', {v}) = 0 OR SUBSTRING({v}, CHARINDEX(N'.', {v}) + 19, LEN({v})) COLLATE {Bin2} NOT LIKE N'%[^0]%')";
+        return $"(CASE WHEN {reference.T} = {JsonNumber} THEN CASE WHEN {exact} THEN CONVERT({NumberText}, {v}) "
+            + $"ELSE CONVERT({NumberText}, {AqlUnsupportedValue.Raise(AqlUnsupportedValue.Number, v)}) END END)";
+    }
+
+    private static string IsInstantType(ValueRef reference) => $"{reference.R} = {DateTimeType}";
+
+    private static string IsTextual(ValueRef reference) =>
+        $"{reference.T} = {JsonString} AND ISNULL({reference.R}, N'') <> {DateTimeType}";
+
+    private static string IsPartial(ValueRef reference) => $"{reference.R} IN {PartialTypes}";
+
+    /// <summary>
+    /// The chronological key of a stored DV_DATE_TIME: UTC at 100 ns, then the text key of the lexeme. Raises when the
+    /// lexeme is not a complete instant with an offset.
+    /// </summary>
+    private static string InstantKey(ValueRef reference)
+    {
+        string v = reference.V;
+        string instant = $"TRY_CONVERT(datetimeoffset(7), {v}, 127)";
+        string complete = $"{OffsetShape(v)} AND {instant} IS NOT NULL AND YEAR({instant}) BETWEEN 2 AND 9998";
+        return $"(CASE WHEN {complete} THEN CONVERT(nvarchar({InstantKeyPrefixLength}), CONVERT(datetime2(7), SWITCHOFFSET({instant}, 0)), 121) + {TextKey(v)} "
+            + $"ELSE {AqlUnsupportedValue.Raise(AqlUnsupportedValue.Instant, v)} END)";
+    }
+
+    /// <summary>The ordering key of a string-typed value: chronological for DV_DATE_TIME, ordinal otherwise.</summary>
+    private static string StringOrderKey(ValueRef reference) =>
+        $"(CASE WHEN {reference.T} = {JsonString} AND {IsInstantType(reference)} THEN {InstantKey(reference)} "
+        + $"WHEN {reference.T} = {JsonString} AND {IsPartial(reference)} THEN {AqlUnsupportedValue.Raise(AqlUnsupportedValue.Partial, reference.V)} "
+        + $"ELSE {TextKey(reference.V)} END) COLLATE {Bin2}";
+
+    /// <summary>
+    /// The ORDER BY terms of one value, major to minor: type, exact number, text-or-instant class, then the key.
+    /// Missing sorts first and equal values break ties by their text.
+    /// </summary>
+    private static string OrderKey(ValueRef reference, string direction) =>
+        $"{reference.T} {direction}, {ExactNumber(reference)} {direction}, "
+        + $"CASE WHEN {reference.T} = {JsonString} AND {IsInstantType(reference)} THEN 1 ELSE 0 END {direction}, "
+        + $"{StringOrderKey(reference)} {direction}";
+
+    /// <summary>A total order of a value by type and text that never refuses, for ties the query did not ask to order.</summary>
+    private static string TieBreakKey(ValueRef reference) =>
+        $"{reference.T} ASC, {TextKey(reference.V)} ASC";
+}

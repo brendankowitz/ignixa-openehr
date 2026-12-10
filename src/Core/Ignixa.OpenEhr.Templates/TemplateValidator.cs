@@ -44,7 +44,7 @@ public static class TemplateValidator
         ArgumentNullException.ThrowIfNull(options);
         cancellationToken.ThrowIfCancellationRequested();
         var issues = new ReportedFindings(diagnosticBudget ?? new DiagnosticBudget());
-        var walk = new Walk(template.TemplateId, options.MaxWorkUnits, sharedBudget, observeOptText, cancellationToken);
+        var walk = new Walk(template.TemplateId, options, sharedBudget, observeOptText, cancellationToken);
         try
         {
             foreach (var issue in template.Issues)
@@ -228,12 +228,12 @@ public static class TemplateValidator
     }
 
     private sealed class Walk(
-        string templateId, int maxWorkUnits, TemplateValidationWorkBudget? sharedBudget, Action<string>? observeOptText,
+        string templateId, TemplateValidationOptions options, TemplateValidationWorkBudget? sharedBudget, Action<string>? observeOptText,
         CancellationToken cancellationToken)
     {
         private const int MaxDepth = 256;
         private readonly HashSet<object> _active = new(ReferenceEqualityComparer.Instance);
-        private int _remainingWork = maxWorkUnits;
+        private int _remainingWork = options.MaxWorkUnits;
 
         public void Visit(
             object value, TemplateNode node, DiagnosticPath path, Findings issues, bool acceptPatternText = false)
@@ -313,7 +313,7 @@ public static class TemplateValidator
                 return;
             }
 
-            if (ConstraintValue.Check(value, node.Effective, units => SpendWork(path, units), acceptPatternText, observeOptText) is { } failure)
+            if (ConstraintValue.Check(value, node.Effective, units => SpendWork(path, units), acceptPatternText, observeOptText, options) is { } failure)
             {
                 issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
             }

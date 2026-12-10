@@ -977,6 +977,31 @@ public class CompositionBuilderTests
     }
 
     [Fact]
+    public void GivenAContextFacility_WhenFinalizing_ThenEachCompositionGetsItsOwnCopy()
+    {
+        var facility = new PartyIdentified
+        {
+            Name = "Central Laboratory",
+            Identifiers = [new DvIdentifier { Id = "LAB-7" }],
+        };
+        var builder = new CompositionBuilder(Original, Context(Original) with { HealthCareFacility = facility });
+        SetOrigin(builder, OriginalObservation);
+        var reading = builder.Bind(Parse(OriginalEvent));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"));
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+
+        var first = Successful(builder).Context!.HealthCareFacility.ShouldNotBeNull();
+        first.Name.ShouldBe("Central Laboratory");
+        var identifier = first.Identifiers.ShouldNotBeNull().ShouldHaveSingleItem();
+        identifier.Id.ShouldBe("LAB-7");
+        identifier.Id = "changed";
+
+        facility.Identifiers.ShouldNotBeNull().ShouldHaveSingleItem().Id.ShouldBe("LAB-7");
+        Successful(builder).Context!.HealthCareFacility.ShouldNotBeNull()
+            .Identifiers.ShouldNotBeNull().ShouldHaveSingleItem().Id.ShouldBe("LAB-7");
+    }
+
+    [Fact]
     public void GivenPinnedBloodPressureWithoutPrecision_WhenValidatingBuilderResult_ThenBothQuantitiesPass()
     {
         var builder = PinnedReading(out var reading);

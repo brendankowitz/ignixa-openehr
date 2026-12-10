@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Paths;
 using Ignixa.OpenEhr.Rm;
 using Microsoft.Data.SqlClient;
 
@@ -30,7 +31,10 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </para>
 /// <para>
 /// The document must be canonical RM JSON (every object carries a registered <c>_type</c>; every other property
-/// is an attribute of that type), otherwise <see cref="InvalidOperationException"/> is thrown before any SQL runs.
+/// is an attribute of that type, and every nonempty <c>archetype_node_id</c> is one valid node id), otherwise
+/// <see cref="InvalidOperationException"/> is thrown before any SQL runs. The same exception reports encoded rows
+/// beyond <see cref="MaxPayloadBytes"/>, and cancellation is observed while the rows are built, so a failure never
+/// leaves partial nodes: nothing is sent to SQL Server, and the caller's transaction rolls back its other work.
 /// Hash attributes are JSON objects keyed by the hash key; only their values are traversed, so keys are never
 /// mistaken for RM attributes.
 /// </para>
@@ -39,6 +43,19 @@ internal static class SqlCompositionNodeIndex
 {
     // The canonical writer's own nesting limit (RmJson.MaxDepth); every canonical document fits within it.
     private const int MaxDepth = 256;
+
+    /// <summary>
+    /// The most UTF-8 bytes of encoded node rows (the JSON sent to SQL Server for one version) that are built. Each
+    /// row repeats its whole subtree as <c>JsonFragment</c>, so the rows are about the input size times the nesting
+    /// depth. This limits the payload only, not process memory: the rows are also held as UTF-16 (the fragment's
+    /// raw text and the final parameter string), and the output buffer grows by doubling, so a write can transiently
+    /// use a multiple of this size.
+    /// </summary>
+    internal const int MaxPayloadBytes = 32 * 1024 * 1024;
+
+    // Characters written, then measured, at a time for a fragment: small enough to stop promptly at the limit or on
+    // cancellation, large enough that the per-piece checks are negligible.
+    private const int FragmentPieceChars = 16 * 1024;
 
     private const string TypeProperty = "_type";
     private const string ArchetypeNodeIdProperty = "archetype_node_id";
@@ -73,8 +90,9 @@ internal static class SqlCompositionNodeIndex
     /// <c>dbo.ObjectVersion</c> row must already exist in <paramref name="transaction"/>.
     /// </summary>
     /// <param name="canonicalJson">The version's data exactly as stored: canonical JSON of a LOCATABLE.</param>
-    /// <exception cref="InvalidOperationException"><paramref name="canonicalJson"/> is not canonical RM JSON of a LOCATABLE.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="canonicalJson"/> is not canonical RM JSON of a LOCATABLE, or its node rows would exceed <see cref="MaxPayloadBytes"/>.</exception>
     /// <exception cref="JsonException"><paramref name="canonicalJson"/> is not JSON.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested; observed while the rows are built, before any SQL runs, and by the insert.</exception>
     public static async Task InsertAsync(
         SqlConnection connection,
         SqlTransaction transaction,
@@ -90,7 +108,7 @@ internal static class SqlCompositionNodeIndex
         ArgumentNullException.ThrowIfNull(canonicalJson);
         TenantId.ThrowIfDefault(tenantId);
 
-        string nodes = SerializeNodes(canonicalJson);
+        string nodes = SerializeNodes(canonicalJson, cancellationToken);
 
         await using var command = new SqlCommand(InsertSql, connection, transaction);
         command.Parameters.Add(SqlParameters.Int("@tenantId", tenantId.Value));
@@ -101,9 +119,22 @@ internal static class SqlCompositionNodeIndex
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    /// <summary>Returns the node rows as a JSON array of <c>{o, p, a, n, t, ap, f}</c> objects in ordinal order.</summary>
-    private static string SerializeNodes(string canonicalJson)
+    /// <summary>
+    /// Returns the node rows as a JSON array of <c>{o, p, a, n, t, ap, f}</c> objects in ordinal order.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The encoded rows would exceed <see cref="MaxPayloadBytes"/>.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested while the rows were being built.</exception>
+    private static string SerializeNodes(string canonicalJson, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // The root's fragment is the whole input, so an input past the limit cannot fit; refuse it before parsing.
+        // Canonical JSON is compact, so this does not reject a legitimate document.
+        if (canonicalJson.Length > MaxPayloadBytes)
+        {
+            throw PayloadTooLarge();
+        }
+
         using JsonDocument document = JsonDocument.Parse(canonicalJson, DocumentOptions);
         JsonElement root = document.RootElement;
         RmTypeInfo rootType = RmTypeOf(root);
@@ -117,12 +148,15 @@ internal static class SqlCompositionNodeIndex
         {
             writer.WriteStartArray();
             int nextOrdinal = 0;
-            VisitObject(writer, root, rootType, parentOrdinal: null, parentAncestorPath: "/", archetypePath: string.Empty, ref nextOrdinal);
+            VisitObject(writer, root, rootType, parentOrdinal: null, parentAncestorPath: "/", archetypePath: string.Empty, ref nextOrdinal, cancellationToken);
             writer.WriteEndArray();
         }
 
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
+
+    private static InvalidOperationException PayloadTooLarge() =>
+        new($"The node index of this version would exceed the {MaxPayloadBytes}-byte limit; the data is too large to index.");
 
     /// <param name="parentOrdinal">The nearest LOCATABLE ancestor's ordinal; null only above the root.</param>
     /// <param name="parentAncestorPath">That ancestor's ancestor path; <c>/</c> above the root.</param>
@@ -134,8 +168,11 @@ internal static class SqlCompositionNodeIndex
         int? parentOrdinal,
         string parentAncestorPath,
         string archetypePath,
-        ref int nextOrdinal)
+        ref int nextOrdinal,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (type.Conforms("LOCATABLE"))
         {
             int ordinal = nextOrdinal++;
@@ -148,6 +185,11 @@ internal static class SqlCompositionNodeIndex
             {
                 archetypePath += "[" + archetypeNodeId + "]";
             }
+
+            // The fragment's character count is a lower bound of its encoded size, so a fragment that cannot fit is
+            // refused before it is encoded; the actual size is checked after, as escaping can enlarge it.
+            string fragment = value.GetRawText();
+            EnsureWithinLimit(writer, fragment.Length);
 
             writer.WriteStartObject();
             writer.WriteNumber("o", ordinal);
@@ -164,8 +206,9 @@ internal static class SqlCompositionNodeIndex
             writer.WriteString("n", archetypeNodeId);
             writer.WriteString("t", value.GetProperty(TypeProperty).GetString());
             writer.WriteString("ap", isRoot ? "/" : archetypePath);
-            writer.WriteString("f", value.GetRawText());
+            WriteFragment(writer, fragment, cancellationToken);
             writer.WriteEndObject();
+            EnsureWithinLimit(writer, 0);
 
             parentOrdinal = ordinal;
             parentAncestorPath = ancestorPath;
@@ -186,20 +229,51 @@ internal static class SqlCompositionNodeIndex
             {
                 foreach (JsonProperty entry in property.Value.EnumerateObject())
                 {
-                    VisitValue(writer, entry.Value, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal);
+                    VisitValue(writer, entry.Value, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal, cancellationToken);
                 }
             }
             else if (property.Value.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement item in property.Value.EnumerateArray())
                 {
-                    VisitValue(writer, item, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal);
+                    VisitValue(writer, item, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal, cancellationToken);
                 }
             }
             else
             {
-                VisitValue(writer, property.Value, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal);
+                VisitValue(writer, property.Value, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal, cancellationToken);
             }
+        }
+    }
+
+    /// <summary>
+    /// Writes <paramref name="fragment"/> as the row's <c>f</c> string in pieces, checking the actual escaped size
+    /// and cancellation after each. Escaping can multiply a piece by up to six, so measuring after one whole-string
+    /// write would first escape the entire fragment into a scratch buffer; piecewise, the escaped bytes are counted
+    /// as they are produced and a payload past the limit stops within one piece of crossing it, with no separate
+    /// escaped copy and no rejection of a row whose real size fits.
+    /// </summary>
+    private static void WriteFragment(Utf8JsonWriter writer, string fragment, CancellationToken cancellationToken)
+    {
+        writer.WritePropertyName("f");
+        ReadOnlySpan<char> remaining = fragment;
+        do
+        {
+            // A surrogate pair split between pieces is carried over by the writer.
+            ReadOnlySpan<char> piece = remaining[..Math.Min(remaining.Length, FragmentPieceChars)];
+            remaining = remaining[piece.Length..];
+            writer.WriteStringValueSegment(piece, isFinalSegment: remaining.IsEmpty);
+            EnsureWithinLimit(writer, 0);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        while (!remaining.IsEmpty);
+    }
+
+    private static void EnsureWithinLimit(Utf8JsonWriter writer, int additionalBytes)
+    {
+        if (writer.BytesCommitted + writer.BytesPending + additionalBytes > MaxPayloadBytes)
+        {
+            throw PayloadTooLarge();
         }
     }
 
@@ -210,11 +284,12 @@ internal static class SqlCompositionNodeIndex
         int? parentOrdinal,
         string parentAncestorPath,
         string archetypePath,
-        ref int nextOrdinal)
+        ref int nextOrdinal,
+        CancellationToken cancellationToken)
     {
         if (value.ValueKind == JsonValueKind.Object)
         {
-            VisitObject(writer, value, RmTypeOf(value), parentOrdinal, parentAncestorPath, archetypePath, ref nextOrdinal);
+            VisitObject(writer, value, RmTypeOf(value), parentOrdinal, parentAncestorPath, archetypePath, ref nextOrdinal, cancellationToken);
         }
     }
 
@@ -229,10 +304,33 @@ internal static class SqlCompositionNodeIndex
     /// <summary>
     /// Returns the node's <c>archetype_node_id</c>, or empty when a structurally incomplete payload omits it: the
     /// column is NOT NULL and an empty string is never a valid node id, so it stays distinguishable and adds no
-    /// path predicate.
+    /// path predicate. A present, nonempty value must be one whole node id of the archetype path grammar; it is
+    /// stored as written, never rewritten, because it is interpolated into <c>ArchetypePath</c> and matched exactly by
+    /// AQL.
     /// </summary>
-    private static string ArchetypeNodeId(JsonElement locatable) =>
-        locatable.TryGetProperty(ArchetypeNodeIdProperty, out JsonElement nodeId) && nodeId.ValueKind == JsonValueKind.String
-            ? nodeId.GetString()!
-            : string.Empty;
+    /// <exception cref="InvalidOperationException">The value is not exactly one node id.</exception>
+    private static string ArchetypeNodeId(JsonElement locatable)
+    {
+        if (!locatable.TryGetProperty(ArchetypeNodeIdProperty, out JsonElement nodeId) || nodeId.ValueKind != JsonValueKind.String)
+        {
+            return string.Empty;
+        }
+
+        string value = nodeId.GetString()!;
+        if (value.Length > 0 && !IsNodeId(value))
+        {
+            throw new InvalidOperationException(
+                $"The {ArchetypeNodeIdProperty} of a {locatable.GetProperty(TypeProperty).GetString()} is not a valid node id; the stored data is not canonical RM JSON.");
+        }
+
+        return value;
+    }
+
+    // The path grammar's own parser decides: the value is a node id exactly when a one-step path built around it
+    // parses to a single segment whose only predicate is that node id, which rejects text that closes the bracket
+    // early, adds name/position predicates or surrounds the id with other characters.
+    private static bool IsNodeId(string value) =>
+        ArchetypePath.TryParse("/n[" + value + "]", out ArchetypePath? path)
+        && path.Segments is [{ Attribute: "n", Predicates: [NodeIdPredicate predicate] }]
+        && string.Equals(predicate.Value, value, StringComparison.Ordinal);
 }
