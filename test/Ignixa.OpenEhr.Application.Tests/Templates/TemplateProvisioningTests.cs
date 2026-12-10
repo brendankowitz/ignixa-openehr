@@ -341,7 +341,7 @@ public sealed class TemplateProvisioningTests
             + "<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>EVENT_CONTEXT</rm_type_name>"
             + $"<occurrences>{OptText.Interval(0, 1)}</occurrences><node_id/><target_path>context</target_path></children></attributes>");
         var store = new CountingTemplateStore(_app.Store);
-        var upload = new UploadTemplateHandler(store, _app.Time, new TemplateCatalog(store));
+        var upload = new UploadTemplateHandler(store, _app.Time, new TemplateCatalog(store, _app.Options));
         using var cancellation = new CancellationTokenSource();
         int uploadThread = Environment.CurrentManagedThreadId;
         bool canceledDuringParse = false;

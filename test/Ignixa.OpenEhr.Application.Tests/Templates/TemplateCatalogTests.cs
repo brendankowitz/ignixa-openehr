@@ -71,7 +71,7 @@ public sealed class TemplateCatalogTests
         (await _app.UploadTemplate.HandleAsync(new UploadTemplateCommand(ApplicationHarness.TenantA, xml), CancellationToken.None))
             .IsSuccess.ShouldBeTrue();
         var store = new CountingTemplateStore(_app.Store);
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
 
         OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
 
@@ -87,7 +87,7 @@ public sealed class TemplateCatalogTests
         var store = new CountingTemplateStore(_app.Store);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         store.Gate = release.Task;
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
         using var start = new ManualResetEventSlim();
         Task<Task<OperationalTemplate?>>[] begun = [.. Enumerable.Range(0, lookups).Select(_ => Task.Factory.StartNew(
             () =>
@@ -114,7 +114,7 @@ public sealed class TemplateCatalogTests
     public async Task GivenStoreReadThatFailed_WhenLookingTheTemplateUpAgain_ThenTheStoreIsReadAgainAndTheTemplateIsFound()
     {
         var store = new CountingTemplateStore(_app.Store);
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
         store.FailNextRead(new InvalidOperationException("The template store is unavailable."));
         await Should.ThrowAsync<InvalidOperationException>(
             () => catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None));
@@ -132,7 +132,7 @@ public sealed class TemplateCatalogTests
         var store = new CountingTemplateStore(_app.Store);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         store.Gate = release.Task;
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
         using var cancellation = new CancellationTokenSource();
         Task<OperationalTemplate?> canceled = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, cancellation.Token);
         Task<OperationalTemplate?> waiting = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None);
@@ -157,7 +157,7 @@ public sealed class TemplateCatalogTests
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         var store = new SynchronouslyBlockingTemplateStore(_app.Store, entered, release);
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
         using var firstCancellation = new CancellationTokenSource();
         using var secondCancellation = new CancellationTokenSource();
         Task<OperationalTemplate?> first = Task.Run(
@@ -191,7 +191,7 @@ public sealed class TemplateCatalogTests
     public async Task GivenTemplateUploaded_WhenLookingItUp_ThenTheCatalogDoesNotReadTheStore()
     {
         var store = new CountingTemplateStore(_app.Store);
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
         var upload = new UploadTemplateHandler(store, _app.Time, catalog);
         await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
 
@@ -206,7 +206,7 @@ public sealed class TemplateCatalogTests
     public async Task GivenTemplateUploadedInTenantA_WhenTenantBLooksItUp_ThenTenantBReadsItsOwnStoreAndFindsNothing()
     {
         var store = new CountingTemplateStore(_app.Store);
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
         var upload = new UploadTemplateHandler(store, _app.Time, catalog);
         await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
 
@@ -221,7 +221,7 @@ public sealed class TemplateCatalogTests
     public async Task GivenTemplateIdAlreadyStoredWithOtherText_WhenUploadIsRejectedAsAlreadyExisting_ThenTheCatalogAnswersFromTheStoredText()
     {
         var store = new CountingTemplateStore(_app.Store);
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
         await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, MinimalEvaluation);
         string other = OptText.ReplaceFirst(
             CnfFixtures.TemplateXml(MinimalEvaluation), "<concept>Minimal evaluation</concept>", "<concept>Other concept</concept>");
@@ -245,7 +245,7 @@ public sealed class TemplateCatalogTests
         var store = new CountingTemplateStore(new InMemoryOpenEhrStore());
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         store.Gate = release.Task;
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
         var upload = new UploadTemplateHandler(_app.Store, _app.Time, catalog);
         Task<OperationalTemplate?> cold = catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
         await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
@@ -268,7 +268,7 @@ public sealed class TemplateCatalogTests
     public async Task GivenTemplateLoadedFromTheStore_WhenAnotherParseOfItIsWarmed_ThenLookupsKeepTheLoadedInstance()
     {
         var store = new CountingTemplateStore(_app.Store);
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
         OperationalTemplate loaded = (await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None))
             .ShouldNotBeNull();
         OperationalTemplate other = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
@@ -302,7 +302,7 @@ public sealed class TemplateCatalogTests
             new TemplateRecord(templateId, xml, Marker, "openEHR-EHR-COMPOSITION.minimal.v1", _app.Time.Now),
             CancellationToken.None)).ShouldBeTrue();
         var store = new CountingTemplateStore(_app.Store);
-        var catalog = new TemplateCatalog(store);
+        var catalog = new TemplateCatalog(store, _app.Options);
 
         StoredTemplateUnparseableException failure = await Should.ThrowAsync<StoredTemplateUnparseableException>(
             () => catalog.GetAsync(ApplicationHarness.TenantA, templateId, CancellationToken.None));
@@ -315,6 +315,175 @@ public sealed class TemplateCatalogTests
         await Should.ThrowAsync<StoredTemplateUnparseableException>(
             () => catalog.GetAsync(ApplicationHarness.TenantA, templateId, CancellationToken.None));
         store.Reads.Count.ShouldBe(2);
+    }
+
+    // Each tenant has the test template, so each tenant's lookup is its own entry. Only the last three loaded are held:
+    // looking them up reads nothing, and the first two are read again.
+    [Fact]
+    public async Task GivenBoundOfThree_WhenFiveTemplatesHaveBeenLoaded_ThenOnlyTheLastThreeAreAnsweredWithoutReadingTheStore()
+    {
+        CountingTemplateStore store = await TemplateInTenantsAsync(5);
+        TemplateCatalog catalog = BoundedCatalog(store, 3);
+        for (int tenant = 1; tenant <= 5; tenant++)
+        {
+            (await LookUpAsync(catalog, tenant)).ShouldNotBeNull();
+        }
+
+        foreach (int tenant in (int[])[5, 4, 3])
+        {
+            (await LookUpAsync(catalog, tenant)).ShouldNotBeNull();
+        }
+
+        store.Reads.Count.ShouldBe(5);
+        (await LookUpAsync(catalog, 1)).ShouldNotBeNull();
+        (await LookUpAsync(catalog, 2)).ShouldNotBeNull();
+        store.ReadsIn(new TenantId(1)).ShouldBe(2);
+        store.ReadsIn(new TenantId(2)).ShouldBe(2);
+        store.Reads.Count.ShouldBe(7);
+    }
+
+    // The first template, looked up again, is more recently used than the second, so the third evicts the second. The
+    // evicted template's next lookup reads the store and parses it again.
+    [Fact]
+    public async Task GivenBoundOfTwoAndTheFirstTemplateLookedUpAgain_WhenAThirdIsLoaded_ThenTheLeastRecentlyUsedIsEvictedAndReloadedFromTheStore()
+    {
+        CountingTemplateStore store = await TemplateInTenantsAsync(3);
+        TemplateCatalog catalog = BoundedCatalog(store, 2);
+        OperationalTemplate first = (await LookUpAsync(catalog, 1)).ShouldNotBeNull();
+        OperationalTemplate second = (await LookUpAsync(catalog, 2)).ShouldNotBeNull();
+        (await LookUpAsync(catalog, 1)).ShouldBeSameAs(first);
+
+        (await LookUpAsync(catalog, 3)).ShouldNotBeNull();
+
+        (await LookUpAsync(catalog, 1)).ShouldBeSameAs(first);
+        store.ReadsIn(new TenantId(1)).ShouldBe(1);
+        OperationalTemplate reloaded = (await LookUpAsync(catalog, 2)).ShouldNotBeNull();
+        reloaded.ShouldNotBeSameAs(second);
+        reloaded.TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+        store.ReadsIn(new TenantId(2)).ShouldBe(2);
+    }
+
+    // The first tenant's read is held while two others load, either of which would evict the first's entry were it held:
+    // a second lookup of the first still joins its one load. Released, the load completes, is answered from the catalog,
+    // and, held now as the most recently used, evicts the template loaded last.
+    [Fact]
+    public async Task GivenALoadStillReadingWhenTheBoundIsFilled_WhenItsReadCompletes_ThenItWasNeverEvictedAndIsHeld()
+    {
+        CountingTemplateStore store = await TemplateInTenantsAsync(3);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.HoldReads(new TenantId(1), release.Task);
+        TemplateCatalog catalog = BoundedCatalog(store, 1);
+        Task<OperationalTemplate?> held = LookUpAsync(catalog, 1);
+        (await LookUpAsync(catalog, 2)).ShouldNotBeNull();
+        (await LookUpAsync(catalog, 3)).ShouldNotBeNull();
+
+        Task<OperationalTemplate?> joined = LookUpAsync(catalog, 1);
+        held.IsCompleted.ShouldBeFalse();
+        joined.IsCompleted.ShouldBeFalse();
+        release.SetResult();
+
+        OperationalTemplate template = (await held).ShouldNotBeNull();
+        (await joined).ShouldBeSameAs(template);
+        (await LookUpAsync(catalog, 1)).ShouldBeSameAs(template);
+        store.ReadsIn(new TenantId(1)).ShouldBe(1);
+        (await LookUpAsync(catalog, 3)).ShouldNotBeNull();
+        store.ReadsIn(new TenantId(3)).ShouldBe(2);
+    }
+
+    // A warmed template is held like a loaded one: warming one more than the bound evicts the least recently used.
+    [Fact]
+    public async Task GivenBoundOfTwoFilledByLoads_WhenATemplateIsWarmed_ThenTheLeastRecentlyUsedIsEvicted()
+    {
+        CountingTemplateStore store = await TemplateInTenantsAsync(3);
+        TemplateCatalog catalog = BoundedCatalog(store, 2);
+        (await LookUpAsync(catalog, 1)).ShouldNotBeNull();
+        OperationalTemplate second = (await LookUpAsync(catalog, 2)).ShouldNotBeNull();
+        OperationalTemplate warmed = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+
+        catalog.Warm(new TenantId(3), warmed);
+
+        (await LookUpAsync(catalog, 3)).ShouldBeSameAs(warmed);
+        (await LookUpAsync(catalog, 2)).ShouldBeSameAs(second);
+        store.Reads.Count.ShouldBe(2);
+        (await LookUpAsync(catalog, 1)).ShouldNotBeNull();
+        store.ReadsIn(new TenantId(1)).ShouldBe(2);
+    }
+
+    // Warming a key that holds a loaded template keeps that template and uses it, so the next load evicts the other.
+    [Fact]
+    public async Task GivenBoundOfTwoFilledByLoads_WhenTheLeastRecentlyUsedIsWarmedAndAThirdIsLoaded_ThenTheOtherIsEvicted()
+    {
+        CountingTemplateStore store = await TemplateInTenantsAsync(3);
+        TemplateCatalog catalog = BoundedCatalog(store, 2);
+        OperationalTemplate first = (await LookUpAsync(catalog, 1)).ShouldNotBeNull();
+        (await LookUpAsync(catalog, 2)).ShouldNotBeNull();
+        catalog.Warm(new TenantId(1), TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml()));
+
+        (await LookUpAsync(catalog, 3)).ShouldNotBeNull();
+
+        (await LookUpAsync(catalog, 1)).ShouldBeSameAs(first);
+        store.ReadsIn(new TenantId(1)).ShouldBe(1);
+        (await LookUpAsync(catalog, 2)).ShouldNotBeNull();
+        store.ReadsIn(new TenantId(2)).ShouldBe(2);
+    }
+
+    // Lookups and warms of twice as many templates as the bound race on the thread pool. Whatever the interleaving, each
+    // lookup gets its template, and afterwards at most the bound's number are held: looking each up once more reads the
+    // store for at least the rest.
+    [Fact]
+    public async Task GivenConcurrentLookupsAndWarmsOfMoreTemplatesThanTheBound_WhenTheyAllEnd_ThenEachGotItsTemplateAndTheBoundHolds()
+    {
+        const int bound = 4;
+        const int tenants = 2 * bound;
+        CountingTemplateStore store = await TemplateInTenantsAsync(tenants);
+        TemplateCatalog catalog = BoundedCatalog(store, bound);
+        OperationalTemplate warmed = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+        using var start = new ManualResetEventSlim();
+        Task<OperationalTemplate?>[] work = [.. Enumerable.Range(0, 32 * tenants).Select(i => Task.Run(async () =>
+        {
+            start.Wait();
+            int tenant = (i % tenants) + 1;
+            if (i % 5 == 0)
+            {
+                catalog.Warm(new TenantId(tenant), warmed);
+            }
+
+            return await LookUpAsync(catalog, tenant);
+        }))];
+        start.Set();
+
+        OperationalTemplate?[] found = await Task.WhenAll(work);
+
+        found.ShouldAllBe(template => template != null && template.TemplateId == OpenEhrTestRm.TemplateId);
+        int readsBefore = store.Reads.Count;
+        for (int tenant = 1; tenant <= tenants; tenant++)
+        {
+            (await LookUpAsync(catalog, tenant)).ShouldNotBeNull();
+        }
+
+        (store.Reads.Count - readsBefore).ShouldBeGreaterThanOrEqualTo(tenants - bound);
+    }
+
+    private static TemplateCatalog BoundedCatalog(CountingTemplateStore store, int maxEntries) =>
+        new(store, new OpenEhrApplicationOptions { TemplateCatalogMaxEntries = maxEntries });
+
+    private static Task<OperationalTemplate?> LookUpAsync(TemplateCatalog catalog, int tenant) =>
+        catalog.GetAsync(new TenantId(tenant), OpenEhrTestRm.TemplateId, CancellationToken.None);
+
+    // A store in which tenants 1 to count each have the test template.
+    private async Task<CountingTemplateStore> TemplateInTenantsAsync(int count)
+    {
+        var inner = new InMemoryOpenEhrStore();
+        string xml = OpenEhrTestRm.TemplateOptXml();
+        for (int tenant = 1; tenant <= count; tenant++)
+        {
+            (await inner.AddAsync(
+                new TenantId(tenant),
+                new TemplateRecord(OpenEhrTestRm.TemplateId, xml, "Test template", "openEHR-EHR-COMPOSITION.minimal.v1", _app.Time.Now),
+                CancellationToken.None)).ShouldBeTrue();
+        }
+
+        return new CountingTemplateStore(inner);
     }
 
     private async Task UploadAsync(string name) => await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, name);
