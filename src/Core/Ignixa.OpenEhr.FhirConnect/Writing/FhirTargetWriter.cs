@@ -481,6 +481,10 @@ public sealed class FhirTargetWriter
         {
             resource.Remove("contained");
         }
+        else if (containedJson.OfType<JsonObject>().Any(child => !MemberAdmission.AdmitMember(child, Root.Origin, _issues, contained: true)))
+        {
+            return null;
+        }
 
         ReportUnreferenced(populated, ids);
         foreach (var target in _contained)

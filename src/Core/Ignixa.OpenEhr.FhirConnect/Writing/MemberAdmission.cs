@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
@@ -16,7 +17,8 @@ internal sealed class MemberAdmission
     public string? Version { get; }
 
     public static bool AdmitMember(JsonObject resource, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues,
-        BundleReferenceIntegrity.Entry? entry = null, Func<bool>? check = null, string? assignedId = null, JsonObject? wrapper = null)
+        BundleReferenceIntegrity.Entry? entry = null, Func<bool>? check = null, string? assignedId = null, JsonObject? wrapper = null,
+        bool contained = false)
     {
         var path = "Bundle.entry.resource";
         try
@@ -33,16 +35,27 @@ internal sealed class MemberAdmission
             }
 
             string? version = null;
-            path = "Bundle.entry.resource.meta";
+            path = entry is null ? type + ".meta" : "Bundle.entry.resource.meta";
             if (resource.TryGetPropertyValue("meta", out var node))
             {
-                if (node is not JsonObject meta || !ValidField(meta, "versionId", "id", origin)
-                    || !ValidField(meta, "lastUpdated", "instant", origin))
+                if (node is not JsonObject meta)
                 {
                     return Reject();
                 }
 
-                version = LocalReferenceIntegrity.StringField(meta, "versionId");
+                if (contained)
+                {
+                    OmitContainedVersions(resource, meta, type, origin, issues);
+                }
+                else
+                {
+                    if (!ValidField(meta, "versionId", "id", origin) || !ValidField(meta, "lastUpdated", "instant", origin))
+                    {
+                        return Reject();
+                    }
+
+                    version = LocalReferenceIntegrity.StringField(meta, "versionId");
+                }
             }
 
             path = "Bundle.entry.fullUrl";
@@ -72,6 +85,53 @@ internal sealed class MemberAdmission
                 .ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
             return false;
         }
+    }
+
+    private static void OmitContainedVersions(JsonObject resource, JsonObject meta, string type, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+    {
+        bool version, updated;
+        try
+        {
+            version = meta.Remove("versionId") | meta.Remove("_versionId");
+            updated = meta.Remove("lastUpdated") | meta.Remove("_lastUpdated");
+        }
+        catch (ArgumentException)
+        {
+            // Even repeated dom-4 fields are absent from the admitted identity. Preserve every other
+            // property; a duplicate among the retained fields still fails ordinary member admission.
+            var raw = JsonSerializer.SerializeToElement(meta);
+            meta = [];
+            version = updated = false;
+            foreach (var field in raw.EnumerateObject())
+            {
+                switch (field.Name)
+                {
+                    case "versionId": case "_versionId": version = true; break;
+                    case "lastUpdated": case "_lastUpdated": updated = true; break;
+                    default: meta.Add(field.Name, JsonNode.Parse(field.Value.GetRawText())); break;
+                }
+            }
+
+            resource["meta"] = meta;
+        }
+
+        if (version)
+        {
+            Report("versionId");
+        }
+
+        if (updated)
+        {
+            Report("lastUpdated");
+        }
+
+        if ((version || updated) && meta.Count == 0)
+        {
+            resource.Remove("meta");
+        }
+
+        void Report(string name) => issues.Add(WriteFailure.Schema($"FHIR forbids meta.{name} on a contained resource, so it is omitted")
+            .ToIssue(FhirConnectIssueSeverity.Warning, origin, type + ".meta." + name));
     }
 
     private static bool ValidField(JsonObject obj, string name, string type, FhirWriteOrigin origin, bool checkValue = true) =>

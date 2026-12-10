@@ -108,12 +108,85 @@ public class MemberAdmissionTests
         }
     }
 
+    public static TheoryData<bool, string, bool> ChildCases()
+    {
+        var cases = new TheoryData<bool, string, bool>();
+        foreach (var contained in new[] { true, false })
+        {
+            foreach (var input in new[] { "absent", "valid", "metadata-only", "absent-id", "bad-id", "null-id", "bad-_id",
+                "missing-type", "unknown-type", "null-meta", "array-meta", "number-version", "null-version", "space-version",
+                "duplicate-version", "bad-_version", "null-updated", "offsetless-updated", "bad-date", "bad-_updated" })
+            {
+                var ordinary = input is "absent" or "valid" or "metadata-only" or "absent-id";
+                var dom4 = input is "number-version" or "null-version" or "space-version" or "duplicate-version" or "bad-_version"
+                    or "null-updated" or "offsetless-updated" or "bad-date" or "bad-_updated";
+                cases.Add(contained, input, ordinary || (contained && dom4));
+            }
+        }
+
+        return cases;
+    }
+
+    [Theory]
+    [MemberData(nameof(ChildCases))]
+    public void GivenADirectResourceChild_WhenAdmittingItsOwner_ThenOnlyAnEligibleOwnerCanPreserveAReference(bool contained, string input, bool keep)
+    {
+        var child = Patient(input);
+        var owner = contained
+            ? new JsonObject { ["resourceType"] = "Observation", ["contained"] = new JsonArray(child), ["status"] = "final" }
+            : Wrap("embedded-bundle", child);
+        var source = new JsonObject { ["resourceType"] = "Observation", ["focus"] = new JsonArray(new JsonObject { ["reference"] = Target }) };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(source, WriterSession.Origin);
+        builder.AddEntry(owner, WriterSession.Origin, fullUrl: Target);
+        var entries = builder.Build()["entry"]!.AsArray();
+        entries.Count.ShouldBe(keep ? 2 : 1);
+        entries[0]!["resource"]!.AsObject().ContainsKey("focus").ShouldBe(keep);
+        if (keep && contained && input is not ("absent" or "absent-id"))
+        {
+            var emitted = entries[1]!["resource"]!["contained"]![0]!.AsObject();
+            emitted.ContainsKey("meta").ShouldBeFalse();
+            var omissions = session.Issues.Where(i => i.Code == FhirConnectIssueCodes.FhirSchema).ToList();
+            omissions.Count.ShouldBe(input == "valid" ? 2 : 1);
+            omissions.ShouldAllBe(i => i.File == "test.yml" && i.Line == 3 && i.Column == 5
+                && (i.FhirPath == "Patient.meta.versionId" || i.FhirPath == "Patient.meta.lastUpdated"));
+        }
+        else if (!keep)
+        {
+            session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.focus.reference");
+        }
+    }
+
+    [Theory]
+    [InlineData(true, "null")]
+    [InlineData(true, "42")]
+    [InlineData(true, "[null]")]
+    [InlineData(true, """{"resourceType":"Patient"}""")]
+    [InlineData(false, "null")]
+    [InlineData(false, "42")]
+    [InlineData(false, """[{"resourceType":"Patient"}]""")]
+    public void GivenAMalformedResourceSlot_WhenAdmittingItsOwner_ThenItIsNotTreatedAsAnAbsentChild(bool contained, string json)
+    {
+        var value = JsonNode.Parse(json);
+        var owner = contained ? new JsonObject { ["resourceType"] = "Observation", ["contained"] = value }
+            : new JsonObject { ["resourceType"] = "Parameters", ["parameter"] = new JsonArray(new JsonObject { ["name"] = "data", ["resource"] = value }) };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(owner, WriterSession.Origin);
+        builder.Build().ContainsKey("entry").ShouldBeFalse();
+        session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+    }
+
     private static JsonObject Patient(string input)
     {
         var member = new JsonObject { ["resourceType"] = "Patient", ["id"] = "p", ["active"] = true };
         switch (input)
         {
             case "bad-id": member["id"] = "bad id"; break;
+            case "absent-id": member.Remove("id"); break;
+            case "missing-type": member.Remove("resourceType"); break;
+            case "unknown-type": member["resourceType"] = "Unknown"; break;
             case "null-id": member["id"] = null; break;
             case "bad-_id": member["_id"] = new JsonArray(); break;
             case "null-meta": member["meta"] = null; break;

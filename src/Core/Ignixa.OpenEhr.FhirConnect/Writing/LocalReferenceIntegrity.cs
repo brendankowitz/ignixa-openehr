@@ -14,6 +14,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
     private readonly HashSet<string> _ambiguous = new(StringComparer.Ordinal);
     private List<Func<bool>>? _embedded;
     private List<SuppliedBundle>? _nestedBundles;
+    private bool _rejectedChild;
 
     public void DisplacedId(string id) => _ambiguous.Add(id);
 
@@ -47,10 +48,9 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             (_nestedBundles ??= []).Add(scope);
             source = scope.Header;
         }
-        else if (definition == "Bundle.entry" && scope is not null && node["resource"] is JsonObject childResource
-            && StringField(childResource, "resourceType") is { } type)
+        else if (definition == "Bundle.entry" && scope is not null && node["resource"] is JsonObject childResource)
         {
-            source = scope.AddMember(node, childResource, type, origin);
+            source = scope.AddMember(node, childResource, origin);
             memberResource = true;
         }
         else if (definition == "Reference")
@@ -60,7 +60,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         foreach (var (key, value) in node)
         {
-            if (value is not (JsonObject or JsonArray))
+            if (value is not (JsonObject or JsonArray) && R4Schema.Element(definition, key)?.HoldsResources != true)
             {
                 continue;
             }
@@ -71,14 +71,24 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 continue;
             }
 
+            if (field.Element.HoldsResources && (metadata || (field.Element.IsCollection
+                ? value is not JsonArray items || items.Any(item => item is not JsonObject)
+                : value is not JsonObject)))
+            {
+                issues.Add(WriteFailure.Schema("a resource-valued field has malformed content, so its owner is omitted")
+                    .ToIssue(FhirConnectIssueSeverity.Warning, origin, definition + "." + field.Element.Name));
+                _rejectedChild = true;
+                continue;
+            }
+
             var childDefinition = metadata ? "Element" : R4Schema.ChildDefinitionPath(definition, field.Element, field.Type);
             if (value is JsonObject single)
             {
                 Visit(single);
             }
-            else
+            else if (value is JsonArray array)
             {
-                foreach (var child in ((JsonArray)value).OfType<JsonObject>())
+                foreach (var child in array.OfType<JsonObject>())
                 {
                     Visit(child);
                 }
@@ -90,15 +100,23 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 {
                     Collect(child, childDefinition, origin, source, scope);
                 }
-                else if (child["resourceType"] is JsonValue type && type.TryGetValue<string>(out var resourceType))
+                else if (!memberResource || key != "resource")
                 {
-                    if (key == "contained")
+                    var contained = key == "contained";
+                    if (!MemberAdmission.AdmitMember(child, origin, issues, contained: contained))
                     {
-                        Collect(child, resourceType, origin, source, null);
+                        _rejectedChild = true;
+                        return;
                     }
-                    else if (!memberResource || key != "resource")
+
+                    var type = (string)child["resourceType"]!;
+                    if (contained)
                     {
-                        (_embedded ??= []).Add(PrepareSupplied(child, resourceType, origin, issues, source));
+                        Collect(child, type, origin, source, null);
+                    }
+                    else
+                    {
+                        (_embedded ??= []).Add(PrepareSupplied(child, type, origin, issues, source));
                     }
                 }
             }
@@ -121,11 +139,16 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
     private static Func<bool> PrepareSupplied(JsonObject resource, string type, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity.Entry? bundleEntry)
     {
         var labels = CommittedSecurityLabel.Snapshot(resource, origin);
+        var integrity = new LocalReferenceIntegrity(issues, bundleEntry);
+        integrity.Collect(resource, type, origin);
+        if (integrity._rejectedChild)
+        {
+            return static () => false;
+        }
+
         var contained = resource["contained"] as JsonArray;
         var children = contained?.OfType<JsonObject>().Select(c => (Owner: c, Labels: CommittedSecurityLabel.Snapshot(c, origin)))
             .Where(c => c.Labels.Count != 0).ToList() ?? [];
-        var integrity = new LocalReferenceIntegrity(issues, bundleEntry);
-        integrity.Collect(resource, type, origin);
 
         return Keep;
 
@@ -155,7 +178,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         private readonly JsonObject _root;
         private readonly ICollection<FhirConnectIssue> _issues;
         private readonly BundleReferenceIntegrity _graph;
-        private readonly List<(JsonObject Wrapper, JsonObject Resource, string Type, BundleReferenceIntegrity.Entry State)> _members = [];
+        private readonly List<(JsonObject Wrapper, JsonObject Resource, BundleReferenceIntegrity.Entry State)> _members = [];
         private readonly FhirWriteOrigin _origin;
         private bool _admitted;
 
@@ -168,7 +191,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         public BundleReferenceIntegrity.Entry Header { get; }
 
-        public BundleReferenceIntegrity.Entry AddMember(JsonObject wrapper, JsonObject resource, string type, FhirWriteOrigin origin)
+        public BundleReferenceIntegrity.Entry AddMember(JsonObject wrapper, JsonObject resource, FhirWriteOrigin origin)
         {
             var claim = StringField(wrapper, "fullUrl");
             if (claim is null && wrapper.ContainsKey("fullUrl"))
@@ -178,20 +201,20 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
 
             var fullUrl = BundleFullUrl.Validate(claim, origin, _issues);
-            var state = _graph.Add(type, StringField(resource, "id"), fullUrl);
+            var state = _graph.Add(StringField(resource, "resourceType"), StringField(resource, "id"), fullUrl);
             state.WrapperRoot = _root;
-            _members.Add((wrapper, resource, type, state));
+            _members.Add((wrapper, resource, state));
             return state;
         }
 
         public void Prune()
         {
-            foreach (var (wrapper, resource, type, state) in _members)
+            foreach (var (wrapper, resource, state) in _members)
             {
                 if (!_admitted)
                 {
                     if (MemberAdmission.AdmitMember(resource, _origin, _issues, state,
-                        () => CheckSupplied(resource, type, _origin, _issues, state), wrapper: wrapper)
+                        () => CheckSupplied(resource, (string)resource["resourceType"]!, _origin, _issues, state), wrapper: wrapper)
                         && state.PublishedFullUrl is null && wrapper.Remove("fullUrl"))
                     {
                         wrapper.Remove("_fullUrl");
@@ -205,7 +228,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
             _admitted = true;
             _graph.Prune();
-            foreach (var (wrapper, _, _, state) in _members)
+            foreach (var (wrapper, _, state) in _members)
             {
                 if (state.Resource is null && wrapper.Parent is not null)
                 {
