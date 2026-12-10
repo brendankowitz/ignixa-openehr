@@ -153,16 +153,15 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
     private sealed class SuppliedBundle
     {
         private readonly JsonObject _root;
-        private readonly BundleReferenceIntegrity.Entry? _enclosing;
         private readonly ICollection<FhirConnectIssue> _issues;
         private readonly BundleReferenceIntegrity _graph;
         private readonly List<(JsonObject Wrapper, BundleReferenceIntegrity.Entry State)> _members = [];
 
         public SuppliedBundle(JsonObject root, BundleReferenceIntegrity.Entry? enclosing, ICollection<FhirConnectIssue> issues)
         {
-            (_root, _enclosing, _issues) = (root, enclosing, issues);
-            _graph = new(issues);
-            Header = _graph.Add(null, null, null, enclosing);
+            (_root, _issues) = (root, issues);
+            _graph = new(issues, enclosing);
+            Header = _graph.Add(null, null, null);
             Header.Resource = root;
             Header.Recheck = static () => true; // The enclosing resource check owns the header's label commitments.
         }
@@ -171,7 +170,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         public BundleReferenceIntegrity.Entry AddMember(JsonObject wrapper, JsonObject resource, string type, FhirWriteOrigin origin)
         {
-            var state = _graph.Add(type, StringField(resource, "id"), StringField(wrapper, "fullUrl"), _enclosing);
+            var state = _graph.Add(type, StringField(resource, "id"), StringField(wrapper, "fullUrl"));
             state.Resource = resource;
             state.WrapperRoot = _root;
             state.Recheck = PrepareSupplied(resource, type, origin, _issues, state);

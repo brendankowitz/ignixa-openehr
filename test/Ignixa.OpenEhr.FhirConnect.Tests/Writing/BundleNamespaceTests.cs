@@ -49,6 +49,46 @@ public class BundleNamespaceTests
         ((string?)observation["subject"]?["reference"]).ShouldBe(A + "Patient/p");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAnAbsoluteReferenceInAnEmbeddedBundle_WhenAnOuterTargetIsLost_ThenAnInnerTargetTakesPrecedence(bool hasInnerTarget)
+    {
+        var members = new JsonArray(new JsonObject { ["fullUrl"] = B + "Observation/o", ["resource"] = Source(A + "Patient/p") });
+        if (hasInnerTarget)
+        {
+            members.Add(new JsonObject { ["fullUrl"] = A + "Patient/p", ["resource"] = Patient(withhold: false) });
+        }
+
+        var parameters = new JsonObject
+        {
+            ["resourceType"] = "Parameters", ["id"] = "s", ["parameter"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "data", ["resource"] = new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = members },
+            }),
+        };
+        var (bundle, issues) = Assemble(false, (A + "Parameters/s", parameters), (A + "Patient/p", Patient(withhold: true)));
+        var observation = bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!["parameter"]![0]!["resource"]!["entry"]![0]!["resource"]!;
+        observation.AsObject().ContainsKey("subject").ShouldBe(hasInnerTarget);
+        issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath!.EndsWith("subject.reference", StringComparison.Ordinal))
+            .ShouldBe(hasInnerTarget ? 0 : 1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAnAbsoluteReferenceForwardedFromAnInnerBundle_WhenMatchingAnUnscopedOuterTarget_ThenTheReferringServiceBaseIsRetained(bool sameBase)
+    {
+        var inner = new JsonObject
+        {
+            ["resourceType"] = "Bundle", ["id"] = "inner", ["type"] = "collection",
+            ["entry"] = new JsonArray(new JsonObject { ["fullUrl"] = (sameBase ? A : B) + "Observation/o", ["resource"] = Source(A + "Patient/p") }),
+        };
+        var (bundle, _) = Assemble(false, (A + "Bundle/inner", inner), ("urn:uuid:11111111-1111-1111-1111-111111111111", Patient(withhold: true)));
+        var observation = bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!["entry"]![0]!["resource"]!.AsObject();
+        observation.ContainsKey("subject").ShouldBe(!sameBase);
+    }
+
     [Fact]
     public void GivenASurvivingVersionThatLaterLosesItsLabel_WhenTheLastTargetIsOmitted_ThenItsIncomingReferenceIsPruned()
     {

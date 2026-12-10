@@ -8,13 +8,14 @@ using System.Text.Json.Nodes;
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>One Bundle's reference namespace. Omitted entries keep their identities but never their payloads in the output.</summary>
-internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> issues)
+internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity.Entry? enclosing = null)
 {
     private readonly List<Entry> _entries = [];
+    private readonly List<Edge>? _unresolved = enclosing?.AttachNestedScope();
 
-    public Entry Add(string? type, string? id, string? fullUrl, Entry? enclosing = null)
+    public Entry Add(string? type, string? id, string? fullUrl)
     {
-        var entry = new Entry(type, id, fullUrl, enclosing);
+        var entry = new Entry(type, id, fullUrl);
         _entries.Add(entry);
         return entry;
     }
@@ -22,7 +23,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     public void Prune()
     {
         var lost = _entries.Where(entry => entry.Resource is null).ToList();
-        if (lost.Count == 0)
+        if (lost.Count == 0 && _unresolved is null)
         {
             return;
         }
@@ -32,12 +33,8 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         var known = _entries.SelectMany(entry => entry.Keys()).ToHashSet();
         var surviving = _entries.Where(entry => entry.Resource is not null).SelectMany(entry => entry.Keys())
             .CountBy(key => key).ToDictionary();
-        var incoming = (from entry in _entries
-                        where entry.Resource is not null
-                        from edge in entry.References
-                        let key = entry.Resolve(edge.Text, uniqueBase, known)
-                        where key.HasValue
-                        select (key: key.Value, entry, edge)).ToLookup(x => x.key, x => (x.entry, x.edge));
+        _unresolved?.Clear();
+        var incoming = ResolveEdges(known, uniqueBase).ToLookup(x => x.Key, x => (entry: x.Source, edge: x.Edge));
 
         // A dropped Reference may also be part of a source's committed label. Propagate newly withheld
         // identities until no more entries are lost; nothing is reinstated and sources need not precede targets.
@@ -76,6 +73,27 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                     entry.Resource = null;
                     lost.Add(entry);
                 }
+
+            }
+        }
+    }
+
+    private IEnumerable<(Key Key, Entry Source, Edge Edge)> ResolveEdges(HashSet<Key> known, string? uniqueBase)
+    {
+        foreach (var entry in _entries.Where(e => e.Resource is not null))
+        {
+            foreach (var edge in entry.References)
+            {
+                var serviceBase = edge.ServiceBase ?? entry.ServiceBase ?? uniqueBase;
+                if (Entry.Resolve(edge.Text, serviceBase, known) is { } key && known.Contains(key))
+                {
+                    yield return (key, entry, edge);
+                }
+                else if (_unresolved is not null && Uri.TryCreate(edge.Text, UriKind.Absolute, out _))
+                {
+                    // Only an absolute reference not claimed in this namespace can resolve outside it.
+                    _unresolved.Add(edge with { ServiceBase = serviceBase });
+                }
             }
         }
     }
@@ -84,29 +102,31 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     internal readonly record struct Key(string Text, Namespace Scope = Namespace.Exact);
 
-    internal sealed class Entry(string? type, string? id, string? fullUrl, Entry? enclosing)
+    internal readonly record struct Edge(JsonObject Reference, string Text, FhirWriteOrigin Origin, string? ServiceBase = null);
+
+    internal sealed class Entry(string? type, string? id, string? fullUrl)
     {
         private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl);
         private readonly (string Base, string Relative)? _rest = RestParts(fullUrl is null ? null : Normalize(fullUrl));
+        private readonly List<Edge> _direct = [];
+        private List<List<Edge>>? _nested;
         public string? ServiceBase => _rest?.Base;
         public JsonObject? WrapperRoot { get; set; }
         public JsonObject? Resource { get; set; }
         public Func<bool>? Recheck { get; set; }
-        public List<(JsonObject Reference, string Text, FhirWriteOrigin Origin)> References { get; } = [];
+        public IEnumerable<Edge> References => _nested is null ? _direct : _direct.Concat(_nested.SelectMany(edges => edges));
 
         internal (JsonObject Root, string Path)? Locate(JsonObject reference, JsonObject resource) =>
             LocalReferenceIntegrity.PathOf(reference, resource, out _) is { } path ? (resource, path) :
             WrapperRoot is { } root && LocalReferenceIntegrity.PathOf(reference, root, out _) is { } wrapperPath ? (root, wrapperPath) : null;
 
-        public void Record(JsonObject reference, string text, FhirWriteOrigin origin)
+        public void Record(JsonObject reference, string text, FhirWriteOrigin origin) => _direct.Add(new(reference, text, origin));
+
+        public List<Edge> AttachNestedScope()
         {
-            References.Add((reference, text, origin));
-            // Nested Bundles have their own relative namespace. An absolute identity is still identifiable
-            // in the enclosing Bundle, without equating unrelated entries merely by a common id suffix.
-            if (enclosing is not null && Uri.TryCreate(text, UriKind.Absolute, out _))
-            {
-                enclosing.Record(reference, text, origin);
-            }
+            List<Edge> unresolved = [];
+            (_nested ??= []).Add(unresolved);
+            return unresolved;
         }
 
         public IEnumerable<Key> Keys()
@@ -135,10 +155,9 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             }
         }
 
-        public Key? Resolve(string text, string? uniqueBase, HashSet<Key> known)
+        public static Key? Resolve(string text, string? serviceBase, HashSet<Key> known)
         {
             text = Normalize(text);
-            var serviceBase = ServiceBase ?? uniqueBase;
             var exact = new Key(text);
             if (known.Contains(exact))
             {
