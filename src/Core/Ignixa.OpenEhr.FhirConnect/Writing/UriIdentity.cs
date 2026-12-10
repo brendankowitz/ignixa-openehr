@@ -83,20 +83,42 @@ internal static class UriIdentity
             rest = "//" + rest;
         }
 
+        var authority = string.Empty;
+        if (rest.StartsWith("//", StringComparison.Ordinal))
+        {
+            var authorityEnd = AuthorityEnd(rest);
+            authority = "//" + CanonicalAuthority(rest[2..authorityEnd], scheme == "file");
+            rest = rest[authorityEnd..];
+        }
+
         var end = rest.IndexOfAny(['?', '#']);
         var hierarchy = end < 0 ? rest : rest[..end];
         var tail = end < 0 ? string.Empty : rest[end..];
-        var authority = string.Empty;
-        if (hierarchy.StartsWith("//", StringComparison.Ordinal))
-        {
-            var slash = hierarchy.IndexOf('/', 2);
-            var raw = slash < 0 ? hierarchy[2..] : hierarchy[2..slash];
-            authority = "//" + CanonicalAuthority(raw, scheme == "file");
-            hierarchy = slash < 0 ? string.Empty : hierarchy[slash..];
-        }
-
         return scheme + ":" + authority + (hierarchy.StartsWith('/') ? WithoutDotSegments(hierarchy) : hierarchy) + tail;
     }
+
+    // The authority after "//" ends at the first "/", "?" or "#". A bracketed host is one unit: a prefix length or
+    // other text inside it (never admitted, but kept for cleanup) must not end the authority early.
+    private static int AuthorityEnd(string rest)
+    {
+        for (var i = 2; i < rest.Length; i++)
+        {
+            switch (rest[i])
+            {
+                case '/' or '?' or '#':
+                    return i;
+                case '[' when IsHostStart(rest, i, 2):
+                    var close = rest.IndexOf(']', i);
+                    i = close < 0 ? i : close;
+                    break;
+            }
+        }
+
+        return rest.Length;
+    }
+
+    // RFC 3986 §3.2: a host starts the authority or follows the userinfo's "@"; a "[" anywhere else is not a host.
+    private static bool IsHostStart(string text, int index, int authorityStart) => index == authorityStart || text[index - 1] == '@';
 
     // RFC 3986 §3.1: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":". Returns the scheme length, or 0.
     private static int SchemeLength(string text)
@@ -156,7 +178,9 @@ internal static class UriIdentity
     // Userinfo is case-sensitive; the host is not, and an empty port is no port. A file "localhost" is the empty host.
     private static string CanonicalAuthority(string authority, bool file)
     {
-        var at = authority.LastIndexOf('@');
+        // The userinfo ends at the last "@" before a bracketed host; text inside the brackets is the host's.
+        var bracket = Enumerable.Range(0, authority.Length).FirstOrDefault(i => authority[i] == '[' && IsHostStart(authority, i, 0), -1);
+        var at = (bracket < 0 ? authority : authority[..bracket]).LastIndexOf('@');
         var userinfo = authority[..(at + 1)];
         var hostAndPort = authority[(at + 1)..];
         string host, port;

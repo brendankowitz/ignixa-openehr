@@ -543,6 +543,30 @@ public class BundleClaimSpellingTests
         }
     }
 
+    [Theory]
+    [InlineData("https://[2001:DB8::A/64]/fhir/Patient/p", "https://[2001:db8::a/64]/fhir/Patient/p", false)]
+    [InlineData("https://[2001:DB8::A/64]:8443/fhir/Patient/p", "HTTPS://[2001:db8::a/64]:8443/fhir/Patient/p", false)]
+    [InlineData("file://[2001:DB8::A/64]/fixtures/p.json", "file://[2001:db8::a/64]/fixtures/p.json", false)]
+    [InlineData("https://User@[2001:DB8::A/64]/fhir/Patient/p", "https://User@[2001:db8::a/64]/fhir/Patient/p", false)]
+    [InlineData("https://User@[2001:DB8::A/64]/fhir/Patient/p", "https://user@[2001:db8::a/64]/fhir/Patient/p", true)]
+    [InlineData("https://[::/64]/fhir/Patient/p", "https://[::/64]/fhir/Patient/q", true)]
+    [InlineData("https://[::1?X]/fhir/Patient/p", "https://[::1?x]/fhir/Patient/p", false)]
+    [InlineData("https://[::1#X]/fhir/Patient/p", "https://[::1#x]/fhir/Patient/p", false)]
+    [InlineData("https://[::1]/fhir/Patient/p?K", "https://[::1]/fhir/Patient/p?k", true)]
+    [InlineData("https://Us[er@A.EXAMPLE/fhir/Patient/p", "https://Us[er@a.example/fhir/Patient/p", false)]
+    [InlineData("https://Us[er@A.EXAMPLE/fhir/Patient/p", "https://us[er@a.example/fhir/Patient/p", true)]
+    public void GivenAWithheldBracketedHostWithDelimiterText_WhenAReferenceDiffersOnlyInHostCase_ThenTheHostIsOneUnitAndFolds(
+        string withheld, string reference, bool kept)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (observation, issues) = Resolve(nested, withheld, null, reference);
+
+            ((string?)observation["subject"]?["reference"]).ShouldBe(kept ? reference : null, $"nested: {nested}");
+            AssertDropReported(issues, dropped: !kept);
+        }
+    }
+
     private static (JsonObject Observation, List<FhirConnectIssue> Issues) Resolve(bool nested, string withheld, string? live, string reference)
     {
         List<(string, JsonObject)> input = [(withheld, Patient("1", withhold: true)), (SourceUrl, Source(reference))];
