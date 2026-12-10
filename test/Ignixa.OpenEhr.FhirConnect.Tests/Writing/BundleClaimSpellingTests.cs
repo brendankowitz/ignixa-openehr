@@ -21,6 +21,8 @@ public class BundleClaimSpellingTests
     private const string Http = "https://a.example/fhir/Patient/p";
     private const string UpperHttp = "HTTPS://A.EXAMPLE/fhir/Patient/p";
     private const string PortHttp = "https://a.example:443/fhir/Patient/p";
+    private const string MixedHttp = "https://A.Example/fhir/Patient/p";
+    private const string KiteUpper = "urn:uuid:AAAAAAAA-AAAA-4AAA-8AAA-000000000001";
     private const string Oid = "urn:oid:1.2.3";
     private const string UpperOid = "URN:OID:1.2.3";
     private const string MixedOid = "Urn:Oid:1.2.3";
@@ -236,6 +238,52 @@ public class BundleClaimSpellingTests
             var observation = bundle["entry"]!.AsArray().Single(e => (string?)e!["resource"]!["resourceType"] == "Observation")!["resource"]!;
             ((string?)observation["subject"]?["reference"]).ShouldBe(reference, $"nested: {nested}");
             AssertDropReported(issues, dropped: false);
+        }
+    }
+
+    // Ported as data from Kite's R10p claim-key probe: withheld claim, live claim (or none), Reference, kept.
+    // KiteUpper is not a valid fullUrl (its UUID is upper case), so it is a cleanup-only claim, never a live identity.
+    [Theory]
+    [InlineData(KiteUpper, null, KiteUpper, false)]
+    [InlineData(KiteUpper, null, Uuid, false)]
+    [InlineData(KiteUpper, null, MixedUuid, false)]
+    [InlineData(Uuid, null, KiteUpper, false)]
+    [InlineData(KiteUpper, Uuid, Uuid, true)]
+    [InlineData(KiteUpper, Uuid, KiteUpper, false)]
+    [InlineData(KiteUpper, Uuid, MixedUuid, false)]
+    [InlineData(Uuid, KiteUpper, KiteUpper, false)]
+    [InlineData(Uuid, KiteUpper, Uuid, false)]
+    [InlineData(Uuid, KiteUpper, MixedUuid, false)]
+    [InlineData(UpperHttp, null, UpperHttp, false)]
+    [InlineData(UpperHttp, null, Http, false)]
+    [InlineData(Http, null, MixedHttp, false)]
+    [InlineData(Http, null, PortHttp, false)]
+    [InlineData(UpperHttp, Http, Http, true)]
+    [InlineData(UpperHttp, Http, UpperHttp, false)]
+    [InlineData(UpperHttp, Http, MixedHttp, false)]
+    [InlineData(Http, UpperHttp, UpperHttp, true)]
+    [InlineData(Http, UpperHttp, PortHttp, false)]
+    [InlineData(PortHttp, Http, Http, true)]
+    [InlineData(PortHttp, Http, PortHttp, false)]
+    [InlineData(PortHttp, Http, UpperHttp, false)]
+    [InlineData(Http, PortHttp, Http + "/_history/2", false)]
+    [InlineData(UpperHttp, Http, Http + "/_history/2", true)]
+    [InlineData(UpperHttp, Http, UpperHttp + "/_history/1", false)]
+    [InlineData(UpperHttp, Http, MixedHttp + "/_history/2", false)]
+    [InlineData(Http, UpperHttp, UpperHttp + "/_history/2", true)]
+    [InlineData(Http, UpperHttp, Http + "/_history/1", false)]
+    [InlineData(UpperHttp, Http, "https://a.example/fhir/Patient/q/_history/2", true)]
+    [InlineData(UpperOid, Oid, Oid + "/_history/2", true)]
+    [InlineData(UpperOid, Oid, UpperOid + "/_history/2", false)]
+    public void GivenAWithheldAndALiveSpellingOfOneIdentity_WhenAReferenceNamesAVersion_ThenItsExactVersionlessClaimDecidesFirst(
+        string withheld, string? live, string reference, bool kept)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (observation, issues) = Resolve(nested, withheld, live, reference);
+
+            ((string?)observation["subject"]?["reference"]).ShouldBe(kept ? reference : null, $"nested: {nested}");
+            AssertDropReported(issues, dropped: !kept);
         }
     }
 

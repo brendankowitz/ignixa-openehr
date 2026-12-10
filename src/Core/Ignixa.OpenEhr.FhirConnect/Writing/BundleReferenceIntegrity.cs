@@ -317,10 +317,17 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         public static Key? Resolve(string text, string? serviceBase, HashSet<Key> known)
         {
-            // An exact claim, withheld or not, takes priority over every spelling that merely normalizes to it.
+            // An exact claim, withheld or not, takes priority over every spelling that merely normalizes to it:
+            // first as written, then without a terminal history suffix but with its spelling preserved.
             if (known.Contains(ClaimKey(text)))
             {
                 return ClaimKey(text);
+            }
+
+            var versionless = ClaimKey(WithoutHistory(text));
+            if (known.Contains(versionless))
+            {
+                return versionless;
             }
 
             text = Normalize(text);
