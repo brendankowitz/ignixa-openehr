@@ -143,6 +143,41 @@ public class MemberAdmissionTests
         session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.fullUrl");
     }
 
+    [Theory]
+    [InlineData("_id")]
+    [InlineData("_versionId")]
+    [InlineData("_lastUpdated")]
+    [InlineData("_fullUrl")]
+    [InlineData("_id", true)]
+    public void GivenAnEmptyExtensionArray_WhenCheckingIdentityMetadata_ThenItCannotAdmitTheMember(string key, bool hasElementId = false)
+    {
+        var member = Patient("absent");
+        var wrapper = new JsonObject { ["resource"] = member };
+        var metadata = new JsonObject { ["extension"] = new JsonArray() };
+        if (hasElementId)
+        {
+            metadata["id"] = "marker";
+        }
+        if (key == "_fullUrl")
+        {
+            wrapper[key] = metadata;
+        }
+        else if (key == "_id")
+        {
+            member[key] = metadata;
+        }
+        else
+        {
+            member["meta"] = new JsonObject { [key] = metadata };
+        }
+
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray(wrapper) }, WriterSession.Origin);
+        builder.Build()["entry"]![0]!["resource"]!.AsObject().ContainsKey("entry").ShouldBeFalse();
+        session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+    }
+
     public static TheoryData<bool, string, bool> ChildCases()
     {
         var cases = new TheoryData<bool, string, bool>();

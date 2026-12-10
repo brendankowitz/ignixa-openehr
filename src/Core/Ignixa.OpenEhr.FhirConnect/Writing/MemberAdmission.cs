@@ -135,5 +135,15 @@ internal sealed class MemberAdmission
 
     internal static bool ValidElement(JsonObject obj, string key, FhirWriteOrigin origin) =>
         !obj.TryGetPropertyValue(key, out var value) || (value is JsonObject element
-            && JsonValueImporter.Import(element, WriteNode.CreateRoot(new WriteJournal(), "Element"), origin) is null && element.Count > 0);
+            && JsonValueImporter.ImportPrimitiveElement(element, WriteNode.CreateRoot(new WriteJournal(), "Element"), origin, out var content) is null
+            && content is not null && !HasEmptyArray(element));
+
+    // Supplied metadata is released in its original form, not replaced with the canonical import.
+    // A valid sibling must not hide an empty array that the importer skipped.
+    private static bool HasEmptyArray(JsonNode? node) => node switch
+    {
+        JsonArray array => array.Count == 0 || array.Any(HasEmptyArray),
+        JsonObject obj => obj.Any(property => HasEmptyArray(property.Value)),
+        _ => false,
+    };
 }
