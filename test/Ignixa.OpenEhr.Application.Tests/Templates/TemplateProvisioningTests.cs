@@ -287,6 +287,59 @@ public sealed class TemplateProvisioningTests
         (await ListAsync(TenantA)).Value.ShouldBeEmpty();
     }
 
+    // The get route addresses a template by its id as one path segment, and some ids cannot round-trip as one (see
+    // TemplateIdPathSegment): such a template would be listed but never readable, so it is refused, with a message that
+    // does not quote the id, and nothing is stored. A control character XML allows is written as a character reference.
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("a\\b")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("a\u007Fb")]
+    [InlineData("a\u0085b")]
+    [InlineData("a\u009Fb")]
+    [InlineData("a\tb")]
+    public async Task GivenTemplateIdThatCannotBeOnePathSegment_WhenUploading_ThenInvalidWithAFixedMessageAndNothingIsStored(string templateId)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The template id cannot be used as a single URL path segment."]);
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+        (await GetAsync(TenantA, templateId)).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        (await _app.Templates.GetAsync(TenantA, templateId, CancellationToken.None)).ShouldBeNull();
+    }
+
+    // XML 1.0 forbids the other C0 controls even as character references, so such an id never reaches that check: the
+    // document is not well-formed, and refused as any such document is.
+    [Fact]
+    public async Task GivenTemplateIdWithAControlCharacterXmlForbids_WhenUploading_ThenInvalidAsNotWellFormedAndNothingIsStored()
+    {
+        string xml = WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), "a\u0001b");
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+            .ShouldMatch(@"^The template is not a valid OPT 1\.4 document \(line [1-9][0-9]*, position [1-9][0-9]*\)\.$");
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    // Every other id round-trips percent-encoded, so it is accepted and can be read back by it.
+    [Theory]
+    [InlineData("a b")]
+    [InlineData("a%2Fb")]
+    [InlineData("a?b#c")]
+    [InlineData("é")]
+    [InlineData("\uD83D\uDE00")]
+    public async Task GivenTemplateIdThatIsOnePathSegment_WhenUploading_ThenItIsProvisioned(string templateId)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId));
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : ((OpenEhrProblem.Invalid)result.Problem).Errors[0]);
+        result.Value.TemplateId.ShouldBe(templateId);
+        (await GetAsync(TenantA, templateId)).Value.Template.ShouldBe(result.Value);
+    }
+
     [Fact]
     public async Task GivenUploadedTemplate_WhenUploadingTheSameTemplateIdAgain_ThenAlreadyExistsAndTheFirstIsKept()
     {
@@ -512,6 +565,21 @@ public sealed class TemplateProvisioningTests
         string.Concat(Enumerable.Repeat(
             $"\n<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{rmType}</rm_type_name><occurrences>{OptText.Interval(1, 1)}</occurrences><node_id/></children>",
             count)));
+
+    // Replaces the fixture's template id with templateId, escaped for XML: markup characters as entities, and control
+    // characters as character references, so a reader's line-break normalisation leaves them as they are.
+    private static string WithTemplateId(string xml, string templateId)
+    {
+        string escaped = string.Concat(templateId.Select(c => c switch
+        {
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '&' => "&amp;",
+            _ when char.IsControl(c) => string.Create(CultureInfo.InvariantCulture, $"&#x{(int)c:X};"),
+            _ => new string(c, 1),
+        }));
+        return OptText.ReplaceFirst(xml, "<value>minimal_evaluation.en.v1</value>", $"<value>{escaped}</value>");
+    }
 
     // Replaces the fixture's XML declaration, the text's first line.
     private static string WithDeclaration(string xml, string declaration)

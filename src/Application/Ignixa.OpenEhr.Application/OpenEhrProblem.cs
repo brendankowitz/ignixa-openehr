@@ -282,8 +282,11 @@ namespace Ignixa.OpenEhr.Application;
 /// (<c>return=minimal</c>, the default), the template id (<c>return=identifier</c>, a JSON object with its
 /// <c>template_id</c>) or the OPT XML (<c>return=representation</c>; the stored text, which is the uploaded text).
 /// <see cref="Invalid"/> (not a syntactically valid OPT 1.4 document, named by line and position alone, since the
-/// parser's reason quotes the document; text with an unpaired surrogate; or a blank concept): 400. A template the parser
-/// reads with warnings is accepted, and every composition commit against it is then 422. <see cref="AlreadyExists"/>
+/// parser's reason quotes the document; text with an unpaired surrogate; a template id that cannot round-trip as the
+/// single path segment of the get route below, which contains <c>/</c> or <c>\</c>, is <c>.</c> or <c>..</c>, or
+/// contains a control character, refused with a fixed message that does not quote it; or a blank concept): 400. A
+/// template the parser reads with warnings is accepted, and every composition commit against it is then 422.
+/// <see cref="AlreadyExists"/>
 /// (the tenant has a template with the template id): 409.
 /// </description>
 /// </item>
