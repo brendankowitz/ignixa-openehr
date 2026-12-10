@@ -24,7 +24,8 @@ public sealed class UpdateEhrStatusHandler(
     : IRequestHandler<UpdateEhrStatusCommand, OpenEhrResult<VersionView>>
 {
     private readonly IEhrStore _ehrs = ehrs ?? throw new ArgumentNullException(nameof(ehrs));
-    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, systemIds, options, timeProvider);
+    private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
 
     public async Task<OpenEhrResult<VersionView>> HandleAsync(UpdateEhrStatusCommand request, CancellationToken cancellationToken)
     {
@@ -34,6 +35,6 @@ public sealed class UpdateEhrStatusHandler(
         EhrRecord? ehr = await _ehrs.GetAsync(request.TenantId, request.EhrId, cancellationToken);
         OpenEhrResult<VersionPlan> plan = VersionPlan.EhrStatusUpdate(
             ehr?.EhrStatusUid, request.PrecedingVersionUid, request.EhrStatus, request.Audit);
-        return await _committer.CommitVersionAsync(request.TenantId, request.EhrId, plan, cancellationToken);
+        return await _committer.CommitVersionAsync(request.TenantId, _systemIds.GetSystemId(request.TenantId), request.EhrId, plan, cancellationToken);
     }
 }

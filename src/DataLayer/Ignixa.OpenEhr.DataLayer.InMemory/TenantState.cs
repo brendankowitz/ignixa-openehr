@@ -50,9 +50,14 @@ internal sealed class TenantState
             List<StoredVersion> versions =
                 [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
             StoredContribution stored = StoredContribution.From(contribution, versions);
-            CommitResult? failure = CheckContributionUid(contribution)
-                ?? CheckEhr(contribution)
-                ?? CheckModifiable(contribution, versions);
+            CommitResult? failure = CheckContributionUid(contribution) ?? CheckEhr(contribution);
+            if (failure is not null)
+            {
+                return failure;
+            }
+
+            ThrowIfBeforeEhrCreation(contribution);
+            failure = CheckModifiable(contribution, versions);
             if (failure is not null)
             {
                 return failure;
@@ -112,11 +117,16 @@ internal sealed class TenantState
         }
     }
 
+    // The selector is a valid OBJECT_VERSION_ID (checked by the caller). Every stored uid's object id is a lower-case
+    // D-form UUID (VersionWrite enforces it), so a selector spelled any other way (not a UUID, the N form, upper case)
+    // names no stored object; a branch version matches no stored uid, since only trunk versions are stored.
     public VersionRecord? GetVersion(Guid ehrId, ObjectVersionId versionUid)
     {
         lock (_gate)
         {
-            if (!Guid.TryParse(versionUid.ObjectIdPart, out Guid uid))
+            string objectId = versionUid.ObjectIdPart;
+            if (!Guid.TryParseExact(objectId, "D", out Guid uid)
+                || !string.Equals(objectId, uid.ToString("D"), StringComparison.Ordinal))
             {
                 return null;
             }
@@ -250,7 +260,7 @@ internal sealed class TenantState
         if (association.EhrId != contribution.EhrId)
         {
             throw new ArgumentException(
-                $"The association is for EHR '{association.EhrId:D}', not the contribution's EHR '{contribution.EhrId:D}'.",
+                "The association's EHR must match the contribution's EHR.",
                 nameof(ingestion));
         }
 
@@ -258,7 +268,7 @@ internal sealed class TenantState
         if (!inContribution && FindObject(contribution.EhrId, association.VersionedObjectUid) is null)
         {
             throw new ArgumentException(
-                $"The association targets versioned object '{association.VersionedObjectUid:D}', which is neither in the contribution nor in EHR '{contribution.EhrId:D}'.",
+                "The associated versioned object must belong to the contribution or its EHR.",
                 nameof(ingestion));
         }
     }
@@ -275,6 +285,18 @@ internal sealed class TenantState
         }
 
         return exists ? null : new CommitResult.EhrNotFound(contribution.EhrId);
+    }
+
+    // A programmer error, checked once the EHR is known (CheckEhr passed): nothing is committed to an EHR before it was
+    // created. A new EHR's creation time is the one it is created with; an existing EHR's never changes. Equal is allowed.
+    private void ThrowIfBeforeEhrCreation(ContributionWrite contribution)
+    {
+        DateTimeOffset created = contribution.NewEhr?.TimeCreated ?? _ehrs[contribution.EhrId].TimeCreated;
+        if (contribution.TimeCommitted < created || contribution.Versions.Any(v => v.TimeCommitted < created))
+        {
+            throw new ArgumentException(
+                "The contribution or one of its versions is committed earlier than its EHR was created.", nameof(contribution));
+        }
     }
 
     // Runs before any version of the contribution is looked at, so the status the EHR had before this contribution
@@ -337,6 +359,14 @@ internal sealed class TenantState
                 : new CommitResult.VersionConflict(write.VersionedObjectUid, latestUid);
         }
 
+        // A programmer error, checked as soon as the predecessor is known to be the latest (so a stale selector is still
+        // NotLatest or VersionConflict) and before AlreadyDeleted, so no precondition masks a backdated write. An equal
+        // time is allowed (an at-time read tells such versions apart by the higher version).
+        if (write.TimeCommitted < latest.TimeCommitted)
+        {
+            throw new ArgumentException("A version is committed earlier than the version it follows.", nameof(contribution));
+        }
+
         // Only after the stale check: a delete following a version other than the latest is NotLatest even when the
         // latest is a deletion.
         if (write.Operation == VersionOperation.Delete && latest.LifecycleState == OpenEhrTerms.LifecycleDeleted)
@@ -348,7 +378,7 @@ internal sealed class TenantState
         return write.Uid.TrunkVersion == latest.Version + 1
             ? null
             : throw new ArgumentException(
-                $"Version '{write.Uid}' must be trunk version {latest.Version + 1}, the one after '{latest.Uid}'.",
+                "A version's trunk number must be one more than its predecessor's.",
                 nameof(contribution));
     }
 

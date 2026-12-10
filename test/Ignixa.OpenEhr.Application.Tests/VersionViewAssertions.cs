@@ -13,10 +13,13 @@ public static class VersionViewAssertions
         VersionView version, string committer, string? description, string changeTypeCode, string changeTypeRubric)
     {
         version.CommitAudit.Committer.ShouldBeOfType<PartyIdentified>().Name.ShouldBe(committer);
-        version.CommitAudit.Description?.Value.ShouldBe(description);
         if (description is null)
         {
             version.CommitAudit.Description.ShouldBeNull();
+        }
+        else
+        {
+            version.CommitAudit.Description.ShouldNotBeNull().Value.ShouldBe(description);
         }
 
         version.CommitAudit.ChangeType!.DefiningCode!.CodeString.ShouldBe(changeTypeCode);

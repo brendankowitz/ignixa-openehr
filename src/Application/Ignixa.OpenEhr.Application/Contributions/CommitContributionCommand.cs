@@ -18,7 +18,8 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// preconditions (a version conflict, a preceding version that is not the latest, a missing versioned object): a replay
 /// of a committed command is AlreadyExists, not a conflict with the versions it committed, even when it overlaps the
 /// command it replays. Invalid input detected while planning is still reported first: a request error, or else a content
-/// error (<see cref="OpenEhrProblem.Unprocessable"/>), is answered before the contribution uid is looked
+/// error (<see cref="OpenEhrProblem.Unprocessable"/>, a COMPOSITION that does not conform to its provisioned template
+/// included), is answered before the contribution uid is looked
 /// up, and the store-dependent preconditions after it (see <see cref="OpenEhrProblem"/> for the phases, and for what
 /// planning does and does not detect). A version whose <c>preceding_version_uid</c> is not the
 /// latest is <see cref="OpenEhrProblem.VersionConflict"/> (an update) or <see cref="OpenEhrProblem.NotLatest"/> (a

@@ -5,7 +5,10 @@
 
 namespace Ignixa.OpenEhr.Domain.Storage;
 
-/// <summary>Reads contributions. Contributions are written through <see cref="IOpenEhrUnitOfWork"/>.</summary>
+/// <summary>
+/// Reads contributions. Contributions are written through <see cref="IOpenEhrUnitOfWork"/>. Implementations are
+/// singletons and must be thread-safe (see <see cref="ITemplateStore"/>).
+/// </summary>
 public interface IContributionStore
 {
     /// <summary>Gets the contribution, or null if the EHR has none with <paramref name="contributionUid"/>.</summary>

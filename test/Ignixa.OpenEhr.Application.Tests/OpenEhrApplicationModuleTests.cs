@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Autofac;
 using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
 using Medino;
@@ -33,8 +34,8 @@ public sealed class OpenEhrApplicationModuleTests
             .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>)))
             .ToArray();
 
-        requests.Length.ShouldBe(15);
-        HandlerInterfaces().Count.ShouldBe(15);
+        requests.Length.ShouldBe(18);
+        HandlerInterfaces().Count.ShouldBe(18);
     }
 
     [Theory]
@@ -44,6 +45,14 @@ public sealed class OpenEhrApplicationModuleTests
         using IContainer container = BuildContainer();
 
         container.Resolve(handlerInterface).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheTemplateCatalog_ThenOneInstanceIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        container.Resolve<TemplateCatalog>().ShouldBeSameAs(container.Resolve<TemplateCatalog>());
     }
 
     [Fact]
