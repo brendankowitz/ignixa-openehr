@@ -304,19 +304,37 @@ public sealed class EhrStatusEndpointsTests
             .ShouldBe(["version_uid is not a version uid (object_id::creating_system_id::version_tree_id)."]);
     }
 
-    [Theory]
-    [InlineData("ehr_status/{0}?version_at_time=2026-03-01T12:00:00Z")]
-    [InlineData("versioned_ehr_status/version/{0}?version_at_time=2026-03-01T12:00:00Z")]
-    public async Task GivenAVersionUidAndAVersionAtTime_WhenRead_Then400(string path)
+    [Fact]
+    public async Task GivenAVersionUidAndAVersionAtTime_WhenTheStatusIsRead_Then400()
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
         string ehrId = await client.CreateEhrAsync();
         string first = await LatestStatusAsync(client, ehrId);
 
-        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/{string.Format(CultureInfo.InvariantCulture, path, first)}");
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/ehr_status/{first}?version_at_time=2026-03-01T12:00:00Z");
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldNotBeEmpty();
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe(["Give either a version uid or a time, not both."]);
+    }
+
+    [Theory]
+    [InlineData("version_at_time=2026-03-03T00:00:00Z")]
+    [InlineData("version_at_time=2026-02-01T00:00:00Z")]
+    [InlineData("version_at_time=yesterday")]
+    public async Task GivenAVersionUidAndAVersionAtTime_WhenAVersionedStatusVersionIsRead_ThenTheTimeIsNotReadAndTheUidSelects(string query)
+    {
+        // The spec declares no version_at_time on /versioned_ehr_status/version/{version_uid}: the uid alone selects.
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        (string ehrId, string first, _) = await TwoVersionsAsync(client);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_ehr_status/version/{first}?{query}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.ETagUid().ShouldBe(first);
     }
 
     [Fact]

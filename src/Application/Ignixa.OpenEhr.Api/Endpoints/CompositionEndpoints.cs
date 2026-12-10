@@ -261,8 +261,8 @@ internal static class CompositionEndpoints
         CancellationToken cancellationToken) =>
         ReadVersionAsync(ehrId, versionedObjectUid, versionUid, context, tenant, mediator, cancellationToken);
 
-    // The ORIGINAL_VERSION, the latest, the one at version_at_time or the one with version_uid; a deleted version is
-    // answered like any other (200, lifecycle state deleted, no data).
+    // The ORIGINAL_VERSION, the latest, the one at version_at_time or the one with version_uid (version_at_time is not
+    // read then); a deleted version is answered like any other (200, lifecycle state deleted, no data).
     private static async Task<IResult> ReadVersionAsync(
         string ehrIdText,
         string versionedObjectUidText,
@@ -278,7 +278,10 @@ internal static class CompositionEndpoints
             return Problem(target.Problem);
         }
 
-        OpenEhrResult<VersionSelector> selector = VersionSelector.Read(context.Request, versionUid);
+        // /version/{version_uid} declares no version_at_time: the uid alone selects there.
+        OpenEhrResult<VersionSelector> selector = versionUid is null
+            ? VersionSelector.Read(context.Request, versionUidText: null)
+            : VersionSelector.ByUid(versionUid);
         if (!selector.IsSuccess)
         {
             return Problem(selector.Problem);

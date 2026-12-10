@@ -219,6 +219,24 @@ public sealed class CompositionEndpointsTests
     }
 
     [Theory]
+    [InlineData("version_at_time=2026-03-03T00:00:00Z")]
+    [InlineData("version_at_time=2026-02-01T00:00:00Z")]
+    [InlineData("version_at_time=yesterday")]
+    public async Task GivenAVersionUidAndAVersionAtTime_WhenAVersionedCompositionVersionIsRead_ThenTheTimeIsNotReadAndTheUidSelects(string query)
+    {
+        // The spec declares no version_at_time on /versioned_composition/{uid}/version/{version_uid}: the uid alone selects.
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        (string ehrId, string first, _) = await TwoVersionsAsync(client);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_composition/{ObjectIdOf(first)}/version/{first}?{query}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.ETagUid().ShouldBe(first);
+    }
+
+    [Theory]
     [InlineData("not-a-uid", 400)]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515", 404)]
     [InlineData("8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1", 404)]

@@ -99,7 +99,10 @@ internal static class EhrStatusEndpoints
             return Problem(ehrId.Problem);
         }
 
-        OpenEhrResult<VersionSelector> selector = VersionSelector.Read(context.Request, versionUid);
+        // /versioned_ehr_status/version/{version_uid} declares no version_at_time; /ehr_status/{version_uid} does.
+        OpenEhrResult<VersionSelector> selector = asVersion && versionUid is not null
+            ? VersionSelector.ByUid(versionUid)
+            : VersionSelector.Read(context.Request, versionUid);
         if (!selector.IsSuccess)
         {
             return Problem(selector.Problem);
