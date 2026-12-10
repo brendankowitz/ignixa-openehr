@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
+using System.Reflection;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Domain;
 using Microsoft.Extensions.DependencyInjection;
@@ -111,4 +113,63 @@ public sealed class ServerCompositionTests
 
         factory.StartupFailure().ShouldNotContain("secret value");
     }
+
+    // The setup binds setting by setting and rejects unknown keys, so an option added to OpenEhrApplicationOptions without
+    // a setting there could not be configured at all. Every public settable property, and every settable collection, is
+    // configured here with a value other than its default and must reach the bound instance.
+    [Fact]
+    public async Task GivenEveryPublicSettableApplicationOption_WhenConfigured_ThenTheSetupBindsEachOne()
+    {
+        var defaults = new OpenEhrApplicationOptions();
+        await using WebFactory factory = new();
+        List<(PropertyInfo Property, Action<object?> Check)> checks = [];
+        foreach (PropertyInfo property in typeof(OpenEhrApplicationOptions).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            string key = $"OpenEhr:Application:{property.Name}";
+            string text = $"{property.Name}.example";
+            bool settable = property.SetMethod?.IsPublic == true;
+            if (settable && property.PropertyType == typeof(int))
+            {
+                int value = (int)property.GetValue(defaults)! + 1;
+                factory.WithSetting(key, value.ToString(CultureInfo.InvariantCulture));
+                checks.Add((property, bound => bound.ShouldBe(value)));
+            }
+            else if (settable && property.PropertyType == typeof(string))
+            {
+                factory.WithSetting(key, text);
+                checks.Add((property, bound => bound.ShouldBe(text)));
+            }
+            else if (!settable && property.PropertyType == typeof(IDictionary<int, string>))
+            {
+                factory.WithSetting($"{key}:7", text);
+                checks.Add((property, bound => bound.ShouldBeAssignableTo<IDictionary<int, string>>().ShouldNotBeNull().ShouldContainKeyAndValue(7, text)));
+            }
+            else if (settable || IsCollection(property.PropertyType))
+            {
+                Assert.Fail($"{property.Name} ({property.PropertyType}) has no guard value: bind it in OpenEhrApplicationOptionsSetup and add its type here.");
+            }
+        }
+
+        using HttpClient client = factory.CreateClient();
+        OpenEhrApplicationOptions bound = factory.Services.GetRequiredService<IOptions<OpenEhrApplicationOptions>>().Value;
+
+        checks.Select(check => check.Property.Name).ShouldBe(
+        [
+            nameof(OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition),
+            nameof(OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand),
+            nameof(OpenEhrApplicationOptions.TemplateValidationMaxFindingsPerCommand),
+            nameof(OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand),
+            nameof(OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand),
+            nameof(OpenEhrApplicationOptions.DefaultSystemId),
+            nameof(OpenEhrApplicationOptions.TenantSystemIds),
+            nameof(OpenEhrApplicationOptions.DefaultCommitterName),
+        ], ignoreOrder: true);
+        foreach ((PropertyInfo property, Action<object?> check) in checks)
+        {
+            check(property.GetValue(bound));
+        }
+    }
+
+    private static bool IsCollection(Type type) =>
+        type.GetInterfaces().Append(type).Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICollection<>));
 }
