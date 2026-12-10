@@ -21,8 +21,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// </list>
 /// Every other id has the shape to round-trip percent-encoded: spaces, <c>%</c>, <c>?</c>, <c>#</c>, non-ASCII
 /// characters and surrogate pairs included. An accepted id is not guaranteed to fit the server's request-line limit
-/// (Kestrel's default is 8 KiB, and the encoded id counts against it); bounding template id length is left to the
-/// route's transport limits (task 18).
+/// (Kestrel's default is 8 KiB, and the encoded id counts against it, as does the rest of the target): upload bounds the
+/// id's UTF-8 length by <see cref="OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes"/>, which the route also reads.
 /// </summary>
 internal static class TemplateIdPathSegment
 {

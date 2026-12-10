@@ -340,6 +340,64 @@ public sealed class TemplateProvisioningTests
         (await GetAsync(TenantA, templateId)).Value.Template.ShouldBe(result.Value);
     }
 
+    // The id's UTF-8 byte length is bounded by OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes, which the get route reads
+    // too. Bytes, not characters: "éééé" is 4 characters and 8 bytes. A refusal is a fixed message that does not quote the
+    // id, before the store write and before the catalog is warmed.
+    [Theory]
+    [InlineData("abcdefgh")]
+    [InlineData("éééé")]
+    [InlineData("ab\uD83D\uDE00\u00E9")]
+    public async Task GivenTemplateIdOfExactlyTheByteLimit_WhenUploading_ThenItIsProvisioned(string templateId)
+    {
+        Encoding.UTF8.GetByteCount(templateId).ShouldBe(8);
+        var (upload, catalog) = UploadHandlerWithTemplateIdLimit(8);
+
+        OpenEhrResult<TemplateView> result = await upload.HandleAsync(
+            new UploadTemplateCommand(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId)), CancellationToken.None);
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : ((OpenEhrProblem.Invalid)result.Problem).Errors[0]);
+        result.Value.TemplateId.ShouldBe(templateId);
+        (await GetAsync(TenantA, templateId)).Value.Template.ShouldBe(result.Value);
+        (await catalog.GetAsync(TenantA, templateId, CancellationToken.None)).ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData("abcdefghi")]
+    [InlineData("ééééé")]
+    [InlineData("abcdefg\u00E9")]
+    [InlineData("abcdef\uD83D\uDE00")]
+    public async Task GivenTemplateIdOverTheByteLimit_WhenUploading_ThenInvalidWithAFixedMessageAndNothingIsStoredOrWarmed(string templateId)
+    {
+        Encoding.UTF8.GetByteCount(templateId).ShouldBeGreaterThan(8);
+        var (upload, catalog) = UploadHandlerWithTemplateIdLimit(8);
+
+        OpenEhrResult<TemplateView> result = await upload.HandleAsync(
+            new UploadTemplateCommand(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId)), CancellationToken.None);
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldBe("The template id is longer than the server accepts.");
+        error.ShouldNotContain(templateId);
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+        (await GetAsync(TenantA, templateId)).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        (await catalog.GetAsync(TenantA, templateId, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenDefaultOptions_WhenUploadingTemplateIdsAroundTheDefaultByteLimit_ThenOnly256BytesAreAccepted()
+    {
+        string atTheLimit = new('a', 256);
+        string overTheLimit = new('a', 257);
+
+        OpenEhrResult<TemplateView> refused = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), overTheLimit));
+        OpenEhrResult<TemplateView> accepted = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), atTheLimit));
+
+        refused.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The template id is longer than the server accepts."]);
+        (await _app.Templates.GetAsync(TenantA, overTheLimit, CancellationToken.None)).ShouldBeNull();
+        accepted.Value.TemplateId.ShouldBe(atTheLimit);
+        (await ListAsync(TenantA)).Value.ShouldHaveSingleItem().TemplateId.ShouldBe(atTheLimit);
+    }
+
     // The parser refuses a template id with surrounding whitespace, at its <value>'s position (line 39, position 6 of the
     // fixture), rather than trimming it: the id stored would not be the one the document names. The error quotes no id.
     [Theory]
@@ -411,7 +469,7 @@ public sealed class TemplateProvisioningTests
             + "<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>EVENT_CONTEXT</rm_type_name>"
             + $"<occurrences>{OptText.Interval(0, 1)}</occurrences><node_id/><target_path>context</target_path></children></attributes>");
         var store = new CountingTemplateStore(_app.Store);
-        var upload = new UploadTemplateHandler(store, _app.Time, new TemplateCatalog(store, _app.Options));
+        var upload = new UploadTemplateHandler(store, _app.Time, new TemplateCatalog(store, _app.Options), _app.Options);
         using var cancellation = new CancellationTokenSource();
         int uploadThread = Environment.CurrentManagedThreadId;
         bool canceledDuringParse = false;
@@ -603,6 +661,15 @@ public sealed class TemplateProvisioningTests
     {
         xml.ShouldStartWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
         return declaration + xml["<?xml version=\"1.0\" encoding=\"utf-8\"?>".Length..];
+    }
+
+    // An upload handler over the harness's store (so ListAsync and GetAsync see what it stores) and its own catalog, with
+    // the template id limit set to bytes; the harness's own handler, which provisions its fixture, keeps the default.
+    private (UploadTemplateHandler Upload, TemplateCatalog Catalog) UploadHandlerWithTemplateIdLimit(int bytes)
+    {
+        var options = new OpenEhrApplicationOptions { TemplateIdMaxUtf8Bytes = bytes };
+        var catalog = new TemplateCatalog(_app.Store, options);
+        return (new UploadTemplateHandler(_app.Store, _app.Time, catalog, options), catalog);
     }
 
     private Task<OpenEhrResult<TemplateView>> UploadAsync(TenantId tenantId, string optXml) =>
