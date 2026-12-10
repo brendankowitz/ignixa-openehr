@@ -42,11 +42,11 @@ internal static class ConstraintValue
 
     public static (string Code, string Message)? Check(
         object value, CObject constraint, Action<long> spendWork, bool acceptPatternText = false,
-        Action<string>? observeOptText = null, ICodeReferenceMembership? codeReferences = null) =>
+        Action<string>? observeOptText = null, TemplateValidationOptions? options = null) =>
         (constraint, value) switch
         {
             (CPrimitiveObject primitive, _) => CheckPrimitive(value, primitive.Item, spendWork, acceptPatternText, observeOptText),
-            (CCodePhrase { ReferenceSetUri: not null } reference, RmCodePhrase code) => CheckReference(reference, code, spendWork, codeReferences),
+            (CCodePhrase { ReferenceSetUri: not null } reference, RmCodePhrase code) => CheckReference(reference, code, spendWork, options),
             (CCodePhrase codes, RmCodePhrase code) => CheckCode(codes, code, spendWork),
             (CDvQuantity quantity, DvQuantity dv) => CheckQuantity(quantity, dv, spendWork),
             (CDvOrdinal ordinal, DvOrdinal dv) => CheckOrdinal(ordinal, dv, spendWork),
@@ -255,11 +255,17 @@ internal static class ConstraintValue
     }
 
     private static (string Code, string Message)? CheckReference(
-        CCodePhrase constraint, RmCodePhrase value, Action<long> spendWork, ICodeReferenceMembership? codeReferences)
+        CCodePhrase constraint, RmCodePhrase value, Action<long> spendWork, TemplateValidationOptions? options)
     {
         if (constraint.Reference is not { } reference)
         {
             return Unsupported("The code reference set has an unrecognized form.");
+        }
+
+        var codeReferences = options?.CodeReferenceMembership;
+        if (reference.IsValueSet && codeReferences is null && options?.ValueSetMembershipPolicy != ValueSetMembershipPolicy.LexicalOnly)
+        {
+            return Unsupported("A membership provider is required to validate the code reference set.");
         }
 
         if (CheckCode(constraint, value, spendWork) is { } failure)

@@ -22,6 +22,7 @@ public class KdsLaborberichtTests
     private static readonly string FixtureDirectory = Path.Combine(AppContext.BaseDirectory, "kds-laborbericht");
 
     private static readonly OperationalTemplate Lab = Load();
+    private static readonly TemplateValidationOptions LexicalOptions = new() { ValueSetMembershipPolicy = ValueSetMembershipPolicy.LexicalOnly };
 
     [Fact]
     public void GivenTheVendoredLabReport_WhenFindingEveryNodePath_ThenItReturnsAllDeclaredAlternativesInOrder()
@@ -117,14 +118,14 @@ public class KdsLaborberichtTests
     }
 
     [Fact]
-    public void GivenTheVendoredLabGoldens_WhenValidating_ThenTheDefaultCodeReferencePolicyAcceptsThem()
+    public void GivenTheVendoredLabGoldens_WhenValidatingLexically_ThenTheCodeReferencePolicyAcceptsThem()
     {
         var paths = Directory.GetFiles(FixtureDirectory, "Composition-mii-*.json");
         paths.Length.ShouldBe(10);
         foreach (var path in paths.Append(Path.Combine(FixtureDirectory, "Composition_Laborbericht_bundle.json")))
         {
             var composition = OpenEhrJson.Deserialize<Composition>(File.ReadAllBytes(path));
-            TemplateValidator.Validate(composition, Lab).ShouldBeEmpty(Path.GetFileName(path));
+            TemplateValidator.Validate(composition, Lab, LexicalOptions).ShouldBeEmpty(Path.GetFileName(path));
         }
     }
 
@@ -137,7 +138,7 @@ public class KdsLaborberichtTests
         var composition = OpenEhrJson.Deserialize<Composition>(
             System.Text.Encoding.UTF8.GetBytes(json.Replace(StatusValueSet, "http://hl7.org/fhir/ValueSet/observation-status", StringComparison.Ordinal)));
 
-        var issue = TemplateValidator.Validate(composition, Lab).ShouldHaveSingleItem();
+        var issue = TemplateValidator.Validate(composition, Lab, LexicalOptions).ShouldHaveSingleItem();
         (issue.Path, issue.Code).ShouldBe((ReportStatusCode, "code-phrase"));
     }
 

@@ -183,7 +183,14 @@ Any other text (including a value-set URL with a version `|` or extra query para
 `Reference` is `null` and every code reaching the constraint gets `unsupported-constraint`, with or without a host.
 Nothing is guessed from it.
 
-For a recognized reference and an `RM` `CODE_PHRASE`, the checks run in this order and stop at the first failure:
+**No-provider policy.** By default (`ValueSetMembershipPolicy.RequireProvider`), an applicable value-set
+reference without a membership provider reports `unsupported-constraint`. Callers that deliberately
+need terminology and syntax checks only (for example, during conversion) can set
+`TemplateValidationOptions.ValueSetMembershipPolicy` to `ValueSetMembershipPolicy.LexicalOnly`.
+That check does not establish set membership. A configured provider is used under either policy;
+`terminology:{id}` references are unaffected by this policy.
+
+For a supported reference and an `RM` `CODE_PHRASE`, the checks run in this order and stop at the first failure:
 
 1. Existing code-phrase checks: non-empty `terminology_id` and `code_string`, plus any explicit
    `TerminologyId` or code list on the constraint (`code-phrase`).
@@ -193,7 +200,7 @@ For a recognized reference and an `RM` `CODE_PHRASE`, the checks run in this ord
 3. Code syntax: `code_string` must follow the repository's FHIR code convention (the same rule as the FHIR
    converter): non-empty, no leading, trailing or repeated spaces, single U+0020 as the only whitespace, and no
    control characters. Otherwise `code-phrase`, "not a well-formed code".
-4. Membership: without a host nothing more is checked; **by default code-set membership is not verified**.
+4. Membership: if a host provider is configured, it must affirm membership.
 
 A value of any other RM type is reported as an incompatible specialized constraint, as for other specialized constraints.
 

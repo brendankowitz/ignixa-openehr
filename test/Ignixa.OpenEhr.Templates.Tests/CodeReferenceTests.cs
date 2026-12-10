@@ -18,6 +18,23 @@ public class CodeReferenceTests
     private const string Snomed = "terminology:SNOMED-CT";
     private const string Status = "http://hl7.org/fhir/ValueSet/diagnostic-report-status";
     private const string StatusReference = "ValueSet/$expand?url=" + Status;
+    private static readonly TemplateValidationOptions LexicalOptions = new() { ValueSetMembershipPolicy = ValueSetMembershipPolicy.LexicalOnly };
+
+    [Theory]
+    [InlineData(ValueSetMembershipPolicy.RequireProvider)]
+    [InlineData((ValueSetMembershipPolicy)99)]
+    public void GivenAValueSetWithoutAProvider_WhenLexicalOnlyIsNotSelected_ThenMembershipIsUnsupported(ValueSetMembershipPolicy policy)
+    {
+        var (template, composition) = Host(StatusReference, Status, "final");
+
+        var issue = (policy == ValueSetMembershipPolicy.RequireProvider
+            ? TemplateValidator.Validate(composition, template)
+            : TemplateValidator.Validate(composition, template, new() { ValueSetMembershipPolicy = policy })).ShouldHaveSingleItem();
+
+        (issue.Path, issue.Code).ShouldBe((CodePath, "unsupported-constraint"));
+        issue.Message.ShouldNotContain(Status);
+        issue.Message.ShouldNotContain("final");
+    }
 
     [Theory]
     [InlineData(Snomed, "SNOMED-CT", "985571", null)]
@@ -44,7 +61,11 @@ public class CodeReferenceTests
     {
         var (template, composition) = Host(reference, terminology, code);
 
-        Codes(TemplateValidator.Validate(composition, template)).ShouldBe(finding is null ? [] : [finding]);
+        Codes(TemplateValidator.Validate(composition, template, LexicalOptions)).ShouldBe(finding is null ? [] : [finding]);
+        if (reference == Snomed)
+        {
+            Codes(TemplateValidator.Validate(composition, template)).ShouldBe(finding is null ? [] : [finding]);
+        }
     }
 
     [Theory]
@@ -85,16 +106,19 @@ public class CodeReferenceTests
     }
 
     [Theory]
-    [InlineData(CodeMembership.Member, null)]
-    [InlineData(CodeMembership.NotMember, "code-phrase")]
-    [InlineData(CodeMembership.Unknown, "unsupported-constraint")]
-    [InlineData((CodeMembership)99, "unsupported-constraint")]
-    public void GivenAHost_WhenItAnswers_ThenOnlyMemberPassesAndEverythingElseFailsClosed(CodeMembership answer, string? finding)
+    [InlineData(CodeMembership.Member, null, ValueSetMembershipPolicy.RequireProvider)]
+    [InlineData(CodeMembership.NotMember, "code-phrase", ValueSetMembershipPolicy.RequireProvider)]
+    [InlineData(CodeMembership.Unknown, "unsupported-constraint", ValueSetMembershipPolicy.RequireProvider)]
+    [InlineData((CodeMembership)99, "unsupported-constraint", ValueSetMembershipPolicy.RequireProvider)]
+    [InlineData(CodeMembership.Unknown, "unsupported-constraint", ValueSetMembershipPolicy.LexicalOnly)]
+    public void GivenAHost_WhenItAnswers_ThenOnlyMemberPassesAndEverythingElseFailsClosed(
+        CodeMembership answer, string? finding, ValueSetMembershipPolicy policy)
     {
         var (template, composition) = Host(StatusReference, Status, "final");
         var membership = new Membership(answer);
 
-        var findings = TemplateValidator.Validate(composition, template, new() { CodeReferenceMembership = membership });
+        var findings = TemplateValidator.Validate(composition, template,
+            new() { CodeReferenceMembership = membership, ValueSetMembershipPolicy = policy });
 
         Codes(findings).ShouldBe(finding is null ? [] : [finding]);
         var call = membership.Calls.ShouldHaveSingleItem();
@@ -121,8 +145,9 @@ public class CodeReferenceTests
         var (template, composition) = Host(StatusReference, "secret-terminology", "secret code ");
         var other = Host(StatusReference, Status, "secret-code");
 
-        var mismatch = TemplateValidator.Validate(composition, template).ShouldHaveSingleItem();
-        var syntax = TemplateValidator.Validate(Host(StatusReference, Status, "secret code ").Composition, template).ShouldHaveSingleItem();
+        var mismatch = TemplateValidator.Validate(composition, template, LexicalOptions).ShouldHaveSingleItem();
+        var syntax = TemplateValidator.Validate(Host(StatusReference, Status, "secret code ").Composition, template, LexicalOptions)
+            .ShouldHaveSingleItem();
         var notMember = TemplateValidator.Validate(other.Composition, other.Template,
             new() { CodeReferenceMembership = new Membership(CodeMembership.NotMember) }).ShouldHaveSingleItem();
         var unknown = TemplateValidator.Validate(other.Composition, other.Template,
@@ -143,7 +168,7 @@ public class CodeReferenceTests
         // report that instead of the work limit.
         var (template, composition) = Host(StatusReference, Status, " " + new string('x', 1_000_000));
 
-        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 1_000 }).ShouldHaveSingleItem();
+        var issue = TemplateValidator.Validate(composition, template, LexicalOptions with { MaxWorkUnits = 1_000 }).ShouldHaveSingleItem();
 
         issue.Message.ShouldBe(WorkLimitMessage);
     }
@@ -227,7 +252,8 @@ public class CodeReferenceTests
         while (low < high)
         {
             var middle = low + ((high - low) / 2);
-            var exhausted = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = middle, CodeReferenceMembership = membership })
+            var exhausted = TemplateValidator.Validate(composition, template,
+                LexicalOptions with { MaxWorkUnits = middle, CodeReferenceMembership = membership })
                 .Any(issue => issue.Message == WorkLimitMessage);
             if (exhausted)
             {
