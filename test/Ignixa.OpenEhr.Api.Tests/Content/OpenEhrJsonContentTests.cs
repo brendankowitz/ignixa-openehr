@@ -154,6 +154,27 @@ public sealed class OpenEhrJsonContentTests
         exception.StatusCode.ShouldBe(StatusCodes.Status413PayloadTooLarge);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenAnUndeclaredBodyOverTheJsonLimit_WhenRead_ThenPayloadTooLargeWithoutReadingTheWholeBody(bool hasRaisedServerLimit)
+    {
+        var stream = new CountingStream(totalLength: 10_000_000);
+        HttpRequest request = Request(stream);
+        if (hasRaisedServerLimit)
+        {
+            request.HttpContext.Features.Set<IHttpMaxRequestBodySizeFeature>(new BodySizeFeature(100L * 1024 * 1024));
+        }
+
+        var options = new OpenEhrApiOptions { MaxJsonBodyBytes = 1000 };
+
+        BadHttpRequestException exception = await Should.ThrowAsync<BadHttpRequestException>(
+            () => OpenEhrJsonContent.ReadAsync<DvText>(request, options, CancellationToken.None));
+
+        exception.StatusCode.ShouldBe(StatusCodes.Status413PayloadTooLarge);
+        stream.BytesRead.ShouldBeLessThanOrEqualTo(options.MaxJsonBodyBytes + 1);
+    }
+
     [Fact]
     public async Task GivenAnEmptyBody_WhenReadAsOptional_ThenNoResult()
     {
@@ -209,10 +230,13 @@ public sealed class OpenEhrJsonContentTests
     }
 
     // A body with no server limit feature.
-    private static HttpRequest Request(string body)
+    private static HttpRequest Request(string body) =>
+        Request(new MemoryStream(Encoding.UTF8.GetBytes(body)));
+
+    private static HttpRequest Request(Stream body)
     {
         var context = new DefaultHttpContext();
-        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+        context.Request.Body = body;
 
         return context.Request;
     }
@@ -242,5 +266,49 @@ public sealed class OpenEhrJsonContentTests
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("The body was read.");
+    }
+
+    private sealed class CountingStream(long totalLength) : Stream
+    {
+        public long BytesRead { get; private set; }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            int count = (int)Math.Min(buffer.Length, totalLength - BytesRead);
+            buffer[..count].Clear();
+            BytesRead += count;
+
+            return count;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return ValueTask.FromResult(Read(buffer.Span));
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override void Flush() => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }
