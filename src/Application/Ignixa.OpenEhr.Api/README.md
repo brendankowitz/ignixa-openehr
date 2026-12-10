@@ -78,6 +78,10 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 Template upload is authenticated and tenant-authorized like every tenant route; it is never anonymous.
 
+The list ignores the spec's optional filter and paging query parameters (`filter_template_id`, `concept`,
+`filter_version`, `offset`, `fetch` in the pinned OpenAPI): they are not supported yet, and the full list of the
+tenant's templates is returned whatever they say. Supporting them is a tracked follow-up.
+
 ### Template encoding
 
 - **Upload.** The body is read as bytes, at most `MaxTemplateUploadBytes` + 1 (a larger body is 413 and is never
@@ -165,3 +169,18 @@ exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and ar
 that no longer reads (`OperationalTemplateParseException`, `XmlException` or `EncoderFallbackException` escaping a
 handler or the template encoder) answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at
 Error; the body never carries the reason, which quotes the OPT.
+
+That mapping applies to any `XmlException` or `EncoderFallbackException` that escapes, whatever its source. So an
+endpoint that parses or encodes client-supplied XML must catch its own XML errors and answer 400 (as template upload
+does: the Application reports an unparsable OPT as `Invalid`); letting one escape would answer the fixed stored-template
+500 for a client error.
+
+## Deviations from the specification
+
+- `openehr-audit-details`: `committer.external_ref.id` must be a `HIER_OBJECT_ID` (a UID with an optional `::`
+  extension). The RM types `PARTY_REF.id` as `OBJECT_ID`, which also admits `GENERIC_ID` and the other subtypes; any
+  other id is 400.
+- `GET /definition/template/adl1.4`: the optional filter and paging parameters are ignored, and the full list is
+  returned (see [Definition endpoints](#definition-endpoints)).
+- A template id containing `/` cannot be addressed by `GET /definition/template/adl1.4/{template_id}` (see
+  [Definition endpoints](#definition-endpoints)).
