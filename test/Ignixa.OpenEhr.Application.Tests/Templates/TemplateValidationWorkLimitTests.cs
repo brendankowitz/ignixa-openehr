@@ -67,7 +67,7 @@ public sealed class TemplateValidationWorkLimitTests
         EhrView ehr = await app.CreateEhrAsync(Tenant);
         var store = new CountingTemplateStore(app.Store);
         var handler = new CommitContributionHandler(
-            app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store));
+            app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store, app.Options));
         Composition later = PersistentCategory(OpenEhrTestRm.Composition("Later"));
         later.ArchetypeDetails!.TemplateId = new TemplateId { Value = laterTemplateId };
         Composition untemplated = OpenEhrTestRm.Composition("Untemplated");
@@ -188,7 +188,7 @@ public sealed class TemplateValidationWorkLimitTests
         using var cancellation = new CancellationTokenSource();
         var handler = new CreateCompositionHandler(
             app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time,
-            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation)));
+            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation), app.Options));
         int commits = app.UnitOfWork.Commits.Count;
 
         await Should.ThrowAsync<OperationCanceledException>(() => handler.HandleAsync(
@@ -205,7 +205,7 @@ public sealed class TemplateValidationWorkLimitTests
         using var cancellation = new CancellationTokenSource();
         var handler = new CommitContributionHandler(
             app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time,
-            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation)));
+            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation), app.Options));
         int commits = app.UnitOfWork.Commits.Count;
 
         await Should.ThrowAsync<OperationCanceledException>(() => handler.HandleAsync(
@@ -216,6 +216,39 @@ public sealed class TemplateValidationWorkLimitTests
                 AuditInput.Empty),
             cancellation.Token));
 
+        app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    // The token is canceled after the template lookup has returned the template and before the code after it runs: the
+    // gate's continuation after the lookup is the first posted to the synchronization context (the catalog's own wait
+    // never resumes on it), which holds it until then. Only the validator, which the gate calls next, can observe the
+    // cancellation; the COMPOSITION breaks its template, so a validator not given the request's token would answer 422.
+    [Fact]
+    public async Task GivenRequestCanceledAfterItsTemplateWasLookedUp_WhenCreatingACompositionBreakingIt_ThenTheValidatorEndsItAsOperationCanceled()
+    {
+        TimeSpan guard = TimeSpan.FromSeconds(30);
+        var app = new ApplicationHarness();
+        EhrView ehr = await app.CreateEhrAsync(Tenant);
+        var store = new CountingTemplateStore(app.Store);
+        var readReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Gate = readReleased.Task;
+        var handler = new CreateCompositionHandler(
+            app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store, app.Options));
+        using var cancellation = new CancellationTokenSource();
+        var context = new QueueingSynchronizationContext();
+        int commits = app.UnitOfWork.Commits.Count;
+        Task<OpenEhrResult<VersionView>> creating = context.Run(() => handler.HandleAsync(
+            new CreateCompositionCommand(Tenant, ehr.EhrId, PersistentCategory(OpenEhrTestRm.Composition()), AuditInput.Empty), cancellation.Token));
+        creating.IsCompleted.ShouldBeFalse();
+
+        readReleased.SetResult();
+        System.Action afterLookup = await context.NextAsync(guard);
+        store.Reads.ShouldBe([(Tenant, OpenEhrTestRm.TemplateId)]);
+        await cancellation.CancelAsync();
+        afterLookup();
+        await context.RunUntilCompletedAsync(creating, guard);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => creating);
         app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 

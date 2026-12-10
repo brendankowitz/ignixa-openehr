@@ -18,9 +18,13 @@ public sealed class SynchronouslyBlockingTemplateStore(ITemplateStore inner, Man
     : ITemplateStore
 {
     private readonly ConcurrentQueue<(TenantId TenantId, string TemplateId)> _reads = new();
+    private readonly ConcurrentQueue<int> _readingThreads = new();
 
     /// <summary>Gets every read so far, in the order they began.</summary>
     public IReadOnlyCollection<(TenantId TenantId, string TemplateId)> Reads => _reads;
+
+    /// <summary>Gets the managed thread id of the thread that called each read so far, in the order they began.</summary>
+    public IReadOnlyCollection<int> ReadingThreads => _readingThreads;
 
     /// <summary>Gets the event set once a read is blocked.</summary>
     public ManualResetEventSlim Entered => entered;
@@ -35,6 +39,7 @@ public sealed class SynchronouslyBlockingTemplateStore(ITemplateStore inner, Man
     public Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken)
     {
         _reads.Enqueue((tenantId, templateId));
+        _readingThreads.Enqueue(Environment.CurrentManagedThreadId);
         entered.Set();
         release.Wait(CancellationToken.None);
         return inner.GetAsync(tenantId, templateId, cancellationToken);

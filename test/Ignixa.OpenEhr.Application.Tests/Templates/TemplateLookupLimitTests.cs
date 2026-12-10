@@ -37,7 +37,7 @@ public sealed class TemplateLookupLimitTests
     {
         _store = new CountingTemplateStore(_app.Store);
         _handler = new CommitContributionHandler(
-            _app.Store, _app.Store, _app.Store, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time, new TemplateCatalog(_store));
+            _app.Store, _app.Store, _app.Store, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time, new TemplateCatalog(_store, _app.Options));
         foreach (string templateId in (string[])[First, Second, Third])
         {
             _app.UploadTemplate
