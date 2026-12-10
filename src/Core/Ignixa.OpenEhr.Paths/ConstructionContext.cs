@@ -23,6 +23,9 @@ public sealed record ConstructionContext(
     DvCodedText? Setting,
     string? TemplateId)
 {
+    /// <summary>Optional facility used when there is no explicit facility write.</summary>
+    public PartyIdentified? HealthCareFacility { get; init; }
+
     /// <summary>
     /// The encoding supplied to entries with no explicit encoding write. Null (the default) requires
     /// each entry's encoding to be written explicitly. To opt into UTF-8, supply a code phrase with
