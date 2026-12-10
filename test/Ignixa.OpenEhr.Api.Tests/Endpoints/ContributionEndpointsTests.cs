@@ -7,6 +7,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Api.Errors;
@@ -336,6 +337,42 @@ public sealed class ContributionEndpointsTests
         // 500 versions pass the bound and the envelope is read on, to its missing audit.
         await ShouldBeInvalidAsync(atBound, "audit is required.");
         await ShouldBeInvalidAsync(overBound, "versions has more than 500 items.");
+    }
+
+    // The body limit comes before the versions bound: an over-limit body is refused before it is buffered, so its versions
+    // are never counted.
+    [Fact]
+    public async Task GivenABodyOverTheJsonBodyLimitWithMoreVersionsThanTheBound_WhenPosted_Then413AndNothingIsSent()
+    {
+        ConcurrentQueue<object> requests = new();
+        string body = $$"""{"versions":[{{string.Join(',', Enumerable.Repeat("{}", 4))}}],"audit":null}""";
+        await using OpenEhrFactory factory = Factory()
+            .WithSetting("OpenEhr:Api:MaxContributionVersions", "3")
+            .WithSetting("OpenEhr:Api:MaxJsonBodyBytes", (body.Length - 1).ToString(CultureInfo.InvariantCulture))
+            .WithServerBodyLimit(100L * 1024 * 1024)
+            .WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        (await response.ShouldBeOpenEhrErrorAsync(413)).ShouldBe("Payload Too Large");
+        requests.OfType<CommitContributionCommand>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenABodyOfExactlyTheJsonBodyLimit_WhenPosted_Then201()
+    {
+        string body = Contributions.Body([Contributions.Create(Compositions.Evaluation)]);
+        await using OpenEhrFactory factory = Factory()
+            .WithSetting("OpenEhr:Api:MaxJsonBodyBytes", Encoding.UTF8.GetByteCount(body).ToString(CultureInfo.InvariantCulture))
+            .WithServerBodyLimit(100L * 1024 * 1024);
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
     }
 
     // A second versions attribute, or one whose name is escaped, is counted too: the bound cannot be passed by spelling.

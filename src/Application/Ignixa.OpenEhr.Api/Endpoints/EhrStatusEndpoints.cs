@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Api.Errors;
@@ -18,6 +19,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Options;
 
 namespace Ignixa.OpenEhr.Api.Endpoints;
 
@@ -133,6 +135,7 @@ internal static class EhrStatusEndpoints
         HttpContext context,
         TenantContext tenant,
         IMediator mediator,
+        IOptions<OpenEhrApiOptions> options,
         CancellationToken cancellationToken)
     {
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
@@ -153,7 +156,7 @@ internal static class EhrStatusEndpoints
             return Problem(audit.Problem);
         }
 
-        OpenEhrResult<EhrStatus> status = await OpenEhrJsonContent.ReadAsync<EhrStatus>(context.Request, cancellationToken);
+        OpenEhrResult<EhrStatus> status = await OpenEhrJsonContent.ReadAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
         if (!status.IsSuccess)
         {
             return Problem(status.Problem);

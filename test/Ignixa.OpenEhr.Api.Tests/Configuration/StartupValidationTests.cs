@@ -92,6 +92,32 @@ public sealed class StartupValidationTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("104857601")]
+    public void GivenAJsonBodyLimitOutOfRange_WhenHostStarts_ThenFailsNamingTheSettingAndItsRange(string value)
+    {
+        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:MaxJsonBodyBytes", value);
+
+        string message = StartupFailure(factory);
+
+        message.ShouldContain("OpenEhr:Api:MaxJsonBodyBytes must be between 1 and 104857600 bytes");
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("104857600")]
+    public async Task GivenAJsonBodyLimitAtItsRangeEnds_WhenHostStarts_ThenStarts(string value)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:MaxJsonBodyBytes", value);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/health/live");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
     [Fact]
     public void GivenBothApiLimitsOutOfRange_WhenHostStarts_ThenTheFailureNamesBoth()
     {

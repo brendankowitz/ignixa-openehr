@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Api.Errors;
@@ -18,6 +19,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Options;
 
 namespace Ignixa.OpenEhr.Api.Endpoints;
 
@@ -56,6 +58,7 @@ internal static class CompositionEndpoints
         HttpContext context,
         TenantContext tenant,
         IMediator mediator,
+        IOptions<OpenEhrApiOptions> options,
         CancellationToken cancellationToken)
     {
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
@@ -70,7 +73,7 @@ internal static class CompositionEndpoints
             return Problem(audit.Problem);
         }
 
-        OpenEhrResult<Composition> content = await OpenEhrJsonContent.ReadAsync<Composition>(context.Request, cancellationToken);
+        OpenEhrResult<Composition> content = await OpenEhrJsonContent.ReadAsync<Composition>(context.Request, options.Value, cancellationToken);
         if (!content.IsSuccess)
         {
             return Problem(content.Problem);
@@ -122,6 +125,7 @@ internal static class CompositionEndpoints
         HttpContext context,
         TenantContext tenant,
         IMediator mediator,
+        IOptions<OpenEhrApiOptions> options,
         CancellationToken cancellationToken)
     {
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
@@ -148,7 +152,7 @@ internal static class CompositionEndpoints
             return Problem(audit.Problem);
         }
 
-        OpenEhrResult<Composition> content = await OpenEhrJsonContent.ReadAsync<Composition>(context.Request, cancellationToken);
+        OpenEhrResult<Composition> content = await OpenEhrJsonContent.ReadAsync<Composition>(context.Request, options.Value, cancellationToken);
         if (!content.IsSuccess)
         {
             return Problem(content.Problem);

@@ -31,6 +31,13 @@ public sealed class OpenEhrApiOptionsValidator : IValidateOptions<OpenEhrApiOpti
                 $"{OpenEhrApiOptions.SectionName}:{nameof(OpenEhrApiOptions.MaxContributionVersions)} must be between 1 and {OpenEhrApiOptions.MaxContributionVersionsLimit}."));
         }
 
+        if (options.MaxJsonBodyBytes is < 1 or > OpenEhrApiOptions.MaxJsonBodyBytesLimit)
+        {
+            failures.Add(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{OpenEhrApiOptions.SectionName}:{nameof(OpenEhrApiOptions.MaxJsonBodyBytes)} must be between 1 and {OpenEhrApiOptions.MaxJsonBodyBytesLimit} bytes."));
+        }
+
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

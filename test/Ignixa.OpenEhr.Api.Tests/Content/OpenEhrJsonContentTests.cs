@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text;
+using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Rm;
@@ -15,12 +16,21 @@ namespace Ignixa.OpenEhr.Api.Tests.Content;
 
 public sealed class OpenEhrJsonContentTests
 {
+    private const string Hello = """{"_type":"DV_TEXT","value":"hello"}""";
+    private const long HelloBytes = 35;
+
+    private static readonly OpenEhrApiOptions DefaultOptions = new();
+
+    [Fact]
+    public void GivenTheHelloBody_WhenMeasured_ThenItIsAsLongAsTheLimitTestsAssume() =>
+        ((long)Encoding.UTF8.GetByteCount(Hello)).ShouldBe(HelloBytes);
+
     [Fact]
     public async Task GivenCanonicalJsonOfTheExpectedType_WhenRead_ThenTheRmObjectIsReturned()
     {
         HttpRequest request = Request("""{"_type":"DV_TEXT","value":"hello"}""");
 
-        OpenEhrResult<DvText> result = await OpenEhrJsonContent.ReadAsync<DvText>(request, CancellationToken.None);
+        OpenEhrResult<DvText> result = await OpenEhrJsonContent.ReadAsync<DvText>(request, DefaultOptions, CancellationToken.None);
 
         result.Value.Value.ShouldBe("hello");
     }
@@ -36,7 +46,7 @@ public sealed class OpenEhrJsonContentTests
     {
         HttpRequest request = Request(body);
 
-        OpenEhrResult<DvText> result = await OpenEhrJsonContent.ReadAsync<DvText>(request, CancellationToken.None);
+        OpenEhrResult<DvText> result = await OpenEhrJsonContent.ReadAsync<DvText>(request, DefaultOptions, CancellationToken.None);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
             .ShouldBe([$"The request body is not canonical JSON for a DV_TEXT (at {path})."]);
@@ -47,7 +57,7 @@ public sealed class OpenEhrJsonContentTests
     {
         HttpRequest request = Request("""{"_type":"DV_TEXT","value":["secret-value-123"]}""");
 
-        OpenEhrResult<DvText> result = await OpenEhrJsonContent.ReadAsync<DvText>(request, CancellationToken.None);
+        OpenEhrResult<DvText> result = await OpenEhrJsonContent.ReadAsync<DvText>(request, DefaultOptions, CancellationToken.None);
 
         string.Join(" ", result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors).ShouldNotContain("secret-value-123");
     }
@@ -58,7 +68,7 @@ public sealed class OpenEhrJsonContentTests
     {
         HttpRequest request = Request("""{"_type":"TRANSLATION_DETAILS","other_details":{"patient-secret":7}}""");
 
-        OpenEhrResult<TranslationDetails> result = await OpenEhrJsonContent.ReadAsync<TranslationDetails>(request, CancellationToken.None);
+        OpenEhrResult<TranslationDetails> result = await OpenEhrJsonContent.ReadAsync<TranslationDetails>(request, DefaultOptions, CancellationToken.None);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
             .ShouldBe(["The request body is not canonical JSON for a TRANSLATION_DETAILS (at /other_details)."]);
@@ -77,7 +87,7 @@ public sealed class OpenEhrJsonContentTests
 
         HttpRequest request = Request(body);
 
-        OpenEhrResult<Cluster> result = await OpenEhrJsonContent.ReadAsync<Cluster>(request, CancellationToken.None);
+        OpenEhrResult<Cluster> result = await OpenEhrJsonContent.ReadAsync<Cluster>(request, DefaultOptions, CancellationToken.None);
 
         string path = string.Concat(Enumerable.Repeat("/items[0]", 28));
         path.Length.ShouldBe(252);
@@ -86,12 +96,60 @@ public sealed class OpenEhrJsonContentTests
     }
 
     [Fact]
-    public async Task GivenABodyLargerThanTheServerBodyLimit_WhenRead_ThenAPayloadTooLargeRequestException()
+    public async Task GivenABodyOverAServerBodyLimitBelowTheJsonLimit_WhenRead_ThenAPayloadTooLargeRequestException()
     {
-        HttpRequest request = Request("""{"_type":"DV_TEXT","value":"hello"}""", maxRequestBodySize: 10);
+        HttpRequest request = Request(Hello, serverLimit: 10);
 
         BadHttpRequestException exception = await Should.ThrowAsync<BadHttpRequestException>(
-            () => OpenEhrJsonContent.ReadAsync<DvText>(request, CancellationToken.None));
+            () => OpenEhrJsonContent.ReadAsync<DvText>(request, DefaultOptions, CancellationToken.None));
+
+        exception.StatusCode.ShouldBe(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    // A host without the feature, or with its limit off, leaves the JSON limit; one that raised its limit (for template
+    // uploads) does not raise it.
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(true, 100L * 1024 * 1024)]
+    public async Task GivenNoLowerServerBodyLimit_WhenABodyOverTheJsonLimitIsRead_ThenAPayloadTooLargeRequestException(bool hasFeature, long? serverLimit)
+    {
+        HttpRequest required = hasFeature ? Request(Hello, serverLimit) : Request(Hello);
+        HttpRequest optional = hasFeature ? Request(Hello, serverLimit) : Request(Hello);
+        var options = new OpenEhrApiOptions { MaxJsonBodyBytes = HelloBytes - 1 };
+
+        BadHttpRequestException requiredException = await Should.ThrowAsync<BadHttpRequestException>(
+            () => OpenEhrJsonContent.ReadAsync<DvText>(required, options, CancellationToken.None));
+        BadHttpRequestException optionalException = await Should.ThrowAsync<BadHttpRequestException>(
+            () => OpenEhrJsonContent.ReadOptionalAsync<DvText>(optional, options, CancellationToken.None));
+
+        requiredException.StatusCode.ShouldBe(StatusCodes.Status413PayloadTooLarge);
+        optionalException.StatusCode.ShouldBe(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    [Theory]
+    [InlineData(HelloBytes, null)]
+    [InlineData(OpenEhrApiOptions.DefaultMaxJsonBodyBytes, HelloBytes)]
+    public async Task GivenABodyOfExactlyTheEffectiveLimit_WhenRead_ThenItIsRead(long jsonLimit, long? serverLimit)
+    {
+        HttpRequest request = Request(Hello, serverLimit);
+
+        OpenEhrResult<DvText> result = await OpenEhrJsonContent.ReadAsync<DvText>(
+            request, new OpenEhrApiOptions { MaxJsonBodyBytes = jsonLimit }, CancellationToken.None);
+
+        result.Value.Value.ShouldBe("hello");
+    }
+
+    // The limit is applied before anything is buffered: a declared length over it is refused without reading a byte.
+    [Fact]
+    public async Task GivenADeclaredContentLengthOverTheJsonLimit_WhenRead_ThenAPayloadTooLargeRequestExceptionWithoutReadingTheBody()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.ContentLength = 11;
+        context.Request.Body = new UnreadableStream();
+
+        BadHttpRequestException exception = await Should.ThrowAsync<BadHttpRequestException>(
+            () => OpenEhrJsonContent.ReadAsync<DvText>(context.Request, new OpenEhrApiOptions { MaxJsonBodyBytes = 10 }, CancellationToken.None));
 
         exception.StatusCode.ShouldBe(StatusCodes.Status413PayloadTooLarge);
     }
@@ -101,7 +159,7 @@ public sealed class OpenEhrJsonContentTests
     {
         HttpRequest request = Request(string.Empty);
 
-        OpenEhrResult<DvText>? result = await OpenEhrJsonContent.ReadOptionalAsync<DvText>(request, CancellationToken.None);
+        OpenEhrResult<DvText>? result = await OpenEhrJsonContent.ReadOptionalAsync<DvText>(request, DefaultOptions, CancellationToken.None);
 
         result.ShouldBeNull();
     }
@@ -114,7 +172,7 @@ public sealed class OpenEhrJsonContentTests
     {
         HttpRequest request = Request(body);
 
-        OpenEhrResult<DvText>? result = await OpenEhrJsonContent.ReadOptionalAsync<DvText>(request, CancellationToken.None);
+        OpenEhrResult<DvText>? result = await OpenEhrJsonContent.ReadOptionalAsync<DvText>(request, DefaultOptions, CancellationToken.None);
 
         if (error is null)
         {
@@ -127,12 +185,12 @@ public sealed class OpenEhrJsonContentTests
     }
 
     [Fact]
-    public async Task GivenAnOptionalBodyLargerThanTheServerBodyLimit_WhenRead_ThenAPayloadTooLargeRequestException()
+    public async Task GivenAnOptionalBodyOverAServerBodyLimitBelowTheJsonLimit_WhenRead_ThenAPayloadTooLargeRequestException()
     {
-        HttpRequest request = Request("""{"_type":"DV_TEXT","value":"hello"}""", maxRequestBodySize: 10);
+        HttpRequest request = Request(Hello, serverLimit: 10);
 
         BadHttpRequestException exception = await Should.ThrowAsync<BadHttpRequestException>(
-            () => OpenEhrJsonContent.ReadOptionalAsync<DvText>(request, CancellationToken.None));
+            () => OpenEhrJsonContent.ReadOptionalAsync<DvText>(request, DefaultOptions, CancellationToken.None));
 
         exception.StatusCode.ShouldBe(StatusCodes.Status413PayloadTooLarge);
     }
@@ -150,16 +208,22 @@ public sealed class OpenEhrJsonContentTests
         Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray()).ShouldBe("""{"_type":"DV_TEXT","value":"café +05:30"}""");
     }
 
-    private static HttpRequest Request(string body, long? maxRequestBodySize = null)
+    // A body with no server limit feature.
+    private static HttpRequest Request(string body)
     {
         var context = new DefaultHttpContext();
         context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
-        if (maxRequestBodySize is not null)
-        {
-            context.Features.Set<IHttpMaxRequestBodySizeFeature>(new BodySizeFeature(maxRequestBodySize));
-        }
 
         return context.Request;
+    }
+
+    // A body whose server reports serverLimit (null: its limit is off).
+    private static HttpRequest Request(string body, long? serverLimit)
+    {
+        HttpRequest request = Request(body);
+        request.HttpContext.Features.Set<IHttpMaxRequestBodySizeFeature>(new BodySizeFeature(serverLimit));
+
+        return request;
     }
 
     private sealed class BodySizeFeature(long? maxRequestBodySize) : IHttpMaxRequestBodySizeFeature
@@ -167,5 +231,16 @@ public sealed class OpenEhrJsonContentTests
         public bool IsReadOnly => true;
 
         public long? MaxRequestBodySize { get; set; } = maxRequestBodySize;
+    }
+
+    private sealed class UnreadableStream : MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) => throw new InvalidOperationException("The body was read.");
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("The body was read.");
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The body was read.");
     }
 }

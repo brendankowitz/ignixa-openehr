@@ -19,7 +19,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
     "TemplateCatalogMaxEntries": 256,
     "TemplateIdMaxUtf8Bytes": 256
   },
-  "Api": { "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500 },
+  "Api": { "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500, "MaxJsonBodyBytes": 10485760 },
   "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
   "Authentication": {
     "Mode": "JwtBearer",
@@ -35,8 +35,9 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | --- | --- |
 | `Storage:Provider` | `InMemory` (the default and, for now, the only provider; case-insensitive). Anything else fails startup. The Web host logs a Warning at startup: the in-memory store is not durable. |
 | `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits, `TemplateCatalogMaxEntries` and `TemplateIdMaxUtf8Bytes` (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value. `TemplateCatalogMaxEntries` (default 256) bounds the parsed templates the catalog keeps across all tenants; the least recently used one is evicted and parsed again when next needed. `TemplateIdMaxUtf8Bytes` (default 256) is the most UTF-8 bytes of a template id, for upload and for the get route alike (see [Definition endpoints](#definition-endpoints)). |
-| `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that. |
-| `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within the server's request-body limit, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
+| `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that; doing so does not raise `Api:MaxJsonBodyBytes`. |
+| `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within `Api:MaxJsonBodyBytes`, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
+| `Api:MaxJsonBodyBytes` | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution), 1 to 104,857,600 bytes (100 MiB). Default 10 MiB: a COMPOSITION is typically tens of KB, so a contribution of hundreds still fits, while a JSON body is buffered whole and then held as an RM object graph several times its size. The effective limit is the lower of this and the server's request body limit when the server reports one (none, or a limit that is off, leaves this one), so raising the Kestrel limit for template uploads does not raise it. It is applied before anything is buffered: a declared `Content-Length` over it is refused unread, otherwise at most the limit plus one byte is read. Over it: 413 `Payload Too Large` (the server's own fixed answer), before the contribution versions count and before anything reaches the Application. Independent of `Api:MaxTemplateUploadBytes`. |
 | `Tenancy:Mode` | `SingleTenant` (exactly one tenant) or `MultiTenant`. |
 | `Tenancy:Tenants` | Served tenant ids. At least one, all greater than 0, no duplicates. Tenant 0 is reserved. |
 | `Authentication:Mode` | `JwtBearer` (production) or `LocalDemo`. |
@@ -147,8 +148,8 @@ table on `OpenEhrProblem` through `OpenEhrProblemResults`.
   UUID in its canonical hyphenated form (else 400, naming the parameter); a version uid (`ehr_status/{version_uid}`,
   `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400). `uid_based_id` on the composition read
   is passed on as text: the Application reads either form.
-- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body; the first that fails
-  is the answer (400), before anything reaches Medino. `version_at_time` is read only where the spec declares it: on
+- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body (over
+  `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before anything reaches Medino. `version_at_time` is read only where the spec declares it: on
   `/ehr_status/{version_uid}` a version uid given with it is 400 (the Application's answer); `/version/{version_uid}`
   declares none, so there the uid alone selects and `version_at_time` is ignored.
 - **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
@@ -164,7 +165,8 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
 - `uid` (optional): a HIER_OBJECT_ID whose value is a bare UUID (else 400, `uid is not a contribution uid ...`, without
   the value); none, and the server mints one. `versions` and `audit` are required (400 when absent).
 - **Versions bound.** More than `Api:MaxContributionVersions` versions is 400 `versions has more than N items.`, checked
-  first: a single reader pass counts every root `versions` array (escaped or repeated names included) and stops at the
+  first once the body is read within `Api:MaxJsonBodyBytes` (an over-limit body is 413 and never counted): a single
+  reader pass counts every root `versions` array (escaped or repeated names included) and stops at the
   first item past the bound, so neither the rest of the body nor any version is read.
 - Each of `versions[]` (UPDATE_VERSION): `preceding_version_uid` (OBJECT_VERSION_ID), `lifecycle_state`
   (DV_CODED_TEXT), `data` (COMPOSITION or EHR_STATUS with its `_type`; none for a delete) and `commit_audit`. The
@@ -209,8 +211,9 @@ Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint t
   `system_id` (accepted and ignored: the server stamps the tenant's system id). Unknown or repeated keys and malformed
   syntax are 400 with a fixed message that never quotes the header.
 - `version_at_time` (`OpenEhrVersionAtTime`): ISO 8601 date-time with an offset; malformed is 400.
-- Canonical JSON bodies (`OpenEhrJsonContent`): read within the server body limit; a body that is not canonical JSON of
-  the expected RM type is 400 with a fixed message and the attribute path the serializer reports, never a value.
+- Canonical JSON bodies (`OpenEhrJsonContent`): read within `Api:MaxJsonBodyBytes` (or the server's lower body limit;
+  over it, 413 before anything is buffered); a body that is not canonical JSON of the expected RM type is 400 with a
+  fixed message and the attribute path the serializer reports, never a value.
 
 ## Problem mapping
 

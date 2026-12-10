@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Api.Errors;
@@ -17,6 +18,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Ignixa.OpenEhr.Api.Endpoints;
@@ -45,7 +47,12 @@ internal static class EhrEndpoints
         group.MapGet(ehr, GetEhrAsync).WithOpenEhrMediaTypes([], [Json]);
     }
 
-    private static async Task<IResult> CreateEhrAsync(HttpContext context, TenantContext tenant, IMediator mediator, CancellationToken cancellationToken)
+    private static async Task<IResult> CreateEhrAsync(
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        IOptions<OpenEhrApiOptions> options,
+        CancellationToken cancellationToken)
     {
         OpenEhrResult<AuditInput> audit = OpenEhrAuditHeaders.From(context.Request);
         if (!audit.IsSuccess)
@@ -53,7 +60,7 @@ internal static class EhrEndpoints
             return Problem(audit.Problem);
         }
 
-        OpenEhrResult<EhrStatus>? status = await OpenEhrJsonContent.ReadOptionalAsync<EhrStatus>(context.Request, cancellationToken);
+        OpenEhrResult<EhrStatus>? status = await OpenEhrJsonContent.ReadOptionalAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
         if (status is { IsSuccess: false })
         {
             return Problem(status.Problem);
@@ -69,6 +76,7 @@ internal static class EhrEndpoints
         HttpContext context,
         TenantContext tenant,
         IMediator mediator,
+        IOptions<OpenEhrApiOptions> options,
         CancellationToken cancellationToken)
     {
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
@@ -83,7 +91,7 @@ internal static class EhrEndpoints
             return Problem(audit.Problem);
         }
 
-        OpenEhrResult<EhrStatus>? status = await OpenEhrJsonContent.ReadOptionalAsync<EhrStatus>(context.Request, cancellationToken);
+        OpenEhrResult<EhrStatus>? status = await OpenEhrJsonContent.ReadOptionalAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
         if (status is { IsSuccess: false })
         {
             return Problem(status.Problem);

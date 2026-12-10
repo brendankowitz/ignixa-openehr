@@ -56,7 +56,7 @@ internal static class ContributionEndpoints
         }
 
         OpenEhrResult<ContributionRequest> request = ContributionRequest.Parse(
-            await OpenEhrJsonContent.ReadBodyAsync(context.Request, cancellationToken), options.Value.MaxContributionVersions);
+            await OpenEhrJsonContent.ReadBodyAsync(context.Request, options.Value, cancellationToken), options.Value.MaxContributionVersions);
         if (!request.IsSuccess)
         {
             return Problem(request.Problem);

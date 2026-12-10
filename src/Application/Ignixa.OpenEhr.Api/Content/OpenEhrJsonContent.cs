@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text.RegularExpressions;
+using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
@@ -23,22 +24,19 @@ public static partial class OpenEhrJsonContent
     internal const int MaxReportedPathLength = 256;
 
     /// <summary>
-    /// Reads the request body as canonical JSON whose static type is <typeparamref name="T"/>. A body that is not
-    /// canonical JSON for <typeparamref name="T"/> (malformed JSON, another RM type, an unknown property, a wrong JSON
-    /// kind) is <see cref="OpenEhrProblem.Invalid"/> with a fixed message and the location the serializer reports, as
-    /// attribute names and list indices only (it stops before a Hash key, which is data), never a value.
+    /// Reads the request body as canonical JSON whose static type is <typeparamref name="T"/>, within the JSON body limit
+    /// (<see cref="ReadBodyAsync"/>). A body that is not canonical JSON for <typeparamref name="T"/> (malformed JSON,
+    /// another RM type, an unknown property, a wrong JSON kind) is <see cref="OpenEhrProblem.Invalid"/> with a fixed
+    /// message and the location the serializer reports, as attribute names and list indices only (it stops before a Hash
+    /// key, which is data), never a value.
     /// </summary>
-    /// <exception cref="BadHttpRequestException">
-    /// The body is longer than the server's request body limit (<see cref="IHttpMaxRequestBodySizeFeature"/>): status
-    /// 413, as the server itself reports it. Kestrel enforces that limit while the body is read; this repeats it for
-    /// hosts that do not.
-    /// </exception>
-    public static async Task<OpenEhrResult<T>> ReadAsync<T>(HttpRequest request, CancellationToken cancellationToken)
+    /// <exception cref="BadHttpRequestException">The body is over the JSON body limit: status 413.</exception>
+    public static async Task<OpenEhrResult<T>> ReadAsync<T>(HttpRequest request, OpenEhrApiOptions options, CancellationToken cancellationToken)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        return Deserialize<T>(await ReadBodyAsync(request, cancellationToken));
+        return Deserialize<T>(await ReadBodyAsync(request, options, cancellationToken));
     }
 
     /// <summary>
@@ -46,12 +44,12 @@ public static partial class OpenEhrJsonContent
     /// so whitespace is a body, and not canonical JSON).
     /// </summary>
     /// <exception cref="BadHttpRequestException">As for <see cref="ReadAsync{T}"/>.</exception>
-    public static async Task<OpenEhrResult<T>?> ReadOptionalAsync<T>(HttpRequest request, CancellationToken cancellationToken)
+    public static async Task<OpenEhrResult<T>?> ReadOptionalAsync<T>(HttpRequest request, OpenEhrApiOptions options, CancellationToken cancellationToken)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        byte[] body = await ReadBodyAsync(request, cancellationToken);
+        byte[] body = await ReadBodyAsync(request, options, cancellationToken);
 
         return body.Length == 0 ? null : Deserialize<T>(body);
     }
@@ -66,15 +64,27 @@ public static partial class OpenEhrJsonContent
     }
 
     /// <summary>
-    /// Reads the request body as bytes within the server's request body limit (<see cref="IHttpMaxRequestBodySizeFeature"/>),
-    /// for a body that is not one RM object (a CONTRIBUTION envelope).
+    /// Reads the request body as bytes within the JSON body limit, for every canonical JSON body (an RM object or a
+    /// CONTRIBUTION envelope). The limit is <see cref="OpenEhrApiOptions.MaxJsonBodyBytes"/>, or the server's request body
+    /// limit (<see cref="IHttpMaxRequestBodySizeFeature"/>) when the server reports a lower one; a missing feature or a
+    /// limit that is off leaves the JSON limit, so it holds on every host and whatever the server allows template uploads.
+    /// The limit is applied before anything is buffered (<see cref="OpenEhrRequestBody.ReadAsync"/>).
     /// </summary>
-    /// <exception cref="BadHttpRequestException">As for <see cref="ReadAsync{T}"/>.</exception>
-    internal static async Task<byte[]> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    /// <exception cref="BadHttpRequestException">
+    /// The body is over the limit: status 413, as the server reports its own limit, so the answer is the same whichever
+    /// limit applies.
+    /// </exception>
+    internal static async Task<byte[]> ReadBodyAsync(HttpRequest request, OpenEhrApiOptions options, CancellationToken cancellationToken)
     {
-        long limit = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize ?? Array.MaxLength - 1;
+        ArgumentNullException.ThrowIfNull(options);
 
-        return await OpenEhrRequestBody.ReadAsync(request, Math.Min(limit, Array.MaxLength - 1), cancellationToken)
+        long limit = options.MaxJsonBodyBytes;
+        if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize is long serverLimit)
+        {
+            limit = Math.Min(limit, serverLimit);
+        }
+
+        return await OpenEhrRequestBody.ReadAsync(request, limit, cancellationToken)
             ?? throw new BadHttpRequestException("The request body is larger than the server accepts.", StatusCodes.Status413PayloadTooLarge);
     }
 

@@ -40,6 +40,21 @@ public sealed class OpenEhrApiOptions
     public const int MaxContributionVersionsLimit = 10_000;
 
     /// <summary>
+    /// The default <see cref="MaxJsonBodyBytes"/>: 10 MiB. A canonical JSON COMPOSITION is typically tens of KB and rarely
+    /// a few hundred; a contribution of hundreds of them still fits. A JSON body is buffered whole and then materialised
+    /// as an RM object graph several times its size, so the default keeps one request's memory proportionate. It is also
+    /// below the host's 30,000,000-byte Kestrel body limit and independent of <see cref="MaxTemplateUploadBytes"/>, so
+    /// raising the server limit for large template uploads does not raise it.
+    /// </summary>
+    public const long DefaultMaxJsonBodyBytes = 10L * 1024 * 1024;
+
+    /// <summary>
+    /// The highest <see cref="MaxJsonBodyBytes"/>: 100 MiB. Above that, one request's buffer and its RM object graph reach
+    /// hundreds of MB, which no realistic COMPOSITION, EHR_STATUS or contribution needs.
+    /// </summary>
+    public const long MaxJsonBodyBytesLimit = 100L * 1024 * 1024;
+
+    /// <summary>
     /// Gets or sets the most bytes a template upload may have. The body is read only up to this many bytes plus one, so
     /// a larger upload is answered 413 without being buffered. Kestrel's <c>Kestrel:Limits:MaxRequestBodySize</c> still
     /// applies first; raise it too when raising this above it.
@@ -47,9 +62,18 @@ public sealed class OpenEhrApiOptions
     public long MaxTemplateUploadBytes { get; set; } = DefaultMaxTemplateUploadBytes;
 
     /// <summary>
-    /// Gets or sets the most versions a contribution may have. The request body is first buffered within its limit; the
-    /// <c>versions</c> array is then counted over the buffered body before the envelope is parsed. A longer one is
-    /// answered 400 (<c>versions has more than N items.</c>).
+    /// Gets or sets the most versions a contribution may have. The request body is first read within
+    /// <see cref="MaxJsonBodyBytes"/>; the <c>versions</c> array is then counted over the buffered body before the
+    /// envelope is parsed. A longer one is answered 400 (<c>versions has more than N items.</c>).
     /// </summary>
     public int MaxContributionVersions { get; set; } = DefaultMaxContributionVersions;
+
+    /// <summary>
+    /// Gets or sets the most bytes a canonical JSON request body (an EHR_STATUS, a COMPOSITION or a contribution) may have.
+    /// The effective limit is the lower of this and the server's request body limit when the server reports one; a body
+    /// over it is answered 413 before it is buffered (a declared <c>Content-Length</c> over it is refused unread, and at
+    /// most the limit plus one byte is read otherwise). Template uploads are bounded by
+    /// <see cref="MaxTemplateUploadBytes"/> instead.
+    /// </summary>
+    public long MaxJsonBodyBytes { get; set; } = DefaultMaxJsonBodyBytes;
 }
