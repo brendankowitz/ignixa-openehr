@@ -89,8 +89,12 @@ internal sealed partial class AqlSqlCompiler
     /// </summary>
     /// <exception cref="AqlNotSupportedException">The query is outside the supported subset.</exception>
     public static CompiledAqlQuery Compile(
-        AqlQuery query, IReadOnlyDictionary<string, object?> arguments, int tenantId, long skip, long take) =>
-        new AqlSqlCompiler(query, arguments).Build(tenantId, skip, take);
+        AqlQuery query, IReadOnlyDictionary<string, object?> arguments, int tenantId, long skip, long take,
+        SqlServerAqlOptions? options = null)
+    {
+        new AqlSqlShapeBudget(options ?? new SqlServerAqlOptions()).Check(query);
+        return new AqlSqlCompiler(query, arguments).Build(tenantId, skip, take);
+    }
 
     private static string Symbol(AqlComparisonOperator op) => op switch
     {

@@ -102,6 +102,96 @@ public sealed class SqlServerAqlExecutorGuardTests
         _resolverCalls.ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c", 1, 128, 32, 64, "containment nodes")]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c", 48, 3, 32, 64, "join work")]
+    [InlineData("SELECT o/data[at0001]/origin/value FROM OBSERVATION o", 48, 4, 32, 64, "join work")]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value", 48, 128, 1, 64, "projected paths")]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {'alpha', 'beta'}", 48, 128, 32, 1, "predicate terms")]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {'alpha', 'beta'}", 48, 7, 32, 64, "join work")]
+    public async Task GivenSmallQueryOverConfiguredShapeBudget_WhenExecuting_ThenRefusesBeforeResolving(
+        string aql, int nodes, int joins, int paths, int terms, string budget)
+    {
+        var options = new SqlServerAqlOptions
+        {
+            MaxContainmentNodes = nodes,
+            MaxJoinUnits = joins,
+            MaxProjectedPaths = paths,
+            MaxPredicateTerms = terms,
+        };
+        var executor = new SqlServerAqlExecutor(_ => throw new InvalidOperationException("The resolver must not run."), options);
+
+        AqlExecutionResult result = await executor.ExecuteAsync(
+            Tenant, AqlTestData.Parse(aql), new Dictionary<string, object?>(), null, null, CancellationToken.None);
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldBe($"The AQL query exceeds the SQL shape budget for {budget}.");
+    }
+
+    [Fact]
+    public async Task GivenDirectAstWithBooleanGroup_WhenOverContainmentBudget_ThenGroupAndBranchesAreCounted()
+    {
+        AqlQuery clean = AqlTestData.Parse("SELECT c/name/value FROM COMPOSITION c");
+        AqlPosition p = AqlPosition.None;
+        AqlClassExpression Witness(string type) => new(type, null, null, null, null, p);
+        var from = new AqlClassExpression(
+            "COMPOSITION", "c", null, null, new AqlContainmentOr([Witness("OBSERVATION"), Witness("EVALUATION")], p), p);
+        var executor = new SqlServerAqlExecutor(
+            _ => throw new InvalidOperationException("The resolver must not run."), new SqlServerAqlOptions { MaxContainmentNodes = 3 });
+
+        AqlExecutionResult result = await executor.ExecuteAsync(
+            Tenant, clean.WithFrom(from), new Dictionary<string, object?>(), null, null, CancellationToken.None);
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldBe("The AQL query exceeds the SQL shape budget for containment nodes.");
+    }
+
+    [Fact]
+    public void GivenNonPositiveShapeBudgets_WhenSettingOptions_ThenThrows()
+    {
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { MaxContainmentNodes = 0 });
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { MaxJoinUnits = -1 });
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { MaxProjectedPaths = 0 });
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { MaxPredicateTerms = -1 });
+    }
+
+    [Fact]
+    public async Task GivenShapeExactlyAtTheBudget_WhenExecutingAnEmptyWindow_ThenReturnsUnchangedColumns()
+    {
+        var options = new SqlServerAqlOptions
+        {
+            MaxContainmentNodes = 1,
+            MaxJoinUnits = 6,
+            MaxProjectedPaths = 1,
+            MaxPredicateTerms = 1,
+        };
+        AqlExecutionResult result = await ExecuteAsync(
+            "SELECT c/name/value AS n FROM COMPOSITION c WHERE c/name/value = 'alpha'",
+            fetch: 0,
+            options: options);
+
+        AqlExecutionResult.Rows rows = result.ShouldBeOfType<AqlExecutionResult.Rows>();
+        rows.Columns.ShouldBe([new AqlResultColumn("n", "/name/value")]);
+        rows.Values.ShouldBeEmpty();
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenDirectAstWithNestedNot_WhenOverFixedDepthCeiling_ThenRefusesEvenForAnEmptyWindow()
+    {
+        AqlQuery clean = AqlTestData.Parse("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = 'alpha'");
+        AqlCondition where = clean.Where!;
+        for (int i = 0; i < 24; i++)
+        {
+            where = new AqlNot(where, AqlPosition.None);
+        }
+
+        var query = new AqlQuery(clean.Select, clean.From, where, [], null, null, AqlPosition.None);
+
+        AqlExecutionResult result = await ExecuteAsync(query, fetch: 0);
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldBe("The AQL query exceeds the SQL shape budget for nesting depth.");
+        _resolverCalls.ShouldBe(0);
+    }
+
     [Fact]
     public async Task GivenEmptyWindow_WhenExecuting_ThenNoRowsWithoutResolving()
     {

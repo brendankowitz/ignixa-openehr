@@ -75,7 +75,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         try
         {
             // Without an explicit window one extra row is read, to tell an exact fit from an overflow.
-            compiled = AqlSqlCompiler.Compile(query, parameters, tenantId.Value, skip, take ?? _options.MaxRows + 1L);
+            compiled = AqlSqlCompiler.Compile(query, parameters, tenantId.Value, skip, take ?? _options.MaxRows + 1L, _options);
         }
         catch (AqlNotSupportedException ex)
         {

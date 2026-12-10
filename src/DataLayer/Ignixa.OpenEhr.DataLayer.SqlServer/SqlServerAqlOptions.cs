@@ -14,6 +14,54 @@ public sealed class SqlServerAqlOptions
     private readonly int _maxRows = 1000;
     private readonly int _maxResultBytes = 8 * 1024 * 1024;
     private readonly TimeSpan _commandTimeout = TimeSpan.FromSeconds(30);
+    private readonly int _maxContainmentNodes = 48;
+    private readonly int _maxJoinUnits = 128;
+    private readonly int _maxProjectedPaths = 32;
+    private readonly int _maxPredicateTerms = 64;
+
+    /// <summary>Gets the positive limit on FROM nodes, including Boolean groups; defaults to 48.</summary>
+    public int MaxContainmentNodes
+    {
+        get => _maxContainmentNodes;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            _maxContainmentNodes = value;
+        }
+    }
+
+    /// <summary>Gets the positive budget for estimated containment and path joins; defaults to 128.</summary>
+    public int MaxJoinUnits
+    {
+        get => _maxJoinUnits;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            _maxJoinUnits = value;
+        }
+    }
+
+    /// <summary>Gets the positive limit on SELECT columns plus ORDER BY paths; defaults to 32.</summary>
+    public int MaxProjectedPaths
+    {
+        get => _maxProjectedPaths;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            _maxProjectedPaths = value;
+        }
+    }
+
+    /// <summary>Gets the positive limit on predicate terms, including Boolean nodes and MATCHES values; defaults to 64.</summary>
+    public int MaxPredicateTerms
+    {
+        get => _maxPredicateTerms;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            _maxPredicateTerms = value;
+        }
+    }
 
     /// <summary>
     /// Gets the most rows one execution returns; defaults to 1000. A larger explicit fetch, or a larger result when no
