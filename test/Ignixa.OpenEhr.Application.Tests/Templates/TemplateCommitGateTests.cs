@@ -10,6 +10,7 @@ using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.Tests.Templates;
@@ -573,6 +574,24 @@ public sealed class TemplateCommitGateTests
         result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : string.Join(Environment.NewLine, ((OpenEhrProblem.Unprocessable)result.Problem).Errors));
         result.Value.Uid.TrunkVersion.ShouldBe(2);
         (await GetLatestAsync(ehr.EhrId, first.Uid.ObjectIdPart)).Data!.Uid!.Value.ShouldBe(result.Value.Uid.Value);
+    }
+
+    // Stored text that no longer parses is the server's fault, not the client's: the commit fails with the catalog's
+    // typed exception rather than a finding, and nothing is committed.
+    [Fact]
+    public async Task GivenStoredTemplateTextThatDoesNotParse_WhenCreatingACompositionOfIt_ThenStoredTemplateUnparseableAndNothingIsCommitted()
+    {
+        const string templateId = "ignixa_unparseable_gate.en.v1";
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        (await _app.Store.AddAsync(
+            Tenant,
+            new TemplateRecord(templateId, $"<template xmlns=\"http://schemas.openehr.org/v1\"><{Marker}>", Marker, "openEHR-EHR-COMPOSITION.minimal.v1", _app.Time.Now),
+            CancellationToken.None)).ShouldBeTrue();
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        await Should.ThrowAsync<StoredTemplateUnparseableException>(() => CreateAsync(ehr.EhrId, Named(templateId)));
+
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     private static Composition Named(string templateId)

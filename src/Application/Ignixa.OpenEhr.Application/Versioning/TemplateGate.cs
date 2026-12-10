@@ -127,6 +127,9 @@ internal sealed partial class TemplateGate
     /// and not counted against either finding limit.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="StoredTemplateUnparseableException">
+    /// The stored text of a template looked up does not parse: a server fault, never a finding.
+    /// </exception>
     public async Task<IReadOnlyList<string>> CheckAsync(
         TenantId tenantId,
         string systemId,

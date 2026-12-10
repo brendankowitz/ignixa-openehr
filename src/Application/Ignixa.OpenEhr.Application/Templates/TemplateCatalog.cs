@@ -46,16 +46,10 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
     /// <exception cref="OperationCanceledException">
     /// <paramref name="cancellationToken"/> was canceled before the template was available.
     /// </exception>
-    /// <exception cref="OperationalTemplateParseException">
-    /// The stored OPT does not parse. Upload parsed it, so this means the store holds XML the parser no longer accepts.
-    /// </exception>
-    /// <exception cref="XmlException">
-    /// The stored OPT is not well-formed XML. Upload rejects such text, so this means the store holds text it never
-    /// accepted.
-    /// </exception>
-    /// <exception cref="EncoderFallbackException">
-    /// The stored OPT has an unpaired surrogate. Upload rejects such text, so this means the store holds text it never
-    /// accepted.
+    /// <exception cref="StoredTemplateUnparseableException">
+    /// The text the store holds for the template does not parse (it is not well-formed XML, not a valid OPT, or has an
+    /// unpaired surrogate). Upload rejects such text, so this is a server fault. The failed load is not cached: the next
+    /// lookup reads the store and parses again.
     /// </exception>
     public async Task<OperationalTemplate?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken)
     {
@@ -200,7 +194,7 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
         try
         {
             TemplateRecord? record = await _templates.GetAsync(key.TenantId, key.TemplateId, CancellationToken.None);
-            template = record is null ? null : Parse(record.OptXml);
+            template = record is null ? null : ParseStored(record.OptXml);
             return template;
         }
         finally
@@ -209,6 +203,28 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
             {
                 _parsed.TryRemove(new KeyValuePair<(TenantId, string), Lazy<Task<OperationalTemplate?>>>(key, entry));
             }
+        }
+    }
+
+    // A stored text's parse. A failure is reported by its position alone: the reader's and parser's reasons, and so the
+    // exceptions carrying them, quote the OPT (see StoredTemplateUnparseableException).
+    private static OperationalTemplate ParseStored(string optXml)
+    {
+        try
+        {
+            return Parse(optXml);
+        }
+        catch (OperationalTemplateParseException ex)
+        {
+            throw new StoredTemplateUnparseableException(ex.LineNumber, ex.LinePosition);
+        }
+        catch (XmlException ex)
+        {
+            throw new StoredTemplateUnparseableException(ex.LineNumber, ex.LinePosition);
+        }
+        catch (EncoderFallbackException)
+        {
+            throw new StoredTemplateUnparseableException(0, 0);
         }
     }
 }

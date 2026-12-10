@@ -2,10 +2,13 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Text;
+using System.Xml;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Application.Tests.Templates;
@@ -14,6 +17,7 @@ public sealed class TemplateCatalogTests
 {
     private const string MinimalEvaluation = "valid_templates/minimal/minimal_evaluation.opt";
     private const string MinimalEvaluationId = "minimal_evaluation.en.v1";
+    private const string Marker = "Zq7Secret";
     private readonly ApplicationHarness _app = new();
 
     [Fact]
@@ -276,6 +280,43 @@ public sealed class TemplateCatalogTests
         store.Reads.Count.ShouldBe(1);
     }
 
+    // Text upload would reject, put in the store directly: a lookup fails with the typed exception, which names only where
+    // the parse failed (as the parse itself reports it), and the failed load is not cached.
+    [Theory]
+    [InlineData("not well-formed")]
+    [InlineData("not an OPT")]
+    [InlineData("unpaired surrogate")]
+    public async Task GivenStoredTextThatDoesNotParse_WhenLookingItUp_ThenStoredTemplateUnparseableWithOnlyThePositionAndTheNextLookupLoadsAgain(string defect)
+    {
+        const string templateId = "ignixa_unparseable.en.v1";
+        string xml = defect switch
+        {
+            "not well-formed" => $"<template xmlns=\"http://schemas.openehr.org/v1\">\n  <concept>{Marker}</concpt>",
+            "not an OPT" => OptText.ReplaceFirst(CnfFixtures.TemplateXml(MinimalEvaluation), "</concept>", $"</concept>\n<{Marker}/>"),
+            _ => $"<template xmlns=\"http://schemas.openehr.org/v1\"><concept>{Marker}{(char)0xD800}</concept></template>",
+        };
+        (int line, int position) = ParseFailurePosition(xml);
+        (line > 0 && position > 0).ShouldBe(defect != "unpaired surrogate");
+        (await _app.Store.AddAsync(
+            ApplicationHarness.TenantA,
+            new TemplateRecord(templateId, xml, Marker, "openEHR-EHR-COMPOSITION.minimal.v1", _app.Time.Now),
+            CancellationToken.None)).ShouldBeTrue();
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+
+        StoredTemplateUnparseableException failure = await Should.ThrowAsync<StoredTemplateUnparseableException>(
+            () => catalog.GetAsync(ApplicationHarness.TenantA, templateId, CancellationToken.None));
+
+        (failure.LineNumber, failure.LinePosition).ShouldBe((line, position));
+        failure.Message.ShouldBe(StoredTemplateUnparseableException.FixedMessage);
+        failure.InnerException.ShouldBeNull();
+        failure.ToString().ShouldNotContain(Marker);
+        failure.ToString().ShouldNotContain(templateId);
+        await Should.ThrowAsync<StoredTemplateUnparseableException>(
+            () => catalog.GetAsync(ApplicationHarness.TenantA, templateId, CancellationToken.None));
+        store.Reads.Count.ShouldBe(2);
+    }
+
     private async Task UploadAsync(string name) => await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, name);
 
     private static async Task UploadAsync(UploadTemplateHandler upload, TenantId tenantId, string name)
@@ -283,5 +324,28 @@ public sealed class TemplateCatalogTests
         OpenEhrResult<TemplateView> result = await upload.HandleAsync(
             new UploadTemplateCommand(tenantId, CnfFixtures.TemplateXml(name)), CancellationToken.None);
         result.IsSuccess.ShouldBeTrue();
+    }
+
+    // Where the parse of xml fails, as the failure reports it; (0, 0) for an unpaired surrogate, which has no position.
+    private static (int Line, int Position) ParseFailurePosition(string xml)
+    {
+        try
+        {
+            _ = TemplateCatalog.Parse(xml);
+        }
+        catch (XmlException ex)
+        {
+            return (ex.LineNumber, ex.LinePosition);
+        }
+        catch (OperationalTemplateParseException ex)
+        {
+            return (ex.LineNumber, ex.LinePosition);
+        }
+        catch (EncoderFallbackException)
+        {
+            return (0, 0);
+        }
+
+        throw new ShouldAssertException("The text parsed.");
     }
 }
