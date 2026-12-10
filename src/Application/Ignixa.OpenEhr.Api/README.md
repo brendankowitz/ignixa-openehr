@@ -75,13 +75,16 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 | Endpoint | Answer |
 | --- | --- |
-| `POST /definition/template/adl1.4` (`application/xml`) | 201, `Location` to the template, body per `Prefer`: none (`return=minimal`, default), `{"template_id": "..."}` (`return=identifier`, JSON) or the OPT (`return=representation`, XML). No `ETag`. 400 not a valid OPT or undecodable, or a template id over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes, 406 when `Accept` refuses the preferred body (checked before anything is stored), 409 template id taken, 413 over `MaxTemplateUploadBytes`, 415 another content type. |
+| `POST /definition/template/adl1.4` (`application/xml`) | 201, `Location` to the template, body per `Prefer`: none (`return=minimal`, default), `{"template_id": "..."}` (`return=identifier`, JSON) or the OPT (`return=representation`, XML). No `ETag`. 400 not a valid OPT or undecodable, or a template id over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes or not usable as one path segment (see below), 406 when `Accept` refuses the preferred body (checked before anything is stored), 409 template id taken, 413 over `MaxTemplateUploadBytes`, 415 another content type. |
 | `GET /definition/template/adl1.4` | 200, JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order (`created_timestamp` UTC with milliseconds; a value the store did not record is omitted). |
-| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` (see the encoding rules). 400 a `template_id` over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (default 256; `template_id exceeds N UTF-8 bytes.` with N the setting, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 any `Accept` without XML (web templates are not served). A template id containing `/` cannot be addressed (ASP.NET Core keeps `%2F` encoded in route values). |
+| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` (see the encoding rules). 400 a `template_id` over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (default 256; `template_id exceeds N UTF-8 bytes.` with N the setting, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 any `Accept` without XML (web templates are not served). |
 
 Upload and read share one template id bound (F84), `Application:TemplateIdMaxUtf8Bytes`: upload refuses a longer id
 (400, `The template id is longer than the server accepts.`) before anything is stored, and the get route reads the same
-registered `OpenEhrApplicationOptions` instance, so every stored template is addressable by its id's length.
+registered `OpenEhrApplicationOptions` instance, so every stored template is addressable by its id's length. Upload
+also refuses (400, `The template id cannot be used as a single URL path segment.`) an id the get route could not
+address reliably: one containing `/` (ASP.NET Core keeps `%2F` encoded in route values), `\` or a control character,
+or one that is `.` or `..`.
 
 Template upload is authenticated and tenant-authorized like every tenant route; it is never anonymous.
 
@@ -274,8 +277,6 @@ parses client XML answers the client's errors itself (template upload: the Appli
 - `GET /definition/template/adl1.4`: the optional query parameters `template_id`, `concept`, `version`, `offset`,
   and `fetch` are ignored. The spec's default of returning only the latest version of each template when `version`
   is absent is not applied either; every stored template is returned (see [Definition endpoints](#definition-endpoints)).
-- A template id containing `/` cannot be addressed by `GET /definition/template/adl1.4/{template_id}` (see
-  [Definition endpoints](#definition-endpoints)).
 - EHR API representations other than canonical JSON (canonical XML, `application/openehr.wt.flat+json`,
   `application/openehr.wt.structured+json`) are not supported: 406 for `Accept`, 415 for a request body.
 - The EHR resource omits `ehr_access`, which the RM makes mandatory: this server has no EHR_ACCESS. The RM's optional
