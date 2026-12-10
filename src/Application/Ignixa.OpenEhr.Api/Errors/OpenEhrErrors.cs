@@ -17,13 +17,21 @@ public static class OpenEhrErrors
     /// <summary>Writes an openEHR error body with the given status; the error code is the HTTP status code.</summary>
     public static Task WriteAsync(HttpContext context, int status, string message, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(message);
 
-        context.Response.StatusCode = status;
+        return WriteAsync(context, new OpenEhrErrorResponse(message, status, []), cancellationToken);
+    }
+
+    /// <summary>Writes <paramref name="body"/> with its <see cref="OpenEhrErrorResponse.Code"/> as the HTTP status.</summary>
+    public static Task WriteAsync(HttpContext context, OpenEhrErrorResponse body, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(body);
+
+        context.Response.StatusCode = body.Code;
 
         return context.Response.WriteAsJsonAsync(
-            new OpenEhrErrorResponse(message, status, []),
+            body,
             SerializerOptions,
             "application/json; charset=utf-8",
             cancellationToken);

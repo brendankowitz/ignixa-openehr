@@ -1,0 +1,84 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Globalization;
+using Ignixa.OpenEhr.Api.Headers;
+using Ignixa.OpenEhr.Application;
+using Microsoft.AspNetCore.Http;
+
+namespace Ignixa.OpenEhr.Api.Errors;
+
+/// <summary>
+/// The one mapping from an <see cref="OpenEhrProblem"/> to the HTTP answer, following the endpoint table on
+/// <see cref="OpenEhrProblem"/>. Every endpoint answers a problem through <see cref="ToResult"/>.
+/// </summary>
+/// <remarks>
+/// <list type="table">
+/// <listheader><term>Problem</term><description>Status, message and headers</description></listheader>
+/// <item><term>EhrNotFound</term><description>404, fixed message.</description></item>
+/// <item><term>NotFound</term><description>404, the handler's message.</description></item>
+/// <item><term>AlreadyExists</term><description>409, the handler's message.</description></item>
+/// <item><term>VersionConflict</term><description>412 and <c>ETag</c> for <see cref="OpenEhrProblemContext.IfMatchUpdate"/>, else 409; the handler's message.</description></item>
+/// <item><term>NotLatest</term><description>409; <c>ETag</c> for <see cref="OpenEhrProblemContext.DirectDelete"/>; the handler's message.</description></item>
+/// <item><term>NotModifiable</term><description>409, fixed message.</description></item>
+/// <item><term>Invalid</term><description>400, fixed message, <c>errors[]</c> from the problem.</description></item>
+/// <item><term>Unprocessable</term><description>422, fixed message, <c>errors[]</c> from the problem.</description></item>
+/// <item><term>NotSupported</term><description>501, fixed message.</description></item>
+/// </list>
+/// The handlers' messages and errors never quote client values (the Application contract), so they are written as they
+/// are. Each error becomes a <c>DV_CODED_TEXT</c> in the <c>local</c> terminology whose code is the status.
+/// </remarks>
+public static class OpenEhrProblemResults
+{
+    /// <summary>The message of <see cref="OpenEhrProblem.EhrNotFound"/>.</summary>
+    public const string EhrNotFoundMessage = "The EHR was not found.";
+
+    /// <summary>The message of <see cref="OpenEhrProblem.NotModifiable"/>.</summary>
+    public const string NotModifiableMessage = "The EHR is not modifiable, so its compositions cannot be changed.";
+
+    /// <summary>The message of <see cref="OpenEhrProblem.Invalid"/>.</summary>
+    public const string InvalidMessage = "The request is not valid.";
+
+    /// <summary>The message of <see cref="OpenEhrProblem.Unprocessable"/>.</summary>
+    public const string UnprocessableMessage = "The request content is not acceptable openEHR content.";
+
+    /// <summary>The message of <see cref="OpenEhrProblem.NotSupported"/>.</summary>
+    public const string NotSupportedMessage = "The server does not support this request.";
+
+    /// <summary>Maps <paramref name="problem"/> as the endpoint described by <paramref name="context"/> answers it.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The problem is of a kind this mapping does not know: the closed hierarchy grew without the Api (a programmer error).
+    /// </exception>
+    public static OpenEhrErrorResult ToResult(OpenEhrProblem problem, OpenEhrProblemContext context)
+    {
+        ArgumentNullException.ThrowIfNull(problem);
+
+        return problem switch
+        {
+            OpenEhrProblem.EhrNotFound => Error(StatusCodes.Status404NotFound, EhrNotFoundMessage),
+            OpenEhrProblem.NotFound notFound => Error(StatusCodes.Status404NotFound, notFound.Message),
+            OpenEhrProblem.AlreadyExists exists => Error(StatusCodes.Status409Conflict, exists.Message),
+            OpenEhrProblem.VersionConflict conflict when context == OpenEhrProblemContext.IfMatchUpdate =>
+                Error(StatusCodes.Status412PreconditionFailed, conflict.Message, eTag: OpenEhrETag.Weak(conflict.LatestVersionUid.ToString())),
+            OpenEhrProblem.VersionConflict conflict => Error(StatusCodes.Status409Conflict, conflict.Message),
+            OpenEhrProblem.NotLatest notLatest when context == OpenEhrProblemContext.DirectDelete =>
+                Error(StatusCodes.Status409Conflict, notLatest.Message, eTag: OpenEhrETag.Weak(notLatest.LatestVersionUid.ToString())),
+            OpenEhrProblem.NotLatest notLatest => Error(StatusCodes.Status409Conflict, notLatest.Message),
+            OpenEhrProblem.NotModifiable => Error(StatusCodes.Status409Conflict, NotModifiableMessage),
+            OpenEhrProblem.Invalid invalid => Error(StatusCodes.Status400BadRequest, InvalidMessage, invalid.Errors),
+            OpenEhrProblem.Unprocessable unprocessable => Error(StatusCodes.Status422UnprocessableEntity, UnprocessableMessage, unprocessable.Errors),
+            OpenEhrProblem.NotSupported => Error(StatusCodes.Status501NotImplemented, NotSupportedMessage),
+            _ => throw new ArgumentOutOfRangeException(nameof(problem), problem.GetType().Name, "The Api does not map this kind of problem."),
+        };
+    }
+
+    private static OpenEhrErrorResult Error(int status, string message, IReadOnlyList<string>? errors = null, string? eTag = null)
+    {
+        string code = status.ToString(CultureInfo.InvariantCulture);
+        OpenEhrErrorItem[] items = errors is null ? [] : [.. errors.Select(error => OpenEhrErrorItem.Local(error, code))];
+
+        return new OpenEhrErrorResult(new OpenEhrErrorResponse(message, status, items), eTag);
+    }
+}
