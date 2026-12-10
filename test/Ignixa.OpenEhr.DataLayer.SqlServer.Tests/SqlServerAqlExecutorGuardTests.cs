@@ -1,0 +1,182 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Aql;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
+
+/// <summary>
+/// What <see cref="SqlServerAqlExecutor"/> decides before it connects: argument and option validation, cancellation,
+/// and queries it cannot run, which are reported as <see cref="AqlExecutionResult.NotSupported"/> without resolving a
+/// connection string.
+/// </summary>
+public sealed class SqlServerAqlExecutorGuardTests
+{
+    private const string Bp = AqlTestData.BloodPressure;
+
+    private static readonly TenantId Tenant = new(1);
+
+    private int _resolverCalls;
+
+    [Fact]
+    public void GivenNullResolver_WhenConstructing_ThenThrows() =>
+        Should.Throw<ArgumentNullException>(() => new SqlServerAqlExecutor(null!));
+
+    [Theory]
+    [InlineData(0, 1, 30)]
+    [InlineData(-1, 1, 30)]
+    [InlineData(int.MaxValue, 1, 30)]
+    [InlineData(1, 0, 30)]
+    [InlineData(1, -1, 30)]
+    [InlineData(1, 1, 0)]
+    [InlineData(1, 1, -1)]
+    public void GivenNonPositiveOrUnboundedLimit_WhenSettingOptions_ThenThrows(int maxRows, int maxResultBytes, int timeoutSeconds) =>
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions
+        {
+            MaxRows = maxRows,
+            MaxResultBytes = maxResultBytes,
+            CommandTimeout = TimeSpan.FromSeconds(timeoutSeconds),
+        });
+
+    [Fact]
+    public void GivenInfiniteOrOverlongTimeout_WhenSettingOptions_ThenThrows()
+    {
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { CommandTimeout = Timeout.InfiniteTimeSpan });
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { CommandTimeout = TimeSpan.FromSeconds(int.MaxValue) + TimeSpan.FromSeconds(1) });
+    }
+
+    [Fact]
+    public void GivenDefaults_WhenCreatingOptions_ThenLimitsAreThousandRowsEightMebibytesAndAFiniteTimeout()
+    {
+        var options = new SqlServerAqlOptions();
+
+        options.MaxRows.ShouldBe(1000);
+        options.MaxResultBytes.ShouldBe(8 * 1024 * 1024);
+        options.CommandTimeout.ShouldBe(TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task GivenDefaultTenant_WhenExecuting_ThenThrowsWithoutResolving()
+    {
+        await Should.ThrowAsync<ArgumentException>(() => ExecuteAsync("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c", tenant: default(TenantId)));
+
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenNegativeFetchOrOffset_WhenExecuting_ThenThrowsWithoutResolving()
+    {
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => ExecuteAsync("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c", fetch: -1));
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => ExecuteAsync("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c", offset: -1));
+
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenCancelledToken_WhenExecuting_ThenThrowsWithoutResolving()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() =>
+            ExecuteAsync("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c", cancellationToken: cancelled.Token));
+
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenExplicitFetchAboveRowCap_WhenExecuting_ThenNotSupportedWithoutResolving()
+    {
+        AqlExecutionResult result = await ExecuteAsync(
+            "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c",
+            fetch: 11,
+            options: new SqlServerAqlOptions { MaxRows = 10 });
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("10");
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenEmptyWindow_WhenExecuting_ThenNoRowsWithoutResolving()
+    {
+        AqlExecutionResult result = await ExecuteAsync("SELECT c/name/value AS n FROM EHR e CONTAINS COMPOSITION c LIMIT 2", offset: 2);
+
+        AqlExecutionResult.Rows rows = result.ShouldBeOfType<AqlExecutionResult.Rows>();
+        rows.Columns.ShouldBe([new AqlResultColumn("n", "/name/value")]);
+        rows.Values.ShouldBeEmpty();
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("SELECT o1/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS (OBSERVATION o1[" + Bp + "] OR OBSERVATION o2)", "OR")]
+    [InlineData("SELECT e FROM EHR e", "EHR")]
+    [InlineData("SELECT e/time_created/value FROM EHR e", "time_created")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS ENTRY n", "ENTRY")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS FOLDER f", "FOLDER")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS COMPOSITION d", "COMPOSITION")]
+    [InlineData("SELECT c[at0001]/name/value FROM EHR e CONTAINS COMPOSITION c", "predicate")]
+    [InlineData("SELECT o/data[at0001 and name/value='x']/origin/value FROM EHR e CONTAINS OBSERVATION o", "predicate")]
+    [InlineData("SELECT o/data[name/value='x']/origin/value FROM EHR e CONTAINS OBSERVATION o", "predicate")]
+    [InlineData("SELECT o/data/events[at0006]/time/value FROM EHR e CONTAINS OBSERVATION o", "data")]
+    [InlineData("SELECT o/data[at0001]/events/time/value FROM EHR e CONTAINS OBSERVATION o", "events")]
+    [InlineData("SELECT c/context/start_time[at0001]/value FROM EHR e CONTAINS COMPOSITION c", "start_time")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value = c/language/code_string", "path")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/context/start_time/value > '10:00:00'", "time")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/context/start_time/value > '2026-01-01T10:00:00'", "offset")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value > true", "boolean")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value = $missing", "missing")]
+    [InlineData("SELECT c/name/value, COUNT(c/name/value) FROM EHR e CONTAINS COMPOSITION c", "aggregate")]
+    [InlineData("SELECT COUNT(c/name/value) FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value", "ORDER BY")]
+    [InlineData("SELECT DISTINCT c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/uid/value", "ORDER BY")]
+    [InlineData("SELECT MIN(c) FROM EHR e CONTAINS COMPOSITION c", "MIN")]
+    public async Task GivenUnsupportedQuery_WhenExecuting_ThenNamedNotSupportedWithoutResolving(string aql, string named)
+    {
+        AqlExecutionResult result = await ExecuteAsync(aql);
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain(named, Case.Insensitive);
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenNullOrUnsupportedParameterValue_WhenExecuting_ThenNotSupportedWithoutResolving()
+    {
+        const string Aql = "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value = $p";
+
+        AqlExecutionResult nullValue = await ExecuteAsync(Aql, new Dictionary<string, object?> { ["p"] = null });
+        AqlExecutionResult objectValue = await ExecuteAsync(Aql, new Dictionary<string, object?> { ["p"] = new object() });
+
+        nullValue.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("$p");
+        objectValue.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("$p");
+        _resolverCalls.ShouldBe(0);
+    }
+
+    private Task<AqlExecutionResult> ExecuteAsync(
+        string aql,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        TenantId? tenant = null,
+        int? fetch = null,
+        int? offset = null,
+        SqlServerAqlOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        AqlQuery query = AqlTestData.Parse(aql);
+        var executor = new SqlServerAqlExecutor(
+            _ =>
+            {
+                _resolverCalls++;
+                return "Server=unused.invalid;Connect Timeout=1";
+            },
+            options);
+        return executor.ExecuteAsync(
+            tenant ?? Tenant,
+            query,
+            parameters ?? new Dictionary<string, object?>(),
+            fetch,
+            offset,
+            cancellationToken);
+    }
+}

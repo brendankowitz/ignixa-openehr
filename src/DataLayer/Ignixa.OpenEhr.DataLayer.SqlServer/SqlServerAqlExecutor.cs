@@ -1,0 +1,107 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Diagnostics.CodeAnalysis;
+using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Aql;
+using Ignixa.OpenEhr.Domain.Storage;
+using Microsoft.Data.SqlClient;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer;
+
+/// <summary>
+/// Runs AQL over the SQL Server node index (<c>dbo.Node</c>) of one tenant, in one read-only statement.
+/// </summary>
+/// <remarks>
+/// The query is compiled before any connection is resolved, so an unsupported query, an empty window or an
+/// over-limit request never touches the database. The tenant is bound as a parameter on every table the statement
+/// reads, and the connection comes from the same resolver the store uses. SQL errors and cancellation propagate;
+/// only a query outside the supported subset, or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
+/// reported as <see cref="AqlExecutionResult.NotSupported"/>. The class is stateless and thread-safe.
+/// </remarks>
+public sealed class SqlServerAqlExecutor : IAqlExecutor
+{
+    private readonly Func<TenantId, string> _connectionStringResolver;
+    private readonly SqlServerAqlOptions _options;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlServerAqlExecutor"/> class.</summary>
+    /// <param name="connectionStringResolver">Resolves a tenant's connection string; never called for the default tenant.</param>
+    /// <param name="options">The limits to enforce; the defaults when <see langword="null"/>.</param>
+    public SqlServerAqlExecutor(Func<TenantId, string> connectionStringResolver, SqlServerAqlOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(connectionStringResolver);
+        _connectionStringResolver = connectionStringResolver;
+        _options = options ?? new SqlServerAqlOptions();
+    }
+
+    /// <inheritdoc />
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "The statement is assembled by AqlSqlCompiler from fixed fragments and generated aliases only; every query-derived value is a bound parameter.")]
+    public async Task<AqlExecutionResult> ExecuteAsync(
+        TenantId tenantId,
+        AqlQuery query,
+        IReadOnlyDictionary<string, object?> parameters,
+        int? fetch,
+        int? offset,
+        CancellationToken cancellationToken)
+    {
+        TenantId.ThrowIfDefault(tenantId);
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentOutOfRangeException.ThrowIfNegative(fetch.GetValueOrDefault());
+        ArgumentOutOfRangeException.ThrowIfNegative(offset.GetValueOrDefault());
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // REST paging slices the window the AQL LIMIT/OFFSET defines.
+        long restOffset = offset.GetValueOrDefault();
+        long skip = (long)(query.Offset ?? 0) + restOffset;
+        long? take = query.Limit is { } limit ? Math.Max(0, limit - restOffset) : null;
+        if (fetch is { } requested)
+        {
+            take = take is { } limited ? Math.Min(limited, requested) : requested;
+        }
+
+        if (take > _options.MaxRows)
+        {
+            return new AqlExecutionResult.NotSupported(
+                $"The requested {take} rows exceed the configured limit of {_options.MaxRows} rows. Ask for at most {_options.MaxRows} and page through the rest.");
+        }
+
+        CompiledAqlQuery compiled;
+        try
+        {
+            // Without an explicit window one extra row is read, to tell an exact fit from an overflow.
+            compiled = AqlSqlCompiler.Compile(query, parameters, tenantId.Value, skip, take ?? _options.MaxRows + 1L);
+        }
+        catch (AqlNotSupportedException ex)
+        {
+            return new AqlExecutionResult.NotSupported(ex.Message);
+        }
+
+        if (take == 0 || (compiled.IsAggregate && skip > 0))
+        {
+            return new AqlExecutionResult.Rows(compiled.Columns, []);
+        }
+
+        try
+        {
+            await using var connection = new SqlConnection(_connectionStringResolver(tenantId));
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using SqlCommand command = connection.CreateCommand();
+            command.CommandText = compiled.Sql;
+            command.CommandTimeout = _options.CommandTimeoutSeconds;
+            command.Parameters.AddRange([.. compiled.Parameters]);
+            await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            List<IReadOnlyList<object?>> rows = await AqlResultMaterializer
+                .ReadAsync(reader, compiled, _options.MaxRows, _options.MaxResultBytes, take is null, cancellationToken)
+                .ConfigureAwait(false);
+            return new AqlExecutionResult.Rows(compiled.Columns, rows);
+        }
+        catch (AqlNotSupportedException ex)
+        {
+            return new AqlExecutionResult.NotSupported(ex.Message);
+        }
+    }
+}
