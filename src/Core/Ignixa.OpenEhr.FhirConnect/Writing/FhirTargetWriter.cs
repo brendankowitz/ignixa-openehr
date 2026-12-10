@@ -682,8 +682,9 @@ public sealed class FhirTargetWriter
     private static bool Contradicts(WriteNode node, WriteNode incoming, string name)
     {
         // A writer link is an identity; its provisional text is a placeholder a literal can spell. Content holding a
-        // link therefore never equals an import, which holds literals only.
-        if (node.ChildrenOf(name).Concat(incoming.ChildrenOf(name)).Any(child => child.Populated && !child.IsReserved && HoldsLink(child)))
+        // link therefore never equals an import, which holds literals only. Only the content the comparison below sees
+        // counts: a separately reserved occurrence is neither compared with the import nor replaced by it.
+        if (node.ChildrenOf(name).Concat(incoming.ChildrenOf(name)).Any(child => child.Populated && !child.IsReserved && HoldsLink(child, omitReservations: true)))
         {
             return true;
         }
@@ -1095,9 +1096,10 @@ public sealed class FhirTargetWriter
     }
 
     // Provisional link text is a placeholder, not an identity: a literal can spell it. Content holding a writer link
-    // therefore never equals other content.
-    private static bool HoldsLink(WriteNode node) =>
-        node.Link is not null || node.ChildNames.SelectMany(node.ChildrenOf).Any(child => child.Populated && HoldsLink(child));
+    // therefore never equals other content. omitReservations mirrors the emitter filter of the content being compared.
+    private static bool HoldsLink(WriteNode node, bool omitReservations = false) =>
+        node.Link is not null || node.ChildNames.SelectMany(node.ChildrenOf)
+            .Any(child => child.Populated && !(omitReservations && child.IsReserved) && HoldsLink(child, omitReservations));
 
     /// <summary>
     /// Returns the contained resources with content: own content, or (repeatedly) a reference to one that has content.

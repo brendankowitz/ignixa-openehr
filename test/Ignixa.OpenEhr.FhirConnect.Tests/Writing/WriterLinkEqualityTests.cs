@@ -67,6 +67,31 @@ public class WriterLinkEqualityTests
     }
 
     [Fact]
+    public void GivenALinkInAReservedOccurrence_WhenAnEqualValueIsMergedAroundIt_ThenTheMergeSucceeds()
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var patient = writer.CreateContained("Patient", WriterSession.Origin).ShouldNotBeNull();
+        _session.Write(writer, patient.Root, "active", "true");
+        var label = writer.Resolve(writer.Root, "meta.security", false, LabelOrigin).ShouldNotBeNull();
+        writer.SetPrimitive(writer.Resolve(label, "code", false, LabelOrigin).ShouldNotBeNull(), "R").ShouldBeTrue();
+        var extension = writer.Resolve(label, "extension", true, LabelOrigin).ShouldNotBeNull();
+        writer.SetPrimitive(writer.Resolve(extension, "url", false, LabelOrigin).ShouldNotBeNull(), "urn:test:source").ShouldBeTrue();
+        writer.SetReference(writer.Resolve(extension, "value.ofType(Reference)", false, LabelOrigin).ShouldNotBeNull(), patient).ShouldBeTrue();
+
+        // The merge comparator leaves a separately reserved occurrence out, so its link can neither contradict the import
+        // nor be replaced by it: the reusable Coding already holds the imported code.
+        writer.SetValue(writer.Resolve(writer.Root, "meta", false, LabelOrigin).ShouldNotBeNull(), "Meta",
+            JsonNode.Parse("""{"security":[{"code":"R"}]}""")!, null).ShouldBeTrue();
+
+        writer.Build().ShouldBeJson("""
+            {"resourceType":"Observation","meta":{"security":[{"extension":[{"url":"urn:test:source","valueReference":{"reference":"#1"}}],"code":"R"}]},
+             "contained":[{"resourceType":"Patient","id":"1","active":true}],"status":"final"}
+            """);
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenALinkedReference_WhenTheSameLinkIsSetAgain_ThenTheRepeatSucceeds()
     {
         var writer = _session.Create("Observation");
