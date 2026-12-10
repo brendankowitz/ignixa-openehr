@@ -34,11 +34,27 @@ internal static partial class TemporalConstraint
     private static PreparedBounds<T>? GetPreparedRange<T>(CPrimitive constraint) where T : struct =>
         PreparedBounds<T>.ByConstraint.TryGetValue(constraint, out var bounds) ? bounds : null;
 
-    private static Point? ReadPoint(string? value, CTemporal constraint) =>
-        value is not null && TryRead(value, constraint, out var point) ? point : null;
+    private static Point? ReadPoint(string? value, CTemporal constraint, Action<string>? onBoundParse = null)
+    {
+        if (value is null)
+        {
+            return null;
+        }
 
-    private static Iso8601Duration? ReadDuration(string? value) =>
-        Iso8601Duration.TryParse(value, out var duration) ? duration : null;
+        onBoundParse?.Invoke(value);
+        return TryRead(value, constraint, out var point) ? point : null;
+    }
+
+    private static Iso8601Duration? ReadDuration(string? value, Action<string>? onBoundParse = null)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        onBoundParse?.Invoke(value);
+        return Iso8601Duration.TryParse(value, out var duration) ? duration : null;
+    }
 
     public static bool IsNamedType(string name) =>
         name.ToUpperInvariant() is "ISO8601_DATE" or "ISO8601_DATE_TIME" or "ISO8601_TIME"
@@ -67,12 +83,13 @@ internal static partial class TemporalConstraint
         }
     }
 
-    public static (string Code, string Message)? Check(string value, CPrimitive constraint, Action<long> spendWork)
+    public static (string Code, string Message)? Check(
+        string value, CPrimitive constraint, Action<long> spendWork, Action<string>? onBoundParse = null)
     {
         spendWork(TextWork.Units(value));
         if (constraint is CDuration duration)
         {
-            return CheckDuration(value, duration);
+            return CheckDuration(value, duration, onBoundParse);
         }
 
         var temporal = (CTemporal)constraint;
@@ -93,7 +110,7 @@ internal static partial class TemporalConstraint
             return failure;
         }
 
-        return CheckRange(point, temporal, spendWork);
+        return CheckRange(point, temporal, spendWork, onBoundParse);
     }
 
     private static bool IsTimezone(string value) =>
@@ -160,7 +177,8 @@ internal static partial class TemporalConstraint
         return true;
     }
 
-    private static (string Code, string Message)? CheckRange(Point point, CTemporal constraint, Action<long> spendWork)
+    private static (string Code, string Message)? CheckRange(
+        Point point, CTemporal constraint, Action<long> spendWork, Action<string>? onBoundParse)
     {
         if (constraint.Range is not { } range)
         {
@@ -184,7 +202,9 @@ internal static partial class TemporalConstraint
                 return null;
             }
 
-            var parsed = prepared is null ? ReadPoint(lexical, constraint) : lower ? prepared.Lower : prepared.Upper;
+            var parsed = prepared is null
+                ? ReadPoint(lexical, constraint, onBoundParse)
+                : lower ? prepared.Lower : prepared.Upper;
             if (parsed is not { } bound)
             {
                 return Unsupported("The OPT has an invalid ISO 8601 range bound.");
@@ -206,7 +226,8 @@ internal static partial class TemporalConstraint
         }
     }
 
-    private static (string Code, string Message)? CheckDuration(string value, CDuration constraint)
+    private static (string Code, string Message)? CheckDuration(
+        string value, CDuration constraint, Action<string>? onBoundParse)
     {
         if (!Iso8601Duration.TryParse(value, out var duration))
         {
@@ -247,7 +268,9 @@ internal static partial class TemporalConstraint
                 return null;
             }
 
-            var parsed = prepared is null ? ReadDuration(lexical) : lower ? prepared.Lower : prepared.Upper;
+            var parsed = prepared is null
+                ? ReadDuration(lexical, onBoundParse)
+                : lower ? prepared.Lower : prepared.Upper;
             if (parsed is not { } bound)
             {
                 return Unsupported("The OPT has an invalid ISO 8601 duration range bound.");

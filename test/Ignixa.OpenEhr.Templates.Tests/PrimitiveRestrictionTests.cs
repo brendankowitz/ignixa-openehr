@@ -138,6 +138,31 @@ public class PrimitiveRestrictionTests
             Fixtures.ParseXml(Template(Attribute("test", Primitive(type, $"C_{type}", Range("range", valid, upper))))), "/test");
     }
 
+    [Theory]
+    [InlineData("DATE", "2024-02-28", "2024-02-29", "2024-03-01")]
+    [InlineData("DATE_TIME", "2024-02-29T11:00:00Z", "2024-02-29T12:00:00Z", "2024-02-29T13:00:00Z")]
+    [InlineData("TIME", "11:00:00Z", "12:00:00Z", "13:00:00Z")]
+    [InlineData("DURATION", "P1D", "P2D", "P3D")]
+    public void GivenAnOptRange_WhenValidating_ThenNeitherBoundIsParsedAgain(
+        string type, string lower, string value, string upper)
+    {
+        var xml = Template(Attribute("test", Primitive(type, $"C_{type}", Range("range", lower, upper))));
+        var parsed = TemplateWalker.Single<CPrimitiveObject>(Fixtures.ParseXml(xml), "/test").Item;
+        var lexicalReads = new List<string>();
+
+        TemporalConstraint.Check(value, parsed, static _ => { }, lexicalReads.Add).ShouldBeNull();
+        lexicalReads.ShouldBeEmpty();
+
+        var lexicalOnly = parsed switch
+        {
+            CTemporal temporal => (CPrimitive)(temporal with { }),
+            CDuration duration => duration with { },
+            _ => throw new InvalidOperationException($"Unexpected constraint: {parsed.GetType().Name}"),
+        };
+        TemporalConstraint.Check(value, lexicalOnly, static _ => { }, lexicalReads.Add).ShouldBeNull();
+        lexicalReads.ShouldBe([lower, upper]);
+    }
+
     [Fact]
     public void GivenACopyWithADifferentRange_WhenValidating_ThenTheReplacementBoundsAreUsed()
     {
