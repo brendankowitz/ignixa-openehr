@@ -91,7 +91,7 @@ Tolerance: a `mappings:` key with no items reads as YAML null, which the schema 
 | Operator `not empty` | | Supported | Takes no criteria; given criteria are ignored with a warning. |
 | Operator `type` | | Supported | Needs at least one criterion; criteria are type names. |
 | `followedBy` | | Supported | |
-| `reference` (`resourceType`, `mappings`) | | Supported | Both forms are typed: an inline Bundle entry resource and a FHIR `Reference`. Slots inside `reference.mappings` are resolved. The engine resolves references inside the input Bundle only; it never fetches over the network. |
+| `reference` (`resourceType`, `mappings`) | | Supported | Both forms are typed: an inline Bundle entry resource and a FHIR `Reference`. Slots inside `reference.mappings` are resolved. In a forward mapping, `resourceType` must be a concrete R4 resource type spelled exactly (`Observation`): a datatype, abstract, unknown or differently cased name (`Quantity`, `DomainResource`, `observation`) is a fatal `invalid-value` load error at `reference/resourceType`, for a Bundle start's entries and for contained resources alike. Reverse-only mappings are exempt. The engine resolves references inside the input Bundle only; it never fetches over the network. |
 | `slotArchetype` | | Supported | Must name a model listed in the context's `archetypes`. |
 | `slotContext` | | Supported | Must name a context listed in the context's `contexts`. Exclusive with `slotArchetype`. |
 | `extension: add` | | Supported | In an extension file: appended to the end of the top-level mappings. |

@@ -397,6 +397,61 @@ public class EffectiveTargetValidationTests
         result.Issues.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("Quantity")]
+    [InlineData("Unknown")]
+    [InlineData("DomainResource")]
+    [InlineData("observation")]
+    public void GivenABundleStartReferenceToANonResourceType_WhenLoading_ThenItsResourceTypeIsRejectedAtTheKey(string type)
+    {
+        var load = FhirConnectRepository.Load([
+            MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", $$"""
+                - name: entry
+                  with: { fhir: '$resource.entry.resource' }
+                  reference:
+                    resourceType: {{type}}
+                    mappings:
+                      - name: status
+                        with: { fhir: '$fhirRoot.status', value: final }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"])]);
+
+        AssertSingleFatal(load, FhirConnectIssueCodes.InvalidValue, ModelFile, "/mappings/0/reference/resourceType");
+    }
+
+    [Theory]
+    [InlineData("- name: subject\n  with: { fhir: '$resource.subject' }\n  reference:\n    resourceType: HumanName\n    mappings: []", "/mappings/0/reference/resourceType")]
+    [InlineData("- name: subject\n  with: { fhir: '$resource.subject' }\n  reference:\n    resourceType: Patient\n    mappings:\n      - name: org\n        with: { fhir: '$fhirRoot.managingOrganization' }\n        reference:\n          resourceType: Resource\n          mappings: []", "/mappings/0/reference/mappings/0/reference/resourceType")]
+    public void GivenAContainedReferenceToANonResourceType_WhenReading_ThenItsResourceTypeIsRejectedAtTheKey(string mappings, string field)
+    {
+        var issue = Read(ModelHeader + "\nmappings:\n" + mappings).SingleIssue();
+
+        (issue.Severity, issue.Code, issue.Pointer).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.InvalidValue, field));
+        issue.Line.ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public void GivenAReverseOnlyReferenceToANonResourceType_WhenLoading_ThenItIsNotCheckedAsAWrite()
+    {
+        Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
+                - name: entry
+                  with: { fhir: '$resource.entry.resource' }
+                  reference:
+                    resourceType: Observation
+                    mappings:
+                      - name: status
+                        with: { fhir: '$fhirRoot.status', value: final }
+                - name: read
+                  unidirectional: 'fhir->openehr'
+                  with: { fhir: '$resource.entry.resource' }
+                  reference:
+                    resourceType: Quantity
+                    mappings: []
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+    }
+
     private static FhirConnectLoadResult LoadObservation(string mappings) =>
         FhirConnectRepository.Load([MapModel("OBSERVATION.a", ObservationArchetype, "Observation", mappings), Context("OBSERVATION.a", ["OBSERVATION.a"])]);
 

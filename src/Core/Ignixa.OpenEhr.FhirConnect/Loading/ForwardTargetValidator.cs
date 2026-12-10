@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.FhirConnect.Model;
 using Ignixa.OpenEhr.FhirConnect.Resolution;
+using Ignixa.OpenEhr.FhirConnect.Writing;
 using Site = Ignixa.OpenEhr.FhirConnect.Loading.ForwardTargetPath.Site;
 
 namespace Ignixa.OpenEhr.FhirConnect.Loading;
@@ -12,6 +13,10 @@ namespace Ignixa.OpenEhr.FhirConnect.Loading;
 internal static class ForwardTargetValidator
 {
     private const string Message = "invalid forward FHIR target: expected $resource, $fhirRoot or a relative path of ASCII identifiers; only as(), ofType() and where() are supported, a cast at a resource root must name a concrete R4 resource type, and metadata targets must be canonical plain steps through R4 Meta elements";
+    private const string ResourceTypeMessage = "reference.resourceType must name a concrete R4 resource type: the reference creates a Bundle entry or a contained resource of that type";
+
+    /// <summary>Reports a fatal issue at <paramref name="suffix"/> below the mapping at <paramref name="pointer"/>.</summary>
+    private delegate void Reporter(Mapping mapping, string pointer, string suffix, string code, string message);
 
     public static void CheckDocument(ModelDocument model, SourcePositions positions, IssueCollector issues)
     {
@@ -24,7 +29,7 @@ internal static class ForwardTargetValidator
             }
 
             Walk(model.Mappings, "/mappings", Site.Root, Site.Root,
-                (_, pointer, suffix) => issues.Fatal(FhirConnectIssueCodes.FhirPath, Field(positions, pointer, suffix), Message), null);
+                (_, pointer, suffix, code, message) => issues.Fatal(code, Field(positions, pointer, suffix), message), null);
         }
     }
 
@@ -65,10 +70,10 @@ internal static class ForwardTargetValidator
             }
         }
 
-        void Report(Mapping mapping, string _, string suffix)
+        void Report(Mapping mapping, string _, string suffix, string code, string message)
         {
             var origin = registry.Origins.Find(mapping);
-            issues.Add(origin.File.Fatal(FhirConnectIssueCodes.FhirPath, Field(origin.File.Positions, origin.Pointer, suffix), Message));
+            issues.Add(origin.File.Fatal(code, Field(origin.File.Positions, origin.Pointer, suffix), message));
         }
     }
 
@@ -110,7 +115,7 @@ internal static class ForwardTargetValidator
     }
 
     private static void Walk(IReadOnlyList<Mapping> mappings, string list, Site resource, Site root,
-        Action<Mapping, string, string> report, Action<Mapping, Site>? slot, bool requireMetadata = false)
+        Reporter report, Action<Mapping, Site>? slot, bool requireMetadata = false)
     {
         for (var i = 0; i < mappings.Count; i++)
         {
@@ -129,7 +134,7 @@ internal static class ForwardTargetValidator
             if (site == Site.Invalid || (site == Site.Meta && !structural)
                 || (requireMetadata && site is not (Site.Meta or Site.Element or Site.Subelement)))
             {
-                report(mapping, pointer, "/with/fhir");
+                report(mapping, pointer, "/with/fhir", FhirConnectIssueCodes.FhirPath, Message);
             }
 
             var canonicalChildren = requireMetadata || site == Site.Meta;
@@ -147,7 +152,7 @@ internal static class ForwardTargetValidator
                     var target = ForwardTargetPath.Resolve(entries[e].Path, resource, site);
                     if (InvalidLeaf(target, canonicalChildren))
                     {
-                        report(mapping, pointer, $"/manual/{m}/fhir/{e}/path");
+                        report(mapping, pointer, $"/manual/{m}/fhir/{e}/path", FhirConnectIssueCodes.FhirPath, Message);
                     }
                 }
             }
@@ -155,6 +160,13 @@ internal static class ForwardTargetValidator
             Walk(mapping.FollowedBy, pointer + "/followedBy/mappings", resource, site, report, slot, canonicalChildren);
             if (mapping.Reference is { } reference)
             {
+                // A reference adds a Bundle entry or a contained resource of this type, which the writers only create
+                // for a concrete R4 resource; anything else would load and then write nothing on every run.
+                if (!R4Schema.IsConcreteResource(reference.ResourceType))
+                {
+                    report(mapping, pointer, "/reference/resourceType", FhirConnectIssueCodes.InvalidValue, ResourceTypeMessage);
+                }
+
                 // `$fhirRoot` of reference.mappings is the concrete resource the reference creates.
                 Walk(reference.Mappings, pointer + "/reference/mappings", resource, Site.Resource, report, slot);
             }
