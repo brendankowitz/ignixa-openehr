@@ -342,8 +342,8 @@ rejects:
 
 - a root other than `template` in the `http://schemas.openehr.org/v1` or `/v2` namespace
 - an XML element nested more than 512 levels deep (the root is level 1), anywhere in the document,
-  including skipped metadata. The check runs after the XML is read and before any element is interpreted, so it
-  is reported before any template syntax error, at the first element past the bound. The CNF corpus reaches 26.
+  including skipped metadata. The streaming reader rejects the first start element past the bound
+  before adding it to the XML tree or interpreting template syntax. The CNF corpus reaches 26.
 - unknown elements, and stray text
 - a repeated single-valued element. It never picks the first.
 - missing required elements, and empty identifiers

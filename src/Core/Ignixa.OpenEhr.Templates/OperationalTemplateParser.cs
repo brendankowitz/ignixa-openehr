@@ -220,7 +220,8 @@ public static class OperationalTemplateParser
         try
         {
             using var reader = XmlReader.Create(stream, settings);
-            return XDocument.Load(reader, LoadOptions.SetLineInfo);
+            using var limited = new DepthLimitedXmlReader(reader, budget);
+            return XDocument.Load(limited, LoadOptions.SetLineInfo);
         }
         catch (XmlException e)
         {

@@ -27,9 +27,6 @@ internal sealed class ParseScope
     /// </summary>
     public const int MaxDeclarations = 128;
 
-    /// <summary>The deepest XML element nesting a document may have; the root element is at depth 1.</summary>
-    public const int MaxElementDepth = 512;
-
     // The key of the default namespace declaration (xmlns="..."). It cannot collide with a prefix, because
     // a declared prefix is a non-empty NCName.
     private const string DefaultKey = "";
@@ -60,33 +57,24 @@ internal sealed class ParseScope
 
     /// <summary>
     /// Attaches a scope to every element of <paramref name="document"/> in document order with an iterative
-    /// pass, so the work is one visit per element plus one per namespace declaration, whatever the depth, and
-    /// rejects a document nested deeper than <see cref="MaxElementDepth"/> at its first element past the bound,
-    /// before anything reads the document.
+    /// pass, so the work is one visit per element plus one per namespace declaration, whatever the depth.
     /// </summary>
     /// <param name="document">The document to index; it must not change afterwards.</param>
     /// <param name="budget">The diagnostic budget that parse errors in the document are charged to.</param>
     /// <param name="visit">Called once per element and once per namespace declaration visited, to measure the work.</param>
-    /// <exception cref="OperationalTemplateParseException">An element is deeper than <see cref="MaxElementDepth"/>.</exception>
     public static void Build(XDocument document, DiagnosticBudget budget, Action? visit = null)
     {
         var start = new ParseScope(budget, new Dictionary<string, string>(StringComparer.Ordinal), null, null);
         var element = document.Root!;
-        var depth = 1;
         while (true)
         {
             visit?.Invoke();
             var inherited = element.Parent is { } parent ? Of(parent) : start;
             element.AddAnnotation(inherited.Declare(element, visit));
-            if (depth > MaxElementDepth)
-            {
-                throw OptElement.Error(element, $"'{OptElement.Name(element)}' exceeds the maximum XML element depth of {MaxElementDepth}");
-            }
 
             if (NextElement(element.FirstNode) is { } child)
             {
                 element = child;
-                depth++;
                 continue;
             }
 
@@ -100,7 +88,6 @@ internal sealed class ParseScope
                 }
 
                 element = up;
-                depth--;
             }
 
             element = next;

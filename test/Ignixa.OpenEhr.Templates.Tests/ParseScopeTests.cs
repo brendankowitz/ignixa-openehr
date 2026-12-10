@@ -39,7 +39,7 @@ public class ParseScopeTests(ITestOutputHelper output)
 
         output.WriteLine($"CNF corpus: {compared} elements compared, observed maximum XML element depth {maxDepth}.");
         compared.ShouldBeGreaterThan(1000);
-        maxDepth.ShouldBeLessThanOrEqualTo(ParseScope.MaxElementDepth);
+        maxDepth.ShouldBeLessThanOrEqualTo(DepthLimitedXmlReader.MaxElementDepth);
     }
 
     [Fact]
