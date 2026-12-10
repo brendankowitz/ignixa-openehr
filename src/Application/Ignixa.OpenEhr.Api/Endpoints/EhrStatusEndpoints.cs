@@ -1,0 +1,216 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Api.Content;
+using Ignixa.OpenEhr.Api.ContentNegotiation;
+using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Api.Headers;
+using Ignixa.OpenEhr.Api.Tenancy;
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Rm;
+using Medino;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing;
+
+namespace Ignixa.OpenEhr.Api.Endpoints;
+
+/// <summary>
+/// The EHR_STATUS and VERSIONED_EHR_STATUS endpoints of the EHR API (ITS-REST 1.1.0, specifications-ITS-REST commit
+/// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>ehr-validation.openapi.yaml</c>). Canonical JSON only.
+/// </summary>
+internal static class EhrStatusEndpoints
+{
+    private const string Json = "application/json";
+    private const string EhrStatusSegment = "ehr_status";
+
+    /// <summary>
+    /// Maps the EHR_STATUS read (latest, at a time, or by version uid) and update, and the VERSIONED_EHR_STATUS reads: the
+    /// object, its revision history and its versions (latest, at a time, or by version uid).
+    /// </summary>
+    public static void MapEhrStatusEndpoints(this RouteGroupBuilder group)
+    {
+        string status = $"/ehr/{{{EhrRouteParameters.EhrId}}}/{EhrStatusSegment}";
+        string versioned = $"/ehr/{{{EhrRouteParameters.EhrId}}}/versioned_ehr_status";
+        string byVersion = $"{{{EhrRouteParameters.VersionUid}}}";
+        group.MapGet(status, GetEhrStatusAsync).WithOpenEhrMediaTypes([], [Json]);
+        group.MapGet($"{status}/{byVersion}", GetEhrStatusByVersionAsync).WithOpenEhrMediaTypes([], [Json]);
+        group.MapPut(status, UpdateEhrStatusAsync).WithOpenEhrMediaTypes([Json], [Json]);
+        group.MapGet(versioned, GetVersionedEhrStatusAsync).WithOpenEhrMediaTypes([], [Json]);
+        group.MapGet($"{versioned}/revision_history", GetRevisionHistoryAsync).WithOpenEhrMediaTypes([], [Json]);
+        group.MapGet($"{versioned}/version", GetVersionAsync).WithOpenEhrMediaTypes([], [Json]);
+        group.MapGet($"{versioned}/version/{byVersion}", GetVersionByIdAsync).WithOpenEhrMediaTypes([], [Json]);
+    }
+
+    private static Task<IResult> GetEhrStatusAsync(
+        [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrId,
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken) =>
+        ReadAsync(ehrId, versionUid: null, asVersion: false, context, tenant, mediator, cancellationToken);
+
+    private static Task<IResult> GetEhrStatusByVersionAsync(
+        [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrId,
+        [FromRoute(Name = EhrRouteParameters.VersionUid)] string versionUid,
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken) =>
+        ReadAsync(ehrId, versionUid, asVersion: false, context, tenant, mediator, cancellationToken);
+
+    private static Task<IResult> GetVersionAsync(
+        [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrId,
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken) =>
+        ReadAsync(ehrId, versionUid: null, asVersion: true, context, tenant, mediator, cancellationToken);
+
+    private static Task<IResult> GetVersionByIdAsync(
+        [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrId,
+        [FromRoute(Name = EhrRouteParameters.VersionUid)] string versionUid,
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken) =>
+        ReadAsync(ehrId, versionUid, asVersion: true, context, tenant, mediator, cancellationToken);
+
+    // One version, the latest, the one at version_at_time or the one with version_uid: the EHR_STATUS itself (the
+    // version's data) on /ehr_status, the ORIGINAL_VERSION on /versioned_ehr_status/version (asVersion).
+    private static async Task<IResult> ReadAsync(
+        string ehrIdText,
+        string? versionUid,
+        bool asVersion,
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
+        if (!ehrId.IsSuccess)
+        {
+            return Problem(ehrId.Problem);
+        }
+
+        OpenEhrResult<VersionSelector> selector = VersionSelector.Read(context.Request, versionUid);
+        if (!selector.IsSuccess)
+        {
+            return Problem(selector.Problem);
+        }
+
+        OpenEhrResult<VersionView> result = asVersion
+            ? await mediator.SendAsync(
+                new GetVersionQuery(tenant.TenantId, ehrId.Value, VersionedObjectKind.EhrStatus, null, selector.Value.VersionUid, selector.Value.AtTime),
+                cancellationToken)
+            : await mediator.SendAsync(
+                new GetEhrStatusQuery(tenant.TenantId, ehrId.Value, selector.Value.VersionUid, selector.Value.AtTime), cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return Problem(result.Problem);
+        }
+
+        // An EHR_STATUS cannot be deleted, so every version has its content.
+        object body = asVersion
+            ? OpenEhrRmResources.OriginalVersion<EhrStatus>(result.Value)
+            : result.Value.Data ?? throw new InvalidOperationException($"EHR_STATUS version '{result.Value.Uid}' has no content.");
+
+        return VersionResults.Read(context, result.Value, body);
+    }
+
+    // PUT with If-Match: 204 (minimal), or 200 with {"uid"} or the committed EHR_STATUS; a stale If-Match is 412.
+    private static async Task<IResult> UpdateEhrStatusAsync(
+        [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
+        if (!ehrId.IsSuccess)
+        {
+            return Problem(ehrId.Problem);
+        }
+
+        OpenEhrResult<ObjectVersionId> precedingVersionUid = OpenEhrIfMatch.From(context.Request);
+        if (!precedingVersionUid.IsSuccess)
+        {
+            return Problem(precedingVersionUid.Problem);
+        }
+
+        OpenEhrResult<AuditInput> audit = OpenEhrAuditHeaders.From(context.Request);
+        if (!audit.IsSuccess)
+        {
+            return Problem(audit.Problem);
+        }
+
+        OpenEhrResult<EhrStatus> status = await OpenEhrJsonContent.ReadAsync<EhrStatus>(context.Request, cancellationToken);
+        if (!status.IsSuccess)
+        {
+            return Problem(status.Problem);
+        }
+
+        OpenEhrResult<VersionView> result = await mediator.SendAsync(
+            new UpdateEhrStatusCommand(tenant.TenantId, ehrId.Value, precedingVersionUid.Value, status.Value, audit.Value), cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return OpenEhrProblemResults.ToResult(result.Problem, OpenEhrProblemContext.IfMatchUpdate);
+        }
+
+        return VersionResults.Written(
+            context,
+            OpenEhrPrefer.From(context.Request),
+            result.Value,
+            created: false,
+            "ehr",
+            ehrId.Value.ToString("D"),
+            EhrStatusSegment,
+            result.Value.Uid.ToString());
+    }
+
+    private static async Task<IResult> GetVersionedEhrStatusAsync(
+        [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
+        if (!ehrId.IsSuccess)
+        {
+            return Problem(ehrId.Problem);
+        }
+
+        OpenEhrResult<VersionedObjectView> result = await mediator.SendAsync(
+            new GetVersionedObjectQuery(tenant.TenantId, ehrId.Value, VersionedObjectKind.EhrStatus, null), cancellationToken);
+
+        return result.IsSuccess
+            ? OpenEhrJsonContent.Result(OpenEhrRmResources.VersionedEhrStatus(result.Value))
+            : Problem(result.Problem);
+    }
+
+    private static async Task<IResult> GetRevisionHistoryAsync(
+        [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
+        if (!ehrId.IsSuccess)
+        {
+            return Problem(ehrId.Problem);
+        }
+
+        OpenEhrResult<RevisionHistory> result = await mediator.SendAsync(
+            new GetRevisionHistoryQuery(tenant.TenantId, ehrId.Value, VersionedObjectKind.EhrStatus, null), cancellationToken);
+
+        return result.IsSuccess ? OpenEhrJsonContent.Result(result.Value) : Problem(result.Problem);
+    }
+
+    private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
+}
