@@ -77,8 +77,8 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             .Select(p => p.Value.GetString()).Distinct(StringComparer.Ordinal).Take(ClaimLimit + 1).DefaultIfEmpty()]
         : [null];
 
-    // The synthetic header can own edges but never has an entry identity or a publication URL.
-    public Entry AddHeader(JsonObject bundle)
+    // The Bundle header and resource-less wrappers own edges, but never a publication identity.
+    public Entry AddUnidentifiedSource(JsonObject bundle)
     {
         var header = new Entry(null, null, null, _admitted, issues, Root, bundle) { Recheck = static () => true };
         _entries.Add(header);
@@ -87,11 +87,27 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     public void Prune()
     {
-        // Most cascades only decrement survivor counts. Re-resolve edges if a newly withheld
-        // entry introduces a previously rejected claim or removes the last publisher of a base.
-        while (PruneUntilNamespaceChanges())
+        bool withheld;
+        do
         {
+            while (PruneUntilNamespaceChanges())
+            {
+                // Rebuild the edge lookup after losing a base or introducing a cleanup claim.
+            }
+
+            // A commitment can belong to a descendant rather than to the source of a dropped
+            // edge. No surviving source is released on the strength of its pre-prune check.
+            withheld = false;
+            foreach (var entry in _entries)
+            {
+                if (entry.Resource is not null && !entry.Recheck!())
+                {
+                    entry.Withhold();
+                    withheld = true;
+                }
+            }
         }
+        while (withheld);
     }
 
     private bool PruneUntilNamespaceChanges()
