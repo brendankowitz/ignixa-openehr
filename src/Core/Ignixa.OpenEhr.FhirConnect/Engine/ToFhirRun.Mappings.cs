@@ -196,11 +196,19 @@ internal sealed partial class ToFhirRun
 
     private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope, SecurityGuard? pending, bool runChildren = true)
     {
-        if (TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType))
+        if (TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType, out var undecidable))
         {
             // The populated type proves the mapping inapplicable, so a label it would write is not required: the skip is
             // reported without failing an armed security guard. A guard that cannot decide lets the mapping run.
             ReportSkip(mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: its targetRoot holds a {guardType}, not one of its criteria", guardPath, match.Path.Text);
+            return;
+        }
+
+        if (undecidable)
+        {
+            // Not a proven exclusion: reported through the guarded path, so a pending label withholds its owner, and the
+            // mapping is not applied under a guard that was never evaluated.
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, "the fhirCondition type guard's targetRoot is not a path the openEHR to FHIR writer can read, so the guard cannot be evaluated and the mapping is not applied", guardPath, match.Path.Text);
             return;
         }
 
@@ -389,17 +397,29 @@ internal sealed partial class ToFhirRun
     /// openFHIR's limited fhirCondition type guard (core BidirectionalMappingEngine.java:74-82 and 99-128 at 554a83b5): a
     /// mapping without non-manual children is skipped when its condition has operator <c>type</c> and the first populated
     /// occurrence at the condition's <c>targetRoot</c>, in the output written so far, has a type that is not among the
-    /// criteria (FHIRPath <c>targetRoot[0].type().name</c>). A path that reaches nothing, or does not resolve, passes, as
-    /// in openFHIR. The targetRoot is read, never created.
+    /// criteria (FHIRPath <c>targetRoot[0].type().name</c>). A valid path that reaches nothing passes, as in openFHIR.
+    /// A targetRoot the writer's path grammar cannot read (a function such as <c>first()</c>, legitimate for the FHIRPath
+    /// read of the other direction) is <paramref name="undecidable"/>: neither a pass nor a proven exclusion. The
+    /// targetRoot is read, never created.
     /// </summary>
-    private static bool TypeGuardExcludes(Mapping mapping, MappingScope scope, out string? guardPath, out string? guardType)
+    private static bool TypeGuardExcludes(Mapping mapping, MappingScope scope, out string? guardPath, out string? guardType, out bool undecidable)
     {
         guardPath = guardType = null;
+        undecidable = false;
         if (mapping.FhirCondition is not { Operator: ConditionOperator.Type } condition || mapping.Reference is not null
             || mapping.SlotArchetype is not null || mapping.SlotContext is not null
-            || !mapping.FollowedBy.All(child => child.Manual.Count > 0 && child.Manual.All(item => item.Fhir.Count == 0))
-            || FhirPathSpec.Parse(condition.TargetRoot, out _) is not { } spec
-            || (spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot) is not WriterPosition start)
+            || !mapping.FollowedBy.All(child => child.Manual.Count > 0 && child.Manual.All(item => item.Fhir.Count == 0)))
+        {
+            return false;
+        }
+
+        if (FhirPathSpec.Parse(condition.TargetRoot, out _) is not { } spec)
+        {
+            (guardPath, undecidable) = (condition.TargetRoot, true);
+            return false;
+        }
+
+        if ((spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot) is not WriterPosition start)
         {
             return false;
         }

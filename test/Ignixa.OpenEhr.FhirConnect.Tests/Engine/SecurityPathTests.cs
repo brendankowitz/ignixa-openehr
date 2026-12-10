@@ -137,6 +137,42 @@ public class SecurityPathTests
         result.Fidelity.ShouldBe(Fidelity.Lossy);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenATypeGuardTargetTheForwardGrammarCannotRead_WhenMapping_ThenItIsNotAProvenSkipAndFailsClosed(bool label)
+    {
+        var target = label ? "$resource.meta.security.code" : "$resource.code.text";
+        var result = Map($$"""
+            - name: date
+              with: { fhir: "$resource.effective.as(DateTimeType)", value: "2024-02" }
+            - name: guarded
+              with: { fhir: "{{target}}", value: TEST }
+              fhirCondition:
+                targetRoot: "$resource.effective.first()"
+                operator: type
+                criteria: "Period"
+            """);
+
+        // A targetRoot the writer cannot read decides nothing: unlike a valid path that reaches nothing, the guard is
+        // undecidable. It is reported through the guarded path (a pending label withholds its owner), and the mapping
+        // is not applied.
+        if (label)
+        {
+            AssertWithheld(result);
+            result.Issues.Select(i => i.Code).ShouldBe([FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.ResourceWithheld]);
+            return;
+        }
+
+        var resource = SingleResource(result);
+        Text(resource, "effectiveDateTime").ShouldBe("2024-02");
+        resource.ContainsKey("code").ShouldBeFalse();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.UnsupportedConstruct, "guarded", "$resource.effective.first()"));
+        issue.OpenEhrPath.ShouldNotBeNullOrEmpty();
+        issue.Message.ShouldNotContain("TEST");
+    }
+
     [Fact]
     public void GivenARefusedProfile_WhenThereIsNoSecurityPath_ThenAnOtherwisePopulatedObservationIsStillEmitted()
     {
