@@ -15,7 +15,8 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
     "DefaultSystemId": "ignixa-openehr",
     "TenantSystemIds": { "2": "tenant-two.example" },
     "DefaultCommitterName": "Ignixa openEHR",
-    "TemplateValidationMaxWorkUnitsPerComposition": 100000
+    "TemplateValidationMaxWorkUnitsPerComposition": 100000,
+    "TemplateCatalogMaxEntries": 256
   },
   "Api": { "MaxTemplateUploadBytes": 16777216 },
   "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
@@ -32,7 +33,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | Setting | Meaning |
 | --- | --- |
 | `Storage:Provider` | `InMemory` (the default and, for now, the only provider; case-insensitive). Anything else fails startup. The Web host logs a Warning at startup: the in-memory store is not durable. |
-| `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value. |
+| `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits and `TemplateCatalogMaxEntries` (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value. `TemplateCatalogMaxEntries` (default 256) bounds the parsed templates the catalog keeps across all tenants; the least recently used one is evicted and parsed again when next needed. |
 | `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that. |
 | `Tenancy:Mode` | `SingleTenant` (exactly one tenant) or `MultiTenant`. |
 | `Tenancy:Tenants` | Served tenant ids. At least one, all greater than 0, no duplicates. Tenant 0 is reserved. |
