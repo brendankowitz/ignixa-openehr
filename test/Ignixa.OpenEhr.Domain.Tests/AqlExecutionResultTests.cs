@@ -80,6 +80,24 @@ public sealed class AqlExecutionResultTests
     }
 
     [Fact]
+    public void GivenANotSupportedResultBuiltWithOnlyAReason_WhenItsScopeIsRead_ThenItIsQuery()
+    {
+        var notSupported = new AqlExecutionResult.NotSupported("x");
+
+        notSupported.Scope.ShouldBe(AqlNotSupportedScope.Query);
+    }
+
+    [Fact]
+    public void GivenTwoNotSupportedResultsWithTheSameReasonAndDifferentScopes_WhenCompared_ThenTheyAreNotEqual()
+    {
+        var query = new AqlExecutionResult.NotSupported("x");
+        var store = new AqlExecutionResult.NotSupported("x") { Scope = AqlNotSupportedScope.Store };
+
+        query.ShouldNotBe(store);
+        store.ShouldBe(new AqlExecutionResult.NotSupported("x") { Scope = AqlNotSupportedScope.Store });
+    }
+
+    [Fact]
     public void GivenTheResultHierarchy_WhenItsKindsAreListed_ThenThereAreExactlyRowsNotSupportedAndBusy()
     {
         // Pins the closed hierarchy so adding a kind is a deliberate contract change that callers' switches must handle.

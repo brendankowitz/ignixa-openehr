@@ -30,8 +30,18 @@ public abstract record AqlExecutionResult
             Values.Select(IReadOnlyList<object?> (row) => row.ToImmutableArray()).ToImmutableArray();
     }
 
-    /// <summary>The store cannot execute the query; <paramref name="Reason"/> says why.</summary>
-    public sealed record NotSupported(string Reason) : AqlExecutionResult;
+    /// <summary>
+    /// The store cannot execute the query; <paramref name="Reason"/> says why, for diagnostics. The reason may quote the
+    /// query or its parameter values, so it is not meant for the caller; <see cref="Scope"/> says what is refused.
+    /// </summary>
+    public sealed record NotSupported(string Reason) : AqlExecutionResult
+    {
+        /// <summary>
+        /// Gets what is refused: this query (<see cref="AqlNotSupportedScope.Query"/>, the default) or AQL execution as a
+        /// whole (<see cref="AqlNotSupportedScope.Store"/>).
+        /// </summary>
+        public AqlNotSupportedScope Scope { get; init; } = AqlNotSupportedScope.Query;
+    }
 
     /// <summary>
     /// The store refused to run the query now for a transient capacity or admission reason; the same query may succeed
