@@ -167,6 +167,29 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         commands.Where(c => c.Timeout != 0).Select(c => c.Text).ShouldBeEmpty();
     }
 
+    // The compatibility check reads the level of the database the connection is in, by name (the form compatible with every
+    // supported level); and, like the XACT_ABORT setup, it runs without a timeout. Each is pinned by its own command, since
+    // the aggregate test above passes while any one of them regresses next to commands that are correct.
+    [SqlServerFact]
+    public async Task GivenConnectionStringWithACommandTimeout_WhenDeploying_ThenTheCompatibilityCheckAndXactAbortSetupEachRunWithoutATimeout()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        string withTimeout = new SqlConnectionStringBuilder(database) { CommandTimeout = 7 }.ConnectionString;
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(database);
+
+        await SchemaDeployer.DeployAsync(withTimeout, CancellationToken.None);
+
+        (string Text, int Timeout) compatibility = recorder.Commands.Single(
+            c => c.Text.Contains("compatibility_level", StringComparison.Ordinal));
+        compatibility.Text.ShouldContain("name = DB_NAME()");
+        compatibility.Text.ShouldNotContain("DB_ID");
+        compatibility.Timeout.ShouldBe(0);
+
+        recorder.Commands.Where(c => c.Text.Contains("XACT_ABORT", StringComparison.Ordinal))
+            .ShouldAllBe(c => c.Timeout == 0);
+        recorder.Commands.ShouldContain(c => c.Text.Contains("XACT_ABORT", StringComparison.Ordinal));
+    }
+
     [SqlServerFact]
     public async Task GivenDatabaseAtCompatibilityLevel130_WhenDeploying_ThenItDeploysEveryMigration()
     {
