@@ -278,7 +278,7 @@ public sealed class FhirTargetWriter
             // A whole-resource payload is not a meta.security *path*. Check its actual validated data:
             // the importer treats empty complex objects as no-ops, which cannot commit a supplied label.
             var meta = IsResourceMeta(target.Node) ? value : value["meta"];
-            return meta?["security"] is not JsonArray labels || (labels.Count > 0 && labels.All(CommittedSecurityLabel.HasContent))
+            return meta?["security"] is not JsonArray labels || (labels.Count > 0 && labels.All(FhirJson.HasContent))
                 || Refuse(WriteFailure.Schema("a supplied security label is empty"), target);
         }
 
@@ -502,6 +502,15 @@ public sealed class FhirTargetWriter
         EnsureWritable();
         _built = true;
         _identities.ReportRetiredLinks(_issues);
+        if (!_root.IsWithheld)
+        {
+            CheckIncrementalExtensions(_root);
+            foreach (var contained in _contained)
+            {
+                CheckIncrementalExtensions(contained.Node);
+            }
+        }
+
         if (_root.IsWithheld)
         {
             return null;
@@ -605,6 +614,31 @@ public sealed class FhirTargetWriter
                 && (resource["meta"] is not JsonObject meta || (meta.All(p => p.Key == "security")
                     && meta["security"] is JsonArray codings && codings.OfType<JsonObject>().All(liftedJson.Contains)));
             return !onlyLifted;
+        }
+    }
+
+    // A URL may be written first and its value in a later mapping. Only now is the write complete.
+    // Check before contained-label lifting and liveness probes, which may omit the occurrence altogether.
+    private void CheckIncrementalExtensions(WriteNode node)
+    {
+        if (node.PopulationOrigin is not { } origin)
+        {
+            return;
+        }
+
+        if (node.LacksExtensionBody)
+        {
+            var path = ContainedIdentities.PathOf(node);
+            Report(new WriteFailure(FhirConnectIssueCodes.IncompleteExtension, WriteFailure.MissingExtensionBody), origin, path);
+            if (IsSecurityTarget(node))
+            {
+                WithholdOwner(origin, path);
+            }
+        }
+
+        foreach (var child in node.ChildNames.SelectMany(node.ChildrenOf))
+        {
+            CheckIncrementalExtensions(child);
         }
     }
 

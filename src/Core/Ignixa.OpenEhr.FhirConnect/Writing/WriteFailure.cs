@@ -8,6 +8,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// <summary>Why a path could not be resolved: a <see cref="FhirConnectIssueCodes"/> value and a message.</summary>
 internal readonly record struct WriteFailure(string Code, string Message)
 {
+    public const string MissingExtensionBody = "an Extension has neither a value nor a child extension";
+
     public static WriteFailure Path(string message) => new(FhirConnectIssueCodes.FhirPath, message);
 
     public static WriteFailure Schema(string message) => new(FhirConnectIssueCodes.FhirSchema, message);

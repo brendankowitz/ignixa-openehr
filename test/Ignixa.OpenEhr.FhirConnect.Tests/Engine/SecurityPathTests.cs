@@ -15,6 +15,29 @@ public class SecurityPathTests
     private const string Status = "- name: status\n  with: { fhir: '$resource.status', value: final }\n";
     private const string Label = "- name: label\n  with: { fhir: '$resource.meta.security.code', value: TEST }";
 
+    [Fact]
+    public void GivenAManualExtensionUrlNeverCompleted_WhenBuilding_ThenTheExtensionIsUnmapped()
+    {
+        var result = Map("""
+            - name: partial
+              with: { fhir: '$resource' }
+              manual:
+                - name: fields
+                  fhir:
+                    - { path: extension.url, value: 'urn:sample' }
+            """);
+
+        var resource = SingleResource(result);
+        Text(resource, "status").ShouldBe("final");
+        resource.ContainsKey("extension").ShouldBeFalse();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe(("incomplete-extension", "partial", "Observation.extension"));
+        issue.Line.ShouldBeGreaterThan(0);
+        issue.Column.ShouldBeGreaterThan(0);
+        issue.Message.ShouldNotContain("urn:sample");
+    }
+
     [Theory]
     [InlineData("subject", "Patient", false)]
     [InlineData("subject", "Patient", true)]

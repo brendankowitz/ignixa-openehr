@@ -65,6 +65,9 @@ public static class FhirConnectIssueCodes
     /// <summary>A write does not fit the FHIR R4 schema: an unknown resource type or element, an incompatible type, a choice element without a type, or a value of the wrong shape.</summary>
     public const string FhirSchema = "fhir-schema";
 
+    /// <summary>An Extension assembled field by field never received a value or child extension; it is omitted at build.</summary>
+    public const string IncompleteExtension = "incomplete-extension";
+
     /// <summary>A write would replace or contradict content already written: a populated singleton, a different primitive value, or a conflicting key of a merged value.</summary>
     public const string FhirConflict = "fhir-conflict";
 

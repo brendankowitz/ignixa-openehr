@@ -99,9 +99,7 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
             EmitElement(json, node, element);
         }
 
-        if (pruneReferences && node.Type == "Extension"
-            && (node.ChildrenOf("value").Any(child => child.Populated) || node.ChildrenOf("extension").Any(child => child.Populated))
-            && !LocalReferenceIntegrity.HasExtensionContent(json))
+        if (pruneReferences && node.Type == "Extension" && !LocalReferenceIntegrity.HasExtensionContent(json))
         {
             return null;
         }

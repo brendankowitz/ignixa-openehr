@@ -39,12 +39,13 @@ public class FhirTargetWriterOutputTests
         _session.Write(writer, writer.Root, "code.text", "BP");
         writer.SetValue(_session.Resolve(writer, writer.Root, "status"), "code", JsonValue.Create("final"), new JsonObject { ["id"] = "s" }).ShouldBeTrue();
         _session.Write(writer, writer.Root, "extension.url", "http://example.org/e");
+        _session.Write(writer, writer.Root, "extension.value.ofType(boolean)", "false");
         _session.Write(writer, writer.Root, "meta.profile", "http://example.org/p");
         _session.Write(writer, writer.Root, "id", "obs-1");
 
         writer.Build().ShouldBeJson("""
             {"resourceType":"Observation","id":"obs-1","meta":{"profile":["http://example.org/p"]},
-             "extension":[{"url":"http://example.org/e"}],
+             "extension":[{"url":"http://example.org/e","valueBoolean":false}],
              "status":"final","_status":{"id":"s"},"code":{"text":"BP"},"effectiveDateTime":"2024-01-01",
              "valueQuantity":{"value":120},"interpretation":[{"text":"high"}],"component":[{"code":{"text":"systolic"}}]}
             """);

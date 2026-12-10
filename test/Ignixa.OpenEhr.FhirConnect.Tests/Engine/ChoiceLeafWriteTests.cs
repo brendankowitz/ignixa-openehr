@@ -110,7 +110,14 @@ public class ChoiceLeafWriteTests
     [InlineData("{}")]
     [InlineData("""{"_unit":{}}""")]
     [InlineData("""{"_unit":{"extension":[]}}""")]
-    public void GivenAConverterReturningAnEmptyQuantity_WhenALaterMappingWritesAnotherBranch_ThenThatBranchIsWrittenAndTheEmptyValueIsUnmapped(string quantity)
+    public void GivenAConverterReturningAnEmptyQuantity_WhenALaterMappingWritesAnotherBranch_ThenThatBranchIsWrittenAndTheEmptyValueIsUnmapped(string quantity) =>
+        AssertQuantityRolledBack(quantity);
+
+    [Fact]
+    public void GivenANestedIncompleteExtensionInPrimitiveMetadata_WhenImportingAQuantity_ThenTheWholeValueAndCastRollBack() =>
+        AssertQuantityRolledBack("""{"unit":"mg","_unit":{"extension":[{"url":"urn:outer","extension":[{"url":"urn:inner","_valueString":{}}]}]}}""");
+
+    private static void AssertQuantityRolledBack(string quantity)
     {
         var repository = Load(
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
@@ -152,6 +159,37 @@ public class ChoiceLeafWriteTests
         resource["valueQuantity"]!.ToJsonString().ShouldBe(Quantity);
         resource.ContainsKey("valueString").ShouldBeFalse();
         result.Issues.ShouldAllBe(issue => issue.MappingName == "second");
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"extension":[]}""")]
+    public void GivenAnExtensionWithEmptyValueMetadata_WhenWritingALabelOnAPopulatedOwner_ThenTheBundleWithholdsTheOwner(string metadata)
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: status
+                  with: { fhir: "$resource.status", value: final }
+                - name: label
+                  with: { fhir: "$resource.meta.security", openehr: "{{Item}}" }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+        var converter = new OverridingConverter(type => type == "Coding"
+            ? new ConversionResult<FhirValue>(new FhirValue(type, FhirVersion.R4,
+                JsonNode.Parse($$"""{"extension":[{"url":"urn:private-label","_valueString":{{metadata}}}]}""")!, null), Fidelity.Lossless, [])
+            : null);
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z",
+            Element("at0005", DvCoded("source label", "local", "R"))))), converter: converter);
+
+        var bundle = result.Value.ShouldNotBeNull();
+        ((string?)bundle["resourceType"]).ShouldBe("Bundle");
+        Resources(bundle).ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        result.Issues.Select(i => i.Code).ShouldBe([FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld]);
+        result.Issues.ShouldAllBe(i => i.MappingName == "label" && i.FhirPath == "Observation.meta.security"
+            && i.Line > 0 && i.Column > 0 && i.OpenEhrPath != null
+            && !i.Message.Contains("private-label") && !i.Message.Contains("source label"));
     }
 
     [Fact]

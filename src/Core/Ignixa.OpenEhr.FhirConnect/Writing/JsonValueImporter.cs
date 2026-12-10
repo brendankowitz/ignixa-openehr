@@ -79,7 +79,9 @@ internal static class JsonValueImporter
             }
         }
 
-        return null;
+        // Check the whole submitted Extension, before merging with earlier writes. An entirely empty
+        // object still imports nothing; a surviving url or id cannot stand in for the missing body.
+        return into.LacksExtensionBody && into.ChildNames.Any() ? WriteFailure.MissingExtensionBody : null;
     }
 
     /// <summary>

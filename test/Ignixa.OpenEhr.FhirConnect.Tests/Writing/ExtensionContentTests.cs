@@ -1,0 +1,103 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.FhirConnect.Writing;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
+
+public class ExtensionContentTests
+{
+    private readonly WriterSession _session = new();
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenARealExtensionOnAPrimitiveLabelValue_WhenBuilding_ThenTheCompleteLabelSurvives(bool supplied)
+    {
+        const string Label = """{"extension":[{"url":"urn:outer","_valueString":{"extension":[{"url":"urn:inner","valueBoolean":false}]}}]}""";
+        var builder = new FhirBundleBuilder(_session.Issues);
+        if (supplied)
+        {
+            builder.AddEntry(JsonNode.Parse($$"""{"resourceType":"Observation","meta":{"security":[{{Label}}]},"status":"final"}""")!.AsObject(), WriterSession.Origin);
+        }
+        else
+        {
+            var writer = builder.AddInlineEntry("Observation", WriterSession.Origin).ShouldNotBeNull();
+            _session.Write(writer, writer.Root, "status", "final");
+            writer.SetValue(_session.Resolve(writer, writer.Root, "meta.security"), "Coding", JsonNode.Parse(Label)!, null).ShouldBeTrue();
+        }
+
+        builder.Build()["entry"]![0]!["resource"]!["meta"]!["security"]![0].ShouldBeJson(Label);
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAWrittenPrimitiveExtensionValue_WhenAnEmptyConstantIsRefused_ThenThePriorValueSurvives()
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "extension.url", "urn:sample");
+        var target = _session.Resolve(writer, writer.Root, "extension.value.ofType(string)");
+        writer.SetPrimitive(target, "note").ShouldBeTrue();
+
+        writer.SetPrimitive(target, "").ShouldBeFalse();
+
+        writer.Build()!["extension"]![0].ShouldBeJson("""{"url":"urn:sample","valueString":"note"}""");
+        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.InvalidValue);
+    }
+
+    [Fact]
+    public void GivenAnIncrementalLabelWithOnlyAnExtensionUrl_WhenBuilding_ThenThePopulatedOwnerIsWithheld()
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        _session.Write(writer, writer.Root, "meta.security.code", "R");
+        _session.Write(writer, writer.Root, "meta.security.extension.url", "urn:sample");
+
+        writer.Build().ShouldBeNull();
+        _session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.Line == 3);
+    }
+
+    [Theory]
+    [InlineData("""{"url":"urn:sample"}""")]
+    [InlineData("""{"id":"marker","url":"urn:sample","valueCoding":{}}""")]
+    [InlineData("""{"url":"urn:sample","extension":[{}]}""")]
+    public void GivenAnIncompleteExtension_WhenWritingTheWholeValue_ThenItIsRefusedBeforeMerging(string json)
+    {
+        var writer = _session.Create("Observation");
+        var extension = _session.Resolve(writer, writer.Root, "modifierExtension");
+        _session.Write(writer, writer.Root, "status", "final");
+
+        writer.SetValue(extension, "Extension", JsonNode.Parse(json)!, null).ShouldBeFalse();
+
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation","status":"final"}""");
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath, issue.Line).ShouldBe((FhirConnectIssueCodes.FhirSchema, "Observation.modifierExtension", 3));
+        issue.Message.ShouldNotContain("urn:sample");
+    }
+
+    [Theory]
+    [InlineData("""{"extension":[{"url":"urn:sample","_valueString":{"extension":[]}}]}""")]
+    [InlineData("""{"_status":{"extension":[{"url":"urn:sample","valueCodeableConcept":{}}]}}""")]
+    [InlineData("""{"meta":{"security":[{"extension":[{"url":"urn:sample"}]}]}}""")]
+    [InlineData("""{"extension":{"url":"urn:sample","valueReference":{"reference":"#absent"}}}""")]
+    [InlineData("""{"extension":[[{"url":"urn:sample"}]]}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","_valueString":{"extension":[null]}}]}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","_valueString":"not an Element"}]}""")]
+    public void GivenASuppliedEntryWithAnIncompleteExtension_WhenBuilding_ThenOnlyThatEntryIsRefused(string fields)
+    {
+        var builder = new FhirBundleBuilder(_session.Issues);
+        var entry = JsonNode.Parse(fields)!.AsObject();
+        entry["resourceType"] = "Observation";
+        entry["status"] = "final";
+        builder.AddEntry(entry, WriterSession.Origin);
+        builder.AddEntry(JsonNode.Parse("""{"resourceType":"Patient","active":true}""")!.AsObject(), WriterSession.Origin);
+
+        builder.Build()["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"].ShouldBeJson("""{"resourceType":"Patient","active":true}""");
+        _session.Issues.ShouldNotBeEmpty();
+        _session.Issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.FhirSchema && issue.File == "test.yml"
+            && issue.Line == 3 && issue.Column == 5 && !string.IsNullOrEmpty(issue.FhirPath) && !issue.Message.Contains("urn:sample"));
+    }
+}

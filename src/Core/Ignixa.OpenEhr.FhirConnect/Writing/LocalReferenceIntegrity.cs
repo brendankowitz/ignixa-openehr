@@ -61,22 +61,20 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         foreach (var (key, value) in node)
         {
-            if (value is not (JsonObject or JsonArray) && R4Schema.Element(definition, key)?.HoldsResources != true)
-            {
-                continue;
-            }
-
             var metadata = key.StartsWith('_');
             if (R4Schema.ElementForJsonKey(definition, metadata ? key[1..] : key) is not { } field)
             {
                 continue;
             }
 
-            if (field.Element.HoldsResources && (metadata || (field.Element.IsCollection
+            // Both are publication boundaries. A malformed array would hide children from Visit;
+            // a singleton in place of an extension array would also escape ancestor pruning.
+            if ((field.Element.HoldsResources || field.Type == "Extension") && (metadata || (field.Element.IsCollection
                 ? value is not JsonArray items || items.Any(item => item is not JsonObject)
                 : value is not JsonObject)))
             {
-                issues.Add(WriteFailure.Schema("a resource-valued field has malformed content, so its owner is omitted")
+                var kind = field.Element.HoldsResources ? "a resource-valued field" : "an Extension field";
+                issues.Add(WriteFailure.Schema($"{kind} has malformed content, so its owner is omitted")
                     .ToIssue(FhirConnectIssueSeverity.Warning, origin, definition + "." + field.Element.Name));
                 _rejectedChild = true;
                 continue;
@@ -99,6 +97,16 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             {
                 if (!field.Element.HoldsResources)
                 {
+                    // A supplied entry bypasses the value importer. Check its projected wire content
+                    // before admission, without dropping part of a supplied Coding or publishing its owner.
+                    if (childDefinition == "Extension" && !HasExtensionContent(child))
+                    {
+                        issues.Add(WriteFailure.Schema(WriteFailure.MissingExtensionBody)
+                            .ToIssue(FhirConnectIssueSeverity.Warning, origin, definition + "." + field.Element.Name));
+                        _rejectedChild = true;
+                        return;
+                    }
+
                     Collect(child, childDefinition, origin, source, scope);
                 }
                 else if (!memberResource || key != "resource")
@@ -474,9 +482,22 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
     // R4 ext-1: id, url and their metadata cannot stand in for a value or a child Extension.
     // A primitive value can legitimately consist of its element metadata (_valueString, for example).
     internal static bool HasExtensionContent(JsonObject extension) =>
-        extension["extension"] is JsonArray { Count: > 0 } || extension.Any(p => p.Value is not null
-            && (p.Key.StartsWith("value", StringComparison.Ordinal) || p.Key.StartsWith("_value", StringComparison.Ordinal))
-            && R4Schema.ElementForJsonKey("Extension", p.Key.TrimStart('_'))?.Element.Name == "value");
+        (extension["extension"] is JsonArray children && children.OfType<JsonObject>().Any(child => child.Count != 0))
+        || extension.Any(p => IsExtensionValue(p.Key, p.Value));
+
+    private static bool IsExtensionValue(string key, JsonNode? value)
+    {
+        var metadata = key.StartsWith('_');
+        var name = metadata ? key[1..] : key;
+        if (!name.StartsWith("value", StringComparison.Ordinal)
+            || R4Schema.ElementForJsonKey("Extension", name) is not { Element.Name: "value" } field)
+        {
+            return false;
+        }
+
+        return (metadata || !R4Schema.IsPrimitive(field.Type) ? value is JsonObject : value is JsonValue)
+            && FhirJson.HasContent(value);
+    }
 
     internal static void Remove(JsonNode node, JsonObject resource)
     {
