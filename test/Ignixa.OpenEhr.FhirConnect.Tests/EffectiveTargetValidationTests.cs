@@ -178,12 +178,149 @@ public class EffectiveTargetValidationTests
         result.Issues.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("label", "/mappings/0/reference/mappings/1/followedBy/mappings/1/with/fhir")]
+    [InlineData("structural", "/mappings/0/reference/mappings/1/followedBy/mappings/0/with/fhir|/mappings/0/reference/mappings/1/followedBy/mappings/0/followedBy/mappings/0/with/fhir")]
+    [InlineData("direct", "/mappings/0/reference/mappings/1/with/fhir")]
+    [InlineData("manual", "/mappings/0/reference/mappings/1/manual/0/fhir/path")]
+    public void GivenABundleTypedInlineEntry_WhenItsReferenceMappingsAddressAnInnerEntryResourceMeta_ThenTheWriteIsRejectedAtItsField(string placement, string fields)
+    {
+        var inner = placement switch
+        {
+            "label" => """
+                - name: inner
+                  with: { fhir: '$fhirRoot.entry' }
+                  followedBy:
+                    mappings:
+                      - name: secret
+                        with: { fhir: 'fullUrl', value: 'urn:uuid:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }
+                      - name: label
+                        with: { fhir: 'resource.meta.security.code', value: R }
+                """,
+            "structural" => """
+                - name: inner
+                  with: { fhir: '$fhirRoot.entry' }
+                  followedBy:
+                    mappings:
+                      - name: meta
+                        with: { fhir: 'resource.meta' }
+                        followedBy:
+                          mappings:
+                            - name: label
+                              with: { fhir: 'security.code', value: R }
+                """,
+            "direct" => """
+                - name: label
+                  with: { fhir: '$fhirRoot.entry.resource.meta.security.code', value: R }
+                """,
+            _ => """
+                - name: inner
+                  with: { fhir: '$fhirRoot.entry' }
+                  manual:
+                    - name: label
+                      fhir: { path: 'resource.meta.security.code', value: R }
+                """,
+        };
+
+        // The structural parent is rejected, and so is the label below it, which composes from the rejected parent.
+        var load = LoadInlineBundleEntry(inner);
+        var issues = load.Issues.Where(i => i.Code != FhirConnectIssueCodes.DependencyRejected).ToList();
+        issues.ShouldAllBe(i => i.Severity == FhirConnectIssueSeverity.Fatal && i.Code == FhirConnectIssueCodes.FhirPath && i.File == ModelFile && i.Line > 0);
+        issues.Select(i => i.Pointer).ShouldBe(fields.Split('|'));
+        load.Repository.TryGetRootContextByTemplateId("T", out _, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenASlotBoundAtAnInlineBundleEntry_WhenTheSlottedModelAddressesAnInnerEntryResourceMeta_ThenTheSlottedFileIsRejected()
+    {
+        var load = FhirConnectRepository.Load([
+            MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
+                - name: entry
+                  with: { fhir: '$resource.entry.resource' }
+                  reference:
+                    resourceType: Bundle
+                    mappings:
+                      - name: slot
+                        with: { fhir: '$fhirRoot' }
+                        slotArchetype: CLUSTER.x
+                """),
+            MapModel("CLUSTER.x", ClusterArchetype, "Bundle", """
+                - name: label
+                  with: { fhir: '$resource.entry.resource.meta.security.code', value: R }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.x"])]);
+
+        AssertSingleFatal(load, FhirConnectIssueCodes.FhirPath, "maps/CLUSTER.x.yml", "/mappings/0/with/fhir");
+    }
+
+    [Fact]
+    public void GivenABundleStart_WhenEntriesAreLabelledThroughTheCollectionOrTheEntryRoot_ThenTheModelLoadsAndTheEntryCarriesTheLabel()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
+                - name: entry
+                  with: { fhir: '$resource.entry.resource' }
+                  reference:
+                    resourceType: Observation
+                    mappings:
+                      - name: status
+                        with: { fhir: '$fhirRoot.status', value: final }
+                      - name: label
+                        with: { fhir: '$fhirRoot.meta.security.code', value: R }
+                - name: inline
+                  unidirectional: 'fhir->openehr'
+                  with: { fhir: '$resource.entry.resource' }
+                  reference:
+                    resourceType: Bundle
+                    mappings:
+                      - name: read
+                        with: { fhir: '$fhirRoot.entry.resource.meta.security.code' }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","meta":{"security":[{"code":"R"}]},"status":"final"}""");
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Bundle")]
+    [InlineData((string?)null)]
+    public void GivenTheResultBundleOrAnUntypedRoot_WhenARelativeTargetAddressesEntryResourceMeta_ThenTheCollectionFormStillLoads(string? resource)
+    {
+        Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, resource, """
+                - name: collection
+                  type: NONE
+                  with: { fhir: 'entry' }
+                  followedBy:
+                    mappings:
+                      - name: label
+                        with: { fhir: 'resource.meta.security.code', value: R }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+    }
+
     private static FhirConnectLoadResult LoadObservation(string mappings) =>
         FhirConnectRepository.Load([MapModel("OBSERVATION.a", ObservationArchetype, "Observation", mappings), Context("OBSERVATION.a", ["OBSERVATION.a"])]);
 
+    /// <summary>A Bundle start whose entry is itself a Bundle, written through an ordinary writer; <paramref name="inner"/> follows its <c>type</c> mapping.</summary>
+    private static FhirConnectLoadResult LoadInlineBundleEntry(string inner) => FhirConnectRepository.Load([
+        MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
+            - name: entry
+              with: { fhir: '$resource.entry.resource' }
+              reference:
+                resourceType: Bundle
+                mappings:
+                  - name: type
+                    with: { fhir: '$fhirRoot.type', value: collection }
+            """ + "\n" + string.Concat(inner.Split('\n').Select(line => "      " + line + "\n"))),
+        Context("OBSERVATION.a", ["OBSERVATION.a"])]);
+
     private static void AssertSingleFatal(FhirConnectLoadResult load, string code, string file, string pointer)
     {
-        var issue = load.Issues.ShouldHaveSingleItem(string.Join("\n", load.Issues));
+        // A file rejected on its own also makes the context that lists it report a dependency-rejected cascade.
+        var issue = load.Issues.Where(i => i.Code != FhirConnectIssueCodes.DependencyRejected).ShouldHaveSingleItem(string.Join("\n", load.Issues));
         (issue.Severity, issue.Code, issue.File, issue.Pointer).ShouldBe((FhirConnectIssueSeverity.Fatal, code, file, pointer));
         issue.Line.ShouldBeGreaterThan(0);
         issue.Column.ShouldBeGreaterThan(0);

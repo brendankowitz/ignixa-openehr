@@ -95,9 +95,12 @@ internal static class ForwardTargetPath
             return site == Site.Meta ? Site.Element : Site.Subelement;
         }
 
+        // Only the result Bundle has entries the engine adds and labels as resources. A writer-backed Bundle (an inline
+        // Bundle entry or contained Bundle) refuses a whole resource at entry.resource, and its entry is no label owner,
+        // so entry.resource.meta there would bypass the canonical rule: it is an ordinary element path.
         return (site, name) switch
         {
-            (Site.Root or Site.Resource or Site.Collection, "entry") => Site.Entry,
+            (Site.Root or Site.Collection, "entry") => Site.Entry,
             (Site.Entry, "resource") => Site.EntryResource,
             _ => Site.Other,
         };
