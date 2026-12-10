@@ -67,28 +67,26 @@ internal abstract partial record AqlScalar
             DateTime => throw new AqlNotSupportedException($"The value of {origin} is a date-time without an offset; supply a DateTimeOffset or a UTC or local DateTime."),
             sbyte or byte or short or ushort or int or uint or long or ulong => Number(Convert.ToDecimal(value, CultureInfo.InvariantCulture), origin),
             decimal number => Number(number, origin),
-            double or float => FromFloatingPoint(Convert.ToDouble(value, CultureInfo.InvariantCulture), origin),
+            double number => FromLexeme(double.IsFinite(number), number.ToString("R", CultureInfo.InvariantCulture), origin),
+            float number => FromLexeme(float.IsFinite(number), number.ToString("R", CultureInfo.InvariantCulture), origin),
             JsonElement json => FromJson(json, origin),
             _ => throw new AqlNotSupportedException($"The value of {origin} has the unsupported type {value.GetType().Name}."),
         };
     }
 
-    private static AqlScalar FromFloatingPoint(double value, string origin)
-    {
-        if (!double.IsFinite(value) || Math.Abs(value) >= (double)MaxMagnitude)
-        {
-            throw new AqlNotSupportedException($"The value of {origin} is not a finite number below 1e20.");
-        }
-
-        return Number((decimal)value, origin);
-    }
+    // A binary floating-point value is compared as the shortest decimal that names it, which is what a caller wrote;
+    // one that is not exactly that decimal (or has no decimal form in range) is refused rather than rounded.
+    private static AqlScalar FromLexeme(bool isFinite, string lexeme, string origin) =>
+        isFinite && AqlExactNumber.TryParse(lexeme, out decimal number)
+            ? Number(number, origin)
+            : throw new AqlNotSupportedException($"The value of {origin} is not a finite number that can be compared exactly (at most 18 decimal places, below 1e20).");
 
     private static AqlScalar FromJson(JsonElement json, string origin) => json.ValueKind switch
     {
         JsonValueKind.String => new TextValue(json.GetString()!),
         JsonValueKind.True => new BooleanValue(true),
         JsonValueKind.False => new BooleanValue(false),
-        JsonValueKind.Number when json.TryGetDecimal(out decimal number) => Number(number, origin),
+        JsonValueKind.Number => FromLexeme(isFinite: true, json.GetRawText(), origin),
         _ => throw new AqlNotSupportedException($"The value of {origin} is JSON of kind {json.ValueKind}, which cannot be compared."),
     };
 

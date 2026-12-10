@@ -6,6 +6,7 @@
 using Ignixa.OpenEhr.Aql;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
@@ -145,6 +146,18 @@ internal static class AqlTestData
             composition);
         return store.CommitAsync(tenant, TestWrites.Contribution(ehrId, TestRm.At(trunk), [version]), null, CancellationToken.None);
     }
+
+    /// <summary>An ELEMENT holding <paramref name="value"/> of any data type.</summary>
+    public static Element ElementOf(string nodeId, string name, DataValue value) =>
+        new() { Name = new DvText { Value = name }, ArchetypeNodeId = nodeId, Value = value };
+
+    /// <summary>Runs <paramref name="aql"/> for tenant 1 against <paramref name="database"/> with default options.</summary>
+    public static Task<AqlExecutionResult> QueryAsync(string database, string aql, Dictionary<string, object?>? parameters = null) =>
+        new SqlServerAqlExecutor(_ => database).ExecuteAsync(new TenantId(1), Parse(aql), parameters ?? [], null, null, CancellationToken.None);
+
+    /// <summary>The rows of a successful result, one list of values per row.</summary>
+    public static IReadOnlyList<IReadOnlyList<object?>> RowsOf(AqlExecutionResult result) =>
+        result.ShouldBeOfType<AqlExecutionResult.Rows>().Values;
 
     /// <summary>Commits a new EHR holding one composition per entry of <paramref name="compositions"/>.</summary>
     public static async Task<Guid> NewEhrWithAsync(SqlServerOpenEhrStore store, TenantId tenant, params Composition[] compositions)

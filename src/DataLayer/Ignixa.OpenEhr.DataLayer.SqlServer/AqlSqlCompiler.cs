@@ -33,6 +33,9 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// the latest live version of a composition in a queryable EHR is visible. Comparisons are two-valued and typed by
 /// the operand: a comparison is true only when the stored value has the operand's JSON type, so <c>NOT</c>
 /// includes absent values and values of another type, while <c>!=</c> needs a present value of the operand's type.
+/// Numbers compare as exact <c>decimal(38,18)</c>, text by UTF-16 code unit, and an instant only against a
+/// DV_DATE_TIME with a complete offset; ORDER BY and MIN/MAX use the same orders (a DV_DATE_TIME chronologically,
+/// keeping its stored text) and refuse, per stored value, what they cannot apply exactly. Missing sorts first.
 /// </para>
 /// <para>
 /// Only paths that are projected (selected, aggregated or ordered on) join their node chain into the main row
@@ -50,6 +53,7 @@ internal sealed partial class AqlSqlCompiler
     private const int MaxParameters = 2000;
     private const int MaxLikePatternLength = 4000;
     private const string NumberText = "decimal(38, 18)";
+    private const string NoOwnerType = "CAST(NULL AS nvarchar(50))";
 
     private readonly AqlQuery _query;
     private readonly IReadOnlyDictionary<string, object?> _arguments;
@@ -521,6 +525,7 @@ internal sealed partial class AqlSqlCompiler
     private static ValueRef WholeNode(string node) => new(
         $"{node}.JsonFragment",
         $"CASE WHEN {node}.Ordinal IS NULL THEN NULL ELSE 5 END",
+        NoOwnerType,
         IsNode: true,
         $"CONCAT({node}.EhrId, N'/', {node}.ObjectUid, N'/', {node}.TrunkVersion, N'/', {node}.Ordinal)");
 
@@ -532,7 +537,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         EnsureEhrIdPath([.. path.Path.Segments.Select(s => (s.Attribute, s.Predicate))]);
-        return new ValueRef($"LOWER(CONVERT(nvarchar(36), {_ehr}.EhrId))", "1", IsNode: false, null);
+        return EhrIdValue();
     }
 
     private static RmTypeInfo? TypeOf(RmAttributeInfo? attribute)
@@ -656,10 +661,13 @@ internal sealed partial class AqlSqlCompiler
 
         string alias = NewAlias("a");
         string parent = "$" + string.Concat(tail.Take(tail.Count - 1).Select(attribute => "." + attribute));
+
+        // The RM type of the value's owner tells a date-time from a free string; only a "value" attribute has one.
+        string owner = tail[^1] == "value" ? $"JSON_VALUE({node}.JsonFragment, {Text(parent + "._type")})" : NoOwnerType;
         string join =
-            $"OUTER APPLY (SELECT j.[value] AS v, j.[type] AS t FROM OPENJSON({node}.JsonFragment, {Text(parent)}) AS j "
+            $"OUTER APPLY (SELECT j.[value] AS v, j.[type] AS t, {owner} AS r FROM OPENJSON({node}.JsonFragment, {Text(parent)}) AS j "
             + $"WHERE j.[key] COLLATE {Bin2} = {Text(tail[^1])}) AS {alias}";
-        var reference = new ValueRef($"{alias}.v", $"{alias}.t", IsNode: false, null);
+        var reference = new ValueRef($"{alias}.v", $"{alias}.t", $"{alias}.r", IsNode: false, null);
 
         // A scalar reads one node's JSON and yields at most one row, so it only belongs to a leaf when its node does.
         if (_leaf is { } leaf && leaf.Aliases.Contains(node))
@@ -718,12 +726,12 @@ internal sealed partial class AqlSqlCompiler
         string test = scalar switch
         {
             AqlScalar.NumberValue number =>
-                $"{reference.T} = 2 AND {Num(reference.V)} {Symbol(op)} {Decimal(number.Value)}",
+                $"{reference.T} = 2 AND {ExactNumber(reference)} {Symbol(op)} {Decimal(number.Value)}",
             AqlScalar.BooleanValue boolean when op is AqlComparisonOperator.Equal or AqlComparisonOperator.NotEqual =>
                 $"{reference.T} = 3 AND {reference.V} {Symbol(op)} {Text(boolean.Value ? "true" : "false")}",
             AqlScalar.BooleanValue => throw new AqlNotSupportedException("A boolean can only be compared with = or !=."),
             AqlScalar.TextValue text => TextComparison(reference, op, Text(text.Value)),
-            AqlScalar.InstantValue instant => $"{reference.T} = 1 AND {OffsetShape(reference.V)} "
+            AqlScalar.InstantValue instant => $"{reference.T} = 1 AND {IsInstantType(reference)} AND {OffsetShape(reference.V)} "
                 + $"AND TRY_CONVERT(datetimeoffset(7), {reference.V}, 127) {Symbol(op)} {Instant(instant.Value)}",
             _ => throw new AqlNotSupportedException("Unsupported comparison operand."),
         };
@@ -738,28 +746,13 @@ internal sealed partial class AqlSqlCompiler
         {
             AqlComparisonOperator.Equal => equal,
             AqlComparisonOperator.NotEqual => $"NOT ({equal})",
-            AqlComparisonOperator.LessThan => $"{StringLess(v, parameter)} = 1",
-            AqlComparisonOperator.GreaterThan => $"{StringLess(parameter, v)} = 1",
-            AqlComparisonOperator.LessThanOrEqual => $"{StringLess(parameter, v)} = 0",
-            _ => $"{StringLess(v, parameter)} = 0",
+            _ => $"{TextKey(v)} {Symbol(op)} {TextKey(parameter)}",
         };
         return $"{reference.T} = 1 AND {body}";
     }
 
-    // SQL string comparison pads the shorter operand with spaces, which orders 'abc' after 'abc' + a control character.
-    // Lexicographic order needs the prefix cases handled first.
-    private static string StringPrefix(string shorter, string longer) =>
-        $"(DATALENGTH({shorter}) <= DATALENGTH({longer}) AND SUBSTRING({longer}, 1, DATALENGTH({shorter}) / 2) COLLATE {Bin2} = {shorter} COLLATE {Bin2})";
-
-    private static string StringLess(string a, string b) =>
-        $"(CASE WHEN {StringPrefix(a, b)} THEN CASE WHEN DATALENGTH({a}) < DATALENGTH({b}) THEN 1 ELSE 0 END "
-        + $"WHEN {StringPrefix(b, a)} THEN 0 WHEN {a} COLLATE {Bin2} < {b} COLLATE {Bin2} THEN 1 ELSE 0 END)";
-
     private static string OffsetShape(string v) =>
         $"({v} COLLATE {Bin2} LIKE N'%Z' OR {v} COLLATE {Bin2} LIKE N'%+[0-9][0-9]:[0-9][0-9]' OR {v} COLLATE {Bin2} LIKE N'%-[0-9][0-9]:[0-9][0-9]')";
-
-    private static string Num(string v) =>
-        $"COALESCE(TRY_CONVERT({NumberText}, {v}), TRY_CONVERT({NumberText}, TRY_CONVERT(float, {v})))";
 
     private string Like(AqlLike like)
     {
@@ -860,13 +853,15 @@ internal sealed partial class AqlSqlCompiler
         var ordered = new HashSet<string>(StringComparer.Ordinal);
 
         // SQL rejects an expression listed twice, so a repeated ORDER BY path or tiebreaker keeps its first direction.
-        void AddOrderKey(string v, string t, string direction)
+        void AddOrderKey(ValueRef reference, string? direction)
         {
-            if (ordered.Add(v + "|" + t))
+            if (ordered.Add(reference.V + "|" + reference.T))
             {
-                orderKeys.Add(OrderKey(v, t, direction));
+                orderKeys.Add(direction is null ? TieBreakKey(reference) : OrderKey(reference, direction));
             }
         }
+
+        ValueRef Distinct(int index) => new($"d.v{index}", $"d.t{index}", $"d.r{index}", IsNode: false, null);
 
         foreach (AqlOrderBy order in _query.OrderBy)
         {
@@ -880,12 +875,11 @@ internal sealed partial class AqlSqlCompiler
                     throw new AqlNotSupportedException($"With DISTINCT, ORDER BY {order.Path} must be one of the selected paths.");
                 }
 
-                AddOrderKey($"d.v{index}", $"d.t{index}", direction);
+                AddOrderKey(Distinct(index), direction);
             }
             else
             {
-                ValueRef reference = Resolve(order.Path);
-                AddOrderKey(reference.V, reference.T, direction);
+                AddOrderKey(Resolve(order.Path), direction);
             }
         }
 
@@ -893,18 +887,21 @@ internal sealed partial class AqlSqlCompiler
         string paging = $"OFFSET {AddParameter(n => SqlParameters.BigInt(n, skip))} ROWS FETCH NEXT {AddParameter(n => SqlParameters.BigInt(n, take))} ROWS ONLY";
         if (distinct)
         {
+            // Grouped rather than DISTINCT so the RM type, which only orders the group, never splits equal values.
             var inner = new List<string>();
+            var groups = new List<string>();
             var outer = new List<string>();
             for (int i = 0; i < selectedPaths.Count; i++)
             {
                 ValueRef reference = selectedPaths[i].Reference;
-                inner.Add($"{reference.V} COLLATE {Bin2} AS v{i}, {reference.T} AS t{i}, DATALENGTH({reference.V}) AS l{i}");
+                inner.Add($"{reference.V} COLLATE {Bin2} AS v{i}, {reference.T} AS t{i}, MIN({reference.R}) AS r{i}");
+                groups.Add($"{reference.V} COLLATE {Bin2}, {reference.T}, DATALENGTH({reference.V})");
                 outer.Add($"d.v{i}, d.t{i}");
-                AddOrderKey($"d.v{i}", $"d.t{i}", "ASC");
+                AddOrderKey(Distinct(i), null);
             }
 
             return Finish(
-                $"SELECT {string.Join(", ", outer)} FROM (SELECT DISTINCT {string.Join(", ", inner)} FROM {FromClause()} WHERE {where}) AS d "
+                $"SELECT {string.Join(", ", outer)} FROM (SELECT {string.Join(", ", inner)} FROM {FromClause()} WHERE {where} GROUP BY {string.Join(", ", groups)}) AS d "
                 + $"ORDER BY {string.Join(", ", orderKeys)} {paging}",
                 resultColumns,
                 projections,
@@ -935,9 +932,6 @@ internal sealed partial class AqlSqlCompiler
     private static string PathKey(AqlIdentifiedPath path) =>
         path.Variable.ToUpperInvariant() + "/" + path.Path;
 
-    private static string OrderKey(string v, string t, string direction) =>
-        $"{t} {direction}, CASE WHEN {t} = 2 THEN {Num(v)} END {direction}, {v} COLLATE {Bin2} {direction}, DATALENGTH({v}) {direction}";
-
     private AqlProjection Aggregate(AqlAggregate function, List<string> select)
     {
         if (function.Function == AqlAggregateFunction.Count)
@@ -965,10 +959,17 @@ internal sealed partial class AqlSqlCompiler
             throw new AqlNotSupportedException($"{name} of a whole object is not supported; select a scalar path such as {argument.Variable}/name/value.");
         }
 
-        select.Add($"{name}(CASE WHEN {target.T} = 2 THEN {Num(target.V)} END)");
-        select.Add($"{name}(CASE WHEN {target.T} = 1 THEN {target.V} COLLATE {Bin2} END)");
-        select.Add($"COUNT_BIG(CASE WHEN {target.T} = 2 THEN 1 END)");
-        select.Add($"COUNT_BIG(CASE WHEN {target.T} = 1 THEN 1 END)");
+        // Seven columns: the number, text and instant extremes, then how many numbers, strings, instants and others
+        // were seen, which tells the materializer what the extremes mean and whether the path mixes kinds.
+        string isPartial = $"{target.T} = {JsonString} AND {IsPartial(target)}";
+        string text = $"CASE WHEN {isPartial} THEN {AqlUnsupportedValue.Raise(AqlUnsupportedValue.Partial, target.V)} ELSE {TextKey(target.V)} END";
+        string instant = $"{target.T} = {JsonString} AND {IsInstantType(target)}";
+        select.Add($"{name}({ExactNumber(target)})");
+        select.Add($"{name}(CASE WHEN {IsTextual(target)} THEN {text} END COLLATE {Bin2})");
+        select.Add($"{name}(CASE WHEN {instant} THEN {InstantKey(target)} END COLLATE {Bin2})");
+        select.Add($"COUNT_BIG(CASE WHEN {target.T} = {JsonNumber} THEN 1 END)");
+        select.Add($"COUNT_BIG(CASE WHEN {IsTextual(target)} THEN 1 END)");
+        select.Add($"COUNT_BIG(CASE WHEN {instant} THEN 1 END)");
         select.Add($"COUNT_BIG(CASE WHEN {target.T} IS NOT NULL AND {target.T} NOT IN (0, 1, 2) THEN 1 END)");
         return new AqlProjection(AqlProjectionKind.MinMax, name);
     }
@@ -978,11 +979,13 @@ internal sealed partial class AqlSqlCompiler
         Variable variable = Lookup(argument.Variable);
         if (variable.IsEhr && argument.Path is null)
         {
-            return new ValueRef($"LOWER(CONVERT(nvarchar(36), {_ehr}.EhrId))", "1", IsNode: false, null);
+            return EhrIdValue();
         }
 
         return Resolve(argument);
     }
+
+    private ValueRef EhrIdValue() => new($"LOWER(CONVERT(nvarchar(36), {_ehr}.EhrId))", "1", NoOwnerType, IsNode: false, null);
 
     // ----- Parameters and aliases ------------------------------------------------------------------------------
 
@@ -1022,7 +1025,7 @@ internal sealed partial class AqlSqlCompiler
 
     private sealed record Variable(string Alias, bool IsEhr, bool InsideOr, RmTypeInfo? Type);
 
-    private sealed record ValueRef(string V, string T, bool IsNode, string? NodeKey);
+    private sealed record ValueRef(string V, string T, string R, bool IsNode, string? NodeKey);
 
     private sealed class Witness(string alias, AqlClassExpression expression)
     {

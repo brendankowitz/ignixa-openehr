@@ -82,7 +82,7 @@ internal static class AqlResultMaterializer
                 budget.Charge(8);
                 return (reader.GetInt64(ordinal), ordinal + 1);
             case AqlProjectionKind.MinMax:
-                return (await ReadExtremeAsync(reader, projection.Function, ordinal, budget, cancellationToken).ConfigureAwait(false), ordinal + 5);
+                return (await ReadExtremeAsync(reader, projection.Function, ordinal, budget, cancellationToken).ConfigureAwait(false), ordinal + 7);
             default:
                 string? text = await ReadTextAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false);
                 int type = await reader.IsDBNullAsync(ordinal + 1, cancellationToken).ConfigureAwait(false)
@@ -127,6 +127,7 @@ internal static class AqlResultMaterializer
             ArrayPool<char>.Shared.Return(chunk);
         }
     }
+
     private static object? ToValue(string? text, int type, Budget budget)
     {
         if (text is null || type == 0)
@@ -156,44 +157,74 @@ internal static class AqlResultMaterializer
     }
 
     private static decimal ParseNumber(string text) =>
-        decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal value)
+        AqlExactNumber.TryParse(text, out decimal value)
             ? Normalize(value)
-            : throw new AqlNotSupportedException($"The stored number {text} is outside the range of a decimal and cannot be returned.");
+            : throw new AqlNotSupportedException($"The stored number {text} cannot be returned exactly: it needs more than 28 significant digits.");
 
     private static decimal Normalize(decimal value) => value / 1.0000000000000000000000000000m;
+
+    /// <summary>Reverses the text key: SOH SOH is NUL, SOH STX is SOH, and the terminal NUL ends the key.</summary>
+    private static string DecodeKey(string key, int start)
+    {
+        if (key.Length <= start || key[^1] != '\0')
+        {
+            throw new InvalidDataException("The database returned a text key without its terminator.");
+        }
+
+        var text = new StringBuilder(key.Length - start);
+        for (int i = start; i < key.Length - 1; i++)
+        {
+            char c = key[i];
+            if (c != '\u0001')
+            {
+                text.Append(c);
+                continue;
+            }
+
+            i++;
+            text.Append(key[i] == '\u0001' ? '\0' : '\u0001');
+        }
+
+        return text.ToString();
+    }
 
     private static async Task<object?> ReadExtremeAsync(
         SqlDataReader reader, string function, int ordinal, Budget budget, CancellationToken cancellationToken)
     {
         SqlDecimal number = reader.GetSqlDecimal(ordinal);
-        string? text = await ReadTextAsync(reader, ordinal + 1, budget, cancellationToken).ConfigureAwait(false);
-        long numbers = reader.GetInt64(ordinal + 2);
-        long strings = reader.GetInt64(ordinal + 3);
-        long others = reader.GetInt64(ordinal + 4);
+
+        // A key is charged as read, at its encoded size, which is never below what its text will retain.
+        string? textKey = await ReadTextAsync(reader, ordinal + 1, budget, cancellationToken).ConfigureAwait(false);
+        budget.Charge(2L * (textKey?.Length ?? 0));
+        string? instantKey = await ReadTextAsync(reader, ordinal + 2, budget, cancellationToken).ConfigureAwait(false);
+        budget.Charge(2L * (instantKey?.Length ?? 0));
+        long numbers = reader.GetInt64(ordinal + 3);
+        long strings = reader.GetInt64(ordinal + 4);
+        long instants = reader.GetInt64(ordinal + 5);
+        long others = reader.GetInt64(ordinal + 6);
         if (others > 0)
         {
             throw new AqlNotSupportedException(
-                $"{function} is only defined over numbers or over strings; this path also has values of another type (objects, arrays or booleans).");
+                $"{function} is only defined over numbers, over strings or over date-times; this path also has values of another type (objects, arrays or booleans).");
         }
 
-        if (numbers > 0 && strings > 0)
+        if ((numbers > 0 ? 1 : 0) + (strings > 0 ? 1 : 0) + (instants > 0 ? 1 : 0) > 1)
         {
-            throw new AqlNotSupportedException($"{function} is not defined over a path that has both numbers and strings.");
+            throw new AqlNotSupportedException($"{function} is not defined over a path that mixes numbers, strings and date-times.");
         }
 
         if (numbers > 0)
         {
             budget.Charge(16);
-            return Normalize(number.Value);
+            return ParseNumber(number.ToString());
         }
 
         if (strings > 0)
         {
-            budget.Charge(2L * text!.Length);
-            return text;
+            return DecodeKey(textKey!, 0);
         }
 
-        return null;
+        return instants > 0 ? DecodeKey(instantKey!, AqlSqlCompiler.InstantKeyPrefixLength) : null;
     }
 
     /// <summary>The bytes of returned values still available under the cap.</summary>

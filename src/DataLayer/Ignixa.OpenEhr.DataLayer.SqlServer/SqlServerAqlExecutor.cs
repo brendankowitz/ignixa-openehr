@@ -20,7 +20,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// The query is compiled before any connection is resolved, so an unsupported query, an empty window or an
 /// over-limit request never touches the database. The tenant is bound as a parameter on every table the statement
 /// reads, and the connection comes from the same resolver the store uses. SQL errors and cancellation propagate;
-/// only a query outside the supported subset, or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
+/// only a query outside the supported subset, a stored value that cannot be compared, ordered or aggregated exactly
+/// (see <see cref="AqlUnsupportedValue"/>), or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
 /// reported as <see cref="AqlExecutionResult.NotSupported"/>. The class is stateless and thread-safe.
 /// </remarks>
 public sealed class SqlServerAqlExecutor : IAqlExecutor
@@ -114,6 +115,10 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         catch (AqlNotSupportedException ex)
         {
             return new AqlExecutionResult.NotSupported(ex.Message);
+        }
+        catch (SqlException ex) when (AqlUnsupportedValue.TryGetReason(ex, out string? reason))
+        {
+            return new AqlExecutionResult.NotSupported(reason);
         }
     }
 }

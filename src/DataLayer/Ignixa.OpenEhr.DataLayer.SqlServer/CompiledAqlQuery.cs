@@ -17,7 +17,10 @@ internal enum AqlProjectionKind
     /// <summary>One <c>bigint</c> column.</summary>
     Count,
 
-    /// <summary>Five columns: numeric extreme, text extreme, then the counts of numbers, strings and other values.</summary>
+    /// <summary>
+    /// Seven columns: the numeric, text-key and instant-key extremes, then the counts of numbers, strings, instants
+    /// and other values.
+    /// </summary>
     MinMax,
 }
 
