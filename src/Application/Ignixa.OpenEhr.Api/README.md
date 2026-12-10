@@ -82,10 +82,11 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 Upload and read share one template id bound (F84), `Application:TemplateIdMaxUtf8Bytes`: upload refuses a longer id
 (400, `The template id is longer than the server accepts.`) before anything is stored, and the get route reads the same
-registered `OpenEhrApplicationOptions` instance, so every stored template is addressable by its id's length. Upload
-also refuses (400, `The template id cannot be used as a single URL path segment.`) an id the get route could not
-address reliably: one containing `/` (ASP.NET Core keeps `%2F` encoded in route values), `\` or a control character,
-or one that is `.` or `..`.
+registered `OpenEhrApplicationOptions` instance, so upload and read agree for the current configuration. Lowering the
+setting after templates were stored makes the stored templates whose ids are now too long unreadable by id (400) until
+it is raised again. Upload also refuses (400, `The template id cannot be used as a single URL path segment.`) an id the
+get route could not address reliably: one containing `/` (ASP.NET Core keeps `%2F` encoded in route values), `\` or a
+control character, or one that is `.` or `..`.
 
 Template upload is authenticated and tenant-authorized like every tenant route; it is never anonymous.
 

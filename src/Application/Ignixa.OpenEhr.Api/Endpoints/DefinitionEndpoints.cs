@@ -112,8 +112,9 @@ internal static class DefinitionEndpoints
     }
 
     // GET: the stored OPT in the encoding its declaration names, with a matching charset (F53). A template id over
-    // OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes is refused before Medino (F84); upload enforces the same option, so
-    // no stored template is unreadable for its length. The message names the bound, never the id.
+    // OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes is refused before Medino (F84). Upload and read share that option,
+    // so they agree for the current configuration; lowering it after templates were stored makes the longer stored ids
+    // unreadable here (400) until it is raised again. The message names the bound, never the id.
     private static async Task<IResult> GetTemplateAsync(
         [FromRoute(Name = TemplateIdRouteKey)] string templateId,
         TenantContext tenant,
