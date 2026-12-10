@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Xml;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
@@ -321,6 +322,51 @@ public sealed class TemplateProvisioningTests
             new UploadTemplateCommand(TenantA, "<template>"), cancellation.Token));
 
         (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    // The parse is synchronous and has no seam, so the token is canceled from inside it. The parser reads an internal
+    // reference whose target path does not start with '/' by catching the FormatException it throws (the template is
+    // accepted and the reference left unresolved); that exception, first raised on the thread running the upload,
+    // cancels the token. The check before the parse has passed by then, so only the check after it keeps the template
+    // from being stored. Exceptions on other threads (tests running in parallel) are ignored.
+    [Fact]
+    public async Task GivenTokenCanceledDuringTheParse_WhenUploadingValidTemplate_ThenCanceledAndNothingIsAdded()
+    {
+        string xml = OptText.TestTemplate(
+            "ignixa_canceled_during_parse.en.v1",
+            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>context</rm_attribute_name><existence>{OptText.Interval(0, 1)}</existence>"
+            + "<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>EVENT_CONTEXT</rm_type_name>"
+            + $"<occurrences>{OptText.Interval(0, 1)}</occurrences><node_id/><target_path>context</target_path></children></attributes>");
+        var store = new CountingTemplateStore(_app.Store);
+        var upload = new UploadTemplateHandler(store, _app.Time, new TemplateCatalog(store));
+        using var cancellation = new CancellationTokenSource();
+        int uploadThread = Environment.CurrentManagedThreadId;
+        bool canceledDuringParse = false;
+        void CancelOnTheParseThread(object? sender, FirstChanceExceptionEventArgs e)
+        {
+            if (Environment.CurrentManagedThreadId == uploadThread && e.Exception is FormatException && !cancellation.IsCancellationRequested)
+            {
+                canceledDuringParse = true;
+                cancellation.Cancel();
+            }
+        }
+
+        Task<OpenEhrResult<TemplateView>> uploading;
+        AppDomain.CurrentDomain.FirstChanceException += CancelOnTheParseThread;
+        try
+        {
+            uploading = upload.HandleAsync(new UploadTemplateCommand(TenantA, xml), cancellation.Token);
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= CancelOnTheParseThread;
+        }
+
+        await Should.ThrowAsync<OperationCanceledException>(() => uploading);
+        canceledDuringParse.ShouldBeTrue();
+        store.Adds.ShouldBeEmpty();
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+        (await upload.HandleAsync(new UploadTemplateCommand(TenantA, xml), CancellationToken.None)).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]

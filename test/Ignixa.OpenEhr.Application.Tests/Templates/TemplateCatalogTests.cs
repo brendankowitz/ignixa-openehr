@@ -253,6 +253,24 @@ public sealed class TemplateCatalogTests
         store.Reads.Count.ShouldBe(1);
     }
 
+    // An entry that completed with a template holds the stored text's parse (an upload of a taken id is refused), so a
+    // later hand-over of another parse of a template with that id does not replace it.
+    [Fact]
+    public async Task GivenTemplateLoadedFromTheStore_WhenAnotherParseOfItIsWarmed_ThenLookupsKeepTheLoadedInstance()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+        OperationalTemplate loaded = (await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None))
+            .ShouldNotBeNull();
+        OperationalTemplate other = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+        other.ShouldNotBeSameAs(loaded);
+
+        catalog.Warm(ApplicationHarness.TenantA, other);
+
+        (await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None)).ShouldBeSameAs(loaded);
+        store.Reads.Count.ShouldBe(1);
+    }
+
     private async Task UploadAsync(string name) => await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, name);
 
     private static async Task UploadAsync(UploadTemplateHandler upload, TenantId tenantId, string name)
