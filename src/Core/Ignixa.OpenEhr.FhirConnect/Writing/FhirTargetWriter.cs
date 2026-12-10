@@ -28,6 +28,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// </remarks>
 public sealed class FhirTargetWriter
 {
+    // Bounds the inspection of a refused payload's contained resources, which FHIR does not nest at all.
+    private const int MaxInspectedContainedDepth = 8;
+
     // Reads a lifted Coding's complete content for comparison: no occurrence is omitted and nothing is pruned.
     private static readonly ResourceEmitter CodingContent = new(_ => null, pruneReferences: false);
 
@@ -1234,13 +1237,36 @@ public sealed class FhirTargetWriter
 
         try
         {
-            return (metaValue && json.ContainsKey("security"))
-                || (resourceValue && json.TryGetPropertyValue("meta", out var member) && (member is not JsonObject meta || meta.ContainsKey("security")));
+            return (metaValue && json.ContainsKey("security")) || (resourceValue && MayCarryLabel(json, 0));
         }
         catch (ArgumentException)
         {
             // A lazy object with duplicate keys cannot establish that the refused payload was unlabelled.
             return true;
+        }
+
+        // A value cannot carry resources, so a payload with contained resources is refused whole. Their labels would
+        // have been lifted to the owner (dom-5), so they protect it like its own. An embedded resource's label
+        // (Parameters.parameter.resource) protects only that resource, which is not written either.
+        static bool MayCarryLabel(JsonObject resource, int depth)
+        {
+            if (resource.TryGetPropertyValue("meta", out var member) && (member is not JsonObject meta || meta.ContainsKey("security")))
+            {
+                return true;
+            }
+
+            if (!resource.TryGetPropertyValue("contained", out var contained))
+            {
+                return false;
+            }
+
+            // Contained resources do not nest in FHIR; past a few levels, assume the worst rather than recurse further.
+            return depth == MaxInspectedContainedDepth || contained switch
+            {
+                JsonArray items => items.Any(item => item is JsonObject child && MayCarryLabel(child, depth + 1)),
+                JsonObject child => MayCarryLabel(child, depth + 1),
+                _ => false,
+            };
         }
     }
 

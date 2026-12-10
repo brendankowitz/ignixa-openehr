@@ -84,4 +84,77 @@ public class SecurityLabelWriteTests
         writer.Build().ShouldBeJson("""{"resourceType":"Observation","meta":{"security":[{"code":"R"}]},"status":"final"}""");
         _session.Issues.ShouldBeEmpty();
     }
+
+    [Theory]
+    [InlineData("""{"contained":[{"resourceType":"Patient","meta":{"security":[{"code":"R"}]}}]}""", false)]
+    [InlineData("""{"contained":[{"resourceType":"Patient","active":true},{"resourceType":"Patient","meta":null}]}""", false)]
+    [InlineData("""{"contained":[{"resourceType":"Patient","contained":[{"resourceType":"Patient","meta":{"security":[]}}]}]}""", false)]
+    [InlineData("""{"contained":[{"resourceType":"Patient","meta":{"security":[{"code":"R"}]}}]}""", true)]
+    public void GivenARefusedResourcePayload_WhenAContainedResourceInItMayCarryALabel_ThenTheOwnerIsWithheld(string payload, bool atContainedRoot)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var target = writer.Root;
+        var type = "Observation";
+        if (atContainedRoot)
+        {
+            var specimen = writer.CreateContained("Specimen", WriterSession.Origin).ShouldNotBeNull();
+            writer.SetReference(_session.Resolve(writer, writer.Root, "specimen"), specimen).ShouldBeTrue();
+            _session.Write(writer, specimen.Root, "status", "available");
+            (target, type) = (writer.Resolve(specimen.Root, string.Empty, false, LabelOrigin).ShouldNotBeNull(), "Specimen");
+        }
+        else
+        {
+            target = writer.Resolve(writer.Root, string.Empty, false, LabelOrigin).ShouldNotBeNull();
+        }
+
+        // F55 F-k: a value cannot carry resources, so the payload is refused. A contained resource's label would have
+        // been lifted to the owner, which therefore must not ship the data written before without it.
+        writer.SetValue(target, type, JsonNode.Parse(payload)!, null).ShouldBeFalse();
+
+        writer.Build().ShouldBeNull();
+        _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld]);
+        _session.Issues[1].ShouldSatisfyAllConditions(
+            issue => issue.MappingName.ShouldBe("label"),
+            issue => issue.Line.ShouldBe(11),
+            issue => issue.Message.ShouldNotContain("\"R\""));
+    }
+
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(9, true)]
+    public void GivenARefusedPayloadNestingUnlabelledContainedResources_WhenRefused_ThenOnlyNestingPastTheBoundWithholdsTheOwner(int levels, bool withheld)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var payload = new JsonObject { ["resourceType"] = "Patient", ["active"] = true };
+        for (var level = 0; level < levels; level++)
+        {
+            payload = new JsonObject { ["resourceType"] = "Patient", ["contained"] = new JsonArray(payload) };
+        }
+
+        payload.Remove("resourceType");
+        writer.SetValue(writer.Root, "Observation", payload, null).ShouldBeFalse();
+
+        (writer.Build() is null).ShouldBe(withheld);
+        _session.Issues.Any(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(withheld);
+    }
+
+    [Theory]
+    [InlineData("Observation", """{"contained":[{"resourceType":"Patient","active":true}]}""", "fhir-schema")]
+    [InlineData("Observation", """{"extension":[{"url":"urn:test","valueMeta":{"security":[{"code":"R"}]}}],"status":"amended"}""", "fhir-conflict")]
+    [InlineData("Parameters", """{"parameter":[{"name":"p","resource":{"resourceType":"Patient","meta":{"security":[{"code":"R"}]}}}]}""", "fhir-schema")]
+    public void GivenARefusedResourcePayload_WhenNoLabelInItAppliesToTheOwner_ThenOnlyTheWriteIsRefused(string resourceType, string payload, string code)
+    {
+        var writer = _session.Create(resourceType);
+        var field = resourceType == "Parameters" ? "id" : "status";
+        _session.Write(writer, writer.Root, field, "final");
+
+        // A Meta inside a datatype extension is not resource metadata, and an embedded resource's label protects only
+        // that resource, which is not written.
+        writer.SetValue(writer.Root, resourceType, JsonNode.Parse(payload)!, null).ShouldBeFalse();
+
+        ((string?)writer.Build().ShouldNotBeNull()[field]).ShouldBe("final");
+        _session.SingleIssue().Code.ShouldBe(code);
+    }
 }
