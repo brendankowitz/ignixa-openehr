@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Templates;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
@@ -13,6 +14,28 @@ namespace Ignixa.OpenEhr.Api.Tests.Errors;
 
 public sealed class OpenEhrExceptionMiddlewareTests
 {
+    public static TheoryData<Exception> StoredTemplateFailures => new()
+    {
+        ParseFailure(),
+        new System.Xml.XmlException("secret-detail <concept>Vital</concept>", null, 3, 7),
+        new System.Text.EncoderFallbackException("secret-detail"),
+    };
+
+    [Theory]
+    [MemberData(nameof(StoredTemplateFailures))]
+    public async Task GivenAStoredTemplateThatNoLongerReads_WhenItEscapesAHandler_ThenAFixed500AndAnErrorLog(Exception failure)
+    {
+        DefaultHttpContext context = CreateContext();
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        ReadBody(context).ShouldBe("""{"message":"A stored template could not be read. Trace id: trace-123","code":500,"errors":[]}""");
+        logger.Levels.ShouldContain(LogLevel.Error);
+    }
+
     [Fact]
     public async Task GivenUnhandledException_WhenInvoked_ThenWrites500WithTraceIdAndNoDetails()
     {
@@ -132,6 +155,14 @@ public sealed class OpenEhrExceptionMiddlewareTests
         context.Response.Body = new MemoryStream();
 
         return context;
+    }
+
+    // The exception's constructor is internal to the parser, so one is obtained the way a stored OPT would produce it.
+    private static OperationalTemplateParseException ParseFailure()
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("<template xmlns=\"http://schemas.openehr.org/v1\"><secret-detail/></template>"));
+
+        return Should.Throw<OperationalTemplateParseException>(() => OperationalTemplateParser.Parse(stream));
     }
 
     private static string ReadBody(DefaultHttpContext context)

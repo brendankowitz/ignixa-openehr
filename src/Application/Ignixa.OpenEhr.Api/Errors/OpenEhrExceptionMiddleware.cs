@@ -3,6 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
+using System.Xml;
+using Ignixa.OpenEhr.Templates;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
@@ -48,6 +51,20 @@ public sealed class OpenEhrExceptionMiddleware(RequestDelegate next, ILogger<Ope
             logger.LogDebug("Rejected a malformed request with status {StatusCode}; trace id {TraceId}.", badRequest.StatusCode, context.TraceIdentifier);
 
             return OpenEhrErrors.WriteAsync(context, badRequest.StatusCode, OpenEhrErrors.GenericMessage(badRequest.StatusCode), context.RequestAborted);
+        }
+
+        // A stored operational template that no longer parses (the store holds text upload never accepted, or the parser
+        // has changed) surfaces from TemplateCatalog or the template encoder as one of these. It is a server fault, so the
+        // body is fixed and never carries the reason, which quotes the OPT.
+        if (exception is OperationalTemplateParseException or XmlException or EncoderFallbackException)
+        {
+            logger.LogError(exception, "A stored template could not be read; trace id {TraceId}.", context.TraceIdentifier);
+
+            return OpenEhrErrors.WriteAsync(
+                context,
+                StatusCodes.Status500InternalServerError,
+                $"A stored template could not be read. Trace id: {context.TraceIdentifier}",
+                context.RequestAborted);
         }
 
         logger.LogError(exception, "Unhandled exception; trace id {TraceId}.", context.TraceIdentifier);
