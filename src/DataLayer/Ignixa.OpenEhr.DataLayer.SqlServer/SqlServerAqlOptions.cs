@@ -6,8 +6,8 @@
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>
-/// Limits <see cref="SqlServerAqlExecutor"/> enforces on every query. A result that would exceed a limit is reported
-/// as not supported rather than truncated. Each setter validates its value, so every instance is usable.
+/// Limits for <see cref="SqlServerAqlExecutor"/> work admission, query shape, and results. A result that would exceed
+/// a result limit is reported as not supported rather than truncated. Each setter validates its value.
 /// </summary>
 public sealed class SqlServerAqlOptions
 {
@@ -18,6 +18,42 @@ public sealed class SqlServerAqlOptions
     private readonly int _maxJoinUnits = 128;
     private readonly int _maxProjectedPaths = 32;
     private readonly int _maxPredicateTerms = 64;
+    private readonly int _maxConcurrentQueries = 16;
+    private readonly int _maxConcurrentQueriesPerTenant = 4;
+    private readonly TimeSpan _admissionWaitTimeout = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Gets the positive limit on concurrent AQL calls across all tenants of one executor; defaults to 16.</summary>
+    public int MaxConcurrentQueries
+    {
+        get => _maxConcurrentQueries;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            _maxConcurrentQueries = value;
+        }
+    }
+
+    /// <summary>Gets the positive limit on concurrent AQL calls for one tenant of one executor; defaults to 4.</summary>
+    public int MaxConcurrentQueriesPerTenant
+    {
+        get => _maxConcurrentQueriesPerTenant;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            _maxConcurrentQueriesPerTenant = value;
+        }
+    }
+
+    /// <summary>Gets the finite, positive time an AQL call can wait for admission; defaults to 250 milliseconds.</summary>
+    public TimeSpan AdmissionWaitTimeout
+    {
+        get => _admissionWaitTimeout;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero);
+            _admissionWaitTimeout = value;
+        }
+    }
 
     /// <summary>Gets the positive limit on FROM nodes, including Boolean groups; defaults to 48.</summary>
     public int MaxContainmentNodes

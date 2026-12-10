@@ -63,6 +63,47 @@ public sealed class SqlServerAqlExecutorGuardTests
     }
 
     [Fact]
+    public void GivenDefaults_WhenCreatingOptions_ThenAdmissionAllowsSixteenGlobalFourPerTenantAndWaits250Milliseconds()
+    {
+        var options = new SqlServerAqlOptions();
+
+        options.MaxConcurrentQueries.ShouldBe(16);
+        options.MaxConcurrentQueriesPerTenant.ShouldBe(4);
+        options.AdmissionWaitTimeout.ShouldBe(TimeSpan.FromMilliseconds(250));
+    }
+
+    [Fact]
+    public void GivenPositiveAdmissionOverrides_WhenCreatingOptions_ThenValuesArePreserved()
+    {
+        var options = new SqlServerAqlOptions
+        {
+            MaxConcurrentQueries = 2,
+            MaxConcurrentQueriesPerTenant = 3,
+            AdmissionWaitTimeout = TimeSpan.FromTicks(1),
+        };
+
+        options.MaxConcurrentQueries.ShouldBe(2);
+        options.MaxConcurrentQueriesPerTenant.ShouldBe(3);
+        options.AdmissionWaitTimeout.ShouldBe(TimeSpan.FromTicks(1));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void GivenNonPositiveConcurrency_WhenSettingAdmissionOptions_ThenEachLimitIsRejected(int limit)
+    {
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { MaxConcurrentQueries = limit });
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { MaxConcurrentQueriesPerTenant = limit });
+    }
+
+    [Fact]
+    public void GivenNonPositiveWait_WhenSettingAdmissionOptions_ThenZeroAndInfiniteAreRejected()
+    {
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { AdmissionWaitTimeout = TimeSpan.Zero });
+        Should.Throw<ArgumentOutOfRangeException>(() => new SqlServerAqlOptions { AdmissionWaitTimeout = Timeout.InfiniteTimeSpan });
+    }
+
+    [Fact]
     public async Task GivenDefaultTenant_WhenExecuting_ThenThrowsWithoutResolving()
     {
         await Should.ThrowAsync<ArgumentException>(() => ExecuteAsync("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c", tenant: default(TenantId)));

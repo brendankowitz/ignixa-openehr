@@ -23,6 +23,18 @@ Separate from output bounds, the SQL compiler checks static shape budgets on eve
 
 `MATCHES` also charges path work per value. Containment, WHERE and nested path syntax each have a fixed 24-level ceiling to bound recursive lowering and formatting. These are conservative work estimates, not SQL plan estimates; budget refusals return `NotSupported` without including query values. For deployments where untrusted users share SQL Server, use Resource Governor or workload isolation: static shape limits do not bound database cost on live data.
 
+### Work admission
+
+`SqlServerAqlOptions` defines the following positive settings for concurrent AQL work:
+
+| Option | Default | Scope |
+| --- | ---: | --- |
+| `MaxConcurrentQueries` | 16 | Active AQL calls across all tenants of one executor |
+| `MaxConcurrentQueriesPerTenant` | 4 | Active AQL calls for one tenant of that executor |
+| `AdmissionWaitTimeout` | 250 ms | Finite maximum wait for both limits to have capacity (`TimeSpan`) |
+
+These settings are configuration only until executor admission is wired up. Under the admission policy, callers sharing one executor instance share its limits. Separate instances have separate limits, even in the same process, and limits are not coordinated across processes. There is no FIFO guarantee for waiting calls.
+
 ## Migration notes
 
 - **Padded template IDs (F75).** The OPT parser rejects a `template_id` with leading or trailing whitespace. An OPT persisted by an earlier parser with a padded ID will fail to reload from SQL after a cache miss or restart. If a populated store predates this parser change, re-upload affected templates with trimmed IDs. The SQL store does not rewrite persisted OPT XML or rename existing template keys.
