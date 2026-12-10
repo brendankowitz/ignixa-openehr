@@ -141,6 +141,25 @@ public class SecurityLabelWriteTests
     }
 
     [Theory]
+    [InlineData(256, false)]
+    [InlineData(257, true)]
+    public void GivenARefusedPayloadWithManyUnlabelledContainedResources_WhenRefused_ThenOnlyAnInspectionPastTheBudgetWithholdsTheOwner(int count, bool withheld)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var contained = new JsonArray();
+        for (var i = 0; i < count; i++)
+        {
+            contained.Add(new JsonObject { ["resourceType"] = "Patient", ["active"] = true });
+        }
+
+        writer.SetValue(writer.Root, "Observation", new JsonObject { ["contained"] = contained }, null).ShouldBeFalse();
+
+        (writer.Build() is null).ShouldBe(withheld);
+        _session.Issues.Any(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(withheld);
+    }
+
+    [Theory]
     [InlineData("Observation", """{"contained":[{"resourceType":"Patient","active":true}]}""", "fhir-schema")]
     [InlineData("Observation", """{"extension":[{"url":"urn:test","valueMeta":{"security":[{"code":"R"}]}}],"status":"amended"}""", "fhir-conflict")]
     [InlineData("Parameters", """{"parameter":[{"name":"p","resource":{"resourceType":"Patient","meta":{"security":[{"code":"R"}]}}}]}""", "fhir-schema")]

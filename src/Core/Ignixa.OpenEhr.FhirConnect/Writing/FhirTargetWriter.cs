@@ -31,6 +31,9 @@ public sealed class FhirTargetWriter
     // Bounds the inspection of a refused payload's contained resources, which FHIR does not nest at all.
     private const int MaxInspectedContainedDepth = 8;
 
+    // Bounds the contained resources inspected in a refused payload; more than this is assumed to carry a label.
+    private const int MaxInspectedContainedResources = 256;
+
     // Reads a lifted Coding's complete content for comparison: no occurrence is omitted and nothing is pruned.
     private static readonly ResourceEmitter CodingContent = new(_ => null, pruneReferences: false);
 
@@ -1070,29 +1073,44 @@ public sealed class FhirTargetWriter
 
         // Only an entirely equal Coding is a duplicate: a shared (system, code) can differ in version, display,
         // userSelected, id, extensions or primitive metadata, and a lifted Coding is never truncated to the owner's.
-        // Labels without a code are always kept separately.
-        var kept = meta.ChildrenOf("security").Where(n => n.Populated).ToList();
+        // Labels without a code, and Codings holding a link, are always kept separately. Without a ledger to record
+        // duplicates (the reference-order probe) nothing is coalesced: a coalesced Coding holds no link to order.
+        var kept = duplicates is null ? null : IndexCodings(meta.ChildrenOf("security").Where(n => n.Populated));
         foreach (var (label, _) in labels)
         {
-            if (ValueOf(label, "code") is not null && kept.Find(existing => SameCoding(existing, label)) is { } same)
+            if (kept is not null && ComparableText(label) is { } text && !kept.TryAdd(text, label))
             {
-                duplicates?.Add(label, same);
+                duplicates!.Add(label, kept[text]);
             }
             else
             {
                 // Both positions are Meta.security: move the entire validated Coding, including extensions and primitive metadata.
                 meta.Attach(label);
-                kept.Add(label);
             }
         }
 
         return true;
 
-        static string? ValueOf(WriteNode coding, string field) =>
-            coding.ChildrenOf(field).FirstOrDefault(node => node.Populated)?.Value?.GetValue<string>();
+        // Each comparable Coding is emitted once, in schema order, so equal text is entire equality. A number spelled
+        // differently (1.0, 1.00) keeps both Codings: never a loss, at worst a repeat.
+        static Dictionary<string, WriteNode> IndexCodings(IEnumerable<WriteNode> codings)
+        {
+            Dictionary<string, WriteNode> index = new(StringComparer.Ordinal);
+            foreach (var coding in codings)
+            {
+                if (ComparableText(coding) is { } text)
+                {
+                    index.TryAdd(text, coding);
+                }
+            }
 
-        static bool SameCoding(WriteNode left, WriteNode right) => !HoldsLink(left) && !HoldsLink(right)
-            && JsonNode.DeepEquals(CodingContent.EmitContent(left), CodingContent.EmitContent(right));
+            return index;
+        }
+
+        static string? ComparableText(WriteNode coding) =>
+            coding.ChildrenOf("code").Any(node => node.Populated && node.Value is not null) && !HoldsLink(coding)
+                ? CodingContent.EmitContent(coding).ToJsonString()
+                : null;
     }
 
     // Provisional link text is a placeholder, not an identity: a literal can spell it. Content holding a writer link
@@ -1256,7 +1274,7 @@ public sealed class FhirTargetWriter
 
         try
         {
-            return (metaValue && json.ContainsKey("security")) || (resourceValue && MayCarryLabel(json, 0));
+            return (metaValue && json.ContainsKey("security")) || (resourceValue && MayCarryLabel(json));
         }
         catch (ArgumentException)
         {
@@ -1266,26 +1284,44 @@ public sealed class FhirTargetWriter
 
         // A value cannot carry resources, so a payload with contained resources is refused whole. Their labels would
         // have been lifted to the owner (dom-5), so they protect it like its own. An embedded resource's label
-        // (Parameters.parameter.resource) protects only that resource, which is not written either.
-        static bool MayCarryLabel(JsonObject resource, int depth)
+        // (Parameters.parameter.resource) protects only that resource, which is not written either. Inspection is
+        // bounded in depth (FHIR does not nest contained resources at all) and in resources visited; an inspection that
+        // cannot finish assumes the worst.
+        static bool MayCarryLabel(JsonObject payload)
         {
-            if (resource.TryGetPropertyValue("meta", out var member) && (member is not JsonObject meta || meta.ContainsKey("security")))
+            var budget = MaxInspectedContainedResources;
+            Stack<(JsonObject Resource, int Depth)> pending = new([(payload, 0)]);
+            while (pending.TryPop(out var next))
             {
-                return true;
+                var (resource, depth) = next;
+                if (resource.TryGetPropertyValue("meta", out var member) && (member is not JsonObject meta || meta.ContainsKey("security")))
+                {
+                    return true;
+                }
+
+                if (!resource.TryGetPropertyValue("contained", out var contained))
+                {
+                    continue;
+                }
+
+                if (depth == MaxInspectedContainedDepth)
+                {
+                    return true;
+                }
+
+                IEnumerable<JsonNode?> children = contained switch { JsonArray items => items, JsonObject child => [child], _ => [] };
+                foreach (var child in children.OfType<JsonObject>())
+                {
+                    if (--budget < 0)
+                    {
+                        return true;
+                    }
+
+                    pending.Push((child, depth + 1));
+                }
             }
 
-            if (!resource.TryGetPropertyValue("contained", out var contained))
-            {
-                return false;
-            }
-
-            // Contained resources do not nest in FHIR; past a few levels, assume the worst rather than recurse further.
-            return depth == MaxInspectedContainedDepth || contained switch
-            {
-                JsonArray items => items.Any(item => item is JsonObject child && MayCarryLabel(child, depth + 1)),
-                JsonObject child => MayCarryLabel(child, depth + 1),
-                _ => false,
-            };
+            return false;
         }
     }
 

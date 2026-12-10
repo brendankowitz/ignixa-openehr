@@ -155,6 +155,35 @@ public class FhirTargetWriterContainedTests
     }
 
     [Fact]
+    public void GivenManyLiftedLabelsWithDistinctCodes_WhenBuilding_ThenCoalescingStaysLinear()
+    {
+        const int Labels = 2000;
+        var writer = _session.Create("DiagnosticReport");
+        var observation = Contained(writer, "Observation");
+        Reference(writer, writer.Root, "result", observation);
+        _session.Write(writer, observation.Root, "status", "final");
+        for (var i = 0; i < Labels; i++)
+        {
+            SecurityLabel(writer, observation.Root, $$"""{"system":"urn:labels","code":"c{{i}}","display":"label {{i}}"}""");
+        }
+
+        // Every label once more, entirely equal: each is coalesced with its first copy, not kept twice.
+        for (var i = 0; i < Labels; i++)
+        {
+            SecurityLabel(writer, observation.Root, $$"""{"system":"urn:labels","code":"c{{i}}","display":"label {{i}}"}""");
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var resource = writer.Build().ShouldNotBeNull();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        resource["meta"]!["security"]!.AsArray().Count.ShouldBe(Labels);
+
+        // Linear coalescing allocates about 120 MB here; comparing each label with every kept one allocated about 94 GB.
+        allocated.ShouldBeLessThan(512L * 1024 * 1024);
+    }
+
+    [Fact]
     public void GivenDifferentLabelsOnNestedContainedResources_WhenBuilding_ThenBothReachTheTopLevelOwnerInCreationOrder()
     {
         var writer = _session.Create("DiagnosticReport");
