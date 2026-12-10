@@ -58,7 +58,7 @@ public static class TemplateValidator
                 issues.Add(DiagnosticPath.Root, "occurrences", "The composition does not satisfy the root occurrence bound.");
             }
 
-            CheckReferences(template.Definition, issues, walk.SpendWork);
+            CheckReferences(template.Definition, issues, walk.SpendWork, observeOptText);
             walk.Visit(composition, TemplateNode.Root(template), DiagnosticPath.Root, issues);
         }
         catch (WorkBudgetExceededException e)
@@ -74,7 +74,8 @@ public static class TemplateValidator
     }
 
     private static void CheckReferences(
-        CArchetypeRoot definition, Findings issues, Action<DiagnosticPath, long> spendWork)
+        CArchetypeRoot definition, Findings issues, Action<DiagnosticPath, long> spendWork,
+        Action<string>? observeOptText)
     {
         var paths = new Dictionary<ArchetypeInternalRef, DiagnosticPath>();
         var failures = new List<(ArchetypeInternalRef Declaration, TemplateReferenceIssue Issue)>();
@@ -96,7 +97,7 @@ public static class TemplateValidator
             if (node is ArchetypeInternalRef reference)
             {
                 paths.Add(reference, path);
-                if (TemplateConstraintResolver.CheckReference(reference, scope, units => spendWork(path, units)) is { } issue)
+                if (TemplateConstraintResolver.CheckReference(reference, scope, units => spendWork(path, units), observeOptText) is { } issue)
                 {
                     // Hop exhaustion belongs to the resolution as a whole; the final step may resolve on its own.
                     var declaration = issue.Kind == TemplateReferenceIssueKind.HopLimitExceeded ? reference : issue.Reference;
@@ -415,7 +416,7 @@ public static class TemplateValidator
                 return;
             }
 
-            var descent = TemplateConstraintResolver.Children(node, attribute, units => SpendWork(path, units));
+            var descent = TemplateConstraintResolver.Children(node, attribute, units => SpendWork(path, units), observeOptText);
             if (descent.Issue is not null)
             {
                 // Template preflight already reports this failure at the declaration.

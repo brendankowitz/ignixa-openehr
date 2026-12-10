@@ -333,7 +333,7 @@ public class TemplateValidatorTests
             ArchetypeDetails = new Archetyped { ArchetypeId = new ArchetypeId { Value = id }, RmVersion = "1.1.0" },
         }];
 
-        var issues = Validate(composition, template);
+        var issues = ValidateWithoutOptText(composition, template);
         if (issue is null)
         {
             issues.ShouldBeEmpty();
@@ -382,9 +382,9 @@ public class TemplateValidatorTests
         var useSite = new Section { ArchetypeNodeId = "at0002", Name = new DvText { Value = "allowed" } };
         composition.Content = [useSite];
 
-        Validate(composition, template).ShouldBeEmpty();
+        ValidateWithoutOptText(composition, template).ShouldBeEmpty();
         useSite.Name.Value = "not allowed";
-        Validate(composition, template).ShouldBe([("/content[at0002]/name/value", "primitive")]);
+        ValidateWithoutOptText(composition, template).ShouldBe([("/content[at0002]/name/value", "primitive")]);
     }
 
     [Theory]
@@ -730,4 +730,13 @@ public class TemplateValidatorTests
 
     private static IEnumerable<(string Path, string Code)> Validate(Composition composition, OperationalTemplate template) =>
         TemplateValidator.Validate(composition, template).Select(issue => (issue.Path, issue.Code));
+
+    private static IEnumerable<(string Path, string Code)> ValidateWithoutOptText(Composition composition, OperationalTemplate template)
+    {
+        var reads = new List<string>();
+        var findings = TemplateValidator.ValidateCore(composition, template, new(), null, CancellationToken.None,
+            observeOptText: reads.Add);
+        reads.ShouldBeEmpty();
+        return findings.Select(issue => (issue.Path, issue.Code));
+    }
 }

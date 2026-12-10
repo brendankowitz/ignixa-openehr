@@ -70,18 +70,19 @@ Before each regex match, the validator charges one unit plus one per 64 UTF-16 c
 the same work units as traversal; it is not a deadline and does not account for the matcher-specific
 constant factor.
 
-Validation of a parsed OPT uses prepared constraints rather than reparsing their lexical text.
-Import prepares component masks within the supported temporal grammars, range bounds and their
-fractional precision, whole-string and slot matchers, exact-membership indexes, RM type and attribute
-metadata, and internal reference path segments, under the parser's admission limits. Units, terminology
-identifiers, and literal exceptions use ordinal comparisons bounded by the metered submitted text.
+Import prepares temporal component masks, range bounds and their fractional precision, whole-string
+and slot matchers, exact-membership indexes, and internal reference path segments under the parser's
+admission limits. Validation does not reparse those masks, bounds, matchers, or paths. Separately,
+RM conformance uses prepared type metadata, and RM attribute lookup uses canonical registry names.
+Units, terminology identifiers, and literal exceptions use ordinal comparisons bounded by the metered submitted text.
 Assumed values are retained in the model but are not consulted by validation. Traversal still pays for
 the template declarations it visits, and diagnostic excerpts remain bounded separately.
 
 Reference preflight and on-demand resolution use the same limit:
 one unit per declaration visited in preflight, reference followed, target path step, and
 candidate attribute or child inspected. The existing debit of one unit per target path character is
-retained even though the lexical path is parsed only at import.
+retained even though the lexical path is parsed only at import. Internal lookup uses document-local
+attribute and node ID keys, not ordinal comparisons of the original path text against candidates.
 Attribute descent uses the selected declaration directly; by-name descent uses an immutable
 attribute index and inspects only declarations for that name. Alternatives under those
 declarations still require scanning.
