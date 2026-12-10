@@ -466,6 +466,23 @@ public sealed class CompositionEndpointsTests
     }
 
     [Fact]
+    public async Task GivenAnAcceptWithoutJson_WhenTheLatestVersionIsDeleted_Then204BecauseADeleteHasNoRepresentation()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string first = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Delete, $"{Base}/ehr/{ehrId}/composition/{first}", null, Header("Accept", "application/xml"));
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(first)}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        response.ETagUid().ShouldBe(first[..^1] + "2");
+        read.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
     public async Task GivenADeletedComposition_WhenTheCompositionIsRead_Then204ButTheVersionedReadsAre200()
     {
         await using OpenEhrFactory factory = Factory();

@@ -11,8 +11,9 @@ using Microsoft.Net.Http.Headers;
 namespace Ignixa.OpenEhr.Api.ContentNegotiation;
 
 /// <summary>
-/// Enforces the endpoint's media types: 406 when no <c>Accept</c> range (with q &gt; 0) matches a produced type, and 415
-/// when a request body has a content type the endpoint does not consume. Media type parameters are ignored.
+/// Enforces the endpoint's media types: 406 when no <c>Accept</c> range (with q &gt; 0) matches a produced type (not
+/// checked for an endpoint without representation), and 415 when a request body has a content type the endpoint does not
+/// consume. Media type parameters are ignored.
 /// </summary>
 public sealed class OpenEhrContentNegotiationFilter : IEndpointFilter
 {
@@ -26,7 +27,8 @@ public sealed class OpenEhrContentNegotiationFilter : IEndpointFilter
         OpenEhrMediaTypesMetadata mediaTypes = http.GetEndpoint()?.Metadata.GetMetadata<OpenEhrMediaTypesMetadata>()
             ?? OpenEhrMediaTypesMetadata.Default;
 
-        if (!IsAcceptable(http.Request, mediaTypes.Produces))
+        // An endpoint without representation produces nothing to negotiate, so any Accept is fine.
+        if (mediaTypes.Produces.Count > 0 && !IsAcceptable(http.Request, mediaTypes.Produces))
         {
             await OpenEhrErrors.WriteAsync(
                 http,

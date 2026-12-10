@@ -102,7 +102,9 @@ tenant's templates is returned whatever they say. Supporting them is a tracked f
 ## EHR endpoints
 
 Canonical JSON only (`application/json` in and out): an `Accept` without JSON is 406, another request content type is
-415. Every endpoint below is under both tenant bases with the tenant policy, and every write takes the
+415. `DELETE` composition does not check `Accept`: its 204 has no body and the spec gives it no `Accept` parameter
+(its errors are JSON, as every error is). Every endpoint below is under both tenant bases with the tenant policy, and
+every write takes the
 `openehr-version` and `openehr-audit-details` headers as its audit (see [Headers](#headers)). Problems follow the
 table on `OpenEhrProblem` through `OpenEhrProblemResults`.
 

@@ -52,6 +52,15 @@ public sealed class OpenEhrMediaTypesMetadataTests
     }
 
     [Fact]
+    public void GivenNoRepresentation_WhenCreated_ThenItProducesNothingAndKeepsWhatItConsumes()
+    {
+        OpenEhrMediaTypesMetadata metadata = OpenEhrMediaTypesMetadata.WithoutRepresentation(["application/json"]);
+
+        metadata.Consumes.ShouldBe(["application/json"]);
+        metadata.Produces.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenConcreteMediaTypes_WhenCreated_ThenTheyAreKept()
     {
         var metadata = new OpenEhrMediaTypesMetadata(["application/json", "application/xml"], ["application/json"]);

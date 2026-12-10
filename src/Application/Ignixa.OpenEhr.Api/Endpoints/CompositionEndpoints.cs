@@ -42,7 +42,8 @@ internal static class CompositionEndpoints
         group.MapPost(compositions, CreateCompositionAsync).WithOpenEhrMediaTypes([Json], [Json]);
         group.MapGet(composition, GetCompositionAsync).WithOpenEhrMediaTypes([], [Json]);
         group.MapPut(composition, UpdateCompositionAsync).WithOpenEhrMediaTypes([Json], [Json]);
-        group.MapDelete(composition, DeleteCompositionAsync).WithOpenEhrMediaTypes([], [Json]);
+        // A DELETE's 204 has no body and the spec gives it no Accept parameter: Accept is not checked there.
+        group.MapDelete(composition, DeleteCompositionAsync).WithOpenEhrNoRepresentation([]);
         group.MapGet(versioned, GetVersionedCompositionAsync).WithOpenEhrMediaTypes([], [Json]);
         group.MapGet($"{versioned}/revision_history", GetRevisionHistoryAsync).WithOpenEhrMediaTypes([], [Json]);
         group.MapGet($"{versioned}/version", GetVersionAsync).WithOpenEhrMediaTypes([], [Json]);
