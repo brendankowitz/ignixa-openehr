@@ -1,0 +1,149 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.FhirConnect.Model;
+using Ignixa.OpenEhr.FhirConnect.Resolution;
+using Site = Ignixa.OpenEhr.FhirConnect.Loading.ForwardTargetPath.Site;
+
+namespace Ignixa.OpenEhr.FhirConnect.Loading;
+
+internal static class ForwardTargetValidator
+{
+    private const string Message = "invalid forward FHIR target: expected $resource, $fhirRoot or a relative path of ASCII identifiers; only as(), ofType() and where() are supported, and metadata targets must be canonical plain element steps";
+
+    public static void CheckDocument(ModelDocument model, SourcePositions positions, IssueCollector issues)
+    {
+        if (model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr)
+        {
+            CheckHierarchy(model.Preprocessor?.Hierarchy, Site.Root, pointer => issues.Fatal(FhirConnectIssueCodes.FhirPath, pointer, Message));
+
+            Walk(model.Mappings, "/mappings", Site.Root, Site.Root,
+                (_, pointer, suffix) => issues.Fatal(FhirConnectIssueCodes.FhirPath, Field(positions, pointer, suffix), Message), null);
+        }
+    }
+
+    // Merging an extension or entering a model through a slot can put an otherwise ordinary relative
+    // path under meta. Validate those bindings before publishing the context; recursive slots are finite
+    // because only the finite canonical prefixes, not arbitrary path strings, are carried across slots.
+    public static void CheckContext(ResolvedContext context, DocumentRegistry registry, List<FhirConnectIssue> issues)
+    {
+        Stack<(ResolvedContext Context, EffectiveModel Model, Site Site)> pending = new([(context, context.Start, Site.Root)]);
+        HashSet<(ResolvedContext, EffectiveModel, Site)> seen = [];
+        while (pending.TryPop(out var frame))
+        {
+            if (frame.Model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr && seen.Add(frame))
+            {
+                if (frame.Site != Site.Root && frame.Model.Preprocessor?.Hierarchy is { } hierarchy)
+                {
+                    var file = registry.Models[frame.Model.Name].File;
+                    CheckHierarchy(hierarchy, frame.Site, pointer => issues.Add(file.Fatal(FhirConnectIssueCodes.FhirPath, pointer, Message)));
+                }
+
+                Walk(frame.Model.Mappings, "", frame.Site, frame.Site, Report, EnterSlot);
+            }
+
+            void EnterSlot(Mapping mapping, Site site)
+            {
+                if (mapping.SlotArchetype is { } name)
+                {
+                    pending.Push((frame.Context, frame.Context.Models[name], site));
+                }
+                else if (mapping.SlotContext is { } sub)
+                {
+                    var target = frame.Context.SubContexts[sub];
+                    pending.Push((target, target.Start, site));
+                }
+            }
+        }
+
+        void Report(Mapping mapping, string _, string suffix)
+        {
+            var origin = registry.Origins.Find(mapping);
+            issues.Add(origin.File.Fatal(FhirConnectIssueCodes.FhirPath, Field(origin.File.Positions, origin.Pointer, suffix), Message));
+        }
+    }
+
+    private static void CheckHierarchy(HierarchyPreprocessor? hierarchy, Site root, Action<string> report)
+    {
+        if (hierarchy is null)
+        {
+            return;
+        }
+
+        var site = ForwardTargetPath.Resolve(hierarchy.With.Fhir, root, root);
+        var split = hierarchy.Fhir?.Path;
+        if (site == Site.Invalid || (site == Site.Meta && split is null))
+        {
+            report("/preprocessor/hierarchy/with/fhir");
+        }
+        else if (split is not null && InvalidLeaf(ForwardTargetPath.Resolve(split, root, site), site == Site.Meta))
+        {
+            report("/preprocessor/hierarchy/split/fhir/path");
+        }
+    }
+
+    private static bool InvalidLeaf(Site target, bool requireMetadata) => target is Site.Invalid or Site.Meta
+        || (requireMetadata && target is not (Site.Element or Site.Subelement));
+
+    private static string Field(SourcePositions positions, string pointer, string suffix)
+    {
+        var field = pointer + suffix;
+        // A manual `fhir` can be a single path/value object instead of an array.
+        return positions.Find(field) is null && field.EndsWith("/0/path", StringComparison.Ordinal) ? field[..^7] + "/path" : field;
+    }
+
+    private static void Walk(IReadOnlyList<Mapping> mappings, string list, Site resource, Site root,
+        Action<Mapping, string, string> report, Action<Mapping, Site>? slot, bool requireMetadata = false)
+    {
+        for (var i = 0; i < mappings.Count; i++)
+        {
+            var mapping = mappings[i];
+            // In the reverse direction `fhir` is a read path, not a target for this writer.
+            if (mapping.Unidirectional == MappingDirection.FhirToOpenEhr)
+            {
+                continue;
+            }
+
+            var pointer = $"{list}/{i}";
+            var site = ForwardTargetPath.Resolve(mapping.With.Fhir, resource, root);
+            var structural = mapping.With.Value is null && mapping.Type is null or MappingType.None
+                && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null
+                && (mapping.Manual.Count != 0 || mapping.FollowedBy.Count != 0);
+            if (site == Site.Invalid || (site == Site.Meta && !structural)
+                || (requireMetadata && site is not (Site.Meta or Site.Element or Site.Subelement)))
+            {
+                report(mapping, pointer, "/with/fhir");
+            }
+
+            var canonicalChildren = requireMetadata || site == Site.Meta;
+            for (var m = 0; m < mapping.Manual.Count; m++)
+            {
+                var manual = mapping.Manual[m];
+                if (manual.Unidirectional == MappingDirection.FhirToOpenEhr)
+                {
+                    continue;
+                }
+
+                var entries = manual.Fhir;
+                for (var e = 0; e < entries.Count; e++)
+                {
+                    var target = ForwardTargetPath.Resolve(entries[e].Path, resource, site);
+                    if (InvalidLeaf(target, canonicalChildren))
+                    {
+                        report(mapping, pointer, $"/manual/{m}/fhir/{e}/path");
+                    }
+                }
+            }
+
+            Walk(mapping.FollowedBy, pointer + "/followedBy/mappings", resource, site, report, slot, canonicalChildren);
+            if (mapping.Reference is { } reference)
+            {
+                Walk(reference.Mappings, pointer + "/reference/mappings", resource, Site.Root, report, slot);
+            }
+
+            slot?.Invoke(mapping, site);
+        }
+    }
+}

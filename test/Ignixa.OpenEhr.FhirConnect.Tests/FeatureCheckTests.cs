@@ -125,7 +125,7 @@ public class FeatureCheckTests
 
     [Theory]
     [InlineData("$resource.context")]
-    [InlineData("see $context")]
+    [InlineData("code.where(text='see $context')")]
     public void GivenStringThatOnlyResemblesTheContextVariable_WhenReading_ThenAccepted(string value)
     {
         var result = DocumentReading.ReadModel($"""
@@ -136,6 +136,47 @@ public class FeatureCheckTests
 
         result.Issues.ShouldBeEmpty();
         result.Document.ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData("reference:\n      resourceType: Encounter\n      mappings:\n        - name: inner\n          with:\n            fhir: $fhirRoot.status", "reference")]
+    [InlineData("slotArchetype: CLUSTER.c", "slotArchetype")]
+    [InlineData("slotContext: S", "slotContext")]
+    [InlineData("manual:\n      - name: item\n        fhir:\n          - path: status\n            value: final", "manual")]
+    public void GivenWithValueCombinedWithAReferenceSlotOrManual_WhenReading_ThenAWithValueCombinationFeatureIssueAtTheValue(string construct, string key)
+    {
+        var result = DocumentReading.ReadModel($"""
+              - name: m
+                with:
+                  fhir: $resource.encounter
+                  value: x
+                {construct}
+            """);
+
+        result.Document.ShouldBeNull();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        AssertFeature(issue, FhirConnectFeatures.WithValueCombination, "/mappings/0/with/value", 13, 7);
+        issue.Message.ShouldContain($"'{key}'");
+    }
+
+    [Fact]
+    public void GivenWithValueInANestedMappingWithASlot_WhenReading_ThenItIsReportedAtItsPointer()
+    {
+        var result = DocumentReading.ReadModel("""
+              - name: parent
+                with:
+                  fhir: $resource.code
+                followedBy:
+                  mappings:
+                    - name: child
+                      with:
+                        fhir: $fhirRoot
+                        value: x
+                      slotArchetype: CLUSTER.c
+            """);
+
+        result.Document.ShouldBeNull();
+        result.Issues.ShouldHaveSingleItem().Pointer.ShouldBe("/mappings/0/followedBy/mappings/0/with/value");
     }
 
     [Fact]

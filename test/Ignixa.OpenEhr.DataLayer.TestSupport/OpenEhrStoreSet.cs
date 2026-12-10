@@ -22,4 +22,12 @@ public sealed record OpenEhrStoreSet(
     ITemplateStore Templates,
     IIngestionStore Ingestion,
     TenantId Tenant1,
-    TenantId Tenant2);
+    TenantId Tenant2)
+{
+    /// <summary>
+    /// Gets <see cref="Templates"/> as an <see cref="ITemplateSummaryStore"/>, or null when the store does not implement
+    /// that optional port. It is derived from <see cref="Templates"/>, as the application finds it, so it is always the
+    /// same store.
+    /// </summary>
+    public ITemplateSummaryStore? TemplateSummaries => Templates as ITemplateSummaryStore;
+}

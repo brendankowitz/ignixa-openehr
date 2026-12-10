@@ -12,7 +12,8 @@ namespace Ignixa.OpenEhr.Application;
 /// Registers the openEHR application layer: every <see cref="IRequestHandler{TRequest, TResponse}"/> in this assembly,
 /// and, unless the host registered its own, <see cref="OpenEhrApplicationOptions"/> (defaults), the
 /// <see cref="ConfiguredSystemIdProvider"/> as <see cref="ISystemIdProvider"/>, <see cref="TimeProvider.System"/> and one
-/// <see cref="TemplateCatalog"/> (a single instance, like the data layer's template store it caches).
+/// <see cref="TemplateCatalog"/> (a single instance, like the data layer's template store it caches, bounded by the
+/// options' <see cref="OpenEhrApplicationOptions.TemplateCatalogMaxEntries"/>).
 /// The storage ports come from a data layer module; a host's own registration made before this module is registered
 /// replaces the default (Autofac's <c>IfNotRegistered</c>), and one made after it wins as Autofac's last registration.
 /// The <see cref="ISystemIdProvider"/> the container selects, whichever it is, is resolved once when the container is

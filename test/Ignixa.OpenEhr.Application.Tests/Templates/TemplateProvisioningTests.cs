@@ -2,10 +2,14 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Xml;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Application.Tests.Templates;
 
@@ -283,6 +287,134 @@ public sealed class TemplateProvisioningTests
         (await ListAsync(TenantA)).Value.ShouldBeEmpty();
     }
 
+    // The get route addresses a template by its id as one path segment, and some ids cannot round-trip as one (see
+    // TemplateIdPathSegment): such a template would be listed but never readable, so it is refused, with a message that
+    // does not quote the id, and nothing is stored. A control character XML allows is written as a character reference.
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("a\\b")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("a\u007Fb")]
+    [InlineData("a\u0085b")]
+    [InlineData("a\u009Fb")]
+    [InlineData("a\tb")]
+    public async Task GivenTemplateIdThatCannotBeOnePathSegment_WhenUploading_ThenInvalidWithAFixedMessageAndNothingIsStored(string templateId)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The template id cannot be used as a single URL path segment."]);
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+        (await GetAsync(TenantA, templateId)).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        (await _app.Templates.GetAsync(TenantA, templateId, CancellationToken.None)).ShouldBeNull();
+    }
+
+    // XML 1.0 forbids the other C0 controls even as character references, so such an id never reaches that check: the
+    // document is not well-formed, and refused as any such document is.
+    [Fact]
+    public async Task GivenTemplateIdWithAControlCharacterXmlForbids_WhenUploading_ThenInvalidAsNotWellFormedAndNothingIsStored()
+    {
+        string xml = WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), "a\u0001b");
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem()
+            .ShouldMatch(@"^The template is not a valid OPT 1\.4 document \(line [1-9][0-9]*, position [1-9][0-9]*\)\.$");
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    // Every other id round-trips percent-encoded, so it is accepted and can be read back by it.
+    [Theory]
+    [InlineData("a b")]
+    [InlineData("a%2Fb")]
+    [InlineData("a?b#c")]
+    [InlineData("é")]
+    [InlineData("\uD83D\uDE00")]
+    public async Task GivenTemplateIdThatIsOnePathSegment_WhenUploading_ThenItIsProvisioned(string templateId)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId));
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : ((OpenEhrProblem.Invalid)result.Problem).Errors[0]);
+        result.Value.TemplateId.ShouldBe(templateId);
+        (await GetAsync(TenantA, templateId)).Value.Template.ShouldBe(result.Value);
+    }
+
+    // The id's UTF-8 byte length is bounded by OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes, which the get route reads
+    // too. Bytes, not characters: "éééé" is 4 characters and 8 bytes. A refusal is a fixed message that does not quote the
+    // id, before the store write and before the catalog is warmed.
+    [Theory]
+    [InlineData("abcdefgh")]
+    [InlineData("éééé")]
+    [InlineData("ab\uD83D\uDE00\u00E9")]
+    public async Task GivenTemplateIdOfExactlyTheByteLimit_WhenUploading_ThenItIsProvisioned(string templateId)
+    {
+        Encoding.UTF8.GetByteCount(templateId).ShouldBe(8);
+        var (upload, catalog) = UploadHandlerWithTemplateIdLimit(8);
+
+        OpenEhrResult<TemplateView> result = await upload.HandleAsync(
+            new UploadTemplateCommand(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId)), CancellationToken.None);
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : ((OpenEhrProblem.Invalid)result.Problem).Errors[0]);
+        result.Value.TemplateId.ShouldBe(templateId);
+        (await GetAsync(TenantA, templateId)).Value.Template.ShouldBe(result.Value);
+        (await catalog.GetAsync(TenantA, templateId, CancellationToken.None)).ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData("abcdefghi")]
+    [InlineData("ééééé")]
+    [InlineData("abcdefg\u00E9")]
+    [InlineData("abcdef\uD83D\uDE00")]
+    public async Task GivenTemplateIdOverTheByteLimit_WhenUploading_ThenInvalidWithAFixedMessageAndNothingIsStoredOrWarmed(string templateId)
+    {
+        Encoding.UTF8.GetByteCount(templateId).ShouldBeGreaterThan(8);
+        var (upload, catalog) = UploadHandlerWithTemplateIdLimit(8);
+
+        OpenEhrResult<TemplateView> result = await upload.HandleAsync(
+            new UploadTemplateCommand(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId)), CancellationToken.None);
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldBe("The template id is longer than the server accepts.");
+        error.ShouldNotContain(templateId);
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+        (await GetAsync(TenantA, templateId)).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        (await catalog.GetAsync(TenantA, templateId, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenDefaultOptions_WhenUploadingTemplateIdsAroundTheDefaultByteLimit_ThenOnly256BytesAreAccepted()
+    {
+        string atTheLimit = new('a', 256);
+        string overTheLimit = new('a', 257);
+
+        OpenEhrResult<TemplateView> refused = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), overTheLimit));
+        OpenEhrResult<TemplateView> accepted = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), atTheLimit));
+
+        refused.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The template id is longer than the server accepts."]);
+        (await _app.Templates.GetAsync(TenantA, overTheLimit, CancellationToken.None)).ShouldBeNull();
+        accepted.Value.TemplateId.ShouldBe(atTheLimit);
+        (await ListAsync(TenantA)).Value.ShouldHaveSingleItem().TemplateId.ShouldBe(atTheLimit);
+    }
+
+    // The parser refuses a template id with surrounding whitespace, at its <value>'s position (line 39, position 6 of the
+    // fixture), rather than trimming it: the id stored would not be the one the document names. The error quotes no id.
+    [Theory]
+    [InlineData(" vitals")]
+    [InlineData("vitals ")]
+    [InlineData("\tvitals\n")]
+    public async Task GivenTemplateIdWithSurroundingWhitespace_WhenUploading_ThenInvalidAtItsValuesPositionAndNothingIsStored(string templateId)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId));
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldBe("The template is not a valid OPT 1.4 document (line 39, position 6).");
+        error.ShouldNotContain("vitals");
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+        (await GetAsync(TenantA, "vitals")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+    }
+
     [Fact]
     public async Task GivenUploadedTemplate_WhenUploadingTheSameTemplateIdAgain_ThenAlreadyExistsAndTheFirstIsKept()
     {
@@ -321,6 +453,51 @@ public sealed class TemplateProvisioningTests
             new UploadTemplateCommand(TenantA, "<template>"), cancellation.Token));
 
         (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    // The parse is synchronous and has no seam, so the token is canceled from inside it. The parser reads an internal
+    // reference whose target path does not start with '/' by catching the FormatException it throws (the template is
+    // accepted and the reference left unresolved); that exception, first raised on the thread running the upload,
+    // cancels the token. The check before the parse has passed by then, so only the check after it keeps the template
+    // from being stored. Exceptions on other threads (tests running in parallel) are ignored.
+    [Fact]
+    public async Task GivenTokenCanceledDuringTheParse_WhenUploadingValidTemplate_ThenCanceledAndNothingIsAdded()
+    {
+        string xml = OptText.TestTemplate(
+            "ignixa_canceled_during_parse.en.v1",
+            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>context</rm_attribute_name><existence>{OptText.Interval(0, 1)}</existence>"
+            + "<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>EVENT_CONTEXT</rm_type_name>"
+            + $"<occurrences>{OptText.Interval(0, 1)}</occurrences><node_id/><target_path>context</target_path></children></attributes>");
+        var store = new CountingTemplateStore(_app.Store);
+        var upload = new UploadTemplateHandler(store, _app.Time, new TemplateCatalog(store, _app.Options), _app.Options);
+        using var cancellation = new CancellationTokenSource();
+        int uploadThread = Environment.CurrentManagedThreadId;
+        bool canceledDuringParse = false;
+        void CancelOnTheParseThread(object? sender, FirstChanceExceptionEventArgs e)
+        {
+            if (Environment.CurrentManagedThreadId == uploadThread && e.Exception is FormatException && !cancellation.IsCancellationRequested)
+            {
+                canceledDuringParse = true;
+                cancellation.Cancel();
+            }
+        }
+
+        Task<OpenEhrResult<TemplateView>> uploading;
+        AppDomain.CurrentDomain.FirstChanceException += CancelOnTheParseThread;
+        try
+        {
+            uploading = upload.HandleAsync(new UploadTemplateCommand(TenantA, xml), cancellation.Token);
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= CancelOnTheParseThread;
+        }
+
+        await Should.ThrowAsync<OperationCanceledException>(() => uploading);
+        canceledDuringParse.ShouldBeTrue();
+        store.Adds.ShouldBeEmpty();
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+        (await upload.HandleAsync(new UploadTemplateCommand(TenantA, xml), CancellationToken.None)).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]
@@ -368,6 +545,85 @@ public sealed class TemplateProvisioningTests
         (await ListAsync(TenantA)).Value.ShouldHaveSingleItem();
     }
 
+    // The parser's element depth limit, compared with the parser itself: the root is at depth 1 and only an element deeper
+    // than the limit is refused. At the limit, the check while reading lets the document through, and it fails as the
+    // parser alone fails it, for something else.
+    [Fact]
+    public void GivenDocumentNestedToTheParsersDepthLimit_WhenParsing_ThenTheDepthCheckLetsItThroughAndItFailsAsTheParserFailsIt()
+    {
+        string xml = Nested(OperationalTemplateParser.MaxElementDepth);
+        OperationalTemplateParseException parser = Should.Throw<OperationalTemplateParseException>(() => ParseWithTheParserAlone(xml));
+        parser.Reason.ShouldNotContain("depth");
+
+        OperationalTemplateParseException parsed = Should.Throw<OperationalTemplateParseException>(() => TemplateCatalog.Parse(xml));
+
+        parsed.Reason.ShouldBe(parser.Reason);
+        (parsed.LineNumber, parsed.LinePosition).ShouldBe((parser.LineNumber, parser.LinePosition));
+    }
+
+    // One deeper, the check while reading refuses the element the parser refuses for its depth, at the same position,
+    // without naming it.
+    [Fact]
+    public void GivenDocumentNestedOneDeeperThanTheParsersDepthLimit_WhenParsing_ThenTheDeepestElementIsRefusedWhereTheParserRefusesIt()
+    {
+        string xml = Nested(OperationalTemplateParser.MaxElementDepth + 1);
+        OperationalTemplateParseException parser = Should.Throw<OperationalTemplateParseException>(() => ParseWithTheParserAlone(xml));
+        parser.Reason.ShouldContain("depth");
+
+        XmlException refused = Should.Throw<XmlException>(() => TemplateCatalog.Parse(xml));
+
+        (refused.LineNumber, refused.LinePosition).ShouldBe((parser.LineNumber, parser.LinePosition));
+        (refused.LineNumber, refused.LinePosition).ShouldBe(OptText.PositionOf(xml, Marker));
+        refused.Message.ShouldNotContain(Marker);
+    }
+
+    [Fact]
+    public async Task GivenDocumentNestedDeeperThanTheParserAllows_WhenUploading_ThenInvalidWithOnlyThePositionOfTheFirstElementTooDeep()
+    {
+        string xml = Nested(OperationalTemplateParser.MaxElementDepth + 1);
+        (int line, int position) = OptText.PositionOf(xml, Marker);
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([string.Create(
+            CultureInfo.InvariantCulture, $"The template is not a valid OPT 1.4 document (line {line}, position {position}).")]);
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    // Both the check while reading and the parser's own stop at the first element past the limit, so a document nested far
+    // deeper is refused at once, not after it is read whole. The bound is generous.
+    [Fact]
+    public async Task GivenDocumentNestedVeryDeeply_WhenUploading_ThenInvalidAtTheFirstElementTooDeepWithinSeconds()
+    {
+        const int depth = 200_000;
+        const string root = "<template xmlns=\"http://schemas.openehr.org/v1\">";
+        string xml = root + string.Concat(Enumerable.Repeat("<a>", depth - 1)) + string.Concat(Enumerable.Repeat("</a>", depth - 1)) + "</template>";
+
+        // The root is at depth 1, so the first element too deep is the limit's "<a>"; its position is its name's.
+        int firstTooDeep = root.Length + ((OperationalTemplateParser.MaxElementDepth - 1) * "<a>".Length) + 2;
+        var elapsed = Stopwatch.StartNew();
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+        elapsed.Stop();
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([string.Create(
+            CultureInfo.InvariantCulture, $"The template is not a valid OPT 1.4 document (line 1, position {firstTooDeep}).")]);
+        elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+    }
+
+    // A template root (depth 1) holding a chain of elements, one per line, down to a Marker element at depth.
+    private static string Nested(int depth) =>
+        "<template xmlns=\"http://schemas.openehr.org/v1\">\n"
+        + string.Concat(Enumerable.Repeat("<a>\n", depth - 2))
+        + $"<{Marker}/>\n"
+        + string.Concat(Enumerable.Repeat("</a>", depth - 2))
+        + "</template>";
+
+    private static OperationalTemplate ParseWithTheParserAlone(string xml)
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        return OperationalTemplateParser.Parse(stream);
+    }
+
     // The test template with a <constraints> section (declaring namespaces) holding the given default values of the
     // value attribute of /a.
     private static string WithConstraints(string namespaces, string defaultValues) => OptText.ReplaceFirst(
@@ -385,11 +641,35 @@ public sealed class TemplateProvisioningTests
             $"\n<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{rmType}</rm_type_name><occurrences>{OptText.Interval(1, 1)}</occurrences><node_id/></children>",
             count)));
 
+    // Replaces the fixture's template id with templateId, escaped for XML: markup characters as entities, and control
+    // characters as character references, so a reader's line-break normalisation leaves them as they are.
+    private static string WithTemplateId(string xml, string templateId)
+    {
+        string escaped = string.Concat(templateId.Select(c => c switch
+        {
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '&' => "&amp;",
+            _ when char.IsControl(c) => string.Create(CultureInfo.InvariantCulture, $"&#x{(int)c:X};"),
+            _ => new string(c, 1),
+        }));
+        return OptText.ReplaceFirst(xml, "<value>minimal_evaluation.en.v1</value>", $"<value>{escaped}</value>");
+    }
+
     // Replaces the fixture's XML declaration, the text's first line.
     private static string WithDeclaration(string xml, string declaration)
     {
         xml.ShouldStartWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
         return declaration + xml["<?xml version=\"1.0\" encoding=\"utf-8\"?>".Length..];
+    }
+
+    // An upload handler over the harness's store (so ListAsync and GetAsync see what it stores) and its own catalog, with
+    // the template id limit set to bytes; the harness's own handler, which provisions its fixture, keeps the default.
+    private (UploadTemplateHandler Upload, TemplateCatalog Catalog) UploadHandlerWithTemplateIdLimit(int bytes)
+    {
+        var options = new OpenEhrApplicationOptions { TemplateIdMaxUtf8Bytes = bytes };
+        var catalog = new TemplateCatalog(_app.Store, options);
+        return (new UploadTemplateHandler(_app.Store, _app.Time, catalog, options), catalog);
     }
 
     private Task<OpenEhrResult<TemplateView>> UploadAsync(TenantId tenantId, string optXml) =>

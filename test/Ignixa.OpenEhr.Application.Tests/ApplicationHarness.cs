@@ -43,7 +43,7 @@ public sealed class ApplicationHarness
         Store = new InMemoryOpenEhrStore();
         UnitOfWork = new RecordingUnitOfWork(Store);
         Time = new ManualTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
-        Templates = new TemplateCatalog(Store);
+        Templates = new TemplateCatalog(Store, Options);
 
         CreateEhr = new CreateEhrHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
         CreateEhrWithId = new CreateEhrWithIdHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
@@ -60,7 +60,7 @@ public sealed class ApplicationHarness
         GetVersion = new GetVersionHandler(Store, Store);
         CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time, Templates);
         GetContribution = new GetContributionHandler(Store, Store);
-        UploadTemplate = new UploadTemplateHandler(Store, Time, Templates);
+        UploadTemplate = new UploadTemplateHandler(Store, Time, Templates, Options);
         ListTemplates = new ListTemplatesHandler(Store);
         GetTemplate = new GetTemplateHandler(Store);
 
