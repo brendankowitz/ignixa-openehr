@@ -160,6 +160,6 @@ public sealed partial class SqlServerOpenEhrStore
         {
             VersionedObjectKind.Composition => OpenEhrJson.Deserialize<Composition>(json),
             VersionedObjectKind.EhrStatus => OpenEhrJson.Deserialize<EhrStatus>(json),
-            _ => throw new InvalidOperationException($"Unknown versioned object kind {kind}."),
+            _ => throw new InvalidOperationException("Unknown versioned object kind."),
         };
 }

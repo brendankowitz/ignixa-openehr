@@ -144,9 +144,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         SourceAssociation? association = ingestion?.Association;
         if (association is not null && association.EhrId != contribution.EhrId)
         {
-            throw new ArgumentException(
-                $"The association is for EHR '{association.EhrId:D}', not the contribution's EHR '{contribution.EhrId:D}'.",
-                nameof(ingestion));
+            throw new ArgumentException("The association's EHR must match the contribution's EHR.", nameof(ingestion));
         }
 
         // Everything the commit reads from the caller's RM objects is captured here, once, before connecting: every
@@ -232,8 +230,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         }
 
         throw new ArgumentException(
-            $"The association targets versioned object '{association.VersionedObjectUid:D}', which is neither in the contribution nor in EHR '{contribution.EhrId:D}'.",
-            nameof(association));
+            "The associated versioned object must belong to the contribution or its EHR.", nameof(association));
     }
 
     /// <summary>
@@ -286,7 +283,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
             bool modifiable = ehr is null
                 ? versions.Single(v => v.Kind == VersionedObjectKind.EhrStatus && v.Operation == VersionOperation.Create).EhrIsModifiable
                 : OpenEhrJson.Deserialize<EhrStatus>(
-                    ehr.StatusJson ?? throw new InvalidOperationException($"EHR '{ehrId:D}' has no stored EHR_STATUS data."))
+                    ehr.StatusJson ?? throw new InvalidOperationException("The EHR has no stored EHR_STATUS data."))
                     .IsModifiable == true;
             if (!modifiable)
             {
@@ -296,7 +293,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
 
         foreach (CapturedVersion version in versions)
         {
-            CommitResult? failure = await CheckVersionAsync(transaction, tenantId, ehrId, version, cancellationToken);
+            CommitResult? failure = await CheckVersionAsync(transaction, tenantId, contribution, version, cancellationToken);
             if (failure is not null)
             {
                 return failure;
@@ -329,7 +326,11 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
     }
 
     private static async Task<CommitResult?> CheckVersionAsync(
-        SqlTransaction transaction, TenantId tenantId, Guid ehrId, CapturedVersion version, CancellationToken cancellationToken)
+        SqlTransaction transaction,
+        TenantId tenantId,
+        ContributionWrite contribution,
+        CapturedVersion version,
+        CancellationToken cancellationToken)
     {
         if (version.Operation == VersionOperation.Create)
         {
@@ -355,7 +356,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
                 reader.GetString(3),
                 reader.GetUtcDateTimeOffset(4)),
             cancellationToken,
-            SqlParameters.UniqueIdentifier("@ehrId", ehrId),
+            SqlParameters.UniqueIdentifier("@ehrId", contribution.EhrId),
             SqlParameters.UniqueIdentifier("@objectUid", version.ObjectUid));
         if (latest is null)
         {
@@ -381,7 +382,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         // time is allowed (an at-time read tells such versions apart by the higher version).
         if (version.TimeCommitted < latest.TimeCommitted)
         {
-            throw new ArgumentException("A version is committed earlier than the version it follows.", nameof(version));
+            throw new ArgumentException("A version is committed earlier than the version it follows.", nameof(contribution));
         }
 
         // Only after the stale check: a delete following a version other than the latest is NotLatest even when the
@@ -394,9 +395,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         // A programmer error, not a precondition: the caller built the new uid from the latest version it just matched.
         return version.TrunkVersion == latest.TrunkVersion + 1
             ? null
-            : throw new ArgumentException(
-                $"Version '{version.Uid}' must be trunk version {latest.TrunkVersion + 1}, the one after '{latest.Uid}'.",
-                nameof(version));
+            : throw new ArgumentException("A version's trunk number must be one more than its predecessor's.", nameof(contribution));
     }
 
     // A programmer error, checked once the EHR is known: nothing is committed to an EHR before it was created. A new

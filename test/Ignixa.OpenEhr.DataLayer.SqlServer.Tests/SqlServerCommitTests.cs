@@ -207,6 +207,131 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
             ignoreOrder: true);
     }
 
+    // The failures below carry InMemory's fixed messages: exception text reaches logs, so it names no EHR, object or
+    // version, any of which can lead back to a patient.
+    [SqlServerFact]
+    public async Task GivenAssociationForAnotherEhr_WhenCommitted_ThenTheFixedMessageNamesNoIdentifier()
+    {
+        (_, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var otherEhrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+
+        ArgumentException failure = await Should.ThrowAsync<ArgumentException>(() => store.CommitAsync(
+            Tenant,
+            TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)),
+            TestWrites.Ingestion(TestWrites.SourceVersion(), otherEhrId, compositionUid, TestRm.At(1)),
+            CancellationToken.None));
+
+        ShouldBeFixed(failure, "The association's EHR must match the contribution's EHR.", ehrId, otherEhrId, compositionUid);
+        failure.ParamName.ShouldBe("ingestion");
+    }
+
+    [SqlServerFact]
+    public async Task GivenAssociationTargetingAnObjectOutsideTheContributionAndEhr_WhenCommitted_ThenTheFixedMessageNamesNoIdentifier()
+    {
+        (_, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        var strayUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, TestRm.At(0)));
+
+        ArgumentException failure = await Should.ThrowAsync<ArgumentException>(() => store.CommitAsync(
+            Tenant,
+            TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)),
+            TestWrites.Ingestion(TestWrites.SourceVersion(), ehrId, strayUid, TestRm.At(1)),
+            CancellationToken.None));
+
+        ShouldBeFixed(
+            failure, "The associated versioned object must belong to the contribution or its EHR.", ehrId, compositionUid, strayUid);
+    }
+
+    [SqlServerFact]
+    public async Task GivenUpdateSkippingATrunkVersion_WhenCommitted_ThenTheFixedMessageNamesNoIdentifierAndTheContribution()
+    {
+        (_, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, TestRm.At(0)));
+        await CommitAsync(store, Tenant, TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)));
+        ContributionWrite skipping = TestWrites.Contribution(
+            ehrId,
+            TestRm.At(2),
+            [TestWrites.UpdateCompositionVersion(compositionUid, 3, TestRm.At(2), expectedPreceding: TestRm.VersionId(compositionUid, 1))]);
+
+        ArgumentException failure = await Should.ThrowAsync<ArgumentException>(
+            () => store.CommitAsync(Tenant, skipping, null, CancellationToken.None));
+
+        ShouldBeFixed(failure, "A version's trunk number must be one more than its predecessor's.", ehrId, compositionUid);
+        failure.ParamName.ShouldBe("contribution");
+    }
+
+    [SqlServerFact]
+    public async Task GivenUpdateCommittedBeforeItsPredecessor_WhenCommitted_ThenTheFixedMessageNamesNoIdentifierAndTheContribution()
+    {
+        (_, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, TestRm.At(0)));
+        await CommitAsync(store, Tenant, TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(2)));
+
+        ArgumentException failure = await Should.ThrowAsync<ArgumentException>(() => store.CommitAsync(
+            Tenant, TestWrites.UpdateComposition(ehrId, compositionUid, 2, TestRm.At(1)), null, CancellationToken.None));
+
+        ShouldBeFixed(failure, "A version is committed earlier than the version it follows.", ehrId, compositionUid);
+        failure.ParamName.ShouldBe("contribution");
+    }
+
+    [SqlServerFact]
+    public async Task GivenEhrWhoseStoredStatusHasNoData_WhenACompositionIsCommitted_ThenTheMessageNamesNoIdentifier()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var statusUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, statusUid, null, TestRm.At(0)));
+        await TestSql.ExecuteAsync(
+            database, "UPDATE dbo.ObjectVersion SET DataJson = NULL WHERE ObjectUid = @statusUid;", ("@statusUid", statusUid));
+
+        InvalidOperationException failure = await Should.ThrowAsync<InvalidOperationException>(() => store.CommitAsync(
+            Tenant, TestWrites.CreateComposition(ehrId, Guid.NewGuid(), TestRm.At(1)), null, CancellationToken.None));
+
+        ShouldBeFixed(failure, "The EHR has no stored EHR_STATUS data.", ehrId, statusUid);
+    }
+
+    [SqlServerFact]
+    public async Task GivenStoredObjectOfAnUnknownKind_WhenRead_ThenTheFixedMessageNamesNoIdentifier()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, TestRm.At(0)));
+        await CommitAsync(store, Tenant, TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)));
+
+        // The test's own database only: the kind constraint is lifted to plant a row no write can produce.
+        await TestSql.ExecuteAsync(
+            database,
+            """
+            ALTER TABLE dbo.VersionedObject NOCHECK CONSTRAINT CK_VersionedObject_Kind;
+            UPDATE dbo.VersionedObject SET Kind = 99 WHERE ObjectUid = @objectUid;
+            """,
+            ("@objectUid", compositionUid));
+
+        InvalidOperationException failure = await Should.ThrowAsync<InvalidOperationException>(
+            () => store.GetLatestVersionAsync(Tenant, ehrId, compositionUid, CancellationToken.None));
+
+        ShouldBeFixed(failure, "Unknown versioned object kind.", ehrId, compositionUid);
+    }
+
+    private static void ShouldBeFixed(Exception failure, string message, params Guid[] identifiers)
+    {
+        failure.Message.ShouldStartWith(message, caseSensitivity: Case.Sensitive);
+        foreach (Guid identifier in identifiers)
+        {
+            failure.Message.ShouldNotContain(identifier.ToString("N"), Case.Insensitive);
+            failure.Message.ShouldNotContain(identifier.ToString("D"), Case.Insensitive);
+        }
+    }
+
     private static async Task CommitAsync(
         SqlServerOpenEhrStore store, TenantId tenant, ContributionWrite write, IngestionWrite? ingestion = null) =>
         (await store.CommitAsync(tenant, write, ingestion, CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
