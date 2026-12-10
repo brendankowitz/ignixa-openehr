@@ -63,8 +63,8 @@ internal static class XsiType
             throw OptElement.Error(element, $"malformed xsi:type '{raw}' on '{OptElement.Name(element)}'");
         }
 
-        var ns = prefix is null ? element.GetDefaultNamespace() : element.GetNamespaceOfPrefix(prefix);
-        return ns is not null && OpenEhrNamespaces.Contains(ns.NamespaceName) ? localName : null;
+        var ns = ParseScope.Of(element).NamespaceName(prefix);
+        return ns is not null && OpenEhrNamespaces.Contains(ns) ? localName : null;
     }
 
     private static bool IsNcName(string name)
