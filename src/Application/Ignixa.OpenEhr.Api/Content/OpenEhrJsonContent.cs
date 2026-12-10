@@ -20,7 +20,7 @@ public static partial class OpenEhrJsonContent
     /// <summary>The content type of every canonical JSON response.</summary>
     public const string ContentType = "application/json; charset=utf-8";
 
-    private const int MaxReportedPathLength = 256;
+    internal const int MaxReportedPathLength = 256;
 
     /// <summary>
     /// Reads the request body as canonical JSON whose static type is <typeparamref name="T"/>. A body that is not

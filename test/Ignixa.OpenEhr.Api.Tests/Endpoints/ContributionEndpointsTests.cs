@@ -6,6 +6,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Api.Errors;
@@ -527,6 +528,34 @@ public sealed class ContributionEndpointsTests
         using HttpResponseMessage response = await client.PostAsync($"{Base}/ehr/{ehrId}/contribution", content);
 
         await ShouldBeInvalidAsync(response, $"The request body is not canonical JSON for a CONTRIBUTION (at {path}).");
+    }
+
+    [Fact]
+    public async Task GivenContributionWithVeryLongUnknownPropertyName_WhenPosted_Then400WithABoundedPath()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string propertyName = new('a', 1_000_000);
+        string body = string.Concat("{\"", propertyName, "\":1,\"versions\":[],\"audit\":{}}");
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        string error = errors.ShouldHaveSingleItem();
+        error.ShouldBe("The request body is not canonical JSON for a CONTRIBUTION (at /).");
+
+        byte[] bodyBytes = System.Text.Encoding.UTF8.GetBytes(body);
+        MethodInfo parse = typeof(OpenEhrProblemResults).Assembly
+            .GetType("Ignixa.OpenEhr.Api.Endpoints.ContributionRequest", throwOnError: true)!
+            .GetMethod("Parse", BindingFlags.Static | BindingFlags.Public)!;
+        object?[] arguments = [new ReadOnlyMemory<byte>(bodyBytes), 500];
+        long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        _ = parse.Invoke(null, arguments);
+        long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+
+        allocatedBytes.ShouldBeLessThan(4 * 1024 * 1024);
     }
 
     [Theory]

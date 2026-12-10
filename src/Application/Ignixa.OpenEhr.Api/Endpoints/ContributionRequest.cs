@@ -360,7 +360,10 @@ internal sealed class ContributionRequest
                     return null;
                 }
 
-                string propertyPath = $"{path}.{name}";
+                string reportedName = name.Length > OpenEhrJsonContent.MaxReportedPathLength
+                    ? name[..OpenEhrJsonContent.MaxReportedPathLength]
+                    : name;
+                string propertyPath = $"{path}.{reportedName}";
                 bool isType = name == "_type";
                 if ((!isType && !names.Contains(name, StringComparer.Ordinal)) || !seen.Add(name))
                 {
