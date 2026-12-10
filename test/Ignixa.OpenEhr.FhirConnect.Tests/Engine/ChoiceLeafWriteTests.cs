@@ -106,8 +106,11 @@ public class ChoiceLeafWriteTests
         result.Issues.ShouldHaveSingleItem().FhirPath.ShouldBe("Observation.value.ofType(Quantity).value");
     }
 
-    [Fact]
-    public void GivenAConverterReturningAnEmptyQuantity_WhenALaterMappingWritesAnotherBranch_ThenThatBranchIsWrittenAndTheEmptyValueIsUnmapped()
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"_unit":{}}""")]
+    [InlineData("""{"_unit":{"extension":[]}}""")]
+    public void GivenAConverterReturningAnEmptyQuantity_WhenALaterMappingWritesAnotherBranch_ThenThatBranchIsWrittenAndTheEmptyValueIsUnmapped(string quantity)
     {
         var repository = Load(
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
@@ -118,7 +121,7 @@ public class ChoiceLeafWriteTests
                 """),
             Context("OBSERVATION.a", ["OBSERVATION.a"]));
 
-        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0005", DvText("a string value"))))), converter: EmptyQuantity());
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0005", DvText("a string value"))))), converter: EmptyQuantity(quantity));
 
         var resource = SingleResource(result);
         ((string?)resource["valueString"]).ShouldBe("a string value");
@@ -128,6 +131,27 @@ public class ChoiceLeafWriteTests
         (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirSchema, "first", "Observation.value.as(Quantity)"));
         issue.OpenEhrPath.ShouldNotBeNull();
         issue.Message.ShouldNotContain("a string value");
+    }
+
+    [Fact]
+    public void GivenAConverterReturningMetadataOnlyQuantity_WhenALaterMappingWritesAnotherBranch_ThenTheQuantityKeepsTheChoice()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+                - name: first
+                  with: { fhir: "$resource.value.as(Quantity)", openehr: "{{Item}}" }
+                - name: second
+                  with: { fhir: "$resource.value", openehr: "{{Item}}" }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+        const string Quantity = """{"_unit":{"extension":[{"url":"http://example.org/unit-note","valueString":"note"}]}}""";
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z", Element("at0005", DvText("a string value"))))), converter: EmptyQuantity(Quantity));
+
+        var resource = SingleResource(result);
+        resource["valueQuantity"]!.ToJsonString().ShouldBe(Quantity);
+        resource.ContainsKey("valueString").ShouldBeFalse();
+        result.Issues.ShouldAllBe(issue => issue.MappingName == "second");
     }
 
     [Fact]
@@ -187,7 +211,8 @@ public class ChoiceLeafWriteTests
         result.Issues.ShouldAllBe(issue => issue.MappingName == "quantity" && (issue.Code == FhirConnectIssueCodes.DataType || issue.Code == FhirConnectIssueCodes.FhirSchema));
     }
 
-    private static OverridingConverter EmptyQuantity() => new(fhirType => fhirType == "Quantity"
-        ? new ConversionResult<FhirValue>(new FhirValue("Quantity", FhirVersion.R4, new JsonObject(), null), Fidelity.Lossless, [])
+    // Parsed per call: the converter is asked once per mapping, and each write takes its own copy anyway.
+    private static OverridingConverter EmptyQuantity(string json = "{}") => new(fhirType => fhirType == "Quantity"
+        ? new ConversionResult<FhirValue>(new FhirValue("Quantity", FhirVersion.R4, JsonNode.Parse(json)!, null), Fidelity.Lossless, [])
         : null);
 }

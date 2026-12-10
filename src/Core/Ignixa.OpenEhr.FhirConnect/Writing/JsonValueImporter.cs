@@ -173,6 +173,13 @@ internal static class JsonValueImporter
                 }
             }
 
+            // Metadata without id or extension canonicalizes to nothing: with no scalar either, the item has no content
+            // and is not attached, as the emitter would drop it (an empty import is then a value without content).
+            if (item is null && canonical is null)
+            {
+                continue;
+            }
+
             var child = into.CreateDetachedChild(element, type);
             if (item is JsonValue scalar)
             {
