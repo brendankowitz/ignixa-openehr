@@ -353,6 +353,13 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 return Uuid + guid.ToString("D");
             }
 
+            // RFC 8141: the scheme and namespace identifier are case-insensitive; the dotted OID is not text to fold.
+            const string Oid = "urn:oid:";
+            if (text.StartsWith(Oid, StringComparison.OrdinalIgnoreCase))
+            {
+                return WithoutHistory(Oid + text[Oid.Length..]);
+            }
+
             return WithoutHistory(HttpUri(text) is { } uri ? uri.AbsoluteUri : text);
         }
 

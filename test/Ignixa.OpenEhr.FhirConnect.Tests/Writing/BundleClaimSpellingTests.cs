@@ -14,6 +14,11 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 /// </summary>
 public class BundleClaimSpellingTests
 {
+    private const string SourceUrl = "urn:uuid:bbbbbbbb-bbbb-4bbb-8bbb-000000000001";
+    private const string Oid = "urn:oid:1.2.3";
+    private const string UpperOid = "URN:OID:1.2.3";
+    private const string MixedOid = "Urn:Oid:1.2.3";
+
     [Theory]
     [InlineData(false, "https://[::1/64]/fhir/Patient/p")]
     [InlineData(true, "https://[::1/64]/fhir/Patient/p")]
@@ -108,10 +113,91 @@ public class BundleClaimSpellingTests
         issues.ShouldBeEmpty();
     }
 
-    private static JsonObject Patient(string version) => new()
+    [Theory]
+    [InlineData(UpperOid, null, Oid, false)]
+    [InlineData(Oid, null, UpperOid, false)]
+    [InlineData(Oid, null, MixedOid, false)]
+    [InlineData(Oid, null, Oid, false)]
+    [InlineData(Oid, null, Oid + "/_history/2", false)]
+    [InlineData(Oid, null, UpperOid + "/_history/2", false)]
+    [InlineData(UpperOid, Oid, Oid, true)]
+    [InlineData(UpperOid, Oid, UpperOid, false)]
+    [InlineData(UpperOid, Oid, MixedOid, false)]
+    [InlineData(Oid, UpperOid, UpperOid, true)]
+    [InlineData(Oid, null, "urn:oid:1.2.30", true)]
+    [InlineData(Oid, null, "urn:oid:1.2.3.0", true)]
+    public void GivenAnOidClaimSpelledInAnyCase_WhenResolvingAReference_ThenTheNamespaceFoldsAndTheDottedValueDoesNot(
+        string withheld, string? live, string reference, bool kept)
     {
-        ["resourceType"] = "Patient", ["id"] = "p", ["meta"] = new JsonObject { ["versionId"] = version }, ["active"] = true,
+        foreach (var nested in new[] { false, true })
+        {
+            var (observation, issues) = Resolve(nested, withheld, live, reference);
+
+            ((string?)observation["subject"]?["reference"]).ShouldBe(kept ? reference : null, $"nested: {nested}");
+            AssertDropReported(issues, dropped: !kept);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "UrN:OiD:1.2.3")]
+    [InlineData(true, "URN:OID:2.16.840.1.113883")]
+    public void GivenAnOidFullUrlWithAMixedCaseNamespace_WhenAdmittingIt_ThenItsOriginalSpellingIsPublished(bool nested, string claim)
+    {
+        var (bundle, issues) = Assemble(nested, (claim, Patient("1")));
+
+        ((string?)bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["fullUrl"]).ShouldBe(claim);
+        issues.ShouldBeEmpty();
+    }
+
+    private static (JsonObject Observation, List<FhirConnectIssue> Issues) Resolve(bool nested, string withheld, string? live, string reference)
+    {
+        List<(string, JsonObject)> input = [(withheld, Patient("1", withhold: true)), (SourceUrl, Source(reference))];
+        if (live is not null)
+        {
+            input.Add((live, Patient("2")));
+        }
+
+        var (bundle, issues) = Assemble(nested, [.. input]);
+        var entries = bundle["entry"]!.AsArray();
+        entries.Count.ShouldBe(live is null ? 1 : 2);
+        return (entries.Single(e => (string?)e!["resource"]!["resourceType"] == "Observation")!["resource"]!.AsObject(), issues);
+    }
+
+    private static void AssertDropReported(List<FhirConnectIssue> issues, bool dropped)
+    {
+        var drops = issues.Where(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ToList();
+        if (!dropped)
+        {
+            drops.ShouldBeEmpty();
+            return;
+        }
+
+        var drop = drops.ShouldHaveSingleItem();
+        (drop.File, drop.Line, drop.Column).ShouldBe(("test.yml", 3, 5));
+        drop.Message.ShouldNotContain("example");
+        drop.Message.ShouldNotContain("1.2.3");
+        drop.Message.ShouldNotContain("aaaa", Case.Insensitive);
+    }
+
+    private static JsonObject Source(string reference) => new()
+    {
+        ["resourceType"] = "Observation", ["status"] = "final", ["subject"] = new JsonObject { ["reference"] = reference },
     };
+
+    private static JsonObject Patient(string version, bool withhold = false)
+    {
+        var meta = new JsonObject { ["versionId"] = version };
+        if (withhold)
+        {
+            // An unresolvable label reference withholds the whole entry.
+            meta["security"] = new JsonArray(new JsonObject
+            {
+                ["extension"] = new JsonArray(new JsonObject { ["url"] = "urn:test", ["valueReference"] = new JsonObject { ["reference"] = "#missing" } }),
+            });
+        }
+
+        return new JsonObject { ["resourceType"] = "Patient", ["id"] = "p", ["meta"] = meta, ["active"] = true };
+    }
 
     private static (JsonObject Bundle, List<FhirConnectIssue> Issues) Assemble(bool nested, params (string Url, JsonObject Resource)[] input)
     {
