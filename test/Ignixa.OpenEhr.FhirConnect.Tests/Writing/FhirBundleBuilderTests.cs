@@ -161,6 +161,66 @@ public class FhirBundleBuilderTests
     }
 
     [Theory]
+    [InlineData(true, "bad_id", null)]
+    [InlineData(false, "bad_id", null)]
+    [InlineData(true, null, "mapped")]
+    [InlineData(false, null, "mapped")]
+    [InlineData(true, "assigned", "assigned")]
+    [InlineData(false, "assigned", "assigned")]
+    public void GivenAnExistingId_WhenApplyingAStandaloneOverride_ThenOnlyAnInvalidOverrideOmitsTheIdAndMetadata(bool inline, string? requested, string? expected)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        const string FullUrl = "urn:uuid:" + Uuid;
+        var metadata = Resource("""{"id":"mark","extension":[{"url":"urn:test","valueReference":{"reference":"#missing"}}]}""");
+        if (inline)
+        {
+            var writer = bundle.AddInlineEntry("Patient", WriterSession.Origin, requested, FullUrl).ShouldNotBeNull();
+            writer.SetValue(_session.Resolve(writer, writer.Root, "id"), "id", JsonValue.Create("mapped"), metadata).ShouldBeTrue();
+            _session.Write(writer, writer.Root, "active", "true");
+        }
+        else
+        {
+            var supplied = new JsonObject { ["resourceType"] = "Patient", ["id"] = "mapped", ["_id"] = metadata, ["active"] = true };
+            bundle.AddEntry(supplied, WriterSession.Origin, requested, FullUrl);
+            ((string?)supplied["id"]).ShouldBe("mapped");
+        }
+
+        var entry = bundle.Build()["entry"]!.AsArray().ShouldHaveSingleItem()!;
+        ((string?)entry["fullUrl"]).ShouldBe(FullUrl);
+        var resource = entry["resource"]!.AsObject();
+        ((string?)resource["id"]).ShouldBe(expected);
+        resource.ContainsKey("_id").ShouldBe(expected is not null);
+        _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(expected is null ? 0 : 1);
+        _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.InvalidValue && i.FhirPath == "Patient.id").ShouldBe(expected is null ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData("supplied")]
+    [InlineData("inline")]
+    [InlineData("duplicate")]
+    public void GivenAnInvalidOverrideOnAnOmittedEntry_WhenResolvingReferences_ThenNeitherIdIsABundleIdentity(string kind)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        if (kind == "inline")
+        {
+            var writer = bundle.AddInlineEntry("Patient", WriterSession.Origin, "bad_id").ShouldNotBeNull();
+            _session.Write(writer, writer.Root, "id", "mapped");
+            writer.SetPrimitive(_session.Resolve(writer, writer.Root, "meta.security.code"), "bad  code").ShouldBeFalse();
+        }
+        else
+        {
+            var supplied = Resource(kind == "duplicate"
+                ? """{"resourceType":"Patient","id":"mapped","active":true,"active":false}"""
+                : """{"resourceType":"Patient","id":"mapped","meta":{"versionId":false}}""");
+            bundle.AddEntry(supplied, WriterSession.Origin, "bad_id");
+        }
+
+        var source = Resource("""{"resourceType":"Observation","focus":[{"reference":"Patient/mapped"},{"reference":"Patient/bad_id"}]}""");
+        bundle.AddEntry(source, WriterSession.Origin);
+        bundle.Build()["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"].ShouldBeJson(source.ToJsonString());
+    }
+
+    [Theory]
     [InlineData("https://example.org/Patient/p1?path=/_history/2")]
     [InlineData("https://example.org/Patient/p1#/_history/2")]
     public void GivenVersionIndependentPath_WhenQueryOrFragmentMentionsHistory_ThenTheFullUrlIsPreserved(string fullUrl)

@@ -12,8 +12,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>
 /// Builds the collection Bundle a conversion returns. Entries keep the order they were added in. A caller-supplied
-/// logical id becomes the resource <c>id</c> and a caller-supplied absolute URI the entry's <c>fullUrl</c>; neither
-/// appears otherwise. Inline entries are written through their own <see cref="FhirTargetWriter"/>: a reference
+/// logical id overrides the resource <c>id</c> and a caller-supplied absolute URI becomes the entry's <c>fullUrl</c>.
+/// Omitting the id override preserves the resource id; supplying an invalid override omits it.
+/// Inline entries are written through their own <see cref="FhirTargetWriter"/>: a reference
 /// mapping whose FHIR path is <c>Bundle.entry.resource</c> (the blood pressure parent model) adds its resource this way.
 /// </summary>
 /// <remarks>
@@ -96,7 +97,15 @@ public sealed partial class FhirBundleBuilder
             throw new ArgumentException("The resource has no resourceType.", nameof(resource));
         }
 
-        _entries.Add(new BundleEntry((JsonObject)resource.DeepClone(), null, origin, ValidLogicalId(logicalId, origin, resourceType), ValidFullUrl(fullUrl, origin)));
+        var copy = (JsonObject)resource.DeepClone();
+        var assignedId = ValidLogicalId(logicalId, origin, resourceType);
+        if (logicalId is not null && assignedId is null)
+        {
+            copy.Remove("id");
+            copy.Remove("_id");
+        }
+
+        _entries.Add(new BundleEntry(copy, null, origin, assignedId, ValidFullUrl(fullUrl, origin)));
     }
 
     /// <summary>
@@ -108,7 +117,7 @@ public sealed partial class FhirBundleBuilder
     /// <param name="logicalId">The resource id to set, matching <c>[A-Za-z0-9\-\.]{1,64}</c>; it wins over an id the mapping writes.</param>
     /// <param name="fullUrl">The entry fullUrl, an absolute URI; null for none.</param>
     public FhirTargetWriter? AddInlineEntry(string resourceType, FhirWriteOrigin origin, string? logicalId = null, string? fullUrl = null) =>
-        AddInlineEntry(resourceType, origin, logicalId, fullUrl, allowMappedId: true);
+        AddInlineEntry(resourceType, origin, logicalId, fullUrl, allowMappedId: logicalId is null);
 
     // Unlike the standalone API's optional override, a missing engine identity is a host decision: no id.
     internal FhirTargetWriter? AddEngineEntry(string resourceType, FhirWriteOrigin origin, string? logicalId, string? fullUrl) =>
@@ -147,7 +156,8 @@ public sealed partial class FhirBundleBuilder
         var integrity = new BundleReferenceIntegrity(_issues);
         foreach (var (type, id, fullUrl) in _rejected ?? [])
         {
-            integrity.Add(type, id, fullUrl);
+            // These entries were rejected before normal identity validation. An invalid id is not an alias.
+            integrity.Add(type, id is not null && FhirIdPattern().IsMatch(id) ? id : null, fullUrl);
         }
 
         List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State, string? Version)> ready = [];
