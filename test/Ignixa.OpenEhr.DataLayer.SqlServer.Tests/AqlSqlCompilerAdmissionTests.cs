@@ -45,4 +45,29 @@ public sealed class AqlSqlCompilerAdmissionTests
 
         error.Message.ShouldContain("predicate on the variable");
     }
+
+    [Fact]
+    public void GivenEscapedLikePatternAtTheSqlLimit_WhenCompiling_ThenItIsBoundWithoutLosingEscapes()
+    {
+        string prefix = string.Concat(Enumerable.Repeat("\U0001F642", 1996));
+        AqlQuery query = Parse("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value LIKE $pattern");
+        var parameters = new Dictionary<string, object?> { ["pattern"] = prefix + @"%_[\" };
+
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(query, parameters, tenantId: 1, skip: 0, take: 1);
+
+        compiled.Parameters.Select(p => p.Value).ShouldContain(prefix + @"\%\_\[\\");
+    }
+
+    [Fact]
+    public void GivenLikePatternThatExceedsTheSqlLimitOnlyAfterEscaping_WhenCompiling_ThenItIsRejectedByAdmission()
+    {
+        string prefix = string.Concat(Enumerable.Repeat("\U0001F642", 1996));
+        AqlQuery query = Parse("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value LIKE $pattern");
+        var parameters = new Dictionary<string, object?> { ["pattern"] = prefix + @"%_[\x" };
+
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
+            () => AqlSqlCompiler.Compile(query, parameters, tenantId: 1, skip: 0, take: 1));
+
+        error.Message.ShouldContain("LIKE pattern");
+    }
 }

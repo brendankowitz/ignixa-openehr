@@ -56,7 +56,7 @@ internal sealed partial class AqlSqlCompiler
 {
     private const string Bin2 = "Latin1_General_100_BIN2";
     private const int MaxParameters = 2000;
-    private const int MaxLikePatternLength = 4000;
+    private const int MaxLikePatternCodeUnits = 8000 / sizeof(char); // SQL LIKE has an 8,000-byte pattern limit.
     private const string NumberText = "decimal(38, 18)";
     private const string NoOwnerType = "CAST(NULL AS nvarchar(50))";
 
@@ -805,10 +805,7 @@ internal sealed partial class AqlSqlCompiler
             AqlParameter parameter when AqlScalar.FromParameter(parameter.Name, _arguments) is AqlScalar.TextValue text => text.Value,
             _ => throw new AqlNotSupportedException("A LIKE pattern must be a string literal or a string parameter."),
         };
-        if (pattern.Length > MaxLikePatternLength)
-        {
-            throw new AqlNotSupportedException($"A LIKE pattern longer than {MaxLikePatternLength} characters is not supported.");
-        }
+        CheckLikePatternLength(pattern.Length);
 
         if (Lookup(like.Left.Variable).IsEhr)
         {
@@ -836,7 +833,16 @@ internal sealed partial class AqlSqlCompiler
             }
         }
 
+        CheckLikePatternLength(translated.Length);
         return Flag($"{reference.T} = 1 AND {reference.V} COLLATE {Bin2} LIKE {Text(translated.ToString())} COLLATE {Bin2} ESCAPE N'\\'");
+    }
+
+    private static void CheckLikePatternLength(int codeUnits)
+    {
+        if (codeUnits > MaxLikePatternCodeUnits)
+        {
+            throw new AqlNotSupportedException($"A LIKE pattern must fit {MaxLikePatternCodeUnits} UTF-16 code units after translation.");
+        }
     }
 
     // ----- Projection, ordering and assembly -------------------------------------------------------------------
