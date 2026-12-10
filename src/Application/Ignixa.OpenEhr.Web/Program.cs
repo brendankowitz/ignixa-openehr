@@ -8,6 +8,7 @@ using Autofac.Extensions.DependencyInjection;
 using Ignixa.OpenEhr.Api;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Web;
+using Ignixa.OpenEhr.Web.Composition;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
@@ -27,9 +28,14 @@ builder.WebHost.ConfigureKestrel((context, options) =>
 });
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
-builder.Host.ConfigureContainer<ContainerBuilder>(container => container.RegisterModule<OpenEhrApiModule>());
+builder.Host.ConfigureContainer<ContainerBuilder>((context, container) =>
+{
+    container.RegisterModule<OpenEhrApiModule>();
+    container.RegisterModule(new OpenEhrServerModule(context.Configuration));
+});
 
 builder.Services.AddOpenEhrApi(builder.Configuration);
+builder.Services.AddOpenEhrServer(builder.Configuration);
 
 OpenTelemetryBuilder telemetry = builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource => resource.AddService("Ignixa.OpenEhr"))
@@ -46,6 +52,7 @@ builder.Services.AddHealthChecks()
 WebApplication app = builder.Build();
 
 StartupLog.LogAuthenticationPosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrAuthenticationOptions>>().Value);
+StartupLog.LogStoragePosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrStorageOptions>>().Value);
 
 app.UseOpenEhrApi();
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = check => check.Tags.Contains("live") }).AllowAnonymous();

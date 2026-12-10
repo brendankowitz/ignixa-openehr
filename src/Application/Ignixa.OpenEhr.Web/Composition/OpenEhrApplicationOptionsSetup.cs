@@ -1,0 +1,117 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Globalization;
+using Ignixa.OpenEhr.Application;
+using Microsoft.Extensions.Options;
+
+namespace Ignixa.OpenEhr.Web.Composition;
+
+/// <summary>
+/// Binds <see cref="OpenEhrApplicationOptions"/> from <c>OpenEhr:Application</c>, setting by setting. The options'
+/// setters throw on invalid limits, which a plain configuration bind would surface as a reflection exception without the
+/// key; here every bad value (and every unknown key, which would otherwise be silently ignored) is collected and thrown as
+/// one <see cref="OptionsValidationException"/> that names the keys, so the host fails to start with a clear message.
+/// </summary>
+internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuration) : IConfigureOptions<OpenEhrApplicationOptions>
+{
+    /// <summary>The configuration section the options bind from.</summary>
+    public const string SectionName = "OpenEhr:Application";
+
+    private static readonly Dictionary<string, Action<OpenEhrApplicationOptions, int>> Limits = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [nameof(OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition)] = (o, v) => o.TemplateValidationMaxWorkUnitsPerComposition = v,
+        [nameof(OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand)] = (o, v) => o.TemplateValidationMaxWorkUnitsPerCommand = v,
+        [nameof(OpenEhrApplicationOptions.TemplateValidationMaxFindingsPerCommand)] = (o, v) => o.TemplateValidationMaxFindingsPerCommand = v,
+        [nameof(OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand)] = (o, v) => o.TemplateValidationMaxFindingCharactersPerCommand = v,
+        [nameof(OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand)] = (o, v) => o.TemplateValidationMaxTemplatesPerCommand = v,
+    };
+
+    /// <inheritdoc />
+    /// <exception cref="OptionsValidationException">A setting is not valid or not known.</exception>
+    public void Configure(OpenEhrApplicationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        List<string> failures = [];
+        foreach (IConfigurationSection setting in configuration.GetSection(SectionName).GetChildren())
+        {
+            Apply(options, setting, failures);
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new OptionsValidationException(Options.DefaultName, typeof(OpenEhrApplicationOptions), failures);
+        }
+    }
+
+    private static void Apply(OpenEhrApplicationOptions options, IConfigurationSection setting, List<string> failures)
+    {
+        string key = $"{SectionName}:{setting.Key}";
+        if (Limits.TryGetValue(setting.Key, out Action<OpenEhrApplicationOptions, int>? set))
+        {
+            if (!int.TryParse(setting.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int limit) || limit <= 0)
+            {
+                failures.Add($"{key} must be a positive integer.");
+                return;
+            }
+
+            set(options, limit);
+        }
+        else if (setting.Key.Equals(nameof(OpenEhrApplicationOptions.DefaultSystemId), StringComparison.OrdinalIgnoreCase))
+        {
+            if (setting.Value is { } systemId)
+            {
+                options.DefaultSystemId = systemId;
+            }
+            else
+            {
+                failures.Add($"{key} must be a system id.");
+            }
+        }
+        else if (setting.Key.Equals(nameof(OpenEhrApplicationOptions.DefaultCommitterName), StringComparison.OrdinalIgnoreCase))
+        {
+            if (setting.Value is { } committerName)
+            {
+                options.DefaultCommitterName = committerName;
+            }
+            else
+            {
+                failures.Add($"{key} must be a name.");
+            }
+        }
+        else if (setting.Key.Equals(nameof(OpenEhrApplicationOptions.TenantSystemIds), StringComparison.OrdinalIgnoreCase))
+        {
+            ApplyTenantSystemIds(options, setting, failures);
+        }
+        else
+        {
+            failures.Add($"{key} is not a setting of {SectionName}.");
+        }
+    }
+
+    // Keys are tenant numbers in canonical form, as tenant routes are; the ids themselves are checked by the validator.
+    private static void ApplyTenantSystemIds(OpenEhrApplicationOptions options, IConfigurationSection section, List<string> failures)
+    {
+        foreach (IConfigurationSection tenant in section.GetChildren())
+        {
+            string key = $"{SectionName}:{section.Key}:{tenant.Key}";
+            if (tenant.Key is not [>= '1' and <= '9', ..]
+                || !tenant.Key.All(char.IsAsciiDigit)
+                || !int.TryParse(tenant.Key, NumberStyles.None, CultureInfo.InvariantCulture, out int tenantNumber))
+            {
+                failures.Add($"{key} is not a tenant number (a positive integer; tenant 0 is reserved).");
+            }
+            else if (tenant.Value is null)
+            {
+                failures.Add($"{key} must be a system id.");
+            }
+            else
+            {
+                options.TenantSystemIds[tenantNumber] = tenant.Value;
+            }
+        }
+    }
+}

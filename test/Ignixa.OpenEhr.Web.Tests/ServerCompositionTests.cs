@@ -1,0 +1,114 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Domain;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Ignixa.OpenEhr.Web.Tests;
+
+public sealed class ServerCompositionTests
+{
+    [Fact]
+    public async Task GivenDefaultConfiguration_WhenHostStarts_ThenTheApplicationAndTheInMemoryStoreAreComposed()
+    {
+        await using var factory = new WebFactory();
+        using HttpClient client = factory.CreateClient();
+
+        using IServiceScope scope = factory.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<ISystemIdProvider>().GetSystemId(new TenantId(1)).ShouldBe("ignixa-openehr");
+        scope.ServiceProvider.GetRequiredService<Domain.Storage.ITemplateStore>().ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task GivenDefaultConfiguration_WhenHostStarts_ThenAWarningSaysTheInMemoryStoreIsNotDurable()
+    {
+        await using var factory = new WebFactory();
+        using HttpClient client = factory.CreateClient();
+
+        factory.Logs.Entries.ShouldContain(entry =>
+            entry.Level == LogLevel.Warning && entry.Message.Contains("InMemory", StringComparison.Ordinal) && entry.Message.Contains("not durable", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("InMemory")]
+    [InlineData("inmemory")]
+    public async Task GivenTheInMemoryProviderInAnyCase_WhenHostStarts_ThenStarts(string provider)
+    {
+        await using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Storage:Provider", provider);
+
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage response = await client.GetAsync("/health/live");
+
+        response.IsSuccessStatusCode.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("SqlServer")]
+    [InlineData("")]
+    [InlineData("In Memory")]
+    public void GivenAStorageProviderOtherThanInMemory_WhenHostStarts_ThenFailsWithAnOptionsValidationFailureNamingTheSetting(string provider)
+    {
+        using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Storage:Provider", provider);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain("OpenEhr:Storage:Provider must be 'InMemory'");
+    }
+
+    [Fact]
+    public async Task GivenApplicationSettings_WhenHostStarts_ThenTheContainerUsesTheBoundOptionsInstance()
+    {
+        await using WebFactory factory = new WebFactory()
+            .WithSetting("OpenEhr:Application:DefaultSystemId", "server.example")
+            .WithSetting("OpenEhr:Application:TenantSystemIds:2", "tenant-two.example")
+            .WithSetting("OpenEhr:Application:DefaultCommitterName", "Ignixa test")
+            .WithSetting("OpenEhr:Application:TemplateValidationMaxTemplatesPerCommand", "3");
+        using HttpClient client = factory.CreateClient();
+
+        OpenEhrApplicationOptions bound = factory.Services.GetRequiredService<IOptions<OpenEhrApplicationOptions>>().Value;
+        OpenEhrApplicationOptions resolved = factory.Services.GetRequiredService<OpenEhrApplicationOptions>();
+        ISystemIdProvider systemIds = factory.Services.GetRequiredService<ISystemIdProvider>();
+
+        resolved.ShouldBeSameAs(bound);
+        resolved.DefaultCommitterName.ShouldBe("Ignixa test");
+        resolved.TemplateValidationMaxTemplatesPerCommand.ShouldBe(3);
+        systemIds.GetSystemId(new TenantId(1)).ShouldBe("server.example");
+        systemIds.GetSystemId(new TenantId(2)).ShouldBe("tenant-two.example");
+    }
+
+    [Theory]
+    [InlineData("OpenEhr:Application:TemplateValidationMaxWorkUnitsPerComposition", "0", "OpenEhr:Application:TemplateValidationMaxWorkUnitsPerComposition must be a positive integer.")]
+    [InlineData("OpenEhr:Application:TemplateValidationMaxWorkUnitsPerCommand", "-5", "OpenEhr:Application:TemplateValidationMaxWorkUnitsPerCommand must be a positive integer.")]
+    [InlineData("OpenEhr:Application:TemplateValidationMaxFindingsPerCommand", "many", "OpenEhr:Application:TemplateValidationMaxFindingsPerCommand must be a positive integer.")]
+    [InlineData("OpenEhr:Application:TemplateValidationMaxFindingCharactersPerCommand", "99999999999", "OpenEhr:Application:TemplateValidationMaxFindingCharactersPerCommand must be a positive integer.")]
+    [InlineData("OpenEhr:Application:TemplateValidationMaxTemplatesPerCommand", "0", "OpenEhr:Application:TemplateValidationMaxTemplatesPerCommand must be a positive integer.")]
+    [InlineData("OpenEhr:Application:DefaultSystemId", "not a system id", "DefaultSystemId: a system id must be a UID")]
+    [InlineData("OpenEhr:Application:TenantSystemIds:1", "bad id", "TenantSystemIds[1]: a system id must be a UID")]
+    [InlineData("OpenEhr:Application:TenantSystemIds:0", "tenant-zero", "OpenEhr:Application:TenantSystemIds:0 is not a tenant number")]
+    [InlineData("OpenEhr:Application:TenantSystemIds:x", "tenant-x", "OpenEhr:Application:TenantSystemIds:x is not a tenant number")]
+    [InlineData("OpenEhr:Application:DefaultCommitterName", " ", "OpenEhr:Application:DefaultCommitterName must not be blank.")]
+    [InlineData("OpenEhr:Application:TemplateValidationMaxTemplatePerCommand", "4", "OpenEhr:Application:TemplateValidationMaxTemplatePerCommand is not a setting")]
+    public void GivenAnInvalidApplicationSetting_WhenHostStarts_ThenFailsWithAnOptionsValidationFailureNamingIt(string key, string value, string expected)
+    {
+        using WebFactory factory = new WebFactory().WithSetting(key, value);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain(expected);
+    }
+
+    [Fact]
+    public void GivenAnInvalidSystemId_WhenHostStarts_ThenTheFailureNeverEchoesTheValue()
+    {
+        using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Application:DefaultSystemId", "secret value");
+
+        factory.StartupFailure().ShouldNotContain("secret value");
+    }
+}
