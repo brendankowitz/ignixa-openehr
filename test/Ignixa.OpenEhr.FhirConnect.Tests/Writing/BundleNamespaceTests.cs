@@ -12,6 +12,10 @@ public class BundleNamespaceTests
 {
     private const string A = "https://a.example/fhir/";
     private const string B = "https://b.example/fhir/";
+    private const string UpperHost = "https://A.EXAMPLE/fhir/";
+    private const string Uuid = "urn:uuid:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    private const string UpperUuid = "URN:UUID:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    private const string MixedUuid = "Urn:Uuid:AAAAAAAA-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
     [Theory]
     [InlineData(false, false)]
@@ -259,6 +263,59 @@ public class BundleNamespaceTests
         }
 
         members[1]!.AsObject().ContainsKey("fullUrl").ShouldBe(hasAdmittedIdentity);
+    }
+
+    [Theory]
+    [InlineData(false, Uuid, Uuid, true)]
+    [InlineData(true, Uuid, Uuid, true)]
+    [InlineData(false, Uuid, UpperUuid, false)]
+    [InlineData(true, Uuid, UpperUuid, false)]
+    [InlineData(false, Uuid, MixedUuid, true)]
+    [InlineData(true, Uuid, MixedUuid, true)]
+    [InlineData(false, A + "Patient/p", A + "Patient/p", true)]
+    [InlineData(true, A + "Patient/p", A + "Patient/p", true)]
+    [InlineData(false, A + "Patient/p", UpperHost + "Patient/p", false)]
+    [InlineData(true, A + "Patient/p", UpperHost + "Patient/p", false)]
+    [InlineData(false, A + "Patient/p", "https://a.EXAMPLE/fhir/Patient/p", true)]
+    [InlineData(true, A + "Patient/p", "https://a.EXAMPLE/fhir/Patient/p", true)]
+    public void GivenTwoSpellingsOfOneIdentity_WhenOnlyOneClaimIsWithheld_ThenAnExactClaimDecidesAndAnAmbiguousSpellingFailsClosed(
+        bool nested, string withheldClaim, string reference, bool removed)
+    {
+        var survivingClaim = withheldClaim == Uuid ? UpperUuid : UpperHost + "Patient/p";
+        var (bundle, issues) = Assemble(nested, (withheldClaim, Patient(withhold: true)), (survivingClaim, Patient(withhold: false)),
+            (B + "Observation/o", Source(reference)));
+
+        var entries = bundle["entry"]!.AsArray();
+        entries.Count.ShouldBe(2);
+        ((string?)entries[0]!["fullUrl"]).ShouldBe(survivingClaim);
+        var observation = entries[1]!["resource"]!.AsObject();
+        ((string?)observation["subject"]?["reference"]).ShouldBe(removed ? null : reference);
+        var drops = issues.Where(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ToList();
+        if (removed)
+        {
+            var drop = drops.ShouldHaveSingleItem();
+            (drop.File, drop.Line, drop.Column).ShouldBe(("test.yml", 3, 5));
+            drop.Message.ShouldNotContain("example");
+            drop.Message.ShouldNotContain("aaaa");
+        }
+        else
+        {
+            drops.ShouldBeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void GivenASingleClaimSpelledDifferently_WhenResolvingByItsNormalizedIdentity_ThenItsOwnFateDecides(bool nested, bool withhold)
+    {
+        var (bundle, issues) = Assemble(nested, (UpperUuid, Patient(withhold)), (B + "Observation/o", Source(Uuid)));
+
+        var observation = bundle["entry"]!.AsArray().Last()!["resource"]!.AsObject();
+        ((string?)observation["subject"]?["reference"]).ShouldBe(withhold ? null : Uuid);
+        issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ShouldBe(withhold ? 1 : 0);
     }
 
     private static JsonObject Source(string reference) => new()

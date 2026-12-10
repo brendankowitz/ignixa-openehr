@@ -19,7 +19,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     private BundleReferenceIntegrity Root => enclosing?.Root ?? this;
     public bool CanPublish { get; private set; } = true;
     private readonly List<Edge>? _unresolved = enclosing?.AttachNestedScope();
-    private readonly HashSet<(string FullUrl, string? Version)> _admitted = [];
+    private readonly HashSet<(Key Claim, string? Version)> _admitted = [];
 
     public Entry Add(string? type, string? id, BundleFullUrl? fullUrl)
     {
@@ -125,6 +125,11 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         var known = _entries.SelectMany(entry => entry.Keys()).ToHashSet();
         var surviving = _entries.Where(entry => entry.Resource is not null).SelectMany(entry => entry.Keys())
             .CountBy(key => key).ToDictionary();
+
+        // Differently spelled claims that normalize alike are distinct identities. A spelling that
+        // matches neither exactly cannot choose between them, so losing any one of them removes it.
+        var ambiguous = known.Where(key => key.Scope == Namespace.Claim).CountBy(key => Entry.Normalized(key.Text))
+            .Where(group => group.Value > 1).Select(group => group.Key).ToHashSet();
         _unresolved?.Clear();
         var incoming = ResolveEdges(known, uniqueBase).ToLookup(x => x.Key, x => (entry: x.Source, edge: x.Edge));
 
@@ -133,7 +138,8 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         HashSet<Key> processed = [];
         while (lost.Count != 0)
         {
-            var affected = lost.SelectMany(entry => entry.Keys()).Where(key => surviving.GetValueOrDefault(key) == 0 && processed.Add(key))
+            var affected = lost.SelectMany(entry => entry.Keys())
+                .Where(key => (surviving.GetValueOrDefault(key) == 0 || ambiguous.Contains(key)) && processed.Add(key))
                 .SelectMany(key => incoming[key]).Distinct().ToLookup(x => x.entry, x => x.edge);
             lost.Clear();
             foreach (var group in affected)
@@ -196,13 +202,15 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         }
     }
 
-    internal enum Namespace { Exact, NoBase, AnyBase }
+    // Claim: a fullUrl exactly as written, the identity that admission keeps unique per version.
+    // Exact: a normalized absolute identity, consulted only when no claim matches the text exactly.
+    internal enum Namespace { Exact, NoBase, AnyBase, Claim }
 
     internal readonly record struct Key(string Text, Namespace Scope = Namespace.Exact);
 
     internal readonly record struct Edge(JsonObject Reference, string Text, FhirWriteOrigin Origin, string? ServiceBase = null);
 
-    internal sealed class Entry(string? type, string? id, BundleFullUrl? fullUrl, HashSet<(string FullUrl, string? Version)> admitted,
+    internal sealed class Entry(string? type, string? id, BundleFullUrl? fullUrl, HashSet<(Key Claim, string? Version)> admitted,
         ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity root, JsonObject? header = null)
     {
         private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl.Claim);
@@ -256,7 +264,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 return "the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl";
             }
 
-            if (!admitted.Add((candidate, version)))
+            if (!admitted.Add((ClaimKey(candidate), version)))
             {
                 return "another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl";
             }
@@ -273,6 +281,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             var service = omitted ? _rest?.Base : ServiceBase;
             if (full is not null)
             {
+                yield return ClaimKey(fullUrl!.Claim);
                 yield return new(full);
             }
 
@@ -305,6 +314,12 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         public static Key? Resolve(string text, string? serviceBase, HashSet<Key> known)
         {
+            // An exact claim, withheld or not, takes priority over every spelling that merely normalizes to it.
+            if (known.Contains(ClaimKey(text)))
+            {
+                return ClaimKey(text);
+            }
+
             text = Normalize(text);
             var exact = new Key(text);
             if (known.Contains(exact))
@@ -324,6 +339,11 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             return BundleFullUrl.RestParts(HttpUri(text)) is { } parts && text.IndexOfAny(['?', '#']) < 0 && parts.Base == serviceBase
                 ? new(parts.Relative, Namespace.NoBase) : null;
         }
+
+        // Admission and reference resolution share this identity: a fullUrl exactly as written.
+        private static Key ClaimKey(string claim) => new(claim, Namespace.Claim);
+
+        public static Key Normalized(string claim) => new(Normalize(claim));
 
         private static string Normalize(string text)
         {
