@@ -19,7 +19,8 @@ IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(compo
 ```
 
 Call this after construction or deserialization. It does not construct, serialize or change the
-composition, and it does not call terminology services. Keep the mutable RM graph unchanged until
+composition, and it does not call terminology services (a host can supply a pinned code-set membership
+port; see [Code references](#code-references-c_code_reference)). Keep the mutable RM graph unchanged until
 the call returns. The composition builder still checks construction and does not run template
 validation. Use `RmValidator.CheckMandatory` separately for general RM invariants.
 
@@ -151,7 +152,8 @@ truncation from ordinary validation findings without comparing display messages.
   `unsupported-constraint` rather than assuming a date or wrapping the clock. A leap second
   belongs to its containing minute. Duration ranges use nominal openEHR magnitudes.
 - Unsupported applicable forms produce `unsupported-constraint`, including external constraint or
-  terminology-set references, negated attributes, unsupported assertion expressions, constrained
+  terminology-set references in a form the validator does not recognize (see
+  [Code references](#code-references-c_code_reference)), negated attributes, unsupported assertion expressions, constrained
   keyed containers, and uniqueness comparisons that cannot be completed. Unique collections compare
   RM attributes structurally, including nested ordered lists and maps by ordinal string key regardless
   of insertion order. Numbers use exact, same-type CLR value equality, with no tolerance or coercion.
@@ -164,6 +166,51 @@ truncation from ordinary validation findings without comparing display messages.
   unchanged and take precedence: a map's entry count is debited to the shared budget only after the
   local limit has admitted it. Outside a uniqueness check, unrelated
   RM fields are not visited; cycles or excessive depth in constrained data are reported.
+
+### Code references (`C_CODE_REFERENCE`)
+
+A `C_CODE_REFERENCE` is a `CCodePhrase` whose `ReferenceSetUri` is set. The OPT loader prepares the
+text once into `CCodePhrase.Reference` (a `CodeReference` with `Text`, `Name` and `IsValueSet`); validation
+does not reparse it. Two shapes are recognized, and the name must be
+non-empty with no whitespace, control character, `?`, `&`, `#` or `|`:
+
+| Reference text | `Name` | `IsValueSet` |
+|---|---|---|
+| `terminology:{id}` (CNF: `terminology:SNOMED-CT`) | `{id}` | `false` |
+| `ValueSet/$expand?url={canonical}` (KDS) | `{canonical}` | `true` |
+
+Any other text (including a value-set URL with a version `|` or extra query parameters) cannot be interpreted:
+`Reference` is `null` and every code reaching the constraint gets `unsupported-constraint`, with or without a host.
+Nothing is guessed from it.
+
+For a recognized reference and an `RM` `CODE_PHRASE`, the checks run in this order and stop at the first failure:
+
+1. Existing code-phrase checks: non-empty `terminology_id` and `code_string`, plus any explicit
+   `TerminologyId` or code list on the constraint (`code-phrase`).
+2. Terminology: the instance `terminology_id` must equal `Name` ordinally. For a value-set reference the verbatim
+   `Text` (`ValueSet/$expand?url=...`) is also accepted, because the KDS goldens store that full string; the
+   canonical URL alone is accepted too. Otherwise `code-phrase`, "terminology does not match".
+3. Code syntax: `code_string` must follow the repository's FHIR code convention (the same rule as the FHIR
+   converter): non-empty, no leading, trailing or repeated spaces, single U+0020 as the only whitespace, and no
+   control characters. Otherwise `code-phrase`, "not a well-formed code".
+4. Membership: without a host nothing more is checked; **by default code-set membership is not verified**.
+
+A value of any other RM type is reported as an incompatible specialized constraint, as for other specialized constraints.
+
+**Host membership port.** Set the init-only `TemplateValidationOptions.CodeReferenceMembership` to an
+`ICodeReferenceMembership`. `Contains(CodeReference reference, string terminologyId, string codeString)`
+returns `CodeMembership.Member` (passes), `NotMember` (`code-phrase`, "not a member of the code reference
+set") or `Unknown` (`unsupported-constraint`, "membership could not be determined"). Unknown and any
+undefined value fail closed. The host is called only after the terminology and syntax checks pass, once per
+checked code. Implementations must be deterministic, pinned by the host to a fixed local snapshot, must not
+use the network, and must bound their own work. Host exceptions propagate to the caller.
+
+**Budget.** The terminology comparison and the code syntax scan are debited before they run (one unit per 64
+characters of the text read). Before a host call the validator debits `1 +` units of the reference text, the
+terminology id and the code string, because the host reads all three; a budget one unit short means the host is
+not called and a single work-limit finding is reported. The reference is parsed at OPT load, not per instance.
+
+Diagnostic messages are generic and contain no instance or reference values; use `Path` to locate the node.
 
 ### CNF evidence
 
@@ -200,11 +247,11 @@ stores the exact escaped pattern (`openEHR-EHR-ACTION\.minimal\.v1`). The corres
 archetype id also passes by regex match; an unrelated id fails at that attribute.
 
 The `all_types` query fixture against `Test_all_types.opt` accepts the count, quantity, and date-time
-interval bounds and the action's `ISM_TRANSITION`. The unchanged pair has two findings: an external
-SNOMED-CT reference set on the observation's `at0006` code and the instruction description's
-`at0003` date (`2021-10-18` includes a day prohibited by `yyyy-??-XX`). Correcting the date in
-memory leaves only the unsupported terminology check. `all_types_v2` against `Test_all_types_v2.opt`
-has exactly the same two findings, with the unsupported code at the `v2` observation path.
+interval bounds and the action's `ISM_TRANSITION`. The `terminology:SNOMED-CT` reference on the observation's
+`at0006` code holds (the instance uses terminology `SNOMED-CT`), so the unchanged pair has one finding: the instruction
+description's `at0003` date (`2021-10-18` includes a day prohibited by `yyyy-??-XX`). Correcting the date in
+memory leaves no findings. `all_types_v2` against `Test_all_types_v2.opt`
+has exactly the same single date finding.
 No vendored fixtures are changed.
 
 The two `__invalid_wrong_structure` files in the canonical directory are malformed JSON and cannot

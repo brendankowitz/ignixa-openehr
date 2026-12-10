@@ -18,4 +18,10 @@ public sealed record TemplateValidationOptions
             field = value;
         }
     } = 100_000;
+
+    /// <summary>
+    /// Gets the host's code set membership source for <c>C_CODE_REFERENCE</c> constraints, or <see langword="null"/>
+    /// (the default) to check only the terminology and the code syntax. See <see cref="ICodeReferenceMembership"/>.
+    /// </summary>
+    public ICodeReferenceMembership? CodeReferenceMembership { get; init; }
 }
