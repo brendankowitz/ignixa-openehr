@@ -1,0 +1,48 @@
+# SQL Server data layer
+
+## AQL execution
+
+`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's queryable EHRs and latest live compositions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it.
+
+Repeated steps shared by projected paths bind the same occurrence. Missing optional values are returned as `null`. In `WHERE`, conjuncts on the same unprojected repeated step must match the same occurrence, without adding result rows. Negating the whole conjunction is supported; combining a negated test with a sibling test on the same unprojected repeated step returns `NotSupported` because the scope of the negation is ambiguous.
+
+The executor rejects whole LOCATABLE or container projections, unknown attributes, unpredicated multivalued traversal, and independent repeated projection branches. Structured data values such as `DV_QUANTITY` remain selectable. Text comparisons and ordering are ordinal; offset-bearing `DV_DATE_TIME` values order chronologically, preserving the original text in results. Partial date, time and duration ordering is unsupported.
+
+Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
+
+`SqlServerAqlOptions` controls the result row cap (1,000 by default), result byte cap (8 MiB by default), and command timeout (30 seconds by default). REST paging slices the AQL `LIMIT`/`OFFSET` window. Exceeding a cap returns `NotSupported` rather than silently truncating the result. Cancellation and SQL failures propagate to the caller.
+
+Separate from output bounds, the SQL compiler checks static shape budgets on every AST before lowering or resolving a connection:
+
+| Positive option | Default | Charged work |
+| --- | ---: | --- |
+| `MaxContainmentNodes` | 48 | FROM root, classes and Boolean groups |
+| `MaxJoinUnits` | 128 | Two per non-EHR class (node and possible version join), plus every path step, including WHERE, without credit for join sharing |
+| `MaxProjectedPaths` | 32 | SELECT columns (including aggregates) plus ORDER BY paths |
+| `MaxPredicateTerms` | 64 | WHERE Boolean operators and tests (one per `MATCHES` value), plus FROM and path constraints |
+
+`MATCHES` also charges path work per value. Containment, WHERE and nested path syntax each have a fixed 24-level ceiling to bound recursive lowering and formatting. These are conservative work estimates, not SQL plan estimates; budget refusals return `NotSupported` without including query values. For deployments where untrusted users share SQL Server, use Resource Governor or workload isolation: static shape limits do not bound database cost on live data.
+
+### Work admission
+
+`SqlServerAqlOptions` defines the following positive settings for concurrent AQL work:
+
+| Option | Default | Scope |
+| --- | ---: | --- |
+| `MaxConcurrentQueries` | 16 | Active AQL calls across all tenants of one executor |
+| `MaxConcurrentQueriesPerTenant` | 4 | Active AQL calls for one tenant of that executor |
+| `AdmissionWaitTimeout` | 250 ms | Finite maximum wait for both limits to have capacity (`TimeSpan`) |
+
+The executor acquires capacity before compiling a query and holds it through SQL execution and cleanup. An admission timeout returns `Busy` without compiling or resolving a connection; caller cancellation propagates. Callers sharing one executor instance share its limits. Separate instances have separate limits, even in the same process, and limits are not coordinated across processes. There is no FIFO guarantee for waiting calls.
+
+## Migration notes
+
+- **Padded template IDs (F75).** The OPT parser rejects a `template_id` with leading or trailing whitespace. An OPT persisted by an earlier parser with a padded ID will fail to reload from SQL after a cache miss or restart. If a populated store predates this parser change, re-upload affected templates with trimmed IDs. The SQL store does not rewrite persisted OPT XML or rename existing template keys.
+- **Node index format changes.** An index-only migration does not rebuild node rows. A migration that changes how rows are derived must rebuild them from the canonical JSON of every data-bearing composition version, including historical versions, using the same derivation as new writes. EHR status versions and tombstones do not have node rows. Quiesce store writers during such a migration: the schema deployment lock coordinates deployers, not store writers. Advance the migration ledger only after the rebuild succeeds: run the rebuild and the ledger insert in one transaction, so a failure leaves the previous node rows and the previous ledger, never a partial rebuild. The rebuild uses the write-side derivation, which rejects an unsafe `archetype_node_id` (see below), so a historical version stored with one makes the rebuild fail; an operator must remediate such versions before running it. Migration `0003` is index-only: it adds `IX_Node_Parent` on `dbo.Node (TenantId, EhrId, ObjectUid, TrunkVersion, ParentOrdinal)` for the AQL compiler's parent-to-child step and leaves every existing node row, and migrations `0001` and `0002`, unchanged. `CREATE INDEX` is not `ONLINE` here: while it builds it holds a shared lock on `dbo.Node` that blocks writers, and it takes a schema-modification lock to finish that waits behind, and then blocks, concurrent statements on the table, so deploy it in a quiet window. The other columns the compiler compares are `max` types, which cannot be index keys, so no further index is possible without a column or format change.
+
+## Write-side node safety
+
+The node index is derived from each composition version's canonical JSON at write time.
+
+- **Node ids are validated.** A nonempty `archetype_node_id` must be one valid node id of the path grammar (for example `at0001`, `id5`, or `openEHR-EHR-OBSERVATION.test.v1`); a value that is not, such as one containing `]`, `/` or a predicate, is rejected rather than rewritten, because it would otherwise be stored in a path that reads as a different path. A missing `archetype_node_id` is stored as the empty no-ID value. The write fails with `InvalidOperationException`, and the commit transaction rolls back, so no version, node or other row of that commit is kept.
+- **Encoded size is bounded.** Each node row stores its own JSON fragment, so deeply nested data is encoded once per level. The node index rejects input longer than 33,554,432 UTF-16 code units, or encoded rows whose escaped UTF-8 size exceeds 32 MiB in total, with `InvalidOperationException` before any row is sent to SQL Server. Fragments are measured as they are escaped, in 16K-character pieces, so a payload over the limit stops promptly and a quote- or escape-heavy row that fits is stored unchanged. The limit is fixed, not configurable, and it bounds the UTF-8 payload, not process memory: rows are also held as UTF-16 text (each fragment's raw text and the final statement parameter) and the output buffer grows by doubling, so one write can transiently use a multiple of 32 MiB. Cancellation is observed while the rows are built, also before any SQL runs.
