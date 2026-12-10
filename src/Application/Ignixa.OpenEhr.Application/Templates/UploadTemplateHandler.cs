@@ -38,6 +38,9 @@ public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.OptXml);
+
+        // The parse below is synchronous and may take long, so a request already canceled is not parsed.
+        cancellationToken.ThrowIfCancellationRequested();
         OperationalTemplate template;
         try
         {
@@ -64,6 +67,9 @@ public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider
         {
             return new OpenEhrProblem.Invalid(["The template's concept is blank."]);
         }
+
+        // Cancellation during the parse is honoured before anything is stored.
+        cancellationToken.ThrowIfCancellationRequested();
 
         // Whole milliseconds, as commit times are: stores keep millisecond precision, so the returned view equals a read.
         DateTimeOffset now = _timeProvider.GetUtcNow();

@@ -299,6 +299,31 @@ public sealed class TemplateProvisioningTests
     }
 
     [Fact]
+    public async Task GivenCanceledToken_WhenUploadingValidTemplate_ThenCanceledAndNothingIsStored()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => _app.UploadTemplate.HandleAsync(
+            new UploadTemplateCommand(TenantA, CnfFixtures.TemplateXml(MinimalEvaluation)), cancellation.Token));
+
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    // Malformed text is Invalid when it is parsed, so being canceled instead shows that the parse did not run.
+    [Fact]
+    public async Task GivenCanceledToken_WhenUploadingMalformedXml_ThenCanceledWithoutParsingIt()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => _app.UploadTemplate.HandleAsync(
+            new UploadTemplateCommand(TenantA, "<template>"), cancellation.Token));
+
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenUploadedTemplates_WhenListing_ThenTheyAreOrderedByTemplateIdOrdinally()
     {
         await UploadAsync(TenantA, CnfFixtures.TemplateXml("valid_templates/minimal/minimal_observation.opt"));
