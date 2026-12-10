@@ -3,13 +3,12 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Xml;
 using Autofac;
 using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
-using Ignixa.OpenEhr.Templates;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using static Ignixa.OpenEhr.Api.Tests.Endpoints.OpenEhrRequests;
@@ -24,15 +23,15 @@ public sealed class StoredTemplateFailureTests
 {
     private const string Marker = "Zq7Secret";
 
-    public static TheoryData<string, Type> BrokenTemplates => new()
+    public static TheoryData<string> BrokenTemplates => new()
     {
-        { $"<template><concept>{Marker}", typeof(XmlException) },
-        { $"""<template xmlns="http://schemas.openehr.org/v1"><concept>{Marker}</concept></template>""", typeof(OperationalTemplateParseException) },
+        $"<template><concept>{Marker}",
+        $"""<template xmlns="http://schemas.openehr.org/v1"><concept>{Marker}</concept></template>""",
     };
 
     [Theory]
     [MemberData(nameof(BrokenTemplates))]
-    public async Task GivenAStoredTemplateThatNoLongerParses_WhenACompositionIsCommittedAgainstIt_ThenTheFixed500AndAnErrorLog(string optXml, Type failure)
+    public async Task GivenAStoredTemplateThatNoLongerParses_WhenACompositionIsCommittedAgainstIt_ThenTheFixed500AndAnErrorLog(string optXml)
     {
         using var logs = new RecordingLoggerProvider();
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
@@ -46,13 +45,14 @@ public sealed class StoredTemplateFailureTests
         string body = await response.Content.ReadAsStringAsync();
         (await response.ShouldBeOpenEhrErrorAsync(500)).ShouldStartWith("A stored template could not be read. Trace id: ");
         body.ShouldNotContain(Marker);
-        body.ShouldNotContain(failure.Name);
+        body.ShouldNotContain(nameof(StoredTemplateUnparseableException));
         body.ShouldNotContain("concept");
-        logs.Entries.ShouldContain(entry =>
-            entry.Category == typeof(OpenEhrExceptionMiddleware).FullName
-            && entry.Level == LogLevel.Error
-            && entry.Exception != null
-            && entry.Exception.GetType() == failure);
+        (string _, LogLevel _, string message, Exception? exception) = logs.Entries
+            .Where(entry => entry.Category == typeof(OpenEhrExceptionMiddleware).FullName && entry.Level == LogLevel.Error)
+            .ShouldHaveSingleItem();
+        exception.ShouldBeOfType<StoredTemplateUnparseableException>();
+        message.ShouldNotContain(Marker);
+        exception.ToString().ShouldNotContain(Marker);
     }
 
     // The template store the composition commit's template lookup reads: every id has the broken OPT.

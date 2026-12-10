@@ -191,10 +191,22 @@ public sealed class TemplateXmlEncodingTests
         Decoded(encoded).ShouldBe(rewritten + Body + extra);
     }
 
+    // Facts, not theory data: a lone surrogate does not survive xUnit's theory-data serialization (it arrives as U+FFFD).
     [Fact]
-    public void GivenATextWithAnUnpairedSurrogate_WhenEncoded_ThenThrowsRatherThanReplacingIt()
+    public void GivenATextWithAnUnpairedSurrogate_WhenEncoded_ThenThrowsTheFixedStoredTemplateFailureRatherThanReplacingIt() =>
+        ShouldBeUnencodable("<template>secret\uD800</template>");
+
+    [Fact]
+    public void GivenADeclaredLatin1TextWithAnUnpairedSurrogate_WhenEncoded_ThenThrowsTheFixedStoredTemplateFailureRatherThanFallingBackToUtf8() =>
+        ShouldBeUnencodable("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><template>secret\uDC00</template>");
+
+    private static void ShouldBeUnencodable(string text)
     {
-        Should.Throw<EncoderFallbackException>(() => TemplateXmlEncoding.Encode("<template>\uD800</template>"));
+        StoredTemplateUnencodableException thrown = Should.Throw<StoredTemplateUnencodableException>(() => TemplateXmlEncoding.Encode(text));
+
+        thrown.Message.ShouldBe("A stored operational template has text no character encoding can write.");
+        thrown.InnerException.ShouldBeNull();
+        thrown.ToString().ShouldNotContain("secret");
     }
 
     private static string Decode(byte[] bytes, string contentType)

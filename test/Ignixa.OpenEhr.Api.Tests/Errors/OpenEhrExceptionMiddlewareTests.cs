@@ -3,18 +3,33 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Templates;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Ignixa.OpenEhr.Api.Tests.Errors;
 
 public sealed class OpenEhrExceptionMiddlewareTests
 {
     public static TheoryData<Exception> StoredTemplateFailures => new()
+    {
+        UnparseableStoredTemplate(),
+        UnencodableStoredTemplate(),
+    };
+
+    // Only the stored-template exceptions get the stored-template answer: an XML, encoder or OPT parse failure from
+    // anywhere else is no evidence of a broken stored template, so it is an unexpected error like any other.
+    public static TheoryData<Exception> OtherXmlFailures => new()
     {
         ParseFailure(),
         new System.Xml.XmlException("secret-detail <concept>Vital</concept>", null, 3, 7),
@@ -33,6 +48,21 @@ public sealed class OpenEhrExceptionMiddlewareTests
 
         context.Response.StatusCode.ShouldBe(500);
         ReadBody(context).ShouldBe("""{"message":"A stored template could not be read. Trace id: trace-123","code":500,"errors":[]}""");
+        logger.Levels.ShouldContain(LogLevel.Error);
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherXmlFailures))]
+    public async Task GivenAnXmlFailureThatIsNotAStoredTemplate_WhenItEscapesAHandler_ThenTheGeneric500(Exception failure)
+    {
+        DefaultHttpContext context = CreateContext();
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        ReadBody(context).ShouldBe("""{"message":"An unexpected error occurred. Trace id: trace-123","code":500,"errors":[]}""");
         logger.Levels.ShouldContain(LogLevel.Error);
     }
 
@@ -164,6 +194,20 @@ public sealed class OpenEhrExceptionMiddlewareTests
 
         return Should.Throw<OperationalTemplateParseException>(() => OperationalTemplateParser.Parse(stream));
     }
+
+    // The catalog is the only producer of this exception: it is obtained from a store holding text that is not XML.
+    private static StoredTemplateUnparseableException UnparseableStoredTemplate()
+    {
+        ITemplateStore store = Substitute.For<ITemplateStore>();
+        store.GetAsync(Arg.Any<TenantId>(), "broken", Arg.Any<CancellationToken>())
+            .Returns(new TemplateRecord("broken", "<template><secret-detail>", "c", "a", DateTimeOffset.UnixEpoch));
+        var catalog = new TemplateCatalog(store, new OpenEhrApplicationOptions());
+
+        return Should.Throw<StoredTemplateUnparseableException>(() => catalog.GetAsync(new TenantId(1), "broken", CancellationToken.None));
+    }
+
+    private static StoredTemplateUnencodableException UnencodableStoredTemplate() =>
+        Should.Throw<StoredTemplateUnencodableException>(() => TemplateXmlEncoding.Encode("<template>secret-detail\uD800</template>"));
 
     private static string ReadBody(DefaultHttpContext context)
     {

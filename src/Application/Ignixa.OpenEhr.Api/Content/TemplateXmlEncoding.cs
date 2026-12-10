@@ -33,7 +33,7 @@ namespace Ignixa.OpenEhr.Api.Content;
 /// declaration, or none naming an encoding, it is UTF-8. When the named encoding is unsupported or cannot encode the
 /// text (a character ISO-8859-1 lacks), the declaration's encoding is rewritten to <c>UTF-8</c> and the text is served
 /// as UTF-8. A text that no encoding can write (an unpaired surrogate, which upload never stores) throws
-/// <see cref="EncoderFallbackException"/>.
+/// <see cref="StoredTemplateUnencodableException"/>.
 /// </para>
 /// </remarks>
 public static partial class TemplateXmlEncoding
@@ -108,7 +108,7 @@ public static partial class TemplateXmlEncoding
     }
 
     /// <summary>Encodes a stored OPT for a response (see the remarks).</summary>
-    /// <exception cref="EncoderFallbackException">The text has an unpaired surrogate, so no encoding can write it.</exception>
+    /// <exception cref="StoredTemplateUnencodableException">The text has an unpaired surrogate, so no encoding can write it.</exception>
     public static EncodedTemplate Encode(string optXml)
     {
         ArgumentNullException.ThrowIfNull(optXml);
@@ -117,7 +117,7 @@ public static partial class TemplateXmlEncoding
         Match declaration = Declaration().Match(text);
         if (!declaration.Groups["name"].Success)
         {
-            return new EncodedTemplate(StrictUtf8.GetBytes(text), Utf8Charset);
+            return Utf8(text);
         }
 
         Group name = declaration.Groups["name"];
@@ -147,7 +147,24 @@ public static partial class TemplateXmlEncoding
             }
         }
 
-        return new EncodedTemplate(StrictUtf8.GetBytes(WithEncodingName(text, name, Utf8Name)), Utf8Charset);
+        return Utf8(WithEncodingName(text, name, Utf8Name));
+    }
+
+    // UTF-8 can write every Unicode scalar value, so a failure here is an unpaired surrogate: no encoding can write the
+    // text. The encoder's own exception names the character and its index, so it is not kept.
+    private static EncodedTemplate Utf8(string text)
+    {
+        byte[] bytes;
+        try
+        {
+            bytes = StrictUtf8.GetBytes(text);
+        }
+        catch (EncoderFallbackException)
+        {
+            throw new StoredTemplateUnencodableException();
+        }
+
+        return new EncodedTemplate(bytes, Utf8Charset);
     }
 
     private static string WithEncodingName(string text, Group name, string encodingName) =>

@@ -3,9 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Text;
-using System.Xml;
-using Ignixa.OpenEhr.Templates;
+using Ignixa.OpenEhr.Api.Content;
+using Ignixa.OpenEhr.Application.Templates;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
@@ -54,9 +53,10 @@ public sealed class OpenEhrExceptionMiddleware(RequestDelegate next, ILogger<Ope
         }
 
         // A stored operational template that no longer parses (the store holds text upload never accepted, or the parser
-        // has changed) surfaces from TemplateCatalog or the template encoder as one of these. It is a server fault, so the
-        // body is fixed and never carries the reason, which quotes the OPT.
-        if (exception is OperationalTemplateParseException or XmlException or EncoderFallbackException)
+        // has changed) surfaces from the Application's TemplateCatalog, and one no encoding can write from the template
+        // encoder. Both are server faults with fixed messages; the body is fixed too and never carries the reason, which
+        // would quote the OPT. Other XML or encoder failures are no evidence of a stored template and are unexpected.
+        if (exception is StoredTemplateUnparseableException or StoredTemplateUnencodableException)
         {
             logger.LogError(exception, "A stored template could not be read; trace id {TraceId}.", context.TraceIdentifier);
 

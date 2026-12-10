@@ -209,14 +209,15 @@ Every error the host produces has the openEHR shape; messages are fixed and neve
 
 `code` is the HTTP status; `errors` is always present and holds `DV_CODED_TEXT` items when there are any. Unhandled
 exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side. A stored template
-that no longer reads (`OperationalTemplateParseException`, `XmlException` or `EncoderFallbackException` escaping a
-handler or the template encoder) answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at
-Error; the body never carries the reason, which quotes the OPT.
-
-That mapping applies to any `XmlException` or `EncoderFallbackException` that escapes, whatever its source. So an
-endpoint that parses or encodes client-supplied XML must catch its own XML errors and answer 400 (as template upload
-does: the Application reports an unparsable OPT as `Invalid`); letting one escape would answer the fixed stored-template
-500 for a client error.
+that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error; the
+body never carries the reason, which would quote the OPT. Two exceptions, both with fixed messages, mean that:
+the Application's `StoredTemplateUnparseableException` (the template catalog parses a stored OPT that is not
+well-formed or not a valid OPT 1.4) and the Api's `StoredTemplateUnencodableException` (the template encoder of
+`GET /definition/template/adl1.4/{template_id}` and upload `return=representation` meets text no encoding can write).
+No other exception gets that answer: an `XmlException`, `EncoderFallbackException` or
+`OperationalTemplateParseException` from anywhere else is an unexpected error (the generic 500). An endpoint that
+parses client XML answers the client's errors itself (template upload: the Application reports an unparsable OPT as
+`Invalid`, 400).
 
 ## Deviations from the specification
 
