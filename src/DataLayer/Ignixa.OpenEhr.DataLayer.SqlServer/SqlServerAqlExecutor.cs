@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain;
@@ -93,11 +94,22 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             command.CommandText = compiled.Sql;
             command.CommandTimeout = _options.CommandTimeoutSeconds;
             command.Parameters.AddRange([.. compiled.Parameters]);
-            await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            List<IReadOnlyList<object?>> rows = await AqlResultMaterializer
-                .ReadAsync(reader, compiled, _options.MaxRows, _options.MaxResultBytes, take is null, cancellationToken)
+            await using SqlDataReader reader = await command
+                .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
                 .ConfigureAwait(false);
-            return new AqlExecutionResult.Rows(compiled.Columns, rows);
+            try
+            {
+                List<IReadOnlyList<object?>> rows = await AqlResultMaterializer
+                    .ReadAsync(reader, compiled, _options.MaxRows, _options.MaxResultBytes, take is null, cancellationToken)
+                    .ConfigureAwait(false);
+                return new AqlExecutionResult.Rows(compiled.Columns, rows);
+            }
+            catch
+            {
+                // Closing a reader drains what is left of the result; an abandoned read must not pull it all in.
+                command.Cancel();
+                throw;
+            }
         }
         catch (AqlNotSupportedException ex)
         {
