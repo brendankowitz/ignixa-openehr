@@ -17,6 +17,47 @@ public class FhirPrimitiveLexicalTests
     private readonly WriterSession _session = new();
 
     [Theory]
+    [InlineData("constant")]
+    [InlineData("value")]
+    [InlineData("parsed value")]
+    [InlineData("complex")]
+    [InlineData("metadata")]
+    [InlineData("where")]
+    public void GivenIllFormedUtf16_WhenWrittenByAnyRoute_ThenItIsRefusedWithoutEchoingIt(string route)
+    {
+        const string LoneSurrogate = "sample \uD800 text";
+        var writer = _session.Create("Observation");
+        var accepted = route switch
+        {
+            "constant" => writer.SetPrimitive(_session.Resolve(writer, writer.Root, "code.text"), LoneSurrogate),
+            "value" => writer.SetValue(_session.Resolve(writer, writer.Root, "code.text"), "string", JsonValue.Create(LoneSurrogate), null),
+            "parsed value" => SetParsed(writer, "code.text", "string", "\"sample \\uD800 text\""),
+            "complex" => writer.SetValue(_session.Resolve(writer, writer.Root, "code"), "CodeableConcept", new JsonObject { ["text"] = LoneSurrogate }, null),
+            "metadata" => writer.SetValue(_session.Resolve(writer, writer.Root, "code.text"), "string", JsonValue.Create("sample"), new JsonObject { ["id"] = LoneSurrogate }),
+            _ => writer.Resolve(writer.Root, "code.coding.where(display='" + LoneSurrogate + "').code", false, WriterSession.Origin) is { } target
+                && writer.SetPrimitive(target, "R"),
+        };
+
+        // Ill-formed text is not a FHIR string: kept, it would serialize as U+FFFD, a different value.
+        accepted.ShouldBeFalse();
+        (writer.Build()?.ToJsonString() ?? string.Empty).ShouldNotContain("sample");
+        _session.Issues.ShouldNotBeEmpty();
+        _session.Issues.ShouldAllBe(issue => !issue.Message.Contains('\uD800') && !issue.Message.Contains("sample", StringComparison.Ordinal));
+    }
+
+    private bool SetParsed(FhirTargetWriter writer, string path, string fhirType, string json)
+    {
+        try
+        {
+            return writer.SetValue(_session.Resolve(writer, writer.Root, path), fhirType, JsonNode.Parse(json)!, null);
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
+    }
+
+    [Theory]
     [InlineData("Observation", "value.ofType(Quantity).value", "1e-29", """{"valueQuantity":{"value":1e-29}}""")]
     [InlineData("Observation", "value.ofType(Quantity).value", "0.00000000000000000000000000000123", """{"valueQuantity":{"value":0.00000000000000000000000000000123}}""")]
     [InlineData("Observation", "value.ofType(Quantity).value", "-12345678901234567890.123456789012345", """{"valueQuantity":{"value":-12345678901234567890.123456789012345}}""")]

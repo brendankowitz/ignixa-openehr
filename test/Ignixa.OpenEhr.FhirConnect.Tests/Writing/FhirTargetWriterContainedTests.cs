@@ -184,6 +184,26 @@ public class FhirTargetWriterContainedTests
     }
 
     [Fact]
+    public void GivenALiftedDisplaySerializingLikeTheOwners_WhenItIsIllFormed_ThenItIsRefusedAtTheWriteNotCoalesced()
+    {
+        var writer = _session.Create("DiagnosticReport");
+        var observation = Contained(writer, "Observation");
+        Reference(writer, writer.Root, "result", observation);
+        _session.Write(writer, observation.Root, "status", "final");
+        SecurityLabel(writer, writer.Root, "{\"code\":\"R\",\"display\":\"a\uFFFD\"}");
+        var origin = new FhirWriteOrigin("label mapping", new Model.SourceLocation("labels.yml", 7, 3), "label", "/source");
+        var target = writer.Resolve(observation.Root, "meta.security", true, origin).ShouldNotBeNull();
+
+        // A lone surrogate and U+FFFD serialize alike; the ill-formed text never reaches the lift's comparison.
+        writer.SetValue(target, "Coding", new JsonObject { ["code"] = "R", ["display"] = "a\uD800" }, null).ShouldBeFalse();
+
+        writer.Build().ShouldBeNull();
+        _session.Issues.Select(issue => (issue.Code, issue.MappingName)).ShouldBe(
+            [(FhirConnectIssueCodes.FhirSchema, "label"), (FhirConnectIssueCodes.ResourceWithheld, "label")]);
+        _session.Issues[1].FhirPath.ShouldBe("Observation.meta.security");
+    }
+
+    [Fact]
     public void GivenDifferentLabelsOnNestedContainedResources_WhenBuilding_ThenBothReachTheTopLevelOwnerInCreationOrder()
     {
         var writer = _session.Create("DiagnosticReport");

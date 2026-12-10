@@ -1147,21 +1147,27 @@ public sealed class FhirTargetWriter
         var kept = duplicates is null ? null : IndexCodings(meta.ChildrenOf("security").Where(n => n.Populated));
         foreach (var (label, _) in labels)
         {
-            if (kept is not null && ComparableText(label) is { } text && !kept.TryAdd(text, label))
+            if (kept is not null && ComparableText(label) is { } text)
             {
-                duplicates!.Add(label, kept[text]);
+                // The text only finds a candidate; equal content is confirmed occurrence by occurrence. On a collision
+                // the label is kept beside the indexed Coding: never a loss, at worst a repeat.
+                if (kept.TryGetValue(text, out var same) && SameContent(same, label))
+                {
+                    duplicates!.Add(label, same);
+                    continue;
+                }
+
+                kept.TryAdd(text, label);
             }
-            else
-            {
-                // Both positions are Meta.security: move the entire validated Coding, including extensions and primitive metadata.
-                meta.Attach(label);
-            }
+
+            // Both positions are Meta.security: move the entire validated Coding, including extensions and primitive metadata.
+            meta.Attach(label);
         }
 
         return true;
 
-        // Each comparable Coding is emitted once, in schema order, so equal text is entire equality. A number spelled
-        // differently (1.0, 1.00) keeps both Codings: never a loss, at worst a repeat.
+        // Each comparable Coding is emitted once, in schema order, as a lookup key. A number spelled differently
+        // (1.0, 1.00) gives another key, which keeps both Codings.
         static Dictionary<string, WriteNode> IndexCodings(IEnumerable<WriteNode> codings)
         {
             Dictionary<string, WriteNode> index = new(StringComparer.Ordinal);
@@ -1180,6 +1186,41 @@ public sealed class FhirTargetWriter
             coding.ChildrenOf("code").Any(node => node.Populated && node.Value is not null) && !HoldsLink(coding)
                 ? CodingContent.EmitContent(coding).ToJsonString()
                 : null;
+    }
+
+    // Entire equality of two link-free occurrences: type, value, primitive metadata and every populated child in order,
+    // compared directly rather than through a serialization that could map distinct content to the same text.
+    private static bool SameContent(WriteNode left, WriteNode right)
+    {
+        if (left.Type != right.Type || !SameValue(left.Value, right.Value)
+            || !JsonNode.DeepEquals(left.PrimitiveElement?.Content, right.PrimitiveElement?.Content))
+        {
+            return false;
+        }
+
+        foreach (var name in left.ChildNames.Union(right.ChildNames))
+        {
+            var leftChildren = left.ChildrenOf(name).Where(child => child.Populated).ToList();
+            var rightChildren = right.ChildrenOf(name).Where(child => child.Populated).ToList();
+            if (leftChildren.Count != rightChildren.Count || leftChildren.Where((child, index) => !SameContent(child, rightChildren[index])).Any())
+            {
+                return false;
+            }
+        }
+
+        return true;
+
+        static bool SameValue(JsonValue? left, JsonValue? right)
+        {
+            if (left is null || right is null)
+            {
+                return left is null && right is null;
+            }
+
+            return left.GetValueKind() == JsonValueKind.String && right.GetValueKind() == JsonValueKind.String
+                ? string.Equals(left.GetValue<string>(), right.GetValue<string>(), StringComparison.Ordinal)
+                : JsonNode.DeepEquals(left, right);
+        }
     }
 
     // Provisional link text is a placeholder, not an identity: a literal can spell it. Content holding a writer link
