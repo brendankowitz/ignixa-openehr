@@ -90,11 +90,7 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
         ArgumentNullException.ThrowIfNull(templateId);
         cancellationToken.ThrowIfCancellationRequested();
         CatalogKey key = (tenantId, templateId);
-        if (_parsed.TryGetValue(key, out CatalogEntry? entry))
-        {
-            MarkUsed(key, entry);
-        }
-        else
+        if (!_parsed.TryGetValue(key, out CatalogEntry? entry))
         {
             // Only the lookup whose entry GetOrAdd keeps starts its load, so at most one load runs for the key at a time.
             // The load runs on the thread pool: run inline, a store read that completes synchronously (or a slow parse)
@@ -108,6 +104,9 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
             }
         }
 
+        // The entry is used however it was found: GetOrAdd keeps one another thread added (loaded or warmed) since the
+        // key was looked up, which may be held.
+        MarkUsed(key, entry);
         return await entry.WaitAsync(cancellationToken);
     }
 

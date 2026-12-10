@@ -459,6 +459,27 @@ public sealed class TemplateCatalogTests
         store.ReadsIn(new TenantId(2)).ShouldBe(2);
     }
 
+    // A lookup that finds a warmed template uses it, as it does a loaded one: the first warmed, looked up after the
+    // second is warmed, is more recently used than the second, so a third, loaded, evicts the second.
+    [Fact]
+    public async Task GivenBoundOfTwoFilledByWarmsAndTheFirstLookedUp_WhenAThirdIsLoaded_ThenTheOtherIsEvicted()
+    {
+        CountingTemplateStore store = await TemplateInTenantsAsync(3);
+        TemplateCatalog catalog = BoundedCatalog(store, 2);
+        OperationalTemplate first = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+        OperationalTemplate second = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+        catalog.Warm(new TenantId(1), first);
+        catalog.Warm(new TenantId(2), second);
+        (await LookUpAsync(catalog, 1)).ShouldBeSameAs(first);
+
+        (await LookUpAsync(catalog, 3)).ShouldNotBeNull();
+
+        (await LookUpAsync(catalog, 1)).ShouldBeSameAs(first);
+        store.ReadsIn(new TenantId(1)).ShouldBe(0);
+        (await LookUpAsync(catalog, 2)).ShouldNotBeSameAs(second);
+        store.ReadsIn(new TenantId(2)).ShouldBe(1);
+    }
+
     // Lookups and warms of twice as many templates as the bound race on the thread pool. Whatever the interleaving, each
     // lookup gets its template, and afterwards at most the bound's number are held: looking each up once more reads the
     // store for at least the rest.
