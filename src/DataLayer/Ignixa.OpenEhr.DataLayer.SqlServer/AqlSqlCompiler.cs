@@ -1046,7 +1046,13 @@ internal sealed partial class AqlSqlCompiler
         return reference.Shape == ValueShape.Bare ? throw BareObject(argument) : reference;
     }
 
-    private ValueRef EhrIdValue() => new($"LOWER(CONVERT(nvarchar(36), {_ehr}.EhrId))", "1", NoOwnerType, ValueShape.Scalar, null);
+    // Keep the JSON type tag column-dependent: SQL disallows constant sort expressions and constant GROUP BY keys.
+    private ValueRef EhrIdValue() => new(
+        $"LOWER(CONVERT(nvarchar(36), {_ehr}.EhrId))",
+        $"CASE WHEN {_ehr}.EhrId IS NOT NULL THEN 1 END",
+        NoOwnerType,
+        ValueShape.Scalar,
+        null);
 
     // ----- Parameters and aliases ------------------------------------------------------------------------------
 

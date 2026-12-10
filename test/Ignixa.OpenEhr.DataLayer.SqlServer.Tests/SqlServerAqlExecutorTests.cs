@@ -281,6 +281,37 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
     }
 
     [SqlServerFact]
+    public async Task GivenEhrsWithRepeatedIdsInTheJoin_WhenSelectingEhrIdsDistinctly_ThenEachIdAppearsOnce()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        Guid first = Guid.Parse("00000001-0000-0000-0000-000000000002");
+        Guid second = Guid.Parse("00000002-0000-0000-0000-000000000001");
+        await NewEhrAsync(store, Tenant, second);
+        await CommitAsync(store, Tenant, second, Guid.NewGuid(), Composition("two A"));
+        await CommitAsync(store, Tenant, second, Guid.NewGuid(), Composition("two B"));
+        await NewEhrAsync(store, Tenant, first);
+        await CommitAsync(store, Tenant, first, Guid.NewGuid(), Composition("one"));
+
+        AqlExecutionResult result = await ExecuteAsync(database, "SELECT DISTINCT e/ehr_id/value FROM EHR e CONTAINS COMPOSITION c");
+
+        Values(result).ShouldBe([[first.ToString("D")], [second.ToString("D")]]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenEhrsWithDifferentIds_WhenOrderingIdsDescending_ThenTheirTextOrderIsUsed()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        Guid first = Guid.Parse("00000001-0000-0000-0000-000000000002");
+        Guid second = Guid.Parse("00000002-0000-0000-0000-000000000001");
+        await NewEhrAsync(store, Tenant, first);
+        await NewEhrAsync(store, Tenant, second);
+
+        AqlExecutionResult result = await ExecuteAsync(database, "SELECT e/ehr_id/value FROM EHR e ORDER BY e/ehr_id/value DESC");
+
+        Values(result).ShouldBe([[second.ToString("D")], [first.ToString("D")]]);
+    }
+
+    [SqlServerFact]
     public async Task GivenAnObjectValuedAttribute_WhenSelectingIt_ThenItsCanonicalJsonIsReturned()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
