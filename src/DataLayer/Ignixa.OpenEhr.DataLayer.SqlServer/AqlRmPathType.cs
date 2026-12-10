@@ -47,16 +47,16 @@ internal sealed class AqlRmPathType
     public static AqlRmPathType Of(RmTypeInfo declared) => new([declared], isOpen: false);
 
     /// <summary>
-    /// The type after reading <paramref name="attribute"/>, and whether that attribute holds several values.
+    /// The type after reading <paramref name="attribute"/>, whether it is a container, and whether it can multiply rows.
     /// </summary>
     /// <param name="attribute">The attribute name.</param>
     /// <param name="predicated">Whether the step carries an archetype node id predicate, which needs a locatable.</param>
     /// <exception cref="AqlNotSupportedException">No type this path can have reached has the attribute.</exception>
-    public (AqlRmPathType Next, bool Multiple) Advance(string attribute, bool predicated)
+    public (AqlRmPathType Next, bool Multiple, bool MayMultiply) Advance(string attribute, bool predicated)
     {
         if (IsOpen)
         {
-            return (Open, false);
+            return (Open, false, true);
         }
 
         if (_types.IsEmpty)
@@ -71,6 +71,7 @@ internal sealed class AqlRmPathType
         }
 
         bool multiple = owned.Any(a => a.IsContainer);
+        bool mayMultiply = owned.Any(a => a.IsContainer && a.CardinalityUpper is null or > 1);
         ImmutableArray<RmTypeInfo>.Builder reached = ImmutableArray.CreateBuilder<RmTypeInfo>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (RmAttributeInfo owner in owned)
@@ -80,7 +81,7 @@ internal sealed class AqlRmPathType
             string declared = owner.RmTypeName;
             if (declared == "Any")
             {
-                return (Open, multiple);
+                return (Open, multiple, mayMultiply);
             }
 
             if (!RmTypeRegistry.TryGet(declared, out RmTypeInfo? info))
@@ -99,13 +100,13 @@ internal sealed class AqlRmPathType
 
         if (!predicated)
         {
-            return (reached.Count == 0 ? Terminal : new AqlRmPathType(reached.ToImmutable(), isOpen: false), multiple);
+            return (reached.Count == 0 ? Terminal : new AqlRmPathType(reached.ToImmutable(), isOpen: false), multiple, mayMultiply);
         }
 
         ImmutableArray<RmTypeInfo> locatable = [.. reached.Where(t => t.Conforms("LOCATABLE"))];
         return locatable.IsEmpty
             ? throw new AqlNotSupportedException($"'{attribute}' is of type {(reached.Count == 0 ? "a primitive" : Describe(reached))}, which has no archetype node id to put a predicate on.")
-            : (new AqlRmPathType(locatable, isOpen: false), multiple);
+            : (new AqlRmPathType(locatable, isOpen: false), multiple, mayMultiply);
     }
 
     private static string Describe(IReadOnlyList<RmTypeInfo> types) =>

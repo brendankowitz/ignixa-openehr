@@ -26,7 +26,30 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
     private static readonly TenantId OtherTenant = new(2);
 
     private static readonly string Systolic = "o/" + ItemPath("at0004") + "/value/magnitude";
-    private static readonly string Diastolic = "o/" + ItemPath("at0005") + "/value/magnitude";
+
+    [SqlServerTheory]
+    [InlineData("SELECT {0}, {1}{2}")]
+    [InlineData("SELECT {0}{2} ORDER BY {1}")]
+    [InlineData("SELECT COUNT({0}), COUNT({1}){2}")]
+    public async Task GivenIndependentRepeatedGroups_WhenBothContributeToTheRowGrain_ThenFanOutIsNotSupported(string query)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        Cluster Group(string id, string label) => new() { ArchetypeNodeId = id, Name = new DvText { Value = label } };
+        await NewEhrWithAsync(
+            store,
+            Tenant,
+            Composition("synthetic", Observation(Note, Event(null,
+                Group("at0010", "left one"), Group("at0010", "left two"),
+                Group("at0020", "right one"), Group("at0020", "right two")))));
+        string left = "o/" + ItemPath("at0010") + "/name/value";
+        string right = "o/" + ItemPath("at0020") + "/name/value";
+        const string From = " FROM EHR e CONTAINS OBSERVATION o[" + Note + "]";
+
+        string aql = string.Format(System.Globalization.CultureInfo.InvariantCulture, query, left, right, From);
+        AqlExecutionResult result = await ExecuteAsync(database, aql);
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>(aql).Reason.ShouldContain("fan-out");
+    }
 
     [SqlServerFact]
     public async Task GivenHistoricalDeletedNonqueryableAndOtherTenantData_WhenQuerying_ThenOnlyLatestLiveQueryableTenantVersionsMatch()
@@ -53,35 +76,33 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
     }
 
     [SqlServerFact]
-    public async Task GivenRepeatedEventsWithEqualValues_WhenSelectingTimeAndValues_ThenEachEventIsOneRowPairedWithItsOwnValues()
+    public async Task GivenRepeatedEventsWithEqualValues_WhenSelectingSharedPathsAndAnOptionalSibling_ThenEachEventKeepsItsOwnValues()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
-        await NewEhrWithAsync(
-            store,
-            Tenant,
-            Composition(
-                "bp",
-                BloodPressureObservation(
-                    ("2026-01-01T10:00:00Z", 120, 80),
-                    ("2026-01-01T11:00:00Z", 120, 80),
-                    ("2026-01-01T12:00:00Z", 130, null))));
+        PointEvent<ItemStructure> first = Event("2026-01-01T10:00:00Z", Quantity("at0004", "Systolic", 120));
+        first.State = new ItemTree { ArchetypeNodeId = "at0010", Name = new DvText { Value = "state" } };
+        await NewEhrWithAsync(store, Tenant, Composition("bp", Observation(
+            BloodPressure, first, Event("2026-01-01T11:00:00Z", Quantity("at0004", "Systolic", 120)), Event("2026-01-01T12:00:00Z"))));
+        string units = "o/" + ItemPath("at0004") + "/value/units";
+        const string State = EventPath + "/state[at0010]/name/value";
 
         AqlExecutionResult result = await ExecuteAsync(
             database,
-            "SELECT " + EventTime + " AS time, " + Systolic + ", " + Diastolic + " AS dia" + FromBp + " ORDER BY " + EventTime + " DESC");
+            "SELECT " + EventTime + " AS time, " + Systolic + ", " + units + " AS units, o/" + State + FromBp + " ORDER BY " + EventTime + " DESC");
 
         AqlExecutionResult.Rows rows = result.ShouldBeOfType<AqlExecutionResult.Rows>();
         rows.Columns.ShouldBe(
         [
             new AqlResultColumn("time", "/" + EventPath + "/time/value"),
             new AqlResultColumn("#1", "/" + ItemPath("at0004") + "/value/magnitude"),
-            new AqlResultColumn("dia", "/" + ItemPath("at0005") + "/value/magnitude"),
+            new AqlResultColumn("units", "/" + ItemPath("at0004") + "/value/units"),
+            new AqlResultColumn("#3", "/" + State),
         ]);
         Values(result).ShouldBe(
         [
-            ["2026-01-01T12:00:00Z", 130m, null],
-            ["2026-01-01T11:00:00Z", 120m, 80m],
-            ["2026-01-01T10:00:00Z", 120m, 80m],
+            ["2026-01-01T12:00:00Z", null, null, null],
+            ["2026-01-01T11:00:00Z", 120m, "mm[Hg]", null],
+            ["2026-01-01T10:00:00Z", 120m, "mm[Hg]", "state"],
         ]);
     }
 
@@ -280,18 +301,18 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
         await NewEhrWithAsync(
             store,
             Tenant,
-            Composition("one", BloodPressureObservation(("2026-01-01T10:00:00Z", 120, 80), ("2026-01-01T11:00:00Z", 120, null))),
+            Composition("one", BloodPressureObservation(("2026-01-01T10:00:00Z", 120, 80), ("2026-01-01T11:00:00Z", 120, null), ("2026-01-01T12:00:00Z", null, null))),
             Composition("two", BloodPressureObservation(("2026-01-01T10:00:00Z", 95.5, 60))));
 
         AqlExecutionResult counts = await ExecuteAsync(
             database,
-            "SELECT COUNT(*) AS rows, COUNT(" + Diastolic + "), COUNT(DISTINCT " + Systolic + "), COUNT(DISTINCT c), MIN(" + Systolic + "), MAX(" + Systolic + ")" + FromBp);
+            "SELECT COUNT(*) AS rows, COUNT(" + Systolic + "), COUNT(DISTINCT " + Systolic + "), COUNT(DISTINCT c), MIN(" + Systolic + "), MAX(" + Systolic + ")" + FromBp);
         AqlExecutionResult compositions = await ExecuteAsync(database, "SELECT COUNT(c) FROM EHR e CONTAINS COMPOSITION c");
         AqlExecutionResult nothing = await ExecuteAsync(database, "SELECT COUNT(*), MAX(" + Systolic + ")" + FromBp + " WHERE " + Systolic + " > 500");
 
         AqlExecutionResult.Rows rows = counts.ShouldBeOfType<AqlExecutionResult.Rows>();
         rows.Columns[0].ShouldBe(new AqlResultColumn("rows", null));
-        Values(counts).ShouldBe([[3L, 2L, 2L, 2L, 95.5m, 120m]]);
+        Values(counts).ShouldBe([[4L, 3L, 2L, 2L, 95.5m, 120m]]);
         Values(compositions).ShouldBe([[2L]]);
         Values(nothing).ShouldBe([[0L, null]]);
     }

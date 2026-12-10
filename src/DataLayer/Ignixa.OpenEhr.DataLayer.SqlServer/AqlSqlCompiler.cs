@@ -68,6 +68,7 @@ internal sealed partial class AqlSqlCompiler
     private readonly List<string> _where = [];
     private readonly List<string> _orderNodes = [];
     private readonly Dictionary<string, string> _chains = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _projectedRepeatedChildren = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ValueRef> _scalars = new(StringComparer.Ordinal);
     private readonly HashSet<string> _repeated = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _logical = new(StringComparer.Ordinal);
@@ -476,6 +477,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         string node = variable.Alias;
+        string repeatedParent = node;
         string pendingRelative = string.Empty;
         List<string> tail = [];
         AqlRmPathType current = AqlRmPathType.Of(variable.Type!);
@@ -483,11 +485,22 @@ internal sealed partial class AqlSqlCompiler
         for (int i = 0; i < segments.Length; i++)
         {
             AqlPathSegment segment = segments[i];
-            (AqlRmPathType next, bool multiple) = current.Advance(segment.Attribute, segment.Predicate is not null);
+            (AqlRmPathType next, bool multiple, bool mayMultiply) = current.Advance(segment.Attribute, segment.Predicate is not null);
             if (segment.Predicate is { } predicate)
             {
                 node = Chain(node, pendingRelative + "/" + segment.Attribute + "[" + PredicateNodeId(segment, predicate) + "]", multiple);
                 pendingRelative = string.Empty;
+                if (_leaf is null && mayMultiply)
+                {
+                    // Skip singular joins when checking the grain: two multiplying children of the same
+                    // repeating ancestor (or FROM binding) would form a Cartesian product.
+                    if (!_projectedRepeatedChildren.TryAdd(repeatedParent, node) && _projectedRepeatedChildren[repeatedParent] != node)
+                    {
+                        throw new AqlNotSupportedException($"Independent projected path fan-out from variable {path.Variable} is not supported.");
+                    }
+
+                    repeatedParent = node;
+                }
             }
             else
             {
