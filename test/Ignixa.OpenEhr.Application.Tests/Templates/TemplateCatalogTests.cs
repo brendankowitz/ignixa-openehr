@@ -391,10 +391,11 @@ public sealed class TemplateCatalogTests
     }
 
     // A load gives its waiters its template and is held in one step, under the catalog's lock, and its waiters resume
-    // only after, off the load's thread. The lookup is made on the thread pool, so nothing but that keeps its
-    // continuation, run as it returns, off the lock: there another thread warms a second tenant's template, which takes
-    // the lock, and is not held up by the load. The load's entry was held when its waiter resumed, so at a bound of one
-    // that warm evicts it. Guard only bounds a failure; nothing is timed.
+    // only after, off the load's thread. The lookup is made with no synchronization context, so nothing but that keeps
+    // its continuation, run as it returns, off the lock: there another thread warms a second tenant's template, which
+    // takes the lock, and is not held up by the load. The lookup is waiting on the held read when the read is released.
+    // The load's entry was held when its waiter resumed, so at a bound of one that warm evicts it. Guard only bounds a
+    // failure; nothing is timed.
     [Fact]
     public async Task GivenLookupWaitingOnALoad_WhenItsContinuationWarmsAnotherTemplateAsTheLoadCompletes_ThenTheWarmIsNotHeldUpAndEvictsTheLoadedTemplate()
     {
@@ -404,7 +405,8 @@ public sealed class TemplateCatalogTests
         store.Gate = release.Task;
         TemplateCatalog catalog = BoundedCatalog(store, 1);
         OperationalTemplate warmed = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
-        Task<OperationalTemplate?> lookup = Task.Run(() => LookUpAsync(catalog, 1));
+        Task<OperationalTemplate?> lookup = WithoutSynchronizationContext(() => LookUpAsync(catalog, 1));
+        lookup.IsCompleted.ShouldBeFalse();
         Task<bool> warmedAsItReturned = lookup.ContinueWith(
             _ => Task.Run(() => catalog.Warm(new TenantId(2), warmed)).Wait(guard),
             CancellationToken.None,
@@ -420,6 +422,39 @@ public sealed class TemplateCatalogTests
         (await LookUpAsync(catalog, 1)).ShouldNotBeSameAs(loaded);
         store.ReadsIn(new TenantId(1)).ShouldBe(2);
         store.ReadsIn(new TenantId(2)).ShouldBe(0);
+    }
+
+    // A load completes under the catalog's lock, on the load's thread. A lookup awaiting under a synchronization context
+    // must not have the context posted to by that thread then: the post would run under the lock, and a context's post
+    // may itself need a lock held by a thread entering the catalog. The read completes synchronously and holds the load's
+    // thread, so the lookup is waiting on the load when the read is released, and the load completes on the reading
+    // thread; a post made by that thread is made from within the load's completion. Guard only bounds a failure.
+    [Fact]
+    public async Task GivenLookupAwaitingUnderASynchronizationContext_WhenItsLoadCompletes_ThenTheLoadsThreadPostsNothingToTheContext()
+    {
+        TimeSpan guard = TimeSpan.FromSeconds(30);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var store = new SynchronouslyBlockingTemplateStore(_app.Store, entered, release);
+        var catalog = new TemplateCatalog(store, _app.Options);
+        var context = new PostRecordingSynchronizationContext();
+        try
+        {
+            Task<OperationalTemplate?> lookup = context.Run(
+                () => catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None));
+            (await Task.Run(() => entered.Wait(guard))).ShouldBeTrue();
+            lookup.IsCompleted.ShouldBeFalse();
+
+            release.Set();
+
+            (await lookup.WaitAsync(guard)).ShouldNotBeNull().TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+            context.PostingThreads.ShouldNotContain(store.ReadingThreads.Single());
+        }
+        finally
+        {
+            // A failed run must not leave the read's thread held.
+            release.Set();
+        }
     }
 
     // A warmed template is held like a loaded one: warming one more than the bound evicts the least recently used.
@@ -537,6 +572,21 @@ public sealed class TemplateCatalogTests
 
     private static Task<OperationalTemplate?> LookUpAsync(TemplateCatalog catalog, int tenant) =>
         catalog.GetAsync(new TenantId(tenant), OpenEhrTestRm.TemplateId, CancellationToken.None);
+
+    // Runs action on the calling thread with no synchronization context current (the test runner's own is restored after).
+    private static T WithoutSynchronizationContext<T>(Func<T> action)
+    {
+        SynchronizationContext? previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            return action();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
 
     // A store in which tenants 1 to count each have the test template.
     private async Task<CountingTemplateStore> TemplateInTenantsAsync(int count)

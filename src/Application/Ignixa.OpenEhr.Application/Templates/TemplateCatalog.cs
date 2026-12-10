@@ -40,7 +40,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// The catalog holds at most <see cref="OpenEhrApplicationOptions.TemplateCatalogMaxEntries"/> templates (read when it is
 /// constructed). An entry is held from the moment it has its template: its load has read the store and parsed, and holds
 /// the entry and gives its waiters the template in one step, under the lock (the waiters resume after, on the thread
-/// pool, never under the lock, and find it held), or upload has warmed it. So every held entry has completed with its
+/// pool, never under the lock, and find it held; a lookup's wait never resumes on, or posts to, its caller's
+/// synchronization context), or upload has warmed it. So every held entry has completed with its
 /// template, and a load still reading or parsing is not held: it does not count toward the bound and is never evicted,
 /// so lookups of it keep sharing it. Holding one template more evicts the
 /// least recently used one, an entry being used when a lookup finds it, when its load gets its template, and when it is
@@ -107,7 +108,11 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
         // The entry is used however it was found: GetOrAdd keeps one another thread added (loaded or warmed) since the
         // key was looked up, which may be held.
         MarkUsed(key, entry);
-        return await entry.WaitAsync(cancellationToken);
+
+        // Not resumed on the caller's synchronization context: the thread completing a load would call that context's
+        // Post itself, under _recencyLock, whatever the entry's continuation options. The caller's own await of this
+        // method still resumes on its context, posted when this method completes, on the thread pool, off the lock.
+        return await entry.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

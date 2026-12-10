@@ -220,9 +220,9 @@ public sealed class TemplateValidationWorkLimitTests
     }
 
     // The token is canceled after the template lookup has returned the template and before the code after it runs: the
-    // lookup's continuation is held by a synchronization context until then. Only the validator, which the gate calls
-    // next, can observe the cancellation; the COMPOSITION breaks its template, so a validator not given the request's
-    // token would answer 422.
+    // gate's continuation after the lookup is the first posted to the synchronization context (the catalog's own wait
+    // never resumes on it), which holds it until then. Only the validator, which the gate calls next, can observe the
+    // cancellation; the COMPOSITION breaks its template, so a validator not given the request's token would answer 422.
     [Fact]
     public async Task GivenRequestCanceledAfterItsTemplateWasLookedUp_WhenCreatingACompositionBreakingIt_ThenTheValidatorEndsItAsOperationCanceled()
     {
