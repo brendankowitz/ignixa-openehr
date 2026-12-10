@@ -261,16 +261,39 @@ public class SecurityPathTests
         result.Issues.ShouldBeEmpty();
     }
 
-    [Fact]
-    public void GivenAnAbsentOptionalSource_WhenALabelConstantWouldBeRefused_ThenNoWriteIsRequired()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAnAbsentOptionalSource_WhenAProtectedConstantIsSkipped_ThenTheSkipIsReportedWithoutWithholding(bool siblingLabel)
     {
-        var result = Map("""
-            - name: label
-              with: { fhir: '$resource.meta.security', openehr: '$archetype/data/events/data/items[at0004]', value: TEST }
+        const string Source = "$archetype/data/events/data/items[at0004]";
+        var result = Map(siblingLabel ? $$"""
+            - name: frame
+              type: NONE
+              with: { fhir: '$resource' }
+              followedBy:
+                mappings:
+                  - name: marker
+                    with: { fhir: '$fhirRoot.code.text', openehr: '{{Source}}', value: 'sample marker' }
+            """ + "\n" + Indent(Label) : $$"""
+            - name: marker
+              with: { fhir: '$resource.meta.security', openehr: '{{Source}}', value: TEST }
             """);
 
-        Text(SingleResource(result), "status").ShouldBe("final");
-        result.Issues.ShouldBeEmpty();
+        // F63(2): a protected constant is written only at matching data; absent data requires no label, so the owner
+        // survives, but the skip is reported (an unprotected leaf would have written at the preceding occurrence).
+        var resource = SingleResource(result);
+        Text(resource, "status").ShouldBe("final");
+        resource.ContainsKey("code").ShouldBeFalse();
+        resource.ContainsKey("meta").ShouldBe(siblingLabel);
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Severity, issue.Code, issue.MappingName).ShouldBe((FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, "marker"));
+        issue.FhirPath.ShouldBe(siblingLabel ? "$fhirRoot.code.text" : "$resource.meta.security");
+        issue.OpenEhrPath.ShouldNotBeNullOrEmpty();
+        (issue.Line, issue.Column).ShouldNotBe((0, 0));
+        issue.Message.ShouldNotContain("TEST");
+        issue.Message.ShouldNotContain("sample marker");
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
     }
 
     [Fact]

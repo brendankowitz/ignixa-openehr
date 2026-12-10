@@ -146,6 +146,9 @@ internal sealed partial class ToFhirRun
 
         if (matches.Count == 0 && Issues.Guard is not null)
         {
+            // Absent data does not authorize a protected constant (a label written unconditionally), so unlike an
+            // ordinary leaf it is not written at the preceding occurrence. No label is then required either.
+            ReportSkip(mapping.Name, mapping.Location, "the openEHR path selects no data, and a protected constant is written only at matching data, so nothing is written", mapping.With.Fhir, scope.OpenEhrRoot.Path.Text);
             return;
         }
 
@@ -511,7 +514,22 @@ internal sealed partial class ToFhirRun
         string? fhirPath,
         string? openEhrPath,
         ConversionIssue? dataTypeIssue = null) =>
-        Issues.Add(new FhirConnectIssue(
+        Issues.Add(Issue(severity, code, name, location, message, fhirPath, openEhrPath, dataTypeIssue));
+
+    /// <summary>Reports a proven skip as <c>mapping-skipped</c>; it does not fail an armed security guard (see <see cref="IssueSink.AddSkip"/>).</summary>
+    private void ReportSkip(string name, SourceLocation location, string message, string? fhirPath, string? openEhrPath) =>
+        Issues.AddSkip(Issue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, name, location, message, fhirPath, openEhrPath, null));
+
+    private static FhirConnectIssue Issue(
+        FhirConnectIssueSeverity severity,
+        string code,
+        string name,
+        SourceLocation location,
+        string message,
+        string? fhirPath,
+        string? openEhrPath,
+        ConversionIssue? dataTypeIssue) =>
+        new(
             severity,
             code,
             $"mapping '{name}': {message}",
@@ -522,5 +540,5 @@ internal sealed partial class ToFhirRun
             FhirPath: fhirPath,
             OpenEhrPath: openEhrPath,
             MappingName: name,
-            DataTypeIssue: dataTypeIssue));
+            DataTypeIssue: dataTypeIssue);
 }
