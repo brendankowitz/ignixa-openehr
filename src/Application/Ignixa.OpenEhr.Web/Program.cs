@@ -19,12 +19,14 @@ using OpenTelemetry.Trace;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-// The default host does not bind Kestrel:Limits to KestrelServerOptions, so without this the MaxRequestBodySize from
-// appsettings, environment variables or the command line is silently ignored; Kestrel's default applies when unset.
+// The default host does not bind Kestrel:Limits to KestrelServerOptions (only endpoints and certificates are read from
+// Kestrel), so without this every limit in appsettings, environment variables or the command line is silently ignored.
+// The whole section is bound: MaxRequestBodySize (appsettings sets the body limit), header and HTTP/2 limits alike; a
+// limit that is not configured keeps Kestrel's default.
 builder.WebHost.ConfigureKestrel((context, options) =>
 {
     options.AddServerHeader = false;
-    options.Limits.MaxRequestBodySize = context.Configuration.GetValue<long?>("Kestrel:Limits:MaxRequestBodySize") ?? options.Limits.MaxRequestBodySize;
+    context.Configuration.GetSection("Kestrel:Limits").Bind(options.Limits);
 });
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
