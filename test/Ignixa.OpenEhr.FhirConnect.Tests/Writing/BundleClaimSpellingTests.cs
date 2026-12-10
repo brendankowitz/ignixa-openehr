@@ -287,6 +287,25 @@ public class BundleClaimSpellingTests
         }
     }
 
+    [Theory]
+    [InlineData(Uuid, null, UpperUuid + "/_history/2", false)]
+    [InlineData(Uuid, null, MixedUuid + "/_history/2", false)]
+    [InlineData(UpperUuid, Uuid, MixedUuid + "/_history/2", false)]
+    [InlineData(UpperUuid, Uuid, Uuid + "/_history/2", true)]
+    [InlineData(UpperUuid, Uuid, UpperUuid + "/_history/2", false)]
+    [InlineData(Uuid, null, "URN:UUID:aaaaaaaa-aaaa-4aaa-8aaa-000000000002/_history/2", true)]
+    public void GivenAVersionedUuidReferenceInAnyCase_WhenResolving_ThenTheUuidFoldsAfterItsHistorySuffixIsRemoved(
+        string withheld, string? live, string reference, bool kept)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (observation, issues) = Resolve(nested, withheld, live, reference);
+
+            ((string?)observation["subject"]?["reference"]).ShouldBe(kept ? reference : null, $"nested: {nested}");
+            AssertDropReported(issues, dropped: !kept);
+        }
+    }
+
     private static (JsonObject Observation, List<FhirConnectIssue> Issues) Resolve(bool nested, string withheld, string? live, string reference)
     {
         List<(string, JsonObject)> input = [(withheld, Patient("1", withhold: true)), (SourceUrl, Source(reference))];

@@ -357,8 +357,10 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         private static string Normalize(string text)
         {
+            // Remove the version before folding: a GUID followed by a history suffix is not a GUID.
             const string Uuid = "urn:uuid:";
-            if (text.StartsWith(Uuid, StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(text.AsSpan(Uuid.Length), "D", out var guid))
+            var versionless = WithoutHistory(text);
+            if (versionless.StartsWith(Uuid, StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(versionless.AsSpan(Uuid.Length), "D", out var guid))
             {
                 return Uuid + guid.ToString("D");
             }
