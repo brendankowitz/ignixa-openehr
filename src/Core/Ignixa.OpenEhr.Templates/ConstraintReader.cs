@@ -235,11 +235,7 @@ internal static class ConstraintReader
 
     private static string ShareName(XElement element, string name)
     {
-        if (element.Document?.Annotation<Dictionary<string, string>>() is not { } names)
-        {
-            return name;
-        }
-
+        var names = ParseScope.Of(element).Names;
         if (names.TryGetValue(name, out var shared))
         {
             return shared;
