@@ -22,12 +22,14 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// reads, and the connection comes from the same resolver the store uses. SQL errors and cancellation propagate;
 /// only a query outside the supported subset, a stored value that cannot be compared, ordered or aggregated exactly
 /// (see <see cref="AqlUnsupportedValue"/>), or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
-/// reported as <see cref="AqlExecutionResult.NotSupported"/>. The class is stateless and thread-safe.
+/// reported as <see cref="AqlExecutionResult.NotSupported"/>. An admission timeout is reported as
+/// <see cref="AqlExecutionResult.Busy"/>. Each thread-safe executor instance shares its admission limits across callers.
 /// </remarks>
 public sealed class SqlServerAqlExecutor : IAqlExecutor
 {
     private readonly Func<TenantId, string> _connectionStringResolver;
     private readonly SqlServerAqlOptions _options;
+    private readonly AqlAdmissionLimiter _admissionLimiter;
 
     /// <summary>Initializes a new instance of the <see cref="SqlServerAqlExecutor"/> class.</summary>
     /// <param name="connectionStringResolver">Resolves a tenant's connection string; never called for the default tenant.</param>
@@ -37,6 +39,8 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         ArgumentNullException.ThrowIfNull(connectionStringResolver);
         _connectionStringResolver = connectionStringResolver;
         _options = options ?? new SqlServerAqlOptions();
+        _admissionLimiter = new AqlAdmissionLimiter(
+            _options.MaxConcurrentQueries, _options.MaxConcurrentQueriesPerTenant, _options.AdmissionWaitTimeout);
     }
 
     /// <inheritdoc />
@@ -69,6 +73,14 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         {
             return new AqlExecutionResult.NotSupported(
                 $"The requested {take} rows exceed the configured limit of {_options.MaxRows} rows. Ask for at most {_options.MaxRows} and page through the rest.");
+        }
+
+        // Keep the lease through compilation and disposal of the reader, command, and connection.
+        using IDisposable? lease = await _admissionLimiter.TryAcquireAsync(tenantId.Value, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (lease is null)
+        {
+            return new AqlExecutionResult.Busy();
         }
 
         CompiledAqlQuery compiled;

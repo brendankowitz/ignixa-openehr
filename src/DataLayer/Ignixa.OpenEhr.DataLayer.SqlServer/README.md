@@ -33,7 +33,7 @@ Separate from output bounds, the SQL compiler checks static shape budgets on eve
 | `MaxConcurrentQueriesPerTenant` | 4 | Active AQL calls for one tenant of that executor |
 | `AdmissionWaitTimeout` | 250 ms | Finite maximum wait for both limits to have capacity (`TimeSpan`) |
 
-These settings are configuration only until executor admission is wired up. Under the admission policy, callers sharing one executor instance share its limits. Separate instances have separate limits, even in the same process, and limits are not coordinated across processes. There is no FIFO guarantee for waiting calls.
+The executor acquires capacity before compiling a query and holds it through SQL execution and cleanup. An admission timeout returns `Busy` without compiling or resolving a connection; caller cancellation propagates. Callers sharing one executor instance share its limits. Separate instances have separate limits, even in the same process, and limits are not coordinated across processes. There is no FIFO guarantee for waiting calls.
 
 ## Migration notes
 
