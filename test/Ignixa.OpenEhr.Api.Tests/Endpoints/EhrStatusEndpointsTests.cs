@@ -454,12 +454,18 @@ public sealed class EhrStatusEndpointsTests
         audit.GetProperty("system_id").GetString().ShouldBe("ignixa-openehr");
     }
 
-    [Fact]
-    public async Task GivenAuditHeaders_WhenAnEhrIsCreated_ThenItsFirstStatusVersionCarriesThem()
+    [Theory]
+    [InlineData("POST")]
+    [InlineData("PUT")]
+    public async Task GivenAuditHeaders_WhenAnEhrIsCreated_ThenItsFirstStatusVersionCarriesThem(string method)
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
-        string ehrId = await client.CreateEhrAsync(Base, Header(OpenEhrAuditHeaders.AuditDetailsHeader, "committer.name=\"Registrar\", description.value=\"Admitted\""));
+        string uri = method == "POST" ? $"{Base}/ehr" : $"{Base}/ehr/{Guid.NewGuid():D}";
+        using HttpResponseMessage create = await client.SendJsonAsync(
+            new HttpMethod(method), uri, null, Header(OpenEhrAuditHeaders.AuditDetailsHeader, "committer.name=\"Registrar\", description.value=\"Admitted\""));
+        create.StatusCode.ShouldBe(HttpStatusCode.Created);
+        string ehrId = create.ETagUid();
 
         using HttpResponseMessage version = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_ehr_status/version");
 
