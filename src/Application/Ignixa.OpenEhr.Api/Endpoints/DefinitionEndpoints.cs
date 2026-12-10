@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using System.Text;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
@@ -33,6 +34,14 @@ internal static class DefinitionEndpoints
     private const string TemplateIdRouteKey = "template_id";
     private const string Xml = "application/xml";
     private const string Json = "application/json";
+
+    // F84: the most UTF-8 bytes a template_id route value may have; a longer one is refused before Medino. It is an Api
+    // constant only until Ibis's p17c adds OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes (the upload-side check);
+    // the route must then read that option, so upload and read share one bound (README, "Definition endpoints").
+    private const int TemplateIdMaxUtf8Bytes = 256;
+
+    private static readonly OpenEhrProblem.Invalid TemplateIdTooLong =
+        new([string.Create(CultureInfo.InvariantCulture, $"template_id exceeds {TemplateIdMaxUtf8Bytes} UTF-8 bytes.")]);
 
     private static readonly string[] TemplatesSegments = ["definition", "template", "adl1.4"];
 
@@ -110,13 +119,19 @@ internal static class DefinitionEndpoints
             : OpenEhrProblemResults.ToResult(result.Problem, OpenEhrProblemContext.None);
     }
 
-    // GET: the stored OPT in the encoding its declaration names, with a matching charset (F53).
+    // GET: the stored OPT in the encoding its declaration names, with a matching charset (F53). A template id over the byte
+    // budget is refused before Medino (F84).
     private static async Task<IResult> GetTemplateAsync(
         [FromRoute(Name = TemplateIdRouteKey)] string templateId,
         TenantContext tenant,
         IMediator mediator,
         CancellationToken cancellationToken)
     {
+        if (Encoding.UTF8.GetByteCount(templateId) > TemplateIdMaxUtf8Bytes)
+        {
+            return OpenEhrProblemResults.ToResult(TemplateIdTooLong, OpenEhrProblemContext.None);
+        }
+
         OpenEhrResult<TemplateDocument> result = await mediator.SendAsync(new GetTemplateQuery(tenant.TenantId, templateId), cancellationToken);
         if (!result.IsSuccess)
         {

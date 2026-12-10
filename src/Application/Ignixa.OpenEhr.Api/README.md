@@ -75,7 +75,11 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | --- | --- |
 | `POST /definition/template/adl1.4` (`application/xml`) | 201, `Location` to the template, body per `Prefer`: none (`return=minimal`, default), `{"template_id": "..."}` (`return=identifier`, JSON) or the OPT (`return=representation`, XML). No `ETag`. 400 not a valid OPT or undecodable, 406 when `Accept` refuses the preferred body (checked before anything is stored), 409 template id taken, 413 over `MaxTemplateUploadBytes`, 415 another content type. |
 | `GET /definition/template/adl1.4` | 200, JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order (`created_timestamp` UTC with milliseconds; a value the store did not record is omitted). |
-| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` (see the encoding rules). 404 unknown id, 406 any `Accept` without XML (web templates are not served). A template id containing `/` cannot be addressed (ASP.NET Core keeps `%2F` encoded in route values). |
+| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` (see the encoding rules). 400 a `template_id` over 256 UTF-8 bytes (`template_id exceeds 256 UTF-8 bytes.`, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 any `Accept` without XML (web templates are not served). A template id containing `/` cannot be addressed (ASP.NET Core keeps `%2F` encoded in route values). |
+
+The 256-byte `template_id` bound (F84) is an Api constant for now. Ibis's p17c adds
+`OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes` with the upload-side check; this route must then read that option
+so upload and read share one configured bound (tracked follow-up).
 
 Template upload is authenticated and tenant-authorized like every tenant route; it is never anonymous.
 
