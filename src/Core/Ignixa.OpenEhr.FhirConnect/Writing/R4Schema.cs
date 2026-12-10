@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Runtime.CompilerServices;
 using Ignixa.Abstractions;
 using Ignixa.Specification.Generated;
 
@@ -22,6 +23,7 @@ internal static class R4Schema
     public const string SimpleQuantityProfile = CoreDefinitions + "SimpleQuantity";
 
     private static readonly R4CoreSchemaProvider Provider = new();
+    private static readonly ConditionalWeakTable<IType, Dictionary<string, (FhirElement Element, string Type)>> WireFields = new();
 
     /// <summary>Returns whether <paramref name="name"/> is a concrete (non-abstract) R4 resource type.</summary>
     public static bool IsConcreteResource(string name) =>
@@ -41,21 +43,26 @@ internal static class R4Schema
     /// </summary>
     public static (FhirElement Element, string Type)? ElementForJsonKey(string definitionPath, string key)
     {
-        foreach (var element in Elements(definitionPath))
+        if (definitionPath.Length == 0 || Provider.GetTypeDefinition(definitionPath) is not { } definition)
         {
-            if (!element.IsChoice && element.Name == key)
-            {
-                return (element, element.Types[0]);
-            }
-
-            if (element.IsChoice && key.StartsWith(element.Name, StringComparison.Ordinal)
-                && element.Types.FirstOrDefault(type => element.JsonKey(type) == key) is { } type)
-            {
-                return (element, type);
-            }
+            return null;
         }
 
-        return null;
+        // Cache only schema definitions and their wire names, never a caller's unknown keys.
+        var fields = WireFields.GetValue(definition, static schema =>
+        {
+            Dictionary<string, (FhirElement, string)> result = new(StringComparer.Ordinal);
+            foreach (var field in schema.Children.OrderBy(child => child.Order).Select(ToElement))
+            {
+                foreach (var type in field.Types)
+                {
+                    result.TryAdd(field.JsonKey(type), (field, type));
+                }
+            }
+
+            return result;
+        });
+        return fields.TryGetValue(key, out var match) ? match : null;
     }
 
     /// <summary>Returns whether values of <paramref name="type"/> are JSON primitives (<c>xhtml</c> included).</summary>

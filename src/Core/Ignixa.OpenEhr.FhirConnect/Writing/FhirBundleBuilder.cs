@@ -66,16 +66,17 @@ public sealed class FhirBundleBuilder
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(origin);
         EnsureOpen();
+        var copy = new SuppliedResourceProjection(origin, _issues).CopyResource(resource);
         JsonNode? type;
         try
         {
-            type = resource["resourceType"];
+            type = copy["resourceType"];
         }
         catch (ArgumentException)
         {
             // JsonObject materializes its member dictionary on first lookup and rejects duplicate names.
             // JsonElement can still enumerate the original top-level fields without choosing a duplicate.
-            var raw = JsonSerializer.SerializeToElement(resource);
+            var raw = JsonSerializer.SerializeToElement(copy);
             if (BundleReferenceIntegrity.OmittedClaims(raw, logicalId, fullUrl) is not { } claims)
             {
                 _withheld = true;
@@ -93,7 +94,6 @@ public sealed class FhirBundleBuilder
             throw new ArgumentException("The resource has no resourceType.", nameof(resource));
         }
 
-        var copy = (JsonObject)resource.DeepClone();
         var assignedId = ValidLogicalId(logicalId, origin, resourceType);
         if (logicalId is not null && assignedId is null)
         {
