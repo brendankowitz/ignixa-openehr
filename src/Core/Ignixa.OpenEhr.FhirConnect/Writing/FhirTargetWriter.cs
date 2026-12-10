@@ -256,7 +256,7 @@ public sealed class FhirTargetWriter
         EnsureWritable();
         var carriesSecurity = CarriesSecurity(target.Node, value, fhirType);
         return Atomically(target, () => SetValueCore(target, fhirType, value, primitiveElement)
-            && (!carriesSecurity || HasSuppliedLabels()), carriesSecurity);
+            && (!carriesSecurity || HasSuppliedLabels()) && WroteLabel(), carriesSecurity);
 
         bool HasSuppliedLabels()
         {
@@ -266,6 +266,11 @@ public sealed class FhirTargetWriter
             return meta?["security"] is not JsonArray labels || (labels.Count > 0 && labels.All(CommittedSecurityLabel.HasContent))
                 || Refuse(WriteFailure.Schema("a supplied security label is empty"), target);
         }
+
+        // At a label, or below a security selector, the same no-op would report a label write that wrote nothing.
+        // Merely resolving such a target carries no obligation; a write through it does.
+        bool WroteLabel() => target.Node.Populated || !IsSecurityTarget(target.Node)
+            || Refuse(WriteFailure.Schema("an empty value does not write the security label"), target);
     }
 
     /// <summary>
