@@ -42,11 +42,11 @@ internal static class ConstraintValue
 
     public static (string Code, string Message)? Check(
         object value, CObject constraint, Action<long> spendWork, bool acceptPatternText = false,
-        Action<string>? observeOptText = null) =>
+        Action<string>? observeOptText = null, TemplateValidationOptions? options = null) =>
         (constraint, value) switch
         {
             (CPrimitiveObject primitive, _) => CheckPrimitive(value, primitive.Item, spendWork, acceptPatternText, observeOptText),
-            (CCodePhrase { ReferenceSetUri: not null }, _) => Unsupported("Terminology reference sets require an external terminology service."),
+            (CCodePhrase { ReferenceSetUri: not null } reference, RmCodePhrase code) => CheckReference(reference, code, spendWork, options),
             (CCodePhrase codes, RmCodePhrase code) => CheckCode(codes, code, spendWork),
             (CDvQuantity quantity, DvQuantity dv) => CheckQuantity(quantity, dv, spendWork),
             (CDvOrdinal ordinal, DvOrdinal dv) => CheckOrdinal(ordinal, dv, spendWork),
@@ -252,6 +252,83 @@ internal static class ConstraintValue
         {
             return null;
         }
+    }
+
+    private static (string Code, string Message)? CheckReference(
+        CCodePhrase constraint, RmCodePhrase value, Action<long> spendWork, TemplateValidationOptions? options)
+    {
+        if (constraint.Reference is not { } reference)
+        {
+            return Unsupported("The code reference set has an unrecognized form.");
+        }
+
+        var codeReferences = options?.CodeReferenceMembership;
+        if (reference.IsValueSet && codeReferences is null && options?.ValueSetMembershipPolicy != ValueSetMembershipPolicy.LexicalOnly)
+        {
+            return Unsupported("A membership provider is required to validate the code reference set.");
+        }
+
+        if (CheckCode(constraint, value, spendWork) is { } failure)
+        {
+            return failure;
+        }
+
+        // CheckCode has established that both strings are non-empty.
+        var terminology = value.TerminologyId!.Value!;
+        var code = value.CodeString!;
+        if (!(TextWork.EqualsOrdinal(terminology, reference.Name, spendWork)
+            || (reference.IsValueSet && TextWork.EqualsOrdinal(terminology, reference.Text, spendWork))))
+        {
+            return ("code-phrase", "The terminology does not match the code reference set.");
+        }
+
+        spendWork(TextWork.Units(code));
+        if (!IsFhirCode(code))
+        {
+            return ("code-phrase", "The code is not a well-formed code.");
+        }
+
+        if (codeReferences is null)
+        {
+            return null;
+        }
+
+        // The host receives the reference and both instance strings, so their length is paid before the call.
+        spendWork(1 + TextWork.Units(reference.Text) + TextWork.Units(terminology) + TextWork.Units(code));
+        return codeReferences.Contains(reference, terminology, code) switch
+        {
+            CodeMembership.Member => null,
+            CodeMembership.NotMember => ("code-phrase", "The code is not a member of the code reference set."),
+            _ => Unsupported("The code reference set membership could not be determined."),
+        };
+    }
+
+    // Mirrors the FHIR code grammar: no leading, trailing or repeated spaces; no whitespace other than U+0020.
+    private static bool IsFhirCode(string code)
+    {
+        var previousSpace = true;
+        foreach (var character in code)
+        {
+            if (character == ' ')
+            {
+                if (previousSpace)
+                {
+                    return false;
+                }
+
+                previousSpace = true;
+            }
+            else if (char.IsWhiteSpace(character) || char.IsControl(character))
+            {
+                return false;
+            }
+            else
+            {
+                previousSpace = false;
+            }
+        }
+
+        return code.Length != 0 && !previousSpace;
     }
 
     private static (string Code, string Message)? CheckCode(CCodePhrase constraint, RmCodePhrase value, Action<long> spendWork) =>

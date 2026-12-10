@@ -37,6 +37,7 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
         composition.Context ??= new EventContext();
         composition.Context.StartTime = Copy(context.StartTime, root.Path.Child("context/start_time"));
         composition.Context.Setting = Copy(context.Setting, root.Path.Child("context/setting"));
+        composition.Context.HealthCareFacility ??= Copy(context.HealthCareFacility, root.Path.Child("context/health_care_facility"));
 
         if (!issues.Truncated)
         {
