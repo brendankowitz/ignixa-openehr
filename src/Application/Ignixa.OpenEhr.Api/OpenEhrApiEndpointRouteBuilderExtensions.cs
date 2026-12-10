@@ -49,5 +49,6 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
         group.MapDefinitionEndpoints();
         group.MapEhrEndpoints();
         group.MapEhrStatusEndpoints();
+        group.MapCompositionEndpoints();
     }
 }
