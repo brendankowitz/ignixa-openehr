@@ -234,29 +234,77 @@ public abstract class VersionedObjectStoreContractTests : OpenEhrStoreContractTe
         stored.PrecedingVersionUid!.Value.ShouldBe(VersionText(compositionUid, 1));
     }
 
-    // {uid} stands for the stored composition's object id, so a selector is malformed only in the way its case names.
+    // {uid} stands for the object id the selector names, so a selector is malformed only in the way its case names.
+    public static TheoryData<string?> MalformedSelectors { get; } = new()
+    {
+        null,
+        string.Empty,
+        "not an OBJECT_VERSION_ID",
+        "{uid}::test-system",
+        "{uid}::test-system::1::1",
+        "{uid}::test-system::0",
+        "{uid}::test-system::01",
+        "{uid}::test-system::1.1",
+        "{uid}::test system::1",
+        "::test-system::1",
+    };
+
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("not an OBJECT_VERSION_ID")]
-    [InlineData("{uid}::test-system")]
-    [InlineData("{uid}::test-system::1::1")]
-    [InlineData("{uid}::test-system::0")]
-    [InlineData("{uid}::test-system::01")]
-    [InlineData("{uid}::test-system::1.1")]
-    [InlineData("{uid}::test system::1")]
-    [InlineData("::test-system::1")]
+    [MemberData(nameof(MalformedSelectors))]
     public async Task GivenSelectorThatIsNotAValidObjectVersionId_WhenGetVersionIsCalled_ThenThrowsArgumentException(string? value)
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();
         EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
         var compositionUid = Guid.NewGuid();
         await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
-        var selector = new ObjectVersionId { Value = value?.Replace("{uid}", compositionUid.ToString("D"), StringComparison.Ordinal) };
+        ObjectVersionId selector = Selector(value, compositionUid);
 
         await Should.ThrowAsync<ArgumentException>(
             () => stores.VersionedObjects.GetVersionAsync(Tenant1, ehr.EhrId, selector, CancellationToken.None));
     }
+
+    // The selector is validated before anything is looked up, so the EHR having no such object is no reason to answer null.
+    [Theory]
+    [MemberData(nameof(MalformedSelectors))]
+    public async Task GivenSelectorThatIsNotAValidObjectVersionIdAndNoSuchObjectInTheEhr_WhenGetVersionIsCalled_ThenThrowsArgumentException(
+        string? value)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        ObjectVersionId selector = Selector(value, Guid.NewGuid());
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.VersionedObjects.GetVersionAsync(Tenant1, ehr.EhrId, selector, CancellationToken.None));
+    }
+
+    // The tenant has data, but not this EHR.
+    [Theory]
+    [MemberData(nameof(MalformedSelectors))]
+    public async Task GivenSelectorThatIsNotAValidObjectVersionIdAndNoSuchEhr_WhenGetVersionIsCalled_ThenThrowsArgumentException(string? value)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        _ = await CreateEhrAsync(stores, Tenant1);
+        ObjectVersionId selector = Selector(value, Guid.NewGuid());
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.VersionedObjects.GetVersionAsync(Tenant1, Guid.NewGuid(), selector, CancellationToken.None));
+    }
+
+    // The tenant has no data at all.
+    [Theory]
+    [MemberData(nameof(MalformedSelectors))]
+    public async Task GivenSelectorThatIsNotAValidObjectVersionIdAndATenantWithoutData_WhenGetVersionIsCalled_ThenThrowsArgumentException(
+        string? value)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        ObjectVersionId selector = Selector(value, Guid.NewGuid());
+
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.VersionedObjects.GetVersionAsync(Tenant1, Guid.NewGuid(), selector, CancellationToken.None));
+    }
+
+    private static ObjectVersionId Selector(string? value, Guid objectId) =>
+        new() { Value = value?.Replace("{uid}", objectId.ToString("D"), StringComparison.Ordinal) };
 
     // Each is a valid OBJECT_VERSION_ID, but no stored version can have it: stored object ids are lower-case D-form UUIDs
     // and only trunk versions are stored.
