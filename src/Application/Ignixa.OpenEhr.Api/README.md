@@ -105,8 +105,8 @@ tenant's templates is returned whatever they say. Supporting them is a tracked f
 Canonical JSON only (`application/json` in and out): an `Accept` without JSON is 406, another request content type is
 415. `DELETE` composition does not check `Accept`: its 204 has no body and the spec gives it no `Accept` parameter
 (its errors are JSON, as every error is). Every endpoint below is under both tenant bases with the tenant policy, and
-every write takes the
-`openehr-version` and `openehr-audit-details` headers as its audit (see [Headers](#headers)). Problems follow the
+every write but a contribution takes the `openehr-version` and `openehr-audit-details` headers as its audit (see
+[Headers](#headers)); a contribution's audits are in its body and those headers are ignored there. Problems follow the
 table on `OpenEhrProblem` through `OpenEhrProblemResults`.
 
 | Endpoint | Answer |
@@ -122,14 +122,19 @@ table on `OpenEhrProblem` through `OpenEhrProblemResults`.
 | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
 | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
 | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400, a content error (a version's content breaks an RM rule or its template) 422, each error prefixed with its `versions[i]`. |
+| `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
 
 - **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
   `ORIGINAL_VERSION` (its `contribution` an OBJECT_REF to the CONTRIBUTION, `lifecycle_state` coded in the openEHR
-  terminology), `VERSIONED_COMPOSITION`, `VERSIONED_EHR_STATUS` and `REVISION_HISTORY`. Every OBJECT_REF is in the
+  terminology), `VERSIONED_COMPOSITION`, `VERSIONED_EHR_STATUS`, `REVISION_HISTORY` and `CONTRIBUTION` (`uid`,
+  `versions` as OBJECT_REFs whose `id` is the version's OBJECT_VERSION_ID and whose `type` is `COMPOSITION` or
+  `EHR_STATUS`, and the committed `audit`). Every OBJECT_REF is in the
   `local` namespace. The EHR resource has `system_id`, `ehr_id`, `ehr_status` (an OBJECT_REF whose id is the latest
   EHR_STATUS version uid, as the spec's 1.1 schema has it) and `time_created`. Only the `return=identifier` body
   (`ResourceIdentifier`, the spec's `Identifier` schema) is not an RM type.
-- **Route identifiers.** `ehr_id` and a versioned object uid (`PUT` composition, `versioned_composition`) must be a
+- **Route identifiers.** `ehr_id`, a versioned object uid (`PUT` composition, `versioned_composition`) and a
+  `contribution_uid` must be a
   UUID in its canonical hyphenated form (else 400, naming the parameter); a version uid (`ehr_status/{version_uid}`,
   `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400). `uid_based_id` on the composition read
   is passed on as text: the Application reads either form.
@@ -140,6 +145,34 @@ table on `OpenEhrProblem` through `OpenEhrProblemResults`.
 - **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
   `time_committed` are written to the millisecond with their offset. A composition's first commit is always strictly
   after its EHR's creation, so the two never share an instant.
+
+### Contributions
+
+The body is the spec's `NewContribution`, read as strictly as `OpenEhrJson` reads RM objects (`ContributionRequest`):
+a JSON object with only the spec's attributes, each at most once (`null` is absent), every RM value in it read by
+`OpenEhrJson` at its static type.
+
+- `uid` (optional): a HIER_OBJECT_ID whose value is a bare UUID (else 400, `uid is not a contribution uid ...`, without
+  the value); none, and the server mints one. `versions` and `audit` are required (400 when absent).
+- Each of `versions[]` (UPDATE_VERSION): `preceding_version_uid` (OBJECT_VERSION_ID), `lifecycle_state`
+  (DV_CODED_TEXT), `data` (COMPOSITION or EHR_STATUS with its `_type`; none for a delete) and `commit_audit`. The
+  `commit_audit.change_type` decides the operation (249 create, 250/251/252 update, 523 delete; the Application's
+  rules). A `signature` or non-empty `attestations` is 400 (`versions[i].signature is not supported.`): the server does
+  not keep them and will not drop them silently.
+- `audit` and each `commit_audit` (UPDATE_AUDIT): `change_type`, `description`, `committer`, and optionally
+  `system_id` and `time_committed`.
+- `_type` is optional; when given it must be `CONTRIBUTION`, `UPDATE_VERSION` or `ORIGINAL_VERSION`, and `UPDATE_AUDIT` or
+  `AUDIT_DETAILS` for the audits (the spec asks servers to accept both).
+- Anything else (malformed JSON, another JSON kind, an unknown or repeated attribute, an RM value that is not canonical
+  JSON) is 400 `The request body is not canonical JSON for a CONTRIBUTION (at <path>).`, the path naming the attribute
+  as `OpenEhrJsonContent` does (names and indices, never a value). The first problem found is the answer.
+- **System ids (F44).** The server stamps the tenant's system id and the commit time on every audit. A client
+  `system_id` (`audit.system_id`, `versions[i].commit_audit.system_id`) is checked at the boundary by the rule
+  configured system ids follow (`ConfiguredSystemIdProvider`: a `HierObjectId` that parses, with no `::` extension, so
+  a UUID, ISO OID or INTERNET_ID), through the same public Rm check. A malformed one is 400 naming the field
+  (`audit.system_id is not a system id (a UID with no '::' extension).`), never the value; a well-formed id of another
+  system is accepted and replaced by the tenant's. A client `time_committed` must be a canonical DV_DATE_TIME and is
+  replaced too.
 
 ## Headers
 
@@ -235,11 +268,17 @@ parses client XML answers the client's errors itself (template upload: the Appli
   `contributions`, `compositions`, `directory` and `folders` are not in the spec's schema and are omitted too.
 - `return=identifier` answers `{"uid": "..."}`, the spec's `Identifier` schema (and the overview's "Prefer only
   identifier"), for every EHR API write: the EHR id for an EHR create, the version uid otherwise.
-- A malformed `ehr_id`, versioned object uid or version uid is 400, also on reads whose spec lists only 200 and 404: it
-  is a malformed request URL, which the spec's 400 covers.
+- A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists
+  only 200 and 404: it is a malformed request URL, which the spec's 400 covers.
 - The `openehr-item-tag` and `openehr-version-item-tag` headers and the `/tags` routes are not supported; the item-tag
-  request headers are ignored. `/directory` and `/contribution` are not mapped here (a later sub-task maps
-  `/contribution`).
+  request headers are ignored. `/directory` is not mapped.
+- `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
+  than accepted, since the server keeps neither. A version's attributes are the spec's UPDATE_VERSION ones, also under
+  `_type: ORIGINAL_VERSION`: the ORIGINAL_VERSION-only `uid`, `contribution` and `other_input_version_uids` are 400.
+  The spec marks `lifecycle_state`, `commit_audit` and each audit's `change_type` and `committer` required; absent, they
+  take the Application's defaults (lifecycle `532`, committer `DefaultCommitterName`, contribution change type `249`),
+  except a version's change type, which decides the operation and is 400 when absent. A client `system_id` is
+  validated, then replaced by the tenant's (the spec: "when provided, it will be validated").
 - `GET /ehr/{ehr_id}` and `GET /ehr?subject_id=...` answer without `ETag` or `Last-Modified`, as their spec responses
   define none.
 - The VERSIONED_COMPOSITION, VERSIONED_EHR_STATUS and REVISION_HISTORY reads (`versioned_*/{...}` and

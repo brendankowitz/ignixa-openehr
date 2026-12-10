@@ -1,0 +1,110 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Api.Content;
+using Ignixa.OpenEhr.Api.ContentNegotiation;
+using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Api.Headers;
+using Ignixa.OpenEhr.Api.Tenancy;
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.Contributions;
+using Medino;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing;
+
+namespace Ignixa.OpenEhr.Api.Endpoints;
+
+/// <summary>
+/// The CONTRIBUTION endpoints of the EHR API (ITS-REST 1.1.0, specifications-ITS-REST commit
+/// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>ehr-validation.openapi.yaml</c>): commit and read. Canonical JSON
+/// only. A contribution carries its audits in its body, so the <c>openehr-version</c> and <c>openehr-audit-details</c>
+/// headers are not read here.
+/// </summary>
+internal static class ContributionEndpoints
+{
+    private const string Json = "application/json";
+    private const string ContributionSegment = "contribution";
+
+    /// <summary>Maps <c>POST /ehr/{ehr_id}/contribution</c> and <c>GET /ehr/{ehr_id}/contribution/{contribution_uid}</c>.</summary>
+    public static void MapContributionEndpoints(this RouteGroupBuilder group)
+    {
+        string contributions = $"/ehr/{{{EhrRouteParameters.EhrId}}}/{ContributionSegment}";
+        group.MapPost(contributions, CommitContributionAsync).WithOpenEhrMediaTypes([Json], [Json]);
+        group.MapGet($"{contributions}/{{{EhrRouteParameters.ContributionUid}}}", GetContributionAsync).WithOpenEhrMediaTypes([], [Json]);
+    }
+
+    // POST: 201 with the contribution's Location and its uid as the ETag (the spec's ETag_CONTRIBUTION); the body follows
+    // Prefer. It has no If-Match, so a stale preceding version is 409 without an ETag (OpenEhrProblemContext.None).
+    private static async Task<IResult> CommitContributionAsync(
+        [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
+        if (!ehrId.IsSuccess)
+        {
+            return Problem(ehrId.Problem);
+        }
+
+        OpenEhrResult<ContributionRequest> request = ContributionRequest.Parse(await OpenEhrJsonContent.ReadBodyAsync(context.Request, cancellationToken));
+        if (!request.IsSuccess)
+        {
+            return Problem(request.Problem);
+        }
+
+        OpenEhrResult<ContributionView> result = await mediator.SendAsync(
+            new CommitContributionCommand(tenant.TenantId, ehrId.Value, request.Value.Versions, request.Value.Audit, request.Value.Uid),
+            cancellationToken);
+
+        return result.IsSuccess ? Created(context, result.Value) : Problem(result.Problem);
+    }
+
+    private static async Task<IResult> GetContributionAsync(
+        [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
+        [FromRoute(Name = EhrRouteParameters.ContributionUid)] string contributionUidText,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
+        if (!ehrId.IsSuccess)
+        {
+            return Problem(ehrId.Problem);
+        }
+
+        OpenEhrResult<Guid> contributionUid = EhrRouteParameters.Uuid(contributionUidText, EhrRouteParameters.ContributionUid);
+        if (!contributionUid.IsSuccess)
+        {
+            return Problem(contributionUid.Problem);
+        }
+
+        OpenEhrResult<ContributionView> result = await mediator.SendAsync(
+            new GetContributionQuery(tenant.TenantId, ehrId.Value, contributionUid.Value), cancellationToken);
+
+        return result.IsSuccess ? OpenEhrJsonContent.Result(OpenEhrRmResources.Contribution(result.Value)) : Problem(result.Problem);
+    }
+
+    private static IResult Created(HttpContext context, ContributionView contribution)
+    {
+        string uid = contribution.Uid.ToString("D");
+        OpenEhrPrefer prefer = OpenEhrPrefer.From(context.Request);
+        context.Response.Headers.ETag = OpenEhrETag.Weak(uid);
+        context.Response.Headers.Location = OpenEhrLocation.For(context, "ehr", contribution.EhrId.ToString("D"), ContributionSegment, uid);
+        prefer.SetPreferenceApplied(context.Response);
+
+        return prefer.Return switch
+        {
+            OpenEhrReturnPreference.Identifier => TypedResults.Json(new ResourceIdentifier(uid), statusCode: StatusCodes.Status201Created),
+            OpenEhrReturnPreference.Representation => OpenEhrJsonContent.Result(OpenEhrRmResources.Contribution(contribution), StatusCodes.Status201Created),
+            _ => TypedResults.StatusCode(StatusCodes.Status201Created),
+        };
+    }
+
+    private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
+}

@@ -8,6 +8,7 @@ using System.Net;
 using System.Text.Json;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
@@ -56,12 +57,16 @@ public sealed class EhrTenancyTests
         statuses.Add(await StatusAsync(client, HttpMethod.Get, $"{TenantTwo}/ehr/{ehrId}/versioned_composition/{objectUid}/revision_history", null, token));
         statuses.Add(await StatusAsync(client, HttpMethod.Get, $"{TenantTwo}/ehr/{ehrId}/versioned_composition/{objectUid}/version", null, token));
         statuses.Add(await StatusAsync(client, HttpMethod.Get, $"{TenantTwo}/ehr/{ehrId}/versioned_composition/{objectUid}/version/{first}", null, token));
+        using HttpResponseMessage contribution = await client.SendJsonAsync(
+            HttpMethod.Post, $"{TenantTwo}/ehr/{ehrId}/contribution", Contributions.Body([Contributions.Create(Compositions.Evaluation)]), token);
+        statuses.Add(contribution.StatusCode);
+        statuses.Add(await StatusAsync(client, HttpMethod.Get, $"{TenantTwo}/ehr/{ehrId}/contribution/{contribution.ETagUid()}", null, token));
 
         statuses.ShouldBe(
         [
             HttpStatusCode.Created, HttpStatusCode.OK, HttpStatusCode.NotFound, HttpStatusCode.OK, HttpStatusCode.NoContent,
             HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.NoContent,
-            HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK,
+            HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.OK,
         ]);
         update.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         object[] sent = [.. requests];
@@ -87,6 +92,8 @@ public sealed class EhrTenancyTests
             typeof(GetRevisionHistoryQuery),
             typeof(GetVersionQuery),
             typeof(GetVersionQuery),
+            typeof(CommitContributionCommand),
+            typeof(GetContributionQuery),
         ]);
         sent.Select(TenantOf).ShouldAllBe(tenant => tenant == new TenantId(2));
     }
@@ -105,6 +112,9 @@ public sealed class EhrTenancyTests
         string statusUid = status.ETagUid();
         string first = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation, TenantOne, token);
         string objectUid = ObjectIdOf(first);
+        using HttpResponseMessage contribution = await client.SendJsonAsync(
+            HttpMethod.Post, $"{TenantOne}/ehr/{ehrId}/contribution", Contributions.Body([Contributions.Create(Compositions.EvaluationRevised)]), token);
+        string contributionUid = contribution.ETagUid();
 
         // Writes in tenant 2 first, so the reads in tenant 1 below also show that they changed nothing there.
         using HttpResponseMessage compose = await client.SendJsonAsync(HttpMethod.Post, $"{TenantTwo}/ehr/{ehrId}/composition", Compositions.Evaluation, token);
@@ -113,7 +123,9 @@ public sealed class EhrTenancyTests
         using HttpResponseMessage updateComposition = await client.SendJsonAsync(
             HttpMethod.Put, $"{TenantTwo}/ehr/{ehrId}/composition/{objectUid}", Compositions.EvaluationRevised, token, Header("If-Match", $"\"{first}\""));
         using HttpResponseMessage delete = await client.SendJsonAsync(HttpMethod.Delete, $"{TenantTwo}/ehr/{ehrId}/composition/{first}", null, token);
-        foreach (HttpResponseMessage write in new[] { compose, updateStatus, updateComposition, delete })
+        using HttpResponseMessage contribute = await client.SendJsonAsync(
+            HttpMethod.Post, $"{TenantTwo}/ehr/{ehrId}/contribution", Contributions.Body([Contributions.Delete(first)]), token);
+        foreach (HttpResponseMessage write in new[] { compose, updateStatus, updateComposition, delete, contribute })
         {
             (await write.ShouldBeOpenEhrErrorAsync(404)).ShouldBe(OpenEhrProblemResults.EhrNotFoundMessage);
             write.Headers.ETag.ShouldBeNull();
@@ -134,6 +146,7 @@ public sealed class EhrTenancyTests
             $"ehr/{ehrId}/versioned_composition/{objectUid}/revision_history",
             $"ehr/{ehrId}/versioned_composition/{objectUid}/version",
             $"ehr/{ehrId}/versioned_composition/{objectUid}/version/{first}",
+            $"ehr/{ehrId}/contribution/{contributionUid}",
         ];
         foreach (string read in reads)
         {
@@ -161,6 +174,8 @@ public sealed class EhrTenancyTests
     [InlineData("POST", "ehr")]
     [InlineData("GET", "ehr/7d44b88c-4199-4bad-97dc-d78268e01398/ehr_status")]
     [InlineData("DELETE", "ehr/7d44b88c-4199-4bad-97dc-d78268e01398/composition/8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1")]
+    [InlineData("POST", "ehr/7d44b88c-4199-4bad-97dc-d78268e01398/contribution")]
+    [InlineData("GET", "ehr/7d44b88c-4199-4bad-97dc-d78268e01398/contribution/0826851c-c4c2-4d61-92b9-410fb8275ff0")]
     public async Task GivenNoTokenOrATokenForAnotherTenant_WhenAnEhrEndpointIsCalled_Then401Or403AndNothingIsSent(string method, string path)
     {
         ConcurrentQueue<object> requests = new();

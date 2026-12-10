@@ -65,13 +65,26 @@ public static partial class OpenEhrJsonContent
         return new OpenEhrBytesResult(OpenEhrJson.SerializeToUtf8Bytes(rmObject), ContentType, statusCode);
     }
 
-    private static async Task<byte[]> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// Reads the request body as bytes within the server's request body limit (<see cref="IHttpMaxRequestBodySizeFeature"/>),
+    /// for a body that is not one RM object (a CONTRIBUTION envelope).
+    /// </summary>
+    /// <exception cref="BadHttpRequestException">As for <see cref="ReadAsync{T}"/>.</exception>
+    internal static async Task<byte[]> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         long limit = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize ?? Array.MaxLength - 1;
 
         return await OpenEhrRequestBody.ReadAsync(request, Math.Min(limit, Array.MaxLength - 1), cancellationToken)
             ?? throw new BadHttpRequestException("The request body is larger than the server accepts.", StatusCodes.Status413PayloadTooLarge);
     }
+
+    /// <summary>
+    /// The problem for a body that is not canonical JSON for <paramref name="rmTypeName"/>: a fixed message and the
+    /// location <paramref name="jsonPath"/> names (a JSONPath from <c>$</c>), as attribute names and list indices only,
+    /// never a value.
+    /// </summary>
+    internal static OpenEhrProblem.Invalid NotCanonical(string rmTypeName, string jsonPath) =>
+        new([$"The request body is not canonical JSON for a {rmTypeName} (at {SafePath(jsonPath)})."]);
 
     private static OpenEhrResult<T> Deserialize<T>(byte[] body)
         where T : class
@@ -82,8 +95,7 @@ public static partial class OpenEhrJsonContent
         }
         catch (OpenEhrJsonException exception)
         {
-            return new OpenEhrProblem.Invalid(
-                [$"The request body is not canonical JSON for a {RmTypeName<T>()} (at {SafePath(exception.JsonPath)})."]);
+            return NotCanonical(RmTypeName<T>(), exception.JsonPath);
         }
     }
 

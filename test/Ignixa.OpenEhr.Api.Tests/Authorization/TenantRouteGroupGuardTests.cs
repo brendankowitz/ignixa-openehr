@@ -94,6 +94,8 @@ public sealed class TenantRouteGroupGuardTests
             "GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/revision_history",
             "GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version",
             "GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version/{version_uid}",
+            "POST /ehr/{ehr_id}/contribution",
+            "GET /ehr/{ehr_id}/contribution/{contribution_uid}",
         ];
 
         (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);

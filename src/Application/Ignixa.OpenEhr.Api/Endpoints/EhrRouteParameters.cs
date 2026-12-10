@@ -20,6 +20,7 @@ internal static class EhrRouteParameters
     public const string VersionUid = "version_uid";
     public const string UidBasedId = "uid_based_id";
     public const string VersionedObjectUid = "versioned_object_uid";
+    public const string ContributionUid = "contribution_uid";
 
     /// <summary>
     /// Reads a UUID in its canonical hyphenated form (<c>8-4-4-4-12</c> hexadecimal digits, either case), the form this

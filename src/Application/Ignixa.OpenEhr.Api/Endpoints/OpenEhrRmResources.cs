@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
@@ -79,6 +80,31 @@ internal static class OpenEhrRmResources
         Uid = new HierObjectId { Value = versionedObject.Uid.ToString("D") },
         OwnerId = EhrRef(versionedObject.EhrId),
         TimeCreated = DateTime(versionedObject.TimeCreated),
+    };
+
+    /// <summary>
+    /// The CONTRIBUTION (spec schema <c>Contribution</c>): <c>uid</c>, <c>versions</c> (an OBJECT_REF per committed version,
+    /// <c>id</c> its OBJECT_VERSION_ID and <c>type</c> the type of its content, <c>COMPOSITION</c> or <c>EHR_STATUS</c>, as
+    /// the spec's example has it) and <c>audit</c>.
+    /// </summary>
+    public static Contribution Contribution(ContributionView contribution) => new()
+    {
+        Uid = new HierObjectId { Value = contribution.Uid.ToString("D") },
+        Versions =
+        [
+            .. contribution.Versions.Select(version => new ObjectRef
+            {
+                Id = version.Uid,
+                Namespace = LocalNamespace,
+                Type = version.Kind switch
+                {
+                    VersionedObjectKind.Composition => "COMPOSITION",
+                    VersionedObjectKind.EhrStatus => "EHR_STATUS",
+                    _ => throw new InvalidOperationException($"Contribution '{contribution.Uid}' holds a version of an unknown kind; the store is inconsistent."),
+                },
+            }),
+        ],
+        Audit = contribution.Audit,
     };
 
     // Millisecond precision with the offset, as the Application writes time_committed.
