@@ -38,11 +38,11 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// </para>
 /// <para>
 /// The catalog holds at most <see cref="OpenEhrApplicationOptions.TemplateCatalogMaxEntries"/> templates (read when it is
-/// constructed). An entry is held from the moment it has its template: its load has read the store and parsed, and gives
-/// its waiters the template and holds the entry in one step, under the lock (the waiters resume after, on the thread
-/// pool, never under the lock), or upload has warmed it. So every held entry has completed with its template, and a load
-/// still reading or parsing, or still giving its waiters its result, is not held: it does not count toward the bound and
-/// is never evicted, so lookups of it keep sharing it. Holding one template more evicts the
+/// constructed). An entry is held from the moment it has its template: its load has read the store and parsed, and holds
+/// the entry and gives its waiters the template in one step, under the lock (the waiters resume after, on the thread
+/// pool, never under the lock, and find it held), or upload has warmed it. So every held entry has completed with its
+/// template, and a load still reading or parsing is not held: it does not count toward the bound and is never evicted,
+/// so lookups of it keep sharing it. Holding one template more evicts the
 /// least recently used one, an entry being used when a lookup finds it, when its load gets its template, and when it is
 /// warmed (kept or installed); the lookups already waiting on an evicted entry still get its template, and a later lookup
 /// reads the store and parses again. The bookkeeping of use is guarded by a lock held only to update it, never across a
@@ -68,10 +68,10 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
 
     // The held entries (see the remarks), most recently used first, and each held key's node. Guarded by _recencyLock,
     // under which every change to a held entry of _parsed is also made (admission, warming, eviction), as is the
-    // completion of a load with its template, so a key's node names exactly the entry _parsed holds for it, and an entry
-    // of _parsed has completed with a template exactly when it is held. Entries not held (loads still running) are added
-    // to _parsed without the lock, and a load that ends without a template removes its own entry without it: neither is
-    // ever in the list.
+    // completion of a load with its template, so a key's node names exactly the entry _parsed holds for it, and, whenever
+    // the lock is free, an entry of _parsed has completed with a template exactly when it is held. Entries not held
+    // (loads still running) are added to _parsed without the lock, and a load that ends without a template removes its
+    // own entry without it: neither is ever in the list.
     private readonly Lock _recencyLock = new();
     private readonly LinkedList<KeyValuePair<CatalogKey, CatalogEntry>> _recency = new();
     private readonly Dictionary<CatalogKey, LinkedListNode<KeyValuePair<CatalogKey, CatalogEntry>>> _recencyNodes = new();
@@ -241,12 +241,13 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
     private static bool HoldsTemplate(CatalogEntry entry) => entry.IsCompletedSuccessfully && entry.Result is not null;
 
     // The one load of a key: the store read (without any caller's token, see the remarks) and the parse, whose result it
-    // gives the lookups waiting on its entry, load.Task. With a template, it does so under _recencyLock and, in the same
-    // step, holds the entry as the most recently used, unless upload warmed the key while it was loading (the warmed
-    // entry replaced it, and is held instead); so its entry is never held, and never evicted, before its waiters have
-    // their template. Without one, it first removes its own entry, by value so that a newer entry for the key is never
-    // removed, then gives its waiters its result (null, or the failure), and the next lookup loads anew. It never fails:
-    // a failure of the read or the parse is its waiters' result.
+    // gives the lookups waiting on its entry, load.Task. With a template, under _recencyLock, it holds the entry as the
+    // most recently used, unless upload warmed the key while it was loading (the warmed entry replaced it, and is held
+    // instead), then gives its waiters the template; so no other holder of the lock sees its entry held and still
+    // loading (none can evict it before its waiters have their template), and a waiter, resuming as soon as it is given
+    // the template, finds it held. Without one, it first removes its own entry, by value so that a newer entry for the
+    // key is never removed, then gives its waiters its result (null, or the failure), and the next lookup loads anew. It
+    // never fails: a failure of the read or the parse is its waiters' result.
     private async Task LoadAsync(CatalogKey key, TaskCompletionSource<OperationalTemplate?> load)
     {
         Task<OperationalTemplate?> loaded = ReadAndParseAsync(key);
@@ -256,11 +257,12 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
         {
             lock (_recencyLock)
             {
-                load.SetResult(template);
                 if (_parsed.TryGetValue(key, out CatalogEntry? current) && ReferenceEquals(current, load.Task))
                 {
                     Hold(key, load.Task);
                 }
+
+                load.SetResult(template);
             }
         }
         else
@@ -293,8 +295,9 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
 
     // Under _recencyLock, with entry the one _parsed holds for key: makes it the key's held entry, the most recently used,
     // then evicts the least recently used held entries past the bound. The entry just held is first, and the bound is
-    // positive, so it is never the one evicted. Each eviction removes exactly the evicted entry from _parsed; every held
-    // entry has its template, so no running load is ever evicted.
+    // positive, so it is never the one evicted. Each eviction removes exactly the evicted entry from _parsed; every other
+    // held entry has its template (a load gives its waiters its own just after holding it), so no running load is ever
+    // evicted.
     private void Hold(CatalogKey key, CatalogEntry entry)
     {
         if (_recencyNodes.TryGetValue(key, out LinkedListNode<KeyValuePair<CatalogKey, CatalogEntry>>? node))

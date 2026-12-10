@@ -481,8 +481,10 @@ public sealed class TemplateCatalogTests
     }
 
     // Lookups and warms of twice as many templates as the bound race on the thread pool. Whatever the interleaving, each
-    // lookup gets its template, and afterwards at most the bound's number are held: looking each up once more reads the
-    // store for at least the rest.
+    // lookup gets its template, and afterwards exactly the bound's number are held: every template was loaded or warmed,
+    // so the bound was filled, and only eviction past it removes a held entry. Each tenant is then looked up once more
+    // with every store read held, so no lookup that misses can load (and evict) until all have been made: a hit is
+    // answered at once, and the hits are counted before any miss changes what is held.
     [Fact]
     public async Task GivenConcurrentLookupsAndWarmsOfMoreTemplatesThanTheBound_WhenTheyAllEnd_ThenEachGotItsTemplateAndTheBoundHolds()
     {
@@ -509,12 +511,25 @@ public sealed class TemplateCatalogTests
 
         found.ShouldAllBe(template => template != null && template.TemplateId == OpenEhrTestRm.TemplateId);
         int readsBefore = store.Reads.Count;
-        for (int tenant = 1; tenant <= tenants; tenant++)
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Gate = release.Task;
+        var probes = new List<Task<OperationalTemplate?>>(tenants);
+        try
         {
-            (await LookUpAsync(catalog, tenant)).ShouldNotBeNull();
+            for (int tenant = 1; tenant <= tenants; tenant++)
+            {
+                probes.Add(LookUpAsync(catalog, tenant));
+            }
+
+            probes.Count(probe => probe.IsCompletedSuccessfully).ShouldBe(bound);
+        }
+        finally
+        {
+            release.SetResult();
         }
 
-        (store.Reads.Count - readsBefore).ShouldBeGreaterThanOrEqualTo(tenants - bound);
+        (await Task.WhenAll(probes)).ShouldAllBe(template => template != null);
+        (store.Reads.Count - readsBefore).ShouldBe(tenants - bound);
     }
 
     private static TemplateCatalog BoundedCatalog(CountingTemplateStore store, int maxEntries) =>
