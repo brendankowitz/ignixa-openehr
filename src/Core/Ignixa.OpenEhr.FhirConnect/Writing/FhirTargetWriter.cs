@@ -389,6 +389,7 @@ public sealed class FhirTargetWriter
     /// reaches from <paramref name="parent"/> (an empty path names <paramref name="parent"/> itself, a root its resource
     /// type); null when the path does not parse or reaches no populated occurrence. This is FHIRPath
     /// <c>path[0].type().name</c> on the content written so far, which openFHIR's fhirCondition type guard evaluates.
+    /// A pending <paramref name="parent"/> is not content, even when a cast already typed its choice; a resource root is.
     /// </summary>
     internal string? PopulatedTypeAt(FhirWriteTarget parent, string fhirPath)
     {
@@ -399,7 +400,7 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        IEnumerable<WriteNode> nodes = [parent.Node];
+        IEnumerable<WriteNode> nodes = parent.Node.Parent is null || parent.Node.Populated ? [parent.Node] : [];
         foreach (var step in steps)
         {
             nodes = step.Kind switch
