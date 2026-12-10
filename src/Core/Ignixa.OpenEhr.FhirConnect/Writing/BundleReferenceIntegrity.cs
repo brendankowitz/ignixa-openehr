@@ -193,9 +193,10 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 {
                     yield return (key, entry, edge);
                 }
-                else if (_unresolved is not null && Uri.TryCreate(edge.Text, UriKind.Absolute, out _))
+                else if (_unresolved is not null && UriIdentity.HasScheme(edge.Text))
                 {
-                    // Only an absolute reference not claimed in this namespace can resolve outside it.
+                    // Only an absolute reference not claimed in this namespace can resolve outside it. Recognize
+                    // it by its scheme, as a fullUrl is: System.Uri refuses some valid ones, such as file:/path.
                     _unresolved.Add(edge with { ServiceBase = serviceBase });
                 }
             }

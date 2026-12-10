@@ -421,6 +421,42 @@ public class BundleClaimSpellingTests
         }
     }
 
+    [Theory]
+    [InlineData("file:/fixtures/a.json", "file:/fixtures/a.json")]
+    [InlineData("file:/fixtures/a%5Cb.json", "file:/fixtures/a%5Cb.json")]
+    [InlineData("file:///fixtures/a.json", "file:/fixtures/a.json")]
+    [InlineData("file:/fixtures/a.json", "FILE:///fixtures/a.json")]
+    public void GivenAWithheldOuterFileClaim_WhenAnInnerOrSiblingReferenceNamesIt_ThenTheReferenceIsDropped(string claim, string reference)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var session = new WriterSession();
+            var builder = new FhirBundleBuilder(session.Issues);
+            builder.AddEntry(Patient("1", withhold: true), WriterSession.Origin, fullUrl: claim);
+            var source = Source(reference);
+            if (nested)
+            {
+                builder.AddEntry(new JsonObject
+                {
+                    ["resourceType"] = "Bundle", ["type"] = "collection",
+                    ["entry"] = new JsonArray(new JsonObject { ["fullUrl"] = SourceUrl, ["resource"] = source }),
+                }, WriterSession.Origin);
+            }
+            else
+            {
+                builder.AddEntry(source, WriterSession.Origin, fullUrl: SourceUrl);
+            }
+
+            var member = builder.Build()["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!;
+            var observation = nested ? member["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]! : member;
+            observation.AsObject().ContainsKey("subject").ShouldBeFalse($"nested: {nested}");
+            var drop = session.Issues.Where(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && (i.FhirPath?.EndsWith("subject.reference", StringComparison.Ordinal) ?? false))
+                .ShouldHaveSingleItem();
+            (drop.File, drop.Line, drop.Column).ShouldBe(("test.yml", 3, 5));
+            drop.Message.ShouldNotContain("fixtures");
+        }
+    }
+
     private static (JsonObject Observation, List<FhirConnectIssue> Issues) Resolve(bool nested, string withheld, string? live, string reference)
     {
         List<(string, JsonObject)> input = [(withheld, Patient("1", withhold: true)), (SourceUrl, Source(reference))];
