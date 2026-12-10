@@ -240,3 +240,10 @@ does: the Application reports an unparsable OPT as `Invalid`); letting one escap
   `/contribution`).
 - `GET /ehr/{ehr_id}` and `GET /ehr?subject_id=...` answer without `ETag` or `Last-Modified`, as their spec responses
   define none.
+- The VERSIONED_COMPOSITION, VERSIONED_EHR_STATUS and REVISION_HISTORY reads (`versioned_*/{...}` and
+  `.../revision_history`) answer without `ETag` or `Last-Modified` either: their spec responses (`200_VERSIONED_*`,
+  `200_REVISION_HISTORY`) define only `Content-Type`. The ORIGINAL_VERSION reads (`.../version[/{version_uid}]`) carry
+  both.
+- A deleted ORIGINAL_VERSION (lifecycle state `523`) omits `data`, which the spec's `UMOriginalVersionOfComposition`
+  schema lists as required. The RM's `ORIGINAL_VERSION.data` may be empty, and the Application contract
+  (`VersionView.IsDeleted`: a deletion has no content) decides; a client must not expect `data` on a deleted version.
