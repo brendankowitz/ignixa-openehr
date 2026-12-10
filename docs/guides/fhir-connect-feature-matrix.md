@@ -304,7 +304,7 @@ The same gate applies to a contained resource and to an embedded resource such a
 | Direct embedded resource | No entry wrapper | Same identity checks | Same version checks | Same instant checks |
 | Direct contained resource | No entry wrapper | Same identity checks | Omitted under dom-4, including metadata | Omitted under dom-4, including metadata |
 
-Duplicate identity properties in a supplied wrapper or resource do not force the entire enclosing Bundle to disappear. Only that member is omitted; its claimed aliases are used for cleanup, never as evidence of a surviving target.
+An ambiguous member is omitted; its aliases are used only for cleanup. If more than 64 candidate identity combinations are needed for one member, the entire output Bundle is withheld rather than expanding the combinations or releasing entries after incomplete cleanup. This limit applies to outer and nested entries.
 
 ### Conditions (input-side)
 

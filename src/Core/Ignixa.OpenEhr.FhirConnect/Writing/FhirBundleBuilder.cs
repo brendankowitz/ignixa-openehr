@@ -76,7 +76,14 @@ public sealed class FhirBundleBuilder
             // JsonObject materializes its member dictionary on first lookup and rejects duplicate names.
             // JsonElement can still enumerate the original top-level fields without choosing a duplicate.
             var raw = JsonSerializer.SerializeToElement(resource);
-            (_rejected ??= []).AddRange(BundleReferenceIntegrity.OmittedClaims(raw, logicalId, fullUrl));
+            if (BundleReferenceIntegrity.OmittedClaims(raw, logicalId, fullUrl) is not { } claims)
+            {
+                _withheld = true;
+                _issues.Add(WriteFailure.Schema(BundleReferenceIntegrity.ExcessClaims).ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry"));
+                return;
+            }
+
+            (_rejected ??= []).AddRange(claims);
             ReportInvalidEntry("the resource has duplicate members", "Bundle.entry.resource", origin);
             return;
         }
@@ -175,6 +182,11 @@ public sealed class FhirBundleBuilder
             }
 
             ready.Add((entry, state));
+        }
+
+        if (!integrity.CanPublish)
+        {
+            return bundle;
         }
 
         integrity.Prune();

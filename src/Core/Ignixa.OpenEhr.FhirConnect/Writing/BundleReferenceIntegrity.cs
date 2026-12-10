@@ -12,36 +12,61 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity.Entry? enclosing = null)
 {
     private readonly List<Entry> _entries = [];
+    private const int ClaimLimit = 64;
+    internal const string ExcessClaims = "the entry has too many ambiguous identity claims; the Bundle is withheld";
+    private BundleReferenceIntegrity Root => enclosing?.Root ?? this;
+    public bool CanPublish { get; private set; } = true;
     private readonly List<Edge>? _unresolved = enclosing?.AttachNestedScope();
     private readonly HashSet<(string FullUrl, string? Version)> _admitted = [];
 
     public Entry Add(string? type, string? id, BundleFullUrl? fullUrl)
     {
-        var entry = new Entry(type, id, fullUrl, _admitted, issues);
+        var entry = new Entry(type, id, fullUrl, _admitted, issues, Root);
         _entries.Add(entry);
         return entry;
     }
 
     // A duplicate property prevents JsonObject lookup. Enumerate the wire claims for cleanup only;
     // never select one of several spellings as the published identity.
-    public static IEnumerable<(string? Type, string? Id, string? FullUrl)> OmittedClaims(JsonElement resource, string? overrideId, string? fullUrl)
+    public static (string? Type, string? Id, string? FullUrl)[]? OmittedClaims(JsonElement resource, string? overrideId, string? fullUrl) =>
+        Bounded(ResourceClaims(resource, overrideId, [fullUrl]));
+
+    private static IEnumerable<(string? Type, string? Id, string? FullUrl)> ResourceClaims(JsonElement resource, string? overrideId, string?[] urls)
     {
         var types = StringClaims(resource, "resourceType");
         var ids = overrideId is null ? StringClaims(resource, "id") : [overrideId];
-        return from type in types from id in ids select (type, id, fullUrl);
+        return from type in types from id in ids from url in urls select (type, id, url);
     }
 
-    public void AddOmittedWrapper(JsonElement wrapper)
+    public void AddOmittedWrapper(JsonElement wrapper, FhirWriteOrigin origin)
     {
         var urls = StringClaims(wrapper, "fullUrl");
-        var claims = from resource in wrapper.EnumerateObject().Where(p => p.NameEquals("resource")).Select(p => p.Value).DefaultIfEmpty()
-                     from url in urls
-                     from claim in OmittedClaims(resource, null, url)
-                     select claim;
-        foreach (var (type, id, fullUrl) in claims.Distinct())
+        var claims = Bounded(wrapper.EnumerateObject().Where(p => p.NameEquals("resource")).Select(p => p.Value)
+            .DefaultIfEmpty().SelectMany(resource => ResourceClaims(resource, null, urls)));
+        if (claims is null)
+        {
+            if (Root.CanPublish)
+            {
+                issues.Add(WriteFailure.Schema(ExcessClaims).ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry"));
+                Root.CanPublish = false;
+            }
+
+            return;
+        }
+
+        foreach (var (type, id, fullUrl) in claims)
         {
             AddOmitted(type, id, fullUrl);
         }
+
+    }
+
+    // Limit enumeration before deduplication: repeating a resource property cannot restart an
+    // unbounded product. Never prune with a truncated claim set.
+    private static T[]? Bounded<T>(IEnumerable<T> claims)
+    {
+        var sample = claims.Take(ClaimLimit + 1).ToArray();
+        return sample.Length <= ClaimLimit ? sample : null;
     }
 
     public void AddOmitted(string? type, string? id, string? fullUrl) =>
@@ -49,13 +74,13 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     private static string?[] StringClaims(JsonElement obj, string name) => obj.ValueKind == JsonValueKind.Object
         ? [.. obj.EnumerateObject().Where(p => p.NameEquals(name) && p.Value.ValueKind == JsonValueKind.String)
-            .Select(p => p.Value.GetString()).Distinct(StringComparer.Ordinal).DefaultIfEmpty()]
+            .Select(p => p.Value.GetString()).Distinct(StringComparer.Ordinal).Take(ClaimLimit + 1).DefaultIfEmpty()]
         : [null];
 
     // The synthetic header can own edges but never has an entry identity or a publication URL.
     public Entry AddHeader(JsonObject bundle)
     {
-        var header = new Entry(null, null, null, _admitted, issues, bundle) { Recheck = static () => true };
+        var header = new Entry(null, null, null, _admitted, issues, Root, bundle) { Recheck = static () => true };
         _entries.Add(header);
         return header;
     }
@@ -160,7 +185,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     internal readonly record struct Edge(JsonObject Reference, string Text, FhirWriteOrigin Origin, string? ServiceBase = null);
 
     internal sealed class Entry(string? type, string? id, BundleFullUrl? fullUrl, HashSet<(string FullUrl, string? Version)> admitted,
-        ICollection<FhirConnectIssue> issues, JsonObject? header = null)
+        ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity root, JsonObject? header = null)
     {
         private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl.Claim);
         private readonly (string Base, string Relative)? _rest = BundleFullUrl.RestParts(HttpUri(fullUrl?.Claim));
@@ -168,6 +193,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         private readonly List<Edge> _direct = [];
         private List<List<Edge>>? _nested;
         public string? PublishedFullUrl { get; private set; }
+        public BundleReferenceIntegrity Root { get; } = root;
         public string? ServiceBase => PublishedFullUrl is null ? null : _rest?.Base;
         public bool HasRejectedClaim => fullUrl is not null && PublishedFullUrl is null;
         public JsonObject? WrapperRoot { get; set; }

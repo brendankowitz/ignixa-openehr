@@ -220,7 +220,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
             catch (ArgumentException)
             {
-                _graph.AddOmittedWrapper(JsonSerializer.SerializeToElement(wrapper));
+                _graph.AddOmittedWrapper(JsonSerializer.SerializeToElement(wrapper), origin);
                 (_ambiguousWrappers ??= []).Add(wrapper);
                 _issues.Add(WriteFailure.Schema("the entry has duplicate members, so it is omitted")
                     .ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry"));
