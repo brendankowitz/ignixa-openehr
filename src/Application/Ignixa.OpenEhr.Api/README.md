@@ -78,8 +78,8 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 Template upload is authenticated and tenant-authorized like every tenant route; it is never anonymous.
 
-The list ignores the spec's optional filter and paging query parameters (`filter_template_id`, `concept`,
-`filter_version`, `offset`, `fetch` in the pinned OpenAPI): they are not supported yet, and the full list of the
+The list ignores the spec's optional filter and paging query parameters (`template_id`, `concept`,
+`version`, `offset`, `fetch` in the pinned OpenAPI): they are not supported yet, and the full list of the
 tenant's templates is returned whatever they say. Supporting them is a tracked follow-up.
 
 ### Template encoding
@@ -180,7 +180,8 @@ does: the Application reports an unparsable OPT as `Invalid`); letting one escap
 - `openehr-audit-details`: `committer.external_ref.id` must be a `HIER_OBJECT_ID` (a UID with an optional `::`
   extension). The RM types `PARTY_REF.id` as `OBJECT_ID`, which also admits `GENERIC_ID` and the other subtypes; any
   other id is 400.
-- `GET /definition/template/adl1.4`: the optional filter and paging parameters are ignored, and the full list is
-  returned (see [Definition endpoints](#definition-endpoints)).
+- `GET /definition/template/adl1.4`: the optional query parameters `template_id`, `concept`, `version`, `offset`,
+  and `fetch` are ignored. The spec's default of returning only the latest version of each template when `version`
+  is absent is not applied either; every stored template is returned (see [Definition endpoints](#definition-endpoints)).
 - A template id containing `/` cannot be addressed by `GET /definition/template/adl1.4/{template_id}` (see
   [Definition endpoints](#definition-endpoints)).
