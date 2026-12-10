@@ -216,6 +216,9 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     {
         private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl.Claim);
         private readonly (string Base, string Relative)? _rest = BundleFullUrl.RestParts(HttpUri(fullUrl?.Claim));
+
+        // A withheld claim retires the REST identity its path names even behind a query or fragment.
+        private readonly (string Base, string Relative)? _claimedPath = BundleFullUrl.RestPathParts(HttpUri(fullUrl?.Claim));
         private readonly string? _relative = !string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(id) ? type + "/" + id : null;
         private readonly List<Edge> _direct = [];
         private List<List<Edge>>? _nested;
@@ -260,7 +263,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 return null;
             }
 
-            if (_rest is { } rest && rest.Relative != _relative)
+            if (_claimedPath is { } rest && rest.Relative != _relative)
             {
                 return "the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl";
             }
@@ -281,14 +284,14 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             // A withheld entry retains its original claim for cleanup, never for inferring a service base.
             var omitted = Resource is null;
             var full = omitted || PublishedFullUrl is not null ? _full : null;
-            var service = omitted ? _rest?.Base : ServiceBase;
+            var service = omitted ? _claimedPath?.Base : ServiceBase;
             if (full is not null)
             {
                 yield return ClaimKey(fullUrl!.Claim);
                 yield return new(full);
             }
 
-            var relative = _relative ?? (omitted ? _rest?.Relative : null);
+            var relative = _relative ?? (omitted ? _claimedPath?.Relative : null);
             if (relative is not null)
             {
                 yield return new(relative, Namespace.AnyBase);
@@ -302,7 +305,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 }
             }
 
-            if (omitted && _rest is { } claim && claim.Relative != relative)
+            if (omitted && _claimedPath is { } claim && claim.Relative != relative)
             {
                 // Resolve first recognizes a relative spelling, then checks the referring base.
                 // A withheld Patient/p claiming A/Patient/wrong has both identities at A, not at B.

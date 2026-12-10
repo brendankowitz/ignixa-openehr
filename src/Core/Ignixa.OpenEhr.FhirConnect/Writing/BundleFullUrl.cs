@@ -109,8 +109,14 @@ internal sealed partial class BundleFullUrl
     [GeneratedRegex(@"\A(?i:urn:oid:)[0-2](\.(0|[1-9][0-9]*))+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex OidUrnPattern();
 
-    // Admission and reference resolution use the same definition of an HTTP(S) REST identity.
-    public static (string Base, string Relative)? RestParts(Uri? uri)
+    // Admission and reference resolution use the same definition of an HTTP(S) REST identity. A query or
+    // fragment, even an empty one, names something other than the resource, so it has no REST identity or base.
+    public static (string Base, string Relative)? RestParts(Uri? uri) =>
+        uri is null || uri.OriginalString.AsSpan().ContainsAny('?', '#') ? null : RestPathParts(uri);
+
+    // The REST base and Type/id that an HTTP(S) path names, whatever follows it. Admission refuses a fullUrl
+    // whose path names another resource, even when a query or fragment denies it a REST identity.
+    public static (string Base, string Relative)? RestPathParts(Uri? uri)
     {
         if (uri is null || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {

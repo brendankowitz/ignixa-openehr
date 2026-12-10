@@ -375,6 +375,52 @@ public class BundleClaimSpellingTests
         }
     }
 
+    [Theory]
+    [InlineData("?foo=bar", UpperHttp, false)]
+    [InlineData("#part", UpperHttp, false)]
+    [InlineData("?", UpperHttp, false)]
+    [InlineData("#", UpperHttp, false)]
+    [InlineData("?foo=bar", "Patient/p", false)]
+    [InlineData("#part", "Patient/p", false)]
+    [InlineData("?", "Patient/p/_history/2", false)]
+    [InlineData("?foo=bar", Http + "?foo=bar", true)]
+    public void GivenALiveFullUrlWithAQueryOrFragment_WhenAWithheldBareRestIdentityIsReferenced_ThenItClaimsNoRestIdentity(
+        string suffix, string reference, bool kept)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var source = Source(reference);
+            source["id"] = "o";
+            var (bundle, issues) = Assemble(nested,
+                (Http, Patient("1", withhold: true)), (Http + suffix, Patient("2")), ("https://a.example/fhir/Observation/o", source));
+
+            var entries = bundle["entry"]!.AsArray();
+            ((string?)entries[0]!["fullUrl"]).ShouldBe(Http + suffix, $"nested: {nested}");
+            ((string?)entries[1]!["resource"]!["subject"]?["reference"]).ShouldBe(kept ? reference : null, $"nested: {nested}");
+            AssertDropReported(issues, dropped: !kept);
+        }
+    }
+
+    [Theory]
+    [InlineData("?foo=bar", UpperHttp)]
+    [InlineData("#part", Http)]
+    [InlineData("?", Http + "/_history/3")]
+    public void GivenAWithheldFullUrlWithAQueryOrFragment_WhenItsPathIdentityIsReferenced_ThenTheReferenceIsStillDropped(string suffix, string reference)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            // Without a resource id or a shared base, only the claimed path identifies the withheld target.
+            var withheld = Patient("1", withhold: true);
+            withheld.Remove("id");
+            var source = Source(reference);
+            source["id"] = "o";
+            var (bundle, issues) = Assemble(nested, (Http + suffix, withheld), ("https://b.example/fhir/Observation/o", source));
+
+            bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!.AsObject().ContainsKey("subject").ShouldBeFalse($"nested: {nested}");
+            AssertDropReported(issues, dropped: true);
+        }
+    }
+
     private static (JsonObject Observation, List<FhirConnectIssue> Issues) Resolve(bool nested, string withheld, string? live, string reference)
     {
         List<(string, JsonObject)> input = [(withheld, Patient("1", withhold: true)), (SourceUrl, Source(reference))];
