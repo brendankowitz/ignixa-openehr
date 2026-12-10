@@ -493,7 +493,7 @@ public sealed class TemplateProvisioningTests
     [Fact]
     public void GivenDocumentNestedToTheParsersDepthLimit_WhenParsing_ThenTheDepthCheckLetsItThroughAndItFailsAsTheParserFailsIt()
     {
-        string xml = Nested(TemplateCatalog.MaxElementDepth);
+        string xml = Nested(OperationalTemplateParser.MaxElementDepth);
         OperationalTemplateParseException parser = Should.Throw<OperationalTemplateParseException>(() => ParseWithTheParserAlone(xml));
         parser.Reason.ShouldNotContain("depth");
 
@@ -508,7 +508,7 @@ public sealed class TemplateProvisioningTests
     [Fact]
     public void GivenDocumentNestedOneDeeperThanTheParsersDepthLimit_WhenParsing_ThenTheDeepestElementIsRefusedWhereTheParserRefusesIt()
     {
-        string xml = Nested(TemplateCatalog.MaxElementDepth + 1);
+        string xml = Nested(OperationalTemplateParser.MaxElementDepth + 1);
         OperationalTemplateParseException parser = Should.Throw<OperationalTemplateParseException>(() => ParseWithTheParserAlone(xml));
         parser.Reason.ShouldContain("depth");
 
@@ -522,7 +522,7 @@ public sealed class TemplateProvisioningTests
     [Fact]
     public async Task GivenDocumentNestedDeeperThanTheParserAllows_WhenUploading_ThenInvalidWithOnlyThePositionOfTheFirstElementTooDeep()
     {
-        string xml = Nested(TemplateCatalog.MaxElementDepth + 1);
+        string xml = Nested(OperationalTemplateParser.MaxElementDepth + 1);
         (int line, int position) = OptText.PositionOf(xml, Marker);
 
         OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
@@ -532,8 +532,8 @@ public sealed class TemplateProvisioningTests
         (await ListAsync(TenantA)).Value.ShouldBeEmpty();
     }
 
-    // The parser loads the whole document before it checks the depth, at a cost that grows with the square of the depth
-    // (minutes at this one); the check while reading stops at the first element past the limit. The bound is generous.
+    // Both the check while reading and the parser's own stop at the first element past the limit, so a document nested far
+    // deeper is refused at once, not after it is read whole. The bound is generous.
     [Fact]
     public async Task GivenDocumentNestedVeryDeeply_WhenUploading_ThenInvalidAtTheFirstElementTooDeepWithinSeconds()
     {
@@ -542,7 +542,7 @@ public sealed class TemplateProvisioningTests
         string xml = root + string.Concat(Enumerable.Repeat("<a>", depth - 1)) + string.Concat(Enumerable.Repeat("</a>", depth - 1)) + "</template>";
 
         // The root is at depth 1, so the first element too deep is the limit's "<a>"; its position is its name's.
-        int firstTooDeep = root.Length + ((TemplateCatalog.MaxElementDepth - 1) * "<a>".Length) + 2;
+        int firstTooDeep = root.Length + ((OperationalTemplateParser.MaxElementDepth - 1) * "<a>".Length) + 2;
         var elapsed = Stopwatch.StartNew();
         OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
         elapsed.Stop();
