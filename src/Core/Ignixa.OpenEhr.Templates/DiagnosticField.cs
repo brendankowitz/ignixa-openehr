@@ -47,8 +47,16 @@ internal readonly struct DiagnosticField
         return new(default, value, Kind.Number, length);
     }
 
-    public bool SameValue(DiagnosticField other) =>
-        _kind == other._kind && _number == other._number && _text.Span.SequenceEqual(other._text.Span);
+    public bool SameValue(DiagnosticField other, Action<long> spendWork)
+    {
+        if (_kind != other._kind || _number != other._number || _text.Length != other._text.Length)
+        {
+            return false;
+        }
+
+        spendWork(TextWork.Units(_text.Length));
+        return _text.Span.SequenceEqual(other._text.Span);
+    }
 
     public void Write(Span<char> destination)
     {

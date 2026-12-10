@@ -35,7 +35,20 @@ internal static partial class PrimitiveReader
     };
 
     /// <summary>Reads a primitive item whose resolved <c>xsi:type</c> is one of <see cref="TypeNames"/>.</summary>
-    public static CPrimitive Read(XElement item, string type) => type switch
+    public static CPrimitive Read(XElement item, string type)
+    {
+        var constraint = ReadItem(item, type);
+        TemporalConstraint.PrepareRange(constraint);
+        TemporalConstraint.PreparePattern(constraint);
+        if (constraint is CString { Pattern: not null } text)
+        {
+            ConstraintValue.GetStringMatcher(text);
+        }
+
+        return constraint;
+    }
+
+    private static CPrimitive ReadItem(XElement item, string type) => type switch
     {
         "C_STRING" => ReadString(new OptElement(item, StringShape)),
         "C_INTEGER" => ReadInteger(new OptElement(item, NumberShape)),

@@ -22,6 +22,74 @@ public class MembershipAccountingTests
     public static TheoryData<string> Kinds => ["string", "integer", "real", "code", "ordinal"];
 
     [Theory]
+    [InlineData("PTS", null)]
+    [InlineData("PTM", "temporal")]
+    public void GivenLongNegativeDuration_WhenCheckingAComponentPattern_ThenOnlyParsingReadsTheText(string pattern, string? issueCode)
+    {
+        var text = "-PT0." + new string('0', 4096) + "S";
+        var constraint = new CPrimitiveObject("DURATION", null, new(1, true, 1, true), new CDuration(pattern, null, null));
+        long spent = 0;
+
+        var issue = ConstraintValue.Check(text, constraint, units => spent += units);
+
+        (issue?.Code).ShouldBe(issueCode);
+        spent.ShouldBe(65);
+    }
+
+    [Fact]
+    public void GivenLongFractionalTime_WhenParsingFitsButComparisonDoesNot_ThenTheBudgetStopsTheCheck()
+    {
+        var text = "12:00:00." + new string('0', 4096);
+        var interval = new Iso8601Interval("12:00:00.0", true, "12:00:00.1", true);
+        var constraint = new CPrimitiveObject("TIME", null, new(1, true, 1, true), new CTime(null, null, interval, null));
+        long remaining = 65; // Enough to parse, not enough to compare the fraction with either bound.
+
+        Should.Throw<InvalidOperationException>(() => ConstraintValue.Check(text, constraint, units =>
+        {
+            if ((remaining -= units) < 0)
+            {
+                throw new InvalidOperationException("Test budget exhausted.");
+            }
+        })).Message.ShouldBe("Test budget exhausted.");
+        ConstraintValue.Check(text, constraint, NoWork).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("string", false)]
+    [InlineData("string", true)]
+    [InlineData("code", false)]
+    [InlineData("code", true)]
+    [InlineData("terminology", false)]
+    [InlineData("ordinal", false)]
+    [InlineData("ordinal", true)]
+    public void GivenLongTextWithASmallBudget_WhenCheckingMembership_ThenValidationReportsWorkExhaustion(string kind, bool supplied)
+    {
+        var text = new string('a', 4096);
+        var (constraint, value) = kind switch
+        {
+            "code" => Fixed(kind, "local|" + text),
+            "terminology" => Fixed("code", text + "|at0001"),
+            "ordinal" => Fixed(kind, "1|local|" + text),
+            _ => Fixed(kind, text),
+        };
+        var (template, composition) = Host(constraint, value);
+        if (supplied)
+        {
+            template = WithSuppliedLists(template);
+        }
+
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 64 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/context/other_context[at0010]/item[at0011]/value" + (kind switch
+        {
+            "code" or "terminology" => "/defining_code",
+            "ordinal" => "",
+            _ => "/value",
+        }));
+        issue.Message.ShouldBe(WorkLimitMessage);
+    }
+
+    [Theory]
     [MemberData(nameof(Kinds))]
     public void GivenACallerSuppliedList_WhenTheLastEntryIsTheMatch_ThenEveryEntryExaminedIsDebited(string kind)
     {
@@ -43,12 +111,13 @@ public class MembershipAccountingTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    public void GivenAParsedList_WhenItGrows_ThenTheIndexKeepsTheWorkIndependentOfItsSize(string kind)
+    public void GivenAParsedList_WhenItGrows_ThenTheIndexAvoidsChargingAScan(string kind)
     {
         var long_ = Need(kind, Entries, matchIndex: Entries - 1, supplied: false);
         var short_ = Need(kind, 1, matchIndex: 0, supplied: false);
 
-        long_.ShouldBe(short_);
+        // An ordinal probe compares two text fields; twelve rows allow three more probes than one row.
+        (long_ - short_).ShouldBe(kind == "ordinal" ? 6 : 0);
     }
 
     [Theory]

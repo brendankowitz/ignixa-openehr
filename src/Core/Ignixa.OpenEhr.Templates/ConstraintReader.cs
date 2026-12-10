@@ -228,9 +228,25 @@ internal static class ConstraintReader
     {
         var nodeId = element.RequiredText("node_id").Trim();
         return (
-            element.RequiredText("rm_type_name").Trim(),
-            nodeId.Length == 0 ? null : nodeId,
+            ShareName(element.Element, element.RequiredText("rm_type_name").Trim()),
+            nodeId.Length == 0 ? null : ShareName(element.Element, nodeId),
             PrimitiveReader.ReadInterval(element.Required("occurrences"), OptElement.ToInt32));
+    }
+
+    private static string ShareName(XElement element, string name)
+    {
+        if (element.Document?.Annotation<Dictionary<string, string>>() is not { } names)
+        {
+            return name;
+        }
+
+        if (names.TryGetValue(name, out var shared))
+        {
+            return shared;
+        }
+
+        names.Add(name, name);
+        return name;
     }
 
     private static void CheckDepth(XElement element, int depth)
@@ -320,7 +336,12 @@ internal static class ConstraintReader
     private static ArchetypeInternalRef ReadInternalRef(OptElement element)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        return new ArchetypeInternalRef(rmTypeName, nodeId, occurrences, element.RequiredText("target_path").Trim());
+        var targetPath = element.RequiredText("target_path").Trim();
+        var segments = TemplateConstraintResolver.PrepareTargetPath(targetPath)?
+            .Select(step => (ShareName(element.Element, step.Name),
+                step.Predicate is { } predicate ? ShareName(element.Element, predicate) : null, step.End))
+            .ToReadOnlyList();
+        return new ArchetypeInternalRef(rmTypeName, nodeId, occurrences, targetPath, segments);
     }
 
     private static ConstraintRef ReadConstraintRef(OptElement element)
@@ -420,7 +441,7 @@ internal static class ConstraintReader
 
         var attribute = new OptElement(element, multiple ? MultipleAttributeShape : SingleAttributeShape);
         return new CAttribute(
-            attribute.RequiredText("rm_attribute_name").Trim(),
+            ShareName(element, attribute.RequiredText("rm_attribute_name").Trim()),
             PrimitiveReader.ReadInterval(attribute.Required("existence"), OptElement.ToInt32),
             multiple ? ReadCardinality(attribute.Required("cardinality")) : null,
             attribute.Optional("match_negated") is { } negated ? OptElement.ToBoolean(negated) : null,
