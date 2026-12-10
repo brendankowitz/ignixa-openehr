@@ -158,6 +158,65 @@ public class SecurityPathTests
     }
 
     [Theory]
+    [InlineData("manual")]
+    [InlineData("followedBy")]
+    public void GivenAComposedLabelBelowAMetaExtensionValue_WhenLoading_ThenTheTargetIsRejectedAndReported(string binding)
+    {
+        // F46: a Meta inside the resource Meta's extension is not the resource's label, and the canonical metadata rule
+        // does not reclassify it. Rejecting it is conservative, and it is a positioned load error, never a silent skip.
+        var mapping = binding == "manual" ? """
+            - name: bind
+              with: { fhir: '$resource.meta' }
+              manual:
+                - name: label
+                  fhir:
+                    - { path: 'extension.value.ofType(Meta).security.code', value: TEST }
+            """ : """
+            - name: bind
+              type: NONE
+              with: { fhir: '$resource.meta' }
+              followedBy:
+                mappings:
+                  - name: label
+                    with: { fhir: '$fhirRoot.extension.value.ofType(Meta).security.code', value: TEST }
+            """;
+
+        var issue = DocumentReading.ReadModel(Indent(mapping)).SingleIssue();
+
+        (issue.Severity, issue.Code).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirPath));
+        issue.Pointer.ShouldBe(binding == "manual" ? "/mappings/0/manual/0/fhir/0/path" : "/mappings/0/followedBy/mappings/0/with/fhir");
+        issue.Line.ShouldBeGreaterThan(0);
+        issue.Message.ShouldNotContain("TEST");
+    }
+
+    [Theory]
+    [InlineData("operator: 'one of', criteria: 'not selected'")]
+    [InlineData("operator: 'not empty'")]
+    public void GivenARefusedManualItem_WhenALaterItemCarriesALabel_ThenTheOwnerIsWithheldAndTheWithholdingIsReported(string condition)
+    {
+        var result = Map($$"""
+            - name: fields
+              with: { fhir: '$resource' }
+              manual:
+                - name: refused
+                  fhir:
+                    - { path: unknown, value: example }
+                - name: label
+                  openehrCondition: { targetRoot: '$archetype', targetAttribute: 'name/value', {{condition}} }
+                  fhir:
+                    - { path: meta.security.code, value: TEST }
+            """);
+
+        // F46, conservative by design: the guard of a manual item also covers the labels of later items, bound before
+        // their conditions are evaluated, so a label that turns out not to apply (the first case) still withholds the
+        // owner. The over-withholding is reported at the refused write, never silent.
+        AssertWithheld(result);
+        result.Issues.Select(i => i.Code).ShouldBe([FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld]);
+        var withheld = result.Issues[1];
+        (withheld.MappingName, withheld.FhirPath).ShouldBe(("fields", result.Issues[0].FhirPath));
+    }
+
+    [Theory]
     [InlineData("reference")]
     [InlineData("slot")]
     [InlineData("manual source")]
