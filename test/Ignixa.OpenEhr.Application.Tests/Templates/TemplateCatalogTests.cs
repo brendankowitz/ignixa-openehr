@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
+using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Application.Tests.Templates;
@@ -175,10 +176,62 @@ public sealed class TemplateCatalogTests
         }
     }
 
-    private async Task UploadAsync(string name)
+    // Upload parsed the text it stored, so the catalog is handed that parse: nothing reads the store afterwards.
+    [Fact]
+    public async Task GivenTemplateUploaded_WhenLookingItUp_ThenTheCatalogDoesNotReadTheStore()
     {
-        OpenEhrResult<TemplateView> result = await _app.UploadTemplate.HandleAsync(
-            new UploadTemplateCommand(ApplicationHarness.TenantA, CnfFixtures.TemplateXml(name)), CancellationToken.None);
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+        var upload = new UploadTemplateHandler(store, _app.Time, catalog);
+        await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
+
+        OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+
+        found.ShouldNotBeNull().Concept.ShouldBe("Minimal evaluation");
+        (await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None)).ShouldBeSameAs(found);
+        store.Reads.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenTemplateUploadedInTenantA_WhenTenantBLooksItUp_ThenTenantBReadsItsOwnStoreAndFindsNothing()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+        var upload = new UploadTemplateHandler(store, _app.Time, catalog);
+        await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
+
+        OperationalTemplate? inB = await catalog.GetAsync(ApplicationHarness.TenantB, MinimalEvaluationId, CancellationToken.None);
+
+        inB.ShouldBeNull();
+        store.Reads.ShouldBe([(ApplicationHarness.TenantB, MinimalEvaluationId)]);
+    }
+
+    // The id is taken, so the stored text, not the rejected upload's, is what a lookup must answer.
+    [Fact]
+    public async Task GivenTemplateIdAlreadyStoredWithOtherText_WhenUploadIsRejectedAsAlreadyExisting_ThenTheCatalogAnswersFromTheStoredText()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+        await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, MinimalEvaluation);
+        string other = OptText.ReplaceFirst(
+            CnfFixtures.TemplateXml(MinimalEvaluation), "<concept>Minimal evaluation</concept>", "<concept>Other concept</concept>");
+        var upload = new UploadTemplateHandler(store, _app.Time, catalog);
+
+        OpenEhrResult<TemplateView> result = await upload.HandleAsync(
+            new UploadTemplateCommand(ApplicationHarness.TenantA, other), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>();
+        OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+        found.ShouldNotBeNull().Concept.ShouldBe("Minimal evaluation");
+        store.Reads.Count.ShouldBe(1);
+    }
+
+    private async Task UploadAsync(string name) => await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, name);
+
+    private static async Task UploadAsync(UploadTemplateHandler upload, TenantId tenantId, string name)
+    {
+        OpenEhrResult<TemplateView> result = await upload.HandleAsync(
+            new UploadTemplateCommand(tenantId, CnfFixtures.TemplateXml(name)), CancellationToken.None);
         result.IsSuccess.ShouldBeTrue();
     }
 }

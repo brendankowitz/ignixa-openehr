@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 
 /// <summary>
 /// The provisioned operational templates of every tenant, parsed: each is read from the <see cref="ITemplateStore"/> on its
-/// first use and cached by tenant and template id (ordinal), so tenants never see each other's templates. A provisioned
+/// first use (or handed over, parsed, by <see cref="UploadTemplateHandler"/> when it stores the template) and cached by
+/// tenant and template id (ordinal), so tenants never see each other's templates. A provisioned
 /// template never changes and is never removed, so a cached entry never goes stale; an unknown template is not cached, so
 /// one provisioned later is found. Thread-safe. Concurrent lookups of one tenant's template that is not yet cached share
 /// one load (one store read, one parse). A load that finds no template, or fails, is evicted as it completes, so the
@@ -74,6 +75,14 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
 
         return await entry.Value.WaitAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// Caches <paramref name="template"/>, which upload has just parsed from the text it stored, for the tenant, so the
+    /// first lookup after an upload does not read the store and parse again. An entry the key already has, loaded or
+    /// still loading, is kept: it is never replaced.
+    /// </summary>
+    internal void Warm(TenantId tenantId, OperationalTemplate template) =>
+        _ = _parsed.TryAdd((tenantId, template.TemplateId), new Lazy<Task<OperationalTemplate?>>(Task.FromResult<OperationalTemplate?>(template)));
 
     /// <summary>
     /// Parses OPT 1.4 XML text within the parser's default size limit, as an XML reader over the text itself reads it:

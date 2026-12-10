@@ -24,12 +24,14 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// example children outside any attribute) is accepted, as the CNF corpus requires of its valid templates; its warnings are
 /// reported by <see cref="TemplateValidator"/>, so every composition commit against it is
 /// <see cref="OpenEhrProblem.Unprocessable"/>. A template id already used in the tenant is
-/// <see cref="OpenEhrProblem.AlreadyExists"/> and the stored template is kept.
+/// <see cref="OpenEhrProblem.AlreadyExists"/> and the stored template is kept. A template stored is also handed, parsed,
+/// to the <see cref="TemplateCatalog"/>, so the first lookup after the upload does not read the store again.
 /// </summary>
-public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider timeProvider)
+public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider timeProvider, TemplateCatalog catalog)
     : IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>
 {
     private readonly ITemplateStore _templates = templates ?? throw new ArgumentNullException(nameof(templates));
+    private readonly TemplateCatalog _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
     public async Task<OpenEhrResult<TemplateView>> HandleAsync(UploadTemplateCommand request, CancellationToken cancellationToken)
@@ -71,9 +73,14 @@ public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider
             template.Concept,
             template.Definition.ArchetypeId,
             now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond)));
-        return await _templates.AddAsync(request.TenantId, record, cancellationToken)
-            ? TemplateView.From(record)
-            : new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant.");
+        if (!await _templates.AddAsync(request.TenantId, record, cancellationToken))
+        {
+            // The stored template is kept and its text may differ from this one, so nothing parsed here is cached.
+            return new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant.");
+        }
+
+        _catalog.Warm(request.TenantId, template);
+        return TemplateView.From(record);
     }
 
     private static OpenEhrProblem.Invalid NotAnOpt(int lineNumber, int linePosition) => new([lineNumber > 0
