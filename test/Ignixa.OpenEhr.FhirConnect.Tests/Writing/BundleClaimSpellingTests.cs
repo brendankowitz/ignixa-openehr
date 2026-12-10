@@ -78,6 +78,36 @@ public class BundleClaimSpellingTests
         issue.Message.ShouldNotContain("fixtures");
     }
 
+    [Theory]
+    [InlineData(false, "https://a.example/fhir/Patient/_history/../p")]
+    [InlineData(true, "https://a.example/fhir/Patient/_history/../p")]
+    [InlineData(false, "https://a.example/fhir/Patient/p/_history/2/../..")]
+    [InlineData(true, "file:///fixtures/_history/../sample.json")]
+    [InlineData(false, "https://a.example/fhir/Patient/p/_history/2/..")]
+    [InlineData(true, "https://a.example/fhir/Patient/p/%5Fhistory/2")]
+    public void GivenAHistorySegmentInTheWrittenOrNormalizedPath_WhenAdmittingAFullUrl_ThenBdl8OmitsTheFullUrl(bool nested, string claim)
+    {
+        var (bundle, issues) = Assemble(nested, (claim, Patient("1")));
+
+        bundle["entry"]!.AsArray().ShouldHaveSingleItem()!.AsObject().ContainsKey("fullUrl").ShouldBeFalse();
+        var issue = issues.ShouldHaveSingleItem();
+        (issue.Code, issue.FhirPath, issue.File, issue.Line, issue.Column)
+            .ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry.fullUrl", "test.yml", 3, 5));
+        issue.Message.ShouldNotContain("example");
+    }
+
+    [Theory]
+    [InlineData(false, "https://a.example/fhir/Patient/p?at=/_history/2")]
+    [InlineData(true, "https://a.example/fhir/Patient/p#/_history/2")]
+    [InlineData(false, "https://a.example/fhir/_historyless/../Patient/p")]
+    public void GivenHistoryTextOutsideAPathSegment_WhenAdmittingAFullUrl_ThenTheFullUrlIsPublished(bool nested, string claim)
+    {
+        var (bundle, issues) = Assemble(nested, (claim, Patient("1")));
+
+        ((string?)bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["fullUrl"]).ShouldBe(claim);
+        issues.ShouldBeEmpty();
+    }
+
     private static JsonObject Patient(string version) => new()
     {
         ["resourceType"] = "Patient", ["id"] = "p", ["meta"] = new JsonObject { ["versionId"] = version }, ["active"] = true,

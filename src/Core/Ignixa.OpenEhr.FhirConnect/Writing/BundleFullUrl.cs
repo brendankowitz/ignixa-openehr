@@ -28,7 +28,7 @@ internal sealed partial class BundleFullUrl
         }
 
         var uri = Parse(claim);
-        var problem = uri is null ? "is not a well-formed absolute URI as written" : FullUrlProblem(uri);
+        var problem = uri is null ? "is not a well-formed absolute URI as written" : FullUrlProblem(claim, uri);
         if (problem is not null)
         {
             issues.Add(WriteFailure.InvalidValue($"the fullUrl {problem}, so the entry gets no fullUrl")
@@ -78,10 +78,16 @@ internal sealed partial class BundleFullUrl
         return uri;
     }
 
-    private static string? FullUrlProblem(Uri uri)
+    private static string? FullUrlProblem(string claim, Uri uri)
     {
+        // bdl-8 applies to the spelling as written and to the path it names: dot segments can erase a
+        // written /_history/, and an unreserved escape can spell one. Encoded separators stay path data,
+        // and a query or fragment is not part of the path.
+        const string History = "/_history/";
         var path = uri.AbsolutePath;
-        if (path.Contains("/_history/", StringComparison.Ordinal))
+        var end = claim.AsSpan().IndexOfAny('?', '#');
+        if (path.Contains(History, StringComparison.Ordinal)
+            || claim.AsSpan(0, end < 0 ? claim.Length : end).Contains(History, StringComparison.Ordinal))
         {
             return "is version-specific (/_history/), but a fullUrl must be version-independent";
         }
