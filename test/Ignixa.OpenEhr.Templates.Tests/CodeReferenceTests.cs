@@ -71,6 +71,7 @@ public class CodeReferenceTests
     [Theory]
     [InlineData("urn:oid:1.2.3")]
     [InlineData("terminology:")]
+    [InlineData("Terminology:SNOMED-CT")]
     [InlineData("terminology:SNOMED-CT?subset=x")]
     [InlineData("terminology:SNOMED CT")]
     [InlineData("ValueSet/$expand?url=")]
