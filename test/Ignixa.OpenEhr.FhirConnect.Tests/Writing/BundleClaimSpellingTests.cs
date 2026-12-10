@@ -524,6 +524,25 @@ public class BundleClaimSpellingTests
         }
     }
 
+    [Theory]
+    [InlineData("file://[fe80::1%25eth0]/fixtures/p.json", "file://[fe80::1]/fixtures/p.json", "file://[FE80::1]/fixtures/p.json", true)]
+    [InlineData("https://[fe80::1%25eth0]/fhir/Patient/p", "https://[fe80::1]/fhir/Patient/p", "https://[FE80::1]/fhir/Patient/p", true)]
+    [InlineData("https://[::1/64]/fhir/Patient/p", "https://[::1]/fhir/Patient/p", "https://[0::1]/fhir/Patient/p", true)]
+    [InlineData("file://[::1/64]/fixtures/p.json", "file://[::1]/fixtures/p.json", "file://[0::1]/fixtures/p.json", true)]
+    [InlineData("https://[fe80::1%25eth0]/fhir/Patient/p", "https://[fe80::1]/fhir/Patient/p", "https://[FE80::1%25eth0]/fhir/Patient/p", false)]
+    [InlineData("file://[::1/64]/fixtures/p.json", "file://[::1]/fixtures/p.json", "file://[::1/64]/fixtures/p.json/_history/2", false)]
+    public void GivenAWithheldIpLiteralWithAZoneOrPrefix_WhenAReferenceNamesTheLivePlainAddress_ThenOnlyTheWithheldSpellingIsDropped(
+        string withheld, string live, string reference, bool kept)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (observation, issues) = Resolve(nested, withheld, live, reference);
+
+            ((string?)observation["subject"]?["reference"]).ShouldBe(kept ? reference : null, $"nested: {nested}");
+            AssertDropReported(issues, dropped: !kept);
+        }
+    }
+
     private static (JsonObject Observation, List<FhirConnectIssue> Issues) Resolve(bool nested, string withheld, string? live, string reference)
     {
         List<(string, JsonObject)> input = [(withheld, Patient("1", withhold: true)), (SourceUrl, Source(reference))];

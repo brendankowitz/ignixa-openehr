@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -17,12 +18,40 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// </summary>
 internal static class UriIdentity
 {
+    private static readonly SearchValues<char> Ipv6Characters = SearchValues.Create("0123456789ABCDEFabcdef:.");
+
     /// <summary>Whether <paramref name="text"/> starts with an RFC 3986 scheme, so it can only be an absolute reference.</summary>
     public static bool HasScheme(string text) => SchemeLength(text) > 0;
 
     /// <summary>
+    /// Whether every bracketed host in the authority of <paramref name="text"/> holds only IPv6 address characters.
+    /// RFC 3986 §3.2.2 allows no prefix length or zone id there (IPvFuture is not supported), but System.Uri accepts
+    /// both and drops them from the host, so it would name another authority than the text. It validates the rest.
+    /// </summary>
+    public static bool HasPlainIpLiteral(string text)
+    {
+        var hierarchy = text.AsSpan(text.IndexOf(':', StringComparison.Ordinal) + 1);
+        if (!hierarchy.StartsWith("//", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var authority = hierarchy[2..];
+        var end = authority.IndexOfAny('/', '?', '#');
+        authority = end < 0 ? authority : authority[..end];
+        var open = authority.IndexOf('[');
+        if (open < 0)
+        {
+            return true;
+        }
+
+        var close = authority.IndexOf(']');
+        return close > open + 1 && IsPlainIpv6(authority[(open + 1)..close]);
+    }
+
+    /// <summary>
     /// Returns <paramref name="text"/> with a lower-case scheme, unreserved escapes decoded and other escapes in upper
-    /// case, a lower-case URN namespace or host (an IPv6 literal in its RFC 5952 form) and dot segments removed.
+    /// case, a lower-case URN namespace or host (a plain IPv6 literal in its RFC 5952 form; one with a zone id or prefix length verbatim) and dot segments removed.
     /// <c>file:/path</c> and <c>file://localhost/path</c> become <c>file:///path</c>. HTTP(S) keeps the System.Uri
     /// form, which also removes a default port. Text without a scheme is returned unchanged.
     /// </summary>
@@ -35,9 +64,10 @@ internal static class UriIdentity
         }
 
         var scheme = AsciiLower(text[..length]);
-        if (scheme is "http" or "https" && Uri.TryCreate(text, UriKind.Absolute, out var uri))
+        if (scheme is "http" or "https" && HasPlainIpLiteral(text) && Uri.TryCreate(text, UriKind.Absolute, out var uri))
         {
-            // System.Uri keeps the hex case of the escapes it does not decode.
+            // System.Uri keeps the hex case of the escapes it does not decode. It would drop a zone id or prefix
+            // length from a bracketed host, so such a host takes the generic form below, kept verbatim.
             return WithCanonicalEscapes(uri.AbsoluteUri);
         }
 
@@ -133,7 +163,9 @@ internal static class UriIdentity
         var close = hostAndPort.IndexOf(']', StringComparison.Ordinal);
         if (hostAndPort.StartsWith('[') && close > 0)
         {
-            host = IPAddress.TryParse(hostAndPort.AsSpan(1, close - 1), out var address) && address.AddressFamily == AddressFamily.InterNetworkV6
+            // Only a plain IPv6 literal takes the RFC 5952 form: IPAddress would also drop a zone id.
+            var literal = hostAndPort.AsSpan(1, close - 1);
+            host = IsPlainIpv6(literal) && IPAddress.TryParse(literal, out var address) && address.AddressFamily == AddressFamily.InterNetworkV6
                 ? "[" + address + "]" : AsciiLower(hostAndPort[..(close + 1)]);
             port = hostAndPort[(close + 1)..];
         }
@@ -147,6 +179,8 @@ internal static class UriIdentity
         port = port == ":" ? string.Empty : port;
         return file && userinfo.Length == 0 && port.Length == 0 && host == "localhost" ? string.Empty : userinfo + host + port;
     }
+
+    private static bool IsPlainIpv6(ReadOnlySpan<char> literal) => !literal.IsEmpty && !literal.ContainsAnyExcept(Ipv6Characters);
 
     // RFC 3986 §6.2.2.1: case-insensitive components are compared in ASCII lower case.
     private static string AsciiLower(string text) => string.Create(text.Length, text, static (span, source) =>

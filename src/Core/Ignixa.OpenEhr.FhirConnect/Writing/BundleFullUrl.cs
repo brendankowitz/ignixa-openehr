@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Buffers;
 using System.Text.RegularExpressions;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
@@ -11,8 +10,6 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// <summary>Retains the original claim for omission cleanup; only a validated candidate may be published.</summary>
 internal sealed partial class BundleFullUrl
 {
-    private static readonly SearchValues<char> Ipv6Characters = SearchValues.Create("0123456789ABCDEFabcdef:.");
-
     private BundleFullUrl(string claim, bool valid) => (Claim, Candidate) = (claim, valid ? claim : null);
 
     public string Claim { get; }
@@ -40,7 +37,7 @@ internal sealed partial class BundleFullUrl
 
     private static Uri? Parse(string text)
     {
-        if (!UriSpellingPattern().IsMatch(text) || !HasPlainIpLiteral(text))
+        if (!UriSpellingPattern().IsMatch(text) || !UriIdentity.HasPlainIpLiteral(text))
         {
             return null;
         }
@@ -156,30 +153,6 @@ internal sealed partial class BundleFullUrl
 
         // path-absolute starts with a single slash; later segments may be empty.
         return path is ['/', ..] and not ['/', '/', ..] && !path.ContainsAny('[', ']');
-    }
-
-    // RFC 3986 §3.2.2: an IP-literal holds only an IPv6 address (IPvFuture is not supported). System.Uri also
-    // accepts a prefix length or a zone id inside the brackets and drops it from the host, so the published
-    // spelling would name another authority than the parsed one. System.Uri validates the address itself.
-    private static bool HasPlainIpLiteral(string text)
-    {
-        var hierarchy = text.AsSpan(text.IndexOf(':', StringComparison.Ordinal) + 1);
-        if (!hierarchy.StartsWith("//", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var authority = hierarchy[2..];
-        var end = authority.IndexOfAny('/', '?', '#');
-        authority = end < 0 ? authority : authority[..end];
-        var open = authority.IndexOf('[');
-        if (open < 0)
-        {
-            return true;
-        }
-
-        var close = authority.IndexOf(']');
-        return close > open + 1 && !authority[(open + 1)..close].ContainsAnyExcept(Ipv6Characters);
     }
 
     // A file authority has neither userinfo nor a port. Brackets enclose an IP literal,
