@@ -130,7 +130,7 @@ internal static class CompositionEndpoints
             return Problem(ehrId.Problem);
         }
 
-        OpenEhrResult<Guid> versionedObjectUid = EhrRouteParameters.Uuid(versionedObjectUidText, EhrRouteParameters.UidBasedId);
+        OpenEhrResult<Guid> versionedObjectUid = EhrRouteParameters.Uuid(versionedObjectUidText, "versioned_object_uid");
         if (!versionedObjectUid.IsSuccess)
         {
             return Problem(versionedObjectUid.Problem);
@@ -179,7 +179,7 @@ internal static class CompositionEndpoints
             return Problem(ehrId.Problem);
         }
 
-        OpenEhrResult<ObjectVersionId> precedingVersionUid = EhrRouteParameters.Version(precedingVersionUidText, EhrRouteParameters.UidBasedId);
+        OpenEhrResult<ObjectVersionId> precedingVersionUid = EhrRouteParameters.Version(precedingVersionUidText, "preceding_version_uid");
         if (!precedingVersionUid.IsSuccess)
         {
             return Problem(precedingVersionUid.Problem);

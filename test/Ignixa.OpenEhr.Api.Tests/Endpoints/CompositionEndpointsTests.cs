@@ -381,7 +381,7 @@ public sealed class CompositionEndpointsTests
         using HttpResponseMessage response = await client.SendJsonAsync(
             HttpMethod.Put, $"{Base}/ehr/{ehrId}/composition/{first}", Compositions.EvaluationRevised, Header("If-Match", $"\"{first}\""));
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(["uid_based_id is not a UUID."]);
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(["versioned_object_uid is not a UUID."]);
     }
 
     [Fact]
@@ -619,7 +619,7 @@ public sealed class CompositionEndpointsTests
 
         (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
         message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
-        errors.ShouldBe(["uid_based_id is not a version uid (object_id::creating_system_id::version_tree_id)."]);
+        errors.ShouldBe(["preceding_version_uid is not a version uid (object_id::creating_system_id::version_tree_id)."]);
     }
 
     [Fact]
