@@ -36,6 +36,9 @@ public sealed class FhirTargetWriter
     private readonly SecurityLabelLedger _labelLedger = new();
     private bool _built;
 
+    // Null outside WriteLeaf; inside it, whether a write of the unit succeeded (only then are its resolves kept).
+    private bool? _leafWritten;
+
     private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
     {
         _issues = issues;
@@ -140,8 +143,45 @@ public sealed class FhirTargetWriter
             return current == parent ? ResolveCore(parent, string.Empty, false, origin) : current;
         });
 
+    /// <summary>
+    /// Runs a leaf mapping's resolve and the write through the handle it returns as one change. A resolve has effects of
+    /// its own (new pending occurrences, the type of a choice cast, the caller's cache entries); inside the unit they are
+    /// kept only when a write of the unit succeeds. A leaf that is refused, or never written because its value did not
+    /// convert, therefore leaves no choice typed behind it for a later write to another branch. A refused operation inside
+    /// the unit undoes only its own changes. Units do not nest, and a handle resolved inside one must not be used after it.
+    /// </summary>
+    internal void WriteLeaf(Action leaf)
+    {
+        EnsureWritable();
+        if (_leafWritten is not null)
+        {
+            throw new InvalidOperationException("Leaf write units do not nest.");
+        }
+
+        var mark = _journal.Mark();
+        _leafWritten = false;
+        try
+        {
+            leaf();
+        }
+        finally
+        {
+            var keep = _leafWritten == true;
+            _leafWritten = null;
+            if (keep)
+            {
+                _journal.Commit();
+            }
+            else
+            {
+                _journal.Rollback(mark);
+            }
+        }
+    }
+
     private FhirWriteTarget? ResolveAtomically(Func<FhirWriteTarget?> resolve)
     {
+        var mark = _journal.Mark();
         FhirWriteTarget? result = null;
         try
         {
@@ -150,7 +190,7 @@ public sealed class FhirTargetWriter
         }
         finally
         {
-            Finish(result is not null);
+            Finish(result is not null, mark);
         }
     }
 
@@ -1121,6 +1161,7 @@ public sealed class FhirTargetWriter
     /// </summary>
     private bool Atomically(FhirWriteTarget target, Func<bool> write, bool carriesSecurity = false, bool deferOrdinals = false)
     {
+        var mark = _journal.Mark();
         var succeeded = false;
         try
         {
@@ -1136,7 +1177,12 @@ public sealed class FhirTargetWriter
         finally
         {
             _labelLedger.EndWrite();
-            Finish(succeeded);
+            Finish(succeeded, mark);
+            if (succeeded && _leafWritten is not null)
+            {
+                _leafWritten = true;
+            }
+
             if (succeeded && !deferOrdinals)
             {
                 PinObservedOrdinals();
@@ -1241,9 +1287,20 @@ public sealed class FhirTargetWriter
         }
     }
 
-    private void Finish(bool succeeded)
+    /// <summary>
+    /// Ends one operation that started at journal position <paramref name="mark"/>. Outside a leaf unit it commits or
+    /// rolls back the whole log; inside one, success leaves the changes to the unit and failure undoes only its own.
+    /// </summary>
+    private void Finish(bool succeeded, int mark)
     {
-        if (succeeded)
+        if (_leafWritten is not null)
+        {
+            if (!succeeded)
+            {
+                _journal.Rollback(mark);
+            }
+        }
+        else if (succeeded)
         {
             _journal.Commit();
         }

@@ -203,6 +203,22 @@ internal sealed partial class ToFhirRun
             return;
         }
 
+        if (mapping.FollowedBy.Count == 0 && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null && mapping.Manual.Count == 0)
+        {
+            WriteAtTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null, target =>
+            {
+                if (mapping.With.Value is { } constant)
+                {
+                    WriteWithValue(mapping, constant, target, match.Path.Text);
+                }
+                else if (mapping.Type != MappingType.None && target.SecuritySite != SecuritySite.Meta && !WriteValue(mapping, match, target, isLeaf: true))
+                {
+                    Issues.Guard?.Fail(OriginOf(mapping.Name, mapping.Location, match.Path.Text), target.PathText);
+                }
+            });
+            return;
+        }
+
         var target = ResolveTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null,
             referenceLeaf: mapping.Reference is not null && mapping.With.Fhir?.EndsWith(".reference", StringComparison.Ordinal) == true);
         if (target is null)
@@ -419,6 +435,32 @@ internal sealed partial class ToFhirRun
         return position.Writer.ResolveMappingTarget(position.Target, spec.Chunks, origin, cache, referenceLeaf) is { } target
             ? new WriterPosition(position.Writer, target)
             : null;
+    }
+
+    /// <summary>
+    /// Resolves a leaf's FHIR path and runs <paramref name="write"/> at it as one writer unit (F41(1)): when nothing is
+    /// written, for a refused or unconvertible value, the resolve leaves no occurrence, choice type or
+    /// <paramref name="cache"/> entry behind. The handle is not kept after <paramref name="write"/>.
+    /// </summary>
+    private void WriteAtTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, string openEhrPath, Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>? cache, Action<FhirPosition> write)
+    {
+        var start = FhirPathSpec.Parse(fhirPath, out _) is { } spec ? (spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot) : null;
+        if (start is WriterPosition position)
+        {
+            position.Writer.WriteLeaf(Resolve);
+        }
+        else
+        {
+            Resolve();
+        }
+
+        void Resolve()
+        {
+            if (ResolveTarget(fhirPath, scope, name, location, openEhrPath, cache) is { } target)
+            {
+                write(target);
+            }
+        }
     }
 
     private BundlePosition? ResolveInBundle(BundlePosition start, IReadOnlyList<FhirPathChunk> chunks, string? fhirPath, string name, SourceLocation location, string openEhrPath)
