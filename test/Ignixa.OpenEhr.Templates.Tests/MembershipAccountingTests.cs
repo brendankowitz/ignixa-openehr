@@ -32,7 +32,7 @@ public class MembershipAccountingTests
 
         var issue = ConstraintValue.Check(text, constraint, units => spent += units);
 
-        issue?.Code.ShouldBe(issueCode);
+        (issue?.Code).ShouldBe(issueCode);
         spent.ShouldBe(65);
     }
 

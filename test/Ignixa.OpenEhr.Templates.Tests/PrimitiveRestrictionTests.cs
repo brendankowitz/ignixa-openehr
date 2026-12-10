@@ -132,7 +132,7 @@ public class PrimitiveRestrictionTests
         ConstraintValue.Check(valid, validRange, static _ => { }).ShouldBeNull();
         ConstraintValue.Check(valid, invalidRange, static _ => { }).ShouldBe(("unsupported-constraint",
             type == "DURATION" ? "The OPT has an invalid ISO 8601 duration range bound." : "The OPT has an invalid ISO 8601 range bound."));
-        ConstraintValue.Check("invalid", invalidRange, static _ => { })?.Code.ShouldBe("temporal");
+        (ConstraintValue.Check("invalid", invalidRange, static _ => { })?.Code).ShouldBe("temporal");
 
         CPrimitiveObject ParseRange(string upper) => TemplateWalker.Single<CPrimitiveObject>(
             Fixtures.ParseXml(Template(Attribute("test", Primitive(type, $"C_{type}", Range("range", valid, upper))))), "/test");
@@ -190,7 +190,7 @@ public class PrimitiveRestrictionTests
         var constraint = TemplateWalker.Single<CPrimitiveObject>(Fixtures.ParseXml(xml), "/test").Item;
         var reads = new List<string>();
 
-        TemporalConstraint.Check(value, constraint, static _ => { }, reads.Add)?.Code.ShouldBe(issue);
+        (TemporalConstraint.Check(value, constraint, static _ => { }, reads.Add)?.Code).ShouldBe(issue);
         reads.ShouldBeEmpty();
     }
 

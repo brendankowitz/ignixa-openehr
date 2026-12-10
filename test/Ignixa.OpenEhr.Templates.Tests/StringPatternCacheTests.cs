@@ -26,7 +26,7 @@ public class StringPatternCacheTests
         var constraint = TemplateWalker.Single<CPrimitiveObject>(Fixtures.ParseXml(xml), "/test");
         var reads = new List<string>();
 
-        ConstraintValue.Check(value, constraint, NoWork, observeOptText: reads.Add)?.Code.ShouldBe(issue);
+        (ConstraintValue.Check(value, constraint, NoWork, observeOptText: reads.Add)?.Code).ShouldBe(issue);
         reads.ShouldBeEmpty();
     }
 
