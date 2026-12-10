@@ -390,6 +390,35 @@ public sealed class TemplateCatalogTests
         store.ReadsIn(new TenantId(3)).ShouldBe(2);
     }
 
+    // At a bound of one, the first tenant's cold read is held while upload warms its template, which replaces the load's
+    // entry. Released, the read succeeds, but its load, displaced, gives only its own waiters the template: the warmed
+    // entry stays the one held. Warming the second tenant's template then evicts it, the only entry held, and nothing of
+    // the first tenant's stays resident beyond the bound: its next lookup reads the store and parses again.
+    [Fact]
+    public async Task GivenBoundOfOneAndALoadDisplacedByAWarmThatSucceeds_WhenAnotherTemplateIsWarmed_ThenTheFirstIsReadFromTheStoreAgain()
+    {
+        CountingTemplateStore store = await TemplateInTenantsAsync(2);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.HoldReads(new TenantId(1), release.Task);
+        TemplateCatalog catalog = BoundedCatalog(store, 1);
+        OperationalTemplate warmedFirst = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+        Task<OperationalTemplate?> held = LookUpAsync(catalog, 1);
+        catalog.Warm(new TenantId(1), warmedFirst);
+        release.SetResult();
+        OperationalTemplate loaded = (await held).ShouldNotBeNull();
+        loaded.ShouldNotBeSameAs(warmedFirst);
+        (await LookUpAsync(catalog, 1)).ShouldBeSameAs(warmedFirst);
+        store.ReadsIn(new TenantId(1)).ShouldBe(1);
+
+        catalog.Warm(new TenantId(2), TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml()));
+
+        OperationalTemplate reloaded = (await LookUpAsync(catalog, 1)).ShouldNotBeNull();
+        store.ReadsIn(new TenantId(1)).ShouldBe(2);
+        reloaded.ShouldNotBeSameAs(warmedFirst);
+        reloaded.ShouldNotBeSameAs(loaded);
+        reloaded.TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+    }
+
     // A load gives its waiters its template and is held in one step, under the catalog's lock, and its waiters resume
     // only after, off the load's thread. The lookup is made with no synchronization context, so nothing but that keeps
     // its continuation, run as it returns, off the lock: there another thread warms a second tenant's template, which
