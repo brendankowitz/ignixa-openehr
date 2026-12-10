@@ -26,11 +26,14 @@ namespace Ignixa.OpenEhr.Api.Content;
 /// </para>
 /// <para>
 /// <b>Encoding</b> (read, and <c>return=representation</c> on upload) writes the text, without a leading U+FEFF, in the
-/// encoding its XML declaration names, with that name as the <c>charset</c>; only the byte-order-neutral <c>UTF-16</c> and
-/// <c>UTF-32</c> get a byte order mark, which XML requires of them. With no declaration, or none naming an encoding, it is
-/// UTF-8. When the named encoding is unsupported or cannot encode the text (a character ISO-8859-1 lacks), the
-/// declaration's encoding is rewritten to <c>UTF-8</c> and the text is served as UTF-8. A text that no encoding can
-/// write (an unpaired surrogate, which upload never stores) throws <see cref="EncoderFallbackException"/>.
+/// encoding its XML declaration names, with that encoding's standard name (<see cref="Encoding.WebName"/>) in the
+/// declaration and as the <c>charset</c>: an alias such as <c>latin1</c> or <c>ucs-2</c> is rewritten, a standard name
+/// keeps its spelling. UTF-16 and UTF-32, in either byte order, are named <c>utf-16</c> and <c>utf-32</c> and are the
+/// only ones to get a byte order mark, which XML requires of them and which states the byte order. With no
+/// declaration, or none naming an encoding, it is UTF-8. When the named encoding is unsupported or cannot encode the
+/// text (a character ISO-8859-1 lacks), the declaration's encoding is rewritten to <c>UTF-8</c> and the text is served
+/// as UTF-8. A text that no encoding can write (an unpaired surrogate, which upload never stores) throws
+/// <see cref="EncoderFallbackException"/>.
 /// </para>
 /// </remarks>
 public static partial class TemplateXmlEncoding
@@ -45,6 +48,10 @@ public static partial class TemplateXmlEncoding
     private const char ByteOrderMark = '\uFEFF';
     private const string Utf8Name = "UTF-8";
     private const string Utf8Charset = "utf-8";
+    private const int Utf16LittleEndianCodePage = 1200;
+    private const int Utf16BigEndianCodePage = 1201;
+    private const int Utf32LittleEndianCodePage = 12000;
+    private const int Utf32BigEndianCodePage = 12001;
 
     // Longer than any sensible declaration (the XML 1.0 XMLDecl is a few dozen characters plus whitespace).
     private const int MaxDeclarationBytes = 1024;
@@ -118,9 +125,20 @@ public static partial class TemplateXmlEncoding
         {
             try
             {
-                byte[] preamble = IsByteOrderNeutral(name.Value) ? encoding.GetPreamble() : [];
-                byte[] bytes = [.. preamble, .. encoding.GetBytes(text)];
-                return new EncodedTemplate(bytes, name.Value);
+                // UTF-16 and UTF-32 in either byte order (by code page, whatever alias named them) are declared by their
+                // byte-order-neutral name with a byte order mark that states the order, as XML requires of them; a mark
+                // on text labelled UTF-16BE or UTF-16LE would instead be read as a character.
+                string? byteOrderNeutralName = encoding.CodePage switch
+                {
+                    Utf16LittleEndianCodePage or Utf16BigEndianCodePage => "utf-16",
+                    Utf32LittleEndianCodePage or Utf32BigEndianCodePage => "utf-32",
+                    _ => null,
+                };
+                string standardName = byteOrderNeutralName ?? encoding.WebName;
+                string encodingName = standardName.Equals(name.Value, StringComparison.OrdinalIgnoreCase) ? name.Value : standardName;
+                byte[] preamble = byteOrderNeutralName is null ? [] : encoding.GetPreamble();
+                byte[] bytes = [.. preamble, .. encoding.GetBytes(WithEncodingName(text, name, encodingName))];
+                return new EncodedTemplate(bytes, encodingName);
             }
             catch (EncoderFallbackException)
             {
@@ -129,9 +147,13 @@ public static partial class TemplateXmlEncoding
             }
         }
 
-        string rewritten = string.Concat(text.AsSpan(0, name.Index), Utf8Name, text.AsSpan(name.Index + name.Length));
-        return new EncodedTemplate(StrictUtf8.GetBytes(rewritten), Utf8Charset);
+        return new EncodedTemplate(StrictUtf8.GetBytes(WithEncodingName(text, name, Utf8Name)), Utf8Charset);
     }
+
+    private static string WithEncodingName(string text, Group name, string encodingName) =>
+        name.Value == encodingName
+            ? text
+            : string.Concat(text.AsSpan(0, name.Index), encodingName, text.AsSpan(name.Index + name.Length));
 
     // Without a byte order mark: the charset, else the declaration read as ASCII, else UTF-8.
     private static bool TryChooseEncoding(ReadOnlySpan<byte> bytes, string? contentType, [NotNullWhen(true)] out Encoding? encoding)
@@ -191,9 +213,6 @@ public static partial class TemplateXmlEncoding
             return false;
         }
     }
-
-    private static bool IsByteOrderNeutral(string name) =>
-        name.Equals("UTF-16", StringComparison.OrdinalIgnoreCase) || name.Equals("UTF-32", StringComparison.OrdinalIgnoreCase);
 
     // XML 1.0 [23] XMLDecl up to its optional [80] EncodingDecl, at the start of the text; S is [ \t\r\n].
     [GeneratedRegex(

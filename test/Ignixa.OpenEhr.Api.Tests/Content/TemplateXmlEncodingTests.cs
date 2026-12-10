@@ -138,6 +138,31 @@ public sealed class TemplateXmlEncodingTests
         Decoded(encoded).ShouldBe(document);
     }
 
+    // An alias is rewritten to the encoding's standard name in the declaration and the charset alike. UTF-16 and UTF-32
+    // in either byte order get the byte-order-neutral name, and a byte order mark that states the order, as XML requires.
+    [Theory]
+    [InlineData("ucs-2", "utf-16", 1200)]
+    [InlineData("unicode", "utf-16", 1200)]
+    [InlineData("UTF-16LE", "utf-16", 1200)]
+    [InlineData("UTF-16BE", "utf-16", 1201)]
+    [InlineData("unicodeFFFE", "utf-16", 1201)]
+    [InlineData("UTF-32LE", "utf-32", 12000)]
+    [InlineData("UTF-32BE", "utf-32", 12001)]
+    [InlineData("latin1", "iso-8859-1", 28591)]
+    public void GivenADeclaredAlias_WhenEncoded_ThenTheStandardNameIsDeclaredAndTheCharsetAndTheBytesMatchIt(
+        string alias, string standardName, int codePage)
+    {
+        string document = $"<?xml version=\"1.0\" encoding=\"{alias}\"?>" + Body;
+        string rewritten = $"<?xml version=\"1.0\" encoding=\"{standardName}\"?>" + Body;
+        Encoding encoding = Encoding.GetEncoding(codePage);
+
+        EncodedTemplate encoded = TemplateXmlEncoding.Encode(document);
+
+        encoded.Charset.ShouldBe(standardName);
+        encoded.Bytes.ToArray().ShouldBe([.. encoding.GetPreamble(), .. encoding.GetBytes(rewritten)]);
+        Decoded(encoded).ShouldBe(rewritten);
+    }
+
     [Fact]
     public void GivenAnIso88591DeclarationAndEncodableText_WhenEncoded_ThenOneByteCharactersAndAMatchingCharset()
     {

@@ -86,11 +86,14 @@ Template upload is authenticated and tenant-authorized like every tenant route; 
   have written that declaration is refused), else UTF-8. Invalid bytes, or an unknown or unsupported encoding (only
   .NET's built-in UTF-8/16/32, US-ASCII and ISO-8859-1 are supported), are 400 with a fixed message. Only then is the
   text handed to `UploadTemplateCommand`, which stores it exactly.
-- **Read** (and `return=representation`). The stored text is served in the encoding its XML declaration names, with that
-  name as the `charset`; only `UTF-16` and `UTF-32` get a byte order mark, and a stored leading U+FEFF is never emitted
-  otherwise. No declaration, or none naming an encoding, is UTF-8. An encoding .NET does not support, or one that cannot
-  encode the text (a character ISO-8859-1 lacks), has its declaration rewritten to `encoding="UTF-8"` and is served as
-  UTF-8. So the declaration, the `charset` and the bytes always agree.
+- **Read** (and `return=representation`). The stored text is served in the encoding its XML declaration names, with the
+  encoding's standard name in the declaration and as the `charset` (an alias such as `latin1` or `ucs-2` is rewritten to
+  `iso-8859-1` or `utf-16`; a standard name keeps its spelling). UTF-16 and UTF-32 in either byte order (`UTF-16BE`,
+  `unicode`, ...) are named `utf-16` or `utf-32` and are the only ones served with a byte order mark, which states the
+  byte order; a stored leading U+FEFF is never emitted otherwise. No declaration, or none naming an encoding, is UTF-8.
+  An encoding .NET does not support, or one that cannot encode the text (a character ISO-8859-1 lacks), has its
+  declaration rewritten to `encoding="UTF-8"` and is served as UTF-8. So the declaration, the `charset` and the bytes
+  always agree.
 
 ## Headers
 
