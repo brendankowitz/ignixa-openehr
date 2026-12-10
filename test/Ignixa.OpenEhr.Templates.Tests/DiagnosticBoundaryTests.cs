@@ -58,6 +58,8 @@ public class DiagnosticBoundaryTests
             CancellationToken.None, new DiagnosticBudget(DiagnosticBudget.Reserve + cost));
 
         issues.ShouldBe([first, new TemplateValidationIssue("/", "diagnostic-limit", "The diagnostic text limit was exceeded.")]);
+        issues[0].LimitReason.ShouldBe(TemplateValidationLimitReason.None);
+        issues[1].LimitReason.ShouldBe(TemplateValidationLimitReason.DiagnosticBudgetExceeded);
     }
 
     [Fact]
