@@ -37,7 +37,8 @@ internal static class UriIdentity
         var scheme = AsciiLower(text[..length]);
         if (scheme is "http" or "https" && Uri.TryCreate(text, UriKind.Absolute, out var uri))
         {
-            return uri.AbsoluteUri;
+            // System.Uri keeps the hex case of the escapes it does not decode.
+            return WithCanonicalEscapes(uri.AbsoluteUri);
         }
 
         var rest = WithCanonicalEscapes(text.AsSpan(length + 1));

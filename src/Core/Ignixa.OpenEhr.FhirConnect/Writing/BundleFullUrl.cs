@@ -123,10 +123,11 @@ internal sealed partial class BundleFullUrl
             return null;
         }
 
+        // The base is compared with UriIdentity.Canonical identities, so its escapes take the same canonical case.
         var path = uri.AbsolutePath;
         var tail = RestfulTailPattern().Match(path);
         return tail.Success && R4Schema.IsConcreteResource(tail.Groups["type"].Value)
-            ? (uri.GetLeftPart(UriPartial.Authority) + path[..(tail.Index + 1)], path[(tail.Index + 1)..]) : null;
+            ? (UriIdentity.WithCanonicalEscapes(uri.GetLeftPart(UriPartial.Authority) + path[..(tail.Index + 1)]), path[(tail.Index + 1)..]) : null;
     }
 
     [GeneratedRegex(@"/(?<type>[A-Z][A-Za-z]+)/[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]

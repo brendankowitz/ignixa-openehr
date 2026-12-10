@@ -469,6 +469,61 @@ public class BundleClaimSpellingTests
         }
     }
 
+    [Theory]
+    [InlineData("https://a.example/fhir/a%2fb/Patient/p", "https://a.example/fhir/a%2Fb/Patient/p")]
+    [InlineData("https://a.example/fhir/a%2Fb/Patient/p", "https://a.example/fhir/a%2fb/Patient/p")]
+    [InlineData("https://a.example/fhir/a%5cb/Patient/p", "https://a.example/fhir/a%5Cb/Patient/p")]
+    [InlineData("https://a.example/fhir/a%3ab/Patient/p", "HTTPS://A.EXAMPLE/fhir/a%3Ab/Patient/p")]
+    [InlineData("https://a.example/fhir/a%2fb/Patient/p", "https://a.example/fhir/a%2Fb/Patient/p/_history/2")]
+    [InlineData("https://a.example/fhir/Patient/p?k=a%2fb", "https://a.example/fhir/Patient/p?k=a%2Fb")]
+    [InlineData("https://a.example/fhir/Patient/p#a%2fb", "https://a.example/fhir/Patient/p#a%2Fb")]
+    public void GivenAWithheldHttpClaimWithAnEscape_WhenAReferenceSpellsItsHexInTheOtherCase_ThenTheReferenceIsDropped(string withheld, string reference)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (observation, issues) = Resolve(nested, withheld, null, reference);
+
+            observation.ContainsKey("subject").ShouldBeFalse($"nested: {nested}");
+            AssertDropReported(issues, dropped: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("https://a.example/fhir/a%2fb/Patient/p", "https://a.example/fhir/a%2Fb/Patient/p")]
+    [InlineData("https://a.example/fhir/Patient/p?k=a%2Fb", "https://a.example/fhir/Patient/p?k=a%2fb")]
+    public void GivenTwoHttpSpellingsThatDifferInEscapeCaseOfOneVersion_WhenAdmitting_ThenTheLaterOneIsRefused(string first, string later)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var (bundle, issues) = Assemble(nested, (first, Patient("1")), (later, Patient("1")));
+
+            var entries = bundle["entry"]!.AsArray();
+            ((string?)entries[0]!["fullUrl"]).ShouldBe(first, $"nested: {nested}");
+            entries[1]!.AsObject().ContainsKey("fullUrl").ShouldBeFalse($"nested: {nested}");
+            var issue = issues.ShouldHaveSingleItem();
+            (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirConflict, "Bundle.entry.fullUrl"));
+        }
+    }
+
+    [Theory]
+    [InlineData("https://a.example/fhir/a%2Fb/Patient/p", "Patient/p")]
+    [InlineData("https://a.example/fhir/a%2Fb/Patient/p", "Patient/p/_history/2")]
+    [InlineData(Uuid, "https://a.example/fhir/a%2Fb/Patient/p")]
+    [InlineData(Uuid, "https://a.example/fhir/a%2Fb/Patient/p/_history/2")]
+    public void GivenALiveSourceWhoseBaseHasAnEscape_WhenItReferencesAWithheldTargetInTheOtherHexCase_ThenTheBasesMatchAndTheReferenceIsDropped(
+        string withheld, string reference)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var source = Source(reference);
+            source["id"] = "o";
+            var (bundle, issues) = Assemble(nested, (withheld, Patient("1", withhold: true)), ("https://a.example/fhir/a%2fb/Observation/o", source));
+
+            bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!.AsObject().ContainsKey("subject").ShouldBeFalse($"nested: {nested}");
+            AssertDropReported(issues, dropped: true);
+        }
+    }
+
     private static (JsonObject Observation, List<FhirConnectIssue> Issues) Resolve(bool nested, string withheld, string? live, string reference)
     {
         List<(string, JsonObject)> input = [(withheld, Patient("1", withhold: true)), (SourceUrl, Source(reference))];
