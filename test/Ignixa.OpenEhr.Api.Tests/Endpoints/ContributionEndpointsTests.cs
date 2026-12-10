@@ -544,6 +544,40 @@ public sealed class ContributionEndpointsTests
         text.ShouldNotContain(Secret);
     }
 
+    // The envelope reads 260 levels: a version's signature (refused once read) nested to the 260th level is read, one
+    // level more is not JSON the envelope accepts. The root, versions and the version are the first three levels.
+    [Theory]
+    [InlineData(260, "versions[0].signature is not supported.")]
+    [InlineData(261, "The request body is not canonical JSON for a CONTRIBUTION (at /).")]
+    public async Task GivenABodyNestedToTheEnvelopeDepth_WhenPosted_ThenItIsReadAndOneLevelMoreIsNot(int depth, string error)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        int arrays = depth - 3;
+        string nested = new string('[', arrays) + new string(']', arrays);
+        string body = """{"versions":[{"signature":""" + nested + """}],"audit":{}}""";
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        await ShouldBeInvalidAsync(response, error);
+    }
+
+    // The versions count reads as deep as the envelope does, so an attribute nested to the envelope's depth before
+    // versions does not stop the count short of the bound.
+    [Fact]
+    public async Task GivenOverBoundVersionsAfterAnAttributeNestedToTheEnvelopeDepth_WhenPosted_ThenTheBoundIsTheAnswer()
+    {
+        await using OpenEhrFactory factory = Factory().WithSetting("OpenEhr:Api:MaxContributionVersions", "3");
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string nested = new string('[', 259) + new string(']', 259);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, """{"uid":""" + nested + ""","versions":[{},{},{},{}],"audit":{}}""");
+
+        await ShouldBeInvalidAsync(response, "versions has more than 3 items.");
+    }
+
     [Theory]
     [InlineData("1.2.840.10003")]
     [InlineData("0826851c-c4c2-4d61-92b9-410fb8275ff0::Zq7Secret")]
