@@ -137,7 +137,7 @@ internal sealed partial class ToFhirRun
             _context.CancellationToken.ThrowIfCancellationRequested();
             var occurrenceKey = (occurrence ?? archetype).Path.Text;
             var (logicalId, fullUrl) = IdentityFor(identityPath, occurrenceKey);
-            var writer = _bundle.AddInlineEntry(resourceType, new FhirWriteOrigin($"model '{model.Name}'", model.Base.Location, model.Name, occurrenceKey), logicalId, fullUrl);
+            var writer = _bundle.AddEngineEntry(resourceType, new FhirWriteOrigin($"model '{model.Name}'", model.Base.Location, model.Name, occurrenceKey), logicalId, fullUrl);
             if (writer is null)
             {
                 return false;

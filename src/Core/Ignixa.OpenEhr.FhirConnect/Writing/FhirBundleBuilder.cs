@@ -107,7 +107,14 @@ public sealed partial class FhirBundleBuilder
     /// <param name="origin">The mapping that creates the entry; positions issues about it.</param>
     /// <param name="logicalId">The resource id to set, matching <c>[A-Za-z0-9\-\.]{1,64}</c>; it wins over an id the mapping writes.</param>
     /// <param name="fullUrl">The entry fullUrl, an absolute URI; null for none.</param>
-    public FhirTargetWriter? AddInlineEntry(string resourceType, FhirWriteOrigin origin, string? logicalId = null, string? fullUrl = null)
+    public FhirTargetWriter? AddInlineEntry(string resourceType, FhirWriteOrigin origin, string? logicalId = null, string? fullUrl = null) =>
+        AddInlineEntry(resourceType, origin, logicalId, fullUrl, allowMappedId: true);
+
+    // Unlike the standalone API's optional override, a missing engine identity is a host decision: no id.
+    internal FhirTargetWriter? AddEngineEntry(string resourceType, FhirWriteOrigin origin, string? logicalId, string? fullUrl) =>
+        AddInlineEntry(resourceType, origin, logicalId, fullUrl, allowMappedId: false);
+
+    private FhirTargetWriter? AddInlineEntry(string resourceType, FhirWriteOrigin origin, string? logicalId, string? fullUrl, bool allowMappedId)
     {
         ArgumentNullException.ThrowIfNull(resourceType);
         ArgumentNullException.ThrowIfNull(origin);
@@ -115,7 +122,8 @@ public sealed partial class FhirBundleBuilder
         var writer = FhirTargetWriter.CreateResource(resourceType, origin, _issues);
         if (writer is not null)
         {
-            _entries.Add(new BundleEntry(null, writer, origin, ValidLogicalId(logicalId, origin, resourceType), ValidFullUrl(fullUrl, origin)));
+            var assignedId = ValidLogicalId(logicalId, origin, resourceType);
+            _entries.Add(new BundleEntry(null, writer, origin, assignedId, ValidFullUrl(fullUrl, origin), OmitResourceId: !allowMappedId && assignedId is null));
         }
         else
         {
@@ -145,6 +153,11 @@ public sealed partial class FhirBundleBuilder
         List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State, string? Version)> ready = [];
         foreach (var entry in _entries)
         {
+            if (entry.OmitResourceId)
+            {
+                entry.Inline!.OmitMappedId();
+            }
+
             var type = entry.Inline?.ResourceType ?? (string)entry.Resource!["resourceType"]!;
             var id = entry.LogicalId ?? (entry.Inline is { } writer
                 ? writer.Root.Node.ChildrenOf("id").FirstOrDefault(n => n.Populated)?.Value?.GetValue<string>()

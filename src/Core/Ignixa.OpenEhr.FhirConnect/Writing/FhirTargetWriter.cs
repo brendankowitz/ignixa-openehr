@@ -402,6 +402,21 @@ public sealed class FhirTargetWriter
     /// </remarks>
     public JsonObject? Build() => Build(bundleEntry: null);
 
+    // Drop the occurrence, not just its JSON scalar: _id may contain References. Neither the id nor
+    // its primitive metadata may affect indexing, reference collection or owner liveness.
+    internal void OmitMappedId()
+    {
+        EnsureWritable();
+        foreach (var id in _root.ChildrenOf("id").Where(n => n.Populated).ToArray())
+        {
+            _root.Detach(id);
+            Report(WriteFailure.Conflict("no top-level id was assigned; the mapped id and its metadata are omitted"),
+                id.PopulationOrigin!, ResourceType + ".id");
+        }
+
+        _journal.Commit();
+    }
+
     internal JsonObject? Build(BundleReferenceIntegrity.Entry? bundleEntry)
     {
         EnsureWritable();

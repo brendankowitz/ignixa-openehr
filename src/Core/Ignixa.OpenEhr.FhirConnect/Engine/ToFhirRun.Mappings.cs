@@ -274,7 +274,7 @@ internal sealed partial class ToFhirRun
             case BundlePosition { Site: BundleSite.EntryResource }:
                 _context.CancellationToken.ThrowIfCancellationRequested();
                 var (logicalId, fullUrl) = IdentityFor(inner.IdentityPath, match.Path.Text);
-                if (_bundle.AddInlineEntry(reference.ResourceType, origin, logicalId, fullUrl) is not { } entry)
+                if (_bundle.AddEngineEntry(reference.ResourceType, origin, logicalId, fullUrl) is not { } entry)
                 {
                     return;
                 }
