@@ -72,6 +72,24 @@ public class SecurityLabelWriteTests
         _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld]);
     }
 
+    [Theory]
+    [InlineData("meta.security", "Coding", """{"code":"R"}""", "{}")]
+    [InlineData("meta.security", "Coding", """{"code":"R"}""", """{"extension":[{}]}""")]
+    [InlineData("meta.where(security.code='R')", "Meta", """{"versionId":"1"}""", "{}")]
+    public void GivenAWrittenLabel_WhenAnEmptyValueIsWrittenThroughTheSameHandle_ThenTheWriteIsRefusedAndTheOwnerWithheld(string path, string fhirType, string first, string empty)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var target = writer.Resolve(writer.Root, path, false, LabelOrigin).ShouldNotBeNull();
+        writer.SetValue(target, fhirType, JsonNode.Parse(first)!, null).ShouldBeTrue();
+
+        // The submitted value decides, not the target's earlier state: this write itself wrote nothing.
+        writer.SetValue(target, fhirType, JsonNode.Parse(empty)!, null).ShouldBeFalse();
+
+        writer.Build().ShouldBeNull();
+        _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld]);
+    }
+
     [Fact]
     public void GivenAWrittenLabel_WhenTheSameCodingIsWrittenAgain_ThenTheRepeatSucceeds()
     {

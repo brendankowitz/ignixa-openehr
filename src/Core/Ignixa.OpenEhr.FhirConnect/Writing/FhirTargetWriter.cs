@@ -282,10 +282,21 @@ public sealed class FhirTargetWriter
                 || Refuse(WriteFailure.Schema("a supplied security label is empty"), target);
         }
 
-        // At a label, or below a security selector, the same no-op would report a label write that wrote nothing.
-        // Merely resolving such a target carries no obligation; a write through it does.
-        bool WroteLabel() => target.Node.Populated || !IsSecurityTarget(target.Node)
-            || Refuse(WriteFailure.Schema("an empty value does not write the security label"), target);
+        // At a label, below one, or through a security selector, the same no-op would report a label write that wrote
+        // nothing. The submitted value decides, not the target's earlier state: an empty write through a handle whose
+        // label is already written still writes nothing, and is a failed label write. Merely resolving such a target
+        // carries no obligation.
+        bool WroteLabel()
+        {
+            if (!empty || !(IsSecurityTarget(target.Node) || SelectsSecurity(target.Node)))
+            {
+                return true;
+            }
+
+            Refuse(WriteFailure.Schema("an empty value does not write the security label"), target);
+            WithholdOwner(target.Origin, target.Path);
+            return false;
+        }
 
         // Decided on the validated import, never by walking the caller's JSON (a lazy object may hold duplicate members).
         bool HasContent() => !requireContent || !empty
@@ -1326,6 +1337,9 @@ public sealed class FhirTargetWriter
     }
 
     internal static bool IsResourceMeta(WriteNode node) => node is { Element.Name: "meta", Parent.Parent: null };
+
+    // A resource Meta occurrence resolved through a where(security...) selector, whether or not it is populated yet.
+    private static bool SelectsSecurity(WriteNode node) => IsResourceMeta(node) && node.Discriminators.Any(d => d.Path[0].Name == "security");
 
     internal static bool IsSecurityTarget(WriteNode node)
     {
