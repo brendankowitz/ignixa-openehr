@@ -10,7 +10,8 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// linked to the subject its latest stored EHR_STATUS names (<see cref="SubjectKey.TryFromEhrStatus"/> of the stored
 /// status), never to a key given separately. Subject keys are compared ordinally in both parts, including trailing whitespace: a
 /// namespace or id with a trailing space is a different subject. (A SQL Server store must not rely on <c>=</c>, which
-/// ignores trailing spaces even under a binary collation.)
+/// ignores trailing spaces even under a binary collation.) Implementations are singletons and must be thread-safe
+/// (see <see cref="ITemplateStore"/>).
 /// </summary>
 public interface ISubjectLinkStore
 {

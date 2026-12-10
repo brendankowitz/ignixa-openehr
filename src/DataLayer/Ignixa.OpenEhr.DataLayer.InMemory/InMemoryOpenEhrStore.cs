@@ -80,7 +80,11 @@ public sealed class InMemoryOpenEhrStore :
             state =>
             {
                 ArgumentNullException.ThrowIfNull(versionUid);
-                return state.GetVersion(ehrId, versionUid);
+
+                // The caller's object is mutable: its value is read once, and only the parsed copy is used after that.
+                return ObjectVersionId.TryParse(versionUid.Value, out ObjectVersionId? selector)
+                    ? state.GetVersion(ehrId, selector)
+                    : throw new ArgumentException("The version uid is not a valid OBJECT_VERSION_ID.", nameof(versionUid));
             },
             cancellationToken);
 

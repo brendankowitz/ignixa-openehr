@@ -3,49 +3,53 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Globalization;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Paths;
 
 /// <summary>Resolves occurrence identity and constraints without creating or mutating RM instances.</summary>
-internal sealed class CompositionPlan(OperationalTemplate template, ConstructionContext context, List<BuildIssue> inputIssues)
+internal sealed class CompositionPlan(OperationalTemplate template, ConstructionContext context, BuildDiagnostics diagnostics)
 {
-    private readonly List<BuildIssue> _issues = [.. inputIssues];
     private readonly Dictionary<OccurrenceHandle, PlannedOccurrence> _bindings = [];
     private readonly Dictionary<OccurrenceHandle, Dictionary<int, string>> _keys = [];
     private int _revision;
 
     public BuildResult Build(List<ConstructionRequest> requests)
     {
+        int staged = diagnostics.Issues.Count;
         foreach (var issue in template.Issues)
         {
             if (issue.Code == OperationalTemplateIssue.UnappliedTemplateConstraintCode)
             {
-                _issues.Add(new BuildIssue("/", FormattableString.Invariant(
-                    $"Cannot build from a template with an unapplied constraint at {issue.LineNumber}:{issue.LinePosition}: {issue.Message}")));
+                diagnostics.Add(DiagnosticPath.Root,
+                    $"Cannot build from a template with an unapplied constraint at {issue.LineNumber}:{issue.LinePosition}: {DiagnosticText.FromProse(issue.Message)}");
             }
         }
 
-        if (_issues.Count > inputIssues.Count)
+        if (diagnostics.Truncated || diagnostics.Issues.Count > staged)
         {
             return Result(null);
         }
 
-        var inputs = new CompositionMaterializer(template, context, _issues);
+        var inputs = new CompositionMaterializer(template, context, diagnostics);
         inputs.CheckContext();
         var definition = TemplateNode.Root(template);
         if (!RmTypeRegistry.TryGet(definition.Effective.RmTypeName, out var type) || type.ClrType != typeof(Composition))
         {
-            _issues.Add(new BuildIssue("/", "The template definition must be a COMPOSITION."));
+            diagnostics.Add(DiagnosticPath.Root, "The template definition must be a COMPOSITION.");
             return Result(null);
         }
 
-        var root = new PlannedOccurrence("/", definition, new RmValueTypeResolution(type, type), null, null, null, SelectName(definition, "/", null));
+        var root = new PlannedOccurrence(DiagnosticPath.Root, definition, new RmValueTypeResolution(type, type), null, null, null, SelectName(definition, DiagnosticPath.Root, null));
         var pending = new List<Route>();
         foreach (var request in requests)
         {
+            if (diagnostics.Truncated)
+            {
+                return Result(null);
+            }
+
             if (!Prepare(request.Handle, definition))
             {
                 continue;
@@ -60,28 +64,37 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
         // A write can resolve a choice that stopped an earlier binding or write. Replay only blocked
         // cursors, never completed assignments, and stop when a pass adds no structural decisions.
-        while (pending.Count > 0)
+        while (pending.Count > 0 && !diagnostics.Truncated)
         {
             var revision = _revision;
             pending.RemoveAll(Advance);
             if (revision == _revision)
             {
-                _issues.AddRange(pending.Select(p => p.Pending!));
+                foreach (var route in pending)
+                {
+                    if (diagnostics.Truncated)
+                    {
+                        break;
+                    }
+
+                    var finding = route.Pending!();
+                    diagnostics.Add(finding.Path, finding.Description);
+                }
                 break;
             }
         }
 
-        return Result(_issues.Count == 0 ? inputs.Materialize(root) : null);
+        return Result(diagnostics.Issues.Count == 0 ? inputs.Materialize(root) : null);
     }
 
     private BuildResult Result(Composition? composition) =>
-        new(_issues.Count == 0 ? composition : null, [.. _issues.Distinct()]);
+        new(diagnostics.Issues.Count == 0 ? composition : null, [.. diagnostics.Issues.Distinct()]);
 
     private bool Prepare(OccurrenceHandle handle, TemplateNode root)
     {
         if (!handle.Path.IsAbsolute || handle.Path.Segments.Any(s => s.IsParent))
         {
-            return Error(handle.Path.Text, "A binding must be absolute and cannot contain a parent step.");
+            return Error(ConstructionRequest.Location(handle.Path), "A binding must be absolute and cannot contain a parent step.");
         }
 
         if (_keys.ContainsKey(handle))
@@ -98,7 +111,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             {
                 if (index < 0 || string.IsNullOrWhiteSpace(key.Value))
                 {
-                    return Error(handle.Path.Text, "Occurrence keys must be nonblank and target repeatable steps on the binding path.");
+                    return Error(ConstructionRequest.Location(handle.Path), "Occurrence keys must be nonblank and target repeatable steps on the binding path.");
                 }
 
                 keys.Add(repeatable[index--], key.Value);
@@ -147,17 +160,20 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         {
             route.Node = bound;
             route.BindIndex = path.Segments.Length;
+            route.Prefix = ConstructionRequest.Location(path);
         }
 
         while (route.BindIndex < path.Segments.Length)
         {
             var step = path.Segments[route.BindIndex];
             var key = _keys[request.Handle].GetValueOrDefault(route.BindIndex);
-            if (!Step(route, step, key, path.Text[..(step.Span.Start + step.Span.Length)], terminalWrite: false))
+            var prefix = ConstructionRequest.Append(route.Prefix, path, step);
+            if (!Step(route, step, key, prefix, terminalWrite: false))
             {
                 return route.Pending is null;
             }
 
+            route.Prefix = prefix;
             route.BindIndex++;
         }
 
@@ -174,12 +190,13 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         while (route.RelativeIndex < relative.Segments.Length)
         {
             var step = relative.Segments[route.RelativeIndex];
-            var stepPath = CompositionBuilder.Join(path.Text, relative.Text[..(step.Span.Start + step.Span.Length)]);
+            var stepPath = ConstructionRequest.Append(route.Prefix, relative, step);
             if (!Step(route, step, null, stepPath, route.RelativeIndex == relative.Segments.Length - 1))
             {
                 return route.Pending is null;
             }
 
+            route.Prefix = stepPath;
             route.RelativeIndex++;
         }
 
@@ -187,7 +204,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         return true;
     }
 
-    private bool Step(Route route, ArchetypePathSegment step, string? key, string path, bool terminalWrite)
+    private bool Step(Route route, ArchetypePathSegment step, string? key, DiagnosticPath path, bool terminalWrite)
     {
         route.Pending = null;
         var parent = route.Node;
@@ -220,7 +237,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             : TemplateDescent.Success([]);
         if (descent.Issue is { } issue)
         {
-            return Error(route.Request.Path, issue.Message);
+            return Error(route.Request.Path, issue.Describe());
         }
 
         var candidates = descent.Nodes.Where(n => IsAdmitted(n, declarations)).ToList();
@@ -231,7 +248,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
                 var names = Names(candidate, out var nameIssue, out _);
                 if (nameIssue is not null)
                 {
-                    return Error(CompositionBuilder.Join(path, nameIssue.Path), nameIssue.Message);
+                    return Error(path.Child(nameIssue.Relative), nameIssue.Description);
                 }
 
                 if (!names.Any(name => string.Equals(name.Text, selectedName.Value, StringComparison.Ordinal)))
@@ -293,7 +310,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
     private bool AddOccurrence(
         Route route,
-        string path,
+        DiagnosticPath path,
         string? key,
         string? selectedName,
         RmAttributeInfo logical,
@@ -316,8 +333,11 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             var hinted = options.Select(o => WithHint(o, route.Hint, logical, storage)).OfType<Choice>().ToArray();
             if (hinted.Length != 1)
             {
-                var types = string.Join(", ", options.Select(o => o.Type?.Logical.RmName ?? logical.RmTypeName));
-                route.Pending = new BuildIssue(path, $"Supply a concrete RM type hint selecting exactly one of these template alternatives: {types}.");
+                route.Pending = () =>
+                {
+                    var types = DiagnosticText.JoinNames(options.Select(o => o.Type?.Logical.RmName ?? logical.RmTypeName));
+                    return new BuildFinding(path, $"Supply a concrete RM type hint selecting exactly one of these template alternatives: {types}.");
+                };
                 return false;
             }
 
@@ -344,9 +364,9 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         return true;
     }
 
-    private bool Error(string path, string message)
+    private bool Error(DiagnosticPath path, DiagnosticText message)
     {
-        _issues.Add(new BuildIssue(path, message));
+        diagnostics.Add(path, message);
         return false;
     }
 
@@ -369,7 +389,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         }
         else if (node.Type is { } type && (shape = new WholeValueShape()).Check(request.Value, type, node.Constraint, request.Path) is { } issue)
         {
-            _issues.Add(issue);
+            diagnostics.Add(issue.Path, issue.Description);
         }
         else if (node.Assignment is null || node.Assignment.Order < request.Order)
         {
@@ -410,18 +430,18 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             _ => false,
         };
 
-    private PlannedOccurrence.LocatableName? SelectName(TemplateNode? node, string path, string? selectedName)
+    private PlannedOccurrence.LocatableName? SelectName(TemplateNode? node, DiagnosticPath path, string? selectedName)
     {
         var names = Names(node, out var issue, out var hasUnresolvedCode);
         if (issue is not null)
         {
-            Error(CompositionBuilder.Join(path, issue.Path), issue.Message);
+            Error(path.Child(issue.Relative), issue.Description);
             return null;
         }
 
         if (selectedName is null && hasUnresolvedCode)
         {
-            Error(CompositionBuilder.Join(path, "name"), "A listed defining code has no known label. Use a name/value predicate to select a known coded name.");
+            Error(path.Child("name"), "A listed defining code has no known label. Use a name/value predicate to select a known coded name.");
             return null;
         }
 
@@ -429,7 +449,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         return matches.Length == 1 ? matches[0] : null;
     }
 
-    private IReadOnlyList<PlannedOccurrence.LocatableName> Names(TemplateNode? node, out BuildIssue? issue, out bool hasUnresolvedCode)
+    private IReadOnlyList<PlannedOccurrence.LocatableName> Names(TemplateNode? node, out NameFailure? issue, out bool hasUnresolvedCode)
     {
         issue = null;
         hasUnresolvedCode = false;
@@ -441,7 +461,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         var names = AdmittedChildren(node, "name");
         if (names.Issue is { } nameIssue)
         {
-            issue = new BuildIssue("name", nameIssue.Message);
+            issue = new NameFailure("name", nameIssue.Describe());
             return [];
         }
 
@@ -452,7 +472,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             var values = AdmittedChildren(name, "value");
             if (values.Issue is { } valueIssue)
             {
-                issue = new BuildIssue("name/value", valueIssue.Message);
+                issue = new NameFailure("name/value", valueIssue.Describe());
                 return [];
             }
 
@@ -468,7 +488,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
             var codes = AdmittedChildren(name, "defining_code");
             if (codes.Issue is { } codeIssue)
             {
-                issue = new BuildIssue("name", codeIssue.Message);
+                issue = new NameFailure("name", codeIssue.Describe());
                 return [];
             }
 
@@ -482,7 +502,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
         if (hasCodedName)
         {
-            issue = new BuildIssue("name", "The coded name has no explicit label or scoped local term with a defining code.");
+            issue = new NameFailure("name", "The coded name has no explicit label or scoped local term with a defining code.");
             return [];
         }
 
@@ -555,7 +575,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         var byKey = matching.Where(s => string.Equals(s.Key, key, StringComparison.Ordinal)).Take(2).ToArray();
         if (byKey.Length > 1)
         {
-            route.Pending = new BuildIssue(route.Request.Path, "Multiple existing occurrences match. Specify an occurrence key, node ID, name or position.");
+            route.Pending = () => new BuildFinding(route.Request.Path, "Multiple existing occurrences match. Specify an occurrence key, node ID, name or position.");
             return null;
         }
 
@@ -563,7 +583,7 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
     }
 
     internal static IReadOnlyList<CAttribute> Declarations(TemplateNode? parent, string name) =>
-        parent?.Effective.Children.Where(a => a.RmAttributeName == name).ToArray() ?? [];
+        parent?.Effective.FindAttributes(name) ?? [];
 
     private static bool Matches(PlannedOccurrence occurrence, List<TemplateNode> candidates) =>
         occurrence.Constraint is null ? candidates.Count == 0 : candidates.Any(n => ReferenceEquals(n.UseSite, occurrence.Constraint.UseSite));
@@ -588,18 +608,22 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
     internal static bool Owns(CAttribute declaration, TemplateNode node) =>
         declaration.Children.Any(child => ReferenceEquals(child, node.UseSite));
 
-    private static string OccurrencePath(
+    private static DiagnosticPath OccurrencePath(
         PlannedOccurrence parent, string attribute, TemplateNode? node, List<PlannedOccurrence> siblings, string? key)
     {
         var nodeId = node?.NodeId;
-        var segment = nodeId is null ? attribute : $"{attribute}[{nodeId}]";
+        var path = parent.Path.Child(attribute);
+        if (nodeId is not null)
+        {
+            path = path.Predicate(nodeId);
+        }
         var position = (nodeId is null ? siblings.Count : siblings.Count(s => s.Constraint?.NodeId == nodeId)) + 1;
         if (position > 1 || key is not null)
         {
-            segment += $"[{position.ToString(CultureInfo.InvariantCulture)}]";
+            path = path.Position(position);
         }
 
-        return CompositionBuilder.Join(parent.Path, segment);
+        return path;
     }
 
     internal static int Upper(Interval<int> interval) =>
@@ -678,6 +702,8 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
     private sealed record Choice(TemplateNode? Node, RmValueTypeResolution? Type, bool IsUsable);
 
+    private sealed record NameFailure(string Relative, DiagnosticText Description);
+
     private sealed class Route(ConstructionRequest request, PlannedOccurrence root)
     {
         public ConstructionRequest Request { get; } = request;
@@ -690,6 +716,8 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
 
         public string? Hint { get; set; } = request.Hint;
 
-        public BuildIssue? Pending { get; set; }
+        public DiagnosticPath Prefix { get; set; } = DiagnosticPath.Root;
+
+        public Func<BuildFinding>? Pending { get; set; }
     }
 }

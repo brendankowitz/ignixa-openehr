@@ -107,6 +107,31 @@ public sealed class VersionWriteTests
         Should.Throw<ArgumentException>(() => Create(VersionOperation.Create, other, null, new Composition()));
     }
 
+    // The same UUID spelled otherwise: the RM reads the hyphenless N form as an internet id, and stores compare uids
+    // ordinally, so only the canonical lower-case D form may become a stored version uid.
+    [Theory]
+    [InlineData("N")]
+    [InlineData("upper-D")]
+    public void GivenVersionUidWhoseObjectIdIsNotTheCanonicalDForm_WhenConstructed_ThenThrowsArgumentException(string spelling)
+    {
+        var objectUid = Guid.Parse("abcdef01-2345-6789-abcd-ef0123456789");
+        string objectId = spelling == "N" ? objectUid.ToString("N") : objectUid.ToString("D").ToUpperInvariant();
+        ObjectVersionId uid = ObjectVersionId.Create(objectId, "sys", 1);
+
+        Should.Throw<ArgumentException>(
+                () => new VersionWrite(
+                    VersionedObjectKind.Composition,
+                    objectUid,
+                    VersionOperation.Create,
+                    uid,
+                    null,
+                    new AuditDetails(),
+                    OpenEhrTerms.Complete,
+                    Time,
+                    new Composition()))
+            .ParamName.ShouldBe("uid");
+    }
+
     [Fact]
     public void GivenBranchVersionUid_WhenConstructed_ThenThrows()
     {
@@ -161,6 +186,31 @@ public sealed class VersionWriteTests
     }
 
     [Fact]
+    public void GivenMalformedVersionUid_WhenConstructed_ThenTheMessageDoesNotEchoTheUid()
+    {
+        var malformed = new ObjectVersionId { Value = "secret-malformed-uid" };
+
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => Create(VersionOperation.Create, malformed, null, new Composition()));
+
+        exception.ParamName.ShouldBe("uid");
+        exception.Message.ShouldNotContain("secret-malformed-uid");
+    }
+
+    [Fact]
+    public void GivenBranchVersionUid_WhenConstructed_ThenTheMessageDoesNotEchoTheUid()
+    {
+        ObjectVersionId branch = ObjectVersionId.Parse($"{ObjectUid:D}::sys-secret::1.1.1");
+
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => Create(VersionOperation.Create, branch, null, new Composition()));
+
+        exception.ParamName.ShouldBe("uid");
+        exception.Message.ShouldNotContain("sys-secret");
+        exception.Message.ShouldNotContain(ObjectUid.ToString("D"));
+    }
+
+    [Fact]
     public void GivenUpdateWithoutExpectedPreceding_WhenConstructed_ThenTheParameterNameIsThePublicOne()
     {
         Should.Throw<ArgumentException>(() => Create(VersionOperation.Update, Version(2), null, new Composition()))
@@ -177,6 +227,16 @@ public sealed class VersionWriteTests
     }
 
     private static ObjectVersionId Version(int trunk) => ObjectVersionId.Create(ObjectUid.ToString("D"), "sys", trunk);
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    [InlineData(-1)]
+    public void GivenOperationNotDefinedInTheEnum_WhenConstructed_ThenThrowsArgumentException(int operation)
+    {
+        Should.Throw<ArgumentException>(
+            () => Create((VersionOperation)operation, Version(2), Version(1), new Composition()));
+    }
 
     private static EhrStatus Status(string? @namespace, string? id) =>
         new()

@@ -142,7 +142,7 @@ public sealed partial class OperationalTemplate
     {
         if (!path.StartsWith('/'))
         {
-            throw new FormatException($"Archetype path '{path}' must start with '/'.");
+            throw new FormatException(reference ? null : DiagnosticBudget.Single($"Archetype path '{path}' must start with '/'."));
         }
 
         var segments = new List<(string, string?, int)>();
@@ -182,7 +182,7 @@ public sealed partial class OperationalTemplate
             || (segment.EndsWith(']') && segment.Length - open > 2 && segment.IndexOf(']', StringComparison.Ordinal) == segment.Length - 1));
         if (!valid || (reference && !AttributeIdentifier().IsMatch(name)))
         {
-            throw new FormatException($"Archetype path '{path}' has a malformed segment '{segment}'.");
+            throw new FormatException(reference ? null : DiagnosticBudget.Single($"Archetype path '{path}' has a malformed segment '{segment}'."));
         }
 
         var predicate = open < 0 ? null : segment[(open + 1)..^1];
@@ -194,7 +194,7 @@ public sealed partial class OperationalTemplate
         return predicate is null || SupportedPredicate().IsMatch(predicate) || (reference && IdCode().IsMatch(predicate))
             ? (name, predicate)
             : throw new ArgumentException(
-                $"Archetype path '{path}' has an unsupported predicate '[{predicate}]'; only a single at-code or archetype id is supported.",
+                reference ? null : DiagnosticBudget.Single($"Archetype path '{path}' has an unsupported predicate '[{predicate}]'; only a single at-code or archetype id is supported."),
                 nameof(path));
     }
 

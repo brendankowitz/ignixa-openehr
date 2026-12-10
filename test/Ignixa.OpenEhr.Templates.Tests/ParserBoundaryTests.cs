@@ -17,6 +17,17 @@ public class ParserBoundaryTests
     // The documented bound: the definition is at depth 1 and the top expression of an assertion at depth 1.
     private const int MaxNestingDepth = 64;
 
+    // The XML element depth bound, with the template element at depth 1.
+    private const int MaxElementDepth = 512;
+
+    // A skipped metadata element (depth 2) whose innermost nested element is at the given depth.
+    private static string SkippedSubtree(int innermostDepth)
+    {
+        var nested = innermostDepth - 2;
+        return "<description>" + string.Concat(Enumerable.Repeat("<deep>", nested)) +
+            string.Concat(Enumerable.Repeat("</deep>", nested)) + "</description>";
+    }
+
     [Fact]
     public void GivenObjectsNestedToTheBound_WhenParsing_ThenItParses()
     {
@@ -65,6 +76,33 @@ public class ParserBoundaryTests
 
         error.Reason.ShouldContain($"maximum nesting depth of {MaxNestingDepth}");
         (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, NthIndexOf(xml, "<operand", MaxNestingDepth)));
+    }
+
+    [Fact]
+    public void GivenElementsNestedToTheXmlDepthBound_WhenParsing_ThenItParses()
+    {
+        var template = Fixtures.ParseXml(Template(afterDefinition: SkippedSubtree(MaxElementDepth)));
+
+        template.Concept.ShouldBe("Synthetic");
+    }
+
+    [Fact]
+    public void GivenElementsNestedPastTheXmlDepthBound_WhenParsing_ThenTheFirstElementPastItIsRejectedAtItsPosition()
+    {
+        var xml = Template(afterDefinition: SkippedSubtree(MaxElementDepth + 1));
+
+        var error = Fixtures.ParseXmlFails(xml);
+
+        error.Reason.ShouldContain($"'deep' exceeds the maximum XML element depth of {MaxElementDepth}");
+        (error.LineNumber, error.LinePosition).ShouldBe(ElementPosition(xml, NthIndexOf(xml, "<deep>", MaxElementDepth - 1)));
+    }
+
+    [Fact]
+    public void GivenASyntaxErrorBeforeAnOverDeepSubtree_WhenParsing_ThenTheDepthIsReportedFirst()
+    {
+        var xml = Template(afterDefinition: "<bogus />" + SkippedSubtree(MaxElementDepth + 1));
+
+        Fixtures.ParseXmlFails(xml).Reason.ShouldContain("maximum XML element depth");
     }
 
     [Theory]
@@ -145,6 +183,32 @@ public class ParserBoundaryTests
     }
 
     [Fact]
+    public void GivenIndividuallyPermittedDefaults_WhenCombinedSizeExceedsTheBudget_ThenParsingFails()
+    {
+        var text = new string('a', 2 * 1024 * 1024);
+        var value = DefaultValue("DV_TEXT", $"<value>{text}</value>");
+        var oneDefault = ConstraintAttribute("value", "/a", value);
+        Fixtures.ParseXml(Template(afterDefinition: $"<constraints>{oneDefault}</constraints>"))
+            .DefaultValues.ShouldHaveSingleItem();
+
+        var twoDefaults = oneDefault + ConstraintAttribute("value", "/b", value);
+        var issue = Fixtures.ParseXmlFails(Template(afterDefinition: $"<constraints>{twoDefaults}</constraints>"));
+
+        issue.Reason.ShouldBe("Template default values exceed the retained XML character limit.");
+        issue.LineNumber.ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public void GivenTooManyNamespacesInScope_WhenRetainingADefault_ThenParsingFails()
+    {
+        var declarations = string.Concat(Enumerable.Range(0, 129).Select(i => $" xmlns:n{i}=\"urn:test:{i}\""));
+        var attribute = ConstraintAttribute("value", "/a", DefaultValue("DV_TEXT", "<value>example</value>"));
+        var xml = Template(afterDefinition: $"<constraints{declarations}>{attribute}</constraints>");
+
+        Fixtures.ParseXmlFails(xml).Reason.ShouldBe("A template default value exceeds the in-scope namespace limit.");
+    }
+
+    [Fact]
     public void GivenSeveralDefaultValues_WhenParsing_ThenTheyAreSelfContainedAndInDocumentOrder()
     {
         var xml = Template(afterDefinition:
@@ -162,6 +226,20 @@ public class ParserBoundaryTests
         var first = XElement.Parse(values[0].Xml);
         first.GetNamespaceOfPrefix("oe").ShouldNotBeNull().NamespaceName.ShouldBe(V1);
         first.Value.ShouldBe("first");
+    }
+
+    [Fact]
+    public void GivenDefaultsInDifferentNamespaceScopes_WhenParsing_ThenEachUsesItsNearestDeclaration()
+    {
+        var shared = DefaultValue("DV_TEXT", "<value>shared</value>");
+        var shadowed = DefaultValue("DV_TEXT", "<value>shadowed</value>")
+            .Replace("<children>", "<children xmlns:local=\"urn:inner\">", StringComparison.Ordinal);
+        var attribute = ConstraintAttribute("value", "/a", shared + shadowed + shared);
+        var xml = Template(afterDefinition: $"<constraints xmlns:local=\"urn:outer\">{attribute}</constraints>");
+
+        Fixtures.ParseXml(xml).DefaultValues
+            .Select(value => XElement.Parse(value.Xml).GetNamespaceOfPrefix("local")?.NamespaceName)
+            .ShouldBe(["urn:outer", "urn:inner", "urn:outer"]);
     }
 
     [Fact]

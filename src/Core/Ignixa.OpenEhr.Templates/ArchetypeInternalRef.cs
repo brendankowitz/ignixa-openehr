@@ -11,12 +11,16 @@ namespace Ignixa.OpenEhr.Templates;
 /// </summary>
 public sealed class ArchetypeInternalRef : CObject
 {
-    internal ArchetypeInternalRef(string rmTypeName, string? nodeId, Interval<int> occurrences, string targetPath)
+    internal ArchetypeInternalRef(string rmTypeName, string? nodeId, Interval<int> occurrences, string targetPath,
+        IReadOnlyList<(string Name, string? Predicate, int End)>? targetSegments)
         : base(rmTypeName, nodeId, occurrences, [])
     {
         TargetPath = targetPath;
+        TargetSegments = targetSegments;
     }
 
     /// <summary>Gets the archetype path of the referenced constraint, as written.</summary>
     public string TargetPath { get; }
+
+    internal IReadOnlyList<(string Name, string? Predicate, int End)>? TargetSegments { get; }
 }

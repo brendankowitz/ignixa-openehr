@@ -5,6 +5,7 @@
 
 using System.Collections;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Paths;
 
@@ -12,11 +13,11 @@ namespace Ignixa.OpenEhr.Paths;
 internal sealed class RmInputCopy(IReadOnlyDictionary<object, RmTypeInfo>? storageTypes)
 {
     private readonly Dictionary<object, object> _copies = new(ReferenceEqualityComparer.Instance);
-    private readonly Queue<(object Source, object Target, RmTypeInfo SourceType, RmTypeInfo StorageType, string Path)> _pending = new();
+    private readonly Queue<(object Source, object Target, RmTypeInfo SourceType, RmTypeInfo StorageType, DiagnosticPath Path)> _pending = new();
 
-    public BuildIssue? Issue { get; private set; }
+    public BuildFinding? Issue { get; private set; }
 
-    public bool TryCopy(object? source, string path, out object? result)
+    public bool TryCopy(object? source, DiagnosticPath path, out object? result)
     {
         result = CopyValue(source, path);
         while (Issue is null && _pending.TryDequeue(out var work))
@@ -25,10 +26,10 @@ internal sealed class RmInputCopy(IReadOnlyDictionary<object, RmTypeInfo>? stora
             {
                 var attribute = work.StorageType == work.SourceType ? sourceAttribute : work.StorageType.FindAttribute(sourceAttribute.Name)!;
                 var value = sourceAttribute.Get(work.Source);
-                var memberPath = CompositionBuilder.Join(work.Path, attribute.Name);
+                var memberPath = work.Path.Child(attribute.Name);
                 if (value is not null && attribute.ClrType == typeof(object) && !FitsObjectSlot(sourceAttribute, value))
                 {
-                    Issue = new BuildIssue(memberPath, $"Supply a value of the logical RM type '{sourceAttribute.RmTypeName}'.");
+                    Issue = new BuildFinding(memberPath, $"Supply a value of the logical RM type '{sourceAttribute.RmTypeName}'.");
                     break;
                 }
 
@@ -53,7 +54,7 @@ internal sealed class RmInputCopy(IReadOnlyDictionary<object, RmTypeInfo>? stora
             && (attribute.RmTypeName == "Any" || attribute.TryResolveValueType(type.RmName, out _)),
     };
 
-    private object? CopyValue(object? source, string path)
+    private object? CopyValue(object? source, DiagnosticPath path)
     {
         if (source is null or string || source.GetType().IsValueType)
         {
@@ -79,7 +80,7 @@ internal sealed class RmInputCopy(IReadOnlyDictionary<object, RmTypeInfo>? stora
         return target;
     }
 
-    private object? CopyContainer(object? value, RmAttributeInfo attribute, string path)
+    private object? CopyContainer(object? value, RmAttributeInfo attribute, DiagnosticPath path)
     {
         switch (value)
         {
@@ -97,7 +98,7 @@ internal sealed class RmInputCopy(IReadOnlyDictionary<object, RmTypeInfo>? stora
             case IList source when RmCollectionFactory.Create(attribute) is IList list:
                 for (var i = 0; i < source.Count; i++)
                 {
-                    list.Add(CopyValue(source[i], FormattableString.Invariant($"{path}[{i + 1}]")));
+                    list.Add(CopyValue(source[i], path.Position(i + 1)));
                 }
                 return list;
             default:
@@ -107,6 +108,6 @@ internal sealed class RmInputCopy(IReadOnlyDictionary<object, RmTypeInfo>? stora
 
     }
 
-    private void Unsupported(string path) =>
-        Issue ??= new BuildIssue(path, "Use registered RM values and their standard collections; unsupported objects cannot be copied.");
+    private void Unsupported(DiagnosticPath path) =>
+        Issue ??= new BuildFinding(path, "Use registered RM values and their standard collections; unsupported objects cannot be copied.");
 }

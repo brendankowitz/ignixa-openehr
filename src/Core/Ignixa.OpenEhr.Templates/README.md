@@ -30,6 +30,74 @@ whole collection for members without an id. Collection-level
 issues use the attribute path. Parse warnings are findings at `/`, with the original warning code
 and OPT line and column; an incomplete OPT cannot pass silently.
 
+### Diagnostic text limits (Templates and Paths)
+
+Each parse, validation or composition build has a **256 Ki UTF-16 code-unit allowance** for
+diagnostic text. An input field (attribute, node id, quoted value, type, target, etc.) contributes
+at most 128 code units, including `...` when clipped. A cut does not split a surrogate pair.
+Path segments are measured separately: a long path made up of ordinary short fields is not
+clipped to 128. Excerpts do not change the stored OPT, parsed path text, predicate values or spans.
+
+The producer measures the path, code, message and optional warning node id before rendering any
+of them. A propagated parser warning is charged in full, with its position prefix, to the receiving
+operation. The validator reserves text when a finding reaches the result, not when it tries an
+alternative. Each match keeps structured findings for the current candidate and, until one
+matches, the closest failure so far. Candidate and attribute visits and collection traversal
+spend work units, bounding the number of speculative findings. Nested failures stay structured
+until adopted; discarded alternatives spend no text. Each `Finalize()` starts with a snapshot of
+staging findings **and their debits**; planning, copying and mandatory checks share the remainder. Diagnostics
+are not refunded on deduplication. Mandatory checks use registry metadata during the build rather
+than collecting an unbounded RM issue list and clipping it afterwards.
+
+160 code units of the allowance are reserved for termination (including the parse exception's
+position prefix). On the first finding that will not fit, validation returns a final
+`diagnostic-limit` at `/`; build returns a final issue at `/` and no composition. The fixed message
+is `The diagnostic text limit was exceeded.` The OPT parser instead throws with that reason at
+the triggering XML node. Parse errors account for both `Reason` and its copy in `Message`, and any
+retained inner message. XML reader error text is opaque and treated as one field; this contract
+does not govern the framework's own allocation of an exception before the parser catches it.
+
+Each validation allows 100,000 work units by default, shared across constraint attributes,
+collection traversal, alternative match attempts, occurrence assignment (setup, graph
+allocation, and searches), structural uniqueness, slot assertions, quantity rows, and scans of
+caller-supplied exact-membership lists. Text work adds one unit per 64 UTF-16 code units (rounded up)
+for text lookups, comparisons and lexical checks, including node and archetype metadata, quantity units,
+temporal values and structural uniqueness. Parsed lists avoid a scan: string and code lookups pay for the
+submitted text once; sorted ordinal rows pay for both symbol fields at the binary-search comparison
+ceiling. Caller-supplied lists pay text work per comparison in addition to the per-entry charge.
+Before each regex match, the validator charges one unit plus one per 64 UTF-16 code units of input
+(rounded up), for both primitive values and slot assertions. This bounds aggregate match work in
+the same work units as traversal; it is not a deadline and does not account for the matcher-specific
+constant factor.
+
+Import prepares temporal component masks, range bounds and their fractional precision, whole-string
+and slot matchers, exact-membership indexes, and internal reference path segments under the parser's
+admission limits. Validation does not reparse those masks, bounds, matchers, or paths. Separately,
+RM conformance uses prepared type metadata, and RM attribute lookup uses canonical registry names.
+Units, terminology identifiers, and literal exceptions use ordinal comparisons bounded by the metered submitted text.
+Assumed values are retained in the model but are not consulted by validation. Traversal still pays for
+the template declarations it visits, and diagnostic excerpts remain bounded separately.
+
+Reference preflight and on-demand resolution use the same limit:
+one unit per declaration visited in preflight, reference followed, target path step, and
+candidate attribute or child inspected. The existing debit of one unit per target path character is
+retained even though the lexical path is parsed only at import. Internal lookup uses document-local
+attribute and node ID keys, not ordinal comparisons of the original path text against candidates.
+Attribute descent uses the selected declaration directly; by-name descent uses an immutable
+attribute index and inspects only declarations for that name. Alternatives under those
+declarations still require scanning.
+Override the limit using
+`TemplateValidationOptions.MaxWorkUnits`. If the limit is exceeded, validation stops and returns
+one `unsupported-constraint` finding instead of partial findings. This replacement can use the
+entire text allowance, including the terminal reserve, because earlier findings have not been
+rendered. It reports the affected path, or `/` if that path would put the replacement over the
+allowance. The options overload also accepts a cancellation token; cancellation propagates as
+`OperationCanceledException`.
+For a batch, pass the same `TemplateValidationWorkBudget` to each sequential validation. That
+budget adds a cumulative limit without removing the per-composition limit.
+Use `TemplateValidationIssue.LimitReason` to distinguish work-budget exhaustion and diagnostic
+truncation from ordinary validation findings without comparing display messages.
+
 - Validation covers archetype-root identity and metadata, RM type conformance, existence,
   cardinality size and occurrences. An attribute not mentioned in the OPT remains unrestricted;
   an explicit `0..0` existence prohibits it. A null attribute is absent; a non-null empty list is
@@ -47,13 +115,33 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
   specific include list but does not override it; a specific exclusion still denies a match,
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
-- String patterns must be valid standalone .NET regexes. The validator caches the compiled whole-string
-  matcher for the lifetime of each constraint, with a 100 ms match timeout. Only `ACTIVITY.action_archetype_id`
+- String patterns must be valid standalone .NET regexes and supported by the nonbacktracking engine,
+  which matches in linear time in the input length for a fixed pattern. Constructs the engine cannot
+  handle, such as backreferences or lookarounds, report `unsupported-constraint`. OPT import prepares the
+  whole-string matcher (or an unsupported outcome) once per constraint. For a caller-supplied constraint,
+  concurrent first checks share one compilation. The outcome is kept only as long as the constraint is reachable.
+  Matching uses the input-length debit above rather than a wall-clock timeout, so machine load does
+  not turn a match into an unsupported result. Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
-  Temporal checks use the RM ISO
-  8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
-  values from the beginning of their stated precision and normalize explicit offsets. If only one
+  List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on
+  both the primitive and archetype-slot paths. Every parsed exact-membership list (`C_STRING`, `C_INTEGER`,
+  `C_REAL`, `C_CODE_PHRASE` code lists and `C_DV_ORDINAL` rows) is read-only, keeps document order,
+  duplicates and empty entries, and is indexed once at parse time, so each checked value costs one lookup
+  rather than a scan of the entries: a hash lookup for strings and code lists, and a binary search over
+  a private sorted copy for integers, reals and ordinal rows (at most floor(log2 n) + 1 comparisons;
+  the list a caller sees is never reordered). Reals use `double.Equals` (`-0.0` equals `0.0`, `NaN` is
+  rejected earlier); an ordinal matches only when value, terminology and code all equal a row. A list that a
+  caller constructs keeps its supplied list and is scanned as supplied, one work unit per entry examined.
+  Quantity rows are ranges and are scanned, one unit per row examined, and each slot assertion evaluated costs
+  one unit. The duplicate-temporal-finding scan costs one unit per finding the branch already holds.
+  Temporal checks use the RM ISO 8601 profile, including component patterns and timezone validity.
+  OPT loading prepares both bounds of each date, date-time, time and duration range once, under
+  the existing XML admission limits, while retaining the original lexical bounds. Validation
+  reports `unsupported-constraint` only if it reaches a bound that the RM parser could not interpret.
+  Manually constructed constraints still accept lexical bounds and interpret them during validation.
+  Temporal ranges compare partial values from the beginning of their stated precision and normalize
+  explicit offsets. If only one
   operand has an offset, the comparison reports `unsupported-constraint`: a date-time without a time
   component has no offset, and the validator does not assume UTC or a local zone for it. This applies
   whether the value or the bound is partial. Time and date-time constraints accept second `60`,
@@ -69,7 +157,12 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   of insertion order. Numbers use exact, same-type CLR value equality, with no tolerance or coercion.
   Compatible interval storage closures compare by their actual bounds and flags when a bound is present.
   Uniqueness comparison is local to the collection: it stops at depth 128, at 100,000 comparison work
-  units, or when separate cycles prevent establishing equality. Outside a uniqueness check, unrelated
+  units, or when separate cycles prevent establishing equality. Each comparison (including every prior
+  member it is compared against, each nested object, RM attribute and list element) and each map entry
+  also spends one walk work unit at the collection path, so it counts against `MaxWorkUnits`, a shared
+  `TemplateValidationWorkBudget` and cancellation; the local 100,000 limit and its finding are
+  unchanged and take precedence: a map's entry count is debited to the shared budget only after the
+  local limit has admitted it. Outside a uniqueness check, unrelated
   RM fields are not visited; cycles or excessive depth in constrained data are reported.
 
 ### CNF evidence
@@ -204,9 +297,24 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
   `FindByPath` path.
 - `RmAttributeName`: the RM attribute the default is for, such as `value`.
 - `RmTypeName`: the default value's `xsi:type`, such as `DV_PROPORTION`.
-- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on);
+- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on,
+  nearest ancestor first; the parser resolves prefixes, including `xsi:type`, from a namespace index built in
+  a single pass over the document. Each element keeps only its own declarations and a pointer to the nearest
+  ancestor scope that declares any, so the index uses memory proportional to the elements plus the
+  declarations, copies no inherited declarations, and a prefix lookup probes one dictionary per declaring
+  ancestor);
   the parser does not materialize it as an RM value. Line breaks are written as character references
   where needed, so text containing a carriage return (written in the OPT as `&#xD;`) reads back exactly.
+
+The parser allows at most 128 in-scope namespace declarations per retained default (distinct
+prefixes, with the nearest declaration of a prefix winning, and one element declaring more than 128
+is over the limit too) and at most 4 Mi characters of serialized default XML in total (or the document character limit, if lower).
+Declarations are read from the scope chain only, nearest first and in attribute order within an element,
+and reading stops as soon as more than 128 distinct ones are in scope.
+Exceeding either limit raises a positioned parse exception. The parser retains up to 1,024
+warnings across both the definition and the override section. Text from the OPT in warning
+messages and warning node IDs follows the diagnostic text limits above. A warning beyond the
+count limit raises a positioned parse exception.
 
 Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name
 `T_COMPLEX_OBJECT` (in an openEHR namespace); any other type, including the base `C_COMPLEX_OBJECT`, is
@@ -233,6 +341,9 @@ Syntax errors throw `OperationalTemplateParseException` with a `Reason` and a 1-
 rejects:
 
 - a root other than `template` in the `http://schemas.openehr.org/v1` or `/v2` namespace
+- an XML element nested more than 512 levels deep (the root is level 1), anywhere in the document,
+  including skipped metadata. The check runs after the XML is read and before any element is interpreted, so it
+  is reported before any template syntax error, at the first element past the bound. The CNF corpus reaches 26.
 - unknown elements, and stray text
 - a repeated single-valued element. It never picks the first.
 - missing required elements, and empty identifiers

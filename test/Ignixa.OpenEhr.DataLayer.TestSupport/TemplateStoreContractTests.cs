@@ -85,6 +85,18 @@ public abstract class TemplateStoreContractTests : OpenEhrStoreContractTestBase
         templates.Select(t => t.TemplateId).ShouldBe(["B", "a", "b"]);
     }
 
+    [Fact]
+    public async Task GivenRealisticOptText_WhenAddedAndRead_ThenOptXmlIsStoredCharacterForCharacter()
+    {
+        const string optXml =
+            "\uFEFF<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<template>\r\n  <concept>Caf\u00E9 \U0001F600 vitals</concept>\r\n</template>\r\n";
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        await stores.Templates.AddAsync(Tenant1, Template("vitals", optXml), CancellationToken.None);
+
+        (await stores.Templates.GetAsync(Tenant1, "vitals", CancellationToken.None))!.OptXml.ShouldBe(optXml);
+        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).Single().OptXml.ShouldBe(optXml);
+    }
+
     private static TemplateRecord Template(string templateId, string optXml) =>
         new(templateId, optXml, null, null, TestRm.At(1));
 }
