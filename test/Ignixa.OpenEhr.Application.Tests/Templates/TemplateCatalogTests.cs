@@ -310,6 +310,7 @@ public sealed class TemplateCatalogTests
 
         (failure.LineNumber, failure.LinePosition).ShouldBe((line, position));
         failure.Message.ShouldBe(StoredTemplateUnparseableException.FixedMessage);
+        failure.Data.Count.ShouldBe(0);
         failure.InnerException.ShouldBeNull();
         failure.ToString().ShouldNotContain(Marker);
         failure.ToString().ShouldNotContain(templateId);
