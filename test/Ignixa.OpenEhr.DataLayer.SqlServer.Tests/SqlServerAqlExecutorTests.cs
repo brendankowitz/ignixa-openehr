@@ -326,6 +326,38 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
     }
 
     [SqlServerFact]
+    public async Task GivenADeepStoredDataValue_WhenProjectedAsJson_ThenAllNestedValuesAreReturned()
+    {
+        var code = new CodePhrase { TerminologyId = new TerminologyId { Value = "local" }, CodeString = "synthetic" };
+        var value = new DvCodedText { Value = "innermost", DefiningCode = code };
+        const int Mappings = 40;
+        for (int i = 0; i < Mappings; i++)
+        {
+            value = new DvCodedText
+            {
+                Value = "outer",
+                DefiningCode = code,
+                Mappings = [new TermMapping { Match = '=', Target = code, Purpose = value }],
+            };
+        }
+
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Composition("deep", Observation(
+            Note, Event(null, ElementOf("at0004", "deep value", value)))));
+
+        AqlExecutionResult result = await ExecuteAsync(database,
+            "SELECT o/" + ItemPath("at0004") + "/value FROM EHR e CONTAINS OBSERVATION o[" + Note + "]");
+
+        JsonElement projected = Values(result).ShouldHaveSingleItem().ShouldHaveSingleItem().ShouldBeOfType<JsonElement>();
+        for (int i = 0; i < Mappings; i++)
+        {
+            projected = projected.GetProperty("mappings")[0].GetProperty("purpose");
+        }
+
+        projected.GetProperty("value").GetString().ShouldBe("innermost");
+    }
+
+    [SqlServerFact]
     public async Task GivenAggregates_WhenCounting_ThenRowsValuesAndDistinctValuesAreCountedAndMinMaxAreTyped()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);

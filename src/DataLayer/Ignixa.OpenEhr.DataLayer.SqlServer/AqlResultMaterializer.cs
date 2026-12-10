@@ -30,6 +30,9 @@ internal static class AqlResultMaterializer
 
     private const int ChunkChars = 4096;
 
+    // Match canonical storage's nesting limit without relaxing the result byte budget.
+    private static readonly JsonDocumentOptions StoredJsonOptions = new() { MaxDepth = 256 };
+
     // JSON type codes reported by OPENJSON.
     private const int JsonString = 1;
     private const int JsonNumber = 2;
@@ -149,7 +152,7 @@ internal static class AqlResultMaterializer
             default:
                 // Charged before parsing, so an object or array that cannot be afforded is never materialized.
                 budget.Charge((long)JsonBytesPerChar * text.Length);
-                using (JsonDocument document = JsonDocument.Parse(text))
+                using (JsonDocument document = JsonDocument.Parse(text, StoredJsonOptions))
                 {
                     return document.RootElement.Clone();
                 }
