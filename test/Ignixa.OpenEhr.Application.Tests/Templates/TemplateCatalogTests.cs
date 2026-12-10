@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Templates;
@@ -223,6 +224,32 @@ public sealed class TemplateCatalogTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>();
         OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
         found.ShouldNotBeNull().Concept.ShouldBe("Minimal evaluation");
+        store.Reads.Count.ShouldBe(1);
+    }
+
+    // The catalog reads an empty store, so its held read stands for one made before the upload stored the template. The
+    // upload, returning, hands its parse over; a lookup made after it neither waits for that read nor loses the template
+    // when the read, answering unknown, ends.
+    [Fact]
+    public async Task GivenColdLookupStillReadingWhenTheTemplateIsUploaded_WhenLookingItUpAfterTheUpload_ThenTheUploadedTemplateIsFoundAtOnceAndKept()
+    {
+        var store = new CountingTemplateStore(new InMemoryOpenEhrStore());
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Gate = release.Task;
+        var catalog = new TemplateCatalog(store);
+        var upload = new UploadTemplateHandler(_app.Store, _app.Time, catalog);
+        Task<OperationalTemplate?> cold = catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+        await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
+
+        Task<OperationalTemplate?> afterUpload = catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+
+        afterUpload.IsCompletedSuccessfully.ShouldBeTrue();
+        OperationalTemplate uploaded = (await afterUpload).ShouldNotBeNull();
+        uploaded.Concept.ShouldBe("Minimal evaluation");
+        cold.IsCompleted.ShouldBeFalse();
+        release.SetResult();
+        (await cold).ShouldBeNull();
+        (await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None)).ShouldBeSameAs(uploaded);
         store.Reads.Count.ShouldBe(1);
     }
 

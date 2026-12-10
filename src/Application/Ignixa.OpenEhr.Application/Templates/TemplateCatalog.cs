@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 
 /// <summary>
 /// The provisioned operational templates of every tenant, parsed: each is read from the <see cref="ITemplateStore"/> on its
-/// first use (or handed over, parsed, by <see cref="UploadTemplateHandler"/> when it stores the template) and cached by
+/// first use (or handed over, parsed, by <see cref="UploadTemplateHandler"/> when it stores the template, see
+/// <see cref="Warm"/>) and cached by
 /// tenant and template id (ordinal), so tenants never see each other's templates. A provisioned
 /// template never changes and is never removed, so a cached entry never goes stale; an unknown template is not cached, so
 /// one provisioned later is found. Thread-safe. Concurrent lookups of one tenant's template that is not yet cached share
@@ -77,12 +78,19 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
     }
 
     /// <summary>
-    /// Caches <paramref name="template"/>, which upload has just parsed from the text it stored, for the tenant, so the
-    /// first lookup after an upload does not read the store and parse again. An entry the key already has, loaded or
-    /// still loading, is kept: it is never replaced.
+    /// Caches <paramref name="template"/>, which upload has just parsed from the text it stored, for the tenant, so that
+    /// every lookup made after the upload returned finds it without reading the store and parsing again. An entry the key
+    /// already has is kept only when it has completed with a template: an upload of a taken id is refused, so that
+    /// template was parsed from this same stored text. Any other entry is replaced: one not yet started, one still
+    /// loading (its store read may have run before the upload stored the text, and would answer that the template is
+    /// unknown), or one that completed without a template or failed. The lookups already waiting on a replaced entry
+    /// still get its result, and its load's eviction removes only that entry, never this one.
     /// </summary>
-    internal void Warm(TenantId tenantId, OperationalTemplate template) =>
-        _ = _parsed.TryAdd((tenantId, template.TemplateId), new Lazy<Task<OperationalTemplate?>>(Task.FromResult<OperationalTemplate?>(template)));
+    internal void Warm(TenantId tenantId, OperationalTemplate template)
+    {
+        var warmed = new Lazy<Task<OperationalTemplate?>>(Task.FromResult<OperationalTemplate?>(template));
+        _ = _parsed.AddOrUpdate((tenantId, template.TemplateId), warmed, (_, existing) => HoldsTemplate(existing) ? existing : warmed);
+    }
 
     /// <summary>
     /// Parses OPT 1.4 XML text within the parser's default size limit, as an XML reader over the text itself reads it:
@@ -176,6 +184,11 @@ public sealed partial class TemplateCatalog(ITemplateStore templates)
     // XML 1.0 [81] EncName.
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex EncodingName();
+
+    // Whether the entry has completed with a template. An entry whose lazy has not run is not evaluated here: running it
+    // would start a load.
+    private static bool HoldsTemplate(Lazy<Task<OperationalTemplate?>> entry) =>
+        entry.IsValueCreated && entry.Value.IsCompletedSuccessfully && entry.Value.Result is not null;
 
     // The one load of a key: the store read (without any caller's token, see the remarks) and the parse. Unless it
     // yields a template, it removes its own entry, by value so that a newer entry for the key is never removed; the
