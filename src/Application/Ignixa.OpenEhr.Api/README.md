@@ -10,6 +10,14 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 ```json
 "OpenEhr": {
+  "Storage": { "Provider": "InMemory" },
+  "Application": {
+    "DefaultSystemId": "ignixa-openehr",
+    "TenantSystemIds": { "2": "tenant-two.example" },
+    "DefaultCommitterName": "Ignixa openEHR",
+    "TemplateValidationMaxWorkUnitsPerComposition": 100000
+  },
+  "Api": { "MaxTemplateUploadBytes": 16777216 },
   "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
   "Authentication": {
     "Mode": "JwtBearer",
@@ -23,6 +31,9 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 | Setting | Meaning |
 | --- | --- |
+| `Storage:Provider` | `InMemory` (the default and, for now, the only provider; case-insensitive). Anything else fails startup. The Web host logs a Warning at startup: the in-memory store is not durable. |
+| `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value. |
+| `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that. |
 | `Tenancy:Mode` | `SingleTenant` (exactly one tenant) or `MultiTenant`. |
 | `Tenancy:Tenants` | Served tenant ids. At least one, all greater than 0, no duplicates. Tenant 0 is reserved. |
 | `Authentication:Mode` | `JwtBearer` (production) or `LocalDemo`. |
@@ -30,6 +41,10 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `Authentication:Audience` | Expected audience. Required when an Authority is set. |
 | `Authentication:RequireHttpsMetadata` | Must be `true` outside Development. |
 | `Authentication:TenantClaim` | Token claim type that lists the caller's tenants (default `tenant_id`). Required in `JwtBearer` mode. |
+
+- The whole `Kestrel:Limits` section is bound to Kestrel (body size, header sizes, HTTP/2 limits, ...).
+- The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
+  `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 
 - `OpenEhr:Authentication` is the only source of JwtBearer settings. The framework's `Authentication:Schemes:Bearer`
   section is ignored (its keys, issuers and audiences cannot widen trust). Claim types are the raw JWT names
@@ -48,6 +63,75 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   resolution and content negotiation; endpoints added to a group inherit all three.
 - `OPTIONS /` (the system information document) is anonymous (`security: []` in the spec) and tenant-agnostic: it is
   served without a token and returns the same document for every route-valid tenant id, whether or not the tenant exists.
+  It is answered through Medino (`GetSystemInfoQuery`, an Api query) and lists only the implemented groups
+  (`OpenEhrSystemInfo`): `/definition` today.
+- Every endpoint calls Medino requests only, with the request's `CancellationToken`, and passes the resolved
+  `TenantContext.TenantId` (the Domain `TenantId`) on every request.
+
+## Definition endpoints
+
+| Endpoint | Answer |
+| --- | --- |
+| `POST /definition/template/adl1.4` (`application/xml`) | 201, `Location` to the template, body per `Prefer`: none (`return=minimal`, default), `{"template_id": "..."}` (`return=identifier`, JSON) or the OPT (`return=representation`, XML). No `ETag`. 400 not a valid OPT or undecodable, 406 when `Accept` refuses the preferred body (checked before anything is stored), 409 template id taken, 413 over `MaxTemplateUploadBytes`, 415 another content type. |
+| `GET /definition/template/adl1.4` | 200, JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order (`created_timestamp` UTC with milliseconds; a value the store did not record is omitted). |
+| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` (see the encoding rules). 404 unknown id, 406 any `Accept` without XML (web templates are not served). A template id containing `/` cannot be addressed (ASP.NET Core keeps `%2F` encoded in route values). |
+
+Template upload is authenticated and tenant-authorized like every tenant route; it is never anonymous.
+
+### Template encoding
+
+- **Upload.** The body is read as bytes, at most `MaxTemplateUploadBytes` + 1 (a larger body is 413 and is never
+  buffered whole), then decoded strictly: a byte order mark first (UTF-8, UTF-16, UTF-32; not kept in the text), else the
+  `charset` of `Content-Type`, else the encoding the XML declaration names (read as ASCII; an encoding that could not
+  have written that declaration is refused), else UTF-8. Invalid bytes, or an unknown or unsupported encoding (only
+  .NET's built-in UTF-8/16/32, US-ASCII and ISO-8859-1 are supported), are 400 with a fixed message. Only then is the
+  text handed to `UploadTemplateCommand`, which stores it exactly.
+- **Read** (and `return=representation`). The stored text is served in the encoding its XML declaration names, with that
+  name as the `charset`; only `UTF-16` and `UTF-32` get a byte order mark, and a stored leading U+FEFF is never emitted
+  otherwise. No declaration, or none naming an encoding, is UTF-8. An encoding .NET does not support, or one that cannot
+  encode the text (a character ISO-8859-1 lacks), has its declaration rewritten to `encoding="UTF-8"` and is served as
+  UTF-8. So the declaration, the `charset` and the bytes always agree.
+
+## Headers
+
+Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint that needs them:
+
+- `Prefer` (`OpenEhrPrefer`): the first `return=` preference (`minimal`, the default, `identifier`, `representation`;
+  case-insensitive, quoted or not); other preferences, parameters and whitespace are tolerated. `Preference-Applied`
+  is set only when the request asked for the preference that was honoured.
+- `ETag` (`OpenEhrETag`): always weak, `W/"<uid>"`.
+- `If-Match` (`OpenEhrIfMatch`): exactly one version uid as `"uid"`, `W/"uid"` or legacy unquoted `uid`; missing or
+  malformed is 400.
+- `Location` (`OpenEhrLocation`): 201 only; an absolute path under the base the request used
+  (`/tenant/{id}/openehr/v1` or `/openehr/v1`, after the server path base), never built from `Host`.
+- `Last-Modified` (`OpenEhrLastModified`): RFC 1123 GMT from the version's `TimeCommitted`.
+- `openehr-version` and `openehr-audit-details` (`OpenEhrAuditHeaders`; the legacy `openEHR-VERSION` and
+  `openEHR-AUDIT_DETAILS` are accepted): comma-separated `key="value"` items over any number of lines, keys
+  `lifecycle_state.code_string`; `change_type.code_string`, `description.value`, `committer.name`,
+  `committer.external_ref.id` (a HIER_OBJECT_ID), `committer.external_ref.namespace`, `committer.external_ref.type`,
+  `system_id` (accepted and ignored: the server stamps the tenant's system id). Unknown or repeated keys and malformed
+  syntax are 400 with a fixed message that never quotes the header.
+- `version_at_time` (`OpenEhrVersionAtTime`): ISO 8601 date-time with an offset; malformed is 400.
+- Canonical JSON bodies (`OpenEhrJsonContent`): read within the server body limit; a body that is not canonical JSON of
+  the expected RM type is 400 with a fixed message and the attribute path the serializer reports, never a value.
+
+## Problem mapping
+
+`OpenEhrProblemResults.ToResult(problem, context)` is the one mapping from an Application `OpenEhrProblem` to the answer
+(the full per-endpoint table is on `OpenEhrProblem`):
+
+| Problem | Answer |
+| --- | --- |
+| `EhrNotFound`, `NotFound` | 404 |
+| `AlreadyExists`, `NotModifiable` | 409 |
+| `VersionConflict` | 412 with `ETag` (latest version) on a direct `If-Match` update; 409 otherwise (a contribution) |
+| `NotLatest` | 409; with `ETag` (latest version) on a direct `DELETE` |
+| `Invalid` | 400, `errors[]` from the problem |
+| `Unprocessable` | 422, `errors[]` from the problem |
+| `NotSupported` | 501 |
+
+Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict` and `NotLatest`, whose handler
+messages never quote client values. Each error is a `DV_CODED_TEXT` in the `local` terminology coded with the status.
 
 ## Authentication and tenant authorization
 
@@ -74,4 +158,7 @@ Every error the host produces has the openEHR shape; messages are fixed and neve
 ```
 
 `code` is the HTTP status; `errors` is always present and holds `DV_CODED_TEXT` items when there are any. Unhandled
-exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side.
+exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side. A stored template
+that no longer reads (`OperationalTemplateParseException`, `XmlException` or `EncoderFallbackException` escaping a
+handler or the template encoder) answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at
+Error; the body never carries the reason, which quotes the OPT.
