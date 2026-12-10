@@ -201,6 +201,18 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                     yield return new(service + relative);
                 }
             }
+
+            if (omitted && _rest is { } claim && claim.Relative != relative)
+            {
+                // Resolve first recognizes a relative spelling, then checks the referring base.
+                // A withheld Patient/p claiming A/Patient/wrong has both identities at A, not at B.
+                yield return new(claim.Relative, Namespace.AnyBase);
+                var scoped = claim.Base + claim.Relative;
+                if (scoped != full)
+                {
+                    yield return new(scoped);
+                }
+            }
         }
 
         public static Key? Resolve(string text, string? serviceBase, HashSet<Key> known)

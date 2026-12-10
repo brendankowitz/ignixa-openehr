@@ -165,6 +165,32 @@ public class BundleNamespaceTests
         entries[0]!["resource"]!.AsObject().ContainsKey("subject").ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void GivenAWithheldPatientWithAMismatchedRestClaim_WhenReferencingItsClaimedRelativeId_ThenOnlyTheClaimingBaseDropsTheReference(bool nested, bool sameBase)
+    {
+        const string Reference = "Patient/wrong";
+        var (bundle, issues) = Assemble(nested, ((sameBase ? A : B) + "Observation/o", Source(Reference)), (A + Reference, Patient(withhold: true)));
+        var observation = bundle["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!.AsObject();
+        var drops = issues.Where(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ToList();
+        if (sameBase)
+        {
+            observation.ContainsKey("subject").ShouldBeFalse();
+            var drop = drops.ShouldHaveSingleItem();
+            (drop.File, drop.Line, drop.Column).ShouldBe(("test.yml", 3, 5));
+            drop.Message.ShouldNotContain(Reference);
+            drop.Message.ShouldNotContain("example");
+        }
+        else
+        {
+            observation["subject"].ShouldBeJson("""{"reference":"Patient/wrong","display":"example"}""");
+            drops.ShouldBeEmpty();
+        }
+    }
+
     private static JsonObject Source(string reference) => new()
     {
         ["resourceType"] = "Observation", ["id"] = "o", ["status"] = "final",

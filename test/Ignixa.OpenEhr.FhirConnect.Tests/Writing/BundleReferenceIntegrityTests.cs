@@ -180,8 +180,10 @@ public class BundleReferenceIntegrityTests
         (issue.MappingName, issue.FhirPath).ShouldBe(("alias", "Observation._status.extension.valueReference.reference"));
     }
 
-    [Fact]
-    public void GivenAnEmptyMappedTarget_WhenItsOnlyCrossEntryReferenceIsDropped_ThenTheEngineReportsUnmapped()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAnEmptyMappedTarget_WhenItsOnlyCrossEntryReferenceIsDropped_ThenTheEngineReportsUnmapped(bool mismatchedRestClaim)
     {
         var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
             - name: empty
@@ -204,7 +206,9 @@ public class BundleReferenceIntegrityTests
             """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
         var result = Run(repository, TestComposition(Observation()), new ToFhirContext
         {
-            ResourceIdProvider = request => new ResourceIdentity(request.MappingName.EndsWith("/empty", StringComparison.Ordinal) ? "a" : "b", null),
+            ResourceIdProvider = request => request.MappingName.EndsWith("/empty", StringComparison.Ordinal)
+                ? (mismatchedRestClaim ? new ResourceIdentity("p", Base + "Patient/a") : new ResourceIdentity("a", null))
+                : new ResourceIdentity("b", mismatchedRestClaim ? Base + "Observation/b" : null),
         });
 
         SingleResource(result).ShouldBeJson("""{"resourceType":"Observation","id":"b","status":"final"}""");
