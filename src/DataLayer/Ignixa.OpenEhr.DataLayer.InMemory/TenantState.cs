@@ -199,6 +199,15 @@ internal sealed class TenantState
         }
     }
 
+    // The records are immutable and shared, so a summary references the stored strings and copies no OPT body.
+    public IReadOnlyList<TemplateSummary> ListTemplateSummaries()
+    {
+        lock (_gate)
+        {
+            return _templates.Values.OrderBy(t => t.TemplateId, StringComparer.Ordinal).Select(TemplateSummary.From).ToArray();
+        }
+    }
+
     public SourceReceipt? GetReceipt(SourceVersionKey key)
     {
         lock (_gate)

@@ -49,6 +49,12 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
             ["Ingestion.GetCheckpointAsync"] = () => stores.Ingestion.GetCheckpointAsync(none, TestWrites.SourceEndpoint, token),
         };
 
+        // Optional ports are guarded where the store implements them (TemplateSummaryStoreContractTests requires the port).
+        if (stores.TemplateSummaries is { } summaries)
+        {
+            calls["TemplateSummaries.ListSummariesAsync"] = () => summaries.ListSummariesAsync(none, token);
+        }
+
         foreach ((string name, Func<Task> call) in calls)
         {
             await Should.ThrowAsync<ArgumentException>(call, name);

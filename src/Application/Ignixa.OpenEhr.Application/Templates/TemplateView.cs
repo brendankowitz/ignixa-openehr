@@ -16,6 +16,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// <param name="CreatedTimestamp">When the template was provisioned.</param>
 public sealed record TemplateView(string TemplateId, string? Concept, string? ArchetypeId, DateTimeOffset CreatedTimestamp)
 {
-    internal static TemplateView From(TemplateRecord record) =>
-        new(record.TemplateId, record.Concept, record.ArchetypeId, record.CreatedTimestamp);
+    internal static TemplateView From(TemplateSummary summary) =>
+        new(summary.TemplateId, summary.Concept, summary.ArchetypeId, summary.CreatedTimestamp);
+
+    internal static TemplateView From(TemplateRecord record) => From(TemplateSummary.From(record));
 }

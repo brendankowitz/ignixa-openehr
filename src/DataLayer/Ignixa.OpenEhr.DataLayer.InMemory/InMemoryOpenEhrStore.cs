@@ -26,6 +26,7 @@ public sealed class InMemoryOpenEhrStore :
     IVersionedObjectStore,
     IContributionStore,
     ITemplateStore,
+    ITemplateSummaryStore,
     IIngestionStore
 {
     private static readonly TenantState NoData = new();
@@ -132,6 +133,10 @@ public sealed class InMemoryOpenEhrStore :
     /// <inheritdoc />
     public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
         ReadList(tenantId, state => state.ListTemplates(), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
+        ReadList(tenantId, state => state.ListTemplateSummaries(), cancellationToken);
 
     /// <inheritdoc />
     public Task<SourceReceipt?> GetReceiptAsync(

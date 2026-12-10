@@ -29,7 +29,11 @@ public interface ITemplateStore
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken);
 
-    /// <summary>Lists the tenant's templates ordered by template id (ordinal).</summary>
+    /// <summary>
+    /// Lists the tenant's templates ordered by template id (ordinal), OPT bodies included. A store may also implement
+    /// <see cref="ITemplateSummaryStore"/> to list the same templates without reading their bodies; listing callers use
+    /// it when present. (F81 may narrow this method once every store implements that port.)
+    /// </summary>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken);
 }
