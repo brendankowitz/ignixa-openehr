@@ -117,7 +117,9 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
 
     /// <summary>
     /// Caches <paramref name="template"/>, which upload has just parsed from the text it stored, for the tenant, so that
-    /// every lookup made after the upload returned finds it without reading the store and parsing again. An entry the key
+    /// a lookup made after the upload returned finds it without reading the store and parsing again, unless the bound has
+    /// evicted it meanwhile (other templates loaded or warmed concurrently), in which case that lookup reads the store and
+    /// parses the stored text again; it never answers that the template is unknown. An entry the key
     /// already has is kept only when it has completed with a template: an upload of a taken id is refused, so that
     /// template was parsed from this same stored text. Any other entry is replaced: one still loading (its store read
     /// may have run before the upload stored the text, and would answer that the template is unknown), or one that

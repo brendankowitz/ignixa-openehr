@@ -26,7 +26,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// reported by <see cref="TemplateValidator"/>, so every composition commit against it is
 /// <see cref="OpenEhrProblem.Unprocessable"/>. A template id already used in the tenant is
 /// <see cref="OpenEhrProblem.AlreadyExists"/> and the stored template is kept. A template stored is also handed, parsed,
-/// to the <see cref="TemplateCatalog"/>, so the first lookup after the upload does not read the store again.
+/// to the <see cref="TemplateCatalog"/>, so a lookup after the upload does not read the store again unless the catalog's
+/// bound has evicted it meanwhile.
 /// </summary>
 public sealed class UploadTemplateHandler(ITemplateStore templates, TimeProvider timeProvider, TemplateCatalog catalog)
     : IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>
