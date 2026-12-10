@@ -219,6 +219,39 @@ public sealed class TemplateValidationWorkLimitTests
         app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
+    // The token is canceled after the template lookup has returned the template and before the code after it runs: the
+    // lookup's continuation is held by a synchronization context until then. Only the validator, which the gate calls
+    // next, can observe the cancellation; the COMPOSITION breaks its template, so a validator not given the request's
+    // token would answer 422.
+    [Fact]
+    public async Task GivenRequestCanceledAfterItsTemplateWasLookedUp_WhenCreatingACompositionBreakingIt_ThenTheValidatorEndsItAsOperationCanceled()
+    {
+        TimeSpan guard = TimeSpan.FromSeconds(30);
+        var app = new ApplicationHarness();
+        EhrView ehr = await app.CreateEhrAsync(Tenant);
+        var store = new CountingTemplateStore(app.Store);
+        var readReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Gate = readReleased.Task;
+        var handler = new CreateCompositionHandler(
+            app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store));
+        using var cancellation = new CancellationTokenSource();
+        var context = new QueueingSynchronizationContext();
+        int commits = app.UnitOfWork.Commits.Count;
+        Task<OpenEhrResult<VersionView>> creating = context.Run(() => handler.HandleAsync(
+            new CreateCompositionCommand(Tenant, ehr.EhrId, PersistentCategory(OpenEhrTestRm.Composition()), AuditInput.Empty), cancellation.Token));
+        creating.IsCompleted.ShouldBeFalse();
+
+        readReleased.SetResult();
+        System.Action afterLookup = await context.NextAsync(guard);
+        store.Reads.ShouldBe([(Tenant, OpenEhrTestRm.TemplateId)]);
+        await cancellation.CancelAsync();
+        afterLookup();
+        await context.RunUntilCompletedAsync(creating, guard);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => creating);
+        app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
     // The same COMPOSITION, uncanceled, is the 422 the canceled requests above would have been without the token.
     [Fact]
     public async Task GivenCompositionBreakingItsTemplateAndNoCancellation_WhenCreatingIt_ThenUnprocessable()
