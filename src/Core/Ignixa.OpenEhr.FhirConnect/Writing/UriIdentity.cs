@@ -92,8 +92,8 @@ internal static class UriIdentity
         return 0;
     }
 
-    // RFC 3986 §6.2.2.1-2: hex digits in upper case; only unreserved octets are decoded.
-    private static string WithCanonicalEscapes(ReadOnlySpan<char> text)
+    /// <summary>RFC 3986 §6.2.2.1-2: returns <paramref name="text"/> with unreserved escapes decoded and other escapes in upper case.</summary>
+    public static string WithCanonicalEscapes(ReadOnlySpan<char> text)
     {
         var result = new StringBuilder(text.Length);
         for (var i = 0; i < text.Length; i++)

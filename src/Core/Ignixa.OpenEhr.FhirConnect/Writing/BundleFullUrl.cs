@@ -80,17 +80,17 @@ internal sealed partial class BundleFullUrl
 
     private static string? FullUrlProblem(string claim, Uri uri)
     {
-        // bdl-8 applies to the spelling as written and to the path it names: dot segments can erase a
-        // written /_history/, and an unreserved escape can spell one. Encoded separators stay path data,
-        // and a query or fragment is not part of the path.
+        // R4 bdl-8 is fullUrl.contains('/_history/') on the whole text, query and fragment included. An escaped
+        // unreserved character (%5Fhistory, _%68istory) spells the same text; dot segments cannot remove it from
+        // the written spelling. Reserved escapes such as %2F are not separators, so they do not spell it.
         const string History = "/_history/";
-        var path = uri.AbsolutePath;
-        var end = claim.AsSpan().IndexOfAny('?', '#');
-        if (path.Contains(History, StringComparison.Ordinal)
-            || claim.AsSpan(0, end < 0 ? claim.Length : end).Contains(History, StringComparison.Ordinal))
+        if (claim.Contains(History, StringComparison.Ordinal)
+            || UriIdentity.WithCanonicalEscapes(claim).Contains(History, StringComparison.Ordinal))
         {
             return "is version-specific (/_history/), but a fullUrl must be version-independent";
         }
+
+        var path = uri.AbsolutePath;
 
         if (uri.Scheme != "urn")
         {

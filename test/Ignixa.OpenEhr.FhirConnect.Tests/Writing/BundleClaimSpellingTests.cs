@@ -98,7 +98,17 @@ public class BundleClaimSpellingTests
     [InlineData(true, "file:///fixtures/_history/../sample.json")]
     [InlineData(false, "https://a.example/fhir/Patient/p/_history/2/..")]
     [InlineData(true, "https://a.example/fhir/Patient/p/%5Fhistory/2")]
-    public void GivenAHistorySegmentInTheWrittenOrNormalizedPath_WhenAdmittingAFullUrl_ThenBdl8OmitsTheFullUrl(bool nested, string claim)
+    [InlineData(false, "https://a.example/fhir/Patient/%5Fhistory/../p")]
+    [InlineData(true, "https://a.example/fhir/Patient/%5fhistory/../p")]
+    [InlineData(false, "https://a.example/fhir/Patient/p/_%68istory/../p")]
+    [InlineData(true, "file:///fixtures/%5Fhistory/../sample.json")]
+    [InlineData(false, "https://a.example/fhir/Patient/p?at=/_history/2")]
+    [InlineData(true, "https://a.example/fhir/Patient/p?at=/_history/2")]
+    [InlineData(false, "https://a.example/fhir/Patient/p#/_history/2")]
+    [InlineData(true, "https://a.example/fhir/Patient/p#/_history/2")]
+    [InlineData(false, "https://a.example/fhir/Patient/p?at=/%5Fhistory/2")]
+    [InlineData(true, "urn:uuid:aaaaaaaa-aaaa-4aaa-8aaa-000000000001#/_history/2")]
+    public void GivenHistoryTextAnywhereInTheFullUrl_WhenAdmitting_ThenBdl8OmitsTheFullUrl(bool nested, string claim)
     {
         var (bundle, issues) = Assemble(nested, (claim, Patient("1")));
 
@@ -107,13 +117,15 @@ public class BundleClaimSpellingTests
         (issue.Code, issue.FhirPath, issue.File, issue.Line, issue.Column)
             .ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry.fullUrl", "test.yml", 3, 5));
         issue.Message.ShouldNotContain("example");
+        issue.Message.ShouldNotContain("fixtures");
     }
 
     [Theory]
-    [InlineData(false, "https://a.example/fhir/Patient/p?at=/_history/2")]
-    [InlineData(true, "https://a.example/fhir/Patient/p#/_history/2")]
     [InlineData(false, "https://a.example/fhir/_historyless/../Patient/p")]
-    public void GivenHistoryTextOutsideAPathSegment_WhenAdmittingAFullUrl_ThenTheFullUrlIsPublished(bool nested, string claim)
+    [InlineData(true, "https://a.example/fhir/Patient/p?at=_history")]
+    [InlineData(false, "https://a.example/fhir/Patient/p?at=%2F_history%2F2")]
+    [InlineData(true, "file:///fixtures/p%2F_history%2F2")]
+    public void GivenHistoryLikeTextThatIsNotAHistorySegment_WhenAdmittingAFullUrl_ThenTheFullUrlIsPublished(bool nested, string claim)
     {
         var (bundle, issues) = Assemble(nested, (claim, Patient("1")));
 

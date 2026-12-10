@@ -223,13 +223,14 @@ public class FhirBundleBuilderTests
     [Theory]
     [InlineData("https://example.org/Patient/p1?path=/_history/2")]
     [InlineData("https://example.org/Patient/p1#/_history/2")]
-    public void GivenVersionIndependentPath_WhenQueryOrFragmentMentionsHistory_ThenTheFullUrlIsPreserved(string fullUrl)
+    public void GivenAQueryOrFragmentThatMentionsHistory_WhenAdding_ThenBdl8OmitsTheFullUrlAndKeepsTheEntry(string fullUrl)
     {
         var bundle = new FhirBundleBuilder(_session.Issues);
         bundle.AddEntry(Resource("""{"resourceType":"Patient","id":"p1"}"""), WriterSession.Origin, fullUrl: fullUrl);
 
-        bundle.Build()["entry"]![0]!["fullUrl"]!.GetValue<string>().ShouldBe(fullUrl);
-        _session.Issues.ShouldBeEmpty();
+        bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Patient","id":"p1"}}]}""");
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry.fullUrl"));
     }
 
     [Theory]
