@@ -5,6 +5,7 @@
 
 using System.Xml;
 using System.Xml.Linq;
+using Xunit.Abstractions;
 
 namespace Ignixa.OpenEhr.Templates.Tests;
 
@@ -12,12 +13,13 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 /// The per-element namespace index: it answers like LINQ to XML's ancestor walk, and it is built by one
 /// pass whose work is bounded by the elements and declarations, not by depth.
 /// </summary>
-public class ParseScopeTests
+public class ParseScopeTests(ITestOutputHelper output)
 {
     [Fact]
     public void GivenTheCnfCorpus_WhenIndexed_ThenEveryElementResolvesEveryPrefixAsLinqToXmlDoes()
     {
         var compared = 0;
+        var maxDepth = 0;
         foreach (var name in Fixtures.Valid.Concat(Fixtures.Invalid))
         {
             XDocument document;
@@ -32,9 +34,12 @@ public class ParseScopeTests
 
             Mismatches(document).ShouldBeEmpty(name);
             compared += document.Descendants().Count();
+            maxDepth = Math.Max(maxDepth, document.Descendants().Max(e => e.Ancestors().Count() + 1));
         }
 
+        output.WriteLine($"CNF corpus: {compared} elements compared, observed maximum XML element depth {maxDepth}.");
         compared.ShouldBeGreaterThan(1000);
+        maxDepth.ShouldBeLessThanOrEqualTo(ParseScope.MaxElementDepth);
     }
 
     [Fact]
@@ -123,32 +128,79 @@ public class ParseScopeTests
 
     [Theory]
     [InlineData(1)]
-    [InlineData(2000)]
+    [InlineData(500)]
     public void GivenNestedElementsEachDeclaringNamespaces_WhenIndexed_ThenWorkIsOneVisitPerElementAndDeclaration(int depth)
     {
-        const int declarationsPerElement = 2;
-        var root = new XElement("e0", Declarations(0));
-        var deepest = root;
-        for (var i = 1; i < depth; i++)
-        {
-            var child = new XElement($"e{i}", Declarations(i));
-            deepest.Add(child);
-            deepest = child;
-        }
+        var deepest = Nested(depth, declarationsPerElement: 2);
 
         var visits = 0;
-        ParseScope.Build(new XDocument(root), new DiagnosticBudget(), () => visits++);
+        ParseScope.Build(new XDocument(deepest.Ancestors().LastOrDefault() ?? deepest), new DiagnosticBudget(), () => visits++);
 
-        visits.ShouldBe(depth * (1 + declarationsPerElement));
-        Resolve(deepest, "p0").ShouldBe("urn:p0");
-        Resolve(deepest, $"q{depth - 1}").ShouldBe($"urn:q{depth - 1}");
-        return;
+        visits.ShouldBe(depth * (1 + 2));
+        Resolve(deepest, "p0_0").ShouldBe("urn:p0_0");
+        Resolve(deepest, $"p{depth - 1}_1").ShouldBe($"urn:p{depth - 1}_1");
+    }
 
-        static XAttribute[] Declarations(int i) =>
-        [
-            new(XNamespace.Xmlns + $"p{i}", $"urn:p{i}"),
-            new(XNamespace.Xmlns + $"q{i}", $"urn:q{i}"),
-        ];
+    [Fact]
+    public void GivenNestedDeclaringElements_WhenResolving_ThenEachScopeIsProbedOnceNotItsDeclarations()
+    {
+        const int depth = 500;
+        const int declarationsPerElement = 8;
+        var deepest = Nested(depth, declarationsPerElement);
+        ParseScope.Build(new XDocument(deepest.Ancestors().Last()), new DiagnosticBudget());
+        var scope = ParseScope.Of(deepest);
+
+        Probes(scope, "p499_0").ShouldBe(1);
+        Probes(scope, "p250_7").ShouldBe(depth - 250);
+        Probes(scope, "p0_0").ShouldBe(depth);
+        Probes(scope, "undeclared").ShouldBe(depth);
+        Probes(scope, null).ShouldBe(depth);
+
+        // The visit count is per scope, so a scope's own declarations are never scanned: an inherited scope
+        // holding many declarations is still one probe.
+        var wide = new XElement("a", Enumerable.Range(0, 100).Select(i => new XAttribute(XNamespace.Xmlns + $"w{i}", $"urn:w{i}")));
+        var leaf = wide;
+        for (var i = 0; i < 300; i++)
+        {
+            var child = new XElement("b");
+            leaf.Add(child);
+            leaf = child;
+        }
+
+        ParseScope.Build(new XDocument(wide), new DiagnosticBudget());
+        Probes(ParseScope.Of(leaf), "w0").ShouldBe(1);
+        Probes(ParseScope.Of(leaf), "undeclared").ShouldBe(1);
+
+        static int Probes(ParseScope scope, string? prefix)
+        {
+            var probes = 0;
+            scope.NamespaceName(prefix, () => probes++);
+            return probes;
+        }
+    }
+
+    [Fact]
+    public void GivenADeclarationHeavySkippedSubtree_WhenIndexed_ThenAllocationIsLinearInElementsAndDeclarations()
+    {
+        // 300 nested elements declaring 8 prefixes each: 2,400 declarations, each nearer one shadowing nothing.
+        // Retaining the inherited declarations at every element would allocate a copied or path-copied map per
+        // declaration (on the order of a kilobyte each); keeping only an element's own declarations costs the
+        // dictionary entry plus a fixed share of the scope.
+        const int depth = 300;
+        const int declarationsPerElement = 8;
+        var warm = Nested(depth, declarationsPerElement).Ancestors().Last();
+        ParseScope.Build(new XDocument(warm), new DiagnosticBudget());
+        var root = Nested(depth, declarationsPerElement).Ancestors().Last();
+        var document = new XDocument(root);
+        var budget = new DiagnosticBudget();
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        ParseScope.Build(document, budget);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        const int declarations = depth * declarationsPerElement;
+        output.WriteLine($"{allocated} bytes for {depth} elements and {declarations} declarations: {allocated / declarations} per declaration.");
+        allocated.ShouldBeLessThan(declarations * 320L + depth * 512L);
     }
 
     [Fact]
@@ -157,11 +209,30 @@ public class ParseScopeTests
         var document = XDocument.Parse("<a xmlns='urn:d' xmlns:p='urn:p'><b xmlns:p='urn:p2'/></a>");
         var b = Indexed(document).Elements().Single();
 
-        ParseScope.Of(b).DeclarationsNearestFirst().ShouldBe(
+        ParseScope.Of(b).DeclarationsNearestFirst().ShouldNotBeNull().ShouldBe(
         [
             (XNamespace.Xmlns + "p", "urn:p2"),
             ((XName)"xmlns", "urn:d"),
         ]);
+    }
+
+    [Fact]
+    public void GivenMoreThanTheLimitOfDistinctDeclarations_WhenListed_ThenItStopsAndReportsOverTheLimit()
+    {
+        var limit = ParseScope.MaxDeclarations;
+        var atLimit = new XElement("a", Declare("p", limit));
+        var overLimit = new XElement("a", Declare("p", limit + 1));
+        var shadowed = new XElement("a", Declare("p", limit), new XElement("b", Declare("p", limit)));
+        Indexed(new XDocument(atLimit));
+        Indexed(new XDocument(overLimit));
+        Indexed(new XDocument(shadowed));
+
+        ParseScope.Of(atLimit).DeclarationsNearestFirst().ShouldNotBeNull().Count.ShouldBe(limit);
+        ParseScope.Of(overLimit).DeclarationsNearestFirst().ShouldBeNull();
+        ParseScope.Of(shadowed.Elements().Single()).DeclarationsNearestFirst().ShouldNotBeNull().Count.ShouldBe(limit);
+
+        static XAttribute[] Declare(string prefix, int count) =>
+            [.. Enumerable.Range(0, count).Select(i => new XAttribute(XNamespace.Xmlns + $"{prefix}{i}", $"urn:{prefix}{i}"))];
     }
 
     [Fact]
@@ -196,6 +267,22 @@ public class ParseScopeTests
         ParserDiagnostics.Error(detached, "a reason that fits").Message.ShouldContain("a reason that fits");
     }
 
+    // A chain of depth elements, element i declaring prefixes p{i}_0.. p{i}_{n-1}; returns the deepest.
+    private static XElement Nested(int depth, int declarationsPerElement)
+    {
+        XElement? deepest = null;
+        for (var i = 0; i < depth; i++)
+        {
+            var child = new XElement(
+                $"e{i}",
+                Enumerable.Range(0, declarationsPerElement).Select(j => new XAttribute(XNamespace.Xmlns + $"p{i}_{j}", $"urn:p{i}_{j}")));
+            deepest?.Add(child);
+            deepest = child;
+        }
+
+        return deepest!;
+    }
+
     private static XElement Indexed(XDocument document)
     {
         ParseScope.Build(document, new DiagnosticBudget());
@@ -207,7 +294,11 @@ public class ParseScopeTests
     // Where the index disagrees with LINQ to XML's ancestor walk, for every element and every declared prefix.
     private static List<string> Mismatches(XDocument document)
     {
-        var root = Indexed(document);
+        var visits = 0;
+        ParseScope.Build(document, new DiagnosticBudget(), () => visits++);
+        var root = document.Root!;
+        visits.ShouldBe(root.DescendantsAndSelf().Sum(element =>
+            1 + element.Attributes().Count(attribute => attribute.IsNamespaceDeclaration)));
         string[] prefixes =
         [
             .. root.DescendantsAndSelf().Attributes()

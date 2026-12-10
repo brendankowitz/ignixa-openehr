@@ -11,7 +11,8 @@ namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>Parses OPT 1.4 XML (ITS-XML <c>Template.xsd</c>) into an <see cref="OperationalTemplate"/>.</summary>
 /// <remarks>
-/// The parser checks syntax only: well-formedness, the openEHR root element, the child elements each
+/// The parser checks syntax only: well-formedness, XML element nesting of at most 512 levels (the root is
+/// level 1), the openEHR root element, the child elements each
 /// type allows, single-valued elements occurring at most once, required elements, well-formed
 /// <c>xsi:type</c> QNames, constraint and expression nesting of at most 64 levels (and template
 /// <c>default_value</c> data at most 64 elements deep), and the lexical form of numbers, booleans,
@@ -149,14 +150,12 @@ public static class OperationalTemplateParser
     internal static string SelfContainedXml(XElement element, int remainingCharacters)
     {
         var scope = ParseScope.Of(element);
-        if (scope.ExceedsDeclarationLimit)
-        {
-            throw OptElement.Error(element, "A template default value exceeds the in-scope namespace limit.");
-        }
+        var inherited = scope.DeclarationsNearestFirst()
+            ?? throw OptElement.Error(element, "A template default value exceeds the in-scope namespace limit.");
 
         var copy = new XElement(element);
         var declared = copy.Attributes().Where(a => a.IsNamespaceDeclaration).Select(a => a.Name).ToHashSet();
-        foreach (var (name, value) in scope.DeclarationsNearestFirst())
+        foreach (var (name, value) in inherited)
         {
             if (declared.Add(name))
             {
