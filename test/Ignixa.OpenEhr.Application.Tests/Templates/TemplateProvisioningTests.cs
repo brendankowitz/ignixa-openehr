@@ -137,6 +137,31 @@ public sealed class TemplateProvisioningTests
         (await ListAsync(TenantA)).Value.ShouldBeEmpty();
     }
 
+    // A DOCTYPE is refused, not processed (guard: the parser already did this before this change). Whether its DTD is
+    // internal or names an external entity, nothing is read, the error quotes nothing (it names a position only when the
+    // reader has one, which it has not for a prohibited DTD), and nothing is stored.
+    [Theory]
+    [InlineData("internal DTD", "<!DOCTYPE template [<!ELEMENT template ANY>]>", "Minimal evaluation")]
+    [InlineData("internal entity", "<!DOCTYPE template [<!ENTITY " + Marker + " \"" + Marker + "\">]>", "&" + Marker + ";")]
+    [InlineData("external entity", "<!DOCTYPE template [<!ENTITY x SYSTEM \"file:///c:/windows/win.ini\">]>", "&x;")]
+    [InlineData("external DTD", "<!DOCTYPE template SYSTEM \"file:///c:/windows/win.ini\">", "Minimal evaluation")]
+    public async Task GivenOptWithADoctype_WhenUploading_ThenInvalidWithOnlyThePositionAndNothingIsStored(string kind, string doctype, string concept)
+    {
+        string xml = WithDeclaration(CnfFixtures.TemplateXml(MinimalEvaluation), "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + doctype)
+            .Replace("<concept>Minimal evaluation</concept>", $"<concept>{concept}</concept>", StringComparison.Ordinal);
+
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, xml);
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldMatch(@"^The template is not a valid OPT 1\.4 document( \(line [1-9][0-9]*, position [1-9][0-9]*\))?\.$", kind);
+        error.ShouldNotContain("ENTITY", Case.Insensitive);
+        error.ShouldNotContain("DOCTYPE", Case.Insensitive);
+        error.ShouldNotContain("win.ini");
+        error.ShouldNotContain(Marker);
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+        (await GetAsync(TenantA, "minimal_evaluation.en.v1")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("<?xml version=\"1.0\"?>")]
