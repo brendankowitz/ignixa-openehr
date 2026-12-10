@@ -28,6 +28,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// </remarks>
 public sealed class FhirTargetWriter
 {
+    // Reads a lifted Coding's complete content for comparison: no occurrence is omitted and nothing is pruned.
+    private static readonly ResourceEmitter CodingContent = new(_ => null, pruneReferences: false);
+
     private readonly ICollection<FhirConnectIssue> _issues;
     private readonly WriteJournal _journal = new();
     private readonly WriteNode _root;
@@ -1032,34 +1035,37 @@ public sealed class FhirTargetWriter
             _root.PopulationOrigin ??= meta.PopulationOrigin;
         }
 
-        Dictionary<(string? System, string? Code), WriteNode> keys = [];
-        foreach (var existing in meta.ChildrenOf("security").Where(n => n.Populated))
-        {
-            keys.TryAdd(SecurityKey(existing), existing);
-        }
-
+        // Only an entirely equal Coding is a duplicate: a shared (system, code) can differ in version, display,
+        // userSelected, id, extensions or primitive metadata, and a lifted Coding is never truncated to the owner's.
+        // Labels without a code are always kept separately.
+        var kept = meta.ChildrenOf("security").Where(n => n.Populated).ToList();
         foreach (var (label, _) in labels)
         {
-            var key = SecurityKey(label);
-            if (key.Code is null || keys.TryAdd(key, label))
+            if (ValueOf(label, "code") is not null && kept.Find(existing => SameCoding(existing, label)) is { } same)
             {
-                // Both positions are Meta.security: move the entire validated Coding, including extensions and primitive metadata.
-                meta.Attach(label);
+                duplicates?.Add(label, same);
             }
             else
             {
-                duplicates?.Add(label, keys[key]);
+                // Both positions are Meta.security: move the entire validated Coding, including extensions and primitive metadata.
+                meta.Attach(label);
+                kept.Add(label);
             }
         }
 
         return true;
 
-        static (string? System, string? Code) SecurityKey(WriteNode coding) =>
-            (ValueOf(coding, "system"), ValueOf(coding, "code"));
-
         static string? ValueOf(WriteNode coding, string field) =>
             coding.ChildrenOf(field).FirstOrDefault(node => node.Populated)?.Value?.GetValue<string>();
+
+        static bool SameCoding(WriteNode left, WriteNode right) => !HoldsLink(left) && !HoldsLink(right)
+            && JsonNode.DeepEquals(CodingContent.EmitContent(left), CodingContent.EmitContent(right));
     }
+
+    // Provisional link text is a placeholder, not an identity: a literal can spell it. Content holding a writer link
+    // therefore never equals other content.
+    private static bool HoldsLink(WriteNode node) =>
+        node.Link is not null || node.ChildNames.SelectMany(node.ChildrenOf).Any(child => child.Populated && HoldsLink(child));
 
     /// <summary>
     /// Returns the contained resources with content: own content, or (repeatedly) a reference to one that has content.
