@@ -49,6 +49,36 @@ public sealed class OpenEhrRequestBodyTests
         stream.BytesRead.ShouldBe(0);
     }
 
+    // The declared length is the client's claim, not bytes received, so it must not size the buffer. The stream completes
+    // every read synchronously, so the whole read runs, and allocates, on this thread.
+    [Fact]
+    public async Task GivenALargeDeclaredContentLengthAndAShortBody_WhenRead_ThenTheDeclaredLengthIsNotAllocated()
+    {
+        const int declared = 64 * 1024 * 1024;
+        HttpRequest request = Request(new CountingStream(totalLength: 10));
+        request.ContentLength = declared;
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        byte[]? read = await OpenEhrRequestBody.ReadAsync(request, maxBytes: declared, CancellationToken.None);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        read.ShouldNotBeNull().Length.ShouldBe(10);
+        allocated.ShouldBeLessThan(1024 * 1024);
+    }
+
+    [Fact]
+    public async Task GivenABodyLongerThanTheInitialBuffer_WhenRead_ThenTheBufferGrowsToHoldAllOfIt()
+    {
+        const int length = 1_000_000;
+        byte[] content = [.. Enumerable.Range(0, length).Select(i => (byte)(i % 251))];
+        HttpRequest request = Request(new MemoryStream(content));
+        request.ContentLength = length;
+
+        byte[]? read = await OpenEhrRequestBody.ReadAsync(request, maxBytes: length, CancellationToken.None);
+
+        read.ShouldBe(content);
+    }
+
     [Fact]
     public async Task GivenACanceledToken_WhenRead_ThenThrows()
     {
