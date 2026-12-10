@@ -340,6 +340,23 @@ public sealed class TemplateProvisioningTests
         (await GetAsync(TenantA, templateId)).Value.Template.ShouldBe(result.Value);
     }
 
+    // The parser refuses a template id with surrounding whitespace, at its <value>'s position (line 39, position 6 of the
+    // fixture), rather than trimming it: the id stored would not be the one the document names. The error quotes no id.
+    [Theory]
+    [InlineData(" vitals")]
+    [InlineData("vitals ")]
+    [InlineData("\tvitals\n")]
+    public async Task GivenTemplateIdWithSurroundingWhitespace_WhenUploading_ThenInvalidAtItsValuesPositionAndNothingIsStored(string templateId)
+    {
+        OpenEhrResult<TemplateView> result = await UploadAsync(TenantA, WithTemplateId(CnfFixtures.TemplateXml(MinimalEvaluation), templateId));
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldBe("The template is not a valid OPT 1.4 document (line 39, position 6).");
+        error.ShouldNotContain("vitals");
+        (await ListAsync(TenantA)).Value.ShouldBeEmpty();
+        (await GetAsync(TenantA, "vitals")).Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+    }
+
     [Fact]
     public async Task GivenUploadedTemplate_WhenUploadingTheSameTemplateIdAgain_ThenAlreadyExistsAndTheFirstIsKept()
     {
