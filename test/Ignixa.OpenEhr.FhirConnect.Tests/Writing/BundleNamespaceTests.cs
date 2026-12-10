@@ -318,6 +318,49 @@ public class BundleNamespaceTests
         issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ShouldBe(withhold ? 1 : 0);
     }
 
+    [Theory]
+    [InlineData("outcome-only", "Bundle.entry.response.outcome.entry.resource.subject.reference")]
+    [InlineData("outcome-with-resource", "Bundle.entry.response.outcome.entry.resource.subject.reference")]
+    [InlineData("parameters", "Bundle.entry.resource.parameter.resource.entry.resource.subject.reference")]
+    public void GivenAnInnerBundleReferencingAWithheldOuterEntry_WhenItIsHeldByAnyWrapper_ThenTheReferenceIsDropped(string holder, string path)
+    {
+        const string Target = A + "Patient/w1";
+        var inner = JsonNode.Parse("""
+            {"resourceType":"Bundle","type":"collection","entry":[{"resource":
+              {"resourceType":"Observation","id":"o","status":"final","code":{"text":"t"},"subject":{"reference":"https://a.example/fhir/Patient/w1"}}}]}
+            """)!.AsObject();
+        var wrapper = holder switch
+        {
+            "outcome-only" => new JsonObject { ["response"] = new JsonObject { ["status"] = "200", ["outcome"] = inner } },
+            "outcome-with-resource" => new JsonObject
+            {
+                ["resource"] = new JsonObject { ["resourceType"] = "Patient", ["id"] = "q" },
+                ["response"] = new JsonObject { ["status"] = "200", ["outcome"] = inner },
+            },
+            _ => new JsonObject
+            {
+                ["resource"] = new JsonObject
+                {
+                    ["resourceType"] = "Parameters", ["parameter"] = new JsonArray(new JsonObject { ["name"] = "data", ["resource"] = inner }),
+                },
+            },
+        };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddInlineEntry("Patient", WriterSession.Origin, "w1", Target).ShouldNotBeNull(); // Empty, so withheld.
+        builder.AddEntry(new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray(wrapper) }, WriterSession.Origin);
+
+        var member = builder.Build()["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!["entry"]!.AsArray().ShouldHaveSingleItem()!;
+        var held = holder == "parameters" ? member["resource"]!["parameter"]![0]!["resource"]! : member["response"]!["outcome"]!;
+        var observation = held["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!.AsObject();
+        observation.ContainsKey("subject").ShouldBeFalse();
+        ((string?)observation["code"]!["text"]).ShouldBe("t");
+        var drop = session.Issues.ShouldHaveSingleItem();
+        (drop.Code, drop.FhirPath, drop.File, drop.Line, drop.Column)
+            .ShouldBe((FhirConnectIssueCodes.UnresolvedReference, path, "test.yml", 3, 5));
+        drop.Message.ShouldNotContain("example");
+    }
+
     private static JsonObject Source(string reference) => new()
     {
         ["resourceType"] = "Observation", ["id"] = "o", ["status"] = "final",

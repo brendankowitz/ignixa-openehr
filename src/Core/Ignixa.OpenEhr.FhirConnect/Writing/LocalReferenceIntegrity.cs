@@ -281,6 +281,15 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 {
                     if (resource is null)
                     {
+                        // A resource-less wrapper (response.outcome) has no identity to admit, but its
+                        // traversal prunes any Bundle it holds and so produces that Bundle's unresolved
+                        // absolute edges. They must exist before this namespace resolves and forwards its
+                        // own: an enclosing namespace looks again only after it withholds another entry.
+                        if (!keepWrapper())
+                        {
+                            state.Withhold();
+                        }
+
                         continue;
                     }
 
