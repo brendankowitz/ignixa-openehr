@@ -78,6 +78,18 @@ public sealed class SqlServerAqlExecutorNumberTests(SqlServerTestDatabases datab
     }
 
     [SqlServerFact]
+    public async Task GivenAStoredNumberOutsideDecimalRange_WhenProjected_ThenTheRefusalDoesNotEchoTheValue()
+    {
+        string database = await SeedAsync(("large", 1e30));
+
+        AqlExecutionResult result = await QueryAsync(database, "SELECT " + Systolic + FromBp);
+
+        string reason = result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason;
+        reason.ShouldContain("cannot be returned exactly");
+        reason.ShouldNotContain("1E+30", Case.Insensitive);
+    }
+
+    [SqlServerFact]
     public async Task GivenAParameterWithMoreSignificantDigitsThanAreComparedExactly_WhenQuerying_ThenItIsNotSupported()
     {
         string database = await SeedAsync(("fine", 0.5));

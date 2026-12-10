@@ -159,7 +159,7 @@ internal static class AqlResultMaterializer
     private static decimal ParseNumber(string text) =>
         AqlExactNumber.TryParse(text, out decimal value)
             ? Normalize(value)
-            : throw new AqlNotSupportedException($"The stored number {text} cannot be returned exactly: it needs more than 28 significant digits.");
+            : throw new AqlNotSupportedException("A stored number cannot be returned exactly within the supported decimal range and precision.");
 
     private static decimal Normalize(decimal value) => value / 1.0000000000000000000000000000m;
 
