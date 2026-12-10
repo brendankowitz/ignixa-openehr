@@ -9,7 +9,8 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 
 /// <summary>
 /// Reads ingestion bookkeeping (receipts, associations, checkpoints) and records failures. Success is recorded
-/// inside <see cref="IOpenEhrUnitOfWork.CommitAsync"/> through an <see cref="IngestionWrite"/>.
+/// inside <see cref="IOpenEhrUnitOfWork.CommitAsync"/> through an <see cref="IngestionWrite"/>. Implementations are
+/// singletons and must be thread-safe (see <see cref="ITemplateStore"/>).
 /// </summary>
 public interface IIngestionStore
 {

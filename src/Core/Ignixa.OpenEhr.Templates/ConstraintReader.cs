@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Xml;
 using System.Xml.Linq;
 
 namespace Ignixa.OpenEhr.Templates;
@@ -184,31 +183,25 @@ internal static class ConstraintReader
         }
 
         var (rmTypeName, nodeId, _) = ReadObjectHeader(templateObject);
-        var owner = $"{rmTypeName} {nodeId ?? "without node id"} (T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}')";
         var attributes = templateObject.Many("attributes");
         var value = templateObject.Optional("default_value");
         if (attributes.Count == 0 && value is null)
         {
-            issues.Add(Unapplied(element, $"template constraint {owner} has no attributes or default value and is not applied", nodeId));
+            ParserDiagnostics.Warn(issues, element, OperationalTemplateIssue.UnappliedTemplateConstraintCode, nodeId,
+                $"template constraint {Owner()} has no attributes or default value and is not applied");
         }
 
         foreach (var attributeElement in attributes)
         {
             var attribute = ReadAttribute(attributeElement, issues, depth: 1);
-            issues.Add(Unapplied(
-                attributeElement,
-                $"template constraint on '{attribute.RmAttributeName}' of {owner} is not applied to the definition",
-                nodeId));
+            ParserDiagnostics.Warn(issues, attributeElement, OperationalTemplateIssue.UnappliedTemplateConstraintCode, nodeId,
+                $"template constraint on '{attribute.RmAttributeName}' of {Owner()} is not applied to the definition");
         }
 
         return value is null ? null : CheckValueDepth(value);
-    }
 
-    private static OperationalTemplateIssue Unapplied(XElement at, string message, string? nodeId)
-    {
-        var info = (IXmlLineInfo)at;
-        return new OperationalTemplateIssue(
-            OperationalTemplateIssueSeverity.Warning, OperationalTemplateIssue.UnappliedTemplateConstraintCode, message, info.LineNumber, info.LinePosition, nodeId);
+        DiagnosticText Owner() =>
+            $"{rmTypeName} {nodeId ?? "without node id"} (T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}')";
     }
 
     private static CObject ReadObject(XElement element, List<OperationalTemplateIssue> issues, int depth)
@@ -235,9 +228,21 @@ internal static class ConstraintReader
     {
         var nodeId = element.RequiredText("node_id").Trim();
         return (
-            element.RequiredText("rm_type_name").Trim(),
-            nodeId.Length == 0 ? null : nodeId,
+            ShareName(element.Element, element.RequiredText("rm_type_name").Trim()),
+            nodeId.Length == 0 ? null : ShareName(element.Element, nodeId),
             PrimitiveReader.ReadInterval(element.Required("occurrences"), OptElement.ToInt32));
+    }
+
+    private static string ShareName(XElement element, string name)
+    {
+        var names = ParseScope.Of(element).Names;
+        if (names.TryGetValue(name, out var shared))
+        {
+            return shared;
+        }
+
+        names.Add(name, name);
+        return name;
     }
 
     private static void CheckDepth(XElement element, int depth)
@@ -276,15 +281,8 @@ internal static class ConstraintReader
         foreach (var child in element.Many("children"))
         {
             var dropped = ReadObject(child, issues, depth + 1);
-            var info = (IXmlLineInfo)child;
-            issues.Add(new OperationalTemplateIssue(
-                OperationalTemplateIssueSeverity.Warning,
-                UnaddressableChildrenCode,
-                $"'children' ({dropped.RmTypeName} {dropped.NodeId ?? "without node id"}) outside any C_ATTRIBUTE in object " +
-                    $"{ownerNodeId ?? "without node id"} is not addressable by path and was dropped",
-                info.LineNumber,
-                info.LinePosition,
-                dropped.NodeId));
+            ParserDiagnostics.Warn(issues, child, UnaddressableChildrenCode, dropped.NodeId,
+                $"'children' ({dropped.RmTypeName} {dropped.NodeId ?? "without node id"}) outside any C_ATTRIBUTE in object {ownerNodeId ?? "without node id"} is not addressable by path and was dropped");
         }
     }
 
@@ -334,7 +332,12 @@ internal static class ConstraintReader
     private static ArchetypeInternalRef ReadInternalRef(OptElement element)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        return new ArchetypeInternalRef(rmTypeName, nodeId, occurrences, element.RequiredText("target_path").Trim());
+        var targetPath = element.RequiredText("target_path").Trim();
+        var segments = TemplateConstraintResolver.PrepareTargetPath(targetPath)?
+            .Select(step => (ShareName(element.Element, step.Name),
+                step.Predicate is { } predicate ? ShareName(element.Element, predicate) : null, step.End))
+            .ToReadOnlyList();
+        return new ArchetypeInternalRef(rmTypeName, nodeId, occurrences, targetPath, segments);
     }
 
     private static ConstraintRef ReadConstraintRef(OptElement element)
@@ -358,7 +361,7 @@ internal static class ConstraintReader
             nodeId,
             occurrences,
             element.Optional("terminology_id") is { } terminology ? ReadObjectId(terminology) : null,
-            element.Many("code_list").Select(ReadListedCode).ToReadOnlyList(),
+            new IndexedList<string>(element.Many("code_list").Select(ReadListedCode)),
             element.Optional("assumed_value") is { } assumed ? ReadCodePhrase(assumed) : null,
             referenceSet ? element.RequiredText("referenceSetUri").Trim() : null);
     }
@@ -408,7 +411,7 @@ internal static class ConstraintReader
             rmTypeName,
             nodeId,
             occurrences,
-            element.Many("list").Select(ReadOrdinal).ToReadOnlyList(),
+            new IndexedList<Ordinal>(element.Many("list").Select(ReadOrdinal), OrdinalRowComparer.Instance),
             element.Optional("assumed_value") is { } assumed ? ReadOrdinal(assumed) : null);
     }
 
@@ -434,7 +437,7 @@ internal static class ConstraintReader
 
         var attribute = new OptElement(element, multiple ? MultipleAttributeShape : SingleAttributeShape);
         return new CAttribute(
-            attribute.RequiredText("rm_attribute_name").Trim(),
+            ShareName(element, attribute.RequiredText("rm_attribute_name").Trim()),
             PrimitiveReader.ReadInterval(attribute.Required("existence"), OptElement.ToInt32),
             multiple ? ReadCardinality(attribute.Required("cardinality")) : null,
             attribute.Optional("match_negated") is { } negated ? OptElement.ToBoolean(negated) : null,

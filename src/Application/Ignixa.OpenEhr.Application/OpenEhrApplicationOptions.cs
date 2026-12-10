@@ -2,14 +2,111 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Templates;
+
 namespace Ignixa.OpenEhr.Application;
 
 /// <summary>
 /// Configuration of the openEHR application layer. <see cref="ConfiguredSystemIdProvider"/> validates and snapshots
-/// the system ids when it is constructed.
+/// the system ids when it is constructed; the template validation limits are validated when they are set.
 /// </summary>
 public sealed class OpenEhrApplicationOptions
 {
+    /// <summary>
+    /// Gets or sets the most work units the template check may spend validating one COMPOSITION against its template
+    /// (<see cref="TemplateValidationOptions.MaxWorkUnits"/>). Default: the validator's own default, 100,000. A
+    /// COMPOSITION that needs more gets the fixed work-limit finding (<c>unsupported-constraint</c>), so the command is
+    /// <see cref="OpenEhrProblem.Unprocessable"/>; the check stops there, and the command's remaining versions are not
+    /// checked.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxWorkUnitsPerComposition
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = new TemplateValidationOptions().MaxWorkUnits;
+
+    /// <summary>
+    /// Gets or sets the most work units the template check may spend on one command: every COMPOSITION of a direct
+    /// <c>POST</c> or <c>PUT</c>, or of a contribution, shares this budget, each also within
+    /// <see cref="TemplateValidationMaxWorkUnitsPerComposition"/>. Default 1,000,000. Once it is spent, a COMPOSITION's
+    /// work-limit finding (<c>unsupported-constraint</c>) is reported only when a validator work charge is denied for
+    /// it: the command is then <see cref="OpenEhrProblem.Unprocessable"/>, nothing is committed, the check stops at that
+    /// COMPOSITION, and the remaining versions are not checked. A COMPOSITION whose check fails before any work charge
+    /// keeps its own findings instead, and the check goes on: one that names no template or a template the tenant has
+    /// not provisioned (no validator call at all), or one whose template's findings reach the validator's diagnostic
+    /// limit before its first charge.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxWorkUnitsPerCommand
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 1_000_000;
+
+    /// <summary>
+    /// Gets or sets the most template findings one command reports, across all its COMPOSITIONs, so a command of many
+    /// COMPOSITIONs cannot retain the validator's per-COMPOSITION diagnostic text once per COMPOSITION. Default 1,000.
+    /// The finding that would exceed it, and every later one of its COMPOSITION, is replaced by one fixed finding at
+    /// <c>/</c> (not counted), and the remaining versions are not checked: their templates are neither read nor
+    /// validated. The command is <see cref="OpenEhrProblem.Unprocessable"/>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxFindingsPerCommand
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 1_000;
+
+    /// <summary>
+    /// Gets or sets the most characters of template findings one command reports, across all its COMPOSITIONs and
+    /// counting each finding as reported (with a contribution version's <c>versions[i]: </c> label). Default 262,144
+    /// (256 Ki), the validator's own diagnostic text limit for one COMPOSITION. The finding that would exceed it, and
+    /// every later one of its COMPOSITION, is replaced by one fixed finding at <c>/</c> (not counted), and the remaining
+    /// versions are not checked: their templates are neither read nor validated. The command is
+    /// <see cref="OpenEhrProblem.Unprocessable"/>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxFindingCharactersPerCommand
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 256 * 1024;
+
+    /// <summary>
+    /// Gets or sets the most distinct template ids the template check looks up for one command, so one command cannot
+    /// make the server read and parse many cold templates. Default 16. Each distinct id is looked up once, however many
+    /// versions name it, and counts whether or not the tenant has provisioned it. A COMPOSITION naming one more id is
+    /// not checked and its template is not read: one fixed finding at <c>/</c> ends the check, the remaining versions are
+    /// not checked, and the command is <see cref="OpenEhrProblem.Unprocessable"/>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int TemplateValidationMaxTemplatesPerCommand
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 16;
+
     /// <summary>
     /// Gets or sets the system id of tenants without an entry in <see cref="TenantSystemIds"/>. It becomes the
     /// <c>creating_system_id</c> of every version uid the server mints, so it must be what Rm accepts there: a

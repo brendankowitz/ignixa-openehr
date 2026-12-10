@@ -1,0 +1,237 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.DataLayer.TestSupport;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Templates;
+
+namespace Ignixa.OpenEhr.Application.Tests.Templates;
+
+public sealed class TemplateCatalogTests
+{
+    private const string MinimalEvaluation = "valid_templates/minimal/minimal_evaluation.opt";
+    private const string MinimalEvaluationId = "minimal_evaluation.en.v1";
+    private readonly ApplicationHarness _app = new();
+
+    [Fact]
+    public async Task GivenTemplateProvisionedInTenantA_WhenTenantsLookItUp_ThenOnlyTenantAFindsIt()
+    {
+        await UploadAsync(MinimalEvaluation);
+
+        OperationalTemplate? inA = await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+        OperationalTemplate? inB = await _app.Templates.GetAsync(ApplicationHarness.TenantB, MinimalEvaluationId, CancellationToken.None);
+
+        inA.ShouldNotBeNull().TemplateId.ShouldBe(MinimalEvaluationId);
+        inB.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenTenantAUsedTheTemplateFirst_WhenTenantBLooksItUp_ThenTenantBStillDoesNotFindIt()
+    {
+        await UploadAsync(MinimalEvaluation);
+        (await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None)).ShouldNotBeNull();
+
+        (await _app.Templates.GetAsync(ApplicationHarness.TenantB, MinimalEvaluationId, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenTemplateLookedUpBeforeItWasProvisioned_WhenLookingItUpAgainAfterUpload_ThenItIsFound()
+    {
+        (await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None)).ShouldBeNull();
+        await UploadAsync(MinimalEvaluation);
+
+        OperationalTemplate? found = await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+
+        found.ShouldNotBeNull().Definition.ArchetypeId.ShouldBe("openEHR-EHR-COMPOSITION.minimal.v1");
+    }
+
+    [Fact]
+    public async Task GivenTemplateIdDifferingOnlyInTrailingWhitespace_WhenLookingItUp_ThenItIsNotFound()
+    {
+        await UploadAsync(MinimalEvaluation);
+
+        (await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId + " ", CancellationToken.None)).ShouldBeNull();
+    }
+
+    // The stored text is decoded, so its declared encoding is ignored when the catalog parses it, as when it was uploaded.
+    [Fact]
+    public async Task GivenTemplateDeclaringUtf16_WhenLookingItUp_ThenItIsParsedFromTheStoredText()
+    {
+        string xml = OptText.ReplaceFirst(
+            CnfFixtures.TemplateXml(MinimalEvaluation), "encoding=\"utf-8\"", "encoding=\"UTF-16\"");
+        (await _app.UploadTemplate.HandleAsync(new UploadTemplateCommand(ApplicationHarness.TenantA, xml), CancellationToken.None))
+            .IsSuccess.ShouldBeTrue();
+
+        OperationalTemplate? found = await _app.Templates.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+
+        found.ShouldNotBeNull().Concept.ShouldBe("Minimal evaluation");
+    }
+
+    // The lookups start together and all wait on the one store read, held open until every one has begun.
+    [Fact]
+    public async Task GivenConcurrentColdLookupsOfOneTemplate_WhenTheStoreReadCompletes_ThenTheStoreIsReadOnceAndEveryLookupGetsTheSameTemplate()
+    {
+        const int lookups = 16;
+        var store = new CountingTemplateStore(_app.Store);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Gate = release.Task;
+        var catalog = new TemplateCatalog(store);
+        using var start = new ManualResetEventSlim();
+        Task<Task<OperationalTemplate?>>[] begun = [.. Enumerable.Range(0, lookups).Select(_ => Task.Factory.StartNew(
+            () =>
+            {
+                start.Wait();
+                return catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None);
+            },
+            CancellationToken.None,
+            TaskCreationOptions.DenyChildAttach,
+            TaskScheduler.Default))];
+        start.Set();
+        Task<OperationalTemplate?>[] pending = await Task.WhenAll(begun);
+
+        release.SetResult();
+        OperationalTemplate?[] found = await Task.WhenAll(pending);
+
+        store.Reads.Count.ShouldBe(1);
+        OperationalTemplate template = found[0].ShouldNotBeNull();
+        found.ShouldAllBe(each => ReferenceEquals(each, template));
+    }
+
+    // A failed read is not cached: the next lookup reads the store again.
+    [Fact]
+    public async Task GivenStoreReadThatFailed_WhenLookingTheTemplateUpAgain_ThenTheStoreIsReadAgainAndTheTemplateIsFound()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+        store.FailNextRead(new InvalidOperationException("The template store is unavailable."));
+        await Should.ThrowAsync<InvalidOperationException>(
+            () => catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None));
+
+        OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None);
+
+        found.ShouldNotBeNull().TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+        store.Reads.Count.ShouldBe(2);
+    }
+
+    // The canceled lookup is the one that began the read; its cancellation ends its own wait, not the read.
+    [Fact]
+    public async Task GivenTwoLookupsWaitingOnOneRead_WhenTheFirstIsCanceled_ThenTheOtherGetsTheTemplateFromThatRead()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Gate = release.Task;
+        var catalog = new TemplateCatalog(store);
+        using var cancellation = new CancellationTokenSource();
+        Task<OperationalTemplate?> canceled = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, cancellation.Token);
+        Task<OperationalTemplate?> waiting = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None);
+
+        await cancellation.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(() => canceled);
+        waiting.IsCompleted.ShouldBeFalse();
+        release.SetResult();
+
+        OperationalTemplate template = (await waiting).ShouldNotBeNull();
+        (await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None)).ShouldBeSameAs(template);
+        store.Reads.Count.ShouldBe(1);
+    }
+
+    // The store read completes synchronously and holds its thread, as a slow synchronous read or a slow parse would. The
+    // lookup that began the load and a later one are each canceled while it is held, and each ends without waiting for
+    // it; the load goes on and the lookup still waiting gets its template. Guard only bounds a failure; nothing is timed.
+    [Fact]
+    public async Task GivenStoreReadBlockingSynchronously_WhenLookupsWaitingOnItAreCanceled_ThenEachEndsWhileItIsBlockedAndAnotherGetsTheTemplate()
+    {
+        TimeSpan guard = TimeSpan.FromSeconds(30);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var store = new SynchronouslyBlockingTemplateStore(_app.Store, entered, release);
+        var catalog = new TemplateCatalog(store);
+        using var firstCancellation = new CancellationTokenSource();
+        using var secondCancellation = new CancellationTokenSource();
+        Task<OperationalTemplate?> first = Task.Run(
+            () => catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, firstCancellation.Token));
+        try
+        {
+            (await Task.Run(() => entered.Wait(guard))).ShouldBeTrue();
+
+            await firstCancellation.CancelAsync();
+            await Should.ThrowAsync<OperationCanceledException>(() => first.WaitAsync(guard));
+            Task<OperationalTemplate?> second = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, secondCancellation.Token);
+            Task<OperationalTemplate?> waiting = catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None);
+            second.IsCompleted.ShouldBeFalse();
+            await secondCancellation.CancelAsync();
+            await Should.ThrowAsync<OperationCanceledException>(() => second.WaitAsync(guard));
+            waiting.IsCompleted.ShouldBeFalse();
+            release.Set();
+
+            (await waiting.WaitAsync(guard)).ShouldNotBeNull().TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+            store.Reads.Count.ShouldBe(1);
+        }
+        finally
+        {
+            // A failed run must not leave the read's thread held.
+            release.Set();
+        }
+    }
+
+    // Upload parsed the text it stored, so the catalog is handed that parse: nothing reads the store afterwards.
+    [Fact]
+    public async Task GivenTemplateUploaded_WhenLookingItUp_ThenTheCatalogDoesNotReadTheStore()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+        var upload = new UploadTemplateHandler(store, _app.Time, catalog);
+        await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
+
+        OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+
+        found.ShouldNotBeNull().Concept.ShouldBe("Minimal evaluation");
+        (await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None)).ShouldBeSameAs(found);
+        store.Reads.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenTemplateUploadedInTenantA_WhenTenantBLooksItUp_ThenTenantBReadsItsOwnStoreAndFindsNothing()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+        var upload = new UploadTemplateHandler(store, _app.Time, catalog);
+        await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
+
+        OperationalTemplate? inB = await catalog.GetAsync(ApplicationHarness.TenantB, MinimalEvaluationId, CancellationToken.None);
+
+        inB.ShouldBeNull();
+        store.Reads.ShouldBe([(ApplicationHarness.TenantB, MinimalEvaluationId)]);
+    }
+
+    // The id is taken, so the stored text, not the rejected upload's, is what a lookup must answer.
+    [Fact]
+    public async Task GivenTemplateIdAlreadyStoredWithOtherText_WhenUploadIsRejectedAsAlreadyExisting_ThenTheCatalogAnswersFromTheStoredText()
+    {
+        var store = new CountingTemplateStore(_app.Store);
+        var catalog = new TemplateCatalog(store);
+        await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, MinimalEvaluation);
+        string other = OptText.ReplaceFirst(
+            CnfFixtures.TemplateXml(MinimalEvaluation), "<concept>Minimal evaluation</concept>", "<concept>Other concept</concept>");
+        var upload = new UploadTemplateHandler(store, _app.Time, catalog);
+
+        OpenEhrResult<TemplateView> result = await upload.HandleAsync(
+            new UploadTemplateCommand(ApplicationHarness.TenantA, other), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>();
+        OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
+        found.ShouldNotBeNull().Concept.ShouldBe("Minimal evaluation");
+        store.Reads.Count.ShouldBe(1);
+    }
+
+    private async Task UploadAsync(string name) => await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, name);
+
+    private static async Task UploadAsync(UploadTemplateHandler upload, TenantId tenantId, string name)
+    {
+        OpenEhrResult<TemplateView> result = await upload.HandleAsync(
+            new UploadTemplateCommand(tenantId, CnfFixtures.TemplateXml(name)), CancellationToken.None);
+        result.IsSuccess.ShouldBeTrue();
+    }
+}
