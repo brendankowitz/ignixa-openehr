@@ -171,8 +171,8 @@ public sealed class EhrEndpointsTests
         using HttpResponseMessage withId = await client.SendJsonAsync(HttpMethod.Put, $"/openehr/v1/ehr/{Guid.NewGuid():D}", EhrStatuses.WithSubject("ins01"));
 
         first.StatusCode.ShouldBe(HttpStatusCode.Created);
-        await second.ShouldBeOpenEhrErrorAsync(409);
-        await withId.ShouldBeOpenEhrErrorAsync(409);
+        (await second.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The EHR_STATUS subject already has an EHR.");
+        (await withId.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The EHR_STATUS subject already has an EHR.");
     }
 
     [Theory]
@@ -202,7 +202,7 @@ public sealed class EhrEndpointsTests
 
         using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, "/openehr/v1/ehr?subject_id=nobody&subject_namespace=examples");
 
-        await response.ShouldBeOpenEhrErrorAsync(404);
+        (await response.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("No EHR has the given subject.");
     }
 
     [Theory]
@@ -237,7 +237,7 @@ public sealed class EhrEndpointsTests
         using HttpResponseMessage second = await client.SendJsonAsync(HttpMethod.Put, uri);
 
         first.StatusCode.ShouldBe(HttpStatusCode.Created);
-        await second.ShouldBeOpenEhrErrorAsync(409);
+        (await second.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The EHR id is already used in the tenant.");
     }
 
     [Fact]
@@ -248,7 +248,9 @@ public sealed class EhrEndpointsTests
 
         using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Put, $"/openehr/v1/ehr/{Guid.Empty:D}");
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldNotBeEmpty();
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe(["The nil UUID is not a valid EHR id."]);
     }
 
     [Theory]
@@ -278,7 +280,11 @@ public sealed class EhrEndpointsTests
 
         (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(422);
         message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
-        errors.ShouldNotBeEmpty();
+        errors.ShouldBe(
+        [
+            "/name: Mandatory attribute 'name' of EHR_STATUS is missing.",
+            "/archetype_node_id: Mandatory attribute 'archetype_node_id' of EHR_STATUS is missing.",
+        ]);
     }
 
     [Fact]
@@ -293,7 +299,7 @@ public sealed class EhrEndpointsTests
         using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/ehr/{EhrId}");
 
         (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe([OpenEhrAuditHeaders.InvalidAuditDetailsMessage]);
-        await read.ShouldBeOpenEhrErrorAsync(404);
+        (await read.ShouldBeOpenEhrErrorAsync(404)).ShouldBe(OpenEhrProblemResults.EhrNotFoundMessage);
     }
 
     [Fact]
@@ -305,7 +311,7 @@ public sealed class EhrEndpointsTests
 
         using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/ehr/{ehrId}", null, Header("Accept", "application/xml"));
 
-        await response.ShouldBeOpenEhrErrorAsync(406);
+        (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe("The requested media type is not supported; this resource produces application/json.");
     }
 
     // The spec's EHR schema: system_id, ehr_id, ehr_status (an OBJECT_REF to the latest EHR_STATUS version),

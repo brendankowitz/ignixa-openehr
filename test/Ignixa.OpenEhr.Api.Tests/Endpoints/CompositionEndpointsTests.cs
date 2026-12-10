@@ -26,6 +26,16 @@ public sealed class CompositionEndpointsTests
     private const string SecondCommitHttpDate = "Mon, 02 Mar 2026 11:30:00 GMT";
     private const string ThirdCommit = "2026-03-03T08:15:00.789+00:00";
 
+    // The RM validator's errors for a COMPOSITION with only its _type and archetype_node_id.
+    private static readonly string[] MissingCompositionAttributes =
+    [
+        "/name: Mandatory attribute 'name' of COMPOSITION is missing.",
+        "/language: Mandatory attribute 'language' of COMPOSITION is missing.",
+        "/territory: Mandatory attribute 'territory' of COMPOSITION is missing.",
+        "/category: Mandatory attribute 'category' of COMPOSITION is missing.",
+        "/composer: Mandatory attribute 'composer' of COMPOSITION is missing.",
+    ];
+
     private readonly ManualClock _clock = new(At(FirstCommit));
 
     [Theory]
@@ -119,7 +129,9 @@ public sealed class CompositionEndpointsTests
         using HttpResponseMessage response = await client.SendJsonAsync(
             HttpMethod.Post, $"{Base}/ehr/{ehrId}/composition", """{"_type":"COMPOSITION","archetype_node_id":"openEHR-EHR-COMPOSITION.minimal.v1"}""");
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(422)).Items.ShouldNotBeEmpty();
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(422);
+        message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
+        errors.ShouldBe(MissingCompositionAttributes);
     }
 
     [Theory]
@@ -213,9 +225,11 @@ public sealed class CompositionEndpointsTests
         latest.ETagUid().ShouldBe(second);
         latest.Content.Headers.GetValues("Last-Modified").ShouldBe([SecondCommitHttpDate]);
         between.ETagUid().ShouldBe(first);
-        await before.ShouldBeOpenEhrErrorAsync(404);
+        (await before.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The composition has no version at the given time.");
         (await malformed.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(OpenEhrVersionAtTime.Invalid.Errors);
-        (await versionAndTime.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldNotBeEmpty();
+        (string message, IReadOnlyList<string> errors) = await versionAndTime.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe(["Give either a version uid or a time, not both."]);
     }
 
     [Theory]
@@ -236,12 +250,25 @@ public sealed class CompositionEndpointsTests
         response.ETagUid().ShouldBe(first);
     }
 
+    [Fact]
+    public async Task GivenAUidBasedIdThatIsNeitherForm_WhenRead_Then400()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/composition/not-a-uid");
+
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe(["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."]);
+    }
+
     [Theory]
-    [InlineData("not-a-uid", 400)]
-    [InlineData("8849182c-82ad-4088-a07f-48ead4180515", 404)]
-    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1", 404)]
-    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::ext", 404)]
-    public async Task GivenAUidBasedIdTheEhrDoesNotHave_WhenRead_Then400Or404(string uidBasedId, int status)
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::ext")]
+    public async Task GivenAUidBasedIdTheEhrDoesNotHave_WhenRead_Then404(string uidBasedId)
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
@@ -249,7 +276,7 @@ public sealed class CompositionEndpointsTests
 
         using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/composition/{uidBasedId}");
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(status)).Message.ShouldNotBe("The requested resource was not found.");
+        (await response.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR has no composition with this uid.");
     }
 
     [Theory]
@@ -322,7 +349,7 @@ public sealed class CompositionEndpointsTests
         using HttpResponseMessage response = await client.SendJsonAsync(
             HttpMethod.Put, $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(first)}", Compositions.Evaluation, Header("If-Match", $"\"{first}\""));
 
-        await response.ShouldBeOpenEhrErrorAsync(412);
+        (await response.ShouldBeOpenEhrErrorAsync(412)).ShouldBe("The preceding version is not the latest version of the versioned object.");
         response.ETagUid().ShouldBe(second);
     }
 
@@ -406,7 +433,9 @@ public sealed class CompositionEndpointsTests
             HttpMethod.Put, $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(first)}", body, Header("If-Match", $"\"{first}\""));
 
         body.ShouldContain(otherUid);
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldNotBeEmpty();
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe(["COMPOSITION.uid does not name the versioned object being updated."]);
     }
 
     [Fact]
@@ -423,7 +452,9 @@ public sealed class CompositionEndpointsTests
             """{"_type":"COMPOSITION","archetype_node_id":"openEHR-EHR-COMPOSITION.minimal.v1"}""",
             Header("If-Match", $"\"{first}\""));
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(422)).Items.ShouldNotBeEmpty();
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(422);
+        message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
+        errors.ShouldBe(MissingCompositionAttributes);
     }
 
     [Theory]
@@ -540,7 +571,7 @@ public sealed class CompositionEndpointsTests
 
         using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Delete, $"{Base}/ehr/{ehrId}/composition/{first}");
 
-        await response.ShouldBeOpenEhrErrorAsync(409);
+        (await response.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The preceding version is not the latest version of the versioned object.");
         response.ETagUid().ShouldBe(second);
         response.Headers.Location.ShouldBeNull();
     }
@@ -556,21 +587,37 @@ public sealed class CompositionEndpointsTests
 
         using HttpResponseMessage again = await client.SendJsonAsync(HttpMethod.Delete, $"{Base}/ehr/{ehrId}/composition/{delete.ETagUid()}");
 
-        (await again.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldNotBeEmpty();
+        (string message, IReadOnlyList<string> errors) = await again.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe(["The composition is already deleted."]);
     }
 
-    [Theory]
-    [InlineData("8849182c-82ad-4088-a07f-48ead4180515", 400)]
-    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1", 404)]
-    public async Task GivenAPrecedingVersionUidThatIsMalformedOrUnknown_WhenDeleted_Then400Or404(string uid, int status)
+    [Fact]
+    public async Task GivenAPrecedingVersionUidThatIsNotAVersionUid_WhenDeleted_Then400()
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
         string ehrId = await ArrangeEhrAsync(client);
 
-        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Delete, $"{Base}/ehr/{ehrId}/composition/{uid}");
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Delete, $"{Base}/ehr/{ehrId}/composition/8849182c-82ad-4088-a07f-48ead4180515");
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(status)).Message.ShouldNotBe("The requested resource was not found.");
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe(["uid_based_id is not a version uid (object_id::creating_system_id::version_tree_id)."]);
+    }
+
+    [Fact]
+    public async Task GivenAPrecedingVersionUidOfAnUnknownComposition_WhenDeleted_Then404()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Delete, $"{Base}/ehr/{ehrId}/composition/8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1");
+
+        (await response.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR has no composition with this uid.");
+        response.Headers.ETag.ShouldBeNull();
     }
 
     [Fact]
@@ -661,8 +708,8 @@ public sealed class CompositionEndpointsTests
         body.RootElement.GetProperty("_type").GetString().ShouldBe("ORIGINAL_VERSION");
         body.RootElement.GetProperty("data").GetProperty("_type").GetString().ShouldBe("COMPOSITION");
         body.RootElement.GetProperty("commit_audit").GetProperty("time_committed").GetProperty("value").GetString().ShouldBe(SecondCommit);
-        await before.ShouldBeOpenEhrErrorAsync(404);
-        await otherObject.ShouldBeOpenEhrErrorAsync(404);
+        (await before.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The composition has no version at the given time.");
+        (await otherObject.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The composition has no version with this uid.");
     }
 
     [Theory]

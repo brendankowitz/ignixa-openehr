@@ -150,7 +150,7 @@ public sealed class EhrStatusEndpointsTests
         using HttpResponseMessage stale = await client.SendJsonAsync(
             HttpMethod.Put, $"{Base}/ehr/{ehrId}/ehr_status", EhrStatuses.Anonymous(), Header("If-Match", $"\"{first}\""));
 
-        await stale.ShouldBeOpenEhrErrorAsync(412);
+        (await stale.ShouldBeOpenEhrErrorAsync(412)).ShouldBe("The preceding version is not the latest version of the versioned object.");
         stale.ETagUid().ShouldBe(update.ETagUid());
     }
 
@@ -183,7 +183,9 @@ public sealed class EhrStatusEndpointsTests
             EhrStatuses.Anonymous(uid: $"{Guid.NewGuid():D}::ignixa-openehr::1"),
             Header("If-Match", $"\"{first}\""));
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldNotBeEmpty();
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe(["EHR_STATUS.uid does not name the versioned object being updated."]);
     }
 
     [Fact]
@@ -199,7 +201,7 @@ public sealed class EhrStatusEndpointsTests
             HttpMethod.Put, $"{Base}/ehr/{ehrId}/ehr_status", EhrStatuses.WithSubject("ins01"), Header("If-Match", $"\"{first}\""));
 
         taken.StatusCode.ShouldBe(HttpStatusCode.Created);
-        await response.ShouldBeOpenEhrErrorAsync(409);
+        (await response.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The EHR_STATUS subject already has an EHR.");
         response.Headers.ETag.ShouldBeNull();
         (await LatestStatusAsync(client, ehrId)).ShouldBe(first);
     }
@@ -218,7 +220,13 @@ public sealed class EhrStatusEndpointsTests
             """{"_type":"EHR_STATUS","subject":{"_type":"PARTY_SELF"},"is_queryable":true,"is_modifiable":true}""",
             Header("If-Match", $"\"{first}\""));
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(422)).Items.ShouldNotBeEmpty();
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(422);
+        message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
+        errors.ShouldBe(
+        [
+            "/name: Mandatory attribute 'name' of EHR_STATUS is missing.",
+            "/archetype_node_id: Mandatory attribute 'archetype_node_id' of EHR_STATUS is missing.",
+        ]);
     }
 
     [Fact]
@@ -238,9 +246,9 @@ public sealed class EhrStatusEndpointsTests
 
         between.ETagUid().ShouldBe(first);
         atSecond.ETagUid().ShouldBe(second);
-        await before.ShouldBeOpenEhrErrorAsync(404);
+        (await before.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR_STATUS has no version at the given time.");
         versionBetween.ETagUid().ShouldBe(first);
-        await versionBefore.ShouldBeOpenEhrErrorAsync(404);
+        (await versionBefore.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR_STATUS has no version at the given time.");
     }
 
     [Theory]
