@@ -97,6 +97,46 @@ public class SecurityPathTests
         }
     }
 
+    [Theory]
+    [InlineData("Period", false)]
+    [InlineData("DateTimeType", true)]
+    [InlineData("Quantity", true)]
+    public void GivenALabelBehindAFhirConditionTypeGuard_WhenTheTypeCheckDecides_ThenAProvenSkipIsReportedWithoutWithholding(string criterion, bool applies)
+    {
+        var targetRoot = criterion == "Quantity" ? "$resource.value" : "$resource.effective";
+        var result = Map($$"""
+            - name: date
+              with: { fhir: "$resource.effective.as(DateTimeType)", value: "2024-02" }
+            - name: label
+              with: { fhir: "$resource.meta.security.code", value: TEST }
+              fhirCondition:
+                targetRoot: "{{targetRoot}}"
+                operator: type
+                criteria: "{{criterion}}"
+            """);
+
+        // F63(3): a populated dateTime proves a Period guard excludes the label, which then needs no write: the skip is
+        // reported, as without a label guard, and withholds nothing. A guard that holds, or reaches nothing (value),
+        // runs the label.
+        var resource = SingleResource(result);
+        Text(resource, "effectiveDateTime").ShouldBe("2024-02");
+        if (applies)
+        {
+            Text(resource, "meta", "security", "code").ShouldBe("TEST");
+            result.Issues.ShouldBeEmpty();
+            return;
+        }
+
+        resource.ContainsKey("meta").ShouldBeFalse();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.MappingName, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.MappingSkipped, "label", "Observation.effective"));
+        issue.OpenEhrPath.ShouldNotBeNullOrEmpty();
+        issue.Line.ShouldBeGreaterThan(0);
+        issue.Message.ShouldNotContain("TEST");
+        issue.Message.ShouldNotContain("2024-02");
+        result.Fidelity.ShouldBe(Fidelity.Lossy);
+    }
+
     [Fact]
     public void GivenARefusedProfile_WhenThereIsNoSecurityPath_ThenAnOtherwisePopulatedObservationIsStillEmitted()
     {

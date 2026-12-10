@@ -198,11 +198,9 @@ internal sealed partial class ToFhirRun
     {
         if (TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType))
         {
-            if (Issues.Guard is null)
-            {
-                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: its targetRoot holds a {guardType}, not one of its criteria", guardPath, match.Path.Text);
-            }
-
+            // The populated type proves the mapping inapplicable, so a label it would write is not required: the skip is
+            // reported without failing an armed security guard. A guard that cannot decide lets the mapping run.
+            ReportSkip(mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: its targetRoot holds a {guardType}, not one of its criteria", guardPath, match.Path.Text);
             return;
         }
 
