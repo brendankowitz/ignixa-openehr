@@ -390,6 +390,38 @@ public sealed class TemplateCatalogTests
         store.ReadsIn(new TenantId(3)).ShouldBe(2);
     }
 
+    // A load gives its waiters its template and is held in one step, under the catalog's lock, and its waiters resume
+    // only after, off the load's thread. The lookup is made on the thread pool, so nothing but that keeps its
+    // continuation, run as it returns, off the lock: there another thread warms a second tenant's template, which takes
+    // the lock, and is not held up by the load. The load's entry was held when its waiter resumed, so at a bound of one
+    // that warm evicts it. Guard only bounds a failure; nothing is timed.
+    [Fact]
+    public async Task GivenLookupWaitingOnALoad_WhenItsContinuationWarmsAnotherTemplateAsTheLoadCompletes_ThenTheWarmIsNotHeldUpAndEvictsTheLoadedTemplate()
+    {
+        TimeSpan guard = TimeSpan.FromSeconds(10);
+        CountingTemplateStore store = await TemplateInTenantsAsync(1);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Gate = release.Task;
+        TemplateCatalog catalog = BoundedCatalog(store, 1);
+        OperationalTemplate warmed = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+        Task<OperationalTemplate?> lookup = Task.Run(() => LookUpAsync(catalog, 1));
+        Task<bool> warmedAsItReturned = lookup.ContinueWith(
+            _ => Task.Run(() => catalog.Warm(new TenantId(2), warmed)).Wait(guard),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        release.SetResult();
+
+        (await warmedAsItReturned).ShouldBeTrue();
+        OperationalTemplate loaded = (await lookup).ShouldNotBeNull();
+        store.Gate = null;
+        (await LookUpAsync(catalog, 2)).ShouldBeSameAs(warmed);
+        (await LookUpAsync(catalog, 1)).ShouldNotBeSameAs(loaded);
+        store.ReadsIn(new TenantId(1)).ShouldBe(2);
+        store.ReadsIn(new TenantId(2)).ShouldBe(0);
+    }
+
     // A warmed template is held like a loaded one: warming one more than the bound evicts the least recently used.
     [Fact]
     public async Task GivenBoundOfTwoFilledByLoads_WhenATemplateIsWarmed_ThenTheLeastRecentlyUsedIsEvicted()

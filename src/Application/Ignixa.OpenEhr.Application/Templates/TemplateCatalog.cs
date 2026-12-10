@@ -11,7 +11,7 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Templates;
-using CatalogEntry = System.Lazy<System.Threading.Tasks.Task<Ignixa.OpenEhr.Templates.OperationalTemplate?>>;
+using CatalogEntry = System.Threading.Tasks.Task<Ignixa.OpenEhr.Templates.OperationalTemplate?>;
 using CatalogKey = (Ignixa.OpenEhr.Domain.TenantId TenantId, string TemplateId);
 
 namespace Ignixa.OpenEhr.Application.Templates;
@@ -38,9 +38,11 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// </para>
 /// <para>
 /// The catalog holds at most <see cref="OpenEhrApplicationOptions.TemplateCatalogMaxEntries"/> templates (read when it is
-/// constructed). An entry is held from the moment it has its template: its load has read the store and parsed (its
-/// waiters resume as the load returns it), or upload has warmed it. A load still reading or parsing is not held: it does
-/// not count toward the bound and is never evicted, so lookups of it keep sharing it. Holding one template more evicts the
+/// constructed). An entry is held from the moment it has its template: its load has read the store and parsed, and gives
+/// its waiters the template and holds the entry in one step, under the lock (the waiters resume after, on the thread
+/// pool, never under the lock), or upload has warmed it. So every held entry has completed with its template, and a load
+/// still reading or parsing, or still giving its waiters its result, is not held: it does not count toward the bound and
+/// is never evicted, so lookups of it keep sharing it. Holding one template more evicts the
 /// least recently used one, an entry being used when a lookup finds it, when its load gets its template, and when it is
 /// warmed (kept or installed); the lookups already waiting on an evicted entry still get its template, and a later lookup
 /// reads the store and parses again. The bookkeeping of use is guarded by a lock held only to update it, never across a
@@ -65,9 +67,11 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
     private readonly ConcurrentDictionary<CatalogKey, CatalogEntry> _parsed = new();
 
     // The held entries (see the remarks), most recently used first, and each held key's node. Guarded by _recencyLock,
-    // under which every change to a held entry of _parsed is also made (admission, warming, eviction), so a key's node
-    // names exactly the entry _parsed holds for it. Entries not held (loads still running) are added to _parsed without
-    // the lock, and a load that ends without a template removes its own entry without it: neither is ever in the list.
+    // under which every change to a held entry of _parsed is also made (admission, warming, eviction), as is the
+    // completion of a load with its template, so a key's node names exactly the entry _parsed holds for it, and an entry
+    // of _parsed has completed with a template exactly when it is held. Entries not held (loads still running) are added
+    // to _parsed without the lock, and a load that ends without a template removes its own entry without it: neither is
+    // ever in the list.
     private readonly Lock _recencyLock = new();
     private readonly LinkedList<KeyValuePair<CatalogKey, CatalogEntry>> _recency = new();
     private readonly Dictionary<CatalogKey, LinkedListNode<KeyValuePair<CatalogKey, CatalogEntry>>> _recencyNodes = new();
@@ -92,33 +96,35 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
         }
         else
         {
-            // Only the entry GetOrAdd keeps is ever evaluated, so at most one load runs for the key at a time. The load
-            // needs its own entry to evict exactly that one. The factory only starts the load on the thread pool and
-            // publishes its task: run inline, a store read that completes synchronously (or a slow parse) would run
-            // under the lazy's lock, holding every caller of the key, including this one, before it reached WaitAsync,
-            // where its token can end its wait.
-            CatalogEntry? created = null;
-            created = new(() => Task.Run(() => LoadAsync(key, created!), CancellationToken.None), LazyThreadSafetyMode.ExecutionAndPublication);
-            entry = _parsed.GetOrAdd(key, created);
+            // Only the lookup whose entry GetOrAdd keeps starts its load, so at most one load runs for the key at a time.
+            // The load runs on the thread pool: run inline, a store read that completes synchronously (or a slow parse)
+            // would hold this caller before it reached WaitAsync, where its token can end its wait. Its continuations
+            // run asynchronously since the load completes the entry under _recencyLock (see LoadAsync).
+            var load = new TaskCompletionSource<OperationalTemplate?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            entry = _parsed.GetOrAdd(key, load.Task);
+            if (ReferenceEquals(entry, load.Task))
+            {
+                _ = Task.Run(() => LoadAsync(key, load), CancellationToken.None);
+            }
         }
 
-        return await entry.Value.WaitAsync(cancellationToken);
+        return await entry.WaitAsync(cancellationToken);
     }
 
     /// <summary>
     /// Caches <paramref name="template"/>, which upload has just parsed from the text it stored, for the tenant, so that
     /// every lookup made after the upload returned finds it without reading the store and parsing again. An entry the key
     /// already has is kept only when it has completed with a template: an upload of a taken id is refused, so that
-    /// template was parsed from this same stored text. Any other entry is replaced: one not yet started, one still
-    /// loading (its store read may have run before the upload stored the text, and would answer that the template is
-    /// unknown), or one that completed without a template or failed. The lookups already waiting on a replaced entry
+    /// template was parsed from this same stored text. Any other entry is replaced: one still loading (its store read
+    /// may have run before the upload stored the text, and would answer that the template is unknown), or one that
+    /// completed without a template or failed. The lookups already waiting on a replaced entry
     /// still get its result, and its load's eviction removes only that entry, never this one. The entry kept or installed
     /// becomes the most recently used, which may evict the least recently used one (see the remarks).
     /// </summary>
     internal void Warm(TenantId tenantId, OperationalTemplate template)
     {
         CatalogKey key = (tenantId, template.TemplateId);
-        var warmed = new CatalogEntry(Task.FromResult<OperationalTemplate?>(template));
+        CatalogEntry warmed = Task.FromResult<OperationalTemplate?>(template);
         lock (_recencyLock)
         {
             Hold(key, _parsed.AddOrUpdate(key, warmed, (_, existing) => HoldsTemplate(existing) ? existing : warmed));
@@ -232,49 +238,43 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex EncodingName();
 
-    // Whether the entry has completed with a template. An entry whose lazy has not run is not evaluated here: running it
-    // would start a load.
-    private static bool HoldsTemplate(CatalogEntry entry) =>
-        entry.IsValueCreated && entry.Value.IsCompletedSuccessfully && entry.Value.Result is not null;
+    // Whether the entry has completed with a template.
+    private static bool HoldsTemplate(CatalogEntry entry) => entry.IsCompletedSuccessfully && entry.Result is not null;
 
-    // The one load of a key: the store read (without any caller's token, see the remarks) and the parse. With a template,
-    // it is admitted among the held entries. Unless it yields a template, it removes its own entry, by value so that a
-    // newer entry for the key is never removed; the lookups already waiting on it still get its result (null or the
-    // exception), and the next lookup loads anew.
-    private async Task<OperationalTemplate?> LoadAsync(CatalogKey key, CatalogEntry entry)
+    // The one load of a key: the store read (without any caller's token, see the remarks) and the parse, whose result it
+    // gives the lookups waiting on its entry, load.Task. With a template, it does so under _recencyLock and, in the same
+    // step, holds the entry as the most recently used, unless upload warmed the key while it was loading (the warmed
+    // entry replaced it, and is held instead); so its entry is never held, and never evicted, before its waiters have
+    // their template. Without one, it first removes its own entry, by value so that a newer entry for the key is never
+    // removed, then gives its waiters its result (null, or the failure), and the next lookup loads anew. It never fails:
+    // a failure of the read or the parse is its waiters' result.
+    private async Task LoadAsync(CatalogKey key, TaskCompletionSource<OperationalTemplate?> load)
     {
-        OperationalTemplate? template = null;
-        try
+        Task<OperationalTemplate?> loaded = ReadAndParseAsync(key);
+        await ((Task)loaded).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        OperationalTemplate? template = loaded.IsCompletedSuccessfully ? await loaded : null;
+        if (template is not null)
         {
-            TemplateRecord? record = await _templates.GetAsync(key.TenantId, key.TemplateId, CancellationToken.None);
-            template = record is null ? null : ParseStored(record.OptXml);
-            if (template is not null)
+            lock (_recencyLock)
             {
-                Admit(key, entry);
+                load.SetResult(template);
+                if (_parsed.TryGetValue(key, out CatalogEntry? current) && ReferenceEquals(current, load.Task))
+                {
+                    Hold(key, load.Task);
+                }
             }
-
-            return template;
         }
-        finally
+        else
         {
-            if (template is null)
-            {
-                _parsed.TryRemove(new KeyValuePair<CatalogKey, CatalogEntry>(key, entry));
-            }
+            _parsed.TryRemove(new KeyValuePair<CatalogKey, CatalogEntry>(key, load.Task));
+            load.SetFromTask(loaded);
         }
     }
 
-    // Holds the entry of a load that has its template, as the most recently used, unless upload warmed the key while it
-    // was loading: the warmed entry replaced it, and is held instead.
-    private void Admit(CatalogKey key, CatalogEntry entry)
+    private async Task<OperationalTemplate?> ReadAndParseAsync(CatalogKey key)
     {
-        lock (_recencyLock)
-        {
-            if (_parsed.TryGetValue(key, out CatalogEntry? current) && ReferenceEquals(current, entry))
-            {
-                Hold(key, entry);
-            }
-        }
+        TemplateRecord? record = await _templates.GetAsync(key.TenantId, key.TemplateId, CancellationToken.None);
+        return record is null ? null : ParseStored(record.OptXml);
     }
 
     // A lookup found the entry: if it is held (not a load still running), it becomes the most recently used. The key's
