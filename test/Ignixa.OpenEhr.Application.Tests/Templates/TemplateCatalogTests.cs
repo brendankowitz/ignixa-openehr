@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Collections.Concurrent;
 using System.Text;
 using System.Xml;
 using Ignixa.OpenEhr.Application.Templates;
@@ -478,6 +479,48 @@ public sealed class TemplateCatalogTests
 
             (await lookup.WaitAsync(guard)).ShouldNotBeNull().TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
             context.PostingThreads.ShouldNotContain(store.ReadingThreads.Single());
+        }
+        finally
+        {
+            // A failed run must not leave the read's thread held.
+            release.Set();
+        }
+    }
+
+    // As above, but the caller itself awaits the lookup under the context, with a token that cannot be canceled, so the
+    // context is posted to at least once: the caller's own continuation. A lookup that handed the caller the load's
+    // shared task, or awaited it on the caller's context, would have the load's thread post while it completes the load,
+    // under the catalog's lock. Each post therefore probes the lock: it warms another tenant's template from another
+    // thread, which takes the lock, and records whether that warm got through. Guard only bounds a failure.
+    [Fact]
+    public async Task GivenCallerAwaitingTheLookupUnderASynchronizationContext_WhenItsLoadCompletes_ThenEveryPostIsMadeWithTheCatalogUnlocked()
+    {
+        TimeSpan guard = TimeSpan.FromSeconds(10);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var store = new SynchronouslyBlockingTemplateStore(_app.Store, entered, release);
+        var catalog = new TemplateCatalog(store, _app.Options);
+        OperationalTemplate warmed = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
+        var warmsGotThrough = new ConcurrentQueue<bool>();
+        var context = new PostRecordingSynchronizationContext(() =>
+        {
+            // A thread of its own: a task waited on could be run inline on the posting thread, which may hold the lock.
+            var warm = new Thread(() => catalog.Warm(ApplicationHarness.TenantB, warmed));
+            warm.Start();
+            warmsGotThrough.Enqueue(warm.Join(guard));
+        });
+        try
+        {
+            Task<OperationalTemplate?> lookup = context.Run(
+                async () => await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None));
+            (await Task.Run(() => entered.Wait(guard))).ShouldBeTrue();
+            lookup.IsCompleted.ShouldBeFalse();
+
+            release.Set();
+
+            (await lookup.WaitAsync(4 * guard)).ShouldNotBeNull().TemplateId.ShouldBe(OpenEhrTestRm.TemplateId);
+            warmsGotThrough.ShouldNotBeEmpty();
+            warmsGotThrough.ShouldAllBe(gotThrough => gotThrough);
         }
         finally
         {
