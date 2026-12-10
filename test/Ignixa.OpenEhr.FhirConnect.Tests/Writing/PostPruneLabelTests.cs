@@ -69,4 +69,38 @@ public class PostPruneLabelTests
             session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.UnresolvedReference);
         }
     }
+
+    [Fact]
+    public void GivenABundleLabelNamingAnInnerEntry_WhenOnlyALaterPassWithholdsTheBundle_ThenReferencesToTheBundleArePruned()
+    {
+        // The inner entry loses its label to an outer omission; only the inner namespace's next pass drops the
+        // Bundle's own label reference to it. The outer recheck then withholds the Bundle, and only another
+        // outer pass removes the sibling's relationship to it.
+        const string PatientUrl = "https://a.example/fhir/Patient/w";
+        const string BundleUrl = "https://a.example/fhir/Bundle/b";
+        var inner = JsonNode.Parse("""
+            {"resourceType":"Bundle","id":"b","type":"collection",
+             "meta":{"security":[{"code":"R","extension":[
+               {"url":"urn:test:condition","valueReference":{"reference":"urn:uuid:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}}]}]},
+             "entry":[{"fullUrl":"urn:uuid:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","resource":
+               {"resourceType":"Observation","status":"final","code":{"text":"t"},"meta":{"security":[{"code":"R","extension":[
+                 {"url":"urn:test:condition","valueReference":{"reference":"https://a.example/fhir/Patient/w"}}]}]}}}]}
+            """)!.AsObject();
+        var sibling = new JsonObject
+        {
+            ["resourceType"] = "Observation", ["id"] = "y", ["status"] = "final",
+            ["focus"] = new JsonArray(new JsonObject { ["reference"] = BundleUrl }),
+        };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddInlineEntry("Patient", WriterSession.Origin, "w", PatientUrl).ShouldNotBeNull(); // Empty entry, never published.
+        builder.AddEntry(sibling, WriterSession.Origin, fullUrl: "https://a.example/fhir/Observation/y");
+        builder.AddEntry(inner, WriterSession.Origin, fullUrl: BundleUrl);
+
+        var only = builder.Build()["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"]!.AsObject();
+        ((string?)only["id"]).ShouldBe("y");
+        only.ContainsKey("focus").ShouldBeFalse();
+        session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.FhirPath == "Bundle.meta.security");
+        session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.focus.reference").ShouldBe(1);
+    }
 }
