@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
@@ -48,10 +49,18 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             (_nestedBundles ??= []).Add(scope);
             source = scope.Header;
         }
-        else if (definition == "Bundle.entry" && scope is not null && node["resource"] is JsonObject childResource)
+        else if (definition == "Bundle.entry" && scope is not null)
         {
-            source = scope.AddMember(node, childResource, origin);
-            memberResource = true;
+            if (!scope.TryRegister(node, origin, out var member))
+            {
+                return; // Ambiguous wrapper: its claims are cleanup-only and it contributes no edges.
+            }
+
+            if (member is not null)
+            {
+                source = member;
+                memberResource = true;
+            }
         }
         else if (definition == "Reference")
         {
@@ -179,6 +188,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         private readonly ICollection<FhirConnectIssue> _issues;
         private readonly BundleReferenceIntegrity _graph;
         private readonly List<(JsonObject Wrapper, JsonObject Resource, BundleReferenceIntegrity.Entry State)> _members = [];
+        private List<JsonObject>? _ambiguousWrappers;
         private readonly FhirWriteOrigin _origin;
         private bool _admitted;
 
@@ -191,9 +201,32 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         public BundleReferenceIntegrity.Entry Header { get; }
 
-        public BundleReferenceIntegrity.Entry AddMember(JsonObject wrapper, JsonObject resource, FhirWriteOrigin origin)
+        public bool TryRegister(JsonObject wrapper, FhirWriteOrigin origin, out BundleReferenceIntegrity.Entry? state)
         {
-            var claim = StringField(wrapper, "fullUrl");
+            state = null;
+            JsonObject resource;
+            string? type, id, claim;
+            try
+            {
+                if (wrapper["resource"] is not JsonObject child)
+                {
+                    return true; // Resource-less wrappers are not reference targets.
+                }
+
+                resource = child;
+                type = StringField(resource, "resourceType");
+                id = StringField(resource, "id");
+                claim = StringField(wrapper, "fullUrl");
+            }
+            catch (ArgumentException)
+            {
+                _graph.AddOmittedWrapper(JsonSerializer.SerializeToElement(wrapper));
+                (_ambiguousWrappers ??= []).Add(wrapper);
+                _issues.Add(WriteFailure.Schema("the entry has duplicate members, so it is omitted")
+                    .ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry"));
+                return false;
+            }
+
             if (claim is null && wrapper.ContainsKey("fullUrl"))
             {
                 _issues.Add(WriteFailure.InvalidValue("the entry fullUrl is not a string, so the entry gets no fullUrl")
@@ -201,14 +234,24 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
 
             var fullUrl = BundleFullUrl.Validate(claim, origin, _issues);
-            var state = _graph.Add(StringField(resource, "resourceType"), StringField(resource, "id"), fullUrl);
+            state = _graph.Add(type, id, fullUrl);
             state.WrapperRoot = _root;
             _members.Add((wrapper, resource, state));
-            return state;
+            return true;
         }
 
         public void Prune()
         {
+            if (_ambiguousWrappers is { } rejected)
+            {
+                foreach (var wrapper in rejected)
+                {
+                    Remove(wrapper, _root);
+                }
+
+                _ambiguousWrappers = null;
+            }
+
             foreach (var (wrapper, resource, state) in _members)
             {
                 if (!_admitted)

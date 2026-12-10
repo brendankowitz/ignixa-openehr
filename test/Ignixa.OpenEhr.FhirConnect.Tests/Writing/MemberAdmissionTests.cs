@@ -17,11 +17,11 @@ public class MemberAdmissionTests
         var cases = new TheoryData<string, string, bool>();
         foreach (var route in new[] { "outer", "bundle", "contained-bundle", "embedded-bundle" })
         {
-            foreach (var input in new[] { "absent", "valid", "metadata-only", "bad-url", "bad-id", "null-id", "bad-_id",
+            foreach (var input in new[] { "absent", "absent-id", "valid", "metadata-only", "bad-url", "versioned-url", "no-url", "bad-id", "null-id", "bad-_id", "duplicate-id",
                 "null-meta", "array-meta", "number-version", "null-version", "space-version", "duplicate-version", "bad-_version",
                 "null-updated", "offsetless-updated", "bad-date", "bad-_updated", "no-url-bad-version" })
             {
-                cases.Add(route, input, input is "absent" or "valid" or "metadata-only" or "bad-url");
+                cases.Add(route, input, input is "absent" or "absent-id" or "valid" or "metadata-only" or "bad-url" or "versioned-url" or "no-url");
             }
         }
 
@@ -33,8 +33,11 @@ public class MemberAdmissionTests
     public void GivenIdenticalMemberMetadata_WhenAssemblingByDifferentRoutes_ThenAdmissionAndReferenceOutcomesAgree(string route, string input, bool keep)
     {
         var member = Patient(input);
-        var url = input switch { "bad-url" => "not a URL", "no-url-bad-version" => null, _ => Target };
-        var reference = url == Target ? Target : "Patient/p";
+        const string Rest = "https://example.test/fhir/Patient/p";
+        var target = input == "versioned-url" ? Rest : Target;
+        var url = input switch { "bad-url" => "not a URL", "versioned-url" => Rest + "/_history/1", "no-url" or "no-url-bad-version" => null, _ => Target };
+        var reference = input == "versioned-url" ? Rest : url == Target ? Target : "Patient/p";
+        var preservesReference = keep && input != "versioned-url";
         var source = new JsonObject { ["resourceType"] = "Observation", ["subject"] = new JsonObject { ["reference"] = reference } };
         var omitted = JsonNode.Parse("""{"resourceType":"Patient","id":"p","meta":{"security":[{}]}}""")!.AsObject();
         var issues = new List<FhirConnectIssue>();
@@ -42,7 +45,7 @@ public class MemberAdmissionTests
         if (route == "outer")
         {
             builder.AddEntry(source, WriterSession.Origin);
-            builder.AddEntry(omitted, WriterSession.Origin, fullUrl: Target);
+            builder.AddEntry(omitted, WriterSession.Origin, fullUrl: target);
             builder.AddEntry(member, WriterSession.Origin, fullUrl: url);
         }
         else
@@ -57,20 +60,30 @@ public class MemberAdmissionTests
             {
                 ["resourceType"] = "Bundle", ["id"] = "inner", ["type"] = "collection",
                 ["entry"] = new JsonArray(new JsonObject { ["resource"] = source },
-                    new JsonObject { ["fullUrl"] = Target, ["resource"] = omitted }, candidate),
+                    new JsonObject { ["fullUrl"] = target, ["resource"] = omitted }, candidate),
             };
             builder.AddEntry(Wrap(route, inner), WriterSession.Origin);
         }
 
         var result = builder.Build();
-        var entries = (route == "outer" ? result : Unwrap(route, result["entry"]![0]!["resource"]!))["entry"]!.AsArray();
+        var bundle = route == "outer" ? result : Unwrap(route, result["entry"].ShouldNotBeNull().AsArray().ShouldHaveSingleItem()!["resource"]!);
+        var entries = bundle["entry"].ShouldNotBeNull().AsArray();
         entries.Count.ShouldBe(keep ? 2 : 1);
-        entries[0]!["resource"]!.AsObject().ContainsKey("subject").ShouldBe(keep);
-        if (keep)
+        var subject = entries[0]!["resource"]!["subject"];
+        if (preservesReference)
         {
-            ((string?)entries[1]!["fullUrl"]).ShouldBe(input == "bad-url" ? null : url);
+            ((string?)subject?["reference"]).ShouldBe(reference);
         }
         else
+        {
+            subject.ShouldBeNull();
+        }
+        if (keep)
+        {
+            ((string?)entries[1]!["fullUrl"]).ShouldBe(input is "bad-url" or "versioned-url" ? null : url);
+        }
+
+        if (!preservesReference)
         {
             var drop = issues.Single(i => i.Code == FhirConnectIssueCodes.UnresolvedReference);
             (drop.File, drop.Line, drop.Column, drop.FhirPath).ShouldBe(("test.yml", 3, 5, "Observation.subject.reference"));
@@ -113,7 +126,7 @@ public class MemberAdmissionTests
         var cases = new TheoryData<bool, string, bool>();
         foreach (var contained in new[] { true, false })
         {
-            foreach (var input in new[] { "absent", "valid", "metadata-only", "absent-id", "bad-id", "null-id", "bad-_id",
+            foreach (var input in new[] { "absent", "valid", "metadata-only", "absent-id", "bad-id", "null-id", "bad-_id", "duplicate-id",
                 "missing-type", "unknown-type", "null-meta", "array-meta", "number-version", "null-version", "space-version",
                 "duplicate-version", "bad-_version", "null-updated", "offsetless-updated", "bad-date", "bad-_updated" })
             {
@@ -178,8 +191,37 @@ public class MemberAdmissionTests
         session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAmbiguousWrapperOrResourceIdentity_WhenReadingClaims_ThenOnlyThatMemberIsOmittedAndEachAliasIsRetired(bool wrapperDuplicate)
+    {
+        var ambiguous = JsonNode.Parse(wrapperDuplicate
+            ? """{"fullUrl":"urn:test:first","fullUrl":"urn:test:second","resource":{"resourceType":"Patient","id":"p"}}"""
+            : """{"resource":{"resourceType":"Patient","id":"one","id":"two"}}""")!;
+        var aliases = wrapperDuplicate ? new[] { "urn:test:first", "urn:test:second" } : ["Patient/one", "Patient/two"];
+        var observation = new JsonObject
+        {
+            ["resourceType"] = "Observation", ["status"] = "final",
+            ["focus"] = new JsonArray([.. aliases.Select(text => new JsonObject { ["reference"] = text })]),
+        };
+        var inner = new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray(ambiguous, new JsonObject { ["resource"] = observation }) };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(inner, WriterSession.Origin);
+        var wrapper = builder.Build()["entry"].ShouldNotBeNull().AsArray().ShouldHaveSingleItem();
+        var surviving = wrapper!["resource"]!["entry"].ShouldNotBeNull().AsArray().ShouldHaveSingleItem()!["resource"]!;
+        surviving.AsObject().ContainsKey("focus").ShouldBeFalse();
+        session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(2);
+    }
+
     private static JsonObject Patient(string input)
     {
+        if (input == "duplicate-id")
+        {
+            return JsonNode.Parse("""{"resourceType":"Patient","id":"p","id":"q","active":true}""")!.AsObject();
+        }
+
         var member = new JsonObject { ["resourceType"] = "Patient", ["id"] = "p", ["active"] = true };
         switch (input)
         {
@@ -191,7 +233,7 @@ public class MemberAdmissionTests
             case "bad-_id": member["_id"] = new JsonArray(); break;
             case "null-meta": member["meta"] = null; break;
             case "array-meta": member["meta"] = new JsonArray(); break;
-            case "absent": case "bad-url": break;
+            case "absent": case "bad-url": case "versioned-url": case "no-url": break;
             default:
                 member["meta"] = JsonNode.Parse(input switch
                 {

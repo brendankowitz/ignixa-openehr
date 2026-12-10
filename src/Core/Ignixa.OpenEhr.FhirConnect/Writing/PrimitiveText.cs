@@ -48,6 +48,8 @@ internal static class PrimitiveText
         [FhirPrimitive.Url] = Anchored(@"\S+"),
         [FhirPrimitive.Canonical] = Anchored(@"\S+"),
     };
+    public static bool IsValidId(string text) => IsLexical(FhirPrimitive.Id, text);
+
     /// <summary>Converts manual constant text to the JSON value of primitive <paramref name="type"/>.</summary>
     public static bool TryConvert(string type, string text, [NotNullWhen(true)] out JsonValue? value, [NotNullWhen(false)] out string? reason)
     {

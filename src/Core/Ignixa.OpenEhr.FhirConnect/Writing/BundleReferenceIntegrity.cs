@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
@@ -20,6 +21,36 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         _entries.Add(entry);
         return entry;
     }
+
+    // A duplicate property prevents JsonObject lookup. Enumerate the wire claims for cleanup only;
+    // never select one of several spellings as the published identity.
+    public static IEnumerable<(string? Type, string? Id, string? FullUrl)> OmittedClaims(JsonElement resource, string? overrideId, string? fullUrl)
+    {
+        var types = StringClaims(resource, "resourceType");
+        var ids = overrideId is null ? StringClaims(resource, "id") : [overrideId];
+        return from type in types from id in ids select (type, id, fullUrl);
+    }
+
+    public void AddOmittedWrapper(JsonElement wrapper)
+    {
+        var urls = StringClaims(wrapper, "fullUrl");
+        var claims = from resource in wrapper.EnumerateObject().Where(p => p.NameEquals("resource")).Select(p => p.Value).DefaultIfEmpty()
+                     from url in urls
+                     from claim in OmittedClaims(resource, null, url)
+                     select claim;
+        foreach (var (type, id, fullUrl) in claims.Distinct())
+        {
+            AddOmitted(type, id, fullUrl);
+        }
+    }
+
+    public void AddOmitted(string? type, string? id, string? fullUrl) =>
+        Add(type, id is not null && PrimitiveText.IsValidId(id) ? id : null, BundleFullUrl.CleanupOnly(fullUrl));
+
+    private static string?[] StringClaims(JsonElement obj, string name) => obj.ValueKind == JsonValueKind.Object
+        ? [.. obj.EnumerateObject().Where(p => p.NameEquals(name) && p.Value.ValueKind == JsonValueKind.String)
+            .Select(p => p.Value.GetString()).Distinct(StringComparer.Ordinal).DefaultIfEmpty()]
+        : [null];
 
     // The synthetic header can own edges but never has an entry identity or a publication URL.
     public Entry AddHeader(JsonObject bundle)

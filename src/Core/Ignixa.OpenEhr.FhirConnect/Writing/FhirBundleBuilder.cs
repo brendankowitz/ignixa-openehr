@@ -6,7 +6,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
@@ -24,7 +23,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// has another id the caller's logical id wins with a warning at the entry's origin. Not thread-safe; one builder per
 /// conversion.
 /// </remarks>
-public sealed partial class FhirBundleBuilder
+public sealed class FhirBundleBuilder
 {
     private readonly ICollection<FhirConnectIssue> _issues;
     private readonly List<BundleEntry> _entries = [];
@@ -77,17 +76,7 @@ public sealed partial class FhirBundleBuilder
             // JsonObject materializes its member dictionary on first lookup and rejects duplicate names.
             // JsonElement can still enumerate the original top-level fields without choosing a duplicate.
             var raw = JsonSerializer.SerializeToElement(resource);
-            var fields = raw.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String).ToArray();
-            var types = fields.Where(p => p.NameEquals("resourceType")).Select(p => p.Value.GetString()).Distinct().DefaultIfEmpty();
-            string?[] ids = logicalId is null ? [.. fields.Where(p => p.NameEquals("id")).Select(p => p.Value.GetString()).Distinct().DefaultIfEmpty()] : [logicalId];
-            foreach (var t in types)
-            {
-                foreach (var id in ids)
-                {
-                    (_rejected ??= []).Add((t, id, fullUrl));
-                }
-            }
-
+            (_rejected ??= []).AddRange(BundleReferenceIntegrity.OmittedClaims(raw, logicalId, fullUrl));
             ReportInvalidEntry("the resource has duplicate members", "Bundle.entry.resource", origin);
             return;
         }
@@ -157,7 +146,7 @@ public sealed partial class FhirBundleBuilder
         foreach (var (type, id, fullUrl) in _rejected ?? [])
         {
             // These entries were rejected before normal identity validation. An invalid id is not an alias.
-            integrity.Add(type, id is not null && FhirIdPattern().IsMatch(id) ? id : null, BundleFullUrl.CleanupOnly(fullUrl));
+            integrity.AddOmitted(type, id, fullUrl);
         }
 
         List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State)> ready = [];
@@ -225,15 +214,12 @@ public sealed partial class FhirBundleBuilder
         }
     }
 
-    [GeneratedRegex(@"\A[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex FhirIdPattern();
-
     private void ReportInvalidEntry(string problem, string path, FhirWriteOrigin origin) =>
         _issues.Add(WriteFailure.Schema($"{problem}, so this entry is omitted").ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
 
     private string? ValidLogicalId(string? logicalId, FhirWriteOrigin origin, string resourceType)
     {
-        if (logicalId is null || FhirIdPattern().IsMatch(logicalId))
+        if (logicalId is null || PrimitiveText.IsValidId(logicalId))
         {
             return logicalId;
         }
