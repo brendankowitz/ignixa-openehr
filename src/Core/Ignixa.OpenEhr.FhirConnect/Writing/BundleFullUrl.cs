@@ -45,6 +45,23 @@ internal sealed partial record BundleFullUrl(string Text, Uri Parsed)
         return new BundleFullUrl(text, uri);
     }
 
+    // Admission and reference resolution use the same definition of an HTTP(S) REST identity.
+    public static (string Base, string Relative)? RestParts(Uri? uri)
+    {
+        if (uri is null || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return null;
+        }
+
+        var path = uri.AbsolutePath;
+        var tail = RestfulTailPattern().Match(path);
+        return tail.Success && R4Schema.IsConcreteResource(tail.Groups["type"].Value)
+            ? (uri.GetLeftPart(UriPartial.Authority) + path[..(tail.Index + 1)], path[(tail.Index + 1)..]) : null;
+    }
+
+    [GeneratedRegex(@"/(?<type>[A-Z][A-Za-z]+)/[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex RestfulTailPattern();
+
     // RFC 8089 §2: [ "//" [ host ] ] path-absolute, with no query or fragment. Check the original
     // characters: UriSpellingPattern has validated %HH, so %3F and %23 are path data, not delimiters.
     private static bool IsFileHierarchy(ReadOnlySpan<char> path)

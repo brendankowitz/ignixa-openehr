@@ -101,6 +101,70 @@ public class BundleNamespaceTests
         issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void GivenAnUnpublishedRestFullUrl_WhenResolvingARelativeReference_ThenItSuppliesNoServiceBase(bool nested, bool hasAdmittedBase)
+    {
+        List<(string, JsonObject)> input = [(B + "Observation/not-o", Source("Patient/p")), (A + "Patient/p", Patient(withhold: true))];
+        if (hasAdmittedBase)
+        {
+            input.Add((A + "Patient/q", new JsonObject { ["resourceType"] = "Patient", ["id"] = "q" }));
+        }
+
+        var (bundle, issues) = Assemble(nested, [.. input]);
+        var source = bundle["entry"]![0]!.AsObject();
+        source.ContainsKey("fullUrl").ShouldBeFalse();
+        source["resource"]!.AsObject().ContainsKey("subject").ShouldBeFalse();
+        issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenADuplicateFullUrl_WhenOnlyTheFirstEntryPublishesIt_ThenOnlyThatEntryUsesItsServiceBase(bool nested)
+    {
+        var (bundle, _) = Assemble(nested, (A + "Observation/o", Source("Patient/p")), (A + "Observation/o", Source("Patient/p")),
+            (A + "Patient/p", Patient(withhold: true)), (B + "Patient/p", Patient(withhold: false)));
+        var entries = bundle["entry"]!.AsArray();
+        ((string?)entries[0]!["fullUrl"]).ShouldBe(A + "Observation/o");
+        entries[0]!["resource"]!.AsObject().ContainsKey("subject").ShouldBeFalse();
+        entries[1]!.AsObject().ContainsKey("fullUrl").ShouldBeFalse();
+        ((string?)entries[1]!["resource"]!["subject"]?["reference"]).ShouldBe("Patient/p");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAMismatchedUrlClaim_WhenItsOwnerIsWithheldDuringPruning_ThenOnlyAnActualOmissionRetiresTheClaim(bool withhold)
+    {
+        var target = Patient(withhold: false);
+        if (withhold)
+        {
+            target["meta"]!["security"] = new JsonArray(Label("urn:test:missing"));
+        }
+
+        var (bundle, _) = Assemble(false, (A + "Observation/o", Source(B + "Patient/wrong")),
+            (B + "Patient/wrong", target), ("urn:test:missing", Patient(withhold: true)));
+        bundle["entry"]![0]!["resource"]!.AsObject().ContainsKey("subject").ShouldBe(!withhold);
+    }
+
+    [Fact]
+    public void GivenTwoAdmittedBases_WhenTheLastPublisherOfOneIsWithheld_ThenUnscopedEdgesUseTheRemainingBase()
+    {
+        var transient = Source("Patient/p");
+        transient["meta"] = new JsonObject { ["security"] = new JsonArray(Label("urn:test:lost")) };
+        var (bundle, _) = Assemble(false, ("urn:test:source", Source("Patient/p")), (B + "Observation/o", transient),
+            (A + "Patient/q", new JsonObject { ["resourceType"] = "Patient", ["id"] = "q" }),
+            (A + "Patient/p", Patient(withhold: true)), ("urn:test:live", Patient(withhold: false)),
+            ("urn:test:lost", new JsonObject { ["resourceType"] = "Location", ["meta"] = new JsonObject { ["versionId"] = false } }));
+        var entries = bundle["entry"]!.AsArray();
+        entries.Count.ShouldBe(3);
+        entries[0]!["resource"]!.AsObject().ContainsKey("subject").ShouldBeFalse();
+    }
+
     private static JsonObject Source(string reference) => new()
     {
         ["resourceType"] = "Observation", ["id"] = "o", ["status"] = "final",

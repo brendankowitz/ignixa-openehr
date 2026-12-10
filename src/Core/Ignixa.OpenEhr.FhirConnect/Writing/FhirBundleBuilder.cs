@@ -160,7 +160,7 @@ public sealed partial class FhirBundleBuilder
             integrity.Add(type, id is not null && FhirIdPattern().IsMatch(id) ? id : null, fullUrl);
         }
 
-        List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State, string? Version)> ready = [];
+        List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State)> ready = [];
         foreach (var entry in _entries)
         {
             if (entry.OmitResourceId)
@@ -203,13 +203,13 @@ public sealed partial class FhirBundleBuilder
             }
 
             state.Resource = resource;
-            ready.Add((entry, state, versionId));
+            integrity.AdmitFullUrl(state, versionId, entry.Origin);
+            ready.Add((entry, state));
         }
 
         integrity.Prune();
         var entries = new JsonArray();
-        HashSet<(string FullUrl, string? VersionId)> fullUrls = [];
-        foreach (var (entry, state, versionId) in ready)
+        foreach (var (entry, state) in ready)
         {
             if (state.Resource is not { } resource)
             {
@@ -217,24 +217,10 @@ public sealed partial class FhirBundleBuilder
             }
 
             var final = entry.LogicalId is null ? resource : WithId(resource, entry.LogicalId, entry.Origin);
-            var fullUrl = entry.FullUrl;
-            if (fullUrl is not null && !NamesResource(fullUrl.Parsed, final))
-            {
-                ReportFullUrl(WriteFailure.Conflict("the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl"), entry.Origin);
-                fullUrl = null;
-            }
-
-            // R4 bdl-7: fullUrl is unique per resource version, so entries with distinct meta.versionId may share it.
-            if (fullUrl is not null && !fullUrls.Add((fullUrl.Text, versionId)))
-            {
-                ReportFullUrl(WriteFailure.Conflict("another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl"), entry.Origin);
-                fullUrl = null;
-            }
-
             var json = new JsonObject();
-            if (fullUrl is not null)
+            if (state.PublishedFullUrl is { } fullUrl)
             {
-                json["fullUrl"] = fullUrl.Text;
+                json["fullUrl"] = fullUrl;
             }
 
             json["resource"] = final;
@@ -266,32 +252,6 @@ public sealed partial class FhirBundleBuilder
 
     [GeneratedRegex(@"\A(?i:urn:oid:)[0-2](\.(0|[1-9][0-9]*))+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex OidUrnPattern();
-
-    /// <summary>The <c>{ResourceType}/{id}</c> tail of a RESTful URL's path.</summary>
-    [GeneratedRegex(@"/(?<type>[A-Z][A-Za-z]+)/(?<id>[A-Za-z0-9\-\.]{1,64})\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex RestfulTailPattern();
-
-    /// <summary>
-    /// Returns whether a fullUrl fits the resource: an http(s) URL ending in <c>{ResourceType}/{id}</c> (a RESTful URL)
-    /// must name the resource's final type and id; other URLs (urn:uuid, urn:oid, non-RESTful) name nothing to check.
-    /// The URL is parsed: the scheme is compared without case and only the path (not query or fragment) is read.
-    /// </summary>
-    private static bool NamesResource(Uri fullUrl, JsonObject resource)
-    {
-        if (fullUrl.Scheme != Uri.UriSchemeHttp && fullUrl.Scheme != Uri.UriSchemeHttps)
-        {
-            return true;
-        }
-
-        var tail = RestfulTailPattern().Match(fullUrl.AbsolutePath);
-        if (!tail.Success || !R4Schema.IsConcreteResource(tail.Groups["type"].Value))
-        {
-            return true;
-        }
-
-        return tail.Groups["type"].Value == resource["resourceType"]?.GetValue<string>()
-            && resource["id"] is JsonValue id && id.TryGetValue<string>(out var text) && text == tail.Groups["id"].Value;
-    }
 
     private static bool TryReadVersionId(JsonObject resource, out string? versionId)
     {

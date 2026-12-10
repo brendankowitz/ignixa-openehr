@@ -43,7 +43,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         var memberResource = false;
         if (definition == "Bundle")
         {
-            scope = new SuppliedBundle(node, source, issues);
+            scope = new SuppliedBundle(node, source, issues, origin);
             (_nestedBundles ??= []).Add(scope);
             source = scope.Header;
         }
@@ -156,10 +156,12 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         private readonly ICollection<FhirConnectIssue> _issues;
         private readonly BundleReferenceIntegrity _graph;
         private readonly List<(JsonObject Wrapper, BundleReferenceIntegrity.Entry State)> _members = [];
+        private readonly FhirWriteOrigin _origin;
+        private bool _admitted;
 
-        public SuppliedBundle(JsonObject root, BundleReferenceIntegrity.Entry? enclosing, ICollection<FhirConnectIssue> issues)
+        public SuppliedBundle(JsonObject root, BundleReferenceIntegrity.Entry? enclosing, ICollection<FhirConnectIssue> issues, FhirWriteOrigin origin)
         {
-            (_root, _issues) = (root, issues);
+            (_root, _issues, _origin) = (root, issues, origin);
             _graph = new(issues, enclosing);
             Header = _graph.Add(null, null, null);
             Header.Resource = root;
@@ -180,14 +182,29 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         public void Prune()
         {
-            foreach (var (_, state) in _members)
+            foreach (var (wrapper, state) in _members)
             {
-                if (state.Resource is not null && !state.Recheck!())
+                if (state.Resource is not { } resource)
+                {
+                    continue;
+                }
+
+                if (!state.Recheck!())
                 {
                     state.Resource = null;
                 }
+                else if (!_admitted && wrapper.ContainsKey("fullUrl"))
+                {
+                    var version = resource["meta"] is JsonObject meta ? StringField(meta, "versionId") : null;
+                    _graph.AdmitFullUrl(state, version, _origin);
+                    if (state.PublishedFullUrl is null)
+                    {
+                        wrapper.Remove("fullUrl");
+                    }
+                }
             }
 
+            _admitted = true;
             _graph.Prune();
             foreach (var (wrapper, state) in _members)
             {

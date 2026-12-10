@@ -93,6 +93,54 @@ public class HostIdentityTests
         result.Issues.ShouldNotContain(i => i.Code == FhirConnectIssueCodes.UnresolvedReference);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenNoHostId_WhenAnUnpublishedRestFullUrlCompetesWithTheOnlyAdmittedBase_ThenTheRelativeReferenceUsesTheAdmittedBase(bool invalidOverride)
+    {
+        var repository = Repository("Bundle", """
+            - name: source
+              with: { fhir: '$resource.entry.resource' }
+              reference:
+                resourceType: Observation
+                mappings:
+                  - { name: id, with: { fhir: '$fhirRoot.id', value: mapped } }
+                  - { name: status, with: { fhir: '$fhirRoot.status', value: final } }
+                  - { name: subject, with: { fhir: '$fhirRoot.subject.reference', value: 'Patient/p' } }
+            - name: withheld
+              with: { fhir: '$resource.entry.resource' }
+              reference: { resourceType: Patient, mappings: [] }
+            - name: admitted
+              with: { fhir: '$resource.entry.resource' }
+              reference:
+                resourceType: Patient
+                mappings: [{ name: active, with: { fhir: '$fhirRoot.active', value: 'true' } }]
+            - name: mismatch
+              with: { fhir: '$resource.entry.resource' }
+              reference:
+                resourceType: Patient
+                mappings: [{ name: active, with: { fhir: '$fhirRoot.active', value: 'true' } }]
+            """);
+        var result = Run(repository, TestComposition(Observation()), new ToFhirContext
+        {
+            ResourceIdProvider = request => request.MappingName.Split('/')[^1] switch
+            {
+                "source" => invalidOverride ? new ResourceIdentity("not_an_id", "https://b.example/fhir/Observation/mapped") : null,
+                "withheld" => new ResourceIdentity("p", "https://a.example/fhir/Patient/p"),
+                "admitted" => new ResourceIdentity("q", "https://a.example/fhir/Patient/q"),
+                "mismatch" => new ResourceIdentity("p", "https://b.example/fhir/Patient/wrong"),
+                _ => throw new InvalidOperationException("Unexpected entry"),
+            },
+        });
+
+        var entries = result.Value!["entry"]!.AsArray();
+        entries.Select(e => (string?)e!["fullUrl"]).ShouldBe([null, "https://a.example/fhir/Patient/q", null]);
+        var source = entries[0]!["resource"]!.AsObject();
+        source.ContainsKey("id").ShouldBeFalse();
+        source.ContainsKey("subject").ShouldBeFalse();
+        result.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ShouldBe(1);
+    }
+
     private static FhirConnectRepository Repository(string type, string mappings) =>
         Load(MapModel("OBSERVATION.a", ObservationArchetype, type, mappings), Context("OBSERVATION.a", ["OBSERVATION.a"]));
 }

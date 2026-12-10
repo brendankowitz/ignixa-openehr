@@ -12,6 +12,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 {
     private readonly List<Entry> _entries = [];
     private readonly List<Edge>? _unresolved = enclosing?.AttachNestedScope();
+    private readonly HashSet<(string FullUrl, string? Version)> _admitted = [];
 
     public Entry Add(string? type, string? id, string? fullUrl)
     {
@@ -20,16 +21,33 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         return entry;
     }
 
+    public void AdmitFullUrl(Entry entry, string? version, FhirWriteOrigin origin)
+    {
+        if (entry.AdmitFullUrl(_admitted, version) is { } problem)
+        {
+            issues.Add(WriteFailure.Conflict(problem).ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.fullUrl"));
+        }
+    }
+
     public void Prune()
+    {
+        // Most cascades only decrement survivor counts. Re-resolve edges if a newly withheld
+        // entry introduces a previously rejected claim or removes the last publisher of a base.
+        while (PruneUntilNamespaceChanges())
+        {
+        }
+    }
+
+    private bool PruneUntilNamespaceChanges()
     {
         var lost = _entries.Where(entry => entry.Resource is null).ToList();
         if (lost.Count == 0 && _unresolved is null)
         {
-            return;
+            return false;
         }
 
-        var bases = _entries.Select(e => e.ServiceBase).OfType<string>().Distinct(StringComparer.Ordinal).Take(2).ToArray();
-        var uniqueBase = bases is [var single] ? single : null;
+        var bases = _entries.Where(e => e.Resource is not null).Select(e => e.ServiceBase).OfType<string>().CountBy(b => b).ToDictionary();
+        var uniqueBase = bases.Count == 1 ? bases.Keys.First() : null;
         var known = _entries.SelectMany(entry => entry.Keys()).ToHashSet();
         var surviving = _entries.Where(entry => entry.Resource is not null).SelectMany(entry => entry.Keys())
             .CountBy(key => key).ToDictionary();
@@ -71,11 +89,17 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                     }
 
                     entry.Resource = null;
+                    if (entry.HasRejectedClaim || (entry.ServiceBase is { } service && --bases[service] == 0))
+                    {
+                        return true;
+                    }
+
                     lost.Add(entry);
                 }
-
             }
         }
+
+        return false;
     }
 
     private IEnumerable<(Key Key, Entry Source, Edge Edge)> ResolveEdges(HashSet<Key> known, string? uniqueBase)
@@ -107,10 +131,13 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     internal sealed class Entry(string? type, string? id, string? fullUrl)
     {
         private readonly string? _full = fullUrl is null ? null : Normalize(fullUrl);
-        private readonly (string Base, string Relative)? _rest = RestParts(fullUrl is null ? null : Normalize(fullUrl));
+        private readonly (string Base, string Relative)? _rest = BundleFullUrl.RestParts(HttpUri(fullUrl));
+        private readonly string? _relative = !string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(id) ? type + "/" + id : null;
         private readonly List<Edge> _direct = [];
         private List<List<Edge>>? _nested;
-        public string? ServiceBase => _rest?.Base;
+        public string? PublishedFullUrl { get; private set; }
+        public string? ServiceBase => PublishedFullUrl is null ? null : _rest?.Base;
+        public bool HasRejectedClaim => fullUrl is not null && PublishedFullUrl is null;
         public JsonObject? WrapperRoot { get; set; }
         public JsonObject? Resource { get; set; }
         public Func<bool>? Recheck { get; set; }
@@ -129,28 +156,49 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             return unresolved;
         }
 
+        public string? AdmitFullUrl(HashSet<(string FullUrl, string? Version)> admitted, string? version)
+        {
+            if (fullUrl is null)
+            {
+                return null;
+            }
+
+            if (_rest is { } rest && rest.Relative != _relative)
+            {
+                return "the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl";
+            }
+
+            if (!admitted.Add((fullUrl, version)))
+            {
+                return "another entry already has this fullUrl and version, and fullUrls must be unique per version, so this entry gets no fullUrl";
+            }
+
+            PublishedFullUrl = fullUrl;
+            return null;
+        }
+
         public IEnumerable<Key> Keys()
         {
-            // A REST fullUrl that disagrees with a live resource's final identity is not published
-            // and cannot keep references alive. Retain claimed identities of omitted entries for cleanup.
-            var actual = !string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(id) ? type + "/" + id : null;
-            var full = Resource is null || _rest is null || _rest.Value.Relative == actual ? _full : null;
+            // A withheld entry retains its original claim for cleanup, never for inferring a service base.
+            var omitted = Resource is null;
+            var full = omitted || PublishedFullUrl is not null ? _full : null;
+            var service = omitted ? _rest?.Base : ServiceBase;
             if (full is not null)
             {
                 yield return new(full);
             }
 
-            var relative = actual ?? (Resource is null ? _rest?.Relative : null);
+            var relative = _relative ?? (omitted ? _rest?.Relative : null);
             if (relative is not null)
             {
                 yield return new(relative, Namespace.AnyBase);
-                if (ServiceBase is null)
+                if (service is null)
                 {
                     yield return new(relative, Namespace.NoBase);
                 }
-                else if (ServiceBase + relative != full)
+                else if (service + relative != full)
                 {
-                    yield return new(ServiceBase + relative);
+                    yield return new(service + relative);
                 }
             }
         }
@@ -173,7 +221,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                     known.Contains(scoped) ? scoped : new(text, Namespace.NoBase);
             }
 
-            return RestParts(text) is { } parts && text.IndexOfAny(['?', '#']) < 0 && parts.Base == serviceBase
+            return BundleFullUrl.RestParts(HttpUri(text)) is { } parts && text.IndexOfAny(['?', '#']) < 0 && parts.Base == serviceBase
                 ? new(parts.Relative, Namespace.NoBase) : null;
         }
 
@@ -198,24 +246,6 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             var at = path.LastIndexOf(History, StringComparison.Ordinal);
             return at >= 0 && path[(at + History.Length)..] is { IsEmpty: false } version && !version.Contains('/')
                 ? text.Remove(at, path.Length - at) : text;
-        }
-
-        private static (string Base, string Relative)? RestParts(string? text)
-        {
-            if (HttpUri(text) is not { } uri)
-            {
-                return null;
-            }
-
-            var path = uri.AbsolutePath;
-            var last = path.LastIndexOf('/');
-            var prefix = last > 0 ? path.LastIndexOf('/', last - 1) : -1;
-            if (prefix < 0 || last == path.Length - 1 || !R4Schema.IsConcreteResource(path[(prefix + 1)..last]))
-            {
-                return null;
-            }
-
-            return (uri.GetLeftPart(UriPartial.Authority) + path[..(prefix + 1)], path[(prefix + 1)..]);
         }
 
         private static Uri? HttpUri(string? text) => Uri.TryCreate(text, UriKind.Absolute, out var uri)
