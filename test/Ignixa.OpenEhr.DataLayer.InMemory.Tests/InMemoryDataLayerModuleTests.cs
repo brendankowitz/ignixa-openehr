@@ -23,6 +23,7 @@ public sealed class InMemoryDataLayerModuleTests
             container.Resolve<IVersionedObjectStore>(),
             container.Resolve<IContributionStore>(),
             container.Resolve<ITemplateStore>(),
+            container.Resolve<ITemplateSummaryStore>(),
             container.Resolve<IIngestionStore>(),
         ];
 
