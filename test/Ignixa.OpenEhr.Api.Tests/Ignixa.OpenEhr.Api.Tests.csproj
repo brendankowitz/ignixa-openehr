@@ -24,6 +24,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Application\Ignixa.OpenEhr.Api\Ignixa.OpenEhr.Api.csproj" />
     <ProjectReference Include="..\..\src\Application\Ignixa.OpenEhr.Web\Ignixa.OpenEhr.Web.csproj" />
+    <!-- The repository's openEHR REST client, used unchanged for a few end-to-end round trips. -->
+    <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Client\Ignixa.OpenEhr.Client.csproj" />
   </ItemGroup>
 
   <ItemGroup>
