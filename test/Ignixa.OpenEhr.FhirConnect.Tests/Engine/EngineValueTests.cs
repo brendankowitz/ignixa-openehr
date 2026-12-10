@@ -67,6 +67,7 @@ public class EngineValueTests
     [InlineData("$resource.meta.security", "{}")]
     [InlineData("$resource", """{"meta":{"security":[{},{"code":"R"}]}}""")]
     [InlineData("$resource", """{"meta":{"security":[]},"status":"final"}""")]
+    [InlineData("$resource", """{"meta":{"security":[]}}""")]
     public void GivenAMissingOrEmptyConvertedLabel_WhenWritingTheSelectedValue_ThenTheResourceIsWithheld(string path, string? json)
     {
         var repository = LabelRepository($$"""

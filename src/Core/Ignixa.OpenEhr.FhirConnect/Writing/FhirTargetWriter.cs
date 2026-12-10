@@ -251,15 +251,24 @@ public sealed class FhirTargetWriter
     /// when the value does not fit the schema or contradicts content already written; nothing is written then.
     /// </summary>
     /// <remarks>The JSON is copied, so the caller may keep or change its nodes.</remarks>
-    public bool SetValue(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement)
+    public bool SetValue(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement) =>
+        SetValue(target, fhirType, value, primitiveElement, requireContent: false);
+
+    /// <summary>
+    /// <see cref="SetValue(FhirWriteTarget, string, JsonNode, JsonObject?)"/>; with <paramref name="requireContent"/>, a
+    /// value that validates but carries no content (an empty complex value, which is otherwise a no-op) is refused with
+    /// an issue too. The mapping engine writes converted values this way: an empty conversion maps nothing.
+    /// </summary>
+    internal bool SetValue(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement, bool requireContent)
     {
         EnsureOwned(target);
         ArgumentNullException.ThrowIfNull(fhirType);
         ArgumentNullException.ThrowIfNull(value);
         EnsureWritable();
         var carriesSecurity = CarriesSecurity(target.Node, value, fhirType);
-        return Atomically(target, () => SetValueCore(target, fhirType, value, primitiveElement)
-            && (!carriesSecurity || HasSuppliedLabels()) && WroteLabel(), carriesSecurity);
+        var empty = false;
+        return Atomically(target, () => SetValueCore(target, fhirType, value, primitiveElement, out empty)
+            && (!carriesSecurity || HasSuppliedLabels()) && WroteLabel() && HasContent(), carriesSecurity);
 
         bool HasSuppliedLabels()
         {
@@ -274,6 +283,10 @@ public sealed class FhirTargetWriter
         // Merely resolving such a target carries no obligation; a write through it does.
         bool WroteLabel() => target.Node.Populated || !IsSecurityTarget(target.Node)
             || Refuse(WriteFailure.Schema("an empty value does not write the security label"), target);
+
+        // Decided on the validated import, never by walking the caller's JSON (a lazy object may hold duplicate members).
+        bool HasContent() => !requireContent || !empty
+            || Refuse(WriteFailure.Schema("the value is empty, so nothing is written"), target);
     }
 
     /// <summary>
@@ -683,8 +696,9 @@ public sealed class FhirTargetWriter
         return !JsonNode.DeepEquals(existingJson, incomingJson);
     }
 
-    private bool SetValueCore(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement)
+    private bool SetValueCore(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement, out bool empty)
     {
+        empty = false;
         var allowed = target.Node.AllowedTypes;
         if (R4Schema.MatchType(allowed, fhirType) is not { } type)
         {
@@ -696,7 +710,7 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Schema(WriteFailure.NarrativeUnsupportedMessage), target);
         }
 
-        return R4Schema.IsPrimitive(type) ? SetPrimitiveValue(target, type, value, primitiveElement) : MergeComplexValue(target, type, value, primitiveElement);
+        return R4Schema.IsPrimitive(type) ? SetPrimitiveValue(target, type, value, primitiveElement) : MergeComplexValue(target, type, value, primitiveElement, out empty);
     }
 
     private bool SetPrimitiveCore(FhirWriteTarget target, string text)
@@ -852,8 +866,9 @@ public sealed class FhirTargetWriter
         return true;
     }
 
-    private bool MergeComplexValue(FhirWriteTarget target, string type, JsonNode value, JsonObject? primitiveElement)
+    private bool MergeComplexValue(FhirWriteTarget target, string type, JsonNode value, JsonObject? primitiveElement, out bool empty)
     {
+        empty = false;
         if (value is not JsonObject json)
         {
             return Refuse(WriteFailure.Schema($"a {type} value must be a JSON object, not a JSON {PrimitiveText.KindName(value)}"), target);
@@ -871,6 +886,8 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Schema($"the {type} value does not fit the schema: {error}"), target);
         }
 
+        // The importer attaches only occurrences with content, so an empty import is a value without any.
+        empty = !incoming.ChildNames.Any();
         var added = false;
         foreach (var name in incoming.ChildNames)
         {
