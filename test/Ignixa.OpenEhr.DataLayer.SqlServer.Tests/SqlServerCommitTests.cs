@@ -244,6 +244,7 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
 
         ShouldBeFixed(
             failure, "The associated versioned object must belong to the contribution or its EHR.", ehrId, compositionUid, strayUid);
+        failure.ParamName.ShouldBe("ingestion");
     }
 
     [SqlServerFact]
