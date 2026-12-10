@@ -47,9 +47,9 @@ public sealed class OpenEhrApiOptions
     public long MaxTemplateUploadBytes { get; set; } = DefaultMaxTemplateUploadBytes;
 
     /// <summary>
-    /// Gets or sets the most versions a contribution may have. The <c>versions</c> array is counted as the body is read,
-    /// before the envelope is parsed, and a longer one is answered 400 (<c>versions has more than N items.</c>) without
-    /// reading further.
+    /// Gets or sets the most versions a contribution may have. The request body is first buffered within its limit; the
+    /// <c>versions</c> array is then counted over the buffered body before the envelope is parsed. A longer one is
+    /// answered 400 (<c>versions has more than N items.</c>).
     /// </summary>
     public int MaxContributionVersions { get; set; } = DefaultMaxContributionVersions;
 }
