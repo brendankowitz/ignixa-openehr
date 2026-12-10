@@ -107,7 +107,7 @@ public static class OperationalTemplateParser
 
         var template = new OptElement(root, TemplateShape);
         var language = template.Optional("language") is { } lang ? ConstraintReader.ReadCodePhrase(lang) : null;
-        var templateId = ConstraintReader.ReadObjectId(template.Required("template_id"));
+        var templateId = ConstraintReader.ReadTemplateId(template.Required("template_id"));
         var concept = template.RequiredText("concept");
         var issues = new List<OperationalTemplateIssue>();
         var definition = ConstraintReader.ReadDefinition(template.Required("definition"), issues);

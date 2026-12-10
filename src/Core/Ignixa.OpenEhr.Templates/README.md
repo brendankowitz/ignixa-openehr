@@ -347,6 +347,8 @@ rejects:
 - unknown elements, and stray text
 - a repeated single-valued element. It never picks the first.
 - missing required elements, and empty identifiers
+- surrounding whitespace in `template_id/value`, including inside the definition and nested archetype
+  roots. Archetype and terminology identifiers still have surrounding whitespace trimmed.
 - unknown or non-openEHR `xsi:type`s, and malformed `xsi:type` QNames (an empty prefix or local name,
   or more than one colon)
 - constraint objects or assertion expressions nested more than 64 levels deep (counted separately), and
