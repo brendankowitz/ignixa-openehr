@@ -66,7 +66,8 @@ internal sealed class AqlQueryRequest
     /// Reads a <c>GET /query/aql</c> query string: <c>q</c> (required), <c>offset</c> and <c>fetch</c> (non-negative
     /// integers in ASCII digits), and every other key but <c>ehr_id</c> (see <see cref="ReadEhrId"/>) as a query
     /// parameter whose value is the string given (the spec's <c>query_parameters</c>, <c>style: form</c>,
-    /// <c>explode: true</c>). Each key at most once. The number of keys is checked before any key is read.
+    /// <c>explode: true</c>). Each key at most once. The number of query-parameter keys is checked before any key is
+    /// interpreted.
     /// </summary>
     public static OpenEhrResult<AqlQueryRequest> FromQueryString(IQueryCollection query, OpenEhrAqlOptions options)
     {

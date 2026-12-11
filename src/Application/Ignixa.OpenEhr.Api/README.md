@@ -303,8 +303,10 @@ ignored and leave AQL off) fails startup naming the key, never the value.
 | --- | --- | --- |
 | `Enabled` | `false` | `true` or `false`; see above. |
 | `MaxQueryLength` | 16384 | Most characters of `q`, 1 to 1,048,576. |
-| `MaxQueryParameters` | 64 | Most query parameters one request binds, 0 to 1,024. On `GET` the query string may have at most this many keys plus four (`q`, `offset`, `fetch`, `ehr_id`); the count is checked before any key is read. |
+| `MaxQueryParameters` | 64 | Most query parameters one request binds, 0 to 1,024. On `GET` the query string may have at most this many keys plus four (`q`, `offset`, `fetch`, `ehr_id`); the count is checked before any key is interpreted. |
 | `MaxQueryParameterValueLength` | 4096 | Most characters of one string parameter value, 1 to 1,048,576. |
+
+`GET` is also bounded by the server's request-line limit (Kestrel's default is 8 KiB), so long queries should use `POST`.
 
 The executor's own caps (`OpenEhr:Storage:SqlServer:Aql:*`, see [AQL limits](#aql-limits): admission, query shape,
 rows, result bytes, command timeout) apply after these request bounds and stay in force.
@@ -348,7 +350,7 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
 
 | Endpoint | Request |
 | --- | --- |
-| `GET /query/aql?q=...[&offset=][&fetch=][&ehr_id=][&{name}={value}...]` | `q` the query text (required, not empty). `offset` and `fetch` non-negative 32-bit integers in ASCII digits (no sign, space, fraction or exponent). Every other key is a query parameter (the spec's `query_parameters`, `style: form`, `explode: true`) whose value is the string given, so `?systolic=140` binds the string `"140"`; use `POST` for typed values. Each key at most once. |
+| `GET /query/aql?q=...[&offset=][&fetch=][&ehr_id=][&{name}={value}...]` | `q` the query text (required, not empty). `offset` and `fetch` non-negative 32-bit integers in ASCII digits (no sign, space, fraction or exponent). Every other key is a query parameter (the spec's `query_parameters`, `style: form`, `explode: true`) whose value is the string given, so `?systolic=140` binds the string `"140"`. Each key at most once. GET parameter values are strings, so a GET parameter compared with a number or Boolean matches no rows; use POST for typed values. |
 | `POST /query/aql` (`application/json`) | The spec's `AdhocQueryExecute`: `{"q": "...", "offset": n, "fetch": n, "query_parameters": {"name": value, ...}}`. A JSON object with only those attributes, each at most once, `null` as absent; `q` a string, `offset`/`fetch` non-negative 32-bit integers, `query_parameters` an object whose values are strings, numbers, Booleans or `null` (an array or object is 400). A number is passed to the executor as its JSON element, so the exact lexeme is compared (no binary or decimal rounding). The body is read within `Api:MaxJsonBodyBytes` (413 over it). |
 
 - **`ehr_id`** (both endpoints): the `ehr_id` query parameter or the `openehr-ehr-id` header, at most once between
