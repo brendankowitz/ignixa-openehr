@@ -116,7 +116,7 @@ public sealed class SqlServerAqlOptions
 
     /// <summary>
     /// Gets the most bytes of returned values one execution reads; defaults to 8 MiB. Strings count as UTF-16 (two
-    /// bytes per char), numbers as 16 bytes, and an object or array as 16 bytes per char of its JSON text, which bounds
+    /// bytes per char), nulls as four bytes, numbers as 16 bytes, and an object or array as 16 bytes per char of its JSON text, which bounds
     /// the parsed form. Text is read in bounded chunks and abandoned at the cap, so a stored value far above the cap
     /// costs at most the cap in memory. Must be positive.
     /// </summary>
