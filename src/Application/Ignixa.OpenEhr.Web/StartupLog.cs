@@ -4,10 +4,11 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Configuration;
+using Ignixa.OpenEhr.Web.Composition;
 
 namespace Ignixa.OpenEhr.Web;
 
-/// <summary>Startup messages about the effective authentication posture.</summary>
+/// <summary>Startup messages about the effective authentication and storage posture.</summary>
 internal static partial class StartupLog
 {
     /// <summary>Warns when the configured authentication mode cannot work or is not authenticating anyone.</summary>
@@ -35,4 +36,19 @@ internal static partial class StartupLog
         Level = LogLevel.Warning,
         Message = "OpenEhr:Authentication:Mode is LocalDemo: authentication is disabled and every request runs as 'local-demo'. Development only.")]
     private static partial void AuthenticationDisabled(ILogger logger);
+
+    /// <summary>Warns when the configured store loses its data with the process.</summary>
+    public static void LogStoragePosture(ILogger logger, OpenEhrStorageOptions options)
+    {
+        if (options.IsInMemory)
+        {
+            InMemoryStorage(logger);
+        }
+    }
+
+    [LoggerMessage(
+        EventId = 3,
+        Level = LogLevel.Warning,
+        Message = "OpenEhr:Storage:Provider is InMemory: the store is not durable, so every EHR, composition and template is lost when the process stops. Development and tests only.")]
+    private static partial void InMemoryStorage(ILogger logger);
 }

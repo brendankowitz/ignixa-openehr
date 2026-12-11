@@ -70,6 +70,20 @@ public sealed class OpenEhrContentNegotiationFilterTests
         status.ShouldBe(expectedStatus);
     }
 
+    [Theory]
+    [InlineData("application/xml")]
+    [InlineData("*/*;q=0")]
+    public async Task GivenAnEndpointWithoutRepresentation_WhenInvokedWithAnyAccept_ThenAcceptIsNotChecked(string accept)
+    {
+        DefaultHttpContext context = CreateContext(contentLength: null, contentType: null);
+        context.Request.Headers.Accept = accept;
+        context.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(OpenEhrMediaTypesMetadata.WithoutRepresentation([])), "delete"));
+
+        int status = await InvokeAsync(context);
+
+        status.ShouldBe(200);
+    }
+
     private static DefaultHttpContext CreateContext(long? contentLength, string? contentType)
     {
         var context = new DefaultHttpContext();

@@ -53,6 +53,23 @@ public sealed class WebHostTests
     }
 
     [Fact]
+    public async Task GivenOtherKestrelLimitsConfiguration_WhenHostBuilt_ThenTheWholeLimitsSectionIsBound()
+    {
+        // Both differ from Kestrel's defaults (32 KiB and 100), so this fails if only the body size is bound.
+        await using var baseFactory = new WebApplicationFactory<Program>();
+        await using WebApplicationFactory<Program> factory = baseFactory.WithWebHostBuilder(builder => builder
+            .UseSetting("Kestrel:Limits:MaxRequestHeadersTotalSize", "65536")
+            .UseSetting("Kestrel:Limits:Http2:MaxStreamsPerConnection", "7"));
+        using HttpClient client = factory.CreateClient();
+
+        KestrelServerOptions kestrel = factory.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value;
+
+        kestrel.Limits.MaxRequestHeadersTotalSize.ShouldBe(65_536);
+        kestrel.Limits.Http2.MaxStreamsPerConnection.ShouldBe(7);
+        kestrel.Limits.MaxRequestBodySize.ShouldBe(30_000_000);
+    }
+
+    [Fact]
     public async Task GivenDefaultConfiguration_WhenUnauthenticatedRequestToAnUnmatchedRoute_ThenUnauthorized()
     {
         await using var factory = new WebApplicationFactory<Program>();

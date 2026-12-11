@@ -1,0 +1,222 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Rm;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Ignixa.OpenEhr.Api.Tests.Errors;
+
+public sealed class OpenEhrProblemResultsTests
+{
+    private const string Omitted = "Further errors were omitted.";
+    private const string Latest = "8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::2";
+
+    public static TheoryData<OpenEhrProblem, int, string> FixedStatusCases => new()
+    {
+        { new OpenEhrProblem.EhrNotFound(Guid.Parse("347a5490-55ee-4da9-b91a-9bba710f730e")), 404, "The EHR was not found." },
+        { new OpenEhrProblem.NotFound("The tenant has no template with this template id."), 404, "The tenant has no template with this template id." },
+        { new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant."), 409, "A template with this template id already exists in the tenant." },
+        { new OpenEhrProblem.NotModifiable(Guid.Parse("347a5490-55ee-4da9-b91a-9bba710f730e")), 409, "The EHR is not modifiable, so its compositions cannot be changed." },
+        { new OpenEhrProblem.NotSupported("handler text"), 501, "The server does not support this request." },
+    };
+
+    [Theory]
+    [MemberData(nameof(FixedStatusCases))]
+    public void GivenAProblem_WhenMappedInAnyContext_ThenItsStatusAndMessageAreFixedAndNoETagIsSet(OpenEhrProblem problem, int status, string message)
+    {
+        foreach (OpenEhrProblemContext context in Enum.GetValues<OpenEhrProblemContext>())
+        {
+            OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(problem, context);
+
+            result.StatusCode.ShouldBe(status);
+            result.Body.Message.ShouldBe(message, $"context {context}");
+            result.Body.Code.ShouldBe(status);
+            result.Body.Errors.ShouldBeEmpty();
+            result.ETag.ShouldBeNull();
+        }
+    }
+
+    [Fact]
+    public void GivenTheEhrIdOfAnEhrNotFound_WhenMapped_ThenTheMessageDoesNotRepeatIt()
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.EhrNotFound(Guid.Parse("347a5490-55ee-4da9-b91a-9bba710f730e")), OpenEhrProblemContext.None);
+
+        result.Body.Message.ShouldNotContain("347a5490");
+    }
+
+    [Fact]
+    public void GivenAnInvalidProblem_WhenMapped_Then400WithEachErrorAsACodedTextItem()
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.Invalid(["change_type contradicts a create.", "committer: missing name."]), OpenEhrProblemContext.None);
+
+        result.StatusCode.ShouldBe(400);
+        result.Body.Message.ShouldBe("The request is not valid.");
+        result.Body.Code.ShouldBe(400);
+        result.Body.Errors.ShouldBe([
+            OpenEhrErrorItem.Local("change_type contradicts a create.", "400"),
+            OpenEhrErrorItem.Local("committer: missing name.", "400"),
+        ]);
+    }
+
+    [Fact]
+    public void GivenAnUnprocessableProblem_WhenMapped_Then422WithEachErrorAsACodedTextItem()
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.Unprocessable(["/content[0]: the value is outside its interval (C_DV_QUANTITY)"]), OpenEhrProblemContext.None);
+
+        result.StatusCode.ShouldBe(422);
+        result.Body.Message.ShouldBe("The request content is not acceptable openEHR content.");
+        result.Body.Errors.ShouldBe([OpenEhrErrorItem.Local("/content[0]: the value is outside its interval (C_DV_QUANTITY)", "422")]);
+    }
+
+    [Fact]
+    public void GivenAVersionConflict_WhenMappedForAnIfMatchUpdate_Then412WithTheLatestVersionAsAWeakETag()
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.VersionConflict(ObjectVersionId.Parse(Latest), "The If-Match version is not the latest."),
+            OpenEhrProblemContext.IfMatchUpdate);
+
+        result.StatusCode.ShouldBe(412);
+        result.ETag.ShouldBe($"W/\"{Latest}\"");
+        result.Body.Message.ShouldBe("The If-Match version is not the latest.");
+        result.Body.Code.ShouldBe(412);
+        result.Body.Errors.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(OpenEhrProblemContext.None)]
+    [InlineData(OpenEhrProblemContext.DirectDelete)]
+    public void GivenAVersionConflict_WhenMappedWithoutAnIfMatchPrecondition_Then409WithoutAnETag(OpenEhrProblemContext context)
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.VersionConflict(ObjectVersionId.Parse(Latest), "versions[0]: the preceding version is not the latest."),
+            context);
+
+        result.StatusCode.ShouldBe(409);
+        result.ETag.ShouldBeNull();
+        result.Body.Message.ShouldBe("versions[0]: the preceding version is not the latest.");
+    }
+
+    [Fact]
+    public void GivenANotLatest_WhenMappedForADirectDelete_Then409WithTheLatestVersionAsAWeakETag()
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.NotLatest(ObjectVersionId.Parse(Latest), "The version is not the latest."),
+            OpenEhrProblemContext.DirectDelete);
+
+        result.StatusCode.ShouldBe(409);
+        result.ETag.ShouldBe($"W/\"{Latest}\"");
+        result.Body.Message.ShouldBe("The version is not the latest.");
+        result.Body.Code.ShouldBe(409);
+    }
+
+    [Theory]
+    [InlineData(OpenEhrProblemContext.None)]
+    [InlineData(OpenEhrProblemContext.IfMatchUpdate)]
+    public void GivenANotLatest_WhenMappedOutsideADirectDelete_Then409WithoutAnETag(OpenEhrProblemContext context)
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.NotLatest(ObjectVersionId.Parse(Latest), "versions[1]: not the latest."),
+            context);
+
+        result.StatusCode.ShouldBe(409);
+        result.ETag.ShouldBeNull();
+    }
+
+    // The written errors are bounded whatever the request: they grow with it (one per bad version or content node).
+    public static TheoryData<int, int, bool> ErrorCountCases => new()
+    {
+        { 1, 1, false },
+        { 100, 100, false },
+        { 101, 100, true },
+        { 100_000, 100, true },
+    };
+
+    [Theory]
+    [MemberData(nameof(ErrorCountCases))]
+    public void GivenManyErrors_WhenAnInvalidOrUnprocessableProblemIsMapped_ThenTheFirstHundredAreWrittenAndTheRestNoted(int count, int kept, bool omitted)
+    {
+        string[] errors = [.. Enumerable.Range(0, count).Select(i => $"error {i}")];
+
+        foreach (OpenEhrProblem problem in new OpenEhrProblem[] { new OpenEhrProblem.Invalid(errors), new OpenEhrProblem.Unprocessable(errors) })
+        {
+            OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
+
+            string code = result.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            OpenEhrErrorItem[] expected = [.. errors.Take(kept).Select(error => OpenEhrErrorItem.Local(error, code))];
+            result.Body.Errors.ShouldBe(omitted ? [.. expected, OpenEhrErrorItem.Local(Omitted, code)] : expected);
+        }
+    }
+
+    // 64 KiB of UTF-8: 64 errors of 1,024 bytes fill it exactly; two-byte characters count twice.
+    [Theory]
+    [InlineData('e', 1024, 64, 64, false)]
+    [InlineData('e', 1024, 65, 64, true)]
+    [InlineData('\u00e9', 512, 64, 64, false)]
+    [InlineData('\u00e9', 512, 65, 64, true)]
+    [InlineData('\u00e9', 1024, 33, 32, true)]
+    [InlineData('e', 65_536, 1, 1, false)]
+    [InlineData('e', 65_537, 1, 0, true)]
+    public void GivenLongErrors_WhenMapped_ThenTheWrittenTextIsAtMost64KiBOfUtf8AndTheRestNoted(char character, int length, int count, int kept, bool omitted)
+    {
+        string[] errors = [.. Enumerable.Range(0, count).Select(i => new string(character, length))];
+
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(new OpenEhrProblem.Invalid(errors), OpenEhrProblemContext.None);
+
+        OpenEhrErrorItem[] expected = [.. errors.Take(kept).Select(error => OpenEhrErrorItem.Local(error, "400"))];
+        result.Body.Errors.ShouldBe(omitted ? [.. expected, OpenEhrErrorItem.Local(Omitted, "400")] : expected);
+    }
+
+    [Fact]
+    public async Task GivenAMappedProblemWithAnETag_WhenExecuted_ThenWritesTheStatusTheETagAndTheOpenEhrErrorBody()
+    {
+        DefaultHttpContext context = CreateContext();
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.VersionConflict(ObjectVersionId.Parse(Latest), "Stale."),
+            OpenEhrProblemContext.IfMatchUpdate);
+
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.ShouldBe(412);
+        context.Response.Headers.ETag.ToString().ShouldBe($"W/\"{Latest}\"");
+        context.Response.ContentType.ShouldBe("application/json; charset=utf-8");
+        ReadBody(context).ShouldBe("""{"message":"Stale.","code":412,"errors":[]}""");
+    }
+
+    [Fact]
+    public async Task GivenAMappedProblemWithErrors_WhenExecuted_ThenTheErrorsAreDvCodedTextItems()
+    {
+        DefaultHttpContext context = CreateContext();
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(new OpenEhrProblem.Invalid(["bad"]), OpenEhrProblemContext.None);
+
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.ShouldBe(400);
+        context.Response.Headers.ContainsKey("ETag").ShouldBeFalse();
+        ReadBody(context).ShouldBe(
+            """{"message":"The request is not valid.","code":400,"errors":[{"_type":"DV_CODED_TEXT","value":"bad","defining_code":{"terminology_id":{"value":"local"},"code_string":"400"}}]}""");
+    }
+
+    private static DefaultHttpContext CreateContext()
+    {
+        var context = new DefaultHttpContext { RequestServices = new ServiceCollection().BuildServiceProvider() };
+        context.Response.Body = new MemoryStream();
+
+        return context;
+    }
+
+    private static string ReadBody(DefaultHttpContext context)
+    {
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+
+        return reader.ReadToEnd();
+    }
+}

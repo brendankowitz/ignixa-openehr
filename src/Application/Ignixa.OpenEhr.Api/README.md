@@ -10,6 +10,16 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 ```json
 "OpenEhr": {
+  "Storage": { "Provider": "InMemory" },
+  "Application": {
+    "DefaultSystemId": "ignixa-openehr",
+    "TenantSystemIds": { "2": "tenant-two.example" },
+    "DefaultCommitterName": "Ignixa openEHR",
+    "TemplateValidationMaxWorkUnitsPerComposition": 100000,
+    "TemplateCatalogMaxEntries": 256,
+    "TemplateIdMaxUtf8Bytes": 256
+  },
+  "Api": { "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500, "MaxJsonBodyBytes": 10485760 },
   "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
   "Authentication": {
     "Mode": "JwtBearer",
@@ -23,6 +33,11 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 | Setting | Meaning |
 | --- | --- |
+| `Storage:Provider` | `InMemory` (the default and, for now, the only provider; case-insensitive). Anything else fails startup. The Web host logs a Warning at startup: the in-memory store is not durable. |
+| `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits, `TemplateCatalogMaxEntries` and `TemplateIdMaxUtf8Bytes` (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`, at most 255 characters each; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value; so does a setting of the wrong shape: a non-empty value on `TenantSystemIds` itself (e.g. `OpenEhr__Application__TenantSystemIds=x`, which would otherwise leave every tenant on `DefaultSystemId`) or child keys under a single-valued setting. `TemplateCatalogMaxEntries` (default 256) bounds the parsed templates the catalog keeps across all tenants; the least recently used one is evicted and parsed again when next needed. `TemplateIdMaxUtf8Bytes` (default 256) is the most UTF-8 bytes of a template id, for upload and for the get route alike (see [Definition endpoints](#definition-endpoints)). |
+| `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that; doing so does not raise `Api:MaxJsonBodyBytes`. |
+| `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within `Api:MaxJsonBodyBytes`, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
+| `Api:MaxJsonBodyBytes` | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution), 1 to 104,857,600 bytes (100 MiB). Default 10 MiB: a COMPOSITION is typically tens of KB, so a contribution of hundreds still fits, while a JSON body is buffered whole and then held as an RM object graph several times its size. The effective limit is the lower of this and the server's request body limit when the server reports one (none, or a limit that is off, leaves this one), so raising the Kestrel limit for template uploads does not raise it. It is applied before anything is buffered: a declared `Content-Length` over it is refused unread, otherwise at most the limit plus one byte is read. Over it: 413 `Payload Too Large` (the server's own fixed answer), before the contribution versions count and before anything reaches the Application. Independent of `Api:MaxTemplateUploadBytes`. |
 | `Tenancy:Mode` | `SingleTenant` (exactly one tenant) or `MultiTenant`. |
 | `Tenancy:Tenants` | Served tenant ids. At least one, all greater than 0, no duplicates. Tenant 0 is reserved. |
 | `Authentication:Mode` | `JwtBearer` (production) or `LocalDemo`. |
@@ -30,6 +45,14 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `Authentication:Audience` | Expected audience. Required when an Authority is set. |
 | `Authentication:RequireHttpsMetadata` | Must be `true` outside Development. |
 | `Authentication:TenantClaim` | Token claim type that lists the caller's tenants (default `tenant_id`). Required in `JwtBearer` mode. |
+
+- The whole `Kestrel:Limits` section is bound to Kestrel (body size, header sizes, HTTP/2 limits, ...).
+- Logging: `Microsoft.AspNetCore.Hosting.Diagnostics` is at `Warning` in `appsettings.json` (and so in every
+  environment, Development included). At `Information` it logs every request's full URL with its query string, and
+  `GET /ehr?subject_id=` puts a patient identifier there; do not lower it where logs are not cleared for patient data.
+  OpenTelemetry's ASP.NET Core instrumentation redacts query string values in `url.query` by default.
+- The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
+  `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 
 - `OpenEhr:Authentication` is the only source of JwtBearer settings. The framework's `Authentication:Schemes:Bearer`
   section is ignored (its keys, issuers and audiences cannot widen trust). Claim types are the raw JWT names
@@ -48,6 +71,184 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   resolution and content negotiation; endpoints added to a group inherit all three.
 - `OPTIONS /` (the system information document) is anonymous (`security: []` in the spec) and tenant-agnostic: it is
   served without a token and returns the same document for every route-valid tenant id, whether or not the tenant exists.
+  It is answered through Medino (`GetSystemInfoQuery`, an Api query) and lists only the implemented groups
+  (`OpenEhrSystemInfo`): `/definition` and `/ehr` today.
+- Every endpoint calls Medino requests only, with the request's `CancellationToken`, and passes the resolved
+  `TenantContext.TenantId` (the Domain `TenantId`) on every request.
+
+## Definition endpoints
+
+| Endpoint | Answer |
+| --- | --- |
+| `POST /definition/template/adl1.4` (`application/xml`) | 201, `Location` to the template, body per `Prefer`: none (`return=minimal`, default), `{"template_id": "..."}` (`return=identifier`, JSON) or the OPT (`return=representation`, XML). No `ETag`. 400 not a valid OPT or undecodable, or a template id over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes or not usable as one path segment (see below), 406 when `Accept` refuses the preferred body (checked before anything is stored), 409 template id taken, 413 over `MaxTemplateUploadBytes`, 415 another content type. |
+| `GET /definition/template/adl1.4` | 200, JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order (`created_timestamp` UTC with milliseconds; a value the store did not record is omitted). |
+| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` (see the encoding rules). 400 a `template_id` over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (default 256; `template_id exceeds N UTF-8 bytes.` with N the setting, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 any `Accept` without XML (web templates are not served). |
+
+Upload and read share one template id bound (F84), `Application:TemplateIdMaxUtf8Bytes`: upload refuses a longer id
+(400, `The template id is longer than the server accepts.`) before anything is stored, and the get route reads the same
+registered `OpenEhrApplicationOptions` instance, so upload and read agree for the current configuration. Lowering the
+setting after templates were stored makes the stored templates whose ids are now too long unreadable by id (400) until
+it is raised again. Upload also refuses (400, `The template id cannot be used as a single URL path segment.`) an id the
+get route could not address reliably: one containing `/` (ASP.NET Core keeps `%2F` encoded in route values), `\` or a
+control character, or one that is `.` or `..`.
+
+Template upload is authenticated and tenant-authorized like every tenant route; it is never anonymous.
+
+The list ignores the spec's optional filter and paging query parameters (`template_id`, `concept`,
+`version`, `offset`, `fetch` in the pinned OpenAPI): they are not supported yet, and the full list of the
+tenant's templates is returned whatever they say. Supporting them is a tracked follow-up.
+
+### Template encoding
+
+- **Upload.** The body is read as bytes, at most `MaxTemplateUploadBytes` + 1 (a larger body is 413 and is never
+  buffered whole), then decoded strictly: a byte order mark first (UTF-8, UTF-16, UTF-32; not kept in the text), else the
+  `charset` of `Content-Type`, else the encoding the XML declaration names (read as ASCII; an encoding that could not
+  have written that declaration is refused), else UTF-8. Invalid bytes, or an unknown or unsupported encoding (only
+  .NET's built-in UTF-8/16/32, US-ASCII and ISO-8859-1 are supported), are 400 with a fixed message. Only then is the
+  text handed to `UploadTemplateCommand`, which stores it exactly. The declaration is looked for only at the start of
+  the body and only within its first 1,024 bytes (a real one is a few dozen); one whose encoding name ends later, after
+  that much whitespace, is not seen, so the body is read as UTF-8 and bytes that are not UTF-8 are 400.
+- **Read** (and `return=representation`). The stored text is served in the encoding its XML declaration names, with the
+  encoding's standard name in the declaration and as the `charset` (an alias such as `latin1` or `ucs-2` is rewritten to
+  `iso-8859-1` or `utf-16`; a standard name keeps its spelling). UTF-16 and UTF-32 in either byte order (`UTF-16BE`,
+  `unicode`, ...) are named `utf-16` or `utf-32` and are the only ones served with a byte order mark, which states the
+  byte order; a stored leading U+FEFF is never emitted otherwise. No declaration, or none naming an encoding, is UTF-8.
+  An encoding .NET does not support, or one that cannot encode the text (a character ISO-8859-1 lacks), has its
+  declaration rewritten to `encoding="UTF-8"` and is served as UTF-8. So the declaration, the `charset` and the bytes
+  always agree.
+
+## EHR endpoints
+
+Canonical JSON only (`application/json` in and out): an `Accept` without JSON is 406, another request content type is
+415. `DELETE` composition does not check `Accept`: its 204 has no body and the spec gives it no `Accept` parameter
+(its errors are JSON, as every error is). Every endpoint below is under both tenant bases with the tenant policy, and
+every write but a contribution takes the `openehr-version` and `openehr-audit-details` headers as its audit (see
+[Headers](#headers)); a contribution's audits are in its body and those headers are ignored there. Problems follow the
+table on `OpenEhrProblem` through `OpenEhrProblemResults`.
+
+| Endpoint | Answer |
+| --- | --- |
+| `POST /ehr`, `PUT /ehr/{ehr_id}` | Optional EHR_STATUS body (none: the default status). 201, `Location` `ehr/{ehr_id}`, `ETag` the EHR id, `Last-Modified` its creation; body per `Prefer`: none, `{"uid": ehr_id}` or the EHR resource. |
+| `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=` | 200, the EHR resource. Both subject parameters are required, once each and not empty (else 400). |
+| `GET /ehr/{ehr_id}/ehr_status[?version_at_time=]`, `.../ehr_status/{version_uid}` | 200, the EHR_STATUS; `ETag` its version uid, `Last-Modified` its commit time. |
+| `PUT /ehr/{ehr_id}/ehr_status` | `If-Match` required. 204 (`return=minimal`, the default) or 200 with `{"uid": version uid}` or the committed EHR_STATUS; `ETag`, `Location` (`ehr/{ehr_id}/ehr_status/{version_uid}`) and `Last-Modified` of the new version. Stale `If-Match`: 412 with the latest version as `ETag`. |
+| `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../revision_history` | 200, the VERSIONED_EHR_STATUS (`uid`, `owner_id`, `time_created`) or the REVISION_HISTORY (`items[]`, each with its commit audit). |
+| `GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=]`, `.../version/{version_uid}` | 200, the ORIGINAL_VERSION, with `ETag` and `Last-Modified`. |
+| `POST /ehr/{ehr_id}/composition` | 201, `Location` `ehr/{ehr_id}/composition/{version_uid}`, `ETag` the version uid, `Last-Modified`; body per `Prefer`: none, `{"uid": version uid}` or the committed COMPOSITION. |
+| `GET /ehr/{ehr_id}/composition/{uid_based_id}[?version_at_time=]` | A version uid reads that version; a versioned object uid the latest or the one at the time. 200 with `ETag` and `Last-Modified`; a deleted version is 204 with no body and no headers. |
+| `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
+| `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
+| `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400, a content error (a version's content breaks an RM rule or its template) 422, each error prefixed with its `versions[i]`. |
+| `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
+
+- **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
+  `ORIGINAL_VERSION` (its `contribution` an OBJECT_REF to the CONTRIBUTION, `lifecycle_state` coded in the openEHR
+  terminology), `VERSIONED_COMPOSITION`, `VERSIONED_EHR_STATUS`, `REVISION_HISTORY` and `CONTRIBUTION` (`uid`,
+  `versions` as OBJECT_REFs whose `id` is the version's OBJECT_VERSION_ID and whose `type` is `COMPOSITION` or
+  `EHR_STATUS`, and the committed `audit`). Every OBJECT_REF is in the
+  `local` namespace. The EHR resource has `system_id`, `ehr_id`, `ehr_status` (an OBJECT_REF whose id is the latest
+  EHR_STATUS version uid, as the spec's 1.1 schema has it) and `time_created`. Only the `return=identifier` body
+  (`ResourceIdentifier`, the spec's `Identifier` schema) is not an RM type.
+- **Route identifiers.** `ehr_id`, a versioned object uid (`PUT` composition, `versioned_composition`) and a
+  `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it (no braces, and no
+  surrounding whitespace, so `%20` before or after it is refused too; else 400, naming the parameter); a version uid
+  (`ehr_status/{version_uid}`, `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400).
+  `uid_based_id` on the composition read is passed on as text for the Application to read as either form, but first
+  the same strict rule applies: no surrounding whitespace, and a value without `::` (a versioned object uid) must be a
+  UUID in its canonical hyphenated form, so braces, parentheses and the undelimited 32-digit form are refused (400,
+  before anything reaches Medino). A version uid (`uuid::system_id::version`) is read as before.
+- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body
+  (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
+  anything reaches Medino. `version_at_time` is read only where the spec declares it: on
+  `/ehr_status/{version_uid}` a version uid given with it is 400 (the Application's answer);
+  `/version/{version_uid}` declares none, so there the uid alone selects and `version_at_time` is ignored.
+- **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
+  `time_committed` are written to the millisecond with their offset. A composition's first commit is always strictly
+  after its EHR's creation, so the two never share an instant.
+
+### Contributions
+
+The body is the spec's `NewContribution`, read as strictly as `OpenEhrJson` reads RM objects (`ContributionRequest`):
+a JSON object with only the spec's attributes, each at most once (`null` is absent), every RM value in it read by
+`OpenEhrJson` at its static type.
+
+- `uid` (optional): a HIER_OBJECT_ID whose value is a bare UUID in the canonical form route identifiers take (else 400,
+  `uid is not a contribution uid ...`, without the value); none, and the server mints one. `versions` and `audit` are
+  required (400 when absent).
+- **Versions bound.** More than `Api:MaxContributionVersions` versions is 400 `versions has more than N items.`, checked
+  first once the body is read within `Api:MaxJsonBodyBytes` (an over-limit body is 413 and never counted): a single
+  reader pass counts every root `versions` array (escaped or repeated names included) and stops at the
+  first item past the bound, so neither the rest of the body nor any version is read.
+- Each of `versions[]` (UPDATE_VERSION): `preceding_version_uid` (OBJECT_VERSION_ID), `lifecycle_state`
+  (DV_CODED_TEXT), `data` (COMPOSITION or EHR_STATUS with its `_type`; none for a delete) and `commit_audit`. The
+  `commit_audit.change_type` decides the operation (249 create, 250/251/252 update, 523 delete; the Application's
+  rules). A `signature` or non-empty `attestations` is 400 (`versions[i].signature is not supported.`): the server does
+  not keep them and will not drop them silently.
+- `audit` and each `commit_audit` (UPDATE_AUDIT): `change_type`, `description`, `committer`, and optionally
+  `system_id` and `time_committed`.
+- `_type` is optional; when given it must be `CONTRIBUTION`, `UPDATE_VERSION` or `ORIGINAL_VERSION`, and `UPDATE_AUDIT` or
+  `AUDIT_DETAILS` for the audits (the spec asks servers to accept both).
+- Anything else (malformed JSON, another JSON kind, an unknown or repeated attribute, a name or string that is not
+  valid UTF-8 or escapes a lone surrogate, an RM value that is not canonical JSON) is 400
+  `The request body is not canonical JSON for a CONTRIBUTION (at <path>).`, the path naming the attribute
+  as `OpenEhrJsonContent` does (names and indices, never a value; for a name that does not decode, its object). The
+  first problem found, after the versions bound, is the answer.
+- **System ids (F44).** The server stamps the tenant's system id and the commit time on every audit. A client
+  `system_id` (`audit.system_id`, `versions[i].commit_audit.system_id`) is checked at the boundary by the rule
+  configured system ids follow (`ConfiguredSystemIdProvider`: a `HierObjectId` that parses, with no `::` extension, so
+  a UUID, ISO OID or INTERNET_ID), through the same public Rm check. A malformed one is 400 naming the field
+  (`audit.system_id is not a system id (a UID with no '::' extension).`), never the value; a well-formed id of another
+  system is accepted and replaced by the tenant's. A client `time_committed` must be a canonical DV_DATE_TIME whose
+  value is an openEHR ISO 8601 date-time (a possibly partial date, or a full date with `T` and a time; the Rm's
+  `Iso8601DateTime`), else 400 naming the field (`audit.time_committed is not an ISO 8601 date-time.`,
+  `versions[i].commit_audit.time_committed ...`), never the value; a valid one is replaced too.
+
+## Headers
+
+Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint that needs them:
+
+- `Prefer` (`OpenEhrPrefer`): the first `return=` preference (`minimal`, the default, `identifier`, `representation`;
+  case-insensitive, quoted or not); other preferences, parameters and whitespace are tolerated. `Preference-Applied`
+  is set only when the request asked for the preference that was honoured.
+- `ETag` (`OpenEhrETag`): always weak, `W/"<uid>"`.
+- `If-Match` (`OpenEhrIfMatch`): exactly one version uid as `"uid"`, `W/"uid"` or legacy unquoted `uid`; missing or
+  malformed is 400.
+- `Location` (`OpenEhrLocation`): on a 201, and on the 200 or 204 of an update (the new version); an absolute path
+  under the base the request used (`/tenant/{id}/openehr/v1` or `/openehr/v1`, after the server path base), never built
+  from `Host`. Reads, where the spec deprecates it, and deletes do not set it.
+- `Last-Modified` (`OpenEhrLastModified`): RFC 1123 GMT from the version's `TimeCommitted`.
+- `openehr-version` and `openehr-audit-details` (`OpenEhrAuditHeaders`; the legacy `openEHR-VERSION` and
+  `openEHR-AUDIT_DETAILS` are accepted): comma-separated `key="value"` items over any number of lines, keys
+  `lifecycle_state.code_string`; `change_type.code_string`, `description.value`, `committer.name`,
+  `committer.external_ref.id` (a HIER_OBJECT_ID), `committer.external_ref.namespace`, `committer.external_ref.type`,
+  `system_id` (accepted and ignored: the server stamps the tenant's system id). Unknown or repeated keys and malformed
+  syntax are 400 with a fixed message that never quotes the header.
+- `version_at_time` (`OpenEhrVersionAtTime`): ISO 8601 date-time with an offset; malformed is 400.
+- Canonical JSON bodies (`OpenEhrJsonContent`): read within `Api:MaxJsonBodyBytes` (or the server's lower body limit;
+  over it, 413 before anything is buffered); a body that is not canonical JSON of the expected RM type is 400 with a
+  fixed message and the attribute path the serializer reports, never a value.
+
+## Problem mapping
+
+`OpenEhrProblemResults.ToResult(problem, context)` is the one mapping from an Application `OpenEhrProblem` to the answer
+(the full per-endpoint table is on `OpenEhrProblem`):
+
+| Problem | Answer |
+| --- | --- |
+| `EhrNotFound`, `NotFound` | 404 |
+| `AlreadyExists`, `NotModifiable` | 409 |
+| `VersionConflict` | 412 with `ETag` (latest version) on a direct `If-Match` update; 409 otherwise (a contribution) |
+| `NotLatest` | 409; with `ETag` (latest version) on a direct `DELETE` |
+| `Invalid` | 400, `errors[]` from the problem (bounded, below) |
+| `Unprocessable` | 422, `errors[]` from the problem (bounded, below) |
+| `NotSupported` | 501 |
+
+Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict` and `NotLatest`, whose handler
+messages never quote client values. Each error is a `DV_CODED_TEXT` in the `local` terminology coded with the status.
+`errors[]` is bounded whatever the request: at most the first 100 errors, and at most 64 KiB of their UTF-8 text, are
+written, in order; when any is left out, one more item says `Further errors were omitted.` (a backstop: endpoints also
+bound their input, such as a contribution's versions).
 
 ## Authentication and tenant authorization
 
@@ -65,6 +266,12 @@ Order of outcomes for a tenant-qualified request:
    tenant existence is not revealed.
 3. **404** `Tenant N was not found.` authorized, but the tenant is not served by this host.
 
+**Committers are client-asserted.** A version's and a contribution's `committer` (a PARTY_PROXY) is what the client
+sends, in `openehr-audit-details` or a contribution body's `audit` and `commit_audit`s, or `DefaultCommitterName` when it
+sends none. It is not checked against, nor derived from, the authenticated principal, and the principal is not recorded
+with the version: authorization decides who may write to a tenant, not who the audit trail says wrote. Treat
+`committer` as the client's statement, and keep an access log of authenticated principals where attribution matters.
+
 ## Error body
 
 Every error the host produces has the openEHR shape; messages are fixed and never carry exception details:
@@ -74,4 +281,50 @@ Every error the host produces has the openEHR shape; messages are fixed and neve
 ```
 
 `code` is the HTTP status; `errors` is always present and holds `DV_CODED_TEXT` items when there are any. Unhandled
-exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side.
+exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side. A stored template
+that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error; the
+body never carries the reason, which would quote the OPT. Two exceptions, both with fixed messages, mean that:
+the Application's `StoredTemplateUnparseableException` (the template catalog parses a stored OPT that is not
+well-formed or not a valid OPT 1.4) and the Api's `StoredTemplateUnencodableException` (the template encoder of
+`GET /definition/template/adl1.4/{template_id}` and upload `return=representation` meets text no encoding can write).
+No other exception gets that answer: an `XmlException`, `EncoderFallbackException` or
+`OperationalTemplateParseException` from anywhere else is an unexpected error (the generic 500). An endpoint that
+parses client XML answers the client's errors itself (template upload: the Application reports an unparsable OPT as
+`Invalid`, 400).
+
+## Deviations from the specification
+
+- `openehr-audit-details`: `committer.external_ref.id` must be a `HIER_OBJECT_ID` (a UID with an optional `::`
+  extension). The RM types `PARTY_REF.id` as `OBJECT_ID`, which also admits `GENERIC_ID` and the other subtypes; any
+  other id is 400.
+- `GET /definition/template/adl1.4`: the optional query parameters `template_id`, `concept`, `version`, `offset`,
+  and `fetch` are ignored. The spec's default of returning only the latest version of each template when `version`
+  is absent is not applied either; every stored template is returned (see [Definition endpoints](#definition-endpoints)).
+- EHR API representations other than canonical JSON (canonical XML, `application/openehr.wt.flat+json`,
+  `application/openehr.wt.structured+json`) are not supported: 406 for `Accept`, 415 for a request body.
+- The EHR resource omits `ehr_access`, which the RM makes mandatory: this server has no EHR_ACCESS. The RM's optional
+  `contributions`, `compositions`, `directory` and `folders` are not in the spec's schema and are omitted too.
+- `return=identifier` answers `{"uid": "..."}`, the spec's `Identifier` schema (and the overview's "Prefer only
+  identifier"), for every EHR API write but a composition `DELETE` (always 204, no body): the EHR id for an EHR create,
+  the contribution uid for a contribution commit, the new version uid otherwise (EHR_STATUS update, composition create
+  and update).
+- A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists
+  only 200 and 404: it is a malformed request URL, which the spec's 400 covers.
+- The `openehr-item-tag` and `openehr-version-item-tag` headers and the `/tags` routes are not supported; the item-tag
+  request headers are ignored. `/directory` is not mapped.
+- `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
+  than accepted, since the server keeps neither. A version's attributes are the spec's UPDATE_VERSION ones, also under
+  `_type: ORIGINAL_VERSION`: the ORIGINAL_VERSION-only `uid`, `contribution` and `other_input_version_uids` are 400.
+  The spec marks `lifecycle_state`, `commit_audit` and each audit's `change_type` and `committer` required; absent, they
+  take the Application's defaults (lifecycle `532`, committer `DefaultCommitterName`, contribution change type `249`),
+  except a version's change type, which decides the operation and is 400 when absent. A client `system_id` is
+  validated, then replaced by the tenant's (the spec: "when provided, it will be validated").
+- `GET /ehr/{ehr_id}` and `GET /ehr?subject_id=...` answer without `ETag` or `Last-Modified`, as their spec responses
+  define none.
+- The VERSIONED_COMPOSITION, VERSIONED_EHR_STATUS and REVISION_HISTORY reads (`versioned_*/{...}` and
+  `.../revision_history`) answer without `ETag` or `Last-Modified` either: their spec responses (`200_VERSIONED_*`,
+  `200_REVISION_HISTORY`) define only `Content-Type`. The ORIGINAL_VERSION reads (`.../version[/{version_uid}]`) carry
+  both.
+- A deleted ORIGINAL_VERSION (lifecycle state `523`) omits `data`, which the spec's `UMOriginalVersionOfComposition`
+  schema lists as required. The RM's `ORIGINAL_VERSION.data` may be empty, and the Application contract
+  (`VersionView.IsDeleted`: a deletion has no content) decides; a client must not expect `data` on a deleted version.

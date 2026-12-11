@@ -11,9 +11,9 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// <summary>The system information document returned by <c>OPTIONS /</c> (ITS-REST "Capability / system information").</summary>
 public sealed record OpenEhrSystemInfo
 {
-    // Later tasks add "/ehr", "/definition" and "/query" here as they map those groups. It lists only
-    // endpoints that exist: a path must not be advertised before it is implemented.
-    private static readonly string[] ImplementedEndpoints = [];
+    // The route groups MapOpenEhrApi maps, and nothing else: a path must not be advertised before it is implemented.
+    // A later sub-task adds "/query" here as it maps that group.
+    private static readonly string[] ImplementedEndpoints = ["/definition", "/ehr"];
 
     private OpenEhrSystemInfo()
     {

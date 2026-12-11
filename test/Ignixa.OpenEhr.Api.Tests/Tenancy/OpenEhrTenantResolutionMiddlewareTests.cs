@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Tenancy;
+using Ignixa.OpenEhr.Domain;
 using Microsoft.AspNetCore.Http;
 using NSubstitute;
 
@@ -26,7 +27,7 @@ public sealed class OpenEhrTenantResolutionMiddlewareTests
         await middleware.InvokeAsync(context, Registry(knownTenant: 2));
 
         continued.ShouldBeTrue();
-        context.GetTenantContext().TenantId.ShouldBe(2);
+        context.GetTenantContext().TenantId.ShouldBe(new TenantId(2));
     }
 
     [Fact]
@@ -37,7 +38,7 @@ public sealed class OpenEhrTenantResolutionMiddlewareTests
 
         await middleware.InvokeAsync(context, Registry(singleTenantId: 5));
 
-        context.GetTenantContext().TenantId.ShouldBe(5);
+        context.GetTenantContext().TenantId.ShouldBe(new TenantId(5));
     }
 
     [Fact]
@@ -84,7 +85,7 @@ public sealed class OpenEhrTenantResolutionMiddlewareTests
 
         await middleware.InvokeAsync(context, Registry(knownTenant: 2, singleTenantId: 5));
 
-        context.GetTenantContext().TenantId.ShouldBe(5);
+        context.GetTenantContext().TenantId.ShouldBe(new TenantId(5));
     }
 
     [Fact]
