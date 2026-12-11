@@ -139,23 +139,30 @@ internal static class SourceWireMeasure
         {
             if (value.TryGetValue<JsonElement>(out var element))
             {
+                // Parsed: its raw UTF-8, read in place. A string is scanned between its quotes; another scalar is written
+                // as is; a parsed object or array wrapped as a value is opaque.
                 var raw = JsonMarshal.GetRawUtf8Value(element);
-                return element.ValueKind == JsonValueKind.String ? Add(2) is var quotes && quotes == Outcome.Fits ? RawText(raw[1..^1]) : quotes : Add(raw.Length);
+                return element.ValueKind switch
+                {
+                    JsonValueKind.String => Add(2) == Outcome.Fits ? RawText(raw[1..^1]) : Outcome.TooLarge,
+                    JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => Add(raw.Length),
+                    _ => Outcome.Unreadable,
+                };
             }
 
-            if (value.TryGetValue<string>(out var text))
-            {
-                return Add(2) == Outcome.Fits ? Text(text.AsSpan()) : Outcome.TooLarge;
-            }
-
-            try
-            {
-                return Add(Encoding.UTF8.GetByteCount(value.ToJsonString()));
-            }
-            catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
+            // A CLR value is read, never serialized (see SourceScalar); one that is not a JSON scalar is opaque.
+            if (!SourceScalar.TryRead(value, out var scalar))
             {
                 return Outcome.Unreadable;
             }
+
+            return scalar.Kind switch
+            {
+                JsonValueKind.String => Add(2) == Outcome.Fits ? Text(scalar.Text.AsSpan()) : Outcome.TooLarge,
+                JsonValueKind.True => Add(4),
+                JsonValueKind.False => Add(5),
+                _ => Add(scalar.Text!.Length),
+            };
         }
 
         // UTF-16 text, as the writer escapes it. A lone surrogate is written as the escaped replacement character.

@@ -425,6 +425,7 @@ The FHIR → openEHR engine (`ToOpenEhr`, contract C-FC@1) is being built in lay
   - An element without its R4 JSON form is omitted as a whole, with all its repetitions and its `_` sibling, and reported at the element (`invalid-value`, Unmapped). That covers two types of one choice, the wrong JSON kind or lexical form (the writer's own primitive rules), a repeating element that is not a non-empty array (or a single one that is an array), a null or empty object, a `_` sibling that is not an object, primitive repetitions and siblings of different lengths or both null at an index, and an object whose member names are duplicated or not well-formed. Arrays keep every repetition or none, so the read indices are the supplied ones.
   - A resource whose `id`, `meta` or `contained` has any such problem is not read at all, because its identity or its security labels would otherwise be read wrongly. A contained resource that is not read takes its container with it.
 - **Wire values.** A read value keeps its wire form: a choice's exact typed fragment, a primitive's JSON value (a decimal keeps its text, so `1.50` stays `1.50`), and the `_` sibling aligned with it, for the data-type converters (C-DT@1).
+- **Programmatic values.** A value of a programmatic DOM is read from its CLR value, never by running a serializer (a caller's converter is caller code): a string, a boolean, or a primitive number. Any other CLR value (a date, a GUID, a char, an object) has no JSON form the reader can establish, so the whole source is refused (`invalid-value` error at `Resource`), as is a non-finite number.
 
 ### FHIRPath reads
 
@@ -455,7 +456,7 @@ The target must be the only resource with that identity and version, whatever th
 
 ### Per-call limits
 
-Each limit is charged before the work it bounds. The first value past it is refused with one positioned, value-free issue, and nothing throws. Sizes follow the Bundle writer's conventions: UTF-8 bytes as System.Text.Json's default writer emits them, and nesting counted in JSON containers. Unlike the writer's supplied-entry check, the size is counted exactly.
+Each limit is charged before the work it bounds. The first value past it is refused with one positioned, value-free issue, and nothing throws. Sizes follow the Bundle writer's conventions: UTF-8 bytes as System.Text.Json's default writer emits them, and nesting counted in JSON containers. Unlike the writer's supplied-entry check, the size is counted exactly, by scanning each token (a parsed string from its raw UTF-8) without handing it to the writer, so a huge or heavily escaped value is refused without a buffer of its size. A container the caller parsed and has not expanded is expanded when walked; the host bounds the body before parsing.
 
 | Quantity | Limit | Past it |
 | --- | --- | --- |

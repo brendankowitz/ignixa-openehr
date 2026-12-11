@@ -71,11 +71,12 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
     /// <summary>Returns the concrete R4 type the object's <c>resourceType</c> names, or null when it names none or the object cannot be read.</summary>
     public static string? ResourceTypeOf(JsonObject json) =>
         TryMembers(json, out var members)
-        && members.FirstOrDefault(member => member.Key == "resourceType").Value is JsonValue value
-        && PrimitiveText.HasJsonKind("string", value)
-        && PrimitiveText.IsLexicallyValid("string", value)
-        && value.GetValue<string>() is var type
+        && StringOf(members.FirstOrDefault(member => member.Key == "resourceType").Value) is { } type
         && R4Schema.IsConcreteResource(type) ? type : null;
+
+    // A supplied string's text, read without a serializer (see SourceScalar); null for anything else.
+    private static string? StringOf(JsonNode? node) =>
+        node is JsonValue value && SourceScalar.TryRead(value, out var scalar) && scalar.Kind == JsonValueKind.String ? scalar.Text : null;
 
     /// <summary>
     /// Admits the resource <paramref name="input"/> found at <paramref name="viewPath"/>. Returns null when it is not read;
@@ -287,9 +288,9 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             return true;
         }
 
-        if (member.Value is JsonValue value && PrimitiveText.HasJsonKind("string", value) && PrimitiveText.IsLexicallyValid("string", value))
+        if (StringOf(member.Value) is { } text && PrimitiveText.IsWellFormedUtf16(text))
         {
-            claim = value.GetValue<string>();
+            claim = text;
             return true;
         }
 
@@ -452,21 +453,17 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         return index < 0 ? slot : slot[..index];
     }
 
-    // The value in its wire form, when it has the JSON kind and lexical form of the type (the writer's own rules).
+    // The value in its wire form, when it has the JSON kind and lexical form of the type (the writer's own rules). It is
+    // read as a SourceScalar first, so the checks run on the reader's own JSON value, never on a caller's serializer.
     private static JsonValue? Primitive(string type, JsonNode? node)
     {
-        if (node is not JsonValue value || !PrimitiveText.HasJsonKind(type, value) || !PrimitiveText.IsLexicallyValid(type, value))
+        if (node is not JsonValue value || !SourceScalar.TryRead(value, out var scalar) || scalar.ToJson() is not { } wire
+            || !PrimitiveText.HasJsonKind(type, wire) || !PrimitiveText.IsLexicallyValid(type, wire))
         {
             return null;
         }
 
-        return value.GetValueKind() switch
-        {
-            JsonValueKind.String => JsonValue.Create(value.GetValue<string>()),
-            JsonValueKind.True => JsonValue.Create(true),
-            JsonValueKind.False => JsonValue.Create(false),
-            _ => JsonNode.Parse(value.ToJsonString())!.AsValue(), // A number keeps its exact text (1.50).
-        };
+        return wire;
     }
 
     private static bool Set(JsonObject snapshot, string key, JsonNode value)

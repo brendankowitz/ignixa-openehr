@@ -3,7 +3,10 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Ignixa.OpenEhr.FhirConnect.Reading;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Reading;
@@ -81,6 +84,67 @@ public class SourceHostileInputTests
 
         source.Entries.ShouldBeEmpty();
         source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Resource")]);
+    }
+
+    [Fact]
+    public void GivenAnOpaqueClrValueWhoseSerializerThrows_WhenRead_ThenItIsRefusedWithoutRunningTheSerializer()
+    {
+        var json = new JsonObject
+        {
+            ["resourceType"] = "Observation",
+            ["status"] = "final",
+            ["note"] = new JsonArray(new JsonObject { ["text"] = JsonValue.Create(new Opaque(), Throwing<Opaque>()) }),
+        };
+
+        var source = SourceFixture.Read(json);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Resource")]);
+    }
+
+    [Fact]
+    public void GivenClrScalarsWithThrowingSerializers_WhenRead_ThenTheirValuesAreReadWithoutRunningTheSerializers()
+    {
+        var json = new JsonObject
+        {
+            ["resourceType"] = JsonValue.Create("Observation", Throwing<string>()),
+            ["status"] = JsonValue.Create("final", Throwing<string>()),
+            ["valueQuantity"] = new JsonObject { ["value"] = JsonValue.Create(1.5, Throwing<double>()) },
+        };
+
+        var source = SourceFixture.Read(json);
+
+        source.Issues.ShouldBeEmpty();
+        source.Select("status", source.Entries[0].Element).Values().ShouldBe(["final"]);
+        source.ValueOf(source.Select("value.value", source.Entries[0].Element).ShouldHaveSingleItem())!.Value.ToJsonString().ShouldBe("1.5");
+    }
+
+    [Theory]
+    [MemberData(nameof(OpaqueScalars))]
+    public void GivenAClrValueThatIsNotAJsonScalar_WhenRead_ThenTheSourceIsRefused(JsonNode value)
+    {
+        var source = SourceFixture.Read(new JsonObject { ["resourceType"] = "Observation", ["status"] = "final", ["issued"] = value });
+
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Resource")]);
+    }
+
+    public static TheoryData<JsonNode> OpaqueScalars() =>
+    [
+        JsonValue.Create(new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.Zero)),
+        JsonValue.Create(Guid.Empty),
+        JsonValue.Create('x'),
+    ];
+
+    private static JsonTypeInfo<T> Throwing<T>() =>
+        (JsonTypeInfo<T>)new JsonSerializerOptions { Converters = { new ThrowingConverter<T>() }, TypeInfoResolver = new DefaultJsonTypeInfoResolver() }.GetTypeInfo(typeof(T));
+
+    private sealed class Opaque;
+
+    private sealed class ThrowingConverter<T> : JsonConverter<T>
+    {
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => throw new FormatException("caller code");
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => throw new FormatException("caller code");
     }
 
     [Fact]
