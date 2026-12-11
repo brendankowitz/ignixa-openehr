@@ -744,6 +744,39 @@ public sealed class ContributionEndpointsTests
         committed.RootElement.GetProperty("commit_audit").GetProperty("time_committed").GetProperty("value").GetString().ShouldBe(Commit);
     }
 
+    // Read for its form only (the server stamps the commit time), but its form is checked: a value that is not an openEHR
+    // ISO 8601 date-time is refused naming the field, never the value.
+    [Theory]
+    [InlineData("Zq7Secret")]
+    [InlineData("2001-13-01T00:00:00Z")]
+    [InlineData("2001-01-01T25:00:00Z")]
+    [InlineData("2001-01-01 00:00:00Z")]
+    [InlineData(" 2001-01-01T00:00:00Z")]
+    [InlineData("")]
+    public async Task GivenATimeCommittedThatIsNotAnIso8601DateTime_WhenPosted_Then400NamingTheFieldButNotTheValue(string value)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject audit = Contributions.Audit();
+        audit["time_committed"] = new JsonObject { ["_type"] = "DV_DATE_TIME", ["value"] = value };
+        JsonObject commitAudit = Contributions.Audit();
+        commitAudit["time_committed"] = new JsonObject { ["_type"] = "DV_DATE_TIME", ["value"] = value };
+
+        using HttpResponseMessage contributionAudit = await PostAsync(client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)], audit));
+        using HttpResponseMessage versionAudit = await PostAsync(
+            client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation), Contributions.Create(Compositions.EvaluationRevised, commitAudit)]));
+
+        string contributionText = await contributionAudit.Content.ReadAsStringAsync();
+        string versionText = await versionAudit.Content.ReadAsStringAsync();
+        await ShouldBeInvalidAsync(contributionAudit, "audit.time_committed is not an ISO 8601 date-time.");
+        await ShouldBeInvalidAsync(versionAudit, "versions[1].commit_audit.time_committed is not an ISO 8601 date-time.");
+        contributionText.ShouldNotContain(Secret);
+        versionText.ShouldNotContain(Secret);
+        contributionText.ShouldNotContain("2001-");
+        versionText.ShouldNotContain("2001-");
+    }
+
     [Fact]
     public async Task GivenAuditHeaders_WhenAContributionIsPosted_ThenTheBodyAuditIsCommittedAndTheHeadersAreIgnored()
     {

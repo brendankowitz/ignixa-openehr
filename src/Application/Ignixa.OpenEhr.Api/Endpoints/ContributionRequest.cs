@@ -33,7 +33,8 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// </para>
 /// <para>
 /// The server stamps every audit's <c>system_id</c> and <c>time_committed</c> (see <see cref="AuditInput"/>): a given
-/// <c>time_committed</c> must be canonical and is then ignored; a given <c>system_id</c> must be a well-formed system id
+/// <c>time_committed</c> must be a DV_DATE_TIME whose value is an openEHR ISO 8601 date-time
+/// (<see cref="Iso8601DateTime"/>) and is then ignored; a given <c>system_id</c> must be a well-formed system id
 /// by the rule configured system ids follow (<see cref="ConfiguredSystemIdProvider"/>: a HIER_OBJECT_ID root with no
 /// <c>::</c> extension) and is then ignored, so another system's id is accepted (F44). A version's <c>signature</c> and
 /// non-empty <c>attestations</c> are refused: the server does not keep them, and dropping them would be silent.
@@ -307,13 +308,24 @@ internal sealed class ContributionRequest
                 return null;
             }
 
-            // Read for its form only: the server stamps the commit time.
+            // Read for its form only: the server stamps the commit time, but a value that is not a date-time is refused
+            // rather than ignored.
             DvDateTime? timeCommitted = null;
             DvCodedText? changeType = null;
             DvText? description = null;
             PartyProxy? committer = null;
-            bool read = Optional(attributes, "time_committed", path, ref timeCommitted)
-                && Optional(attributes, "change_type", path, ref changeType)
+            if (!Optional(attributes, "time_committed", path, ref timeCommitted))
+            {
+                return null;
+            }
+
+            if (timeCommitted is not null && !timeCommitted.TryParseValue(out _))
+            {
+                Fail(Invalid($"{field}.time_committed is not an ISO 8601 date-time."));
+                return null;
+            }
+
+            bool read = Optional(attributes, "change_type", path, ref changeType)
                 && Optional(attributes, "description", path, ref description)
                 && Optional(attributes, "committer", path, ref committer);
 

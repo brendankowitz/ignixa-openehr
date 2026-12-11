@@ -189,8 +189,10 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   configured system ids follow (`ConfiguredSystemIdProvider`: a `HierObjectId` that parses, with no `::` extension, so
   a UUID, ISO OID or INTERNET_ID), through the same public Rm check. A malformed one is 400 naming the field
   (`audit.system_id is not a system id (a UID with no '::' extension).`), never the value; a well-formed id of another
-  system is accepted and replaced by the tenant's. A client `time_committed` must be a canonical DV_DATE_TIME and is
-  replaced too.
+  system is accepted and replaced by the tenant's. A client `time_committed` must be a canonical DV_DATE_TIME whose
+  value is an openEHR ISO 8601 date-time (a possibly partial date, or a full date with `T` and a time; the Rm's
+  `Iso8601DateTime`), else 400 naming the field (`audit.time_committed is not an ISO 8601 date-time.`,
+  `versions[i].commit_audit.time_committed ...`), never the value; a valid one is replaced too.
 
 ## Headers
 
