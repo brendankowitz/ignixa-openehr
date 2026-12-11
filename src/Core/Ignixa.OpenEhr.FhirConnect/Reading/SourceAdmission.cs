@@ -1,0 +1,387 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.FhirConnect.Writing;
+
+namespace Ignixa.OpenEhr.FhirConnect.Reading;
+
+/// <summary>
+/// Reads the supplied JSON into a private snapshot that holds only what the R4 JSON wire form says, so FHIRPath over
+/// it can only see schema elements of their declared types:
+/// <list type="bullet">
+/// <item>A member the schema does not define at its position (including a choice with an unknown type suffix) is
+/// ignored and reported at its parent (Lossy); its name is never reported.</item>
+/// <item>An element that does not have the R4 JSON form is omitted as a whole, all its repetitions and its <c>_</c>
+/// sibling included, and reported at the element (Unmapped): two types of one choice; the wrong JSON kind or lexical
+/// form for its type; a repeating element that is not a non-empty array of values, or a single one that is an array;
+/// a null or empty object; a primitive whose <c>_</c> sibling is not an object, or whose repetitions and siblings are
+/// not aligned; an object whose member names are not unique and well-formed.</item>
+/// <item>A resource whose <c>id</c>, <c>meta</c> or <c>contained</c> has any such problem is not read at all
+/// (Unmapped): its identity or its security labels would otherwise be read wrongly. A contained resource that is
+/// not read takes its container with it.</item>
+/// </list>
+/// Values are copied in their wire form (a decimal keeps its text), so the snapshot is independent of the caller's DOM.
+/// Arrays keep every repetition or none, so snapshot indices are the supplied indices.
+/// </summary>
+/// <remarks>Owned by one read; not thread-safe.</remarks>
+internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken)
+{
+    internal const string NotAResourceMessage = "the JSON is not an R4 resource (a concrete resourceType and unique, well-formed member names), so it is not read";
+    private const string MalformedMessage = "the element does not have its R4 JSON form, so it is not read";
+    private const string IdentityMessage = "the resource's id, metadata or contained resources do not have their R4 JSON form, so the resource is not read";
+    private const string UnknownMessage = "a member the R4 schema does not define here is ignored";
+
+    private readonly List<SourceResource> _resources = [];
+    private int _ordinal;
+
+    /// <summary>Gets every admitted resource in document order (a container before what it contains).</summary>
+    public IReadOnlyList<SourceResource> Resources => _resources;
+
+    /// <summary>Returns the concrete R4 type the object's <c>resourceType</c> names, or null when it names none or the object cannot be read.</summary>
+    public static string? ResourceTypeOf(JsonObject json) =>
+        TryMembers(json, out var members)
+        && members.FirstOrDefault(member => member.Key == "resourceType").Value is JsonValue value
+        && PrimitiveText.HasJsonKind("string", value)
+        && PrimitiveText.IsLexicallyValid("string", value)
+        && value.GetValue<string>() is var type
+        && R4Schema.IsConcreteResource(type) ? type : null;
+
+    /// <summary>
+    /// Admits the resource <paramref name="input"/> found at <paramref name="viewPath"/>. Returns null when it is not read;
+    /// the issue is then reported at <paramref name="failurePath"/> (the root of the source, whose type may be unknown,
+    /// is reported as <c>Resource</c>).
+    /// </summary>
+    public SourceResource? AdmitResource(JsonNode? input, string viewPath, string failurePath, FhirConnectIssueSeverity severity = FhirConnectIssueSeverity.Warning)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (input is not JsonObject json || ResourceTypeOf(json) is not { } type)
+        {
+            diagnostics.Add(severity, FhirConnectIssueCodes.InvalidValue, NotAResourceMessage, failurePath, Fidelity.Unmapped);
+            return null;
+        }
+
+        var ordinal = _ordinal++;
+        var first = _resources.Count;
+        var frame = new ResourceFrame();
+        var snapshot = AdmitObject(json, type, viewPath, frame, resourceRoot: true, resourceType: type);
+        if (snapshot is null || frame.Rejected)
+        {
+            _resources.RemoveRange(first, _resources.Count - first);
+            return null;
+        }
+
+        var resource = new SourceResource(ordinal, type, snapshot, viewPath, frame.Entries);
+        foreach (var contained in frame.Contained)
+        {
+            contained.AdoptBy(resource);
+        }
+
+        _resources.Insert(first, resource);
+        return resource;
+    }
+
+    private static bool TryMembers(JsonObject json, out List<KeyValuePair<string, JsonNode?>> members)
+    {
+        try
+        {
+            members = [.. json];
+            return true;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            // A duplicate name (parsed JSON) or a name that is not well-formed UTF-16: which member is meant is unknown.
+            members = [];
+            return false;
+        }
+    }
+
+    // Returns the snapshot of an object, or null when the object cannot be read or is empty as supplied.
+    private JsonObject? AdmitObject(JsonObject input, string definition, string path, ResourceFrame frame, bool resourceRoot = false, string? resourceType = null)
+    {
+        if (!TryMembers(input, out var members) || members.Count == 0)
+        {
+            return null;
+        }
+
+        JsonObject snapshot = resourceType is null ? [] : new() { ["resourceType"] = resourceType };
+        List<MemberGroup> groups = [];
+        foreach (var (key, value) in members)
+        {
+            if (resourceRoot && key == "resourceType")
+            {
+                continue;
+            }
+
+            var isSibling = key.StartsWith('_');
+            var wireKey = isSibling ? key[1..] : key;
+            if (wireKey.Length == 0 || R4Schema.ElementForJsonKey(definition, wireKey) is not { } match)
+            {
+                Report(frame, path, UnknownMessage, Fidelity.Lossy);
+                continue;
+            }
+
+            var (element, type) = match;
+
+            var group = groups.Find(candidate => candidate.Element.Name == element.Name);
+            if (group is null)
+            {
+                group = new MemberGroup(element);
+                groups.Add(group);
+            }
+
+            group.Members.Add(new WireMember(wireKey, type, isSibling, value));
+        }
+
+        foreach (var group in groups)
+        {
+            var identity = resourceRoot && group.Element.Name is "id" or "meta" or "contained";
+            frame.IdentityDepth += identity ? 1 : 0;
+            if (!AdmitGroup(group, definition, path, snapshot, frame))
+            {
+                Report(frame, SourcePath.Child(path, group.Element.Name), MalformedMessage, Fidelity.Unmapped);
+            }
+
+            frame.IdentityDepth -= identity ? 1 : 0;
+        }
+
+        return snapshot;
+    }
+
+    // Writes the group's admitted form into the snapshot; false when the element does not have its R4 JSON form.
+    private bool AdmitGroup(MemberGroup group, string definition, string path, JsonObject snapshot, ResourceFrame frame)
+    {
+        var type = group.Members[0].Type;
+        if (group.Members.Any(member => member.Type != type))
+        {
+            return false; // Two types of one choice element.
+        }
+
+        var value = group.Members.Find(member => !member.IsSibling);
+        var sibling = group.Members.Find(member => member.IsSibling);
+        var key = group.Members[0].WireKey;
+        var element = group.Element;
+        var elementPath = SourcePath.Child(path, element.Name);
+        if (R4Schema.IsPrimitive(type))
+        {
+            return element.IsCollection
+                ? AdmitPrimitives(type, key, value?.Value, sibling, elementPath, snapshot, frame)
+                : AdmitPrimitive(type, key, value, sibling, elementPath, snapshot, frame)
+                    && (element.Name != "id" || path.Contains('.', StringComparison.Ordinal) || PrimitiveText.IsValidId(snapshot[key]!.GetValue<string>()));
+        }
+
+        if (sibling is not null || value is null)
+        {
+            return false; // A complex element has no _ sibling.
+        }
+
+        if (element.HoldsResources)
+        {
+            return AdmitResources(element, key, value.Value, elementPath, snapshot, frame, entrySlot: definition == "Bundle.entry");
+        }
+
+        var childDefinition = R4Schema.ChildDefinitionPath(definition, element, type);
+        if (!element.IsCollection)
+        {
+            return value.Value is JsonObject single && AdmitObject(single, childDefinition, elementPath, frame) is { } admitted && Set(snapshot, key, admitted);
+        }
+
+        if (value.Value is not JsonArray { Count: > 0 } items)
+        {
+            return false;
+        }
+
+        JsonArray admittedItems = [];
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] is not JsonObject item || AdmitObject(item, childDefinition, SourcePath.Child(path, element.Name, i), frame) is not { } admittedItem)
+            {
+                return false;
+            }
+
+            admittedItems.Add(admittedItem);
+        }
+
+        return Set(snapshot, key, admittedItems);
+    }
+
+    private bool AdmitPrimitive(string type, string key, WireMember? value, WireMember? sibling, string path, JsonObject snapshot, ResourceFrame frame)
+    {
+        JsonValue? admitted = null;
+        if (value is not null && (admitted = Primitive(type, value.Value)) is null)
+        {
+            return false;
+        }
+
+        JsonObject? admittedSibling = null;
+        if (sibling is not null && (admittedSibling = AdmitSibling(sibling.Value, path, frame)) is null)
+        {
+            return false;
+        }
+
+        if (admitted is not null)
+        {
+            snapshot[key] = admitted;
+        }
+
+        if (admittedSibling is not null)
+        {
+            snapshot["_" + key] = admittedSibling;
+        }
+
+        return true;
+    }
+
+    // Repetitions and _ siblings are aligned by index: equal lengths, and at each index a value, a sibling or both.
+    private bool AdmitPrimitives(string type, string key, JsonNode? values, WireMember? sibling, string path, JsonObject snapshot, ResourceFrame frame)
+    {
+        var valueArray = values as JsonArray;
+        var siblingArray = sibling?.Value as JsonArray;
+        if ((values is not null && valueArray is null) || (sibling is not null && siblingArray is null))
+        {
+            return false;
+        }
+
+        var count = valueArray?.Count ?? siblingArray!.Count;
+        if (count == 0 || (valueArray is not null && siblingArray is not null && valueArray.Count != siblingArray.Count))
+        {
+            return false;
+        }
+
+        JsonArray admittedValues = [];
+        JsonArray admittedSiblings = [];
+        for (var i = 0; i < count; i++)
+        {
+            var item = valueArray?[i];
+            var itemSibling = siblingArray?[i];
+            JsonValue? admitted = null;
+            JsonObject? admittedSibling = null;
+            if ((item is null && itemSibling is null)
+                || (item is not null && (admitted = Primitive(type, item)) is null)
+                || (itemSibling is not null && (admittedSibling = AdmitSibling(itemSibling, $"{path}[{i}]", frame)) is null))
+            {
+                return false;
+            }
+
+            admittedValues.Add(admitted);
+            admittedSiblings.Add(admittedSibling);
+        }
+
+        if (valueArray is not null)
+        {
+            snapshot[key] = admittedValues;
+        }
+
+        if (siblingArray is not null)
+        {
+            snapshot["_" + key] = admittedSiblings;
+        }
+
+        return true;
+    }
+
+    // A primitive's _ sibling is an Element: its id and extensions.
+    private JsonObject? AdmitSibling(JsonNode? sibling, string path, ResourceFrame frame) =>
+        sibling is JsonObject element ? AdmitObject(element, "Element", path, frame) : null;
+
+    private bool AdmitResources(FhirElement element, string key, JsonNode? value, string path, JsonObject snapshot, ResourceFrame frame, bool entrySlot)
+    {
+        if (!element.IsCollection)
+        {
+            // A Bundle entry or an embedded resource (Parameters.parameter.resource): one that is not read is left out,
+            // and its own issue says why.
+            if (AdmitResource(value, path, SourcePath.ForDiagnostics(path, bareType)) is { } single)
+            {
+                snapshot[key] = single.Json;
+                if (entrySlot)
+                {
+                    frame.Entries.Add(single);
+                }
+            }
+
+            return true;
+        }
+
+        if (value is not JsonArray { Count: > 0 } items)
+        {
+            return false;
+        }
+
+        JsonArray admitted = [];
+        for (var i = 0; i < items.Count; i++)
+        {
+            var itemPath = $"{path}[{i}]";
+            if (AdmitResource(items[i], itemPath, SourcePath.ForDiagnostics(itemPath, bareType)) is not { } contained)
+            {
+                // Contained resources are part of their container: one not read leaves it incomplete. Its issue is reported.
+                frame.Rejected = true;
+                return true;
+            }
+
+            admitted.Add(contained.Json);
+            frame.Contained.Add(contained);
+        }
+
+        snapshot[key] = admitted;
+        return true;
+    }
+
+    // The value in its wire form, when it has the JSON kind and lexical form of the type (the writer's own rules).
+    private static JsonValue? Primitive(string type, JsonNode? node)
+    {
+        if (node is not JsonValue value || !PrimitiveText.HasJsonKind(type, value) || !PrimitiveText.IsLexicallyValid(type, value))
+        {
+            return null;
+        }
+
+        return value.GetValueKind() switch
+        {
+            JsonValueKind.String => JsonValue.Create(value.GetValue<string>()),
+            JsonValueKind.True => JsonValue.Create(true),
+            JsonValueKind.False => JsonValue.Create(false),
+            _ => JsonNode.Parse(value.ToJsonString())!.AsValue(), // A number keeps its exact text (1.50).
+        };
+    }
+
+    private static bool Set(JsonObject snapshot, string key, JsonNode value)
+    {
+        snapshot[key] = value;
+        return true;
+    }
+
+    private void Report(ResourceFrame frame, string viewPath, string message, Fidelity fidelity)
+    {
+        var path = SourcePath.ForDiagnostics(viewPath, bareType);
+        if (frame.IdentityDepth > 0)
+        {
+            frame.Rejected = true;
+            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InvalidValue, IdentityMessage, path, Fidelity.Unmapped);
+            return;
+        }
+
+        diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InvalidValue, message, path, fidelity);
+    }
+
+    private sealed record WireMember(string WireKey, string Type, bool IsSibling, JsonNode? Value);
+
+    private sealed record MemberGroup(FhirElement Element)
+    {
+        public List<WireMember> Members { get; } = [];
+    }
+
+    // What admitting one resource collects; contained and entry resources are adopted only if the resource is read.
+    private sealed class ResourceFrame
+    {
+        public int IdentityDepth { get; set; }
+
+        public bool Rejected { get; set; }
+
+        public List<SourceResource> Contained { get; } = [];
+
+        public List<SourceResource> Entries { get; } = [];
+    }
+}

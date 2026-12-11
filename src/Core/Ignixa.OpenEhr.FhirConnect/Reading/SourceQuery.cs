@@ -1,0 +1,195 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Diagnostics.CodeAnalysis;
+using Ignixa.FhirPath.Expressions;
+using Ignixa.OpenEhr.FhirConnect.Writing;
+using IgnixaFhirPathParser = Ignixa.FhirPath.Parser.FhirPathParser;
+
+namespace Ignixa.OpenEhr.FhirConnect.Reading;
+
+/// <summary>
+/// A mapping's FHIRPath read, compiled once into the bounded source dialect:
+/// <list type="bullet">
+/// <item>navigation by element name, and a leading <c>$resource</c> or <c>$fhirRoot</c> (bound as actual focuses);</item>
+/// <item>the schema casts <c>ofType</c>, <c>as</c> and <c>is</c>, whose type is normalized to its R4 name, so openFHIR's HAPI
+/// class names (<c>as(DateTimeType)</c>, <c>as(DateTime)</c>, <c>ofType(FHIR.Quantity)</c>) select R4 types;</item>
+/// <item><c>first()</c>, <c>exists()</c> and <c>empty()</c>;</item>
+/// <item><c>where</c> whose criterion is navigation from <c>$this</c>, literals, casts, <c>=</c>, <c>!=</c>, <c>and</c> and <c>or</c>.</item>
+/// </list>
+/// Everything else (indexers, other functions, operators, environment variables, recursion such as <c>descendants()</c>)
+/// is refused: the expression never runs. Supplied values are never part of an expression.
+/// </summary>
+internal sealed class SourceQuery
+{
+    private const string ResourceVariable = "fcResource";
+    private const string FhirRootVariable = "fcFhirRoot";
+
+    private SourceQuery(string text, Expression expression) => (Text, Expression) = (text, expression);
+
+    /// <summary>Gets the expression as the mapping wrote it.</summary>
+    public string Text { get; }
+
+    internal Expression Expression { get; }
+
+    /// <summary>The names <see cref="Expression"/> binds the FHIR Connect variables under.</summary>
+    internal static (string Resource, string FhirRoot) VariableNames => (ResourceVariable, FhirRootVariable);
+
+    /// <summary>Compiles <paramref name="text"/>, or returns a fixed reason (never quoting the expression) why it is outside the dialect.</summary>
+    public static bool TryCompile(string text, [NotNullWhen(true)] out SourceQuery? query, [NotNullWhen(false)] out string? problem)
+    {
+        query = null;
+        if (!TryBindVariable(text, out var body, out problem))
+        {
+            return false;
+        }
+
+        if (!new IgnixaFhirPathParser(preserveTrivia: false).TryParse(body, out var parsed, out _) || parsed is null)
+        {
+            problem = "does not parse as FHIRPath";
+            return false;
+        }
+
+        var lowering = new Lowering(body.StartsWith('%'));
+        if (lowering.Lower(parsed, inWhere: false) is not { } lowered)
+        {
+            problem = lowering.Problem!;
+            return false;
+        }
+
+        query = new SourceQuery(text, lowered);
+        return true;
+    }
+
+    // FHIR Connect writes $resource and $fhirRoot, which FHIRPath has no syntax for; only a leading one is bound.
+    private static bool TryBindVariable(string text, out string body, [NotNullWhen(false)] out string? problem)
+    {
+        body = text;
+        problem = null;
+        if (text.StartsWith('%'))
+        {
+            problem = "uses a FHIRPath environment variable; only $resource and $fhirRoot are bound";
+            return false;
+        }
+
+        if (!text.StartsWith('$'))
+        {
+            return true;
+        }
+
+        var end = 1;
+        while (end < text.Length && char.IsAsciiLetterOrDigit(text[end]))
+        {
+            end++;
+        }
+
+        var variable = text[1..end] switch
+        {
+            "resource" => ResourceVariable,
+            "fhirRoot" => FhirRootVariable,
+            _ => null,
+        };
+        if (variable is null)
+        {
+            problem = "starts with a variable other than $resource and $fhirRoot";
+            return false;
+        }
+
+        body = "%" + variable + text[end..];
+        return true;
+    }
+
+    // Checks the dialect and rebuilds the expression with normalized cast types. Expressions are immutable, so an
+    // unchanged subtree is reused.
+    private sealed class Lowering(bool boundVariable)
+    {
+        public string? Problem { get; private set; }
+
+        public Expression? Lower(Expression? expression, bool inWhere)
+        {
+            if (expression is null)
+            {
+                return Fail("has an empty step");
+            }
+
+            switch (expression)
+            {
+                case ChildExpression child:
+                    return LowerFocus(child.Focus, inWhere, focus => new ChildExpression(focus, child.ChildName, child.Location), child);
+                case PropertyAccessExpression property:
+                    return property.Focus is null ? expression
+                        : LowerFocus(property.Focus, inWhere, focus => new PropertyAccessExpression(focus, property.PropertyName, property.Location), property);
+                case ScopeExpression { ScopeName: "that" }:
+                    return expression;
+                case ScopeExpression { ScopeName: "this" } when inWhere:
+                    return expression;
+                case VariableRefExpression { Name: ResourceVariable or FhirRootVariable } when boundVariable && !inWhere:
+                    // The parser only produces it from the leading variable bound above; nothing can follow into it.
+                    return expression;
+                case BinaryExpression binary when inWhere && binary.FunctionName is "binary.=" or "binary.!=" or "binary.and" or "binary.or":
+                    return Lower(binary.Left, inWhere) is { } left && Lower(binary.Right, inWhere) is { } right
+                        ? (ReferenceEquals(left, binary.Left) && ReferenceEquals(right, binary.Right) ? binary : new BinaryExpression(binary.Operator, left, right, binary.Location))
+                        : null;
+                case ConstantExpression { Value: string or bool or int or long or decimal } when inWhere:
+                    return expression;
+                case ParenthesizedExpression parenthesized when inWhere:
+                    return Lower(parenthesized.InnerExpression, inWhere) is { } inner
+                        ? (ReferenceEquals(inner, parenthesized.InnerExpression) ? parenthesized : new ParenthesizedExpression(inner, parenthesized.Location))
+                        : null;
+                case IndexerExpression or BinaryExpression or UnaryExpression:
+                    return Fail("uses an indexer or an operator outside the supported where criteria");
+                case FunctionCallExpression call:
+                    return LowerCall(call, inWhere);
+                default:
+                    return Fail("uses a construct outside the supported FHIRPath read dialect");
+            }
+        }
+
+        private Expression? LowerCall(FunctionCallExpression call, bool inWhere)
+        {
+            switch (call.FunctionName)
+            {
+                case "ofType" or "as" or "is" when call.Arguments.Count == 1:
+                    if (CastType(call.Arguments[0]) is not { } type)
+                    {
+                        return Fail("casts to a name that is not an R4 type");
+                    }
+
+                    return LowerFocus(call.Focus, inWhere, focus => new FunctionCallExpression(focus, call.FunctionName, [new IdentifierExpression(type, call.Arguments[0].Location)], call.Location), null);
+                case "where" when call.Arguments.Count == 1:
+                    return Lower(call.Focus, inWhere) is { } whereFocus && Lower(call.Arguments[0], inWhere: true) is { } criterion
+                        ? new FunctionCallExpression(whereFocus, call.FunctionName, [criterion], call.Location)
+                        : null;
+                case "first" or "exists" or "empty" when call.Arguments.Count == 0:
+                    return LowerFocus(call.Focus, inWhere, focus => new FunctionCallExpression(focus, call.FunctionName, [], call.Location), call);
+                default:
+                    return Fail("calls a function outside the supported FHIRPath read dialect");
+            }
+        }
+
+        private Expression? LowerFocus(Expression? focus, bool inWhere, Func<Expression, Expression> rebuild, Expression? unchanged)
+        {
+            if (Lower(focus, inWhere) is not { } lowered)
+            {
+                return null;
+            }
+
+            return unchanged is not null && ReferenceEquals(lowered, focus) ? unchanged : rebuild(lowered);
+        }
+
+        private static string? CastType(Expression argument) => argument switch
+        {
+            IdentifierExpression identifier => R4Schema.CastTypeName(identifier.Name),
+            PropertyAccessExpression { Focus: null } property => R4Schema.CastTypeName(property.PropertyName),
+            _ => null,
+        };
+
+        private Expression? Fail(string problem)
+        {
+            Problem ??= problem;
+            return null;
+        }
+    }
+}

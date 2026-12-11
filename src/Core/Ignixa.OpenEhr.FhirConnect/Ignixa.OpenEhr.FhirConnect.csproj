@@ -14,6 +14,8 @@
     <PackageReference Include="Ignixa.Abstractions" />
     <PackageReference Include="Ignixa.Serialization" />
     <PackageReference Include="Ignixa.Specification" />
+    <!-- The FHIR -> openEHR source reader: FHIRPath over the typed R4 elements of the supplied resource (ADR 2612 decision 9). -->
+    <PackageReference Include="Ignixa.FhirPath" />
   </ItemGroup>
 
   <!-- The openEHR -> FHIR engine: typed RM (Rm), archetype paths (Paths) and the C-DT@1 data-type converters (Fhir.DataTypes). -->
