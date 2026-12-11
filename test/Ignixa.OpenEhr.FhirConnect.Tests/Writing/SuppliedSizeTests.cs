@@ -40,6 +40,39 @@ public class SuppliedSizeTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void GivenTextWhoseUtf8FormExceedsTheLimit_WhenBuilding_ThenItIsMeasuredInWrittenBytesNotCharacters()
+    {
+        // 6 Mi characters, but 18 MiB in UTF-8 (and more once escaped): the limit is on the bytes written.
+        var text = new string('\u0800', 6 * 1024 * 1024);
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(new JsonObject { ["resourceType"] = "Patient", ["id"] = "p", ["name"] = new JsonArray(new JsonObject { ["text"] = text }) }, WriterSession.Origin);
+
+        bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        _session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.resource");
+    }
+
+    [Fact]
+    public void GivenAParsedEntryWithAHugeUnknownArray_WhenAdding_ThenItIsRefusedBeforeItsArrayIsMaterialized()
+    {
+        // 9 million numbers (18 MB of text) in a property R4 does not know: written from the parsed form, not expanded.
+        var json = new StringBuilder("{\"resourceType\":\"Patient\",\"id\":\"p\",\"unknown\":[0");
+        json.Insert(json.Length, ",0", 9_000_000);
+        var patient = JsonNode.Parse(json.Append("]}").ToString())!.AsObject();
+        json.Clear();
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        _ = new FhirBundleBuilder([]).Build(); // Warm up outside the measured interval.
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        bundle.AddEntry(patient, WriterSession.Origin);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        output.WriteLine($"bytes={bytes}");
+        bytes.ShouldBeLessThan(4_000_000L);
+        bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        _session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.resource");
+    }
+
+    [Fact]
     public void GivenAShallowEntryRepeatingItsIdPastTheLimit_WhenAdding_ThenTheCheckStopsAtTheLimitAndTheBundleIsWithheld()
     {
         // About 2.1 million "id" members: a claim scan before Take(65) would read every one of them.

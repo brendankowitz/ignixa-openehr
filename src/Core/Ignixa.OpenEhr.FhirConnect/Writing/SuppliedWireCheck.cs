@@ -10,37 +10,33 @@ using System.Text.Json.Nodes;
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>
-/// The bounded check a supplied Bundle entry passes before anything else reads it: the projection, admission, claim
-/// decoding and the dom-5 label lift all run only on input it accepted, so their work is bounded by its limits.
+/// The check a supplied Bundle entry passes before anything else reads it: the projection, admission, claim decoding
+/// and the dom-5 label lift all run only on input it accepted, which is at most <see cref="MaxSuppliedJsonBytes"/>.
 /// </summary>
-internal sealed class SuppliedWireCheck
+internal static class SuppliedWireCheck
 {
     /// <summary>
-    /// The most JSON text, in approximate serialized bytes (names, values and punctuation), a supplied entry may hold.
-    /// Every later pass over the entry is linear in it.
+    /// The most JSON a supplied entry may hold: UTF-8 bytes as System.Text.Json's default writer emits the resource
+    /// (non-ASCII and HTML-sensitive characters escaped, no indentation). Every pass after the check is linear in it.
     /// </summary>
     internal const int MaxSuppliedJsonBytes = 16 * 1024 * 1024;
-
-    private long _remaining = MaxSuppliedJsonBytes;
-
-    private SuppliedWireCheck()
-    {
-    }
 
     /// <summary>
     /// Returns why a supplied resource cannot be published as a top-level Bundle entry, or null.
     /// <list type="bullet">
     /// <item>Depth: like the writer, it is charged at its emitted depth (the Bundle object, entry array and entry object
     /// enclose it), and <see cref="FhirJson"/> opens at most <see cref="FhirTargetWriter.MaxJsonContainers"/> containers.</item>
-    /// <item>Size: at most <see cref="MaxSuppliedJsonBytes"/> of JSON text, so no later pass can be driven by repeated
-    /// members or wide containers past that bound.</item>
+    /// <item>Size: at most <see cref="MaxSuppliedJsonBytes"/> as written, so no later pass can be driven by repeated
+    /// members, wide containers or long text past that bound.</item>
     /// <item>Wire form: text must be well-formed UTF-16, property names included, and numbers finite.</item>
     /// </list>
-    /// Every container counts, known to R4 or not, including a duplicate-named object (written as parsed, through a
-    /// writer that stops at the limits) and a CLR value read in its wire form. Iterative, and it reads nothing past the
-    /// first limit it meets. Materializing one container's members is System.Text.Json's, linear in the caller's DOM.
+    /// Every container counts, known to R4 or not. The resource is first written into a sink that keeps nothing and
+    /// stops at the first limit it meets, so the check's own work is bounded by the limits, also for programmatic nodes:
+    /// a node the caller parsed and has not yet expanded is written from its parsed form, without being materialized.
+    /// Only within the limits is the node walked. A container the caller has already materialized was expanded by the
+    /// caller, whose parse and expansion this check cannot bound.
     /// </summary>
-    public static WriteFailure? Unfit(JsonObject resource) => new SuppliedWireCheck().Check(resource);
+    public static WriteFailure? Unfit(JsonObject resource) => Check(resource);
 
     /// <summary>
     /// Reads a supplied value as JSON string text in the wire form the projection admits it in (a CLR <c>char</c> or
@@ -92,153 +88,93 @@ internal sealed class SuppliedWireCheck
         }
     }
 
-    private WriteFailure? Check(JsonObject resource)
+    private static WriteFailure? Check(JsonObject resource)
     {
-        Stack<(JsonNode Node, int Level)> pending = new([(resource, FhirTargetWriter.TopLevelEnclosingContainers + 1)]);
-        while (pending.TryPop(out var next))
+        // First write the entry as it would be published, into a sink that keeps nothing. The writer measures the real
+        // UTF-8 bytes, escapes included; it refuses the first container past the depth limit and the sink refuses to grow
+        // past the size limit; and parsed input it has not yet materialized is written as parsed, without expanding it.
+        if (Write(resource, FhirTargetWriter.MaxJsonContainers - FhirTargetWriter.TopLevelEnclosingContainers) is { } failure)
         {
-            var (node, level) = next;
+            return failure;
+        }
 
-            // The containers this node may still open, itself included.
-            var allowed = FhirTargetWriter.MaxJsonContainers - level + 1;
-            if (node is JsonValue scalar)
+        // Within both limits, check what the writer cannot see: it writes a CLR lone surrogate as U+FFFD, a different
+        // value, and a malformed property name of a materialized object is only found when the object is enumerated.
+        Stack<JsonNode> pending = new([resource]);
+        while (pending.TryPop(out var node))
+        {
+            switch (node)
             {
-                if (CheckScalar(scalar, allowed) is { } failure)
-                {
-                    return failure;
-                }
-
-                continue;
-            }
-
-            if (allowed < 1)
-            {
-                return WriteFailure.SuppliedTooDeep;
-            }
-
-            if (!Charge(2))
-            {
-                return WriteFailure.SuppliedTooLarge;
-            }
-
-            if (node is JsonArray array)
-            {
-                foreach (var item in array)
-                {
-                    if (!Charge(1))
+                case JsonValue scalar when !Faithful(scalar):
+                    return WriteFailure.SuppliedUnreadable;
+                case JsonArray array:
+                    foreach (var item in array)
                     {
-                        return WriteFailure.SuppliedTooLarge;
+                        if (item is not null)
+                        {
+                            pending.Push(item);
+                        }
                     }
 
-                    if (item is not null)
+                    break;
+                case JsonObject obj:
+                    try
                     {
-                        pending.Push((item, level + 1));
+                        foreach (var (_, value) in obj)
+                        {
+                            if (value is not null)
+                            {
+                                pending.Push(value);
+                            }
+                        }
                     }
-                }
-
-                continue;
-            }
-
-            try
-            {
-                foreach (var (name, value) in (JsonObject)node)
-                {
-                    if (!Charge(name.Length + 4))
+                    catch (ArgumentException)
                     {
-                        return WriteFailure.SuppliedTooLarge;
+                        // Duplicate names: the object cannot be enumerated, and the writer has already read it as parsed.
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        return WriteFailure.SuppliedUnreadable; // A property name that is not well-formed UTF-16.
                     }
 
-                    if (value is not null)
-                    {
-                        pending.Push((value, level + 1));
-                    }
-                }
-            }
-            catch (ArgumentException)
-            {
-                // Duplicate names: the object cannot be enumerated, but it can be written as parsed, within the limits.
-                if (Write(node, allowed) is { } failure)
-                {
-                    return failure;
-                }
-            }
-            catch (InvalidOperationException)
-            {
-                // A property name that is not well-formed UTF-16 (an escaped lone surrogate) cannot even be read.
-                return WriteFailure.SuppliedUnreadable;
+                    break;
             }
         }
 
         return null;
     }
 
-    private WriteFailure? CheckScalar(JsonValue scalar, int allowed)
+    private static bool Faithful(JsonValue scalar)
     {
         if (scalar.TryGetValue<JsonElement>(out var element))
         {
-            switch (element.ValueKind)
+            try
             {
-                case JsonValueKind.String:
-                    try
-                    {
-                        return Charge(element.GetString()!.Length + 2) ? null : WriteFailure.SuppliedTooLarge; // Refuses an escaped lone surrogate.
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        return WriteFailure.SuppliedUnreadable;
-                    }
-
-                case JsonValueKind.Object or JsonValueKind.Array:
-                    return allowed < 1 ? WriteFailure.SuppliedTooDeep : Write(scalar, allowed);
-                case JsonValueKind.Number:
-                    return Charge(element.GetRawText().Length) ? null : WriteFailure.SuppliedTooLarge; // Its text can be arbitrarily long.
-                default:
-                    return Charge(5) ? null : WriteFailure.SuppliedTooLarge;
+                _ = element.ValueKind == JsonValueKind.String ? element.GetString() : null; // Refuses an escaped lone surrogate.
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
             }
         }
 
-        // A CLR lone surrogate or non-finite number would be written as U+FFFD, or not at all.
-        if (scalar.TryGetValue<string>(out var text))
-        {
-            return !PrimitiveText.IsWellFormedUtf16(text) ? WriteFailure.SuppliedUnreadable
-                : Charge(text.Length + 2) ? null : WriteFailure.SuppliedTooLarge;
-        }
-
-        if ((scalar.TryGetValue<char>(out var character) && char.IsSurrogate(character)) || PrimitiveText.IsNonFiniteNumber(scalar))
-        {
-            return WriteFailure.SuppliedUnreadable;
-        }
-
-        JsonValueKind kind;
-        try
-        {
-            kind = scalar.GetValueKind();
-        }
-        catch (JsonException)
-        {
-            // A CLR value nesting past the serializer's own default limit, or a cycle.
-            return WriteFailure.SuppliedTooDeep;
-        }
-        catch (Exception e) when (e is NotSupportedException or ArgumentException or InvalidOperationException)
-        {
-            return WriteFailure.SuppliedUnreadable;
-        }
-
-        return kind is (JsonValueKind.Object or JsonValueKind.Array) && allowed < 1 ? WriteFailure.SuppliedTooDeep : Write(scalar, allowed);
+        return scalar.TryGetValue<string>(out var text) ? PrimitiveText.IsWellFormedUtf16(text)
+            : !(scalar.TryGetValue<char>(out var character) && char.IsSurrogate(character)) && !PrimitiveText.IsNonFiniteNumber(scalar);
     }
 
-    // Writes the value as it would be published, at most maxDepth containers deep and within the remaining size, into
-    // a sink that keeps nothing. The writer refuses a container past that depth; the sink stops at the size limit;
-    // anything else refused (an escaped lone surrogate, a CLR value) has no faithful wire form.
-    private WriteFailure? Write(JsonNode node, int maxDepth)
+    // Writes the value with System.Text.Json's default writer (non-ASCII and HTML-sensitive characters escaped), at most
+    // maxDepth containers deep, into a sink that keeps nothing and stops at the size limit. Anything else the writer or
+    // serializer refuses (an escaped lone surrogate, a non-finite or unsupported CLR value) has no faithful wire form.
+    private static WriteFailure? Write(JsonNode node, int maxDepth)
     {
-        var sink = new BoundedSink(_remaining);
-        using var writer = new Utf8JsonWriter(sink, new JsonWriterOptions { MaxDepth = Math.Max(maxDepth, 1) });
+        var sink = new BoundedSink(MaxSuppliedJsonBytes);
+        using var writer = new Utf8JsonWriter(sink, new JsonWriterOptions { MaxDepth = maxDepth });
         try
         {
             node.WriteTo(writer);
             writer.Flush();
-            return Charge(sink.Written) ? null : WriteFailure.SuppliedTooLarge;
+            return sink.Written > MaxSuppliedJsonBytes ? WriteFailure.SuppliedTooLarge : null;
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
@@ -246,12 +182,6 @@ internal sealed class SuppliedWireCheck
                 : writer.CurrentDepth >= maxDepth ? WriteFailure.SuppliedTooDeep
                 : WriteFailure.SuppliedUnreadable;
         }
-    }
-
-    private bool Charge(long bytes)
-    {
-        _remaining -= bytes;
-        return _remaining >= 0;
     }
 
     // An output that discards what is written and refuses to grow past its limit. It refuses when the writer asks for more

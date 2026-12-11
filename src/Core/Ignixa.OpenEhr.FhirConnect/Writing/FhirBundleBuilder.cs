@@ -55,8 +55,14 @@ public sealed class FhirBundleBuilder
     /// <summary>
     /// Adds a built resource as the next entry; it is copied, so later changes by the caller do not show.
     /// A resource with duplicate members at its root or malformed version metadata is omitted with an issue, as is one
-    /// nesting more JSON objects and arrays than a Bundle entry may (<see cref="FhirTargetWriter.MaxJsonContainers"/> in all).
+    /// nesting more JSON objects and arrays than a Bundle entry may (<see cref="FhirTargetWriter.MaxJsonContainers"/> in all)
+    /// or larger than 16 MiB of UTF-8 JSON as System.Text.Json writes it.
     /// </summary>
+    /// <remarks>
+    /// The builder's own work on the entry is bounded by those limits: it writes the resource into a sink that stops at
+    /// the first one before reading it, and a node parsed by the caller but not yet expanded is written from its parsed
+    /// form. Parsing, and expanding a node before calling, are the caller's work: bound untrusted input before parsing it.
+    /// </remarks>
     /// <param name="resource">The resource; it must carry <c>resourceType</c>.</param>
     /// <param name="origin">Positions issues about this entry.</param>
     /// <param name="logicalId">The resource id to set, matching <c>[A-Za-z0-9\-\.]{1,64}</c>; null for none.</param>
