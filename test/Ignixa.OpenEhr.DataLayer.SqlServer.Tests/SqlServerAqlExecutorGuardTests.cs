@@ -149,12 +149,16 @@ public sealed class SqlServerAqlExecutorGuardTests
         _resolverCalls.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task GivenExplicitFetchAboveRowCap_WhenExecuting_ThenNotSupportedWithoutResolving()
+    [Theory]
+    [InlineData("", null)]
+    [InlineData(" LIMIT 2", null)]
+    [InlineData(" LIMIT 2", 2)]
+    public async Task GivenExplicitFetchAboveRowCap_WhenExecuting_ThenNotSupportedWithoutResolving(string window, int? offset)
     {
         AqlExecutionResult result = await ExecuteAsync(
-            "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c",
+            "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c" + window,
             fetch: 11,
+            offset: offset,
             options: new SqlServerAqlOptions { MaxRows = 10 });
 
         result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("10");
