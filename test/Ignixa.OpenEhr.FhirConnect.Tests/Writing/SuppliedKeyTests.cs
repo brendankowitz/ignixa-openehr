@@ -97,4 +97,19 @@ public class SuppliedKeyTests
         session.Issues.Count(i => i.Code == FhirConnectIssueCodes.FhirSchema && i.FhirPath == "Observation").ShouldBe(1);
         session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.focus.reference").ShouldBe(1);
     }
+
+    // Toolkit lead e4: removing a pruned Reference from primitive metadata nulls its slot; it never shifts a later
+    // metadata object onto another value of the primitive array.
+    [Theory]
+    [InlineData("""[{"id":"x"},null,{"id":"z","extension":[{"url":"urn:test","valueReference":{"reference":"#missing"}}]}]""", """[{"id":"x"},null,{"id":"z"}]""")]
+    [InlineData("""[{"extension":[{"url":"urn:test","valueReference":{"reference":"#missing"}}]},null,{"id":"z"}]""", """[null,null,{"id":"z"}]""")]
+    public void GivenAlignedPrimitiveMetadata_WhenAReferenceInItIsPruned_ThenLaterMetadataKeepsItsIndex(string metadata, string expected)
+    {
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(JsonNode.Parse($$"""{"resourceType":"Patient","name":[{"given":["a","b","c"],"_given":{{metadata}}}]}""")!.AsObject(), WriterSession.Origin);
+
+        builder.Build()["entry"]![0]!["resource"]!["name"]![0]!["_given"].ShouldBeJson(expected);
+        session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.UnresolvedReference);
+    }
 }
