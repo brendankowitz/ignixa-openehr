@@ -113,5 +113,27 @@ public class SuppliedContainedLabelTests
         _session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.FhirPath == "Observation.meta.security");
     }
 
+    [Fact]
+    public void GivenManyDistinctContainedLabels_WhenLifting_ThenDeduplicationIsNotQuadratic()
+    {
+        // 20,000 distinct Codings: comparing each with every kept one would take 200 million full comparisons.
+        const int Count = 20_000;
+        var codings = new JsonArray([.. Enumerable.Range(0, Count).Select(i => (JsonNode)new JsonObject { ["system"] = "urn:s", ["code"] = "c" + i })]);
+        codings.Add(new JsonObject { ["system"] = "urn:s", ["code"] = "c0" }); // One entire duplicate, not repeated.
+        var owner = new JsonObject
+        {
+            ["resourceType"] = "Observation", ["status"] = "final", ["subject"] = new JsonObject { ["reference"] = "#p" },
+            ["contained"] = new JsonArray(new JsonObject { ["resourceType"] = "Patient", ["id"] = "p", ["meta"] = new JsonObject { ["security"] = codings } }),
+        };
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        bundle.AddEntry(owner, WriterSession.Origin);
+        var labels = bundle.Build()["entry"]![0]!["resource"]!["meta"]!["security"]!.AsArray();
+
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+        labels.Count.ShouldBe(Count);
+    }
+
     private static JsonObject Resource(string json) => JsonNode.Parse(json)!.AsObject();
 }

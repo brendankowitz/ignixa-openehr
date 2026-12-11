@@ -114,16 +114,37 @@ internal static class SuppliedContainedLabels
             return Refuse(ownerType);
         }
 
-        // Only an entirely equal Coding is a duplicate; one that differs in any member is kept whole beside it.
+        // Only an entirely equal Coding is a duplicate; one that differs in any member is kept whole beside it. As in the
+        // writer's lift, the serialized text only finds candidates and equality is confirmed in full, so the work stays
+        // linear: a text collision keeps both Codings, never loses one.
+        Dictionary<string, List<JsonNode?>> kept = new(StringComparer.Ordinal);
+        foreach (var label in labels)
+        {
+            Candidates(label).Add(label);
+        }
+
         foreach (var coding in lifted)
         {
-            if (!labels.Any(label => JsonNode.DeepEquals(label, coding)))
+            var candidates = Candidates(coding);
+            if (!candidates.Any(label => JsonNode.DeepEquals(label, coding)))
             {
+                candidates.Add(coding);
                 labels.Add(coding);
             }
         }
 
         return true;
+
+        List<JsonNode?> Candidates(JsonNode? coding)
+        {
+            var text = coding?.ToJsonString() ?? "null";
+            if (!kept.TryGetValue(text, out var candidates))
+            {
+                kept.Add(text, candidates = []);
+            }
+
+            return candidates;
+        }
 
         bool Refuse(string type)
         {
