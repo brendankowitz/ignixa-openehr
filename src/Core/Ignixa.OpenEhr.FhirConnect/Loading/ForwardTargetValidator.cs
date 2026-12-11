@@ -25,7 +25,7 @@ internal static class ForwardTargetValidator
         {
             if (model.Preprocessor?.Hierarchy is { } hierarchy)
             {
-                CheckHierarchy(hierarchy, issues);
+                CheckHierarchy(hierarchy, model.Spec.Unidirectional == MappingDirection.OpenEhrToFhir, positions, issues);
             }
 
             Walk(model.Mappings, "/mappings", Site.Root, Site.Root,
@@ -75,7 +75,7 @@ internal static class ForwardTargetValidator
     // constant (ToFhirRun's SplitOccurrences); a forward hierarchy that selects below the root, names a split path or
     // carries with.value would be reported and not applied on every run. None of this depends on where a slot binds
     // the model, so it is checked per document.
-    private static void CheckHierarchy(HierarchyPreprocessor hierarchy, IssueCollector issues)
+    private static void CheckHierarchy(HierarchyPreprocessor hierarchy, bool forwardOnly, SourcePositions positions, IssueCollector issues)
     {
         if (hierarchy.With.Fhir is not (null or "$resource"))
         {
@@ -93,6 +93,26 @@ internal static class ForwardTargetValidator
         {
             issues.Fatal(FhirConnectIssueCodes.FhirPath, "/preprocessor/hierarchy/split/fhir/path",
                 "a forward hierarchy split creates one resource per occurrence at the resource root: split.fhir.path is not supported");
+        }
+
+        // A declared forward split, or any split of an openehr->fhir model, must be the one the engine runs: create resource
+        // (any case, as SplitOccurrences compares). A bidirectional model with only split.openehr declares no forward split.
+        const string Create = "a forward hierarchy split must declare create: resource, the only split the engine applies";
+        if (hierarchy.Fhir is { Create: var create })
+        {
+            if (create is null)
+            {
+                issues.Fatal(FhirConnectIssueCodes.MissingKey, "/preprocessor/hierarchy/split/fhir", Create);
+            }
+            else if (!string.Equals(create, "resource", StringComparison.OrdinalIgnoreCase))
+            {
+                issues.Fatal(FhirConnectIssueCodes.InvalidValue, "/preprocessor/hierarchy/split/fhir/create", Create);
+            }
+        }
+        else if (forwardOnly)
+        {
+            issues.Fatal(FhirConnectIssueCodes.MissingKey, positions.Find("/preprocessor/hierarchy/split") is null ? "/preprocessor/hierarchy" : "/preprocessor/hierarchy/split",
+                "an openehr->fhir hierarchy must declare split.fhir with create: resource");
         }
     }
 

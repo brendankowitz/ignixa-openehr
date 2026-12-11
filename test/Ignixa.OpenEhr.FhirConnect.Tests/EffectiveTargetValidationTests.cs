@@ -481,9 +481,10 @@ public class EffectiveTargetValidationTests
     }
 
     [Theory]
-    [InlineData("fhir: '$resource', ")]
-    [InlineData("")]
-    public void GivenAForwardHierarchyAtTheResourceRoot_WhenLoadingAndRunning_ThenItSplitsOneResourcePerEvent(string fhir)
+    [InlineData("fhir: '$resource', ", "resource")]
+    [InlineData("", "resource")]
+    [InlineData("", "Resource")]
+    public void GivenAForwardHierarchyAtTheResourceRoot_WhenLoadingAndRunning_ThenItSplitsOneResourcePerEvent(string fhir, string create)
     {
         var repository = Load(
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status, $$"""
@@ -491,12 +492,85 @@ public class EffectiveTargetValidationTests
                   hierarchy:
                     with: { {{fhir}}openehr: '$archetype/data[at0001]/events[at0002]' }
                     split:
-                      fhir: { create: resource }
+                      fhir: { create: {{create}} }
                 """),
             Context("OBSERVATION.a", ["OBSERVATION.a"]));
 
         var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z"), Event("2024-02-15T11:00:00Z"))));
         Engine.EngineFixtures.Resources(result.Value.ShouldNotBeNull()).Count.ShouldBe(2);
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("", "fhir: { create: event }", FhirConnectIssueCodes.InvalidValue, "/preprocessor/hierarchy/split/fhir/create")]
+    [InlineData("", "fhir: { create: resources }", FhirConnectIssueCodes.InvalidValue, "/preprocessor/hierarchy/split/fhir/create")]
+    [InlineData("", "fhir: {}", FhirConnectIssueCodes.MissingKey, "/preprocessor/hierarchy/split/fhir")]
+    [InlineData("", "fhir: { unique: [route] }", FhirConnectIssueCodes.MissingKey, "/preprocessor/hierarchy/split/fhir")]
+    [InlineData("  unidirectional: 'openehr->fhir'", "fhir: { create: event }", FhirConnectIssueCodes.InvalidValue, "/preprocessor/hierarchy/split/fhir/create")]
+    [InlineData("  unidirectional: 'openehr->fhir'", "openehr: { create: event }", FhirConnectIssueCodes.MissingKey, "/preprocessor/hierarchy/split")]
+    public void GivenAForwardSplitThatCannotCreateResources_WhenReading_ThenItIsRejectedAtTheSplit(string spec, string split, string code, string field)
+    {
+        var issue = Read((spec.Length == 0 ? ModelHeader : ModelHeaderWithSpec(spec)) + "\n" + $$"""
+            preprocessor:
+              hierarchy:
+                with: { fhir: '$resource', openehr: '$archetype/data[at0001]/events[at0002]' }
+                split:
+                  {{split}}
+            mappings: []
+            """).SingleIssue();
+
+        (issue.Severity, issue.Code, issue.Pointer).ShouldBe((FhirConnectIssueSeverity.Fatal, code, field));
+        issue.Line.ShouldBeGreaterThan(0);
+        issue.Column.ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public void GivenAForwardOnlyHierarchyWithoutAnySplit_WhenReading_ThenItIsRejectedAtTheHierarchy()
+    {
+        var issue = Read(ModelHeaderWithSpec("  unidirectional: 'openehr->fhir'") + "\n" + """
+            preprocessor:
+              hierarchy:
+                with: { fhir: '$resource', openehr: '$archetype/data[at0001]/events[at0002]' }
+            mappings: []
+            """).SingleIssue();
+
+        (issue.Severity, issue.Code, issue.Pointer, issue.Line).ShouldBe(
+            (FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.MissingKey, "/preprocessor/hierarchy", 11));
+    }
+
+    [Fact]
+    public void GivenAnObservationStartWhoseSplitCreatesEvents_WhenLoading_ThenItIsRejectedInsteadOfMappingTwoEventsToOneObservation()
+    {
+        var load = FhirConnectRepository.Load([
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status, """
+                preprocessor:
+                  hierarchy:
+                    with: { fhir: '$resource', openehr: '$archetype/data[at0001]/events[at0002]' }
+                    split:
+                      fhir: { create: event }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"])]);
+
+        AssertSingleFatal(load, FhirConnectIssueCodes.InvalidValue, ModelFile, "/preprocessor/hierarchy/split/fhir/create");
+    }
+
+    [Theory]
+    [InlineData("", "split:\n      openehr: { create: event }")]
+    [InlineData("", "")]
+    [InlineData("  unidirectional: 'fhir->openehr'", "split:\n      fhir: { create: event }")]
+    [InlineData("  unidirectional: 'fhir->openehr'", "split:\n      fhir: {}")]
+    [InlineData("  unidirectional: 'fhir->openehr'", "")]
+    public void GivenABidirectionalModelWithoutAForwardSplitOrAReverseOnlyModel_WhenReading_ThenTheHierarchyLoads(string spec, string split)
+    {
+        var result = Read((spec.Length == 0 ? ModelHeader : ModelHeaderWithSpec(spec)) + "\n" + $$"""
+            preprocessor:
+              hierarchy:
+                with: { fhir: '$resource', openehr: '$archetype/data[at0001]/events[at0002]' }
+                {{split}}
+            mappings: []
+            """);
+
+        result.Document.ShouldNotBeNull(string.Join("\n", result.Issues));
         result.Issues.ShouldBeEmpty();
     }
 
