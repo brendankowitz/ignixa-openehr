@@ -818,8 +818,9 @@ internal sealed partial class AqlSqlCompiler
                 $"{reference.T} = 3 AND {reference.V} {Symbol(op)} {Text(boolean.Value ? "true" : "false")}",
             AqlScalar.BooleanValue => throw new AqlNotSupportedException("A boolean can only be compared with = or !=."),
             AqlScalar.TextValue text => TextComparison(reference, op, Text(text.Value)),
-            AqlScalar.InstantValue instant => $"{reference.T} = 1 AND {IsInstantType(reference)} AND {OffsetShape(reference.V)} "
-                + $"AND TRY_CONVERT(datetimeoffset(7), {reference.V}, 127) {Symbol(op)} {Instant(instant.Value)}",
+            AqlScalar.InstantValue instant =>
+                $"(CASE WHEN {reference.T} = 1 AND {IsInstantType(reference)} THEN {ExactStoredInstant(reference.V)} END) "
+                + $"{Symbol(op)} {Instant(instant.Value)}",
             _ => throw new AqlNotSupportedException("Unsupported comparison operand."),
         };
         return Flag(test);

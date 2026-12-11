@@ -53,6 +53,12 @@ internal sealed partial class AqlSqlCompiler
 
     private static string IsPartial(ValueRef reference) => $"{reference.R} IN {PartialTypes}";
 
+    private static string ExactStoredInstant(string v) =>
+        $"(CASE WHEN {OffsetShape(v)} THEN CASE WHEN {v} COLLATE {Bin2} LIKE "
+        + $"N'%.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%' THEN "
+        + $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantPrecision, v)}) "
+        + $"ELSE TRY_CONVERT(datetimeoffset(7), {v}, 127) END END)";
+
     /// <summary>
     /// The chronological key of a stored DV_DATE_TIME: UTC at 100 ns, then the text key of the lexeme. Raises when the
     /// lexeme is not a complete instant with an offset.
@@ -60,8 +66,8 @@ internal sealed partial class AqlSqlCompiler
     private static string InstantKey(ValueRef reference)
     {
         string v = reference.V;
-        string instant = $"TRY_CONVERT(datetimeoffset(7), {v}, 127)";
-        string complete = $"{OffsetShape(v)} AND {instant} IS NOT NULL AND YEAR({instant}) BETWEEN 2 AND 9998";
+        string instant = ExactStoredInstant(v);
+        string complete = $"YEAR({instant}) BETWEEN 2 AND 9998";
         return $"(CASE WHEN {complete} THEN CONVERT(nvarchar({InstantKeyPrefixLength}), CONVERT(datetime2(7), SWITCHOFFSET({instant}, 0)), 121) + {TextKey(v)} "
             + $"ELSE {AqlUnsupportedValue.Raise(AqlUnsupportedValue.Instant, v)} END)";
     }
