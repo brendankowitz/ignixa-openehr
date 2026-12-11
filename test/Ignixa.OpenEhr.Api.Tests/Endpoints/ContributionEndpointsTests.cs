@@ -648,6 +648,8 @@ public sealed class ContributionEndpointsTests
     [InlineData("1.2.840.10003")]
     [InlineData("0826851c-c4c2-4d61-92b9-410fb8275ff0::Zq7Secret")]
     [InlineData("{0826851c-c4c2-4d61-92b9-410fb8275ff0}")]
+    [InlineData(" 0826851c-c4c2-4d61-92b9-410fb8275ff0")]
+    [InlineData("0826851c-c4c2-4d61-92b9-410fb8275ff0\t")]
     [InlineData("Zq7Secret")]
     [InlineData("")]
     public async Task GivenAContributionUidThatIsNotABareUuid_WhenPosted_Then400WithoutTheValue(string uid)
@@ -877,6 +879,9 @@ public sealed class ContributionEndpointsTests
     [InlineData("not-an-ehr/contribution/0826851c-c4c2-4d61-92b9-410fb8275ff0", "ehr_id is not a UUID.")]
     [InlineData("7d44b88c-4199-4bad-97dc-d78268e01398/contribution/Zq7Secret", "contribution_uid is not a UUID.")]
     [InlineData("7d44b88c-4199-4bad-97dc-d78268e01398/contribution/0826851c-c4c2-4d61-92b9-410fb8275ff0::ext", "contribution_uid is not a UUID.")]
+    [InlineData("7d44b88c-4199-4bad-97dc-d78268e01398/contribution/%200826851c-c4c2-4d61-92b9-410fb8275ff0", "contribution_uid is not a UUID.")]
+    [InlineData("7d44b88c-4199-4bad-97dc-d78268e01398/contribution/0826851c-c4c2-4d61-92b9-410fb8275ff0%20", "contribution_uid is not a UUID.")]
+    [InlineData("%207d44b88c-4199-4bad-97dc-d78268e01398/contribution/0826851c-c4c2-4d61-92b9-410fb8275ff0", "ehr_id is not a UUID.")]
     public async Task GivenAMalformedRouteIdentifier_WhenAContributionIsRead_Then400(string path, string error)
     {
         await using OpenEhrFactory factory = Factory();

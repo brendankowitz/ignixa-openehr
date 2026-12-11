@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Rm;
 
@@ -24,11 +25,22 @@ internal static class EhrRouteParameters
 
     /// <summary>
     /// Reads a UUID in its canonical hyphenated form (<c>8-4-4-4-12</c> hexadecimal digits, either case), the form this
-    /// server writes EHR ids and versioned object uids in; braces, parentheses and the undelimited form are refused, so
-    /// one identifier has one spelling.
+    /// server writes EHR ids and versioned object uids in; braces, parentheses, the undelimited form and surrounding
+    /// whitespace are refused, so one identifier has one spelling.
     /// </summary>
     public static OpenEhrResult<Guid> Uuid(string value, string name) =>
-        Guid.TryParseExact(value, "D", out Guid uuid) ? uuid : new OpenEhrProblem.Invalid([$"{name} is not a UUID."]);
+        TryParseUuid(value, out Guid uuid) ? uuid : new OpenEhrProblem.Invalid([$"{name} is not a UUID."]);
+
+    /// <summary>Whether <paramref name="value"/> is a UUID in exactly its canonical hyphenated form (see <see cref="Uuid"/>).</summary>
+    public static bool TryParseUuid([NotNullWhen(true)] string? value, out Guid uuid)
+    {
+        // Guid.TryParseExact trims leading and trailing whitespace even for an exact format; the "D" form is 36
+        // characters, so the length check leaves nothing to trim.
+        const int CanonicalLength = 36;
+        uuid = default;
+
+        return value is { Length: CanonicalLength } && Guid.TryParseExact(value, "D", out uuid);
+    }
 
     /// <summary>Reads an OBJECT_VERSION_ID (<c>object_id::creating_system_id::version_tree_id</c>).</summary>
     public static OpenEhrResult<ObjectVersionId> Version(string value, string name) =>

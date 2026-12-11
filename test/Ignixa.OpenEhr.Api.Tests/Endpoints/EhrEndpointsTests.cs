@@ -133,6 +133,9 @@ public sealed class EhrEndpointsTests
     [InlineData("PUT", "not-a-uuid")]
     [InlineData("PUT", "7d44b88c41994bad97dcd78268e01398")]
     [InlineData("GET", "{7d44b88c-4199-4bad-97dc-d78268e01398}")]
+    [InlineData("GET", " 7d44b88c-4199-4bad-97dc-d78268e01398")]
+    [InlineData("PUT", "7d44b88c-4199-4bad-97dc-d78268e01398 ")]
+    [InlineData("GET", "\t7d44b88c-4199-4bad-97dc-d78268e01398\n")]
     public async Task GivenAnEhrIdThatIsNotAUuid_WhenAddressed_Then400(string method, string ehrId)
     {
         await using OpenEhrFactory factory = Factory();

@@ -145,10 +145,10 @@ table on `OpenEhrProblem` through `OpenEhrProblemResults`.
   EHR_STATUS version uid, as the spec's 1.1 schema has it) and `time_created`. Only the `return=identifier` body
   (`ResourceIdentifier`, the spec's `Identifier` schema) is not an RM type.
 - **Route identifiers.** `ehr_id`, a versioned object uid (`PUT` composition, `versioned_composition`) and a
-  `contribution_uid` must be a
-  UUID in its canonical hyphenated form (else 400, naming the parameter); a version uid (`ehr_status/{version_uid}`,
-  `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400). `uid_based_id` on the composition read
-  is passed on as text: the Application reads either form.
+  `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it (no braces, and no
+  surrounding whitespace, so `%20` before or after it is refused too; else 400, naming the parameter); a version uid
+  (`ehr_status/{version_uid}`, `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400).
+  `uid_based_id` on the composition read is passed on as text: the Application reads either form.
 - **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body
   (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
   anything reaches Medino. `version_at_time` is read only where the spec declares it: on
@@ -164,8 +164,9 @@ The body is the spec's `NewContribution`, read as strictly as `OpenEhrJson` read
 a JSON object with only the spec's attributes, each at most once (`null` is absent), every RM value in it read by
 `OpenEhrJson` at its static type.
 
-- `uid` (optional): a HIER_OBJECT_ID whose value is a bare UUID (else 400, `uid is not a contribution uid ...`, without
-  the value); none, and the server mints one. `versions` and `audit` are required (400 when absent).
+- `uid` (optional): a HIER_OBJECT_ID whose value is a bare UUID in the canonical form route identifiers take (else 400,
+  `uid is not a contribution uid ...`, without the value); none, and the server mints one. `versions` and `audit` are
+  required (400 when absent).
 - **Versions bound.** More than `Api:MaxContributionVersions` versions is 400 `versions has more than N items.`, checked
   first once the body is read within `Api:MaxJsonBodyBytes` (an over-limit body is 413 and never counted): a single
   reader pass counts every root `versions` array (escaped or repeated names included) and stops at the

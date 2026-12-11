@@ -191,7 +191,7 @@ internal sealed class ContributionRequest
                     return null;
                 }
 
-                if (!Guid.TryParseExact(hierObjectId.Value, "D", out Guid parsed))
+                if (!EhrRouteParameters.TryParseUuid(hierObjectId.Value, out Guid parsed))
                 {
                     Fail(Invalid("uid is not a contribution uid (a HIER_OBJECT_ID whose value is a UUID)."));
                     return null;

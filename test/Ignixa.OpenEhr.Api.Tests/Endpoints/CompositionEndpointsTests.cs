@@ -732,6 +732,8 @@ public sealed class CompositionEndpointsTests
     [InlineData("versioned_composition/not-a-uuid", "versioned_object_uid is not a UUID.")]
     [InlineData("versioned_composition/not-a-uuid/revision_history", "versioned_object_uid is not a UUID.")]
     [InlineData("versioned_composition/not-a-uuid/version", "versioned_object_uid is not a UUID.")]
+    [InlineData("versioned_composition/%208849182c-82ad-4088-a07f-48ead4180515", "versioned_object_uid is not a UUID.")]
+    [InlineData("versioned_composition/8849182c-82ad-4088-a07f-48ead4180515%20/version", "versioned_object_uid is not a UUID.")]
     [InlineData("versioned_composition/8849182c-82ad-4088-a07f-48ead4180515/version/x", "version_uid is not a version uid (object_id::creating_system_id::version_tree_id).")]
     public async Task GivenAMalformedVersionedCompositionRoute_WhenRead_Then400(string path, string error)
     {
