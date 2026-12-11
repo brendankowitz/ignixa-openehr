@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Text.Json;
+using Ignixa.OpenEhr.Aql;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Domain;
@@ -155,6 +156,20 @@ public sealed class ExecuteAqlQueryHandlerTests
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([expected]);
         expected.ShouldNotContain(Marker);
+        _executor.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAQueryWithSeveralIssues_WhenExecuting_ThenInvalidNamingThePositionOfTheFirstIssueOnly()
+    {
+        // Two undefined variables, at columns 8 and 27: the parser reports both, in this order.
+        const string TwoIssues = "SELECT zqfirst/uid/value, zqsecond/uid/value FROM EHR e";
+        AqlParseResult parsed = AqlParser.Parse(TwoIssues);
+        parsed.Issues.Select(issue => (issue.Position.Line, issue.Position.Column)).ShouldBe([(1, 8), (1, 27)]);
+
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(TwoIssues);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["The AQL query is not valid (line 1, column 8)."]);
         _executor.ReceivedCalls().ShouldBeEmpty();
     }
 
