@@ -237,15 +237,22 @@ public sealed class FhirBundleBuilder
     // members are read: below them the input is past the limit, which is why it was refused.
     private void RefuseUnfit(JsonObject resource, FhirWriteOrigin origin, string? logicalId, string? fullUrl, WriteFailure refusal)
     {
-        string? type, id;
+        // The claims are read as the projection would admit them: a CLR char or Uri id names the same target as its text.
+        string? type = null, id = null;
+        bool readable;
         try
         {
-            type = LocalReferenceIntegrity.StringField(resource, "resourceType");
-            id = LocalReferenceIntegrity.StringField(resource, "id");
+            readable = SuppliedResourceProjection.TryReadWireString(resource["resourceType"], out type)
+                && SuppliedResourceProjection.TryReadWireString(resource["id"], out id);
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException)
         {
-            // Duplicate root members, or a root property name that is not well-formed UTF-16: the claims cannot be
+            readable = false;
+        }
+
+        if (!readable)
+        {
+            // Duplicate root members, or a root name, type or id without a faithful wire form: the claims cannot be
             // read. Never prune with an unknown claim set; withhold the Bundle as for too many claims.
             _issues.Add(refusal.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.resource"));
             _withheld = true;

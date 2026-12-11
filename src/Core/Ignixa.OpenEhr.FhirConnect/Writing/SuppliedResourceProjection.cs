@@ -161,6 +161,56 @@ internal sealed partial class SuppliedResourceProjection(FhirWriteOrigin origin,
     /// <summary>Copies a resource that <see cref="Unfit"/> accepted.</summary>
     public JsonObject CopyResource(JsonObject input) => CopyObject(input, null, "Resource", false, out _);
 
+    /// <summary>
+    /// Reads a supplied value as JSON string text in the wire form the projection admits it in (a CLR <c>char</c> or
+    /// <c>Uri</c> as its serialized text), without the projection. <paramref name="text"/> is null for a value that is
+    /// not a string. Returns false when the value has no faithful wire form, so it cannot be known what it names.
+    /// </summary>
+    public static bool TryReadWireString(JsonNode? value, out string? text)
+    {
+        text = null;
+        if (value is not JsonValue scalar)
+        {
+            return true;
+        }
+
+        try
+        {
+            if (scalar.TryGetValue<JsonElement>(out var element))
+            {
+                text = element.ValueKind == JsonValueKind.String ? element.GetString() : null;
+                return true;
+            }
+
+            if (scalar.TryGetValue(out text))
+            {
+                return PrimitiveText.IsWellFormedUtf16(text);
+            }
+
+            if (scalar.TryGetValue<char>(out var character) && char.IsSurrogate(character))
+            {
+                return false; // A lone surrogate is written as U+FFFD, a different text.
+            }
+
+            if (PrimitiveText.IsNonFiniteNumber(scalar))
+            {
+                return true; // A number, not text, though it has no wire form either.
+            }
+
+            if (scalar.GetValueKind() == JsonValueKind.String)
+            {
+                text = JsonNode.Parse(scalar.ToJsonString())!.GetValue<string>();
+            }
+
+            return true;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            text = null;
+            return false;
+        }
+    }
+
     // A null definition denotes a Resource-valued slot: only there is resourceType a discriminator.
     private JsonObject CopyObject(JsonObject input, string? definition, string path, bool inMetadata, out bool emptied)
     {
