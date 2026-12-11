@@ -15,7 +15,7 @@ public sealed class InMemoryAqlExecutorTests
     private static readonly IReadOnlyDictionary<string, object?> NoParameters = new Dictionary<string, object?>();
 
     [Fact]
-    public async Task GivenAnyQuery_WhenExecuted_ThenNotSupportedWithAReason()
+    public async Task GivenAnyQuery_WhenExecuted_ThenNotSupportedForTheWholeStoreWithAReason()
     {
         var executor = new InMemoryAqlExecutor();
         AqlQuery query = AqlParser.Parse("SELECT e/ehr_id/value FROM EHR e").Query.ShouldNotBeNull();
@@ -23,7 +23,10 @@ public sealed class InMemoryAqlExecutorTests
         AqlExecutionResult result = await executor.ExecuteAsync(
             new TenantId(1), query, NoParameters, null, null, CancellationToken.None);
 
-        result.ShouldBe(new AqlExecutionResult.NotSupported("AQL is not supported by the in-memory store."));
+        result.ShouldBe(new AqlExecutionResult.NotSupported("AQL is not supported by the in-memory store.")
+        {
+            Scope = AqlNotSupportedScope.Store,
+        });
     }
 
     [Fact]

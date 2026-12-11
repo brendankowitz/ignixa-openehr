@@ -30,4 +30,10 @@ public sealed record OpenEhrStoreSet(
     /// same store.
     /// </summary>
     public ITemplateSummaryStore? TemplateSummaries => Templates as ITemplateSummaryStore;
+
+    /// <summary>
+    /// Gets the AQL executor over the same store, or null when the DataLayer does not supply one; only a DataLayer that
+    /// runs <see cref="AqlExecutorContractTests"/> must set it.
+    /// </summary>
+    public IAqlExecutor? Aql { get; init; }
 }

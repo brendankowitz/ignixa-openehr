@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
@@ -79,6 +80,31 @@ public sealed class SqlServerTemplateStoreTests(SqlServerTestDatabases databases
         (await store.GetAsync(OtherTenant, "vitals", CancellationToken.None)).ShouldBeNull();
         (await store.ListAsync(OtherTenant, CancellationToken.None)).ShouldBeEmpty();
         (await store.AddAsync(OtherTenant, template, CancellationToken.None)).ShouldBeTrue();
+    }
+
+    [SqlServerFact]
+    public async Task GivenIdsWithDifferentSqlAndOrdinalOrder_WhenListingSummaries_ThenItUsesUtf16OrderWithoutSelectingOptXml()
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        ITemplateStore templates = new SqlServerOpenEhrStore(_ => database);
+        const string bmpId = "\uE000";
+        const string supplementaryId = "\U0001F600";
+        foreach (string id in new[] { bmpId, supplementaryId, "x\u0001", "x" })
+        {
+            (await templates.AddAsync(Tenant, new TemplateRecord(id, "<template/>", null, null, Created), CancellationToken.None))
+                .ShouldBeTrue();
+        }
+        ITemplateSummaryStore store = templates.ShouldBeAssignableTo<ITemplateSummaryStore>();
+
+        using var recorder = SqlCommandRecorder.Start(database);
+        IReadOnlyList<TemplateSummary> summaries = await store.ListSummariesAsync(Tenant, CancellationToken.None);
+
+        // SQL pads "x" with a space for comparison, so "x\u0001" sorts first in SQL but not in .NET.
+        // The leading surrogate U+D83D also sorts before U+E000, unlike a code-point comparison.
+        summaries.Select(summary => summary.TemplateId).ShouldBe(["x", "x\u0001", supplementaryId, bmpId]);
+        var (sql, _) = recorder.Commands.ShouldHaveSingleItem();
+        sql.ShouldStartWith("SELECT TemplateId, Concept, ArchetypeId, CreatedTimestamp", Case.Insensitive);
+        sql.ShouldNotContain("OptXml", Case.Insensitive);
     }
 
     [SqlServerFact]
