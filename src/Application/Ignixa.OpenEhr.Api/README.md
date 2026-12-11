@@ -105,7 +105,9 @@ tenant's templates is returned whatever they say. Supporting them is a tracked f
   `charset` of `Content-Type`, else the encoding the XML declaration names (read as ASCII; an encoding that could not
   have written that declaration is refused), else UTF-8. Invalid bytes, or an unknown or unsupported encoding (only
   .NET's built-in UTF-8/16/32, US-ASCII and ISO-8859-1 are supported), are 400 with a fixed message. Only then is the
-  text handed to `UploadTemplateCommand`, which stores it exactly.
+  text handed to `UploadTemplateCommand`, which stores it exactly. The declaration is looked for only at the start of
+  the body and only within its first 1,024 bytes (a real one is a few dozen); one whose encoding name ends later, after
+  that much whitespace, is not seen, so the body is read as UTF-8 and bytes that are not UTF-8 are 400.
 - **Read** (and `return=representation`). The stored text is served in the encoding its XML declaration names, with the
   encoding's standard name in the declaration and as the `charset` (an alias such as `latin1` or `ucs-2` is rewritten to
   `iso-8859-1` or `utf-16`; a standard name keeps its spelling). UTF-16 and UTF-32 in either byte order (`UTF-16BE`,
