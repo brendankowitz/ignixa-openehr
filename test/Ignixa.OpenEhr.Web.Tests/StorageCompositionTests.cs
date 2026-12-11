@@ -236,6 +236,8 @@ public sealed class StorageCompositionTests
         bound.CommandTimeout.ShouldBe(TimeSpan.FromSeconds(int.MaxValue));
     }
 
+    // TimeSpan.Parse would read a bare number ("30", "250") as days and "0:30" as minutes; the time spans are
+    // [d.]hh:mm:ss[.fffffff] only.
     [Theory]
     [InlineData("MaxConcurrentQueries", "0", "OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries must be a positive integer.")]
     [InlineData("MaxConcurrentQueriesPerTenant", "-1", "OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueriesPerTenant must be a positive integer.")]
@@ -248,6 +250,9 @@ public sealed class StorageCompositionTests
     [InlineData("MaxResultBytes", "0", "OpenEhr:Storage:SqlServer:Aql:MaxResultBytes must be a positive integer.")]
     [InlineData("AdmissionWaitTimeout", "00:00:00", "OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout must be a positive time span (for example 00:00:00.250).")]
     [InlineData("AdmissionWaitTimeout", "-00:00:01", "OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout must be a positive time span (for example 00:00:00.250).")]
+    [InlineData("AdmissionWaitTimeout", "250", "OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout must be a positive time span (for example 00:00:00.250).")]
+    [InlineData("CommandTimeout", "30", "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]
+    [InlineData("CommandTimeout", "0:30", "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]
     [InlineData("CommandTimeout", Secret, "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]
     [InlineData("CommandTimeout", "24855.03:14:08", "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]
     [InlineData("MaxRow", "5", "OpenEhr:Storage:SqlServer:Aql:MaxRow is not a setting of OpenEhr:Storage:SqlServer:Aql.")]
