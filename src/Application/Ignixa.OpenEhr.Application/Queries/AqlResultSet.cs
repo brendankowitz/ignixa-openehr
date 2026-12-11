@@ -1,0 +1,22 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Domain.Aql;
+
+namespace Ignixa.OpenEhr.Application.Queries;
+
+/// <summary>
+/// The answer to <see cref="ExecuteAqlQuery"/>, from which a RESULT_SET is written. <paramref name="Q"/> is the query
+/// text as received; <paramref name="Columns"/> and <paramref name="Rows"/> are the executor's immutable lists, one row
+/// per list aligned with the columns, already sliced by the REST paging and never truncated; <paramref name="Offset"/>
+/// and <paramref name="Fetch"/> are the REST paging as requested; <paramref name="Created"/> is when the result was
+/// produced, in whole milliseconds.
+/// </summary>
+public sealed record AqlResultSet(
+    string Q,
+    IReadOnlyList<AqlResultColumn> Columns,
+    IReadOnlyList<IReadOnlyList<object?>> Rows,
+    int? Offset,
+    int? Fetch,
+    DateTimeOffset Created);

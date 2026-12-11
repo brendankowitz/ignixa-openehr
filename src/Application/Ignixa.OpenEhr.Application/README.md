@@ -1,0 +1,41 @@
+# Ignixa.OpenEhr.Application
+
+The server's application layer: Medino requests and their handlers over the Domain ports (see AGENTS.md and ADR 2612).
+Every handler returns an `OpenEhrResult<T>`; `OpenEhrProblem` documents the HTTP status of each problem per endpoint.
+
+## AQL execution
+
+`ExecuteAqlQuery` serves ITS-REST `GET /query/aql` and `POST /query/aql` (`q`, `query_parameters`, `offset`, `fetch`,
+`ehr_id`). Its handler, in order:
+
+1. refuses a negative `offset` or `fetch`;
+2. parses `q` with the Core AQL parser (`Ignixa.OpenEhr.Aql`);
+3. when `ehr_id` is given, requires a FROM that starts with an EHR naming no EHR id of its own (binding over an explicit
+   one would replace the author's filter), requires that EHR to exist in the tenant, and binds it as an implicit
+   `ehr_id/value` predicate;
+4. runs the query on the store's `IAqlExecutor`, passing `offset` and `fetch` through unchanged;
+5. maps the outcome:
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Rows | (none: `AqlResultSet`) | 200 | RESULT_SET |
+| Negative `offset` or `fetch` | `Invalid` | 400 | `offset and fetch must not be negative.` |
+| `q` does not parse (any issue kind) | `Invalid` | 400 | `The AQL query is not valid (line L, column C).`, from the first issue; `The AQL query is not valid.` if it has no position |
+| `ehr_id` with a FROM that is not an EHR, or names an EHR id | `Invalid` | 400 | `ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.` |
+| `ehr_id` is not an EHR of the tenant | `EhrNotFound` | 404 | (the Api's) |
+| Executor `NotSupported`, scope `Query` | `Invalid` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
+| Executor `NotSupported`, scope `Store` (the in-memory store) | `NotSupported` | 501 | `This server's storage does not execute AQL queries.` |
+| Executor `Busy` (admission refused) | `ServiceUnavailable` | 503 | `The server cannot run the query now; retry later.` |
+
+Every text is fixed. None quotes the query, a parameter name or value, the parser's issue message, the executor's
+`NotSupported` reason or the tenant: all of these can carry submitted values, so they are never surfaced.
+
+**Deviation from ADR 2612 §7.** The ADR says input outside the subset "is rejected with a 400 that names the construct".
+The handler answers a 400 with one fixed sentence instead, because the parser's messages and the executor's reasons can
+quote identifiers, literals and parameter values from the query. Naming the construct safely needs typed reason codes
+from the parser and the executor; F97 adds them, and the sentence can then name the construct from the code.
+
+**Paging.** The query's own `LIMIT`/`OFFSET` select a window of rows; the REST `offset` and `fetch` slice that window
+(`offset` rows of the window are skipped, then at most `fetch` are returned). The executor does the slicing; the handler
+neither slices nor truncates. The SQL Server executor caps a result at 1,000 rows and 8 MiB, and answers a result above
+either cap as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
