@@ -168,6 +168,34 @@ public sealed class GetCompositionHandlerTests
         atTime.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
     }
 
+    public static TheoryData<string> ExtendedUuidRootSpellings() => new() { "nLower", "nUpper", "dLower" };
+
+    [Theory]
+    [MemberData(nameof(ExtendedUuidRootSpellings))]
+    public async Task GivenExtendedHierObjectIdWithUuidRoot_WhenGetting_ThenNotFound(string spelling)
+    {
+        (EhrView ehr, VersionView first, _) = await CreateTwoVersionsAsync();
+        string root = Spell(Guid.Parse(first.Uid.ObjectIdPart), spelling);
+
+        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, $"{root}::some.ext");
+
+        result.IsSuccess.ShouldBeFalse();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>().Message.ShouldBe("The EHR has no composition with this uid.");
+    }
+
+    [Fact]
+    public async Task GivenExtendedHierObjectIdWithBracedUuidRoot_WhenGetting_ThenInvalid()
+    {
+        (EhrView ehr, VersionView first, _) = await CreateTwoVersionsAsync();
+        string root = Spell(Guid.Parse(first.Uid.ObjectIdPart), "braced");
+
+        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, $"{root}::some.ext");
+
+        result.IsSuccess.ShouldBeFalse();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
+            ["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."]);
+    }
+
     [Fact]
     public async Task GivenVersionedObjectIdWithAnExtensionAndAnUnknownEhr_WhenGetting_ThenEhrNotFound()
     {

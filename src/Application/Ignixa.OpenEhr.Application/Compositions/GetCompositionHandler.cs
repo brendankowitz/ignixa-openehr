@@ -57,7 +57,9 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
     // server mints composition uids as UUIDs without an extension, so a well-formed HIER_OBJECT_ID with a UUID root and
     // an extension (uuid::ext) is a uid that cannot exist here, which is "not found" (like a version uid whose object
     // id is not a D-form UUID), never the composition its root names. Both are carried as a null object uid, so the
-    // EHR is still checked first.
+    // EHR is still checked first. In particular, an extended HIER_OBJECT_ID whose root is a UUID in D or N form
+    // names nothing this server can store, so after the EHR check its null selector yields NotFound; a bare N-form uid
+    // remains Invalid because UuidText accepts only D form.
     private static OpenEhrResult<CompositionId> Parse(string uidBasedId)
     {
         ArgumentNullException.ThrowIfNull(uidBasedId);
@@ -73,7 +75,9 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
             return new CompositionId(objectUid, null);
         }
 
-        if (HierObjectId.TryParse(uidBasedId, out HierObjectId? hierId) && hierId.Extension is not null && UuidText.TryParse(hierId.Root, out _))
+        if (HierObjectId.TryParse(uidBasedId, out HierObjectId? hierId)
+            && hierId.Extension is not null
+            && IsUuidRoot(hierId.Root))
         {
             return new CompositionId(null, null);
         }
@@ -81,6 +85,10 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
         return new OpenEhrProblem.Invalid(
             ["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."]);
     }
+
+    private static bool IsUuidRoot(string root) =>
+        (root.Length == 36 && Guid.TryParseExact(root, "D", out _))
+        || (root.Length == 32 && Guid.TryParseExact(root, "N", out _));
 
     private sealed record CompositionId(Guid? ObjectUid, ObjectVersionId? VersionUid);
 }
