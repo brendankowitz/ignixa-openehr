@@ -23,7 +23,8 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// The ad-hoc AQL endpoints of the Query API (ITS-REST 1.1.0, specifications-ITS-REST commit
 /// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>query-validation.openapi.yaml</c>). Mapped only when
 /// <see cref="OpenEhrAqlOptions.Enabled"/>. Canonical JSON only; the answer is the RESULT_SET
-/// (<see cref="AqlResultSetContent"/>) or the handler's problem.
+/// (<see cref="AqlResultSetContent"/>) or the handler's problem. The first check that fails is the answer: the request
+/// (query string or body, <see cref="AqlQueryRequest"/>), then <c>ehr_id</c>; nothing reaches Medino before both pass.
 /// </summary>
 internal static class QueryEndpoints
 {
@@ -31,11 +32,12 @@ internal static class QueryEndpoints
     private const string QuerySegment = "query";
     private const string AqlSegment = "aql";
 
-    /// <summary>Maps <c>GET /query/aql</c>.</summary>
+    /// <summary>Maps <c>GET /query/aql</c> and <c>POST /query/aql</c>.</summary>
     public static void MapQueryEndpoints(this RouteGroupBuilder group)
     {
         string route = $"/{QuerySegment}/{AqlSegment}";
         group.MapGet(route, ExecuteGetAsync).WithOpenEhrMediaTypes([], [Json]);
+        group.MapPost(route, ExecutePostAsync).WithOpenEhrMediaTypes([Json], [Json]);
     }
 
     // The query string carries the request; the RESULT_SET's _href is the request's path and query under the openEHR base
@@ -56,6 +58,26 @@ internal static class QueryEndpoints
         string href = OpenEhrLocation.For(context, QuerySegment, AqlSegment) + context.Request.QueryString.ToUriComponent();
 
         return await ExecuteAsync(context.Request, request.Value, tenant, mediator, href, cancellationToken);
+    }
+
+    // The body is read within Api:MaxJsonBodyBytes (413 over it) before it is parsed. The spec gives _href to the GET
+    // endpoint only ("URL of the executed query (only for GET endpoint)"), so the POST RESULT_SET has none.
+    private static async Task<IResult> ExecutePostAsync(
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        IOptions<OpenEhrAqlOptions> options,
+        IOptions<OpenEhrApiOptions> apiOptions,
+        CancellationToken cancellationToken)
+    {
+        byte[] body = await OpenEhrJsonContent.ReadBodyAsync(context.Request, apiOptions.Value, cancellationToken);
+        OpenEhrResult<AqlQueryRequest> request = AqlQueryRequest.FromBody(body, options.Value);
+        if (!request.IsSuccess)
+        {
+            return Problem(request.Problem);
+        }
+
+        return await ExecuteAsync(context.Request, request.Value, tenant, mediator, href: null, cancellationToken);
     }
 
     private static async Task<IResult> ExecuteAsync(

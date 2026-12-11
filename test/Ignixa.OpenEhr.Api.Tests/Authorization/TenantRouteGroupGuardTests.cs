@@ -110,7 +110,7 @@ public sealed class TenantRouteGroupGuardTests
     public async Task GivenAqlEnabled_WhenTheWebHostMapsItsEndpoints_ThenTheQueryEndpointsAreMappedUnderBothBasesAndGuarded()
     {
         await using OpenEhrFactory factory = EveryGroupMapped("SingleTenant");
-        string[] expected = ["GET /query/aql"];
+        string[] expected = ["GET /query/aql", "POST /query/aql"];
 
         (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
 

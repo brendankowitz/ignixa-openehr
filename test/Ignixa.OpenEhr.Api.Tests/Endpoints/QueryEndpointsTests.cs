@@ -24,6 +24,8 @@ public sealed class QueryEndpointsTests
     private const string StoreExecutesNoAql = "This server's storage does not execute AQL queries.";
     private const string NotExecutable = "The AQL query uses a construct, value or result size this server cannot execute.";
     private const string Busy = "The server cannot run the query now; retry later.";
+    private const string NotJsonObject = "The request body is not a JSON object.";
+    private const string UnknownAttribute = "The request body has an attribute other than q, offset, fetch and query_parameters.";
     private static readonly string EncodedQuery = Uri.EscapeDataString(Query);
 
     private readonly ManualClock _clock = new(DateTimeOffset.Parse("2026-12-11T01:02:03.0045+00:00", CultureInfo.InvariantCulture));
@@ -67,9 +69,12 @@ public sealed class QueryEndpointsTests
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage get = await client.SendJsonAsync(HttpMethod.Get, $"{basePath}/query/aql?q={EncodedQuery}");
+        using HttpResponseMessage post = await client.SendJsonAsync(HttpMethod.Post, $"{basePath}/query/aql", $$"""{"q":"{{Query}}"}""");
 
         (await get.ShouldBeOpenEhrErrorAsync(501)).ShouldBe(StoreExecutesNoAql);
-        _requests.ShouldHaveSingleItem().ShouldBeOfType<ExecuteAqlQuery>();
+        (await post.ShouldBeOpenEhrErrorAsync(501)).ShouldBe(StoreExecutesNoAql);
+        _requests.Count.ShouldBe(2);
+        _requests.ShouldAllBe(request => request is ExecuteAqlQuery);
     }
 
     [Fact]
@@ -344,6 +349,7 @@ public sealed class QueryEndpointsTests
 
     [Theory]
     [InlineData("GET")]
+    [InlineData("POST")]
     public async Task GivenAnAcceptWithoutJson_WhenTheQueryRouteIsCalled_Then406AndNothingIsSent(string method)
     {
         await using OpenEhrFactory factory = Enabled(FakeAqlExecutor.Rows());
@@ -356,6 +362,190 @@ public sealed class QueryEndpointsTests
             Header("Accept", "application/xml"));
 
         await response.ShouldBeOpenEhrErrorAsync(406);
+        _requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenRows_WhenPostWithPagingAndParameters_Then200WithTheResultSetWithoutHref()
+    {
+        FakeAqlExecutor executor = FakeAqlExecutor.Rows("a");
+        await using OpenEhrFactory factory = Enabled(executor);
+        using HttpClient client = factory.CreateClient();
+        string body = $$$"""
+            {"q":"{{{Query}}}","offset":0,"fetch":5,
+             "query_parameters":{"text":"at0.64","integer":140,"real":38.50,"big":1e400,"yes":true,"no":false,"none":null}}
+            """;
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Post, "/tenant/1/openehr/v1/query/aql", body);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.ToString().ShouldBe("application/json; charset=utf-8");
+        (await response.Content.ReadAsStringAsync()).ShouldBe(
+            """{"meta":{"_type":"RESULT_SET","_created":"2026-12-11T01:02:03.004Z","_generator":"Ignixa openEHR","fetch":5,"offset":0,"resultsize":1,"_schema_version":"1.1.0"},"q":"SELECT e/ehr_id/value AS id FROM EHR e","columns":[{"name":"id","path":"/ehr_id/value"}],"rows":[["a"]]}""");
+        FakeAqlExecutor.Call call = executor.Calls.ShouldHaveSingleItem();
+        (call.Offset, call.Fetch).ShouldBe((0, 5));
+        IReadOnlyDictionary<string, object?> parameters = call.Parameters;
+        parameters.Keys.ShouldBe(["text", "integer", "real", "big", "yes", "no", "none"], ignoreOrder: true);
+        parameters["text"].ShouldBe("at0.64");
+        ((JsonElement)parameters["integer"]!).GetRawText().ShouldBe("140");
+        ((JsonElement)parameters["real"]!).GetRawText().ShouldBe("38.50");
+        ((JsonElement)parameters["big"]!).GetRawText().ShouldBe("1e400");
+        parameters["yes"].ShouldBe(true);
+        parameters["no"].ShouldBe(false);
+        parameters["none"].ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenNullOptionalAttributes_WhenPost_ThenTheyAreAbsent()
+    {
+        FakeAqlExecutor executor = FakeAqlExecutor.Rows();
+        await using OpenEhrFactory factory = Enabled(executor);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Post, "/openehr/v1/query/aql", $$"""{"q":"{{Query}}","offset":null,"fetch":null,"query_parameters":null}""");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        FakeAqlExecutor.Call call = executor.Calls.ShouldHaveSingleItem();
+        (call.Offset, call.Fetch).ShouldBe((null, null));
+        call.Parameters.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAnEhrIdInThePostUrlOrHeader_WhenPost_ThenTheQueryIsScopedToThatEhr()
+    {
+        FakeAqlExecutor executor = FakeAqlExecutor.Rows();
+        await using OpenEhrFactory factory = Enabled(executor);
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await client.CreateEhrAsync();
+        string body = $$"""{"q":"{{Query}}"}""";
+
+        using HttpResponseMessage byQuery = await client.SendJsonAsync(HttpMethod.Post, $"/openehr/v1/query/aql?ehr_id={ehrId}", body);
+        using HttpResponseMessage byHeader = await client.SendJsonAsync(HttpMethod.Post, "/openehr/v1/query/aql", body, Header("openehr-ehr-id", ehrId));
+        using HttpResponseMessage both = await client.SendJsonAsync(
+            HttpMethod.Post, $"/openehr/v1/query/aql?ehr_id={ehrId}", body, Header("openehr-ehr-id", ehrId));
+
+        byQuery.StatusCode.ShouldBe(HttpStatusCode.OK);
+        byHeader.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await both.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(["ehr_id is given more than once."]);
+        _requests.OfType<ExecuteAqlQuery>().Select(request => request.EhrId).ShouldBe([Guid.Parse(ehrId), Guid.Parse(ehrId)]);
+        executor.Calls.ShouldAllBe(call => call.Query.From.EhrId != null);
+    }
+
+    public static TheoryData<string, string> MalformedBodies => new()
+    {
+        { string.Empty, NotJsonObject },
+        { " ", NotJsonObject },
+        { "[]", NotJsonObject },
+        { "\"Zq7Secret\"", NotJsonObject },
+        { "{\"q\":\"x\"", NotJsonObject },
+        { "{\"q\":\"x\"} {}", NotJsonObject },
+        { "{\"q\":\"x\",}", NotJsonObject },
+        { "{\"q\":\"x\"/*Zq7Secret*/}", NotJsonObject },
+        { "{\"q\":\"\\uD800\"}", NotJsonObject },
+        { "{\"\\uDC00\":1}", NotJsonObject },
+        { "{\"q\":\"x\",\"query_parameters\":{\"\\uD800\":1}}", NotJsonObject },
+        { "{\"q\":\"x\",\"query_parameters\":{\"a\":\"\\uDFFF\"}}", NotJsonObject },
+        { "{\"q\":\"x\",\"Zq7Secret\":1}", UnknownAttribute },
+        { "{\"q\":\"x\",\"ehr_id\":\"7d44b88c-4199-4bad-97dc-d78268e01398\"}", UnknownAttribute },
+        { "{\"Q\":\"x\"}", UnknownAttribute },
+        { "{\"q\":\"x\",\"q\":\"y\"}", "The request body has an attribute more than once." },
+        { "{\"q\":\"x\",\"q\":null}", "The request body has an attribute more than once." },
+        { "{}", "q is required." },
+        { "{\"q\":null}", "q is required." },
+        { "{\"q\":\"\"}", "q is required." },
+        { "{\"q\":1}", "q must be a string." },
+        { "{\"q\":[\"Zq7Secret\"]}", "q must be a string." },
+        { "{\"q\":\"x\",\"offset\":-1}", "offset must be a non-negative integer." },
+        { "{\"q\":\"x\",\"offset\":1.5}", "offset must be a non-negative integer." },
+        { "{\"q\":\"x\",\"offset\":1e2}", "offset must be a non-negative integer." },
+        { "{\"q\":\"x\",\"offset\":\"1\"}", "offset must be a non-negative integer." },
+        { "{\"q\":\"x\",\"fetch\":2147483648}", "fetch must be a non-negative integer." },
+        { "{\"q\":\"x\",\"fetch\":true}", "fetch must be a non-negative integer." },
+        { "{\"q\":\"x\",\"query_parameters\":[]}", "query_parameters must be a JSON object." },
+        { "{\"q\":\"x\",\"query_parameters\":\"Zq7Secret\"}", "query_parameters must be a JSON object." },
+        { "{\"q\":\"x\",\"query_parameters\":{\"a\":[1]}}", "A query_parameters value must be a string, number, boolean or null." },
+        { "{\"q\":\"x\",\"query_parameters\":{\"a\":{\"b\":1}}}", "A query_parameters value must be a string, number, boolean or null." },
+        { "{\"q\":\"x\",\"query_parameters\":{\"Zq7Secret\":1,\"Zq7Secret\":2}}", "query_parameters has a name more than once." },
+        { "{\"q\":\"x\",\"query_parameters\":{\"\":\"Zq7Secret\"}}", "A query parameter has no name." },
+    };
+
+    [Theory]
+    [MemberData(nameof(MalformedBodies))]
+    public async Task GivenAMalformedBody_WhenPost_Then400WithAFixedMessageAndNothingIsSent(string body, string error)
+    {
+        await using OpenEhrFactory factory = Enabled();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Post, "/openehr/v1/query/aql", body);
+
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe([error]);
+        (await response.Content.ReadAsStringAsync()).ShouldNotContain("Zq7Secret");
+        _requests.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0xFF })]
+    [InlineData(new byte[] { 0xC3, 0x28 })]
+    [InlineData(new byte[] { 0xED, 0xA0, 0x80 })]
+    public async Task GivenAStringThatIsNotUtf8_WhenPost_Then400AndNothingIsSent(byte[] invalid)
+    {
+        await using OpenEhrFactory factory = Enabled();
+        using HttpClient client = factory.CreateClient();
+        byte[] body = [.. "{\"q\":\"x\",\"query_parameters\":{\"a\":\""u8.ToArray(), .. invalid, .. "\"}}"u8.ToArray()];
+        using var content = new ByteArrayContent(body);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+
+        using HttpResponseMessage response = await client.PostAsync("/openehr/v1/query/aql", content);
+
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe([NotJsonObject]);
+        _requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenBodyValuesOverTheBounds_WhenPost_Then400NamingEachBoundAndNothingIsSent()
+    {
+        await using OpenEhrFactory factory = Enabled()
+            .WithSetting("OpenEhr:Api:Aql:MaxQueryLength", "38")
+            .WithSetting("OpenEhr:Api:Aql:MaxQueryParameters", "2")
+            .WithSetting("OpenEhr:Api:Aql:MaxQueryParameterValueLength", "9");
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage longQuery = await client.SendJsonAsync(HttpMethod.Post, "/openehr/v1/query/aql", $$"""{"q":"{{Query}} "}""");
+        using HttpResponseMessage manyParameters = await client.SendJsonAsync(
+            HttpMethod.Post, "/openehr/v1/query/aql", $$$"""{"q":"{{{Query}}}","query_parameters":{"a":1,"b":2,"c":3}}""");
+        using HttpResponseMessage longValue = await client.SendJsonAsync(
+            HttpMethod.Post, "/openehr/v1/query/aql", $$$"""{"q":"{{{Query}}}","query_parameters":{"a":"Zq7Secret1"}}""");
+
+        (await longQuery.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(["q is longer than 38 characters."]);
+        (await manyParameters.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(["query_parameters has more than 2 items."]);
+        (await longValue.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(["A query_parameters value is longer than 9 characters."]);
+        (await longValue.Content.ReadAsStringAsync()).ShouldNotContain("Zq7Secret");
+        _requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenABodyOverTheJsonBodyLimit_WhenPost_Then413AndNothingIsSent()
+    {
+        await using OpenEhrFactory factory = Enabled().WithSetting("OpenEhr:Api:MaxJsonBodyBytes", "16");
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Post, "/openehr/v1/query/aql", $$"""{"q":"{{Query}}"}""");
+
+        await response.ShouldBeOpenEhrErrorAsync(413);
+        _requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenABodyThatIsNotJson_WhenPost_Then415AndNothingIsSent()
+    {
+        await using OpenEhrFactory factory = Enabled();
+        using HttpClient client = factory.CreateClient();
+        using var content = new StringContent($$"""{"q":"{{Query}}"}""", System.Text.Encoding.UTF8, "text/plain");
+
+        using HttpResponseMessage response = await client.PostAsync("/openehr/v1/query/aql", content);
+
+        await response.ShouldBeOpenEhrErrorAsync(415);
         _requests.ShouldBeEmpty();
     }
 

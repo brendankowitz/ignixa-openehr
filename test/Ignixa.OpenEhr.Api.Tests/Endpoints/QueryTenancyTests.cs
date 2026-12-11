@@ -23,6 +23,7 @@ public sealed class QueryTenancyTests
     public static TheoryData<string, string?> Requests => new()
     {
         { "GET", null },
+        { "POST", $$"""{"q":"{{Query}}"}""" },
     };
 
     [Fact]
@@ -58,8 +59,11 @@ public sealed class QueryTenancyTests
 
         using HttpResponseMessage inTwo = await client.SendJsonAsync(HttpMethod.Get, $"{TenantTwo}/{Get}&ehr_id={ehrId}", null, token);
         using HttpResponseMessage inOne = await client.SendJsonAsync(HttpMethod.Get, $"{TenantOne}/{Get}&ehr_id={ehrId}", null, token);
+        using HttpResponseMessage postInTwo = await client.SendJsonAsync(
+            HttpMethod.Post, $"{TenantTwo}/query/aql", $$"""{"q":"{{Query}}"}""", token, Header("openehr-ehr-id", ehrId));
 
         (await inTwo.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR was not found.");
+        (await postInTwo.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR was not found.");
         inOne.StatusCode.ShouldBe(HttpStatusCode.OK);
         executor.Calls.ShouldHaveSingleItem().TenantId.ShouldBe(new TenantId(1));
     }
