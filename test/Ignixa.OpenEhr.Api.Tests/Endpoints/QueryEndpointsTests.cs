@@ -525,6 +525,24 @@ public sealed class QueryEndpointsTests
     }
 
     [Fact]
+    public async Task GivenANumberParameterLexemeLongerThanTheBound_WhenPost_Then400NamingTheBoundAndNothingIsSent()
+    {
+        await using OpenEhrFactory factory = Enabled()
+            .WithSetting("OpenEhr:Api:Aql:MaxQueryParameterValueLength", "9");
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Post,
+            "/openehr/v1/query/aql",
+            $$$"""{"q":"{{{Query}}}","query_parameters":{"a":1234567890}}""");
+
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(
+            ["A query_parameters value is longer than 9 characters."]);
+        (await response.Content.ReadAsStringAsync()).ShouldNotContain("1234567890");
+        _requests.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenABodyOverTheJsonBodyLimit_WhenPost_Then413AndNothingIsSent()
     {
         await using OpenEhrFactory factory = Enabled().WithSetting("OpenEhr:Api:MaxJsonBodyBytes", "16");

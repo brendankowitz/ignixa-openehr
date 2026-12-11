@@ -308,6 +308,11 @@ internal sealed class AqlQueryRequest
                     value = text;
                     break;
                 case JsonTokenType.Number:
+                    if (reader.ValueSpan.Length > options.MaxQueryParameterValueLength)
+                    {
+                        return QueryParameterValueTooLong(options);
+                    }
+
                     value = JsonElement.ParseValue(ref reader);
                     break;
                 case JsonTokenType.True or JsonTokenType.False:
@@ -409,9 +414,7 @@ internal sealed class AqlQueryRequest
 
         if (value is string text && text.Length > options.MaxQueryParameterValueLength)
         {
-            return Invalid(string.Create(
-                CultureInfo.InvariantCulture,
-                $"A query_parameters value is longer than {options.MaxQueryParameterValueLength} characters."));
+            return QueryParameterValueTooLong(options);
         }
 
         parameters.Add(name, value);
@@ -420,6 +423,11 @@ internal sealed class AqlQueryRequest
 
     private static OpenEhrProblem.Invalid TooManyParameters(OpenEhrAqlOptions options) =>
         Invalid(string.Create(CultureInfo.InvariantCulture, $"query_parameters has more than {options.MaxQueryParameters} items."));
+
+    private static OpenEhrProblem.Invalid QueryParameterValueTooLong(OpenEhrAqlOptions options) =>
+        Invalid(string.Create(
+            CultureInfo.InvariantCulture,
+            $"A query_parameters value is longer than {options.MaxQueryParameterValueLength} characters."));
 
     private static string GivenMoreThanOnce(string name) => $"{name} is given more than once.";
 
