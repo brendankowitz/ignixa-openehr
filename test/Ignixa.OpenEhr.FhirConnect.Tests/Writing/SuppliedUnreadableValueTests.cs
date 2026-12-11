@@ -42,11 +42,25 @@ public class SuppliedUnreadableValueTests
 
         var built = bundle.Build();
 
-        FhirJson.ToJson(built).ShouldBe("""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Observation","status":"final"}}]}""");
-        _session.Issues.Select(i => (i.Code, i.FhirPath)).ShouldBe([
-            (FhirConnectIssueCodes.FhirSchema, "Bundle.entry.resource"),
-            (FhirConnectIssueCodes.UnresolvedReference, "Observation.subject.reference"),
-        ]);
+        // Parsed text that cannot be transcoded also stops the bounded write that would establish the entry's claims
+        // without expanding its root, so the Bundle is withheld. A CLR value can only sit in objects already expanded,
+        // so the claims of such an entry are read and retire references to it.
+        if (input.StartsWith("escaped", StringComparison.Ordinal))
+        {
+            FhirJson.ToJson(built).ShouldBe("""{"resourceType":"Bundle","type":"collection"}""");
+            _session.Issues.Select(i => (i.Code, i.FhirPath)).ShouldBe([
+                (FhirConnectIssueCodes.FhirSchema, "Bundle.entry.resource"),
+                (FhirConnectIssueCodes.ResourceWithheld, "Bundle.entry"),
+            ]);
+        }
+        else
+        {
+            FhirJson.ToJson(built).ShouldBe("""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Observation","status":"final"}}]}""");
+            _session.Issues.Select(i => (i.Code, i.FhirPath)).ShouldBe([
+                (FhirConnectIssueCodes.FhirSchema, "Bundle.entry.resource"),
+                (FhirConnectIssueCodes.UnresolvedReference, "Observation.subject.reference"),
+            ]);
+        }
         _session.Issues.ShouldAllBe(i => i.Line == 3 && !i.Message.Contains("sample"));
     }
 

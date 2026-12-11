@@ -18,6 +18,10 @@ public class SuppliedSizeTests(ITestOutputHelper output)
 {
     private const int Limit = 16 * 1024 * 1024;
 
+    // A refused entry whose claims cannot be established withholds the Bundle.
+    private static readonly (string, string?)[] Withheld =
+        [(FhirConnectIssueCodes.FhirSchema, "Bundle.entry.resource"), (FhirConnectIssueCodes.ResourceWithheld, "Bundle.entry")];
+
     private readonly WriterSession _session = new();
 
     [Theory]
@@ -30,13 +34,12 @@ public class SuppliedSizeTests(ITestOutputHelper output)
         bundle.AddEntry(new JsonObject { ["resourceType"] = "Patient", ["id"] = "p", ["name"] = new JsonArray(new JsonObject { ["text"] = text }) }, WriterSession.Origin);
         bundle.AddEntry(JsonNode.Parse("""{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p"}}""")!.AsObject(), WriterSession.Origin);
 
-        var entries = bundle.Build()["entry"]!.AsArray();
+        var built = bundle.Build();
 
-        entries.Count.ShouldBe(larger ? 1 : 2);
-        entries[^1]!["resource"]!.AsObject().ContainsKey("subject").ShouldBe(!larger);
-        _session.Issues.Select(i => (i.Code, i.FhirPath)).ShouldBe(larger
-            ? [(FhirConnectIssueCodes.FhirSchema, "Bundle.entry.resource"), (FhirConnectIssueCodes.UnresolvedReference, "Observation.subject.reference")]
-            : []);
+        // Past the limit, reading its id would mean reading past the limit: its claims are not established, so the
+        // Bundle is withheld rather than pruned with a partial claim set.
+        built.ContainsKey("entry").ShouldBe(!larger);
+        _session.Issues.Select(i => (i.Code, i.FhirPath)).ShouldBe(larger ? Withheld : []);
     }
 
     [Fact]
@@ -48,7 +51,32 @@ public class SuppliedSizeTests(ITestOutputHelper output)
         bundle.AddEntry(new JsonObject { ["resourceType"] = "Patient", ["id"] = "p", ["name"] = new JsonArray(new JsonObject { ["text"] = text }) }, WriterSession.Origin);
 
         bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
-        _session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.resource");
+        _session.Issues.Select(i => (i.Code, i.FhirPath)).ShouldBe(Withheld);
+    }
+
+    [Fact]
+    public void GivenAParsedEntryWithMillionsOfRootMembers_WhenRefused_ThenItsClaimsAreNotRecoveredByExpandingItsRoot()
+    {
+        // Two million distinct root members (about 24 MB): looking up its id would materialize them all.
+        var json = new StringBuilder("{\"resourceType\":\"Patient\",\"id\":\"p\"");
+        for (var i = 0; i < 2_000_000; i++)
+        {
+            json.Append(",\"a").Append(i).Append("\":0");
+        }
+
+        var patient = JsonNode.Parse(json.Append('}').ToString())!.AsObject();
+        json.Clear();
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        _ = new FhirBundleBuilder([]).Build(); // Warm up outside the measured interval.
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        bundle.AddEntry(patient, WriterSession.Origin);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        output.WriteLine($"bytes={bytes}");
+        bytes.ShouldBeLessThan(4_000_000L);
+        bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        _session.Issues.Select(i => (i.Code, i.FhirPath)).ShouldBe(Withheld);
     }
 
     [Fact]
@@ -69,7 +97,7 @@ public class SuppliedSizeTests(ITestOutputHelper output)
         output.WriteLine($"bytes={bytes}");
         bytes.ShouldBeLessThan(4_000_000L);
         bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
-        _session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.resource");
+        _session.Issues.Select(i => (i.Code, i.FhirPath)).ShouldBe(Withheld);
     }
 
     [Fact]

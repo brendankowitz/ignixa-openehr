@@ -98,8 +98,9 @@ public class SuppliedDepthTests
         var bundle = new FhirBundleBuilder(_session.Issues);
         bundle.AddEntry(new JsonObject { ["resourceType"] = "Patient", ["extension"] = new JsonArray(leaf) }, WriterSession.Origin);
 
+        // Its claims would be read by writing it past the writer's own 1,000-level limit: they cannot be established.
         bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
-        _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirDepthLimit);
+        _session.Issues.Select(i => i.Code).ShouldBe([FhirConnectIssueCodes.FhirDepthLimit, FhirConnectIssueCodes.ResourceWithheld]);
     }
 
     [Fact]

@@ -253,7 +253,8 @@ public sealed class FhirBundleBuilder
         bool readable;
         try
         {
-            readable = SuppliedWireCheck.TryReadWireString(resource["resourceType"], out type)
+            readable = SuppliedWireCheck.RootReadable(resource)
+                && SuppliedWireCheck.TryReadWireString(resource["resourceType"], out type)
                 && SuppliedWireCheck.TryReadWireString(resource["id"], out id);
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException)
@@ -263,7 +264,8 @@ public sealed class FhirBundleBuilder
 
         if (!readable)
         {
-            // Duplicate root members, or a root name, type or id without a faithful wire form: the claims cannot be
+            // Claims that cannot be read with bounded work (an oversized, very deep or untranscodable parsed root),
+            // duplicate root members, or a root name, type or id without a faithful wire form: the claims cannot be
             // read. Never prune with an unknown claim set; withhold the Bundle as for too many claims.
             _issues.Add(refusal.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.resource"));
             _withheld = true;

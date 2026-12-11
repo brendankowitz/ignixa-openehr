@@ -21,6 +21,9 @@ internal static class SuppliedWireCheck
     /// </summary>
     internal const int MaxSuppliedJsonBytes = 16 * 1024 * 1024;
 
+    // The writer's default depth limit: recovering claims writes through the whole entry, recursively for programmatic nodes.
+    private const int MaxClaimRecoveryDepth = 1000;
+
     /// <summary>
     /// Returns why a supplied resource cannot be published as a top-level Bundle entry, or null.
     /// <list type="bullet">
@@ -37,6 +40,35 @@ internal static class SuppliedWireCheck
     /// caller, whose parse and expansion this check cannot bound.
     /// </summary>
     public static WriteFailure? Unfit(JsonObject resource) => Check(resource);
+
+    /// <summary>
+    /// Returns whether the root members of an entry <see cref="Unfit"/> refused can be read with bounded work, so that
+    /// its identity claims can be recovered. Reading a member of a parsed root that was never expanded expands all of
+    /// them, so they are read only when the whole entry writes within <see cref="MaxSuppliedJsonBytes"/> (and the
+    /// writer's own 1,000-level limit), which bounds that expansion, or when the write stopped at a CLR value: such a
+    /// value can only have been attached to objects that are already expanded, the root included. Otherwise (an
+    /// oversized or very deep entry, or parsed text that cannot be transcoded) the claims cannot be established.
+    /// </summary>
+    public static bool RootReadable(JsonObject resource)
+    {
+        var sink = new BoundedSink(MaxSuppliedJsonBytes);
+        using var writer = new Utf8JsonWriter(sink, new JsonWriterOptions { MaxDepth = MaxClaimRecoveryDepth });
+        try
+        {
+            resource.WriteTo(writer);
+            writer.Flush();
+            return sink.Written <= MaxSuppliedJsonBytes;
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or NotSupportedException)
+        {
+            // A CLR value the serializer refused (a non-finite number, an unsupported type, a cycle).
+            return !sink.Exceeded && writer.CurrentDepth < MaxClaimRecoveryDepth;
+        }
+        catch (InvalidOperationException)
+        {
+            return false; // Past the size or depth limit, or parsed text that cannot be transcoded.
+        }
+    }
 
     /// <summary>
     /// Reads a supplied value as JSON string text in the wire form the projection admits it in (a CLR <c>char</c> or
