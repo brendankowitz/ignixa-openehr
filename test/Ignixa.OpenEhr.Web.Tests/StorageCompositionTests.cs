@@ -134,6 +134,7 @@ public sealed class StorageCompositionTests
     [InlineData($"Server=a;Password={Secret};Connect Timeout=99999999999")]
     [InlineData($"Server=a;Password={Secret};Encrypt=maybe")]
     [InlineData($"Server=a;Password={Secret};Min Pool Size=10;Max Pool Size=1")]
+    [InlineData($"Server=a;Password={Secret};Context Connection=true")]
     public void GivenAMalformedConnectionString_WhenHostStarts_ThenFailsWithAFixedMessageThatEchoesNoPartOfIt(string connectionString)
     {
         using WebFactory factory = new WebFactory()

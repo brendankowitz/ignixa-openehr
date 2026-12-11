@@ -119,7 +119,9 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
 
     // SqlClient's parse errors quote the string ("Keyword not supported: 'x'.", "The input string 'x' was not in a correct
     // format."), so they are replaced by the caller's fixed message and never surface. The builder parses keywords and
-    // values; constructing a connection (which opens nothing) adds the checks across keywords, such as pool sizes.
+    // values; constructing a connection (which opens nothing) adds the checks across keywords, such as pool sizes. Every
+    // exception means malformed, whatever its type: SqlClient also refuses some keywords with an InvalidOperationException
+    // (Context Connection=true), and an exception that escaped here could carry the string to the logs.
     private static bool IsWellFormed(string connectionString)
     {
         try
@@ -129,7 +131,7 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
 
             return true;
         }
-        catch (Exception exception) when (exception is ArgumentException or FormatException or OverflowException)
+        catch (Exception)
         {
             return false;
         }
