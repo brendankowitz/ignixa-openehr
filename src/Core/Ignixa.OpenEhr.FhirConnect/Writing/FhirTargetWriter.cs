@@ -37,7 +37,7 @@ public sealed class FhirTargetWriter
     internal const int MaxJsonContainers = 64;
 
     // Bundle object, entry array, entry object.
-    private const int TopLevelEnclosingContainers = 3;
+    internal const int TopLevelEnclosingContainers = 3;
 
     // ... then the owning resource object and its contained array.
     private const int ContainedEnclosingContainers = 5;

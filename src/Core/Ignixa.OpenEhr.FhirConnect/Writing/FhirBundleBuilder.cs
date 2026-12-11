@@ -54,7 +54,8 @@ public sealed class FhirBundleBuilder
 
     /// <summary>
     /// Adds a built resource as the next entry; it is copied, so later changes by the caller do not show.
-    /// A resource with duplicate members at its root or malformed version metadata is omitted with an issue.
+    /// A resource with duplicate members at its root or malformed version metadata is omitted with an issue, as is one
+    /// nesting more JSON objects and arrays than a Bundle entry may (<see cref="FhirTargetWriter.MaxJsonContainers"/> in all).
     /// </summary>
     /// <param name="resource">The resource; it must carry <c>resourceType</c>.</param>
     /// <param name="origin">Positions issues about this entry.</param>
@@ -66,6 +67,12 @@ public sealed class FhirBundleBuilder
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(origin);
         EnsureOpen();
+        if (SuppliedResourceProjection.Unfit(resource) is { } refusal)
+        {
+            RefuseUnfit(resource, origin, logicalId, fullUrl, refusal);
+            return;
+        }
+
         var copy = new SuppliedResourceProjection(origin, _issues).CopyResource(resource);
         JsonNode? type;
         try
@@ -224,6 +231,36 @@ public sealed class FhirBundleBuilder
             _withheld = true;
             _issues.Add(WriteFailure.ResourceWithheld.ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
         }
+    }
+
+    // The entry is omitted before projection, but its identity still retires references to it. Only the root
+    // members are read: below them the input is past the limit, which is why it was refused.
+    private void RefuseUnfit(JsonObject resource, FhirWriteOrigin origin, string? logicalId, string? fullUrl, WriteFailure refusal)
+    {
+        string? type, id;
+        try
+        {
+            type = LocalReferenceIntegrity.StringField(resource, "resourceType");
+            id = LocalReferenceIntegrity.StringField(resource, "id");
+        }
+        catch (ArgumentException)
+        {
+            // Duplicate root members: the claims could only be enumerated by reading the input past the limit.
+            // Never prune with an unknown claim set; withhold the Bundle as for too many claims.
+            _issues.Add(refusal.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.resource"));
+            _withheld = true;
+            _issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "the identity claims of an entry past the nesting limit cannot be read; the Bundle is withheld")
+                .ToIssue(FhirConnectIssueSeverity.Error, origin, "Bundle.entry"));
+            return;
+        }
+
+        if (type is null)
+        {
+            throw new ArgumentException("The resource has no resourceType.", nameof(resource));
+        }
+
+        _issues.Add(refusal.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.resource"));
+        (_rejected ??= []).Add((type, logicalId ?? id, fullUrl));
     }
 
     private void ReportInvalidEntry(string problem, string path, FhirWriteOrigin origin) =>

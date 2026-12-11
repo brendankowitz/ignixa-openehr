@@ -12,6 +12,110 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// <summary>Copies only R4 wire properties, before any admission, label snapshot or reference collection.</summary>
 internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
 {
+    /// <summary>
+    /// Returns why a supplied resource cannot be published as a top-level Bundle entry, or null. Like the writer, it is
+    /// charged at its emitted depth: the Bundle object, entry array and entry object enclose it, and
+    /// <see cref="FhirJson"/> opens at most <see cref="FhirTargetWriter.MaxJsonContainers"/> containers. Every
+    /// container counts, known to R4 or not, including a duplicate-named object and a CLR value read in its wire form.
+    /// Iterative, and it reads nothing below the first container past the limit, so the projection (which recurses)
+    /// and the serializer only ever see bounded input.
+    /// </summary>
+    public static WriteFailure? Unfit(JsonObject resource)
+    {
+        Stack<(JsonNode Node, int Level)> pending = new([(resource, FhirTargetWriter.TopLevelEnclosingContainers + 1)]);
+        while (pending.TryPop(out var next))
+        {
+            var (node, level) = next;
+
+            // The containers this node may still open, itself included.
+            var allowed = FhirTargetWriter.MaxJsonContainers - level + 1;
+            switch (node)
+            {
+                case JsonValue scalar:
+                    JsonValueKind kind;
+                    try
+                    {
+                        kind = scalar.GetValueKind();
+                    }
+                    catch (JsonException)
+                    {
+                        // A CLR value nesting past the serializer's own default limit, or a cycle.
+                        return WriteFailure.SuppliedTooDeep;
+                    }
+                    catch (NotSupportedException)
+                    {
+                        return WriteFailure.Schema("a supplied value cannot be serialized as JSON, so this entry is omitted");
+                    }
+
+                    if (kind is JsonValueKind.Object or JsonValueKind.Array && (allowed < 1 || !WritesWithin(scalar, allowed)))
+                    {
+                        return WriteFailure.SuppliedTooDeep;
+                    }
+
+                    break;
+                case JsonArray array:
+                    if (allowed < 1)
+                    {
+                        return WriteFailure.SuppliedTooDeep;
+                    }
+
+                    foreach (var item in array)
+                    {
+                        if (item is not null)
+                        {
+                            pending.Push((item, level + 1));
+                        }
+                    }
+
+                    break;
+                case JsonObject obj:
+                    if (allowed < 1)
+                    {
+                        return WriteFailure.SuppliedTooDeep;
+                    }
+
+                    try
+                    {
+                        foreach (var (_, value) in obj)
+                        {
+                            if (value is not null)
+                            {
+                                pending.Push((value, level + 1));
+                            }
+                        }
+                    }
+                    catch (ArgumentException)
+                    {
+                        // Duplicate names: the object cannot be enumerated, but it can be written as parsed, within the limit.
+                        if (!WritesWithin(obj, allowed))
+                        {
+                            return WriteFailure.SuppliedTooDeep;
+                        }
+                    }
+
+                    break;
+            }
+        }
+
+        return null;
+
+        static bool WritesWithin(JsonNode node, int maxDepth)
+        {
+            try
+            {
+                using var writer = new Utf8JsonWriter(Stream.Null, new JsonWriterOptions { MaxDepth = maxDepth });
+                node.WriteTo(writer);
+                return true;
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
+            {
+                // The writer refuses a container past MaxDepth; the serializer reports a CLR value's depth as JsonException.
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Copies a resource that <see cref="Unfit"/> accepted.</summary>
     public JsonObject CopyResource(JsonObject input) => CopyObject(input, null, "Resource", false, out _);
 
     // A null definition denotes a Resource-valued slot: only there is resourceType a discriminator.
