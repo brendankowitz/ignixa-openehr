@@ -101,13 +101,19 @@ internal static class CompositionEndpoints
             return Problem(ehrId.Problem);
         }
 
+        OpenEhrResult<string> uid = EhrRouteParameters.UidBased(uidBasedId);
+        if (!uid.IsSuccess)
+        {
+            return Problem(uid.Problem);
+        }
+
         if (!OpenEhrVersionAtTime.TryParse(context.Request, out DateTimeOffset? atTime))
         {
             return Problem(OpenEhrVersionAtTime.Invalid);
         }
 
         OpenEhrResult<VersionView> result = await mediator.SendAsync(
-            new GetCompositionQuery(tenant.TenantId, ehrId.Value, uidBasedId, atTime), cancellationToken);
+            new GetCompositionQuery(tenant.TenantId, ehrId.Value, uid.Value, atTime), cancellationToken);
         if (!result.IsSuccess)
         {
             return Problem(result.Problem);

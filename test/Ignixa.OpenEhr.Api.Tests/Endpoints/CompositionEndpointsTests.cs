@@ -3,11 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Api.Headers;
+using Ignixa.OpenEhr.Application.Compositions;
 using static Ignixa.OpenEhr.Api.Tests.Endpoints.OpenEhrRequests;
 
 namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
@@ -25,6 +27,7 @@ public sealed class CompositionEndpointsTests
     private const string SecondCommit = "2026-03-02T11:30:00.456+00:00";
     private const string SecondCommitHttpDate = "Mon, 02 Mar 2026 11:30:00 GMT";
     private const string ThirdCommit = "2026-03-03T08:15:00.789+00:00";
+    private const string MalformedUidBasedId = "uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID).";
 
     // The RM validator's errors for a COMPOSITION with only its _type and archetype_node_id.
     private static readonly string[] MissingCompositionAttributes =
@@ -261,7 +264,48 @@ public sealed class CompositionEndpointsTests
 
         (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
         message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
-        errors.ShouldBe(["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."]);
+        errors.ShouldBe([MalformedUidBasedId]);
+    }
+
+    // {D} is an existing composition's object uid in its canonical form, {N} the same uid undelimited (32 digits).
+    [Theory]
+    [InlineData("composition/%20{D}")]
+    [InlineData("composition/{D}%20")]
+    [InlineData("composition/%09{D}%0A")]
+    [InlineData("composition/%7B{D}%7D")]
+    [InlineData("composition/({D})")]
+    [InlineData("composition/{N}")]
+    public async Task GivenAnotherSpellingOfAnExistingCompositionUid_WhenRead_Then400AndNothingIsSent(string path)
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = Factory().WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        Guid objectUid = Guid.ParseExact(ObjectIdOf(await client.CreateCompositionAsync(ehrId, Compositions.Evaluation)), "D");
+        string spelled = path.Replace("{D}", objectUid.ToString("D"), StringComparison.Ordinal)
+            .Replace("{N}", objectUid.ToString("N"), StringComparison.Ordinal);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/{spelled}");
+
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe([MalformedUidBasedId]);
+        requests.OfType<GetCompositionQuery>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenTheCanonicalObjectUidOrAVersionUid_WhenRead_Then200AndTheQueryIsSent()
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = Factory().WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string first = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation);
+
+        using HttpResponseMessage byObject = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(first)}");
+        using HttpResponseMessage byVersion = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/composition/{first}");
+
+        byObject.StatusCode.ShouldBe(HttpStatusCode.OK);
+        byVersion.StatusCode.ShouldBe(HttpStatusCode.OK);
+        requests.OfType<GetCompositionQuery>().Select(query => query.UidBasedId).ShouldBe([ObjectIdOf(first), first]);
     }
 
     [Theory]

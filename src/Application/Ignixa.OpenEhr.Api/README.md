@@ -154,7 +154,10 @@ table on `OpenEhrProblem` through `OpenEhrProblemResults`.
   `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it (no braces, and no
   surrounding whitespace, so `%20` before or after it is refused too; else 400, naming the parameter); a version uid
   (`ehr_status/{version_uid}`, `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400).
-  `uid_based_id` on the composition read is passed on as text: the Application reads either form.
+  `uid_based_id` on the composition read is passed on as text for the Application to read as either form, but first
+  the same strict rule applies: no surrounding whitespace, and a value without `::` (a versioned object uid) must be a
+  UUID in its canonical hyphenated form, so braces, parentheses and the undelimited 32-digit form are refused (400,
+  before anything reaches Medino). A version uid (`uuid::system_id::version`) is read as before.
 - **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body
   (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
   anything reaches Medino. `version_at_time` is read only where the spec declares it: on

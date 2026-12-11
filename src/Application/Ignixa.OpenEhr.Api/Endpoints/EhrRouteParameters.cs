@@ -13,7 +13,8 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// The route parameters of the EHR API and how they are read. An identifier the Application takes typed (a UUID or an
 /// OBJECT_VERSION_ID) is parsed here, so malformed text is <see cref="OpenEhrProblem.Invalid"/> (400) with a fixed message
 /// naming the parameter, never its value. <c>uid_based_id</c> on a composition read is either form, so it is passed on as
-/// text and the Application reads it.
+/// text and the Application reads it, once <see cref="UidBased"/> has refused the spellings of a UUID other than its
+/// canonical one.
 /// </summary>
 internal static class EhrRouteParameters
 {
@@ -47,4 +48,22 @@ internal static class EhrRouteParameters
         ObjectVersionId.TryParse(value, out ObjectVersionId? version)
             ? version
             : new OpenEhrProblem.Invalid([$"{name} is not a version uid (object_id::creating_system_id::version_tree_id)."]);
+
+    /// <summary>
+    /// Checks a composition read's <c>uid_based_id</c> before the Application reads it: nothing around it (no leading or
+    /// trailing whitespace), and, without a <c>::</c>, a UUID in its canonical form (see <see cref="Uuid"/>), so a
+    /// versioned object uid has the one spelling it has everywhere else. A value with <c>::</c> is left to the
+    /// Application's OBJECT_VERSION_ID and HIER_OBJECT_ID reading. The message is the Application's for a value that is
+    /// neither form.
+    /// </summary>
+    public static OpenEhrResult<string> UidBased(string value)
+    {
+        bool padded = value.Length != value.AsSpan().Trim().Length;
+        bool malformed = padded || (!value.Contains("::", StringComparison.Ordinal) && !TryParseUuid(value, out _));
+
+        return malformed
+            ? new OpenEhrProblem.Invalid(
+                ["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."])
+            : value;
+    }
 }
