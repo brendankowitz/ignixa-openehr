@@ -132,6 +132,10 @@ public class ExtensionContentTests
     [InlineData("""{"meta":{"security":[{"code":"R","extension":[{"url":"urn:sample","valueString":"","extension":[{"url":"urn:sample:child","valueString":"x"}]}]}]}}""")]
     [InlineData("""{"extension":[{"url":"urn:sample","valueString":"v","extension":[]}]}""")]
     [InlineData("""{"extension":[{"url":"urn:sample","valueString":"v","valueBoolean":true}]}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","valueBoolean":"true"}]}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","valueInteger":"1"}]}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","valueDate":"2024-13-01"}]}""")]
+    [InlineData("""{"meta":{"security":[{"code":"R","extension":[{"url":"urn:sample","valueBoolean":"true"}]}]}}""")]
     [InlineData("""{"extension":[{"url":"urn:sample","valueCoding":{},"extension":[{"url":"urn:sample:child","valueString":"x"}]}]}""")]
     public void GivenASuppliedEntryWithAnIncompleteExtension_WhenBuilding_ThenOnlyThatEntryIsRefused(string fields)
     {

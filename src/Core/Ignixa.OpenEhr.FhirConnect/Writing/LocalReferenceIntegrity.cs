@@ -535,7 +535,10 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
 
             valueName = name;
-            valueWellFormed &= (metadata || !R4Schema.IsPrimitive(field.Type) ? value is JsonObject : value is JsonValue) && FhirJson.HasContent(value);
+            // A primitive value must have its JSON kind and lexical form (valueBoolean "true" is a string, not a boolean).
+            valueWellFormed &= metadata || !R4Schema.IsPrimitive(field.Type)
+                ? value is JsonObject && FhirJson.HasContent(value)
+                : value is JsonValue scalar && PrimitiveText.HasJsonKind(field.Type, scalar) && PrimitiveText.IsLexicallyValid(field.Type, scalar);
         }
 
         var hasChildren = extension.TryGetPropertyValue("extension", out var children);
