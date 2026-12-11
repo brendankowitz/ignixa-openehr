@@ -159,7 +159,7 @@ internal static class PrimitiveText
     /// represent those: serializing them throws, and so does GetValueKind for Half, which writes and re-reads them. A
     /// CLR decimal is always finite.
     /// </summary>
-    private static bool IsNonFiniteNumber(JsonValue value) =>
+    internal static bool IsNonFiniteNumber(JsonValue value) =>
         (value.TryGetValue<double>(out var number) && !double.IsFinite(number))
         || (value.TryGetValue<float>(out var single) && !float.IsFinite(single))
         || (value.TryGetValue<Half>(out var half) && !Half.IsFinite(half));
@@ -194,7 +194,7 @@ internal static class PrimitiveText
             || DateOnly.TryParseExact(text.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
     }
 
-    private static bool IsWellFormedUtf16(string text)
+    internal static bool IsWellFormedUtf16(string text)
     {
         for (var index = 0; index < text.Length; index++)
         {

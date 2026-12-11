@@ -28,6 +28,9 @@ internal readonly record struct WriteFailure(string Code, string Message)
     /// <summary>Gets the reason a supplied Bundle entry nesting past <see cref="FhirTargetWriter.MaxJsonContainers"/> is refused.</summary>
     public static WriteFailure SuppliedTooDeep => new(FhirConnectIssueCodes.FhirDepthLimit, $"the supplied resource nests deeper than the {FhirTargetWriter.MaxJsonContainers} JSON levels a resource published in a Bundle may reach, so this entry is omitted");
 
+    /// <summary>Gets the reason a supplied Bundle entry holding a value without a faithful JSON form is refused.</summary>
+    public static WriteFailure SuppliedUnreadable => Schema("a supplied value has no faithful JSON form (text that is not well-formed UTF-16, or a number JSON cannot represent), so this entry is omitted");
+
     /// <summary>Gets the reason every xhtml (Narrative.div) write is refused in v0.1.</summary>
     public static string NarrativeUnsupportedMessage => "narrative (xhtml) is not supported in v0.1, so it is not written";
 
