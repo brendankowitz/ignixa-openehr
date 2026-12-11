@@ -38,9 +38,35 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
     private readonly List<SourceResource> _resources = [];
     private int _ordinal;
+    private int _nodes;
+    private int _resourceCount;
+    private string _rootViewPath = string.Empty;
+    private (string ViewPath, string Message)? _limit;
 
     /// <summary>Gets every admitted resource in document order (a container before what it contains).</summary>
     public IReadOnlyList<SourceResource> Resources => _resources;
+
+    /// <summary>Gets whether admission stopped at a per-call limit, so nothing of the source is read.</summary>
+    public bool Exceeded => _limit is not null;
+
+    /// <summary>
+    /// Admits the root of the source. Past <see cref="SourceLimits.MaxNodes"/> visited values or
+    /// <see cref="SourceLimits.MaxResources"/> resources besides the root, admission stops at once: an index of only
+    /// part of the source is never consulted, so nothing is read, and one <c>input-limit</c> error is reported.
+    /// </summary>
+    public SourceResource? AdmitRoot(JsonObject json, string viewPath, string failurePath)
+    {
+        _rootViewPath = viewPath;
+        var root = Charge() ? AdmitResource(json, viewPath, failurePath, isRoot: true) : null;
+        if (_limit is { } limit)
+        {
+            _resources.Clear();
+            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit, limit.Message, SourcePath.ForDiagnostics(limit.ViewPath, bareType), Fidelity.Unmapped);
+            return null;
+        }
+
+        return root;
+    }
 
     /// <summary>Returns the concrete R4 type the object's <c>resourceType</c> names, or null when it names none or the object cannot be read.</summary>
     public static string? ResourceTypeOf(JsonObject json) =>
@@ -56,12 +82,23 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
     /// the issue is then reported at <paramref name="failurePath"/> (the root of the source, whose type may be unknown,
     /// is reported as <c>Resource</c>).
     /// </summary>
-    public SourceResource? AdmitResource(JsonNode? input, string viewPath, string failurePath, FhirConnectIssueSeverity severity = FhirConnectIssueSeverity.Warning)
+    private SourceResource? AdmitResource(JsonNode? input, string viewPath, string failurePath, bool isRoot = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (Exceeded)
+        {
+            return null;
+        }
+
         if (input is not JsonObject json || ResourceTypeOf(json) is not { } type)
         {
-            diagnostics.Add(severity, FhirConnectIssueCodes.InvalidValue, NotAResourceMessage, failurePath, Fidelity.Unmapped);
+            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InvalidValue, NotAResourceMessage, failurePath, Fidelity.Unmapped);
+            return null;
+        }
+
+        if (!isRoot && ++_resourceCount > SourceLimits.MaxResources)
+        {
+            _limit ??= (ResourceSlot(viewPath), $"the source has more than {SourceLimits.MaxResources} resources besides its root, so none of it is read");
             return null;
         }
 
@@ -112,6 +149,11 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         List<MemberGroup> groups = [];
         foreach (var (key, value) in members)
         {
+            if (!Charge())
+            {
+                return null;
+            }
+
             if (resourceRoot && key == "resourceType")
             {
                 continue;
@@ -174,7 +216,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         if (R4Schema.IsPrimitive(type))
         {
             return element.IsCollection
-                ? AdmitPrimitives(type, key, value?.Value, sibling, elementPath, snapshot, frame)
+                ? AdmitPrimitives(type, key, value, sibling, elementPath, snapshot, frame)
                 : AdmitPrimitive(type, key, value, sibling, elementPath, snapshot, frame);
         }
 
@@ -205,7 +247,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         for (var i = 0; i < items.Count; i++)
         {
             frame.EntryResource = null;
-            if (items[i] is not JsonObject item || AdmitObject(item, childDefinition, SourcePath.Child(path, element.Name, i), frame) is not { } admittedItem)
+            if (!Charge() || items[i] is not JsonObject item || AdmitObject(item, childDefinition, SourcePath.Child(path, element.Name, i), frame) is not { } admittedItem)
             {
                 return false;
             }
@@ -282,16 +324,16 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
     }
 
     // Repetitions and _ siblings are aligned by index: equal lengths, and at each index a value, a sibling or both.
-    private bool AdmitPrimitives(string type, string key, JsonNode? values, WireMember? sibling, string path, JsonObject snapshot, ResourceFrame frame)
+    private bool AdmitPrimitives(string type, string key, WireMember? values, WireMember? sibling, string path, JsonObject snapshot, ResourceFrame frame)
     {
-        var valueArray = values as JsonArray;
+        var valueArray = values?.Value as JsonArray;
         var siblingArray = sibling?.Value as JsonArray;
         if ((values is not null && valueArray is null) || (sibling is not null && siblingArray is null))
         {
             return false;
         }
 
-        var count = valueArray?.Count ?? siblingArray!.Count;
+        var count = valueArray?.Count ?? siblingArray?.Count ?? 0;
         if (count == 0 || (valueArray is not null && siblingArray is not null && valueArray.Count != siblingArray.Count))
         {
             return false;
@@ -305,7 +347,8 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             var itemSibling = siblingArray?[i];
             JsonValue? admitted = null;
             JsonObject? admittedSibling = null;
-            if ((item is null && itemSibling is null)
+            if ((valueArray is not null && !Charge()) || (siblingArray is not null && !Charge())
+                || (item is null && itemSibling is null)
                 || (item is not null && (admitted = Primitive(type, item)) is null)
                 || (itemSibling is not null && (admittedSibling = AdmitSibling(itemSibling, $"{path}[{i}]", frame)) is null))
             {
@@ -355,10 +398,23 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         }
 
         JsonArray admitted = [];
+        if (items.Count > SourceLimits.MaxContained)
+        {
+            // Not walked at all: a container whose contained resources cannot all be read is not read.
+            frame.Rejected = true;
+            if (!Exceeded)
+            {
+                diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InputLimit,
+                    $"the resource contains more than {SourceLimits.MaxContained} resources, so it is not read", SourcePath.ForDiagnostics(path, bareType), Fidelity.Unmapped);
+            }
+
+            return true;
+        }
+
         for (var i = 0; i < items.Count; i++)
         {
             var itemPath = $"{path}[{i}]";
-            if (AdmitResource(items[i], itemPath, SourcePath.ForDiagnostics(itemPath, bareType)) is not { } contained)
+            if (!Charge() || AdmitResource(items[i], itemPath, SourcePath.ForDiagnostics(itemPath, bareType)) is not { } contained)
             {
                 // Contained resources are part of their container: one not read leaves it incomplete. Its issue is reported.
                 frame.Rejected = true;
@@ -371,6 +427,29 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
         snapshot[key] = admitted;
         return true;
+    }
+
+    // Counts one visited JSON value; false once admission has stopped at a limit.
+    private bool Charge()
+    {
+        if (++_nodes > SourceLimits.MaxNodes)
+        {
+            _limit ??= (_rootViewPath, $"the source has more than {SourceLimits.MaxNodes} JSON values, so none of it is read");
+        }
+        else if ((_nodes & 0x3FF) == 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        return !Exceeded;
+    }
+
+    // The element holding the resource at a view path, without its index: Bundle.entry, Observation.contained.
+    private static string ResourceSlot(string viewPath)
+    {
+        var slot = viewPath.EndsWith(".resource", StringComparison.Ordinal) ? viewPath[..^".resource".Length] : viewPath;
+        var index = slot.EndsWith(']') ? slot.LastIndexOf('[') : -1;
+        return index < 0 ? slot : slot[..index];
     }
 
     // The value in its wire form, when it has the JSON kind and lexical form of the type (the writer's own rules).
@@ -398,6 +477,11 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
     private void Report(ResourceFrame frame, string viewPath, string message, Fidelity fidelity)
     {
+        if (Exceeded)
+        {
+            return; // Nothing of the source is read; the limit is the one issue.
+        }
+
         var path = SourcePath.ForDiagnostics(viewPath, bareType);
         if (frame.IdentityDepth > 0)
         {

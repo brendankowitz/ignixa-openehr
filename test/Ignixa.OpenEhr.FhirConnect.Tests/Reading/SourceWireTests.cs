@@ -110,6 +110,8 @@ public class SourceWireTests
     [InlineData("""{"given":[null],"_given":[null]}""")]
     [InlineData("""{"given":["a"],"_given":["x"]}""")]
     [InlineData("""{"given":[]}""")]
+    [InlineData("""{"given":null}""")]
+    [InlineData("""{"given":null,"_given":null}""")]
     public void GivenMisalignedPrimitiveRepetitionsAndSiblings_WhenRead_ThenTheElementIsOmitted(string name)
     {
         var source = SourceFixture.Read($$"""{"resourceType":"Patient","name":[{{name}}]}""");

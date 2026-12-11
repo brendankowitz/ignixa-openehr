@@ -59,7 +59,7 @@ public static class FhirConnectIssueCodes
     /// <summary>A template id is mapped by more than one root context, so none is chosen.</summary>
     public const string AmbiguousTemplate = "ambiguous-template";
 
-    /// <summary>A FHIR path to write is malformed or uses a construct the writer does not support (functions other than <c>ofType</c>, <c>as</c> and <c>where</c>, indexers, operators, variables).</summary>
+    /// <summary>A FHIR path to write, or a FHIRPath read of the FHIR → openEHR direction, is malformed or uses a construct the writer or the read dialect does not support (functions other than those supported, indexers, operators, variables).</summary>
     public const string FhirPath = "fhir-path";
 
     /// <summary>A write does not fit the FHIR R4 schema: an unknown resource type or element, an incompatible type, a choice element without a type, or a value of the wrong shape.</summary>
@@ -109,4 +109,17 @@ public static class FhirConnectIssueCodes
 
     /// <summary>A mapping was skipped for one occurrence: its slot does not hold the slotted model's archetype, or openFHIR's fhirCondition type guard excludes the target.</summary>
     public const string MappingSkipped = "mapping-skipped";
+
+    /// <summary>
+    /// The FHIR source of a FHIR → openEHR conversion exceeds a per-call reading limit (size, nesting, nodes, resources,
+    /// contained resources or the number of issues listed). The part of the source past the limit is not read; fidelity is Unmapped.
+    /// </summary>
+    public const string InputLimit = "input-limit";
+
+    /// <summary>
+    /// A FHIR → openEHR read exceeds a per-call limit on following references (attempts or active hops), on its FHIRPath
+    /// work, or on the matches of one read. That read is not made, and once a per-call budget is spent no further read
+    /// that needs it is; fidelity is Unmapped.
+    /// </summary>
+    public const string MappingLimit = "mapping-limit";
 }

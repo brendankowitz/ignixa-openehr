@@ -18,8 +18,10 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// R4; it is rejected like R5, with a fatal <c>unsupported-fhir-version</c>.</item>
 /// <item>A Bundle is the root of the source view; any other resource is the one entry of a virtual collection Bundle (D4),
 /// so a Bundle-start mapping reads a bare Observation and its Bundle form alike.</item>
-/// <item>The supplied JSON is admitted into a private snapshot (<see cref="SourceAdmission"/>) and read as typed R4
-/// elements (<c>ResourceJsonNode.ToElement</c> with the Ignixa.Specification R4 schema) through Ignixa.FhirPath.</item>
+/// <item>The supplied JSON is measured (<see cref="SourceWireMeasure"/>) and admitted into a private snapshot
+/// (<see cref="SourceAdmission"/>) within the per-call <see cref="SourceLimits"/>, and read as typed R4 elements
+/// (<c>ResourceJsonNode.ToElement</c> with the Ignixa.Specification R4 schema) through Ignixa.FhirPath.</item>
+/// <item>Resources that positively name different subjects reject the whole source (D4).</item>
 /// </list>
 /// The caller's JSON is never changed, and later changes to it do not reach the source.
 /// </summary>
@@ -27,6 +29,7 @@ internal static class FhirSourceReader
 {
     private const string UnsupportedVersionMessage = "the FHIR to openEHR direction reads only a source explicitly tagged FHIR R4";
     private const string MixedSubjectsMessage = "the resources of the source name more than one subject, so none of them is read";
+    private const string UnreadableMessage = "the source holds a value without a JSON form, so none of it is read";
 
     /// <summary>Reads <paramref name="source"/>. Never throws for any content; problems are positioned, value-free issues of the result.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> is null.</exception>
@@ -42,7 +45,27 @@ internal static class FhirSourceReader
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
-        var json = ((IMutableJsonNode)source).MutableNode;
+        if (((IMutableJsonNode)source).MutableNode is not { } json)
+        {
+            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InvalidValue, SourceAdmission.NotAResourceMessage, SourcePath.Unknown, Fidelity.Unmapped);
+            return FhirSource.Empty(diagnostics, cancellationToken);
+        }
+
+        switch (SourceWireMeasure.Measure(json))
+        {
+            case SourceWireMeasure.Outcome.TooLarge:
+                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit,
+                    $"the source is larger than {SourceLimits.MaxSourceBytes / (1024 * 1024)} MiB of UTF-8 JSON, so none of it is read", SourcePath.Unknown, Fidelity.Unmapped);
+                return FhirSource.Empty(diagnostics, cancellationToken);
+            case SourceWireMeasure.Outcome.TooDeep:
+                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit,
+                    $"the source nests JSON deeper than {SourceLimits.MaxDepth} levels, so none of it is read", SourcePath.Unknown, Fidelity.Unmapped);
+                return FhirSource.Empty(diagnostics, cancellationToken);
+            case SourceWireMeasure.Outcome.Unreadable:
+                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InvalidValue, UnreadableMessage, SourcePath.Unknown, Fidelity.Unmapped);
+                return FhirSource.Empty(diagnostics, cancellationToken);
+        }
+
         if (SourceAdmission.ResourceTypeOf(json) is not { } rootType)
         {
             diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InvalidValue, SourceAdmission.NotAResourceMessage, SourcePath.Unknown, Fidelity.Unmapped);
@@ -51,7 +74,12 @@ internal static class FhirSourceReader
 
         var bareType = rootType == "Bundle" ? null : rootType;
         var admission = new SourceAdmission(diagnostics, bareType, cancellationToken);
-        var root = admission.AdmitResource(json, bareType is null ? "Bundle" : SourcePath.BareEntry, bareType ?? "Bundle");
+        var root = admission.AdmitRoot(json, bareType is null ? "Bundle" : SourcePath.BareEntry, bareType ?? "Bundle");
+        if (admission.Exceeded)
+        {
+            return FhirSource.Empty(diagnostics, cancellationToken);
+        }
+
         FhirSource read;
         if (bareType is null)
         {

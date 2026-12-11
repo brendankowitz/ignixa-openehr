@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
-    <Description>FHIR Connect v1.0.0 mapping files for Ignixa openEHR: safe YAML loading, JSON Schema validation, a typed mapping model, the v0.1 feature checks, a schema-aware FHIR R4 target writer and the openEHR to FHIR mapping engine.</Description>
+    <Description>FHIR Connect v1.0.0 mapping files for Ignixa openEHR: safe YAML loading, JSON Schema validation, a typed mapping model, the v0.1 feature checks, a schema-aware FHIR R4 target writer, the openEHR to FHIR mapping engine and the bounded FHIR R4 source reader of the FHIR to openEHR direction.</Description>
   </PropertyGroup>
 
   <ItemGroup>

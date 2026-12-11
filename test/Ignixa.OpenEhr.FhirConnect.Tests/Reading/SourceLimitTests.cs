@@ -1,0 +1,286 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text;
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.FhirConnect.Reading;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Reading;
+
+/// <summary>
+/// The per-call ceilings of reading a FHIR source (design §3), each at its value and one past it. Past a ceiling the
+/// affected part is not read, with one positioned, value-free <c>input-limit</c> or <c>mapping-limit</c> issue, and
+/// nothing throws. The expectations are literal values, independent of the production constants.
+/// </summary>
+public class SourceLimitTests
+{
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void GivenASourceAroundFourMebibytes_WhenRead_ThenOnlyALargerOneIsRejected(int extra, bool read)
+    {
+        const string Prefix = """{"resourceType":"Patient","name":[{"text":" """;
+        const string Suffix = "\"}]}";
+        var prefix = Prefix.TrimEnd();
+        var json = prefix + new string('a', (4 * 1024 * 1024) - prefix.Length - Suffix.Length + extra) + Suffix;
+
+        var source = SourceFixture.Read(json);
+
+        source.Entries.Count.ShouldBe(read ? 1 : 0);
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InputLimit, "Resource")]);
+        AssertRejected(source, read);
+    }
+
+    [Fact]
+    public void GivenTextWhoseEscapedUtf8FormIsPastTheSize_WhenRead_ThenItIsMeasuredInWrittenBytes()
+    {
+        // 1 Mi characters that the default writer escapes to six bytes each: 6 MiB as written.
+        var source = SourceFixture.Read(new JsonObject { ["resourceType"] = "Patient", ["name"] = new JsonArray(new JsonObject { ["text"] = new string('<', 1024 * 1024) }) });
+
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
+    }
+
+    [Theory]
+    [InlineData(63, true)]
+    [InlineData(64, false)]
+    public void GivenJsonNestedAroundSixtyFourContainers_WhenRead_ThenOnlyDeeperIsRejected(int arrays, bool read)
+    {
+        // The resource object and the arrays below it: 64 containers, or 65.
+        var json = """{"resourceType":"Patient","extra":""" + new string('[', arrays) + new string(']', arrays) + "}";
+
+        var source = SourceFixture.Read(json);
+
+        source.Entries.Count.ShouldBe(read ? 1 : 0);
+        source.Codes().ShouldBe(read ? [(FhirConnectIssueCodes.InvalidValue, "Patient")] : [(FhirConnectIssueCodes.InputLimit, "Resource")]);
+    }
+
+    [Theory]
+    [InlineData(65_531, true)]
+    [InlineData(65_532, false)]
+    public void GivenASourceAroundSixtyFiveThousandNodes_WhenRead_ThenOnlyMoreIsRejected(int strings, bool read)
+    {
+        // The object, resourceType, name, its one item, given and the strings: strings + 5 nodes.
+        var source = SourceFixture.Read(Given(strings));
+
+        source.Entries.Count.ShouldBe(read ? 1 : 0);
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InputLimit, "Patient")]);
+        AssertRejected(source, read);
+    }
+
+    [Theory]
+    [InlineData(1_024, true)]
+    [InlineData(1_025, false)]
+    public void GivenABundleAroundATenTwentyFourEntries_WhenRead_ThenOnlyMoreAreRejected(int entries, bool read)
+    {
+        var source = SourceFixture.Read(Bundle(entries, contained: 0));
+
+        source.Entries.Count.ShouldBe(read ? entries : 0);
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
+        AssertRejected(source, read);
+    }
+
+    [Theory]
+    [InlineData(768, true)]
+    [InlineData(769, false)]
+    public void GivenContainedResources_WhenCountingResources_ThenTheyCountTowardsTheSameLimit(int entries, bool read)
+    {
+        var source = SourceFixture.Read(Bundle(entries, contained: 256));
+
+        source.Entries.Count.ShouldBe(read ? entries : 0);
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
+    }
+
+    [Theory]
+    [InlineData(256, true)]
+    [InlineData(257, false)]
+    public void GivenAResourceContainingAroundTwoHundredFiftySixResources_WhenRead_ThenOnlyMoreRejectItsContainer(int contained, bool read)
+    {
+        var source = SourceFixture.Read(Bundle(2, contained));
+
+        source.Entries.Count.ShouldBe(read ? 2 : 1);
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InputLimit, "Bundle.entry[0].resource.contained")]);
+        source.Fidelity.ShouldBe(read ? Fidelity.Lossless : Fidelity.Unmapped);
+        if (read)
+        {
+            source.Entries[0].Contained.Count.ShouldBe(256);
+        }
+    }
+
+    [Fact]
+    public void GivenFourThousandNinetySixReferenceAttempts_WhenOneMoreIsMade_ThenItIsRefusedOnceAndNoLaterOneIsReported()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","status":"final","focus":[{"reference":"Patient/p"},{"reference":"Patient/missing"}]}}]}
+            """);
+        var focus = source.Select("focus", source.Entries[1].Element);
+        source.Resolve(focus[1], null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull(); // A miss is an attempt too.
+        for (var attempt = 2; attempt <= 4_096; attempt++)
+        {
+            source.Resolve(focus[0], null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
+        }
+
+        source.Resolve(focus[0], null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+        source.Resolve(focus[0], null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+        source.Select("focus.resolve()", source.Entries[1].Element).ShouldBeEmpty();
+
+        source.Codes().ShouldBe([
+            (FhirConnectIssueCodes.UnresolvedReference, "Bundle.entry[1].resource.focus[1]"),
+            (FhirConnectIssueCodes.MappingLimit, "Bundle.entry[1].resource.focus[0]"),
+        ]);
+        source.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenAChainOfReferences_WhenFollowedPastThirtyTwoActiveHops_ThenTheThirtyThirdIsRefused()
+    {
+        var entries = string.Join(",", Enumerable.Range(0, 35).Select(i =>
+            $$$"""{"resource":{"resourceType":"Observation","id":"o{{{i}}}","status":"final","hasMember":[{"reference":"Observation/o{{{i + 1}}}"}]}}"""));
+        var source = SourceFixture.Read($$"""{"resourceType":"Bundle","type":"collection","entry":[{{entries}}]}""");
+        var trail = ReferenceTrail.Empty.Enter(source.Entries[0]);
+        var hops = 0;
+        for (var current = source.Entries[0]; ; hops++)
+        {
+            var member = source.Select("hasMember", current.Element).ShouldHaveSingleItem();
+            if (source.Resolve(member, null, trail, SourceFixture.Origin) is not { } next)
+            {
+                break;
+            }
+
+            trail = trail.Enter(next);
+            current = next;
+        }
+
+        hops.ShouldBe(32);
+        trail.Hops.ShouldBe(32);
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "Bundle.entry[32].resource.hasMember[0]")]);
+    }
+
+    [Theory]
+    [InlineData(1_024, true)]
+    [InlineData(1_025, false)]
+    public void GivenAReadAroundTenTwentyFourMatches_WhenEvaluated_ThenOnlyMoreIsRefused(int strings, bool read)
+    {
+        var source = SourceFixture.Read(Given(strings));
+
+        var matches = source.TrySelect("name.given", source.Entries[0].Element);
+
+        if (read)
+        {
+            matches.ShouldNotBeNull().Count.ShouldBe(strings);
+        }
+        else
+        {
+            matches.ShouldBeNull();
+        }
+
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.MappingLimit, "name.given")]);
+    }
+
+    [Fact]
+    public void GivenReadsSpendingTheWorkBudget_WhenItIsExactlySpent_ThenTheNextReadIsRefusedOnceAndLaterReadsSilently()
+    {
+        // One read of "id" evaluates one node with one result: 2 steps, so 125,000 reads spend exactly 250,000.
+        var source = SourceFixture.Read("""{"resourceType":"Patient","id":"p"}""");
+        var patient = source.Entries[0].Element;
+        var query = source.Compile("id", SourceFixture.Origin).ShouldNotBeNull();
+        var scope = new SourceScope(patient, patient);
+        for (var read = 1; read <= 125_000; read++)
+        {
+            source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
+        }
+
+        source.Issues.ShouldBeEmpty();
+        source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+        source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "id")]);
+        source.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Theory]
+    [InlineData(4_096, true)]
+    [InlineData(4_097, false)]
+    public void GivenAnExpressionAroundFourThousandNinetySixCharacters_WhenCompiled_ThenOnlyALongerOneIsRefused(int length, bool compiles)
+    {
+        const string Head = "code.where(text = '";
+        var expression = Head + new string('a', length - Head.Length - 2) + "')";
+
+        var source = SourceFixture.Read("""{"resourceType":"Observation","status":"final"}""");
+
+        (source.Compile(expression, SourceFixture.Origin) is not null).ShouldBe(compiles);
+        source.Issues.Select(issue => issue.Code).ShouldBe(compiles ? [] : [FhirConnectIssueCodes.FhirPath]);
+    }
+
+    [Theory]
+    [InlineData(64, true)]
+    [InlineData(65, false)]
+    public void GivenAnExpressionAroundSixtyFourSteps_WhenCompiled_ThenOnlyALongerOneIsRefused(int steps, bool compiles)
+    {
+        var source = SourceFixture.Read("""{"resourceType":"Observation","status":"final"}""");
+
+        (source.Compile(string.Join('.', Enumerable.Repeat("extension", steps)), SourceFixture.Origin) is not null).ShouldBe(compiles);
+        source.Issues.Select(issue => issue.Code).ShouldBe(compiles ? [] : [FhirConnectIssueCodes.FhirPath]);
+    }
+
+    [Theory]
+    [InlineData(10, true)]
+    [InlineData(65, false)]
+    [InlineData(2_000, false)]
+    public void GivenNestedParentheses_WhenCompiled_ThenDeepNestingIsRefusedBeforeParsing(int depth, bool compiles)
+    {
+        var expression = "code.where(" + new string('(', depth - 1) + "text = 'a'" + new string(')', depth - 1) + ")";
+        var source = SourceFixture.Read("""{"resourceType":"Observation","status":"final"}""");
+
+        (source.Compile(expression, SourceFixture.Origin) is not null).ShouldBe(compiles);
+        source.Issues.Select(issue => issue.Code).ShouldBe(compiles ? [] : [FhirConnectIssueCodes.FhirPath]);
+    }
+
+    [Theory]
+    [InlineData(254, 255)]
+    [InlineData(255, 256)]
+    [InlineData(300, 256)]
+    public void GivenMoreIssuesThanAreListed_WhenRead_ThenTheLastSlotSaysSoAndFidelityStillCountsThem(int unknown, int listed)
+    {
+        var json = new JsonObject { ["resourceType"] = "Patient" };
+        for (var i = 0; i < unknown; i++)
+        {
+            json["x" + i] = i;
+        }
+
+        json["_active"] = 5; // A malformed element after the unknown members: counted Unmapped even when not listed.
+        var source = SourceFixture.Read(json);
+
+        source.Issues.Count.ShouldBe(listed);
+        source.Issues.Take(255).ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.InvalidValue);
+        source.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.InputLimit).ShouldBe(unknown + 1 > 255 ? 1 : 0);
+        source.Fidelity.ShouldBe(Fidelity.Unmapped);
+        source.Entries.ShouldHaveSingleItem();
+    }
+
+    private static string Given(int strings) =>
+        """{"resourceType":"Patient","name":[{"given":[""" + string.Join(",", Enumerable.Repeat("\"a\"", strings)) + "]}]}";
+
+    private static void AssertRejected(FhirSource source, bool read)
+    {
+        source.Fidelity.ShouldBe(read ? Fidelity.Lossless : Fidelity.Unmapped);
+        source.HasFatal.ShouldBeFalse();
+        if (!read)
+        {
+            source.Issues.ShouldHaveSingleItem().Severity.ShouldBe(FhirConnectIssueSeverity.Error);
+            source.Select("entry.resource").ShouldBeEmpty();
+        }
+    }
+
+    private static string Bundle(int entries, int contained)
+    {
+        var containedJson = contained == 0 ? string.Empty
+            : ",\"contained\":[" + string.Join(",", Enumerable.Range(0, contained).Select(i => $$"""{"resourceType":"Patient","id":"c{{i}}"}""")) + "]";
+        var list = Enumerable.Range(0, entries).Select(i => $$$"""{"resource":{"resourceType":"Observation","status":"final"{{{(i == 0 ? containedJson : string.Empty)}}}}}""");
+        return """{"resourceType":"Bundle","type":"collection","entry":[""" + string.Join(",", list) + "]}";
+    }
+}

@@ -46,6 +46,13 @@ internal sealed class SourceQuery
     public static bool TryCompile(string text, [NotNullWhen(true)] out SourceQuery? query, [NotNullWhen(false)] out string? problem)
     {
         query = null;
+        if (text.Length > SourceLimits.MaxExpressionLength || !IsShallow(text))
+        {
+            // Checked before parsing: the parser recurses on nesting and on chained operators.
+            problem = $"is longer than {SourceLimits.MaxExpressionLength} characters, or has more structure than {SourceLimits.MaxExpressionNodes} steps can need";
+            return false;
+        }
+
         if (!TryBindVariable(text, out var body, out problem))
         {
             return false;
@@ -105,6 +112,34 @@ internal sealed class SourceQuery
         _ => expression,
     };
 
+    // Outside string literals ('…', with \ escapes): parentheses nest at most MaxExpressionNodes deep, and there are at
+    // most four punctuation characters per allowed step (a dot, parentheses, an operator).
+    private static bool IsShallow(string text)
+    {
+        int depth = 0, punctuation = 0;
+        var quoted = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var character = text[i];
+            if (quoted)
+            {
+                i += character == '\\' ? 1 : 0;
+                quoted = character != '\'';
+                continue;
+            }
+
+            quoted = character == '\'';
+            depth += character == '(' ? 1 : character == ')' ? -1 : 0;
+            punctuation += char.IsAsciiLetterOrDigit(character) || char.IsWhiteSpace(character) || character == '_' ? 0 : 1;
+            if (depth > SourceLimits.MaxExpressionNodes || punctuation > 4 * SourceLimits.MaxExpressionNodes)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // FHIR Connect writes $resource and $fhirRoot, which FHIRPath has no syntax for; only a leading one is bound.
     private static bool TryBindVariable(string text, out string body, [NotNullWhen(false)] out string? problem)
     {
@@ -147,6 +182,8 @@ internal sealed class SourceQuery
     // unchanged subtree is reused.
     private sealed class Lowering(bool boundVariable)
     {
+        private int _nodes;
+
         public string? Problem { get; private set; }
 
         public Expression? Lower(Expression? expression, bool inWhere)
@@ -154,6 +191,11 @@ internal sealed class SourceQuery
             if (expression is null)
             {
                 return Fail("has an empty step");
+            }
+
+            if (++_nodes > SourceLimits.MaxExpressionNodes)
+            {
+                return Fail($"has more than {SourceLimits.MaxExpressionNodes} steps");
             }
 
             switch (expression)

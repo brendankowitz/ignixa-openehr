@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ignixa.Abstractions;
 using Ignixa.OpenEhr.FhirConnect.Model;
@@ -16,7 +17,10 @@ internal static class SourceFixture
 {
     public static readonly SourceReadOrigin Origin = new("test-mapping", new SourceLocation("test.yml", 3, 5), "/content[openEHR-EHR-OBSERVATION.test.v1]");
 
-    public static FhirSource Read(string json, FhirVersion? version = FhirVersion.R4) => Read(JsonNode.Parse(json)!.AsObject(), version);
+    public static FhirSource Read(string json, FhirVersion? version = FhirVersion.R4) => Read(Parse(json), version);
+
+    /// <summary>Parses test JSON deeper than System.Text.Json's default of 64, so the reader's own depth limit is what is tested.</summary>
+    public static JsonObject Parse(string json) => JsonNode.Parse(json, documentOptions: new JsonDocumentOptions { MaxDepth = 1_000 })!.AsObject();
 
     public static FhirSource Read(JsonObject json, FhirVersion? version = FhirVersion.R4) =>
         FhirSourceReader.Read(new ResourceJsonNode(json, version), CancellationToken.None);

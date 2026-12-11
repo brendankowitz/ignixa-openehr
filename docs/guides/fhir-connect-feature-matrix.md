@@ -410,3 +410,65 @@ Differences per pair with the KDS options: patients 1–10 **0 each**; `KDS_Labo
 - `as(ResourceType)` on a Reference element (`performer.as(Organization)`), a cast to the referenced resource's type: it is not treated as a reference-target cast. The writer refuses the step (`fhir-schema`, the issue's FHIR path ends at the cast) and the engine surfaces that issue; nothing below it is written. Use `as(Reference)` or `reference` with `resourceType`.
 - Everything the loader rejects (`link`, `mappingCode`, `conceptmap`, operational mappings, `DOSAGE`, `with.value` with a reference, slot or manual).
 - Known limitation: a DV_QUANTITY that carries `precision` does not set the decimal scale of `Quantity.value` (the converter writes the RM double, so 501 with precision 1 is still 501; it records the precision in an extension). Honouring precision in `Quantity.value` is the data-type converter's job (C-DT, Merlin), not the engine's.
+
+## FHIR → openEHR source reading (v0.1, in progress)
+
+The FHIR → openEHR engine (`ToOpenEhr`, contract C-FC@1) is being built in layers; this section describes the first one, which reads the source. Mapping execution, target admission and composition construction are not described yet. The reader is internal; its behaviour is visible through the engine's issues.
+
+### Source admission
+
+- **R4 only, explicitly.** The `ResourceJsonNode` must be tagged `FhirVersion.R4`. An untagged (null or `Unspecified`) node is not assumed to be R4: like any other release it is a fatal `unsupported-fhir-version`, and nothing is read.
+- **One view.** A Bundle is the root of the source. Any other resource is the one entry of a virtual collection Bundle (D4), so a Bundle-start mapping reads a bare Observation and its Bundle form alike. Diagnostics name a bare resource by its type (`Observation.status`), not by its place in the virtual Bundle.
+- **Private snapshot.** The supplied JSON is admitted into a private copy, read as typed R4 elements (`ResourceJsonNode.ToElement` with the Ignixa.Specification R4 schema) through Ignixa.FhirPath. The caller's JSON is never changed, and later changes to it do not reach the source.
+- **Only the R4 wire form is read.**
+  - A member the schema does not define at its position is ignored and reported at its parent (`invalid-value`, Lossy). This includes a choice with an unknown type suffix (`valueFoo`), so it is never read as `value`.
+  - An element without its R4 JSON form is omitted as a whole, with all its repetitions and its `_` sibling, and reported at the element (`invalid-value`, Unmapped). That covers two types of one choice, the wrong JSON kind or lexical form (the writer's own primitive rules), a repeating element that is not a non-empty array (or a single one that is an array), a null or empty object, a `_` sibling that is not an object, primitive repetitions and siblings of different lengths or both null at an index, and an object whose member names are duplicated or not well-formed. Arrays keep every repetition or none, so the read indices are the supplied ones.
+  - A resource whose `id`, `meta` or `contained` has any such problem is not read at all, because its identity or its security labels would otherwise be read wrongly. A contained resource that is not read takes its container with it.
+- **Wire values.** A read value keeps its wire form: a choice's exact typed fragment, a primitive's JSON value (a decimal keeps its text, so `1.50` stays `1.50`), and the `_` sibling aligned with it, for the data-type converters (C-DT@1).
+
+### FHIRPath reads
+
+A mapping's FHIR path is compiled into a bounded read dialect:
+
+- navigation by element name, with a leading `$resource` or `$fhirRoot` bound as actual focuses;
+- `ofType`, `as` and `is`, whose type is normalized to its R4 name, so openFHIR's HAPI class names (`as(DateTimeType)`, `as(DateTime)`, `ofType(FHIR.Quantity)`) select R4 types (the writer's alias rules);
+- `first()` (legal in a `fhirCondition` `targetRoot`), `exists()` and `empty()`;
+- `where` whose criterion is navigation from `$this`, literals, casts, `=`, `!=`, `and` and `or`;
+- `resolve()` on the path itself, resolved within the source (see below).
+
+Anything else (indexers, other functions, other operators, environment variables, recursion such as `descendants()`, a `resolve()` inside a criterion) is refused with a positioned `fhir-path` issue, and the read is not made. Supplied values are never part of an expression.
+
+### References within the source
+
+A reference resolves only to a resource of the source; nothing is fetched or searched:
+
+- `#id` resolves to a resource contained in the origin's container. A bare `#` in a contained resource is its container; elsewhere it has no target.
+- An absolute reference resolves to the entry whose fullUrl has the same canonical identity. This is the writer's rule (`UriIdentity` canonical form, a `urn:uuid` GUID folded to lower case, a terminal `/_history/` removed), so both directions agree on what a fullUrl means. Within the origin's own REST base it may also name an entry without a base by its `Type/id`.
+- A relative `Type/id` resolves in the origin's REST base, then among the entries without a base.
+- A version-specific reference must match `meta.versionId`.
+- A fullUrl must be valid by the writer's rule (`BundleFullUrl`: well-formed as written, version-independent, R4 `urn:uuid`/`urn:oid` form), and a RESTful one must name the entry's own type and id. Otherwise it is reported at `Bundle.entry[n].fullUrl`, and the entry is read but is never a reference target.
+- A nested Bundle is its own namespace.
+
+The target must be the only resource with that identity and version, whatever the spelling (unlike the writer, the first spelling does not win: a duplicate is ambiguous). Its type must be allowed by the reference text, `Reference.type`, the element's R4 target types and the mapping. It must not be a resource the read is already inside: that is a reference cycle, and the back edge is skipped. Two paths to one target are both followed. An entry that was not read keeps its claims, so no other entry answers a reference meant for it. An entry whose type or id cannot be read makes every reference of its Bundle unresolvable. Each failure is a positioned, value-free `unresolved-reference` (Unmapped) that skips only that branch.
+
+**One subject (D4).** When the resources of a source positively name different subjects, nothing of the source is read (`invalid-value` error at `Bundle.entry`). Subjects positively differ when they share no fact but have one of the same kind: the resource a `subject`/`patient` reference resolves to (with its identity and identifiers), the canonical identity it names, or an identifier (also from a conditional `Patient?identifier=system|value`) of the same system. Subjects with nothing comparable are not a proven conflict. The vendored `KDS_Laborbericht_bundle.json` is rejected this way: its Specimen's subject identifier differs from the report's. It is also not R4 on the wire (`Observation.specimen` repeats, and `Specimen.encounter` is R5).
+
+### Per-call limits
+
+Each limit is charged before the work it bounds. The first value past it is refused with one positioned, value-free issue, and nothing throws. Sizes follow the Bundle writer's conventions: UTF-8 bytes as System.Text.Json's default writer emits them, and nesting counted in JSON containers. Unlike the writer's supplied-entry check, the size is counted exactly.
+
+| Quantity | Limit | Past it |
+| --- | --- | --- |
+| Source size | 4 MiB as written | `input-limit` error at `Resource`; nothing is read |
+| Nesting | 64 JSON containers, the root included | `input-limit` error at `Resource`; nothing is read |
+| JSON values visited | 65,536 (root, member values, array items) | `input-limit` error at the root; nothing is read |
+| Resources besides the root | 1,024 (entries of every Bundle, contained, embedded) | `input-limit` error at the holding element (`Bundle.entry`); nothing is read |
+| Contained resources of one resource | 256 | `input-limit` at `….contained`; that resource is not read |
+| Reference resolutions | 4,096 per call, misses included | one `mapping-limit`; no later reference resolves |
+| Active reference hops | 32 | `mapping-limit`; that reference is not followed |
+| Matches of one read | 1,024 | `mapping-limit`; that read selects nothing |
+| FHIRPath work | 250,000 steps per call (one per evaluated node plus one per result) | one `mapping-limit`; no later read runs |
+| Mapping FHIR path | 4,096 characters, 64 steps, parentheses 64 deep | `fhir-path`; the read is not made |
+| Issues listed | 256, the last slot saying more were found (`input-limit`) | the fidelity still counts every issue |
+
+New issue codes: `input-limit` and `mapping-limit`.

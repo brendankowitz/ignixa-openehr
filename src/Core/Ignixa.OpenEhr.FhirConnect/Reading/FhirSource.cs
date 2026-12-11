@@ -29,6 +29,8 @@ internal sealed partial class FhirSource
     private readonly JsonObject _view;
     private readonly string? _bareType;
     private readonly CancellationToken _cancellationToken;
+    private int _dereferences;
+    private long _work;
 
     internal FhirSource(SourceResource root, IReadOnlyList<SourceResource> resources, SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken)
     {
@@ -101,18 +103,25 @@ internal sealed partial class FhirSource
     /// Evaluates <paramref name="query"/> on <paramref name="focus"/>, with <c>$resource</c> and <c>$fhirRoot</c> bound by
     /// <paramref name="scope"/>. Each <c>resolve()</c> follows its references with <see cref="Resolve"/>, on a trail that
     /// includes the resource of the focus; a reference that does not resolve is reported and only its branch is
-    /// skipped. Returns the matches in source order, or null when the read failed (it is reported).
+    /// skipped. Returns the matches in source order, or null when the read failed (it is reported): it would select more
+    /// than <see cref="SourceLimits.MaxMatches"/>, or the call's FHIRPath work (<see cref="SourceLimits.MaxWork"/>) is
+    /// spent. Once the work is spent no later read runs, and only the first is reported.
     /// </summary>
     /// <param name="trail">The resources the traversal is inside; references back to them are cycles.</param>
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
     public IReadOnlyList<SourceElement>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin)
     {
         _cancellationToken.ThrowIfCancellationRequested();
+        if (_work > SourceLimits.MaxWork)
+        {
+            return null;
+        }
+
         var (resourceVariable, fhirRootVariable) = SourceQuery.VariableNames;
         var context = new FhirEvaluationContext()
             .WithEnvironmentVariable(resourceVariable, scope.Resource.Element)
             .WithEnvironmentVariable(fhirRootVariable, scope.FhirRoot.Element)
-            .WithNodeEvaluationHandler(_ => _cancellationToken.ThrowIfCancellationRequested());
+            .WithNodeEvaluationHandler(Charge);
         List<(SourceElement Element, ReferenceTrail Trail)> current = [(focus, trail.Including(focus.Owner))];
         for (var segment = 0; segment < query.Segments.Count; segment++)
         {
@@ -127,15 +136,23 @@ internal sealed partial class FhirSource
                 if (segment == query.Segments.Count - 1)
                 {
                     next.AddRange(results.Select(result => (result, elementTrail)));
-                    continue;
+                }
+                else
+                {
+                    foreach (var reference in results)
+                    {
+                        if (Resolve(reference, null, elementTrail, origin) is { } target)
+                        {
+                            next.Add((target.Element, elementTrail.Enter(target)));
+                        }
+                    }
                 }
 
-                foreach (var reference in results)
+                if (next.Count > SourceLimits.MaxMatches)
                 {
-                    if (Resolve(reference, null, elementTrail, origin) is { } target)
-                    {
-                        next.Add((target.Element, elementTrail.Enter(target)));
-                    }
+                    Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
+                        $"the FHIRPath read selects more than {SourceLimits.MaxMatches} matches, so none of them is read", query.Text, Fidelity.Unmapped, origin);
+                    return null;
                 }
             }
 
@@ -155,10 +172,33 @@ internal sealed partial class FhirSource
     /// </list>
     /// The target must be the one resource with that identity (and version), of a type the reference text, its
     /// <c>Reference.type</c>, its element's R4 target types and <paramref name="expectedType"/> allow, and not on
-    /// <paramref name="trail"/> or the origin itself (a cycle). Nothing is fetched or searched.
+    /// <paramref name="trail"/> or the origin itself (a cycle). Nothing is fetched or searched. A call attempts at most
+    /// <see cref="SourceLimits.MaxDereferences"/> resolutions (misses included; past that, only the first refusal is
+    /// reported), and never follows a reference more than <see cref="SourceLimits.MaxReferenceHops"/> hops deep; both
+    /// are <c>mapping-limit</c>.
     /// </summary>
     public SourceResource? Resolve(SourceElement reference, string? expectedType, ReferenceTrail trail, SourceReadOrigin origin)
     {
+        if (++_dereferences > SourceLimits.MaxDereferences)
+        {
+            if (_dereferences == SourceLimits.MaxDereferences + 1)
+            {
+                Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
+                    $"the conversion attempts more than {SourceLimits.MaxDereferences} reference resolutions, so this and later references are not resolved", DiagnosticPath(reference), Fidelity.Unmapped, origin);
+            }
+
+            _dereferences = SourceLimits.MaxDereferences + 2; // Saturated: no counter overflow however many follow.
+            return null;
+        }
+
+        var inside = trail.Including(reference.Owner);
+        if (inside.Hops >= SourceLimits.MaxReferenceHops)
+        {
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
+                $"the reference would be followed more than {SourceLimits.MaxReferenceHops} references deep, so it is not followed", DiagnosticPath(reference), Fidelity.Unmapped, origin);
+            return null;
+        }
+
         var failure = ReferenceFailure.NoLiteral;
         if (Literal(reference.Element) is var (text, declaredType))
         {
@@ -166,7 +206,7 @@ internal sealed partial class FhirSource
             var target = lookup.Target;
             failure = target is null ? lookup.Failure
                 : !Allows(reference.Element, text, declaredType, expectedType, target) ? ReferenceFailure.WrongType
-                : trail.Including(reference.Owner).Contains(target) ? ReferenceFailure.Cycle
+                : inside.Contains(target) ? ReferenceFailure.Cycle
                 : ReferenceFailure.None;
             if (failure == ReferenceFailure.None)
             {
@@ -284,9 +324,24 @@ internal sealed partial class FhirSource
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            // The evaluator is a third-party component: whatever it throws for this input, the read fails closed.
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirPath, EvaluationFailedMessage, query.Text, Fidelity.Unmapped, origin);
+            // The evaluator is a third-party component: whatever it throws for this input, the read fails closed. The
+            // work meter stops it the same way, and is reported once.
+            var spent = _work > SourceLimits.MaxWork;
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, spent ? FhirConnectIssueCodes.MappingLimit : FhirConnectIssueCodes.FhirPath,
+                spent ? $"the conversion's FHIRPath reads take more than {SourceLimits.MaxWork} steps, so this and later reads are not made" : EvaluationFailedMessage,
+                query.Text, Fidelity.Unmapped, origin);
             return null;
+        }
+    }
+
+    // Meters FHIRPath work as it happens: one step per evaluated node and one per result it produced.
+    private void Charge(NodeEvaluationEntry entry)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        _work += 1 + (entry.Results?.Count ?? 0);
+        if (_work > SourceLimits.MaxWork)
+        {
+            throw new InvalidOperationException("The FHIRPath work budget is spent.");
         }
     }
 
