@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using System.Net;
 using System.Reflection;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Domain;
@@ -34,6 +35,31 @@ public sealed class ServerCompositionTests
 
         factory.Logs.Entries.ShouldContain(entry =>
             entry.Level == LogLevel.Warning && entry.Message.Contains("InMemory", StringComparison.Ordinal) && entry.Message.Contains("not durable", StringComparison.Ordinal));
+    }
+
+    // GET /ehr?subject_id= carries a patient identifier in its query string; the shipped logging configuration must not
+    // write request URLs (ASP.NET Core's hosting diagnostics log each request's full URL at Information). In Development
+    // the request is authenticated (LocalDemo), so it runs the whole pipeline down to the handler's 404.
+    [Theory]
+    [InlineData("Development", "LocalDemo", HttpStatusCode.NotFound)]
+    [InlineData("Production", "JwtBearer", HttpStatusCode.Unauthorized)]
+    public async Task GivenTheShippedLoggingConfiguration_WhenAnEhrIsFoundBySubject_ThenTheSubjectIdIsNotLogged(
+        string environment, string authenticationMode, HttpStatusCode expected)
+    {
+        const string SubjectId = "Zq7Subject";
+        await using WebFactory factory = new WebFactory()
+            .WithSetting("environment", environment)
+            .WithSetting("OpenEhr:Authentication:Mode", authenticationMode);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync($"/openehr/v1/ehr?subject_id={SubjectId}&subject_namespace=examples");
+
+        response.StatusCode.ShouldBe(expected);
+        factory.Services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().EnvironmentName.ShouldBe(environment);
+        factory.Logs.Entries
+            .Where(entry => entry.Message.Contains(SubjectId, StringComparison.Ordinal))
+            .Select(entry => $"{entry.Category} ({entry.Level})")
+            .ShouldBeEmpty();
     }
 
     [Theory]

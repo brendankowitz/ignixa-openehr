@@ -47,6 +47,10 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `Authentication:TenantClaim` | Token claim type that lists the caller's tenants (default `tenant_id`). Required in `JwtBearer` mode. |
 
 - The whole `Kestrel:Limits` section is bound to Kestrel (body size, header sizes, HTTP/2 limits, ...).
+- Logging: `Microsoft.AspNetCore.Hosting.Diagnostics` is at `Warning` in `appsettings.json` (and so in every
+  environment, Development included). At `Information` it logs every request's full URL with its query string, and
+  `GET /ehr?subject_id=` puts a patient identifier there; do not lower it where logs are not cleared for patient data.
+  OpenTelemetry's ASP.NET Core instrumentation redacts query string values in `url.query` by default.
 - The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 
