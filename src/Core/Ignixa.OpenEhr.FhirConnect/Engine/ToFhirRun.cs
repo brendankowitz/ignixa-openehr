@@ -119,7 +119,8 @@ internal sealed partial class ToFhirRun
     /// <summary>A Bundle start model (blood pressure): its <c>reference</c> mappings add the Bundle's entries.</summary>
     private void RunBundleStart(ResolvedContext context, EffectiveModel model, RmSelection archetype, OccurrenceBindings startBindings)
     {
-        if (model.Preprocessor?.Hierarchy is not null)
+        // Without split.fhir the hierarchy is the inbound side's and has nothing to apply here.
+        if (model.Preprocessor?.Hierarchy is { Fhir: not null })
         {
             ReportModelOnce(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, model, "a hierarchy split on a Bundle start model is not applied; its reference mappings create the entries");
         }
@@ -153,12 +154,13 @@ internal sealed partial class ToFhirRun
 
     /// <summary>
     /// The occurrences a <c>preprocessor.hierarchy</c> with <c>split.fhir.create: resource</c> selects below
-    /// <paramref name="archetype"/>; a single null (no split) when the model has none, it selects nothing, or it is not
-    /// a resource split (reported).
+    /// <paramref name="archetype"/>; a single null (no split) when the model has none, it declares no <c>split.fhir</c>
+    /// (the inbound side's hierarchy of a bidirectional model, silently), it selects nothing, or it is not a resource
+    /// split (reported).
     /// </summary>
     private IReadOnlyList<RmSelection?> SplitOccurrences(EffectiveModel model, RmSelection archetype, OccurrenceBindings bindings)
     {
-        if (model.Preprocessor?.Hierarchy is not { } hierarchy)
+        if (model.Preprocessor?.Hierarchy is not { Fhir: not null } hierarchy)
         {
             return [null];
         }

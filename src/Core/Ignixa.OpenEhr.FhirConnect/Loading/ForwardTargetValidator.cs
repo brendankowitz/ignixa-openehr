@@ -73,10 +73,17 @@ internal static class ForwardTargetValidator
 
     // The engine splits resources only at the resource root, with no split FHIR path, and never writes a hierarchy
     // constant (ToFhirRun's SplitOccurrences); a forward hierarchy that selects below the root, names a split path or
-    // carries with.value would be reported and not applied on every run. None of this depends on where a slot binds
-    // the model, so it is checked per document.
+    // carries with.value would be reported and not applied on every run. A bidirectional hierarchy without split.fhir
+    // is the inbound side's (its with.fhir a FHIR read): forward runs it unsplit, so only a declared forward split or
+    // an openehr->fhir model is held to these rules. None of this depends on where a slot binds the model, so it is
+    // checked per document.
     private static void CheckHierarchy(HierarchyPreprocessor hierarchy, bool forwardOnly, SourcePositions positions, IssueCollector issues)
     {
+        if (hierarchy.Fhir is null && !forwardOnly)
+        {
+            return;
+        }
+
         if (hierarchy.With.Fhir is not (null or "$resource"))
         {
             issues.Fatal(FhirConnectIssueCodes.FhirPath, "/preprocessor/hierarchy/with/fhir",
@@ -96,7 +103,7 @@ internal static class ForwardTargetValidator
         }
 
         // A declared forward split, or any split of an openehr->fhir model, must be the one the engine runs: create resource
-        // (any case, as SplitOccurrences compares). A bidirectional model with only split.openehr declares no forward split.
+        // (any case, as SplitOccurrences compares).
         const string Create = "a forward hierarchy split must declare create: resource, the only split the engine applies";
         if (hierarchy.Fhir is { Create: var create })
         {

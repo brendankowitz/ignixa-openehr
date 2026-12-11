@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Fhir.DataTypes;
 using static Ignixa.OpenEhr.FhirConnect.Tests.DocumentReading;
 using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineHarness;
 
@@ -572,6 +573,77 @@ public class EffectiveTargetValidationTests
 
         result.Document.ShouldNotBeNull(string.Join("\n", result.Issues));
         result.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("$resource.dosage", "")]
+    [InlineData("$resource", "")]
+    [InlineData("$resource.dosage", ", value: constant")]
+    public void GivenABidirectionalHierarchyThatOnlySplitsOpenEhr_WhenLoadingAndRunningForward_ThenItMapsUnsplitAndLossless(string fhir, string value)
+    {
+        // Without split.fhir the hierarchy is the inbound side's (a FHIR read and an openEHR split); forward ignores it silently.
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status, $$"""
+                preprocessor:
+                  hierarchy:
+                    with: { fhir: '{{fhir}}', openehr: '$archetype/data[at0001]/events[at0002]'{{value}} }
+                    split:
+                      openehr: { create: event }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z"), Event("2024-02-15T11:00:00Z"))));
+
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","status":"final"}""");
+        result.Issues.ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Lossless);
+    }
+
+    [Fact]
+    public void GivenABidirectionalBundleStartWithAnOpenEhrOnlyHierarchy_WhenRunningForward_ThenItMapsWithoutAWarning()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
+                - name: entry
+                  with: { fhir: '$resource.entry.resource' }
+                  reference:
+                    resourceType: Observation
+                    mappings:
+                      - name: status
+                        with: { fhir: '$fhirRoot.status', value: final }
+                """, """
+                preprocessor:
+                  hierarchy:
+                    with: { fhir: '$resource.entry', openehr: '$archetype/data[at0001]/events[at0002]' }
+                    split:
+                      openehr: { create: event }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation(Event("2024-02-15T10:00:00Z"))));
+
+        SingleResource(result).ToJsonString().ShouldBe("""{"resourceType":"Observation","status":"final"}""");
+        result.Issues.ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Lossless);
+    }
+
+    [Fact]
+    public void GivenAForwardOnlyModelWithAnOpenEhrOnlyHierarchyBelowTheRoot_WhenReading_ThenBothTheSelectorAndTheMissingSplitAreRejected()
+    {
+        var result = Read(ModelHeaderWithSpec("  unidirectional: 'openehr->fhir'") + "\n" + """
+            preprocessor:
+              hierarchy:
+                with: { fhir: '$resource.dosage', openehr: '$archetype/data[at0001]/events[at0002]', value: constant }
+                split:
+                  openehr: { create: event }
+            mappings: []
+            """);
+
+        result.Document.ShouldBeNull();
+        result.Issues.Select(i => (i.Code, i.Pointer)).ShouldBe([
+            (FhirConnectIssueCodes.FhirPath, "/preprocessor/hierarchy/with/fhir"),
+            (FhirConnectIssueCodes.UnsupportedFeature, "/preprocessor/hierarchy/with/value"),
+            (FhirConnectIssueCodes.MissingKey, "/preprocessor/hierarchy/split")], ignoreOrder: true);
     }
 
     [Theory]
