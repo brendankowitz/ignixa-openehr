@@ -43,9 +43,17 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     public void AddOmittedWrapper(JsonElement wrapper, FhirWriteOrigin origin)
     {
+        // Only an entry resource has an identity to retire. A wrapper without one (a response-only entry) may still
+        // name a fullUrl, but no resource was ever published under it, so it must not prune an unrelated Reference.
+        var resources = wrapper.EnumerateObject().Where(p => p.NameEquals("resource") && p.Value.ValueKind == JsonValueKind.Object)
+            .Select(p => p.Value).ToArray();
+        if (resources.Length == 0)
+        {
+            return;
+        }
+
         var urls = StringClaims(wrapper, "fullUrl");
-        var claims = Bounded(wrapper.EnumerateObject().Where(p => p.NameEquals("resource")).Select(p => p.Value)
-            .DefaultIfEmpty().SelectMany(resource => ResourceClaims(resource, null, urls)));
+        var claims = Bounded(resources.SelectMany(resource => ResourceClaims(resource, null, urls)));
         if (claims is null)
         {
             if (Root.CanPublish)

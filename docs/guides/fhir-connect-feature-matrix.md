@@ -309,7 +309,7 @@ A version-specific Reference such as `Observation/a/_history/2` uses `Observatio
 
 **Member admission.** Outer and nested Bundle entries pass the same check before they can preserve a reference. A missing resource `id`, `meta.versionId` or `meta.lastUpdated` is permitted. A present value must be a valid R4 `id`, `id` or `instant`, respectively; explicit null is not absence. Malformed `meta` or malformed primitive metadata (`_id`, `_versionId`, `_lastUpdated`, or a wrapper's `_fullUrl`) also disqualifies the member. Its claims remain available to remove references, never to preserve them. These checks cover publication identity, not general validation of supplied FHIR JSON.
 
-A wrapper without a resource (a `batch-response` entry, for example) has no identity to admit. An invalid `fullUrl` there is reported and, like a member's, not published, together with its `_fullUrl`; a valid one is kept. Malformed wrapper metadata omits the wrapper, and its URL never retires a reference.
+A wrapper without a resource (a `batch-response` entry, for example) has no identity to admit. An invalid `fullUrl` there is reported and, like a member's, not published, together with its `_fullUrl`; a valid one is kept. Malformed or duplicated wrapper metadata omits the wrapper, and without an entry `resource` object its URL never retires a reference.
 
 A type that is not a concrete R4 resource, whether a supplied `resourceType` or a type passed to `CreateResource`, `CreateContained` or `AddInlineEntry`, is caller text: no issue repeats it. Such issues are positioned at `Resource.resourceType`, at `Resource.id` for a logical id rejected beside it, or at the owner's `contained`.
 

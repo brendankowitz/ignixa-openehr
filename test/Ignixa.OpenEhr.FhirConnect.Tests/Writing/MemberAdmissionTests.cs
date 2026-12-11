@@ -171,14 +171,19 @@ public class MemberAdmissionTests
     }
 
     // Toolkit lead e1: a resource-less wrapper with malformed _fullUrl is omitted; it has no resource, so its URL
-    // never becomes a cleanup identity that could remove an unrelated reference.
-    [Fact]
-    public void GivenAResourceLessWrapperWithMalformedFullUrlMetadata_WhenOmitted_ThenItsUrlRetiresNoReference()
+    // never becomes a cleanup identity that could remove an unrelated reference. Duplicate members are no different:
+    // only a wrapper that could hold an entry resource has claims to retire.
+    [Theory]
+    [InlineData("""{"extension":[{}]}""", false, false)]
+    [InlineData("""{"id":"a"},"_fullUrl":{"id":"b"}""", false, false)]
+    [InlineData("""{"id":"a"},"_fullUrl":{"id":"b"}""", true, true)]
+    public void GivenAWrapperWithMalformedFullUrlMetadata_WhenOmitted_ThenOnlyAResourceBearingOneRetiresItsUrl(string metadata, bool hasResource, bool retired)
     {
-        const string Url = "urn:uuid:6f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+        const string Url = "urn:oid:1.2.3";
+        var resource = hasResource ? ""","resource":{"resourceType":"Patient","id":"p"}""" : string.Empty;
         var inner = JsonNode.Parse($$$$"""
             {"resourceType":"Bundle","type":"batch-response","entry":[
-              {"fullUrl":"{{{{Url}}}}","_fullUrl":{"extension":[{}]},"response":{"status":"200"}},
+              {"fullUrl":"{{{{Url}}}}","_fullUrl":{{{{metadata}}}},"response":{"status":"200"}{{{{resource}}}}},
               {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"{{{{Url}}}}"}}}]}
             """)!.AsObject();
         var session = new WriterSession();
@@ -186,8 +191,8 @@ public class MemberAdmissionTests
         builder.AddEntry(inner, WriterSession.Origin);
 
         var survivor = builder.Build()["entry"]![0]!["resource"]!["entry"]!.AsArray().ShouldHaveSingleItem()!;
-        ((string?)survivor["resource"]!["subject"]!["reference"]).ShouldBe(Url);
-        session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.fullUrl");
+        survivor["resource"]!.AsObject().ContainsKey("subject").ShouldBe(!retired);
+        session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(retired ? 1 : 0);
     }
 
     [Theory]
