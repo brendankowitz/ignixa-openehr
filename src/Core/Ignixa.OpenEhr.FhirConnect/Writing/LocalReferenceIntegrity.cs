@@ -94,6 +94,11 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             {
                 foreach (var child in array.OfType<JsonObject>())
                 {
+                    if (scope is { Exhausted: true })
+                    {
+                        break; // The whole Bundle is withheld: traversing more wrappers would publish nothing.
+                    }
+
                     Visit(child);
                 }
             }
@@ -213,8 +218,15 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         public BundleReferenceIntegrity.Entry Header { get; }
 
+        public bool Exhausted => _graph.Exhausted;
+
         public void Register(JsonObject wrapper, FhirWriteOrigin origin)
         {
+            if (Exhausted)
+            {
+                return; // Charged before anything is allocated or read for the wrapper.
+            }
+
             JsonObject? resource;
             string? type, id, claim;
             try
@@ -293,6 +305,11 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         public void Prune()
         {
+            if (Exhausted)
+            {
+                return; // No member is admitted or pruned once the whole Bundle is withheld.
+            }
+
             if (_ambiguousWrappers is { } rejected)
             {
                 RemoveWrappers(rejected);
@@ -362,7 +379,8 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             nested.Prune();
         }
 
-        return !_rejectedChild && _embedded?.Any(keep => !keep()) != true;
+        // A nested Bundle that exhausted the shared budget withholds everything; stop before admitting embedded resources.
+        return !_rejectedChild && _nestedBundles?.Any(nested => nested.Exhausted) != true && _embedded?.Any(keep => !keep()) != true;
     }
 
     public static IEnumerable<(string Fragment, FhirWriteOrigin Origin, string Path)> MetadataLiterals(WriteNode node)

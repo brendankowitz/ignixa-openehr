@@ -165,6 +165,11 @@ public sealed class FhirBundleBuilder
         var integrity = new BundleReferenceIntegrity(_issues);
         foreach (var (type, id, fullUrl, origin) in _rejected ?? [])
         {
+            if (!integrity.CanPublish)
+            {
+                break; // Withheld whole: no further cleanup claim is needed or registered.
+            }
+
             // These entries were rejected before normal identity validation. An invalid id is not an alias.
             integrity.AddOmitted(type, id, fullUrl, origin);
         }

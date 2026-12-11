@@ -6,6 +6,7 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.FhirConnect.Writing;
+using Xunit.Abstractions;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 
@@ -14,11 +15,33 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 /// aggregate budget: past it the Bundle is withheld rather than pruned against a partial index. Within it, omitted
 /// wrappers are removed from a nested Bundle in one pass.
 /// </summary>
-public class EntryBudgetTests
+public class EntryBudgetTests(ITestOutputHelper output)
 {
     private const int Budget = 10_000;
 
+    // Registering and admitting 100,000 wrappers allocated about 160 MB; stopping at the budget, a small multiple of it.
+    private const long BytesBound = 40_000_000L;
+
     private readonly WriterSession _session = new();
+
+    [Fact]
+    public void GivenANestedBundleWithMoreWrappersThanTheBudget_WhenBuilding_ThenRegistrationAndAdmissionStopAtTheBudget()
+    {
+        // 100,000 small wrappers fit in 16 MiB. Past the budget nothing more is registered or admitted: no admission
+        // issue is reported for the bad members, and the work stays a small multiple of the budget.
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(Nested(100_000, bad: _ => true), WriterSession.Origin);
+        _ = new FhirBundleBuilder([]).Build(); // Warm up outside the measured interval.
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var built = bundle.Build();
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        output.WriteLine($"bytes={bytes}");
+        built.ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        _session.Issues.Select(i => i.Code).ShouldBe([FhirConnectIssueCodes.ResourceWithheld]);
+        bytes.ShouldBeLessThan(BytesBound);
+    }
 
     [Fact]
     public void GivenANestedBundleWithMoreWrappersThanTheBudget_WhenBuilding_ThenTheBundleIsWithheldQuickly()

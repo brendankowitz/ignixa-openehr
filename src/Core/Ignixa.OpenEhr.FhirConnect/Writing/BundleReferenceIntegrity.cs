@@ -33,19 +33,32 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     public Entry Add(string? type, string? id, BundleFullUrl? fullUrl, FhirWriteOrigin origin) =>
         Track(new Entry(type, id, fullUrl, _admitted, issues, Root), origin);
 
-    // Counted on the root, across every namespace. Past the budget the Bundle is withheld: an index that stopped
-    // registering entries would prune against a partial set of identities, so it is never consulted.
+    /// <summary>
+    /// Gets whether the whole Bundle is already withheld (the entry budget or the claim limit was reached). Callers stop
+    /// registering, admitting and traversing: nothing more can be published, and the index is known to be partial.
+    /// </summary>
+    public bool Exhausted => !Root.CanPublish;
+
+    // Charged on the root, across every namespace, before the entry is registered. Past the budget the Bundle is
+    // withheld: an index that stopped registering entries would prune against a partial set of identities, so it is
+    // never consulted, and nothing is added to it any more.
     private Entry Track(Entry entry, FhirWriteOrigin origin)
     {
-        _entries.Add(entry);
-        if (++Root._entryCount > MaxEntries && Root.CanPublish)
+        if (Exhausted)
+        {
+            return entry;
+        }
+
+        if (++Root._entryCount > MaxEntries)
         {
             issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld,
                     $"the Bundle and the Bundles nested in it register more than {MaxEntries} entries and identity claims; the Bundle is withheld")
                 .ToIssue(FhirConnectIssueSeverity.Error, origin, "Bundle.entry"));
             Root.CanPublish = false;
+            return entry;
         }
 
+        _entries.Add(entry);
         return entry;
     }
 
@@ -87,6 +100,11 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         foreach (var (type, id, fullUrl) in claims)
         {
+            if (Exhausted)
+            {
+                return;
+            }
+
             AddOmitted(type, id, fullUrl, origin);
         }
 
