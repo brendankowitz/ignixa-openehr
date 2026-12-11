@@ -253,6 +253,13 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 return;
             }
 
+            // Without a resource there is no identity to admit, but an invalid fullUrl is still not published,
+            // as its issue says: drop it with its metadata, as admission does for a wrapper with a resource.
+            if (resource is null && fullUrl?.Candidate is null && wrapper.Remove("fullUrl"))
+            {
+                wrapper.Remove("_fullUrl");
+            }
+
             state.WrapperRoot = _root;
             state.Recheck = KeepWrapper;
             _members.Add((wrapper, resource, state, KeepWrapper));

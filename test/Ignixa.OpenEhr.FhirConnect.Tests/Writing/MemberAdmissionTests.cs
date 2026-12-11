@@ -143,6 +143,53 @@ public class MemberAdmissionTests
         session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.fullUrl");
     }
 
+    // Toolkit lead e2: the issue says the entry gets no fullUrl, so a wrapper without a resource (a batch-response
+    // entry) must not publish it either. A valid fullUrl there is kept; it is not an identity.
+    [Theory]
+    [InlineData("\"not a uri\"", false)]
+    [InlineData("\"https://a.example/fhir/Patient/p/_history/1\"", false)]
+    [InlineData("17", false)]
+    [InlineData("\"https://a.example/fhir/Patient/p\"", true)]
+    public void GivenAWrapperWithoutAResource_WhenItsFullUrlIsInvalid_ThenTheFullUrlAndItsMetadataAreNotPublished(string fullUrl, bool valid)
+    {
+        var inner = JsonNode.Parse($$$"""
+            {"resourceType":"Bundle","type":"batch-response","entry":[
+              {"fullUrl":{{{fullUrl}}},"_fullUrl":{"id":"mark"},"response":{"status":"200"}},
+              {"resource":{"resourceType":"Patient","id":"q"},"response":{"status":"201"}}]}
+            """)!.AsObject();
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(inner, WriterSession.Origin);
+
+        var wrappers = builder.Build()["entry"]![0]!["resource"]!["entry"]!.AsArray();
+        wrappers.Count.ShouldBe(2);
+        var wrapper = wrappers[0]!.AsObject();
+        wrapper.ContainsKey("fullUrl").ShouldBe(valid);
+        wrapper.ContainsKey("_fullUrl").ShouldBe(valid);
+        wrapper["response"].ShouldBeJson("""{"status":"200"}""");
+        session.Issues.Count.ShouldBe(valid ? 0 : 1);
+    }
+
+    // Toolkit lead e1: a resource-less wrapper with malformed _fullUrl is omitted; it has no resource, so its URL
+    // never becomes a cleanup identity that could remove an unrelated reference.
+    [Fact]
+    public void GivenAResourceLessWrapperWithMalformedFullUrlMetadata_WhenOmitted_ThenItsUrlRetiresNoReference()
+    {
+        const string Url = "urn:uuid:6f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+        var inner = JsonNode.Parse($$$$"""
+            {"resourceType":"Bundle","type":"batch-response","entry":[
+              {"fullUrl":"{{{{Url}}}}","_fullUrl":{"extension":[{}]},"response":{"status":"200"}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"{{{{Url}}}}"}}}]}
+            """)!.AsObject();
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(inner, WriterSession.Origin);
+
+        var survivor = builder.Build()["entry"]![0]!["resource"]!["entry"]!.AsArray().ShouldHaveSingleItem()!;
+        ((string?)survivor["resource"]!["subject"]!["reference"]).ShouldBe(Url);
+        session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.fullUrl");
+    }
+
     [Theory]
     [InlineData("_id")]
     [InlineData("_versionId")]
