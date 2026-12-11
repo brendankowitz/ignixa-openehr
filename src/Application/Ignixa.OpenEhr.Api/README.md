@@ -222,8 +222,9 @@ table on `OpenEhrProblem` through `OpenEhrProblemResults`.
   EHR_STATUS version uid, as the spec's 1.1 schema has it) and `time_created`. Only the `return=identifier` body
   (`ResourceIdentifier`, the spec's `Identifier` schema) is not an RM type.
 - **Route identifiers.** `ehr_id`, a versioned object uid (`PUT` composition, `versioned_composition`) and a
-  `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it (no braces, and no
-  surrounding whitespace, so `%20` before or after it is refused too; else 400, naming the parameter); a version uid
+  `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it: 8-4-4-4-12 ASCII
+  hexadecimal digits (either case) and nothing else, so no braces, no `0x` prefix or sign within a group, and no
+  surrounding whitespace (`%20` before or after it is refused too); else 400, naming the parameter. A version uid
   (`ehr_status/{version_uid}`, `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400).
   `uid_based_id` on the composition read is passed on as text for the Application to read as either form, but first
   the same strict rule applies: no surrounding whitespace, and a value without `::` (a versioned object uid) must be a
