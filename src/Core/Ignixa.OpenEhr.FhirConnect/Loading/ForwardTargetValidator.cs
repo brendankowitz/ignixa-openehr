@@ -24,8 +24,7 @@ internal static class ForwardTargetValidator
         {
             if (model.Preprocessor?.Hierarchy is { } hierarchy)
             {
-                CheckHierarchyRoot(hierarchy, issues);
-                CheckSplit(hierarchy, Site.Root, pointer => issues.Fatal(FhirConnectIssueCodes.FhirPath, pointer, Message));
+                CheckHierarchy(hierarchy, issues);
             }
 
             Walk(model.Mappings, "/mappings", Site.Root, Site.Root,
@@ -47,12 +46,6 @@ internal static class ForwardTargetValidator
         {
             if (frame.Model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr && seen.Add(frame))
             {
-                if (frame.Model.Preprocessor?.Hierarchy is { } hierarchy)
-                {
-                    var file = registry.Models[frame.Model.Name].File;
-                    CheckSplit(hierarchy, frame.Site, pointer => issues.Add(file.Fatal(FhirConnectIssueCodes.FhirPath, pointer, Message)));
-                }
-
                 Walk(frame.Model.Mappings, "", frame.Site, frame.Site, Report, EnterSlot);
             }
 
@@ -77,10 +70,11 @@ internal static class ForwardTargetValidator
         }
     }
 
-    // The engine splits resources only at the resource root and never writes a hierarchy constant (ToFhirRun's
-    // SplitOccurrences), so a forward hierarchy that selects below the root or carries with.value would be reported
-    // and ignored on every run. Neither depends on where a slot binds the model, so they are checked per document.
-    private static void CheckHierarchyRoot(HierarchyPreprocessor hierarchy, IssueCollector issues)
+    // The engine splits resources only at the resource root, with no split FHIR path, and never writes a hierarchy
+    // constant (ToFhirRun's SplitOccurrences); a forward hierarchy that selects below the root, names a split path or
+    // carries with.value would be reported and not applied on every run. None of this depends on where a slot binds
+    // the model, so it is checked per document.
+    private static void CheckHierarchy(HierarchyPreprocessor hierarchy, IssueCollector issues)
     {
         if (hierarchy.With.Fhir is not (null or "$resource"))
         {
@@ -93,14 +87,11 @@ internal static class ForwardTargetValidator
             issues.Fatal(FhirConnectIssueCodes.UnsupportedFeature, "/preprocessor/hierarchy/with/value",
                 "with.value in a hierarchy is not supported: the engine never writes the constant", FhirConnectFeatures.WithValueCombination);
         }
-    }
 
-    // With the split at the root, a split path composes from the root the model is bound at.
-    private static void CheckSplit(HierarchyPreprocessor hierarchy, Site root, Action<string> report)
-    {
-        if (hierarchy.Fhir?.Path is { } split && InvalidLeaf(ForwardTargetPath.Resolve(split, root, root), requireMetadata: false))
+        if (hierarchy.Fhir?.Path is not null)
         {
-            report("/preprocessor/hierarchy/split/fhir/path");
+            issues.Fatal(FhirConnectIssueCodes.FhirPath, "/preprocessor/hierarchy/split/fhir/path",
+                "a forward hierarchy split creates one resource per occurrence at the resource root: split.fhir.path is not supported");
         }
     }
 

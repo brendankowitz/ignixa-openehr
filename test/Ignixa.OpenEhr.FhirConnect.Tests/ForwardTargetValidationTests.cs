@@ -118,8 +118,9 @@ public class ForwardTargetValidationTests
     }
 
     [Fact]
-    public void GivenAHierarchySplitPathInASlottedModel_WhenBoundBelowMeta_ThenTheComposedPathIsChecked()
+    public void GivenAHierarchySplitPathInASlottedModel_WhenLoading_ThenItIsRejectedInItsOwnFile()
     {
+        // The engine never applies a split with a FHIR path, so it is rejected per document wherever a slot binds the model.
         var result = FhirConnectRepository.Load([
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
                 - name: slot
@@ -131,10 +132,10 @@ public class ForwardTargetValidationTests
                   hierarchy:
                     with: { fhir: '$resource', openehr: '$archetype' }
                     split:
-                      fhir: { create: resource, path: 'extension.url' }
+                      fhir: { create: resource, path: 'code' }
                 """), Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.check"])]);
 
-        var issue = result.Issues.ShouldHaveSingleItem();
+        var issue = result.Issues.Where(i => i.Code != FhirConnectIssueCodes.DependencyRejected).ShouldHaveSingleItem();
         (issue.Code, issue.File, issue.Pointer).ShouldBe((FhirConnectIssueCodes.FhirPath, "maps/CLUSTER.check.yml", "/preprocessor/hierarchy/split/fhir/path"));
     }
 
@@ -148,7 +149,7 @@ public class ForwardTargetValidationTests
               hierarchy:
                 with: { fhir: "{{(inSplit ? "$resource" : "$resource.'meta'")}}", openehr: '$archetype' }
                 split:
-                  fhir: { create: resource, path: "{{(inSplit ? "'meta'.profile" : "status")}}" }
+                  fhir: { create: resource{{(inSplit ? ", path: \"'meta'.profile\"" : "")}} }
             mappings: []
             """);
 

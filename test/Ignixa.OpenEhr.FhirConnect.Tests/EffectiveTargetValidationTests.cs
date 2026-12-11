@@ -408,6 +408,41 @@ public class EffectiveTargetValidationTests
         result.Issues.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("status")]
+    [InlineData("$resource")]
+    [InlineData("'meta'.profile")]
+    public void GivenAForwardHierarchySplitWithAFhirPath_WhenReading_ThenThePathIsRejectedBecauseTheEngineWouldNotSplit(string path)
+    {
+        var issue = Read(ModelHeader + "\n" + $$"""
+            preprocessor:
+              hierarchy:
+                with: { fhir: '$resource', openehr: '$archetype/data[at0001]/events[at0002]' }
+                split:
+                  fhir: { create: resource, path: "{{path}}" }
+            mappings: []
+            """).SingleIssue();
+
+        (issue.Severity, issue.Code, issue.Pointer, issue.Line).ShouldBe(
+            (FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirPath, "/preprocessor/hierarchy/split/fhir/path", 13));
+    }
+
+    [Fact]
+    public void GivenAForwardStartModelWhoseSplitHasAPath_WhenLoading_ThenItIsRejectedInsteadOfMappingTwoEventsToOneResource()
+    {
+        var load = FhirConnectRepository.Load([
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status, """
+                preprocessor:
+                  hierarchy:
+                    with: { fhir: '$resource', openehr: '$archetype/data[at0001]/events[at0002]' }
+                    split:
+                      fhir: { create: resource, path: status }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"])]);
+
+        AssertSingleFatal(load, FhirConnectIssueCodes.FhirPath, ModelFile, "/preprocessor/hierarchy/split/fhir/path");
+    }
+
     [Fact]
     public void GivenAReverseOnlyModel_WhenItsHierarchySelectsBelowTheRootWithAConstant_ThenItLoads()
     {
@@ -416,7 +451,7 @@ public class EffectiveTargetValidationTests
               hierarchy:
                 with: { fhir: '$resource.dosage', openehr: '$archetype/data[at0001]/events[at0002]', value: constant }
                 split:
-                  fhir: { create: resource }
+                  fhir: { create: resource, path: 'dosage.text' }
             mappings: []
             """);
 
