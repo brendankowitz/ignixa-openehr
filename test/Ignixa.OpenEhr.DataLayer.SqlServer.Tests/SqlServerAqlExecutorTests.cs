@@ -253,6 +253,7 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
 
         (await NamesAsync(EventTime + " < '2026-01-01T08:30:00Z'")).ShouldBe(["early"]);
         (await NamesAsync(EventTime + " = '2026-01-01T08:00:00Z'")).ShouldBe(["early"]);
+        (await NamesAsync(EventTime + " = '2026-01-01T08:00:00.0000000000Z'")).ShouldBe(["early"]);
         (await NamesAsync(EventTime + " >= '2026-01-01T10:00:00+01:00'")).ShouldBe(["late"]);
         (await NamesAsync(EventTime + " > $t", new() { ["t"] = new DateTimeOffset(2026, 1, 1, 8, 30, 0, TimeSpan.Zero) })).ShouldBe(["late"]);
         (await NamesAsync("NOT " + EventTime + " < '2026-01-01T08:30:00Z'")).ShouldBe(["junk", "late", "local"]);
