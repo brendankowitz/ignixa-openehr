@@ -261,6 +261,12 @@ Order of outcomes for a tenant-qualified request:
    tenant existence is not revealed.
 3. **404** `Tenant N was not found.` authorized, but the tenant is not served by this host.
 
+**Committers are client-asserted.** A version's and a contribution's `committer` (a PARTY_PROXY) is what the client
+sends, in `openehr-audit-details` or a contribution body's `audit` and `commit_audit`s, or `DefaultCommitterName` when it
+sends none. It is not checked against, nor derived from, the authenticated principal, and the principal is not recorded
+with the version: authorization decides who may write to a tenant, not who the audit trail says wrote. Treat
+`committer` as the client's statement, and keep an access log of authenticated principals where attribution matters.
+
 ## Error body
 
 Every error the host produces has the openEHR shape; messages are fixed and never carry exception details:
