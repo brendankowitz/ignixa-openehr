@@ -95,6 +95,36 @@ public sealed class GetCompositionHandlerTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
     }
 
+    public static TheoryData<string> RefusedUuidSpellings() => new() { "braced", "parenthesised", "x", "leadingSpace", "trailingSpace" };
+
+    public static TheoryData<string> AcceptedUuidSpellings() => new() { "dLower", "dUpper", "nLower", "nUpper" };
+
+    [Theory]
+    [MemberData(nameof(RefusedUuidSpellings))]
+    public async Task GivenAUuidInASpellingThatIsNotHyphenatedOrHyphenless_WhenGetting_ThenInvalid(string spelling)
+    {
+        (EhrView ehr, VersionView first, _) = await CreateTwoVersionsAsync();
+        string uidBasedId = Spell(Guid.Parse(first.Uid.ObjectIdPart), spelling);
+
+        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, uidBasedId);
+
+        result.IsSuccess.ShouldBeFalse();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
+            ["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."]);
+    }
+
+    [Theory]
+    [MemberData(nameof(AcceptedUuidSpellings))]
+    public async Task GivenAUuidInTheHyphenatedOrHyphenlessForm_WhenGetting_ThenTheCompositionIsReturned(string spelling)
+    {
+        (EhrView ehr, VersionView first, VersionView second) = await CreateTwoVersionsAsync();
+        string uidBasedId = Spell(Guid.Parse(first.Uid.ObjectIdPart), spelling);
+
+        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, uidBasedId);
+
+        result.Value.Uid.Value.ShouldBe(second.Uid.Value);
+    }
+
     [Fact]
     public async Task GivenVersionedObjectIdWithAnExtension_WhenGetting_ThenNotFoundSinceOnlyABareUuidNamesAComposition()
     {
@@ -192,6 +222,20 @@ public sealed class GetCompositionHandlerTests
         _app.Time.Advance(TimeSpan.FromMinutes(1));
         return (ehr, first, second);
     }
+
+    private static string Spell(Guid uuid, string spelling) => spelling switch
+    {
+        "braced" => uuid.ToString("B"),
+        "parenthesised" => uuid.ToString("P"),
+        "x" => uuid.ToString("X"),
+        "leadingSpace" => " " + uuid.ToString("D"),
+        "trailingSpace" => uuid.ToString("D") + " ",
+        "dLower" => uuid.ToString("D"),
+        "dUpper" => uuid.ToString("D").ToUpperInvariant(),
+        "nLower" => uuid.ToString("N"),
+        "nUpper" => uuid.ToString("N").ToUpperInvariant(),
+        _ => throw new ArgumentOutOfRangeException(nameof(spelling), spelling, "Unknown UUID spelling."),
+    };
 
     private Task<OpenEhrResult<VersionView>> GetAsync(Guid ehrId, string uidBasedId, DateTimeOffset? atTime = null) =>
         _app.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehrId, uidBasedId, atTime), CancellationToken.None);

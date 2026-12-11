@@ -51,9 +51,11 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
 
     // A value with two (or more) '::' separators can only be an OBJECT_VERSION_ID (uuid::system_id::version) and names
     // one version; if it does not parse as one it is invalid, never a HIER_OBJECT_ID read of the latest version. Only a
-    // bare UUID names a versioned object: this server mints composition uids as UUIDs without an extension, so a
-    // well-formed HIER_OBJECT_ID with a UUID root and an extension (uuid::ext) is a uid that cannot exist here, which is
-    // "not found" (like a version uid whose object id is not a UUID), never the composition its root names. Both are
+    // bare UUID names a versioned object, and only in the hyphenated 36-character D form or the 32-digit N form, in
+    // either case (Guid.TryParse would also accept braces, parentheses, the {0x...} form and surrounding whitespace,
+    // none of which is a UID). This server mints composition uids as UUIDs without an extension, so a well-formed
+    // HIER_OBJECT_ID with a UUID root and an extension (uuid::ext) is a uid that cannot exist here, which is "not
+    // found" (like a version uid whose object id is not a UUID), never the composition its root names. Both are
     // carried as a null object uid, so the EHR is still checked first.
     private static OpenEhrResult<CompositionId> Parse(string uidBasedId)
     {
@@ -65,18 +67,26 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
                 : new OpenEhrProblem.Invalid(["uid_based_id is not a valid version uid (uuid::system_id::version)."]);
         }
 
-        if (Guid.TryParse(uidBasedId, out Guid objectUid))
+        if (TryParseUuid(uidBasedId, out Guid objectUid))
         {
             return new CompositionId(objectUid, null);
         }
 
-        if (HierObjectId.TryParse(uidBasedId, out HierObjectId? hierId) && hierId.Extension is not null && Guid.TryParse(hierId.Root, out _))
+        if (HierObjectId.TryParse(uidBasedId, out HierObjectId? hierId) && hierId.Extension is not null && TryParseUuid(hierId.Root, out _))
         {
             return new CompositionId(null, null);
         }
 
         return new OpenEhrProblem.Invalid(
             ["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."]);
+    }
+
+    // Guid.TryParseExact also trims surrounding whitespace, so the length is checked too: D is 36 chars, N is 32.
+    private static bool TryParseUuid(string text, out Guid uuid)
+    {
+        uuid = default;
+        return text.Length is 36 or 32
+            && (Guid.TryParseExact(text, "D", out uuid) || Guid.TryParseExact(text, "N", out uuid));
     }
 
     private sealed record CompositionId(Guid? ObjectUid, ObjectVersionId? VersionUid);
