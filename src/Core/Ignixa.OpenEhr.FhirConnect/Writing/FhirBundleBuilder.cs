@@ -67,7 +67,7 @@ public sealed class FhirBundleBuilder
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(origin);
         EnsureOpen();
-        if (SuppliedResourceProjection.Unfit(resource) is { } refusal)
+        if (SuppliedWireCheck.Unfit(resource) is { } refusal)
         {
             RefuseUnfit(resource, origin, logicalId, fullUrl, refusal);
             return;
@@ -242,8 +242,8 @@ public sealed class FhirBundleBuilder
         bool readable;
         try
         {
-            readable = SuppliedResourceProjection.TryReadWireString(resource["resourceType"], out type)
-                && SuppliedResourceProjection.TryReadWireString(resource["id"], out id);
+            readable = SuppliedWireCheck.TryReadWireString(resource["resourceType"], out type)
+                && SuppliedWireCheck.TryReadWireString(resource["id"], out id);
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException)
         {
