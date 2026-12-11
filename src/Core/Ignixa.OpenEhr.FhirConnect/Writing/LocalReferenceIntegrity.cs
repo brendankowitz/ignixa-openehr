@@ -18,6 +18,9 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
     private List<(JsonObject Owner, IReadOnlyList<CommittedSecurityLabel> Labels)>? _commitments;
     private bool _rejectedChild;
 
+    // Set for the entry wrappers of a contained Bundle: they lie inside a contained resource, where R4 lets '#' name its container.
+    private bool _bareFragmentNamesContainer;
+
     public void DisplacedId(string id) => _ambiguous.Add(id);
 
     public void Record(JsonObject reference, FhirWriteOrigin origin, bool linked) => Record(reference, origin, linked, bundleEntry);
@@ -195,11 +198,13 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         private readonly List<(JsonObject Wrapper, JsonObject? Resource, BundleReferenceIntegrity.Entry State, Func<bool> KeepWrapper)> _members = [];
         private List<JsonObject>? _ambiguousWrappers;
         private readonly FhirWriteOrigin _origin;
+        private readonly bool _contained;
         private bool _admitted;
 
         public SuppliedBundle(JsonObject root, BundleReferenceIntegrity.Entry? enclosing, ICollection<FhirConnectIssue> issues, FhirWriteOrigin origin)
         {
             (_root, _issues, _origin) = (root, issues, origin);
+            _contained = root.Parent is JsonArray { Parent: JsonObject } holder && holder.GetPropertyName() == "contained";
             _graph = new(issues, enclosing);
             Header = _graph.AddUnidentifiedSource(root);
         }
@@ -234,7 +239,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
             var fullUrl = BundleFullUrl.Validate(claim, origin, _issues);
             var state = resource is null ? _graph.AddUnidentifiedSource(_root) : _graph.Add(type, id, fullUrl);
-            var metadata = new LocalReferenceIntegrity(_issues, state);
+            var metadata = new LocalReferenceIntegrity(_issues, state) { _bareFragmentNamesContainer = _contained };
             var path = "Bundle.entry.fullUrl";
             try
             {
@@ -403,7 +408,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                     continue;
                 }
 
-                if (fragment.Length == 0 && inContained)
+                if (fragment.Length == 0 && (inContained || _bareFragmentNamesContainer))
                 {
                     continue; // R4 permits '#' in a contained resource to refer to its container.
                 }

@@ -394,6 +394,32 @@ public class BundleNamespaceTests
         issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ShouldBe(1);
     }
 
+    // Toolkit lead e3: R4 lets a bare '#' in a contained resource name its container. Entry wrapper metadata of a
+    // contained Bundle is inside that contained resource; a Bundle that is not contained gives '#' no target.
+    [Theory]
+    [InlineData("contained", true)]
+    [InlineData("top-level", false)]
+    [InlineData("embedded", false)]
+    public void GivenABareFragmentInBundleEntryMetadata_WhenTheBundleIsOrIsNotContained_ThenOnlyAContainedOneKeepsIt(string position, bool kept)
+    {
+        const string Wrapper = """{"extension":[{"url":"urn:test","valueReference":{"reference":"#"}}],"resource":{"resourceType":"Patient","active":true}}""";
+        const string Inner = """{"resourceType":"Bundle","id":"b","type":"collection","entry":[""" + Wrapper + "]}";
+        var resource = position switch
+        {
+            "contained" => """{"resourceType":"Observation","status":"final","focus":[{"reference":"#b"}],"contained":[""" + Inner + "]}",
+            "top-level" => Inner,
+            _ => """{"resourceType":"Parameters","parameter":[{"name":"data","resource":""" + Inner + "}]}",
+        };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(JsonNode.Parse(resource)!.AsObject(), WriterSession.Origin);
+
+        var published = builder.Build()["entry"]![0]!["resource"]!.ToJsonString();
+        published.Contains("\"reference\":\"#\"", StringComparison.Ordinal).ShouldBe(kept);
+        published.ShouldContain("\"active\":true");
+        session.Issues.Count.ShouldBe(kept ? 0 : 1);
+    }
+
     private static JsonObject Source(string reference) => new()
     {
         ["resourceType"] = "Observation", ["id"] = "o", ["status"] = "final",
