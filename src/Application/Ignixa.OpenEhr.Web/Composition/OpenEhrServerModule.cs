@@ -45,13 +45,15 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         }
     }
 
-    // One store instance serves every storage port it implements, as the in-memory module does.
+    // One store instance serves every storage port it implements, as the in-memory module does. The settings instance is
+    // registered too: it is the one the store and executor are built from.
     private static void RegisterSqlServer(ContainerBuilder builder, OpenEhrSqlServerStorageOptions sqlServer)
     {
+        builder.RegisterInstance(sqlServer);
         builder.Register(_ => new SqlServerOpenEhrStore(sqlServer.ConnectionStringFor))
             .AsImplementedInterfaces()
             .SingleInstance();
-        builder.Register(_ => new SqlServerAqlExecutor(sqlServer.ConnectionStringFor))
+        builder.Register(_ => new SqlServerAqlExecutor(sqlServer.ConnectionStringFor, sqlServer.Aql))
             .As<IAqlExecutor>()
             .SingleInstance();
     }

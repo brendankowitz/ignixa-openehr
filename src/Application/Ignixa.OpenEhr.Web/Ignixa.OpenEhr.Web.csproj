@@ -21,4 +21,9 @@
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The composition tests resolve the bound storage settings and replace the schema deployment seam. -->
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Web.Tests" />
+  </ItemGroup>
+
 </Project>

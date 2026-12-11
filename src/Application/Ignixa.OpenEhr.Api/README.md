@@ -91,6 +91,26 @@ ignored, even when invalid.
 - Every tenant uses the one configured database; the store binds the tenant into every statement, so tenants share it
   safely. Per-tenant connection strings (the store and executor already resolve one per tenant) are future work.
 
+### AQL limits
+
+`OpenEhr:Storage:SqlServer:Aql` sets `SqlServerAqlOptions` for the one `SqlServerAqlExecutor` of the host, setting by
+setting. An absent setting keeps its default; a bad value or an unknown key fails startup naming the key. Integers are
+invariant-culture digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a result limit is
+answered as not supported, never truncated.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MaxConcurrentQueries` | 16 | Concurrent AQL calls across all tenants (positive). |
+| `MaxConcurrentQueriesPerTenant` | 4 | Concurrent AQL calls of one tenant (positive). |
+| `AdmissionWaitTimeout` | `00:00:00.250` | How long a call waits for admission before it is answered busy (positive). |
+| `MaxContainmentNodes` | 48 | FROM nodes, Boolean groups included (positive). |
+| `MaxJoinUnits` | 128 | Estimated containment and path joins (positive). |
+| `MaxProjectedPaths` | 32 | SELECT columns plus ORDER BY paths (positive). |
+| `MaxPredicateTerms` | 64 | Predicate terms, Boolean nodes and MATCHES values included (positive). |
+| `MaxRows` | 1000 | Rows one execution returns; a larger fetch, or a larger result without one, is not supported (positive, below 2147483647). |
+| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads (positive). |
+| `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds (positive, at most 2147483647 seconds). |
+
 ## Routes and tenants
 
 - `/tenant/{tenantId}/openehr/v1` is always mapped. `/openehr/v1` is mapped only in `SingleTenant` mode and addresses the

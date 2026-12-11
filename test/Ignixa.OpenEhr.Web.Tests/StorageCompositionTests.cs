@@ -3,10 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using System.Net;
+using System.Reflection;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Web.Composition;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -158,6 +161,112 @@ public sealed class StorageCompositionTests
 
         failure.ShouldContain("OptionsValidationException");
         failure.ShouldContain(expected);
+        failure.ShouldNotContain(Secret);
+    }
+
+    // The setup binds setting by setting and rejects unknown keys, so a limit added to SqlServerAqlOptions without a
+    // setting there could not be configured at all. Every public settable (init) property is configured with a value other
+    // than its default and must reach the settings instance the AQL executor is built from.
+    [Fact]
+    public async Task GivenEveryPublicSettableAqlOption_WhenConfigured_ThenTheSetupBindsEachOne()
+    {
+        var defaults = new SqlServerAqlOptions();
+        await using WebFactory factory = SqlServer();
+        List<(PropertyInfo Property, object Expected)> checks = [];
+        foreach (PropertyInfo property in typeof(SqlServerAqlOptions).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(property => property.SetMethod?.IsPublic == true))
+        {
+            object? value = property.GetValue(defaults) switch
+            {
+                int number => number + 1,
+                TimeSpan duration => duration + TimeSpan.FromSeconds(1),
+                _ => null,
+            };
+            if (value is null)
+            {
+                Assert.Fail($"{property.Name} ({property.PropertyType}) has no guard value: bind it in SqlServerAqlOptionsReader and add its type here.");
+            }
+            else
+            {
+                factory.WithSetting($"OpenEhr:Storage:SqlServer:Aql:{property.Name}", Convert.ToString(value, CultureInfo.InvariantCulture));
+                checks.Add((property, value));
+            }
+        }
+
+        using HttpClient client = factory.CreateClient();
+        SqlServerAqlOptions bound = factory.Services.GetRequiredService<OpenEhrSqlServerStorageOptions>().Aql;
+
+        checks.Select(check => check.Property.Name).ShouldBe(
+        [
+            nameof(SqlServerAqlOptions.MaxConcurrentQueries),
+            nameof(SqlServerAqlOptions.MaxConcurrentQueriesPerTenant),
+            nameof(SqlServerAqlOptions.AdmissionWaitTimeout),
+            nameof(SqlServerAqlOptions.MaxContainmentNodes),
+            nameof(SqlServerAqlOptions.MaxJoinUnits),
+            nameof(SqlServerAqlOptions.MaxProjectedPaths),
+            nameof(SqlServerAqlOptions.MaxPredicateTerms),
+            nameof(SqlServerAqlOptions.MaxRows),
+            nameof(SqlServerAqlOptions.MaxResultBytes),
+            nameof(SqlServerAqlOptions.CommandTimeout),
+        ], ignoreOrder: true);
+        foreach ((PropertyInfo property, object expected) in checks)
+        {
+            property.GetValue(bound).ShouldBe(expected, property.Name);
+        }
+    }
+
+    [Fact]
+    public async Task GivenAqlLimitsAtTheEndsOfTheirRanges_WhenHostStarts_ThenTheyAreBound()
+    {
+        await using WebFactory factory = SqlServer()
+            .WithSetting("OpenEhr:Storage:SqlServer:Aql:MaxRows", "2147483646")
+            .WithSetting("OpenEhr:Storage:SqlServer:Aql:MaxResultBytes", "1")
+            .WithSetting("OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout", "00:00:00.001")
+            .WithSetting("OpenEhr:Storage:SqlServer:Aql:CommandTimeout", "24855.03:14:07");
+        using HttpClient client = factory.CreateClient();
+
+        SqlServerAqlOptions bound = factory.Services.GetRequiredService<OpenEhrSqlServerStorageOptions>().Aql;
+
+        bound.MaxRows.ShouldBe(int.MaxValue - 1);
+        bound.MaxResultBytes.ShouldBe(1);
+        bound.AdmissionWaitTimeout.ShouldBe(TimeSpan.FromMilliseconds(1));
+        bound.CommandTimeout.ShouldBe(TimeSpan.FromSeconds(int.MaxValue));
+    }
+
+    [Theory]
+    [InlineData("MaxConcurrentQueries", "0", "OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries must be a positive integer.")]
+    [InlineData("MaxConcurrentQueriesPerTenant", "-1", "OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueriesPerTenant must be a positive integer.")]
+    [InlineData("MaxContainmentNodes", Secret, "OpenEhr:Storage:SqlServer:Aql:MaxContainmentNodes must be a positive integer.")]
+    [InlineData("MaxJoinUnits", "0", "OpenEhr:Storage:SqlServer:Aql:MaxJoinUnits must be a positive integer.")]
+    [InlineData("MaxProjectedPaths", "99999999999", "OpenEhr:Storage:SqlServer:Aql:MaxProjectedPaths must be a positive integer.")]
+    [InlineData("MaxPredicateTerms", "0", "OpenEhr:Storage:SqlServer:Aql:MaxPredicateTerms must be a positive integer.")]
+    [InlineData("MaxRows", "2147483647", "OpenEhr:Storage:SqlServer:Aql:MaxRows must be a positive integer below 2147483647.")]
+    [InlineData("MaxRows:x", "5", "OpenEhr:Storage:SqlServer:Aql:MaxRows must be a positive integer below 2147483647.")]
+    [InlineData("MaxResultBytes", "0", "OpenEhr:Storage:SqlServer:Aql:MaxResultBytes must be a positive integer.")]
+    [InlineData("AdmissionWaitTimeout", "00:00:00", "OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout must be a positive time span (for example 00:00:00.250).")]
+    [InlineData("AdmissionWaitTimeout", "-00:00:01", "OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout must be a positive time span (for example 00:00:00.250).")]
+    [InlineData("CommandTimeout", Secret, "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]
+    [InlineData("CommandTimeout", "24855.03:14:08", "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]
+    [InlineData("MaxRow", "5", "OpenEhr:Storage:SqlServer:Aql:MaxRow is not a setting of OpenEhr:Storage:SqlServer:Aql.")]
+    public void GivenAnInvalidAqlSetting_WhenHostStarts_ThenFailsNamingTheKeyButNotTheValue(string setting, string value, string expected)
+    {
+        using WebFactory factory = SqlServer().WithSetting($"OpenEhr:Storage:SqlServer:Aql:{setting}", value);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain(expected);
+        failure.ShouldNotContain(Secret);
+    }
+
+    [Fact]
+    public void GivenAValueOnTheAqlSection_WhenHostStarts_ThenFailsNamingTheSection()
+    {
+        using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:Aql", Secret);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OpenEhr:Storage:SqlServer:Aql must be a section of settings.");
         failure.ShouldNotContain(Secret);
     }
 

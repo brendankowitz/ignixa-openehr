@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 
@@ -27,8 +28,9 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
     private const string SqlServerSectionName = $"{OpenEhrStorageOptions.SectionName}:{SqlServerProvider}";
     private const string ConnectionStringSetting = "ConnectionString";
     private const string ConnectionStringKey = $"{SqlServerSectionName}:{ConnectionStringSetting}";
+    private const string AqlSetting = "Aql";
 
-    private static readonly string[] SqlServerSettings = [ConnectionStringSetting];
+    private static readonly string[] SqlServerSettings = [ConnectionStringSetting, AqlSetting];
 
     /// <inheritdoc />
     /// <exception cref="OptionsValidationException">A setting is not valid or not known.</exception>
@@ -69,8 +71,9 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
 
         RejectUnknownSettings(section, SqlServerSettings, failures);
         string? connectionString = ReadConnectionString(section.GetSection(ConnectionStringSetting), failures);
+        SqlServerAqlOptions aql = new SqlServerAqlOptionsReader(section.GetSection(AqlSetting), failures).Read();
 
-        return connectionString is null ? null : new OpenEhrSqlServerStorageOptions(connectionString);
+        return connectionString is null ? null : new OpenEhrSqlServerStorageOptions(connectionString, aql);
     }
 
     private static string? ReadConnectionString(IConfigurationSection setting, List<string> failures)
