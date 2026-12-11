@@ -40,7 +40,8 @@ from the parser and the executor; F97 adds them, and the sentence can then name 
 neither slices nor truncates. The SQL Server executor's row and byte limits are configurable
 (`SqlServerAqlOptions.MaxRows`, default 1,000, the most rows one execution returns; and `SqlServerAqlOptions.MaxResultBytes`,
 default 8 MiB, the most bytes of returned values it reads). The byte budget measures the materialised cell values (strings
-as UTF-16, numbers as 16 bytes, an object or array as 16 bytes per char of its JSON text), not the serialised RESULT_SET.
+as UTF-16 (2 bytes per char), numbers as 16 bytes, a COUNT as 8, a boolean as 1, an object or array as 16 bytes per char
+of its JSON text), not the serialised RESULT_SET.
 A result above either limit is answered as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
 
 **RESULT_SET.** `AqlResultSetJson.Write` writes `meta` (`_type` `RESULT_SET`, `_created` in UTC with milliseconds,
