@@ -24,8 +24,24 @@ public class FhirTargetWriterOutputTests
     {
         FhirTargetWriter.CreateResource(resourceType, WriterSession.Origin, _session.Issues).ShouldBeNull();
 
+        // The caller's type text is not a known FHIR name, so neither the path nor the message repeats it.
         var issue = _session.SingleIssue();
-        (issue.Severity, issue.Code, issue.FhirPath, issue.File, issue.Line).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirSchema, resourceType, "test.yml", 3));
+        (issue.Severity, issue.Code, issue.FhirPath, issue.File, issue.Line).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirSchema, "Resource.resourceType", "test.yml", 3));
+        issue.Message.ShouldNotContain(resourceType, Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData("Secret<b>text")]
+    [InlineData("CodeableConcept")]
+    public void GivenAnUnknownContainedResourceType_WhenCreating_ThenTheIssueIsPositionedAtTheOwnerWithoutTheText(string resourceType)
+    {
+        var writer = _session.Create("Observation");
+
+        writer.CreateContained(resourceType, WriterSession.Origin).ShouldBeNull();
+
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath, issue.Line).ShouldBe((FhirConnectIssueCodes.FhirSchema, "Observation.contained", 3));
+        issue.Message.ShouldNotContain(resourceType, Case.Sensitive);
     }
 
     [Fact]

@@ -93,7 +93,8 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(issues);
         if (!R4Schema.IsConcreteResource(resourceType))
         {
-            issues.Add(WriteFailure.Schema($"'{resourceType}' is not a concrete FHIR R4 resource type").ToIssue(FhirConnectIssueSeverity.Fatal, origin, resourceType));
+            // The type text is the caller's and names nothing in R4, so the diagnostic does not repeat it.
+            issues.Add(WriteFailure.Schema("the resource type is not a concrete FHIR R4 resource type").ToIssue(FhirConnectIssueSeverity.Fatal, origin, "Resource.resourceType"));
             return null;
         }
 
@@ -366,7 +367,7 @@ public sealed class FhirTargetWriter
         EnsureWritable();
         if (!R4Schema.IsConcreteResource(resourceType))
         {
-            Report(WriteFailure.Schema($"'{resourceType}' is not a concrete FHIR R4 resource type"), origin, resourceType);
+            Report(WriteFailure.Schema("the contained resource type is not a concrete FHIR R4 resource type"), origin, ResourceType + ".contained");
             return null;
         }
 

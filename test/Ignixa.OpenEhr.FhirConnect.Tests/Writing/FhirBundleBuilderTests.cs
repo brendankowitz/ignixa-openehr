@@ -419,6 +419,29 @@ public class FhirBundleBuilderTests
         bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAnUnknownTypeAndAnInvalidLogicalId_WhenAdding_ThenNoIssueRepeatsTheSuppliedTypeText(bool supplied)
+    {
+        const string Type = "Secret<b>Text";
+        var bundle = new FhirBundleBuilder(_session.Issues);
+
+        if (supplied)
+        {
+            bundle.AddEntry(Resource($$"""{"resourceType":"{{Type}}","active":true}"""), WriterSession.Origin, logicalId: "not an id");
+        }
+        else
+        {
+            bundle.AddInlineEntry(Type, WriterSession.Origin, logicalId: "not an id").ShouldBeNull();
+        }
+
+        bundle.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        _session.Issues.ShouldNotBeEmpty();
+        _session.Issues.ShouldAllBe(i => i.Line == 3 && !i.FhirPath!.Contains("Secret") && !i.Message.Contains("Secret"));
+        _session.Issues.Select(i => i.FhirPath).ShouldBe(supplied ? ["Resource.id", "Bundle.entry.resource"] : ["Resource.resourceType"]);
+    }
+
     [Fact]
     public void GivenBuiltBundle_WhenSerializingThroughIgnixa_ThenTheTextMatches()
     {

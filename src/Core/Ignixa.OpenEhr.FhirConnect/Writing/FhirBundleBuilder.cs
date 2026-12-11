@@ -236,7 +236,9 @@ public sealed class FhirBundleBuilder
             return logicalId;
         }
 
-        _issues.Add(WriteFailure.InvalidValue("the logical id is not a valid FHIR id ([A-Za-z0-9-.]{1,64}), so the entry gets no id").ToIssue(FhirConnectIssueSeverity.Warning, origin, resourceType + ".id"));
+        // An unknown supplied type (admission rejects it later) is caller text; the path does not repeat it.
+        var path = (R4Schema.IsConcreteResource(resourceType) ? resourceType : "Resource") + ".id";
+        _issues.Add(WriteFailure.InvalidValue("the logical id is not a valid FHIR id ([A-Za-z0-9-.]{1,64}), so the entry gets no id").ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
         return null;
     }
 
