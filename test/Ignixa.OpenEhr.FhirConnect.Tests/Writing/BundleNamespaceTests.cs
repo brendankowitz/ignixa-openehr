@@ -361,6 +361,39 @@ public class BundleNamespaceTests
         drop.Message.ShouldNotContain("example");
     }
 
+    // F55 F-k: a nested Bundle is its own namespace. Its withheld member's identity never becomes an outer target or
+    // tombstone, so an unrelated outer same-URL Reference survives; inside, that withheld claim decides before any outer
+    // entry is consulted.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAWithheldMemberOfANestedBundle_WhenEachNamespaceReferencesItsUrl_ThenOnlyTheNestedReferenceIsDropped(bool outerTargetLive)
+    {
+        const string Target = A + "Patient/p";
+        var inner = new JsonObject
+        {
+            ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray(
+                new JsonObject { ["fullUrl"] = Target, ["resource"] = Patient(withhold: true) },
+                new JsonObject { ["fullUrl"] = A + "Observation/o", ["resource"] = Source(Target) }),
+        };
+        inner["id"] = "b";
+        List<(string, JsonObject)> input = [(A + "Bundle/b", inner), (A + "Observation/o", Source(Target))];
+        if (outerTargetLive)
+        {
+            input.Add((Target, Patient(withhold: false)));
+        }
+
+        var (bundle, issues) = Assemble(false, [.. input]);
+
+        var entries = bundle["entry"]!.AsArray();
+        entries.Count.ShouldBe(outerTargetLive ? 3 : 2);
+        var innerMembers = entries[0]!["resource"]!["entry"]!.AsArray();
+        ((string?)innerMembers.ShouldHaveSingleItem()!["fullUrl"]).ShouldBe(A + "Observation/o");
+        innerMembers[0]!["resource"]!.AsObject().ContainsKey("subject").ShouldBeFalse();
+        ((string?)entries[1]!["resource"]!["subject"]!["reference"]).ShouldBe(Target);
+        issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ShouldBe(1);
+    }
+
     private static JsonObject Source(string reference) => new()
     {
         ["resourceType"] = "Observation", ["id"] = "o", ["status"] = "final",
