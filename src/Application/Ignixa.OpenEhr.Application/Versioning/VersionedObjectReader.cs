@@ -131,7 +131,7 @@ internal sealed class VersionedObjectReader
         TenantId tenantId, VersionedObjectRecord target, ObjectVersionId versionUid, CancellationToken cancellationToken)
     {
         var notFound = new OpenEhrProblem.NotFound($"The {Describe(target.Kind)} has no version with this uid.");
-        if (versionUid.IsBranch || !Guid.TryParse(versionUid.ObjectIdPart, out Guid objectUid) || objectUid != target.Uid)
+        if (versionUid.IsBranch || !UuidText.TryParse(versionUid.ObjectIdPart, out Guid objectUid) || objectUid != target.Uid)
         {
             return notFound;
         }

@@ -95,13 +95,13 @@ public sealed class GetCompositionHandlerTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
     }
 
-    public static TheoryData<string> RefusedUuidSpellings() => new() { "braced", "parenthesised", "x", "leadingSpace", "trailingSpace" };
+    public static TheoryData<string> RefusedUuidSpellings() => new() { "nLower", "nUpper", "braced", "parenthesised", "x", "leadingSpace", "trailingSpace" };
 
-    public static TheoryData<string> AcceptedUuidSpellings() => new() { "dLower", "dUpper", "nLower", "nUpper" };
+    public static TheoryData<string> AcceptedUuidSpellings() => new() { "dLower", "dUpper" };
 
     [Theory]
     [MemberData(nameof(RefusedUuidSpellings))]
-    public async Task GivenAUuidInASpellingThatIsNotHyphenatedOrHyphenless_WhenGetting_ThenInvalid(string spelling)
+    public async Task GivenAUuidInAnySpellingButTheHyphenatedOne_WhenGettingByBareUid_ThenInvalid(string spelling)
     {
         (EhrView ehr, VersionView first, _) = await CreateTwoVersionsAsync();
         string uidBasedId = Spell(Guid.Parse(first.Uid.ObjectIdPart), spelling);
@@ -115,7 +115,7 @@ public sealed class GetCompositionHandlerTests
 
     [Theory]
     [MemberData(nameof(AcceptedUuidSpellings))]
-    public async Task GivenAUuidInTheHyphenatedOrHyphenlessForm_WhenGetting_ThenTheCompositionIsReturned(string spelling)
+    public async Task GivenAUuidInTheHyphenatedFormInEitherCase_WhenGettingByBareUid_ThenTheCompositionIsReturned(string spelling)
     {
         (EhrView ehr, VersionView first, VersionView second) = await CreateTwoVersionsAsync();
         string uidBasedId = Spell(Guid.Parse(first.Uid.ObjectIdPart), spelling);
@@ -123,6 +123,33 @@ public sealed class GetCompositionHandlerTests
         OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, uidBasedId);
 
         result.Value.Uid.Value.ShouldBe(second.Uid.Value);
+    }
+
+    public static TheoryData<string> HyphenlessUuidSpellings() => new() { "nLower", "nUpper" };
+
+    [Theory]
+    [MemberData(nameof(HyphenlessUuidSpellings))]
+    public async Task GivenAVersionUidWhoseObjectIdIsNotHyphenated_WhenGetting_ThenNotFound(string spelling)
+    {
+        (EhrView ehr, VersionView first, _) = await CreateTwoVersionsAsync();
+        string uidBasedId = $"{Spell(Guid.Parse(first.Uid.ObjectIdPart), spelling)}::ignixa-openehr::1";
+
+        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, uidBasedId);
+
+        result.IsSuccess.ShouldBeFalse();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotFound>().Message.ShouldBe("The EHR has no composition with this uid.");
+    }
+
+    [Theory]
+    [MemberData(nameof(AcceptedUuidSpellings))]
+    public async Task GivenAVersionUidWhoseObjectIdIsHyphenatedInEitherCase_WhenGetting_ThenThatVersionIsReturned(string spelling)
+    {
+        (EhrView ehr, VersionView first, _) = await CreateTwoVersionsAsync();
+        string uidBasedId = $"{Spell(Guid.Parse(first.Uid.ObjectIdPart), spelling)}::ignixa-openehr::1";
+
+        OpenEhrResult<VersionView> result = await GetAsync(ehr.EhrId, uidBasedId);
+
+        result.Value.Uid.Value.ShouldBe(first.Uid.Value);
     }
 
     [Fact]
