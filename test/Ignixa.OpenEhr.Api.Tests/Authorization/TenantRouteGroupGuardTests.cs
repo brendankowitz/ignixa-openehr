@@ -24,7 +24,7 @@ public sealed class TenantRouteGroupGuardTests
     [Fact]
     public async Task GivenSingleTenantMode_WhenTheWebHostMapsItsEndpoints_ThenEveryOpenEhrEndpointCarriesTheTenantPolicyAndTheMatchingScope()
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant");
+        await using OpenEhrFactory factory = EveryGroupMapped("SingleTenant");
 
         (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
 
@@ -35,7 +35,7 @@ public sealed class TenantRouteGroupGuardTests
     [Fact]
     public async Task GivenSingleTenantMode_WhenTheWebHostMapsItsEndpoints_ThenOnlyDeleteCompositionOptsOutOfRepresentation()
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant");
+        await using OpenEhrFactory factory = EveryGroupMapped("SingleTenant");
         string[] expected =
         [
             "DELETE /tenant/{tenantId:openEhrTenantId}/openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}",
@@ -57,8 +57,7 @@ public sealed class TenantRouteGroupGuardTests
     [Fact]
     public async Task GivenMultiTenantMode_WhenTheWebHostMapsItsEndpoints_ThenEveryOpenEhrEndpointIsTenantQualifiedAndGuarded()
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
-            .WithSetting("OpenEhr:Tenancy:Mode", "MultiTenant")
+        await using OpenEhrFactory factory = EveryGroupMapped("MultiTenant")
             .WithSetting("OpenEhr:Tenancy:Tenants:1:TenantId", "2");
 
         (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
@@ -72,7 +71,7 @@ public sealed class TenantRouteGroupGuardTests
     [Fact]
     public async Task GivenSingleTenantMode_WhenTheWebHostMapsItsEndpoints_ThenEveryEhrEndpointIsMappedUnderBothBasesAndGuarded()
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant");
+        await using OpenEhrFactory factory = EveryGroupMapped("SingleTenant");
         string[] expected =
         [
             "POST /ehr",
@@ -100,10 +99,36 @@ public sealed class TenantRouteGroupGuardTests
 
         (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
 
-        EhrRoutes(tenantEndpoints, OpenEhrRoutes.TenantBase).ShouldBe(expected, ignoreOrder: true);
-        EhrRoutes(unqualifiedEndpoints, OpenEhrRoutes.SingleTenantBase).ShouldBe(expected, ignoreOrder: true);
+        Routes(tenantEndpoints, OpenEhrRoutes.TenantBase, "/ehr").ShouldBe(expected, ignoreOrder: true);
+        Routes(unqualifiedEndpoints, OpenEhrRoutes.SingleTenantBase, "/ehr").ShouldBe(expected, ignoreOrder: true);
         AssertGuarded(tenantEndpoints, routeQualified: true);
         AssertGuarded(unqualifiedEndpoints, routeQualified: false);
+    }
+
+    // As for the EHR API: the AQL endpoints are among what the guard enumerates, under both bases, when AQL is enabled.
+    [Fact]
+    public async Task GivenAqlEnabled_WhenTheWebHostMapsItsEndpoints_ThenTheQueryEndpointsAreMappedUnderBothBasesAndGuarded()
+    {
+        await using OpenEhrFactory factory = EveryGroupMapped("SingleTenant");
+        string[] expected = ["GET /query/aql"];
+
+        (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
+
+        Routes(tenantEndpoints, OpenEhrRoutes.TenantBase, "/query").ShouldBe(expected, ignoreOrder: true);
+        Routes(unqualifiedEndpoints, OpenEhrRoutes.SingleTenantBase, "/query").ShouldBe(expected, ignoreOrder: true);
+        AssertGuarded(tenantEndpoints, routeQualified: true);
+        AssertGuarded(unqualifiedEndpoints, routeQualified: false);
+    }
+
+    [Fact]
+    public async Task GivenAqlNotEnabled_WhenTheWebHostMapsItsEndpoints_ThenNoQueryEndpointIsMapped()
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant");
+
+        (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
+
+        Routes(tenantEndpoints, OpenEhrRoutes.TenantBase, "/query").ShouldBeEmpty();
+        Routes(unqualifiedEndpoints, OpenEhrRoutes.SingleTenantBase, "/query").ShouldBeEmpty();
     }
 
     [Theory]
@@ -160,14 +185,19 @@ public sealed class TenantRouteGroupGuardTests
 
     private static bool IsUnqualified(RouteEndpoint endpoint) => IsUnqualified(endpoint.RoutePattern);
 
-    // "METHOD /ehr..." for each endpoint under /ehr, its template relative to the base.
-    private static string[] EhrRoutes(RouteEndpoint[] endpoints, string basePath) =>
+    // "METHOD /group..." for each endpoint under the group, its template relative to the base.
+    private static string[] Routes(RouteEndpoint[] endpoints, string basePath, string group) =>
     [
         .. endpoints
-            .Where(endpoint => endpoint.RoutePattern.RawText!.StartsWith(basePath + "/ehr", StringComparison.Ordinal))
+            .Where(endpoint => endpoint.RoutePattern.RawText!.StartsWith(basePath + group, StringComparison.Ordinal))
             .SelectMany(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods
                 .Select(method => $"{method} {endpoint.RoutePattern.RawText![basePath.Length..]}")),
     ];
+
+    // Every optional group is mapped, so the guards hold for all of them.
+    private static OpenEhrFactory EveryGroupMapped(string tenancyMode) => OpenEhrFactory.LocalDemo()
+        .WithSetting("OpenEhr:Tenancy:Mode", tenancyMode)
+        .WithSetting("OpenEhr:Api:Aql:Enabled", "true");
 
     // First two segments are single literal parts openehr / v1 (case-insensitive). RawText is not used: it is null for
     // patterns built without parsing and differs between equivalent spellings such as a missing leading slash.

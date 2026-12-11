@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Ignixa.OpenEhr.Api;
 
@@ -20,30 +21,32 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
     /// <summary>
     /// Maps the tenant-qualified API, and the unqualified API when the host is in
     /// <see cref="TenancyMode.SingleTenant"/> mode. Every endpoint requires authentication except the anonymous
-    /// tenant-agnostic <c>OPTIONS /</c>.
+    /// tenant-agnostic <c>OPTIONS /</c>. The <c>/query</c> group is mapped only when <see cref="OpenEhrAqlOptions.Enabled"/>,
+    /// so otherwise its routes match nothing, like any unmapped route.
     /// </summary>
     public static IEndpointRouteBuilder MapOpenEhrApi(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
-        MapGroup(endpoints, OpenEhrRoutes.TenantBase, routeQualified: true);
+        bool aqlEnabled = endpoints.ServiceProvider.GetRequiredService<IOptions<OpenEhrAqlOptions>>().Value.Enabled;
+        MapGroup(endpoints, OpenEhrRoutes.TenantBase, routeQualified: true, aqlEnabled);
 
         // The registry is the single source of truth for the mode; the unqualified route exists only for one tenant.
         if (endpoints.ServiceProvider.GetRequiredService<ITenantRegistry>().Mode == TenancyMode.SingleTenant)
         {
-            MapGroup(endpoints, OpenEhrRoutes.SingleTenantBase, routeQualified: false);
+            MapGroup(endpoints, OpenEhrRoutes.SingleTenantBase, routeQualified: false, aqlEnabled);
         }
 
         return endpoints;
     }
 
-    private static void MapGroup(IEndpointRouteBuilder endpoints, string prefix, bool routeQualified)
+    private static void MapGroup(IEndpointRouteBuilder endpoints, string prefix, bool routeQualified, bool aqlEnabled)
     {
-        MapOpenEhrEndpoints(endpoints.MapGroup(prefix).WithOpenEhrTenantScope(routeQualified));
+        MapOpenEhrEndpoints(endpoints.MapGroup(prefix).WithOpenEhrTenantScope(routeQualified), aqlEnabled);
     }
 
-    // Both base routes serve the same endpoints. A later sub-task adds the /query group.
-    private static void MapOpenEhrEndpoints(RouteGroupBuilder group)
+    // Both base routes serve the same endpoints.
+    private static void MapOpenEhrEndpoints(RouteGroupBuilder group, bool aqlEnabled)
     {
         group.MapSystemEndpoints();
         group.MapDefinitionEndpoints();
@@ -51,5 +54,9 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
         group.MapEhrStatusEndpoints();
         group.MapCompositionEndpoints();
         group.MapContributionEndpoints();
+        if (aqlEnabled)
+        {
+            group.MapQueryEndpoints();
+        }
     }
 }
