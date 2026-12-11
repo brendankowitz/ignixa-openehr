@@ -54,8 +54,7 @@ public sealed class GetCompositionHandler(IEhrStore ehrs, IVersionedObjectStore 
     // bare UUID names a versioned object, and a UUID (a bare uid, or a version uid's object id) is accepted only in the
     // hyphenated 36-character D form, in either case (see UuidText: the 32-digit N form would alias the D form, and
     // Guid.TryParse would also accept braces, parentheses, whitespace and 0x/+ inside a group, none of which is a UID).
-    // This
-    // server mints composition uids as UUIDs without an extension, so a well-formed HIER_OBJECT_ID with a UUID root and
+    // This server mints composition uids as UUIDs without an extension, so a well-formed HIER_OBJECT_ID with a UUID root and
     // an extension (uuid::ext) is a uid that cannot exist here, which is "not found" (like a version uid whose object
     // id is not a D-form UUID), never the composition its root names. Both are carried as a null object uid, so the
     // EHR is still checked first. In particular, an extended HIER_OBJECT_ID whose root is a UUID in D or N form
