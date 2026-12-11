@@ -150,7 +150,7 @@ public class SecurityLabelWriteTests
         // labelled owner is withheld while the unrelated entry is still published.
         var entries = bundle.Build()["entry"].ShouldNotBeNull().AsArray();
         entries.Select(entry => (string?)entry!["resource"]!["resourceType"]).ShouldBe(["Patient"]);
-        var refusal = _session.Issues.Single(issue => issue.Code == FhirConnectIssueCodes.FhirSchema);
+        var refusal = _session.Issues.Single(issue => issue.Code == FhirConnectIssueCodes.FhirDepthLimit);
         (refusal.MappingName, refusal.Line).ShouldBe(("label", 11));
         _session.Issues.ShouldAllBe(issue => !issue.Message.Contains("sample leaf") && !issue.Message.Contains("urn:test"));
         _session.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(1);
@@ -179,7 +179,7 @@ public class SecurityLabelWriteTests
 
         var json = FhirJson.ToJson(bundle.Build());
         json.Contains("sample leaf", StringComparison.Ordinal).ShouldBe(accepted);
-        _session.Issues.Select(issue => issue.Code).ShouldBe(accepted ? [] : [FhirConnectIssueCodes.FhirSchema]);
+        _session.Issues.Select(issue => issue.Code).ShouldBe(accepted ? [] : [FhirConnectIssueCodes.FhirDepthLimit]);
     }
 
     [Theory]

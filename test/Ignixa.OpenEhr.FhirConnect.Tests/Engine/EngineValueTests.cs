@@ -14,6 +14,34 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class EngineValueTests
 {
     [Fact]
+    public void GivenAMatchedConstantPastThePathBudget_WhenResolvingItsTarget_ThenThePartialBundleIsUnmapped()
+    {
+        var path = string.Concat(Enumerable.Repeat("action.", 29)) + "goalId";
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+            - name: plan
+              with: { fhir: "$resource.focus" }
+              reference:
+                resourceType: PlanDefinition
+                mappings:
+                  - name: goal
+                    with: { fhir: "$fhirRoot.{{path}}", value: "omitted-goal" }
+                  - name: status
+                    with: { fhir: "$fhirRoot.status", value: active }
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        var plan = SingleResource(result)["contained"].ShouldNotBeNull().AsArray().ShouldHaveSingleItem().ShouldNotBeNull().AsObject();
+        Text(plan, "status").ShouldBe("active");
+        plan.ContainsKey("action").ShouldBeFalse();
+        var refusal = result.Issues.ShouldHaveSingleItem();
+        refusal.Code.ShouldBe(FhirConnectIssueCodes.FhirDepthLimit);
+        (refusal.MappingName, refusal.FhirPath, refusal.Severity).ShouldBe(("goal", "PlanDefinition." + path, FhirConnectIssueSeverity.Warning));
+        refusal.Message.ShouldNotContain("omitted-goal");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
     public void GivenInvalidSecurityInsideExtensionValueMeta_WhenConversionWritesIt_ThenOnlyTheExtensionValueIsRefused()
     {
         var repository = LabelRepository("""

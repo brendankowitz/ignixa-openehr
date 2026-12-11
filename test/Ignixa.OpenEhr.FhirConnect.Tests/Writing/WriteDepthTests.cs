@@ -41,8 +41,8 @@ public class WriteDepthTests
         json.ShouldContain("\"resourceType\":\"Patient\"");
         json.ShouldNotContain("\"resourceType\":\"Observation\"");
         var refusal = _session.Issues.First();
+        _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.FhirDepthLimit, FhirConnectIssueCodes.ResourceWithheld]);
         refusal.Message.ShouldContain("64 JSON levels");
-        _session.Issues.Last().Code.ShouldBe(FhirConnectIssueCodes.ResourceWithheld);
         _session.Issues.ShouldAllBe(issue => issue.FhirPath == label.Path + "." + path
             && issue.MappingName == "deep" && issue.Line == 21 && !issue.Message.Contains("sample-label"));
     }
@@ -61,7 +61,7 @@ public class WriteDepthTests
         writer.Resolve(label, path, false, DeepOrigin).ShouldBeNull();
 
         var refusal = _session.Issues.First();
-        refusal.Message.ShouldContain("64 JSON levels");
+        refusal.Code.ShouldBe(FhirConnectIssueCodes.FhirDepthLimit);
         refusal.Message.ShouldNotContain("sample-literal");
         _session.Issues.Last().Code.ShouldBe(FhirConnectIssueCodes.ResourceWithheld);
     }
@@ -187,7 +187,7 @@ public class WriteDepthTests
 
         var refusal = _session.Issues.ShouldHaveSingleItem();
         (refusal.Code, refusal.MappingName, refusal.File, refusal.Line, refusal.OpenEhrPath).ShouldBe(
-            (FhirConnectIssueCodes.FhirSchema, "deep", "deep.yml", 21, "/source/deep"));
+            (FhirConnectIssueCodes.FhirDepthLimit, "deep", "deep.yml", 21, "/source/deep"));
         refusal.Message.ShouldNotContain("sample-leaf");
     }
 }
