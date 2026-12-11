@@ -42,6 +42,9 @@ public sealed class StorageCompositionTests
             .ShouldAllBe(store => ReferenceEquals(store, factory.Services.GetRequiredService<IEhrStore>()));
         factory.Services.GetRequiredService<IEhrStore>().ShouldBeOfType<SqlServerOpenEhrStore>();
         factory.Services.GetRequiredService<IAqlExecutor>().ShouldBeOfType<SqlServerAqlExecutor>();
+
+        // One executor for the host: its admission limits are per instance, so a second instance would double them.
+        factory.Services.GetRequiredService<IAqlExecutor>().ShouldBeSameAs(factory.Services.GetRequiredService<IAqlExecutor>());
     }
 
     [Fact]
