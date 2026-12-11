@@ -10,7 +10,10 @@ using Ignixa.OpenEhr.Domain.Storage;
 
 namespace Ignixa.OpenEhr.DataLayer.InMemory;
 
-/// <summary>The in-memory store has no query engine: every query is reported as not supported.</summary>
+/// <summary>
+/// The in-memory store has no query engine: every query is reported as not supported, with
+/// <see cref="AqlNotSupportedScope.Store"/>.
+/// </summary>
 public sealed class InMemoryAqlExecutor : IAqlExecutor
 {
     /// <inheritdoc />
@@ -27,7 +30,10 @@ public sealed class InMemoryAqlExecutor : IAqlExecutor
                 TenantId.ThrowIfDefault(tenantId);
                 ArgumentNullException.ThrowIfNull(query);
                 ArgumentNullException.ThrowIfNull(parameters);
-                return new AqlExecutionResult.NotSupported("AQL is not supported by the in-memory store.");
+                return new AqlExecutionResult.NotSupported("AQL is not supported by the in-memory store.")
+                {
+                    Scope = AqlNotSupportedScope.Store,
+                };
             },
             cancellationToken);
 }
