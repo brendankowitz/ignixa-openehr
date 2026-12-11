@@ -6,11 +6,12 @@
 using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>Copies only R4 wire properties, before any admission, label snapshot or reference collection.</summary>
-internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+internal sealed partial class SuppliedResourceProjection(FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
 {
     /// <summary>
     /// Returns why a supplied resource cannot be published as a top-level Bundle entry, or null. Like the writer, it is
@@ -209,11 +210,67 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
                 : R4Schema.IsPrimitive(field.Type) ? string.Empty : R4Schema.ChildDefinitionPath(definition!, field.Element, field.Type);
             projected = CopyValue(value, childDefinition, path + "." + key, inMetadata || metadata, out var strippedAll,
                 aligned: metadata && field.Element.IsCollection);
+            if (field.Type == "Narrative" && CarriesLink(projected))
+            {
+                // Reference integrity does not parse XHTML, so a link could outlive the entry it names (parent decision D6).
+                issues.Add(WriteFailure.Schema("supplied narrative containing links is not published, so it is omitted")
+                    .ToIssue(FhirConnectIssueSeverity.Warning, origin, path + "." + key));
+                if (!repeated)
+                {
+                    projected = null;
+                    return false;
+                }
+
+                projected = new JsonObject(); // Without content, but still a second occurrence for admission to reject.
+                return true;
+            }
+
             // A single unknown-only companion disappears. A repeated known name must reach
             // admission twice, even if neither occurrence has content after projection.
             return repeated || !((inMetadata || metadata) && strippedAll);
         }
     }
+
+    // Whether any text in a projected narrative, whatever its shape, assigns a URI-valued XHTML attribute (href, src,
+    // xlink:href …) or a CSS url(). Conservative: matching text outside markup omits the narrative too. The value is
+    // already bounded in depth, and the pattern is matched in linear time.
+    private static bool CarriesLink(JsonNode? narrative)
+    {
+        if (narrative is null)
+        {
+            return false;
+        }
+
+        Stack<JsonElement> pending = new([JsonSerializer.SerializeToElement(narrative)]);
+        while (pending.TryPop(out var element))
+        {
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.String when LinkPattern().IsMatch(element.GetString()!):
+                    return true;
+                case JsonValueKind.Object:
+                    foreach (var member in element.EnumerateObject())
+                    {
+                        pending.Push(member.Value);
+                    }
+
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var item in element.EnumerateArray())
+                    {
+                        pending.Push(item);
+                    }
+
+                    break;
+            }
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(@"\b(?:href|src|srcset|cite|longdesc|usemap|action|formaction|background|data|poster|codebase|classid|archive|profile|manifest)\s*=|\burl\s*\(",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex LinkPattern();
 
     private JsonNode? CopyValue(JsonNode? value, string? definition, string path, bool inMetadata, out bool emptied, bool aligned = false)
     {
