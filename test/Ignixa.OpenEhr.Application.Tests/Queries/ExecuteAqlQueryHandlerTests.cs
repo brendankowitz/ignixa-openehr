@@ -52,7 +52,14 @@ public sealed class ExecuteAqlQueryHandlerTests
         _app.Time.Now = new DateTimeOffset(2026, 12, 11, 1, 2, 3, 4, TimeSpan.Zero).AddTicks(5678);
         using JsonDocument json = JsonDocument.Parse("""{"a":[1,"b"]}""");
         var rows = new AqlExecutionResult.Rows(
-            [new AqlResultColumn("uid", "/c/uid/value"), new AqlResultColumn("#1", null)],
+            [
+                new AqlResultColumn("null", "/c/n"),
+                new AqlResultColumn("string", "/c/uid/value"),
+                new AqlResultColumn("long", null),
+                new AqlResultColumn("decimal", null),
+                new AqlResultColumn("bool", "/c/b"),
+                new AqlResultColumn("object", null),
+            ],
             [[null, "text", 42L, 1.50m, true, json.RootElement.Clone()]]);
         AqlQuery? executed = null;
         _executor
