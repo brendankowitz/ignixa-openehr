@@ -113,6 +113,52 @@ public class SuppliedContainedLabelTests
         _session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.FhirPath == "Observation.meta.security");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAContainedBundleLabelNamingAWithheldMember_WhenLifting_ThenTheOwnerIsWithheld(bool outerTargetLive)
+    {
+        // The label's Reference resolves in the contained Bundle's own namespace, where its target is withheld. Moved to
+        // the owner, it would resolve in the outer namespace instead: dangling, or bound to an unrelated live entry.
+        const string Url = "urn:oid:1.2.3";
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        if (outerTargetLive)
+        {
+            bundle.AddEntry(Resource("""{"resourceType":"Patient","id":"live","active":true}"""), WriterSession.Origin, fullUrl: Url);
+        }
+
+        bundle.AddEntry(Resource($$$$"""
+            {"resourceType":"Observation","status":"final","focus":[{"reference":"#b"}],"contained":[
+              {"resourceType":"Bundle","id":"b","type":"collection",
+               "meta":{"security":[{"code":"R","extension":[{"url":"urn:sample","valueReference":{"reference":"{{{{Url}}}}"}}]}]},
+               "entry":[{"fullUrl":"{{{{Url}}}}","resource":{"resourceType":"Patient","id":"p","meta":{"versionId":"bad id"}}}]}]}
+            """), WriterSession.Origin);
+
+        var entries = bundle.Build()["entry"]?.AsArray() ?? [];
+
+        entries.Select(e => (string)e!["resource"]!["resourceType"]!).ShouldBe(outerTargetLive ? ["Patient"] : []);
+        _session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.FhirPath == "Bundle.meta.security");
+    }
+
+    [Fact]
+    public void GivenAContainedResourceLabelNamingAnOuterEntry_WhenLifting_ThenItKeepsItsMeaningAndMoves()
+    {
+        // A contained resource other than a Bundle resolves References in its owner's namespace, so moving is safe.
+        const string Url = "urn:oid:1.2.3";
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(Resource("""{"resourceType":"Patient","id":"live","active":true}"""), WriterSession.Origin, fullUrl: Url);
+        bundle.AddEntry(Resource($$$$"""
+            {"resourceType":"Observation","status":"final","subject":{"reference":"#p"},"contained":[
+              {"resourceType":"Patient","id":"p","active":true,
+               "meta":{"security":[{"code":"R","extension":[{"url":"urn:sample","valueReference":{"reference":"{{{{Url}}}}"}}]}]}}]}
+            """), WriterSession.Origin);
+
+        var owner = bundle.Build()["entry"]![1]!["resource"]!;
+
+        ((string?)owner["meta"]!["security"]![0]!["extension"]![0]!["valueReference"]!["reference"]).ShouldBe(Url);
+        _session.Issues.ShouldAllBe(i => i.Code == FhirConnectIssueCodes.FhirSchema);
+    }
+
     [Fact]
     public void GivenManyDistinctContainedLabels_WhenLifting_ThenDeduplicationIsNotQuadratic()
     {

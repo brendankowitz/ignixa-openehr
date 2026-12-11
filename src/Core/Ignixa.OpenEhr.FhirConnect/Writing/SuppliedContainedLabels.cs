@@ -71,6 +71,14 @@ internal static class SuppliedContainedLabels
                     return Refuse(childType);
                 }
 
+                // A Bundle resolves its own References in its own namespace first, where it may withhold the target.
+                // Moved to the owner, such a Reference would resolve in the owner's namespace: dangling, or bound to an
+                // unrelated entry. Other contained resources already resolve in the owner's namespace.
+                if (childType == "Bundle" && codings.Any(HoldsReference))
+                {
+                    return Refuse(childType, "a contained Bundle's meta.security label holds a Reference resolved in that Bundle, so it cannot move to its container; resource withheld");
+                }
+
                 foreach (var coding in codings)
                 {
                     lifted.Add((JsonObject)coding!.DeepClone());
@@ -146,10 +154,40 @@ internal static class SuppliedContainedLabels
             return candidates;
         }
 
-        bool Refuse(string type)
+        bool Refuse(string type, string message = "a contained meta.security label cannot be moved whole to its container; resource withheld")
         {
-            issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "a contained meta.security label cannot be moved whole to its container; resource withheld")
+            issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, message)
                 .ToIssue(FhirConnectIssueSeverity.Warning, origin, type + ".meta.security"));
+            return false;
+        }
+
+        // Conservative: any member named reference, at any depth (an Extension's valueReference, primitive metadata).
+        static bool HoldsReference(JsonNode? coding)
+        {
+            Stack<JsonNode?> pending = new([coding]);
+            while (pending.TryPop(out var node))
+            {
+                if (node is JsonObject json)
+                {
+                    foreach (var (name, value) in json)
+                    {
+                        if (name == "reference")
+                        {
+                            return true;
+                        }
+
+                        pending.Push(value);
+                    }
+                }
+                else if (node is JsonArray array)
+                {
+                    foreach (var item in array)
+                    {
+                        pending.Push(item);
+                    }
+                }
+            }
+
             return false;
         }
     }
