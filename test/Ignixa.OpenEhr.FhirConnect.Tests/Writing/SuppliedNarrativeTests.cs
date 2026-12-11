@@ -25,6 +25,12 @@ public class SuppliedNarrativeTests
     [InlineData("""<q cite=\"https://example.org/fhir/Patient/p\">quote</q>""")]
     [InlineData("""<a xlink:href=\"#p\">patient</a>""")]
     [InlineData("""<p style=\"background:URL(Binary/b)\">styled</p>""")]
+    [InlineData("""<p style=\"background-image:&#117;rl(urn:oid:1.2.3)\">Example</p>""")]
+    [InlineData("""<p style=\"background:\\75 rl(Binary/b)\">escaped CSS</p>""")]
+    [InlineData("""<p data-target=\"Patient/p\">unknown attribute</p>""")]
+    [InlineData("""<p xmlns:x=\"urn:x\" x:link=\"Patient/p\">foreign attribute</p>""")]
+    [InlineData("""<?xml-stylesheet href=\"Binary/b\"?><p>styled</p>""")]
+    [InlineData("""<a href=\"#p\">unclosed""")]
     public void GivenSuppliedNarrativeWithALink_WhenBuilding_ThenTheNarrativeIsOmittedAndReported(string content)
     {
         var bundle = new FhirBundleBuilder(_session.Issues);
@@ -37,10 +43,13 @@ public class SuppliedNarrativeTests
         issue.Message.ShouldNotContain("#p");
     }
 
-    [Fact]
-    public void GivenNarrativeWithoutLinks_WhenBuilding_ThenItIsPublishedUnchanged()
+    [Theory]
+    [InlineData("<p>Blood pressure <b>120/80</b>, see source &amp; href=nothing url(none)</p>")]
+    [InlineData("<table class=\\\"grid\\\" border=\\\"1\\\"><tr><td colspan=\\\"2\\\" style=\\\"color:red; font-weight:bold\\\">x</td></tr></table>")]
+    [InlineData("<p xml:lang=\\\"en\\\" title=\\\"t\\\">a<!-- comment --></p>")]
+    public void GivenNarrativeWithoutLinks_WhenBuilding_ThenItIsPublishedUnchanged(string content)
     {
-        var text = $$"""{"status":"generated","div":"<div xmlns=\"{{Xhtml}}\"><p>Blood pressure <b>120/80</b>, see source</p></div>"}""";
+        var text = $$"""{"status":"generated","div":"<div xmlns=\"{{Xhtml}}\">{{content}}</div>"}""";
         var bundle = new FhirBundleBuilder(_session.Issues);
         bundle.AddEntry(Resource($$"""{"resourceType":"Observation","text":{{text}},"status":"final"}"""), WriterSession.Origin);
 
