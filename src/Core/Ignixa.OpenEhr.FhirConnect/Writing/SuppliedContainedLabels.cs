@@ -1,0 +1,135 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Ignixa.OpenEhr.FhirConnect.Writing;
+
+/// <summary>
+/// R4 dom-5 for supplied JSON: as the writer does, a contained resource's <c>meta.security</c> Codings move whole to the
+/// resource that contains them, so they keep protecting the data that ships with it. Runs on the private copy before
+/// the owner's labels are snapshot, so the final label check covers the moved Codings too.
+/// </summary>
+internal static class SuppliedContainedLabels
+{
+    private static readonly WriteFailure Moved = WriteFailure.Schema("the contained meta.security label was moved to the container's meta.security");
+
+    /// <summary>Moves the labels; returns false, with an issue, when one cannot be moved whole and the owner must be withheld.</summary>
+    /// <exception cref="ArgumentException">A visited object has duplicate members; the caller's admission rejects the owner.</exception>
+    public static bool Lift(JsonObject owner, string ownerType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
+    {
+        List<JsonObject> lifted = [];
+
+        // FHIR does not nest contained resources, but supplied JSON may: their labels protect the same owner.
+        // The input is already bounded in depth, and each contained resource is visited once.
+        Stack<JsonObject> pending = new([owner]);
+        while (pending.TryPop(out var resource))
+        {
+            if (resource["contained"] is not JsonArray contained)
+            {
+                continue;
+            }
+
+            foreach (var child in contained.OfType<JsonObject>().Reverse())
+            {
+                pending.Push(child);
+            }
+
+            foreach (var child in contained.OfType<JsonObject>())
+            {
+                if (child["meta"] is not JsonObject meta)
+                {
+                    continue;
+                }
+
+                var childType = LocalReferenceIntegrity.StringField(child, "resourceType") is { } name && R4Schema.IsConcreteResource(name) ? name : "Resource";
+                JsonNode? security;
+                try
+                {
+                    if (!meta.TryGetPropertyValue("security", out security))
+                    {
+                        continue;
+                    }
+                }
+                catch (ArgumentException)
+                {
+                    // Duplicate meta members, which dom-4 cleanup may yet resolve if they are only versions. A label
+                    // among them cannot be moved whole without choosing an occurrence, so it withholds the owner.
+                    if (JsonSerializer.SerializeToElement(meta).EnumerateObject().Any(member => member.NameEquals("security")))
+                    {
+                        return Refuse(childType);
+                    }
+
+                    continue;
+                }
+
+                if (security is not JsonArray codings || codings.Any(coding => coding is not JsonObject))
+                {
+                    return Refuse(childType);
+                }
+
+                foreach (var coding in codings)
+                {
+                    lifted.Add((JsonObject)coding!.DeepClone());
+                    issues.Add(Moved.ToIssue(FhirConnectIssueSeverity.Warning, origin, childType + ".meta.security"));
+                }
+
+                meta.Remove("security");
+                if (meta.Count == 0)
+                {
+                    child.Remove("meta");
+                }
+            }
+        }
+
+        if (lifted.Count == 0)
+        {
+            return true;
+        }
+
+        if (!owner.TryGetPropertyValue("meta", out var ownerMeta))
+        {
+            // Meta follows resourceType and id, as R4 orders them.
+            ownerMeta = new JsonObject();
+            owner.Insert(owner.IndexOf("id") is var id and >= 0 ? id + 1 : owner.IndexOf("resourceType") + 1, "meta", ownerMeta);
+        }
+
+        if (ownerMeta is not JsonObject targetMeta)
+        {
+            return Refuse(ownerType); // Admission rejects a malformed meta anyway; nothing may be released.
+        }
+
+        if (!targetMeta.TryGetPropertyValue("security", out var existing))
+        {
+            existing = new JsonArray();
+            var tag = targetMeta.IndexOf("tag");
+            targetMeta.Insert(tag >= 0 ? tag : targetMeta.Count, "security", existing);
+        }
+
+        if (existing is not JsonArray labels)
+        {
+            return Refuse(ownerType);
+        }
+
+        // Only an entirely equal Coding is a duplicate; one that differs in any member is kept whole beside it.
+        foreach (var coding in lifted)
+        {
+            if (!labels.Any(label => JsonNode.DeepEquals(label, coding)))
+            {
+                labels.Add(coding);
+            }
+        }
+
+        return true;
+
+        bool Refuse(string type)
+        {
+            issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "a contained meta.security label cannot be moved whole to its container; resource withheld")
+                .ToIssue(FhirConnectIssueSeverity.Warning, origin, type + ".meta.security"));
+            return false;
+        }
+    }
+}

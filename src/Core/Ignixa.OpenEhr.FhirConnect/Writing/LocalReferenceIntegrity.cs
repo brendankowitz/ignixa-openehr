@@ -147,6 +147,12 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
     private static Func<bool> PrepareSupplied(JsonObject resource, string type, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues, BundleReferenceIntegrity.Entry? bundleEntry)
     {
+        // Before the owner's labels are snapshot, so its final label check also covers the moved Codings.
+        if (!SuppliedContainedLabels.Lift(resource, type, origin, issues))
+        {
+            return static () => false;
+        }
+
         var integrity = new LocalReferenceIntegrity(issues, bundleEntry);
         integrity.CollectResource(resource, type, origin, bundleEntry);
         if (integrity._rejectedChild)
