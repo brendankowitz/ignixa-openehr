@@ -291,7 +291,7 @@ public sealed class StorageCompositionTests
             factory.WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", apply);
         }
 
-        ConcurrentQueue<(string ConnectionString, bool HostStarted)> deployments = RecordDeployments(factory);
+        ConcurrentQueue<(string ConnectionString, bool HostedServiceStarted)> deployments = RecordDeployments(factory);
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.GetAsync("/health/live");
@@ -300,13 +300,15 @@ public sealed class StorageCompositionTests
         deployments.ShouldBeEmpty();
     }
 
+    // The web server is a hosted service registered through ConfigureServices, as the probe is; the deployment must run
+    // before any hosted service has started, so before the server accepts a request.
     [Theory]
     [InlineData("true")]
     [InlineData("True")]
-    public async Task GivenApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsDeployedOnceToTheConfiguredDatabaseBeforeTheHostHasStarted(string apply)
+    public async Task GivenApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsDeployedOnceToTheConfiguredDatabaseBeforeAnyHostedServiceStarts(string apply)
     {
         await using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", apply);
-        ConcurrentQueue<(string ConnectionString, bool HostStarted)> deployments = RecordDeployments(factory);
+        ConcurrentQueue<(string ConnectionString, bool HostedServiceStarted)> deployments = RecordDeployments(factory);
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.GetAsync("/health/live");
@@ -320,7 +322,7 @@ public sealed class StorageCompositionTests
     public async Task GivenTheInMemoryProviderWithApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsNotDeployed()
     {
         await using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true");
-        ConcurrentQueue<(string ConnectionString, bool HostStarted)> deployments = RecordDeployments(factory);
+        ConcurrentQueue<(string ConnectionString, bool HostedServiceStarted)> deployments = RecordDeployments(factory);
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.GetAsync("/health/live");
@@ -358,20 +360,18 @@ public sealed class StorageCompositionTests
         failure.ShouldNotContain(Secret);
     }
 
-    // Replaces the schema deployment with one that records each call (its connection string and whether the host had
-    // already reported started) and then runs the given behaviour.
-    private static ConcurrentQueue<(string ConnectionString, bool HostStarted)> RecordDeployments(WebFactory factory, Action? behaviour = null)
+    // Replaces the schema deployment with one that records each call (its connection string and whether a hosted service
+    // registered as the web server is, through ConfigureServices, had been started) and then runs the given behaviour.
+    private static ConcurrentQueue<(string ConnectionString, bool HostedServiceStarted)> RecordDeployments(WebFactory factory, Action? behaviour = null)
     {
-        ConcurrentQueue<(string ConnectionString, bool HostStarted)> deployments = new();
-        factory.WithContainer(container => container.Register<SchemaDeployment>(context =>
+        ConcurrentQueue<(string ConnectionString, bool HostedServiceStarted)> deployments = new();
+        StartProbe probe = new();
+        factory.WithServices(services => services.AddSingleton<IHostedService>(probe));
+        factory.WithContainer(container => container.RegisterInstance<SchemaDeployment>((connectionString, _) =>
         {
-            IHostApplicationLifetime lifetime = context.Resolve<IHostApplicationLifetime>();
-            return (connectionString, _) =>
-            {
-                deployments.Enqueue((connectionString, lifetime.ApplicationStarted.IsCancellationRequested));
-                behaviour?.Invoke();
-                return Task.CompletedTask;
-            };
+            deployments.Enqueue((connectionString, probe.Started));
+            behaviour?.Invoke();
+            return Task.CompletedTask;
         }));
 
         return deployments;
@@ -390,5 +390,21 @@ public sealed class StorageCompositionTests
         ports.ShouldContain(typeof(IOpenEhrUnitOfWork));
 
         return ports;
+    }
+
+    // A hosted service that records whether the host has started it.
+    private sealed class StartProbe : IHostedService
+    {
+        private volatile bool _started;
+
+        public bool Started => _started;
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            _started = true;
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

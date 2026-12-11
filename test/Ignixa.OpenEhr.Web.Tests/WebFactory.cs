@@ -6,6 +6,7 @@
 using Autofac;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -16,12 +17,21 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
 {
     private readonly Dictionary<string, string?> _settings = [];
     private readonly List<Action<ContainerBuilder>> _containerActions = [];
+    private readonly List<Action<IServiceCollection>> _serviceActions = [];
 
     public RecordingLoggerProvider Logs { get; } = new();
 
     public WebFactory WithSetting(string key, string? value)
     {
         _settings[key] = value;
+
+        return this;
+    }
+
+    /// <summary>Adds service registrations as the app's own <c>ConfigureServices</c> would, before the container's.</summary>
+    public WebFactory WithServices(Action<IServiceCollection> configure)
+    {
+        _serviceActions.Add(configure);
 
         return this;
     }
@@ -82,5 +92,9 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
         }
 
         builder.ConfigureLogging(logging => logging.AddProvider(Logs));
+        foreach (Action<IServiceCollection> configure in _serviceActions)
+        {
+            builder.ConfigureServices(configure);
+        }
     }
 }
