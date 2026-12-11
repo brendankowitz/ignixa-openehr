@@ -43,6 +43,34 @@ public sealed class StartupValidationTests
         message.ShouldContain("SingleTenant mode requires exactly one tenant");
     }
 
+    // A value on the list itself (OpenEhr__Tenancy__Tenants=2, say) is not a tenant: the binder ignores it and the host
+    // would serve only the tenants from appsettings.json, so it fails startup without echoing the value.
+    [Theory]
+    [InlineData("2")]
+    [InlineData("Zq7Secret")]
+    public void GivenTenantsAsANonEmptyValue_WhenHostStarts_ThenFailsNamingTheSettingButNotTheValue(string value)
+    {
+        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Tenants", value);
+
+        string message = StartupFailure(factory);
+
+        message.ShouldContain("OpenEhr:Tenancy:Tenants must be a list of tenants.");
+        message.ShouldNotContain("Zq7Secret");
+    }
+
+    // An empty value names no tenant, as an empty JSON array does not, and WebApplicationFactory passes every parent
+    // section of the settings it is given with an empty value.
+    [Fact]
+    public async Task GivenTenantsAsAnEmptyValueBesideTheConfiguredList_WhenHostStarts_ThenStarts()
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Tenancy:Tenants", string.Empty);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/health/live");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
     [Fact]
     public void GivenLocalDemoInProduction_WhenHostStarts_ThenFailsNamingTheDevelopmentRestriction()
     {
