@@ -173,8 +173,8 @@ public class SecurityLabelWriteTests
             extension = new JsonObject { ["url"] = "urn:test:level", ["extension"] = new JsonArray(extension) };
         }
 
-        // The deepest element, valueString, lies extensionLevels + 1 levels below the contained root: the worst case
-        // (repeating elements, inside a contained resource of a Bundle entry) still serializes at the bound.
+        // The contained root object is the 6th container, its value adds two per extension level: 29 levels open the
+        // 64th container, 30 would open the 66th. The bound still serializes in the worst case.
         writer.SetValue(specimen.Root, "Specimen", new JsonObject { ["extension"] = new JsonArray(extension) }, null).ShouldBe(accepted);
 
         var json = FhirJson.ToJson(bundle.Build());

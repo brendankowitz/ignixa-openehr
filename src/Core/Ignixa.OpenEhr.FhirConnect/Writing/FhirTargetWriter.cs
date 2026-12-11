@@ -29,12 +29,18 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 public sealed class FhirTargetWriter
 {
     /// <summary>
-    /// The most element levels below a resource root a write may reach, through its path or inside its value. A
-    /// repeating complex element costs two JSON levels (array and object), and a contained resource of a Bundle entry
-    /// starts six levels deep, so a resource written within this bound always serializes within <see cref="FhirJson"/>'s
-    /// nesting limit of 64.
+    /// The most JSON containers (objects and arrays) that may be open around any written content, counted at their
+    /// emitted depth: <see cref="FhirJson"/> refuses to open a 65th. Every resource is charged as published in a Bundle,
+    /// whatever its caller does with it: a top-level resource inside <see cref="TopLevelEnclosingContainers"/>, a
+    /// contained one inside <see cref="ContainedEnclosingContainers"/>.
     /// </summary>
-    internal const int MaxElementDepth = 30;
+    internal const int MaxJsonContainers = 64;
+
+    // Bundle object, entry array, entry object.
+    private const int TopLevelEnclosingContainers = 3;
+
+    // ... then the owning resource object and its contained array.
+    private const int ContainedEnclosingContainers = 5;
 
     // Bounds the inspection of a refused payload's contained resources, which FHIR does not nest at all.
     private const int MaxInspectedContainedDepth = 8;
@@ -59,7 +65,7 @@ public sealed class FhirTargetWriter
     private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
     {
         _issues = issues;
-        _root = WriteNode.CreateRoot(_journal, resourceType);
+        _root = WriteNode.CreateRoot(_journal, resourceType, TopLevelEnclosingContainers);
         ResourceType = resourceType;
         Root = new FhirWriteTarget(this, _root, resourceType, origin);
     }
@@ -236,16 +242,17 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        // An upper bound of the occurrences the path (and its where() literals) can create below the parent.
-        if (parent.Node.Depth + steps.Sum(step => step.Kind switch { PathStepKind.Element => 1, PathStepKind.Where => step.WherePath.Count, _ => 0 }) > MaxElementDepth)
-        {
-            Report(WriteFailure.TooDeep, origin, path);
-            return null;
-        }
-
         if (PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure) is not { } node)
         {
             Report(failure, origin, path);
+            return null;
+        }
+
+        // Charged on the occurrences actually resolved, so a path and the same path resolved step by step get the same
+        // decision. The caller's resolve undoes every occurrence the path created.
+        if (ExceedsContainers(node))
+        {
+            Report(WriteFailure.TooDeep, origin, path);
             return null;
         }
 
@@ -299,11 +306,13 @@ public sealed class FhirTargetWriter
         return Atomically(target, () => WithinDepth() && SetValueCore(target, fhirType, value, primitiveElement, out empty)
             && (!carriesSecurity || HasSuppliedLabels()) && WroteLabel() && HasContent(), carriesSecurity);
 
-        // Checked before the import, which recurses: nothing deeper than the bound is ever committed, so nothing built
-        // from it later (the lift's comparison, the caller's serialization) meets the JSON writer's nesting limit.
+        // Checked before the import, which recurses: nothing past the budget is ever committed, so nothing built from it
+        // later (the lift's comparison, the caller's serialization) meets the JSON writer's nesting limit. The value's
+        // own containers sit inside those enclosing the target: a complex value's object is the target's object, and a
+        // primitive's '_' object is its sibling.
         bool WithinDepth()
         {
-            var budget = MaxElementDepth - target.Node.Depth;
+            var budget = MaxJsonContainers - target.Node.EnclosingContainers;
             return (!NestsDeeper(value, budget) && (primitiveElement is null || !NestsDeeper(primitiveElement, budget)))
                 || Refuse(WriteFailure.TooDeep, target);
         }
@@ -373,7 +382,7 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        var node = WriteNode.CreateRoot(_journal, resourceType);
+        var node = WriteNode.CreateRoot(_journal, resourceType, ContainedEnclosingContainers);
         var contained = new ContainedRef(this, node, new FhirWriteTarget(this, node, resourceType, origin), _contained.Count);
         _contained.Add(contained);
         return contained;
@@ -834,6 +843,12 @@ public sealed class FhirTargetWriter
         {
             var targets = referenceType.TargetProfiles.Select(profile => profile[(profile.LastIndexOf('/') + 1)..]);
             return Refuse(WriteFailure.Schema($"a {contained.ResourceType} is not a target of this Reference (allowed: {string.Join(", ", targets)})"), target);
+        }
+
+        // The link stages a reference slot inside the Reference object, which no earlier charge covered: charge it first.
+        if (node.EnclosingContainers + 1 > MaxJsonContainers)
+        {
+            return Refuse(WriteFailure.TooDeep, target);
         }
 
         discarded = replaceContent && node.Type == "Reference" && DiscardContent(node, contained);
@@ -1452,48 +1467,68 @@ public sealed class FhirTargetWriter
 
     internal static bool IsResourceMeta(WriteNode node) => node is { Element.Name: "meta", Parent.Parent: null };
 
-    // Whether a JSON value has element levels (object nesting; arrays hold repetitions, not levels) beyond budget below
-    // its root. Iterative, and stops at the first level past the budget, whatever the value's actual depth.
+    // Whether a JSON value opens more than budget nested containers (objects and arrays alike, as emitted). Iterative,
+    // and stops at the first container past the budget, whatever the value's actual depth.
     private static bool NestsDeeper(JsonNode value, int budget)
     {
-        Stack<(JsonNode Node, int Depth)> pending = new([(value, 0)]);
+        Stack<(JsonNode Node, int Level)> pending = new([(value, 1)]);
         while (pending.TryPop(out var next))
         {
-            var (node, depth) = next;
-            if (depth > budget)
+            var (node, level) = next;
+            if (node is not (JsonObject or JsonArray))
+            {
+                continue;
+            }
+
+            if (level > budget)
             {
                 return true;
             }
 
             try
             {
-                switch (node)
+                IEnumerable<JsonNode?> children = node is JsonObject json ? json.Select(member => member.Value) : (JsonArray)node;
+                foreach (var child in children)
                 {
-                    case JsonObject json:
-                        foreach (var (_, child) in json)
-                        {
-                            if (child is not null)
-                            {
-                                pending.Push((child, depth + 1));
-                            }
-                        }
-
-                        break;
-                    case JsonArray items:
-                        foreach (var item in items)
-                        {
-                            if (item is not null)
-                            {
-                                pending.Push((item, depth));
-                            }
-                        }
-
-                        break;
+                    if (child is not null)
+                    {
+                        pending.Push((child, level + 1));
+                    }
                 }
             }
             catch (ArgumentException)
             {
                 // A lazy object with duplicate members: the importer refuses that object before reading below it.
+            }
+        }
+
+        return false;
+    }
+
+    // Whether a resolved occurrence, or a where() literal it or a pending ancestor writes on population, would be
+    // emitted past the budget. Its own object is charged only by what is written into it: a complex value, a child
+    // resolved below it, or a Reference link.
+    private static bool ExceedsContainers(WriteNode node)
+    {
+        List<WriteNode> chain = [];
+        for (WriteNode? current = node; current is not null; current = current.Parent)
+        {
+            chain.Add(current);
+        }
+
+        var enclosing = chain[^1].EnclosingContainers;
+        for (var index = chain.Count - 1; index >= 0; index--)
+        {
+            var current = chain[index];
+            if (index < chain.Count - 1)
+            {
+                enclosing += current.Element!.IsCollection ? 2 : 1;
+            }
+
+            if (enclosing > MaxJsonContainers
+                || current.Discriminators.Any(d => enclosing + d.Path.Sum(element => element.IsCollection ? 2 : 1) > MaxJsonContainers))
+            {
+                return true;
             }
         }
 

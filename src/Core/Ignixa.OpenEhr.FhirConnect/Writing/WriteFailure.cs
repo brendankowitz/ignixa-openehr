@@ -22,8 +22,8 @@ internal readonly record struct WriteFailure(string Code, string Message)
 
     public static WriteFailure OmittedReference => new(FhirConnectIssueCodes.UnresolvedReference, "local Reference has no unambiguous emitted target; the entire Reference was omitted");
 
-    /// <summary>Gets the reason a path or value nesting past <see cref="FhirTargetWriter.MaxElementDepth"/> is refused.</summary>
-    public static WriteFailure TooDeep => Schema($"the write nests deeper than the {FhirTargetWriter.MaxElementDepth} element levels a written resource may have, so nothing is written");
+    /// <summary>Gets the reason a path or value nesting past <see cref="FhirTargetWriter.MaxJsonContainers"/> is refused.</summary>
+    public static WriteFailure TooDeep => Schema($"the write nests deeper than the {FhirTargetWriter.MaxJsonContainers} JSON levels a resource published in a Bundle may reach, so nothing is written");
 
     /// <summary>Gets the reason every xhtml (Narrative.div) write is refused in v0.1.</summary>
     public static string NarrativeUnsupportedMessage => "narrative (xhtml) is not supported in v0.1, so it is not written";

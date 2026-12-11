@@ -25,6 +25,7 @@ internal sealed class WriteNode
     private (JsonObject Content, FhirWriteOrigin Origin)? _primitiveElement;
     private ContainedRef? _link;
     private WriteNode? _forward;
+    private int _rootContainers;
 
     private WriteNode(WriteJournal journal, WriteNode? parent, FhirElement? element, string? type, IReadOnlyList<Discriminator> discriminators, bool isReserved = false)
     {
@@ -62,18 +63,23 @@ internal sealed class WriteNode
 
     public bool Populated => PopulationOrigin is not null;
 
-    /// <summary>Gets the number of element levels between this occurrence and its resource root (0 for a root).</summary>
-    public int Depth
+    /// <summary>
+    /// Gets the JSON containers (objects and arrays) that enclose this occurrence's own value when its resource is
+    /// published: those above the resource root (see <see cref="CreateRoot"/>), then per element step the parent's
+    /// object, and the element's array when it repeats. The occurrence's own object, if it has one, is not counted.
+    /// </summary>
+    public int EnclosingContainers
     {
         get
         {
-            var depth = 0;
-            for (var node = this; node._parent is { } parent; node = parent)
+            var count = 0;
+            var node = this;
+            for (; node._parent is { } parent; node = parent)
             {
-                depth++;
+                count += node.Element!.IsCollection ? 2 : 1;
             }
 
-            return depth;
+            return count + node._rootContainers;
         }
     }
 
@@ -225,7 +231,9 @@ internal sealed class WriteNode
     /// <summary>Gets the names of the elements that have occurrences.</summary>
     public IEnumerable<string> ChildNames => _children.Where(pair => pair.Value.Count > 0).Select(pair => pair.Key);
 
-    public static WriteNode CreateRoot(WriteJournal journal, string resourceType) => new(journal, null, null, resourceType, []);
+    /// <summary>Creates a resource root; <paramref name="enclosingContainers"/> are the JSON objects and arrays it is published inside.</summary>
+    public static WriteNode CreateRoot(WriteJournal journal, string resourceType, int enclosingContainers = 0) =>
+        new(journal, null, null, resourceType, []) { _rootContainers = enclosingContainers };
 
     /// <summary>Creates an occurrence positioned under <paramref name="parent"/> but not yet one of its children (see <see cref="Attach"/>).</summary>
     public static WriteNode CreateDetached(WriteJournal journal, WriteNode? parent, FhirElement? element, string? type) => new(journal, parent, element, type, []);
