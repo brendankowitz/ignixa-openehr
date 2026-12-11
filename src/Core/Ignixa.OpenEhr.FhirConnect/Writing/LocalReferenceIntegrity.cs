@@ -501,13 +501,48 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
     // A primitive value can legitimately consist of its element metadata (_valueString, for example).
     internal static bool HasExtensionContent(JsonObject extension) => HasChildExtensions(extension) || HasExtensionValue(extension);
 
-    // R4 ext-1: exactly one of a value and child extensions. Refused, never repaired by dropping either.
-    internal static string? ExtensionBodyProblem(JsonObject extension) => (HasExtensionValue(extension), HasChildExtensions(extension)) switch
+    // R4 ext-1: exactly one of a value and child extensions. Refused, never repaired by dropping either. A branch that is
+    // present counts as present even when malformed: an empty valueString beside child extensions is not "no value",
+    // it is a malformed body that would still be published. So each present branch must be well-formed first: one
+    // value[x] type (with or without its primitive metadata), each part with content; a non-empty array of non-empty
+    // child objects (each child is checked in turn when it is visited).
+    internal static string? ExtensionBodyProblem(JsonObject extension)
     {
-        (false, false) => WriteFailure.MissingExtensionBody,
-        (true, true) => WriteFailure.BothExtensionBodies,
-        _ => null,
-    };
+        string? valueName = null;
+        var valueWellFormed = true;
+        foreach (var (key, value) in extension)
+        {
+            var metadata = key.StartsWith('_');
+            var name = metadata ? key[1..] : key;
+            if (!name.StartsWith("value", StringComparison.Ordinal)
+                || R4Schema.ElementForJsonKey("Extension", name) is not { Element.Name: "value" } field)
+            {
+                continue;
+            }
+
+            if (valueName is not null && valueName != name)
+            {
+                return WriteFailure.MalformedExtensionBody; // Two value[x] types.
+            }
+
+            valueName = name;
+            valueWellFormed &= (metadata || !R4Schema.IsPrimitive(field.Type) ? value is JsonObject : value is JsonValue) && FhirJson.HasContent(value);
+        }
+
+        var hasChildren = extension.TryGetPropertyValue("extension", out var children);
+        var childrenWellFormed = !hasChildren || (children is JsonArray { Count: > 0 } items && items.All(child => child is JsonObject { Count: > 0 }));
+        if ((valueName is not null && !valueWellFormed) || !childrenWellFormed)
+        {
+            return WriteFailure.MalformedExtensionBody;
+        }
+
+        return (valueName is not null, hasChildren) switch
+        {
+            (false, false) => WriteFailure.MissingExtensionBody,
+            (true, true) => WriteFailure.BothExtensionBodies,
+            _ => null,
+        };
+    }
 
     private static bool HasChildExtensions(JsonObject extension) =>
         extension["extension"] is JsonArray children && children.OfType<JsonObject>().Any(child => child.Count != 0);

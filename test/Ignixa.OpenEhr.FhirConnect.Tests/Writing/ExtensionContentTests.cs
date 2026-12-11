@@ -129,6 +129,10 @@ public class ExtensionContentTests
     [InlineData("""{"extension":[{"url":"urn:sample","valueString":"v","extension":[{"url":"urn:sample:child","valueString":"x"}]}]}""")]
     [InlineData("""{"meta":{"security":[{"code":"R","extension":[{"url":"urn:sample","valueString":"v","extension":[{"url":"urn:sample:child","valueString":"x"}]}]}]}}""")]
     [InlineData("""{"extension":[{"url":"urn:sample","extension":[{"url":"urn:sample:child","valueString":"x","extension":[{"url":"urn:sample:leaf","valueBoolean":true}]}]}]}""")]
+    [InlineData("""{"meta":{"security":[{"code":"R","extension":[{"url":"urn:sample","valueString":"","extension":[{"url":"urn:sample:child","valueString":"x"}]}]}]}}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","valueString":"v","extension":[]}]}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","valueString":"v","valueBoolean":true}]}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","valueCoding":{},"extension":[{"url":"urn:sample:child","valueString":"x"}]}]}""")]
     public void GivenASuppliedEntryWithAnIncompleteExtension_WhenBuilding_ThenOnlyThatEntryIsRefused(string fields)
     {
         var builder = new FhirBundleBuilder(_session.Issues);
