@@ -16,14 +16,16 @@ internal sealed class SourceResource
 {
     private readonly List<SourceResource> _contained = [];
     private SourceElement? _element;
+    private string? _serviceBase;
 
-    internal SourceResource(int ordinal, string resourceType, JsonObject json, string viewPath, IReadOnlyList<SourceResource> entries)
+    internal SourceResource(int ordinal, string resourceType, JsonObject json, string viewPath, IReadOnlyList<SourceEntry> entryRecords)
     {
         Ordinal = ordinal;
         ResourceType = resourceType;
         Json = json;
         ViewPath = viewPath;
-        Entries = entries;
+        EntryRecords = entryRecords;
+        Entries = [.. entryRecords.Select(entry => entry.Resource).OfType<SourceResource>()];
         Id = json["id"] is JsonValue id ? id.GetValue<string>() : null;
         VersionId = json["meta"]?["versionId"] is JsonValue version ? version.GetValue<string>() : null;
     }
@@ -43,6 +45,12 @@ internal sealed class SourceResource
     /// <summary>Gets the resource that contains this one, for a contained resource.</summary>
     public SourceResource? Container { get; private set; }
 
+    /// <summary>Gets the resource this one is part of: the Bundle of an entry, the container of a contained resource, the owner of an embedded one.</summary>
+    public SourceResource? Parent { get; private set; }
+
+    /// <summary>Gets whether the resource is a Bundle entry.</summary>
+    public bool IsEntry { get; private set; }
+
     /// <summary>Gets the resources this one contains, in wire order.</summary>
     public IReadOnlyList<SourceResource> Contained => _contained;
 
@@ -51,6 +59,25 @@ internal sealed class SourceResource
 
     /// <summary>Gets the resource as a typed element of the source view.</summary>
     public SourceElement Element => _element ?? throw new InvalidOperationException("The resource is not part of a source view.");
+
+    /// <summary>Gets, for a Bundle, what each of its entries claims to be.</summary>
+    internal IReadOnlyList<SourceEntry> EntryRecords { get; }
+
+    /// <summary>Gets, for a Bundle, the index of its entries; set once the source view is built.</summary>
+    internal BundleSourceIndex? Index { get; set; }
+
+    /// <summary>Gets the namespace the resource's references resolve in: its Bundle's entries, or those of the resource it is part of.</summary>
+    internal BundleSourceIndex? Namespace => IsEntry ? Parent!.Index : Parent?.Namespace;
+
+    /// <summary>Gets the REST base relative references resolve against: that of its entry's RESTful fullUrl, or of the resource it is part of.</summary>
+    internal string? ServiceBase
+    {
+        get => IsEntry ? _serviceBase : Parent?.ServiceBase;
+        set => _serviceBase = value;
+    }
+
+    /// <summary>Gets the valid fullUrl, as supplied, of an entry that is a reference target.</summary>
+    internal string? FullUrl { get; set; }
 
     /// <summary>
     /// Gets where the resource is in the source view (<c>Bundle.entry[2].resource</c>, <c>….contained[0]</c>), which
@@ -62,9 +89,15 @@ internal sealed class SourceResource
 
     internal void Attach(SourceElement element) => _element = element;
 
-    internal void AdoptBy(SourceResource container)
+    /// <summary>Makes this resource part of <paramref name="parent"/>: contained in it, one of its entries, or embedded in it.</summary>
+    internal void JoinParent(SourceResource parent, SourceResourceRole role)
     {
-        Container = container;
-        container._contained.Add(this);
+        Parent = parent;
+        IsEntry = role == SourceResourceRole.Entry;
+        if (role == SourceResourceRole.Contained)
+        {
+            Container = parent;
+            parent._contained.Add(this);
+        }
     }
 }

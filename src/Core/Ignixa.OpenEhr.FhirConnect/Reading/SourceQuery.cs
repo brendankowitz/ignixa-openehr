@@ -17,7 +17,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// <item>the schema casts <c>ofType</c>, <c>as</c> and <c>is</c>, whose type is normalized to its R4 name, so openFHIR's HAPI
 /// class names (<c>as(DateTimeType)</c>, <c>as(DateTime)</c>, <c>ofType(FHIR.Quantity)</c>) select R4 types;</item>
 /// <item><c>first()</c>, <c>exists()</c> and <c>empty()</c>;</item>
-/// <item><c>where</c> whose criterion is navigation from <c>$this</c>, literals, casts, <c>=</c>, <c>!=</c>, <c>and</c> and <c>or</c>.</item>
+/// <item><c>where</c> whose criterion is navigation from <c>$this</c>, literals, casts, <c>=</c>, <c>!=</c>, <c>and</c> and <c>or</c>;</item>
+/// <item><c>resolve()</c> on the path itself (not in a criterion), which the source resolves locally (see <see cref="FhirSource.Resolve"/>).</item>
 /// </list>
 /// Everything else (indexers, other functions, operators, environment variables, recursion such as <c>descendants()</c>)
 /// is refused: the expression never runs. Supplied values are never part of an expression.
@@ -27,14 +28,18 @@ internal sealed class SourceQuery
     private const string ResourceVariable = "fcResource";
     private const string FhirRootVariable = "fcFhirRoot";
 
-    private SourceQuery(string text, Expression expression) => (Text, Expression) = (text, expression);
+    private SourceQuery(string text, IReadOnlyList<Expression?> segments) => (Text, Segments) = (text, segments);
 
     /// <summary>Gets the expression as the mapping wrote it.</summary>
     public string Text { get; }
 
-    internal Expression Expression { get; }
+    /// <summary>
+    /// Gets the expression split at each <c>resolve()</c>: each segment runs on the targets the previous one's results
+    /// resolve to. A null segment selects its input itself (the expression ends with, or starts at, <c>resolve()</c>).
+    /// </summary>
+    internal IReadOnlyList<Expression?> Segments { get; }
 
-    /// <summary>The names <see cref="Expression"/> binds the FHIR Connect variables under.</summary>
+    /// <summary>The names <see cref="Segments"/> bind the FHIR Connect variables under.</summary>
     internal static (string Resource, string FhirRoot) VariableNames => (ResourceVariable, FhirRootVariable);
 
     /// <summary>Compiles <paramref name="text"/>, or returns a fixed reason (never quoting the expression) why it is outside the dialect.</summary>
@@ -59,9 +64,46 @@ internal sealed class SourceQuery
             return false;
         }
 
-        query = new SourceQuery(text, lowered);
+        query = new SourceQuery(text, Split(lowered));
         return true;
     }
+
+    // Splits the path (the chain of foci, bottom first) at each resolve(). The step after a resolve() starts from the
+    // resolved target, its implicit focus ($that).
+    private static List<Expression?> Split(Expression expression)
+    {
+        switch (expression)
+        {
+            case FunctionCallExpression { FunctionName: "resolve", Focus: { } resolved } when expression is not ChildExpression:
+                var before = Split(resolved);
+                before.Add(null);
+                return before;
+            case ChildExpression or FunctionCallExpression { Focus: not null } and not BinaryExpression and not IndexerExpression and not UnaryExpression:
+            case PropertyAccessExpression { Focus: not null }:
+                var segments = Split(Focus(expression)!);
+                var focus = segments[^1] ?? new ScopeExpression("that", expression.Location);
+                segments[^1] = Rebuild(expression, focus);
+                return segments;
+            default:
+                return [expression];
+        }
+    }
+
+    private static Expression? Focus(Expression expression) => expression switch
+    {
+        FunctionCallExpression call => call.Focus,
+        PropertyAccessExpression property => property.Focus,
+        _ => null,
+    };
+
+    private static Expression Rebuild(Expression expression, Expression focus) => expression switch
+    {
+        _ when ReferenceEquals(Focus(expression), focus) => expression,
+        ChildExpression child => new ChildExpression(focus, child.ChildName, child.Location),
+        PropertyAccessExpression property => new PropertyAccessExpression(focus, property.PropertyName, property.Location),
+        FunctionCallExpression call => new FunctionCallExpression(focus, call.FunctionName, call.Arguments, call.Location),
+        _ => expression,
+    };
 
     // FHIR Connect writes $resource and $fhirRoot, which FHIRPath has no syntax for; only a leading one is bound.
     private static bool TryBindVariable(string text, out string body, [NotNullWhen(false)] out string? problem)
@@ -164,6 +206,10 @@ internal sealed class SourceQuery
                         : null;
                 case "first" or "exists" or "empty" when call.Arguments.Count == 0:
                     return LowerFocus(call.Focus, inWhere, focus => new FunctionCallExpression(focus, call.FunctionName, [], call.Location), call);
+                case "resolve" when call.Arguments.Count == 0 && !inWhere:
+                    return LowerFocus(call.Focus, inWhere, focus => new FunctionCallExpression(focus, call.FunctionName, [], call.Location), call);
+                case "resolve":
+                    return Fail("resolves a reference inside a where criterion");
                 default:
                     return Fail("calls a function outside the supported FHIRPath read dialect");
             }

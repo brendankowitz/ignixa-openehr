@@ -17,6 +17,13 @@ internal sealed partial class BundleFullUrl
 
     public static BundleFullUrl? CleanupOnly(string? claim) => claim is null ? null : new(claim, valid: false);
 
+    /// <summary>
+    /// Returns whether <paramref name="claim"/> is a fullUrl the writer would publish: a well-formed absolute URI as
+    /// written, version-independent (bdl-8) and, for <c>urn:uuid</c> and <c>urn:oid</c>, in their R4 lexical form. The
+    /// FHIR source reader admits a supplied fullUrl by the same rule.
+    /// </summary>
+    public static bool IsValid(string claim) => Parse(claim) is { } uri && FullUrlProblem(claim, uri) is null;
+
     public static BundleFullUrl? Validate(string? claim, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
     {
         if (claim is null)

@@ -76,9 +76,9 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         }
 
         var resource = new SourceResource(ordinal, type, snapshot, viewPath, frame.Entries);
-        foreach (var contained in frame.Contained)
+        foreach (var (part, role) in frame.Parts)
         {
-            contained.AdoptBy(resource);
+            part.JoinParent(resource, role);
         }
 
         _resources.Insert(first, resource);
@@ -141,8 +141,13 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         {
             var identity = resourceRoot && group.Element.Name is "id" or "meta" or "contained";
             frame.IdentityDepth += identity ? 1 : 0;
+            var (resources, parts, entries) = (_resources.Count, frame.Parts.Count, frame.Entries.Count);
             if (!AdmitGroup(group, definition, path, snapshot, frame))
             {
+                // Resources read inside an element that is not read are not part of the source either.
+                _resources.RemoveRange(resources, _resources.Count - resources);
+                frame.Parts.RemoveRange(parts, frame.Parts.Count - parts);
+                frame.Entries.RemoveRange(entries, frame.Entries.Count - entries);
                 Report(frame, SourcePath.Child(path, group.Element.Name), MalformedMessage, Fidelity.Unmapped);
             }
 
@@ -170,8 +175,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         {
             return element.IsCollection
                 ? AdmitPrimitives(type, key, value?.Value, sibling, elementPath, snapshot, frame)
-                : AdmitPrimitive(type, key, value, sibling, elementPath, snapshot, frame)
-                    && (element.Name != "id" || path.Contains('.', StringComparison.Ordinal) || PrimitiveText.IsValidId(snapshot[key]!.GetValue<string>()));
+                : AdmitPrimitive(type, key, value, sibling, elementPath, snapshot, frame);
         }
 
         if (sibling is not null || value is null)
@@ -181,7 +185,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
         if (element.HoldsResources)
         {
-            return AdmitResources(element, key, value.Value, elementPath, snapshot, frame, entrySlot: definition == "Bundle.entry");
+            return AdmitResources(element, key, value.Value, elementPath, snapshot, frame, definition == "Bundle.entry" ? SourceResourceRole.Entry : SourceResourceRole.Embedded);
         }
 
         var childDefinition = R4Schema.ChildDefinitionPath(definition, element, type);
@@ -195,18 +199,59 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             return false;
         }
 
+        // A Bundle's entries are its reference namespace: each one's claims are recorded, whether or not its resource is read.
+        var entries = definition == "Bundle" && element.Name == "entry" ? new List<SourceEntry>() : null;
         JsonArray admittedItems = [];
         for (var i = 0; i < items.Count; i++)
         {
+            frame.EntryResource = null;
             if (items[i] is not JsonObject item || AdmitObject(item, childDefinition, SourcePath.Child(path, element.Name, i), frame) is not { } admittedItem)
             {
                 return false;
             }
 
+            entries?.Add(Entry(i, item, admittedItem, frame.EntryResource));
             admittedItems.Add(admittedItem);
         }
 
+        frame.Entries.AddRange(entries ?? []);
         return Set(snapshot, key, admittedItems);
+    }
+
+    // What an entry claims to be. A resource that was not read still claims its fullUrl and type/id, so no other entry
+    // can answer a reference meant for it; one whose type or id cannot be read could be anything.
+    private static SourceEntry Entry(int index, JsonObject wrapper, JsonObject admitted, SourceResource? resource)
+    {
+        TryMembers(wrapper, out var members);
+        var suppliedFullUrl = members.Any(member => member.Key is "fullUrl" or "_fullUrl");
+        var fullUrl = admitted["fullUrl"] is JsonValue text ? text.GetValue<string>() : null;
+        string? type = null, id = null;
+        var unknown = false;
+        if (resource is null && members.FirstOrDefault(member => member.Key == "resource").Value is JsonObject supplied)
+        {
+            unknown = !TryMembers(supplied, out var claims) || !TryClaim(claims, "resourceType", out type) || !TryClaim(claims, "id", out id);
+        }
+
+        return new SourceEntry(index, resource, fullUrl, suppliedFullUrl && fullUrl is null, type, id, unknown);
+    }
+
+    // An absent member claims nothing; a present one claims its text, or anything when it is not readable text.
+    private static bool TryClaim(List<KeyValuePair<string, JsonNode?>> members, string name, out string? claim)
+    {
+        claim = null;
+        var member = members.Find(candidate => candidate.Key == name);
+        if (member.Key is null)
+        {
+            return true;
+        }
+
+        if (member.Value is JsonValue value && PrimitiveText.HasJsonKind("string", value) && PrimitiveText.IsLexicallyValid("string", value))
+        {
+            claim = value.GetValue<string>();
+            return true;
+        }
+
+        return false;
     }
 
     private bool AdmitPrimitive(string type, string key, WireMember? value, WireMember? sibling, string path, JsonObject snapshot, ResourceFrame frame)
@@ -288,7 +333,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
     private JsonObject? AdmitSibling(JsonNode? sibling, string path, ResourceFrame frame) =>
         sibling is JsonObject element ? AdmitObject(element, "Element", path, frame) : null;
 
-    private bool AdmitResources(FhirElement element, string key, JsonNode? value, string path, JsonObject snapshot, ResourceFrame frame, bool entrySlot)
+    private bool AdmitResources(FhirElement element, string key, JsonNode? value, string path, JsonObject snapshot, ResourceFrame frame, SourceResourceRole role)
     {
         if (!element.IsCollection)
         {
@@ -297,10 +342,8 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             if (AdmitResource(value, path, SourcePath.ForDiagnostics(path, bareType)) is { } single)
             {
                 snapshot[key] = single.Json;
-                if (entrySlot)
-                {
-                    frame.Entries.Add(single);
-                }
+                frame.Parts.Add((single, role));
+                frame.EntryResource = role == SourceResourceRole.Entry ? single : frame.EntryResource;
             }
 
             return true;
@@ -323,7 +366,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             }
 
             admitted.Add(contained.Json);
-            frame.Contained.Add(contained);
+            frame.Parts.Add((contained, SourceResourceRole.Contained));
         }
 
         snapshot[key] = admitted;
@@ -373,15 +416,18 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         public List<WireMember> Members { get; } = [];
     }
 
-    // What admitting one resource collects; contained and entry resources are adopted only if the resource is read.
+    // What admitting one resource collects; its parts are joined to it only if the resource is read.
     private sealed class ResourceFrame
     {
         public int IdentityDepth { get; set; }
 
         public bool Rejected { get; set; }
 
-        public List<SourceResource> Contained { get; } = [];
+        public List<(SourceResource Part, SourceResourceRole Role)> Parts { get; } = [];
 
-        public List<SourceResource> Entries { get; } = [];
+        public List<SourceEntry> Entries { get; } = [];
+
+        /// <summary>Gets or sets the resource of the Bundle entry being admitted, if it was read.</summary>
+        public SourceResource? EntryResource { get; set; }
     }
 }

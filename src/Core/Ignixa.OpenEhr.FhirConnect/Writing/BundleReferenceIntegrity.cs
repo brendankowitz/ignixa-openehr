@@ -389,30 +389,11 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         public static Key Normalized(string claim) => new(Normalize(claim));
 
-        private static string Normalize(string text)
-        {
-            // Remove the version before folding: a GUID followed by a history suffix is not a GUID.
-            const string Uuid = "urn:uuid:";
-            var versionless = WithoutHistory(UriIdentity.Canonical(text));
-            if (versionless.StartsWith(Uuid, StringComparison.Ordinal) && Guid.TryParseExact(versionless.AsSpan(Uuid.Length), "D", out var guid))
-            {
-                return Uuid + guid.ToString("D");
-            }
-
-            return versionless;
-        }
+        private static string Normalize(string text) => ReferenceIdentity.Key(text);
 
         // A version is not a separate disclosure identity. Strip only a terminal path suffix,
         // never a base segment or text in a query/fragment; the emitted Reference remains untouched.
-        private static string WithoutHistory(string text)
-        {
-            const string History = "/_history/";
-            var end = text.IndexOfAny(['?', '#']);
-            var path = text.AsSpan(0, end < 0 ? text.Length : end);
-            var at = path.LastIndexOf(History, StringComparison.Ordinal);
-            return at >= 0 && path[(at + History.Length)..] is { IsEmpty: false } version && !version.Contains('/')
-                ? text.Remove(at, path.Length - at) : text;
-        }
+        private static string WithoutHistory(string text) => ReferenceIdentity.WithoutHistory(text);
 
         private static Uri? HttpUri(string? text) => Uri.TryCreate(text, UriKind.Absolute, out var uri)
             && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) ? uri : null;

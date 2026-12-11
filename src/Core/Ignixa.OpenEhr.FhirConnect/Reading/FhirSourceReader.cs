@@ -26,6 +26,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 internal static class FhirSourceReader
 {
     private const string UnsupportedVersionMessage = "the FHIR to openEHR direction reads only a source explicitly tagged FHIR R4";
+    private const string MixedSubjectsMessage = "the resources of the source name more than one subject, so none of them is read";
 
     /// <summary>Reads <paramref name="source"/>. Never throws for any content; problems are positioned, value-free issues of the result.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> is null.</exception>
@@ -51,18 +52,37 @@ internal static class FhirSourceReader
         var bareType = rootType == "Bundle" ? null : rootType;
         var admission = new SourceAdmission(diagnostics, bareType, cancellationToken);
         var root = admission.AdmitResource(json, bareType is null ? "Bundle" : SourcePath.BareEntry, bareType ?? "Bundle");
+        FhirSource read;
         if (bareType is null)
         {
-            return root is null ? FhirSource.Empty(diagnostics, cancellationToken) : new FhirSource(root, root.Entries, admission.Resources, diagnostics, null, cancellationToken);
-        }
+            if (root is null)
+            {
+                return FhirSource.Empty(diagnostics, cancellationToken);
+            }
 
-        JsonObject view = new() { ["resourceType"] = "Bundle", ["type"] = "collection" };
-        if (root is not null)
+            read = new FhirSource(root, admission.Resources, diagnostics, null, cancellationToken);
+        }
+        else
         {
-            view["entry"] = new JsonArray(new JsonObject { ["resource"] = root.Json });
+            JsonObject view = new() { ["resourceType"] = "Bundle", ["type"] = "collection" };
+            if (root is not null)
+            {
+                view["entry"] = new JsonArray(new JsonObject { ["resource"] = root.Json });
+            }
+
+            var bundle = new SourceResource(-1, "Bundle", view, "Bundle", root is null ? [] : [new SourceEntry(0, root, null, false, null, null, false)]);
+            root?.JoinParent(bundle, SourceResourceRole.Entry);
+            read = new FhirSource(bundle, admission.Resources, diagnostics, bareType, cancellationToken);
         }
 
-        var bundle = new SourceResource(-1, "Bundle", view, "Bundle", root is null ? [] : [root]);
-        return new FhirSource(bundle, bundle.Entries, admission.Resources, diagnostics, bareType, cancellationToken);
+        if (read.NamesSeveralSubjects())
+        {
+            // D4: one conversion reads one person's data. No subject is chosen and no subset is read.
+            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InvalidValue, MixedSubjectsMessage,
+                SourcePath.ForDiagnostics("Bundle.entry", bareType), Fidelity.Unmapped);
+            return FhirSource.Empty(diagnostics, cancellationToken);
+        }
+
+        return read;
     }
 }
