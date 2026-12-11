@@ -202,6 +202,43 @@ public sealed class ServerCompositionTests
         }
     }
 
+    // A system id is stamped into every version uid and audit the tenant writes, so it is bounded: 255 characters, more
+    // than any DNS name (253) or practical OID. The failure names the key, never the value.
+    [Theory]
+    [InlineData("DefaultSystemId", "OpenEhr:Application:DefaultSystemId must be at most 255 characters.")]
+    [InlineData("TenantSystemIds:2", "OpenEhr:Application:TenantSystemIds:2 must be at most 255 characters.")]
+    public void GivenASystemIdLongerThan255Characters_WhenHostStarts_ThenFailsNamingTheKeyButNotTheValue(string key, string expected)
+    {
+        string systemId = Oid(256);
+        using WebFactory factory = new WebFactory().WithSetting($"OpenEhr:Application:{key}", systemId);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain(expected);
+        failure.ShouldNotContain(systemId);
+    }
+
+    [Fact]
+    public async Task GivenSystemIdsOf255Characters_WhenHostStarts_ThenTheyAreUsed()
+    {
+        string defaultSystemId = Oid(255);
+        string tenantSystemId = "2" + Oid(255)[1..];
+        await using WebFactory factory = new WebFactory()
+            .WithSetting("OpenEhr:Application:DefaultSystemId", defaultSystemId)
+            .WithSetting("OpenEhr:Application:TenantSystemIds:2", tenantSystemId);
+        using HttpClient client = factory.CreateClient();
+
+        ISystemIdProvider systemIds = factory.Services.GetRequiredService<ISystemIdProvider>();
+
+        systemIds.GetSystemId(new TenantId(1)).ShouldBe(defaultSystemId);
+        systemIds.GetSystemId(new TenantId(2)).ShouldBe(tenantSystemId);
+    }
+
+    // A well-formed ISO OID of exactly the given length (an odd length: "1" then ".1" pairs; an even one starts "11").
+    private static string Oid(int length) =>
+        (length % 2 == 0 ? "11" : "1") + string.Concat(Enumerable.Repeat(".1", (length - 1) / 2));
+
     private static bool IsCollection(Type type) =>
         type.GetInterfaces().Append(type).Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICollection<>));
 }
