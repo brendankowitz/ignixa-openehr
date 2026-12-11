@@ -325,6 +325,8 @@ An ambiguous member is omitted; its aliases are used only for cleanup. If more t
 
 Removing unknown content does not resolve a duplicate **known** property: admission still sees both occurrences, even if stripping leaves one or both empty.
 
+A supplied node may hold CLR values rather than parsed JSON, for example `JsonValue.Create(new Uri(...))`, a date or a number. The copy holds each one in its JSON wire form, as it is serialized (never through `ToString()`), so admission, label checks and reference integrity treat it exactly like the same parsed text: a Reference held as a `Uri` to an omitted entry is removed as its string would be. CLR strings are kept as given.
+
 **Supplied nesting.** A supplied entry is charged as the writer's output is: inside the Bundle object, its entry array and the entry object it may open at most 61 more JSON objects and arrays, so that `FhirJson` never meets a 65th. Every container counts before projection, whether R4 knows its property or not, including an object with duplicate names and a CLR-backed value in its serialized form. The check is iterative and reads nothing past the first container over the limit. A deeper entry is omitted with a positioned, value-free `fhir-depth-limit` warning at `Bundle.entry.resource` (fidelity `Unmapped`); its root `resourceType`, `id` and any supplied identity still retire references to it, and other entries are published. If its root members are themselves duplicated, those claims cannot be read within the limit: the builder withholds the Bundle with a `resource-withheld` `Error` at `Bundle.entry`, as for too many claims. No exception from such input escapes `AddEntry` or `Build`.
 
 ### Conditions (input-side)

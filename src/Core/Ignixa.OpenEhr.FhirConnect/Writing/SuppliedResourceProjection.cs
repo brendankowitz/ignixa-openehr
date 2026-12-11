@@ -220,8 +220,12 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
         emptied = false;
         if (value is JsonValue scalar)
         {
-            // A CLR-backed JsonValue can serialize as an object or array; inspect its wire shape.
-            value = scalar.DeepClone();
+            // A CLR-backed value (a Uri, a date, a number, an object) is read in its wire form, exactly as it will be
+            // published, so admission, reference collection and label checks treat it like the same parsed JSON.
+            // Parsed values and CLR strings already read as such. Unfit has bounded what serializing it can open.
+            value = scalar.TryGetValue<JsonElement>(out _) || scalar.TryGetValue<string>(out _)
+                ? scalar.DeepClone()
+                : JsonNode.Parse(scalar.ToJsonString());
         }
 
         if (value is JsonObject obj)
