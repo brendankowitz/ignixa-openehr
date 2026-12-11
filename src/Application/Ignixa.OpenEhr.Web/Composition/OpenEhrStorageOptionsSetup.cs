@@ -28,9 +28,10 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
     private const string SqlServerSectionName = $"{OpenEhrStorageOptions.SectionName}:{SqlServerProvider}";
     private const string ConnectionStringSetting = "ConnectionString";
     private const string ConnectionStringKey = $"{SqlServerSectionName}:{ConnectionStringSetting}";
+    private const string ApplySchemaOnStartupSetting = "ApplySchemaOnStartup";
     private const string AqlSetting = "Aql";
 
-    private static readonly string[] SqlServerSettings = [ConnectionStringSetting, AqlSetting];
+    private static readonly string[] SqlServerSettings = [ConnectionStringSetting, ApplySchemaOnStartupSetting, AqlSetting];
 
     /// <inheritdoc />
     /// <exception cref="OptionsValidationException">A setting is not valid or not known.</exception>
@@ -71,9 +72,26 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
 
         RejectUnknownSettings(section, SqlServerSettings, failures);
         string? connectionString = ReadConnectionString(section.GetSection(ConnectionStringSetting), failures);
+        bool applySchemaOnStartup = ReadApplySchemaOnStartup(section.GetSection(ApplySchemaOnStartupSetting), failures);
         SqlServerAqlOptions aql = new SqlServerAqlOptionsReader(section.GetSection(AqlSetting), failures).Read();
 
-        return connectionString is null ? null : new OpenEhrSqlServerStorageOptions(connectionString, aql);
+        return connectionString is null ? null : new OpenEhrSqlServerStorageOptions(connectionString, applySchemaOnStartup, aql);
+    }
+
+    private static bool ReadApplySchemaOnStartup(IConfigurationSection setting, List<string> failures)
+    {
+        if (!setting.Exists())
+        {
+            return false;
+        }
+
+        if (bool.TryParse(setting.ScalarValue(), out bool apply))
+        {
+            return apply;
+        }
+
+        failures.Add($"{SqlServerSectionName}:{ApplySchemaOnStartupSetting} must be true or false.");
+        return false;
     }
 
     private static string? ReadConnectionString(IConfigurationSection setting, List<string> failures)

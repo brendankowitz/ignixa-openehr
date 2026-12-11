@@ -3,14 +3,17 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Reflection;
+using Autofac;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Web.Composition;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Ignixa.OpenEhr.Web.Tests;
@@ -268,6 +271,104 @@ public sealed class StorageCompositionTests
 
         failure.ShouldContain("OpenEhr:Storage:SqlServer:Aql must be a section of settings.");
         failure.ShouldNotContain(Secret);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    [InlineData("False")]
+    public async Task GivenTheSqlServerProviderWithoutApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsNotDeployed(string? apply)
+    {
+        await using WebFactory factory = SqlServer();
+        if (apply is not null)
+        {
+            factory.WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", apply);
+        }
+
+        ConcurrentQueue<(string ConnectionString, bool HostStarted)> deployments = RecordDeployments(factory);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/health/live");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        deployments.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("True")]
+    public async Task GivenApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsDeployedOnceToTheConfiguredDatabaseBeforeTheHostHasStarted(string apply)
+    {
+        await using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", apply);
+        ConcurrentQueue<(string ConnectionString, bool HostStarted)> deployments = RecordDeployments(factory);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/health/live");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        deployments.ShouldHaveSingleItem().ShouldBe((WellFormedConnectionString, false));
+        factory.Logs.Entries.ShouldNotContain(entry => entry.Message.Contains(Secret, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GivenTheInMemoryProviderWithApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsNotDeployed()
+    {
+        await using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true");
+        ConcurrentQueue<(string ConnectionString, bool HostStarted)> deployments = RecordDeployments(factory);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/health/live");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        deployments.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenApplySchemaOnStartupAndTheDeploymentFails_WhenHostStarts_ThenStartupFailsWithTheErrorLoggedWithoutTheConnectionString()
+    {
+        using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true");
+        _ = RecordDeployments(factory, () => throw new InvalidOperationException("The test deployment failed."));
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("InvalidOperationException: The test deployment failed.");
+        factory.Logs.Entries.ShouldContain(entry =>
+            entry.Level == LogLevel.Error && entry.Message.Contains("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", StringComparison.Ordinal));
+        factory.Logs.Entries.ShouldNotContain(entry => entry.Message.Contains(Secret, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("maybe")]
+    [InlineData("1")]
+    [InlineData(Secret)]
+    public void GivenAnApplySchemaOnStartupThatIsNotABoolean_WhenHostStarts_ThenFailsNamingTheKeyButNotTheValue(string value)
+    {
+        using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", value);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup must be true or false.");
+        failure.ShouldNotContain(Secret);
+    }
+
+    // Replaces the schema deployment with one that records each call (its connection string and whether the host had
+    // already reported started) and then runs the given behaviour.
+    private static ConcurrentQueue<(string ConnectionString, bool HostStarted)> RecordDeployments(WebFactory factory, Action? behaviour = null)
+    {
+        ConcurrentQueue<(string ConnectionString, bool HostStarted)> deployments = new();
+        factory.WithContainer(container => container.Register<SchemaDeployment>(context =>
+        {
+            IHostApplicationLifetime lifetime = context.Resolve<IHostApplicationLifetime>();
+            return (connectionString, _) =>
+            {
+                deployments.Enqueue((connectionString, lifetime.ApplicationStarted.IsCancellationRequested));
+                behaviour?.Invoke();
+                return Task.CompletedTask;
+            };
+        }));
+
+        return deployments;
     }
 
     private static WebFactory SqlServer() => new WebFactory()

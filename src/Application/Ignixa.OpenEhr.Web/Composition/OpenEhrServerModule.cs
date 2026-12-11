@@ -56,5 +56,11 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         builder.Register(_ => new SqlServerAqlExecutor(sqlServer.ConnectionStringFor, sqlServer.Aql))
             .As<IAqlExecutor>()
             .SingleInstance();
+
+        if (sqlServer.ApplySchemaOnStartup)
+        {
+            builder.RegisterInstance<SchemaDeployment>(SchemaDeployer.DeployAsync);
+            builder.RegisterType<SqlServerSchemaDeploymentService>().As<IHostedService>().SingleInstance();
+        }
     }
 }

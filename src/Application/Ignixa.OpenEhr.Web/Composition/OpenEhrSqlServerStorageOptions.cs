@@ -17,11 +17,18 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// generated <c>ToString</c> would).
 /// </remarks>
 /// <param name="connectionString">A well-formed SQL Server connection string; the setup has parsed it.</param>
+/// <param name="applySchemaOnStartup">Whether the host deploys the schema before it starts.</param>
 /// <param name="aql">The AQL executor's limits, from <c>OpenEhr:Storage:SqlServer:Aql</c>.</param>
-internal sealed class OpenEhrSqlServerStorageOptions(string connectionString, SqlServerAqlOptions aql)
+internal sealed class OpenEhrSqlServerStorageOptions(string connectionString, bool applySchemaOnStartup, SqlServerAqlOptions aql)
 {
     /// <summary>Gets the connection string of the database every tenant's data is stored in.</summary>
     public string ConnectionString { get; } = connectionString;
+
+    /// <summary>
+    /// Gets a value indicating whether the host applies the pending schema migrations (<see cref="SchemaDeployer"/>) once,
+    /// before it starts serving; <see langword="false"/> by default.
+    /// </summary>
+    public bool ApplySchemaOnStartup { get; } = applySchemaOnStartup;
 
     /// <summary>Gets the limits the <see cref="SqlServerAqlExecutor"/> enforces.</summary>
     public SqlServerAqlOptions Aql { get; } = aql;

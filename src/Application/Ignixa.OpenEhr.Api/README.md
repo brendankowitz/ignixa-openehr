@@ -77,19 +77,39 @@ ignored, even when invalid.
 ```json
 "Storage": {
   "Provider": "SqlServer",
-  "SqlServer": { "ConnectionString": "<from a secret store, never a committed file>" }
+  "SqlServer": {
+    "ConnectionString": "<from a secret store, never a committed file>",
+    "ApplySchemaOnStartup": false,
+    "Aql": { "MaxRows": 1000, "CommandTimeout": "00:00:30" }
+  }
 }
 ```
 
 | Setting | Meaning |
 | --- | --- |
 | `Storage:SqlServer:ConnectionString` | Required for `SqlServer` (missing or blank fails startup). It is parsed at startup (`SqlConnectionStringBuilder`, then the keyword cross-checks a `SqlConnection` makes, without opening it); a malformed one fails startup with the fixed `OpenEhr:Storage:SqlServer:ConnectionString is not a well-formed SQL Server connection string.`, because SqlClient's own messages quote parts of the string. |
+| `Storage:SqlServer:ApplySchemaOnStartup` | `true` or `false` (default). See [Schema deployment](#schema-deployment). |
+| `Storage:SqlServer:Aql:*` | The AQL executor's limits; see [AQL limits](#aql-limits). |
 
 - The connection string is a secret. It is never logged or echoed; supply it from a secret store or an environment
   variable (`OpenEhr__Storage__SqlServer__ConnectionString`), not from a committed appsettings file. Prefer Managed
   Identity (`Authentication=Active Directory Managed Identity`) over a password.
 - Every tenant uses the one configured database; the store binds the tenant into every statement, so tenants share it
   safely. Per-tenant connection strings (the store and executor already resolve one per tenant) are future work.
+
+### Schema deployment
+
+The database must be provisioned (and at compatibility level 130 or higher); the server never creates one. Its schema
+is the embedded, ordered migrations of `Ignixa.OpenEhr.DataLayer.SqlServer` (`SchemaDeployer`), applied in one
+transaction under a database-wide lock, so concurrent deployers run one after another.
+
+- `ApplySchemaOnStartup: true` applies the pending migrations once while the host starts, before the web server starts
+  (it runs in `IHostedLifecycleService.StartingAsync`), so no request is served against an old schema. Stopping the
+  host while it starts cancels the deployment. A failure is logged at Error (never with the connection string;
+  SqlClient's message can name the server or user) and the host does not start. A database at a newer schema version
+  than this build fails startup the same way.
+- With `false` (the default) the server never changes the schema: deploy it out of band, for example from a release
+  step that calls `SchemaDeployer.DeployAsync`, with a principal allowed DDL that the server itself need not have.
 
 ### AQL limits
 
