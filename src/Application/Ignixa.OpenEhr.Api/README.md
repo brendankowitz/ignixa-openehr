@@ -315,9 +315,10 @@ Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint t
 | `Invalid` | 400, `errors[]` from the problem (bounded, below) |
 | `Unprocessable` | 422, `errors[]` from the problem (bounded, below) |
 | `NotSupported` | 501 |
+| `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
 
-Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict` and `NotLatest`, whose handler
-messages never quote client values. Each error is a `DV_CODED_TEXT` in the `local` terminology coded with the status.
+Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
+`ServiceUnavailable`, whose handler messages never quote client values. Each error is a `DV_CODED_TEXT` in the `local` terminology coded with the status.
 `errors[]` is bounded whatever the request: at most the first 100 errors, and at most 64 KiB of their UTF-8 text, are
 written, in order; when any is left out, one more item says `Further errors were omitted.` (a backstop: endpoints also
 bound their input, such as a contribution's versions).

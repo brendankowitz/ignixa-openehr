@@ -22,8 +22,64 @@ public sealed class OpenEhrProblemResultsTests
         { new OpenEhrProblem.NotFound("The tenant has no template with this template id."), 404, "The tenant has no template with this template id." },
         { new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant."), 409, "A template with this template id already exists in the tenant." },
         { new OpenEhrProblem.NotModifiable(Guid.Parse("347a5490-55ee-4da9-b91a-9bba710f730e")), 409, "The EHR is not modifiable, so its compositions cannot be changed." },
-        { new OpenEhrProblem.NotSupported("handler text"), 501, "The server does not support this request." },
+        { new OpenEhrProblem.NotSupported("This server's storage does not execute AQL queries."), 501, "This server's storage does not execute AQL queries." },
     };
+
+    [Fact]
+    public void GivenAServiceUnavailableProblem_WhenMappedInAnyContext_Then503WithItsMessageAndARetryAfterOfOneSecond()
+    {
+        foreach (OpenEhrProblemContext context in Enum.GetValues<OpenEhrProblemContext>())
+        {
+            OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+                new OpenEhrProblem.ServiceUnavailable("The server cannot run the query now; retry later."), context);
+
+            result.StatusCode.ShouldBe(503);
+            result.Body.Message.ShouldBe("The server cannot run the query now; retry later.", $"context {context}");
+            result.Body.Code.ShouldBe(503);
+            result.Body.Errors.ShouldBeEmpty();
+            result.ETag.ShouldBeNull();
+            result.RetryAfterSeconds.ShouldBe(1);
+        }
+    }
+
+    [Fact]
+    public async Task GivenAMappedServiceUnavailableProblem_WhenExecuted_ThenWritesTheRetryAfterHeader()
+    {
+        DefaultHttpContext context = CreateContext();
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(new OpenEhrProblem.ServiceUnavailable("Busy."), OpenEhrProblemContext.None);
+
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.ShouldBe(503);
+        context.Response.Headers.RetryAfter.ToString().ShouldBe("1");
+        ReadBody(context).ShouldBe("""{"message":"Busy.","code":503,"errors":[]}""");
+    }
+
+    // The mapping is exhaustive over the closed hierarchy: every nested problem record maps without throwing.
+    [Fact]
+    public void GivenEveryKindOfProblem_WhenMapped_ThenEachHasAnAnswer()
+    {
+        Type[] kinds = [.. typeof(OpenEhrProblem).GetNestedTypes().Where(type => type.IsSubclassOf(typeof(OpenEhrProblem)))];
+        OpenEhrProblem[] samples =
+        [
+            new OpenEhrProblem.EhrNotFound(Guid.Empty),
+            new OpenEhrProblem.NotFound("m"),
+            new OpenEhrProblem.AlreadyExists("m"),
+            new OpenEhrProblem.VersionConflict(ObjectVersionId.Parse(Latest), "m"),
+            new OpenEhrProblem.NotLatest(ObjectVersionId.Parse(Latest), "m"),
+            new OpenEhrProblem.NotModifiable(Guid.Empty),
+            new OpenEhrProblem.Invalid(["m"]),
+            new OpenEhrProblem.Unprocessable(["m"]),
+            new OpenEhrProblem.NotSupported("m"),
+            new OpenEhrProblem.ServiceUnavailable("m"),
+        ];
+
+        samples.Select(sample => sample.GetType()).ShouldBe(kinds, ignoreOrder: true);
+        foreach (OpenEhrProblem sample in samples)
+        {
+            Should.NotThrow(() => OpenEhrProblemResults.ToResult(sample, OpenEhrProblemContext.None), sample.GetType().Name);
+        }
+    }
 
     [Theory]
     [MemberData(nameof(FixedStatusCases))]
@@ -38,6 +94,7 @@ public sealed class OpenEhrProblemResultsTests
             result.Body.Code.ShouldBe(status);
             result.Body.Errors.ShouldBeEmpty();
             result.ETag.ShouldBeNull();
+            result.RetryAfterSeconds.ShouldBeNull();
         }
     }
 
