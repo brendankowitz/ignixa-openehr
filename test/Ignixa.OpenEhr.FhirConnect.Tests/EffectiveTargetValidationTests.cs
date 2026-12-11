@@ -180,6 +180,70 @@ public class EffectiveTargetValidationTests
         (issue.Severity, issue.Code, issue.Pointer).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirPath, field));
     }
 
+    [Theory]
+    [InlineData("- name: m\n    with: { fhir: '$resource.meta.security.notACodingField', value: R }", "/mappings/0/with/fhir")]
+    [InlineData("- name: m\n    with: { fhir: '$fhirRoot.meta.tag.text', value: R }", "/mappings/0/with/fhir")]
+    [InlineData("- name: m\n    with: { fhir: '$resource.meta.profile.code', value: R }", "/mappings/0/with/fhir")]
+    [InlineData("- name: m\n    with: { fhir: '$resource.meta.security' }\n    followedBy:\n      mappings:\n        - name: c\n          with: { fhir: 'notACodingField', value: R }", "/mappings/0/followedBy/mappings/0/with/fhir")]
+    [InlineData("- name: m\n    with: { fhir: '$resource.meta' }\n    followedBy:\n      mappings:\n        - name: c\n          with: { fhir: 'security.notACodingField', value: R }", "/mappings/0/followedBy/mappings/0/with/fhir")]
+    [InlineData("- name: m\n    with: { fhir: '$resource.meta.tag' }\n    manual:\n      - name: set\n        fhir: { path: 'notACodingField', value: R }", "/mappings/0/manual/0/fhir/path")]
+    public void GivenAMetaSubelementThatTheMembersR4TypeDoesNotDefine_WhenReading_ThenTheTargetIsRejectedAtItsField(string mapping, string field)
+    {
+        var issue = ReadModel("  " + mapping + "\n").SingleIssue();
+
+        (issue.Severity, issue.Code, issue.Pointer).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirPath, field));
+        issue.Line.ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public void GivenASlotBoundAtAMetaMember_WhenTheSlottedModelWritesAFieldItsTypeDoesNotDefine_ThenTheSlottedFileIsRejected()
+    {
+        var load = FhirConnectRepository.Load([
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status + """
+                - name: slot
+                  with: { fhir: '$resource.meta.tag' }
+                  slotArchetype: CLUSTER.x
+                """),
+            MapModel("CLUSTER.x", ClusterArchetype, "Coding", """
+                - name: code
+                  with: { fhir: '$resource.code', value: T }
+                - name: bad
+                  with: { fhir: '$resource.notACodingField', value: T }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a", "CLUSTER.x"])]);
+
+        AssertSingleFatal(load, FhirConnectIssueCodes.FhirPath, "maps/CLUSTER.x.yml", "/mappings/1/with/fhir");
+    }
+
+    [Fact]
+    public void GivenCodingFieldsBelowAMetaMemberThroughEveryComposition_WhenLoadingAndRunning_ThenTheLabelIsWritten()
+    {
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status + """
+                - name: label
+                  with: { fhir: '$resource.meta.security' }
+                  followedBy:
+                    mappings:
+                      - name: system
+                        with: { fhir: 'system', value: 'urn:s' }
+                      - name: code
+                        with: { fhir: 'code', value: R }
+                - name: tag
+                  with: { fhir: '$resource.meta.tag' }
+                  manual:
+                    - name: set
+                      fhir:
+                        - { path: 'code', value: T }
+                        - { path: 'display', value: Tag }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+        SingleResource(result).ToJsonString().ShouldBe(
+            """{"resourceType":"Observation","meta":{"security":[{"system":"urn:s","code":"R"}],"tag":[{"code":"T","display":"Tag"}]},"status":"final"}""");
+        result.Issues.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenEveryWritableR4MetaElementAndAReverseOnlyUnknownOne_WhenReading_ThenTheModelLoads()
     {

@@ -194,7 +194,6 @@ public class EngineValueTests
     [Theory]
     [InlineData("meta.security", true)]
     [InlineData("meta.security", false)]
-    [InlineData("meta.security.unknown", true)]
     public void GivenARefusedSecurityLabel_WhenMappingTwoEntries_ThenOnlyTheAffectedEntryIsWithheldAndFidelityIsUnmapped(string path, bool converted)
     {
         var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""

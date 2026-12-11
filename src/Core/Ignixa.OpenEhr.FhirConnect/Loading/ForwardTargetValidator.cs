@@ -7,6 +7,7 @@ using Ignixa.OpenEhr.FhirConnect.Model;
 using Ignixa.OpenEhr.FhirConnect.Resolution;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 using Site = Ignixa.OpenEhr.FhirConnect.Loading.ForwardTargetPath.Site;
+using Target = Ignixa.OpenEhr.FhirConnect.Loading.ForwardTargetPath.Target;
 
 namespace Ignixa.OpenEhr.FhirConnect.Loading;
 
@@ -39,9 +40,9 @@ internal static class ForwardTargetValidator
     // definition; a sub-context start is only typed by the slot that enters it.
     public static void CheckContext(ResolvedContext context, DocumentRegistry registry, List<FhirConnectIssue> issues)
     {
-        var start = context.Document.Scope == ContextScope.Root ? ForwardTargetPath.StartOf(context.Start.Spec) : Site.Root;
-        Stack<(ResolvedContext Context, EffectiveModel Model, Site Site)> pending = new([(context, context.Start, start)]);
-        HashSet<(ResolvedContext, EffectiveModel, Site)> seen = [];
+        Target start = context.Document.Scope == ContextScope.Root ? ForwardTargetPath.StartOf(context.Start.Spec) : Site.Root;
+        Stack<(ResolvedContext Context, EffectiveModel Model, Target Site)> pending = new([(context, context.Start, start)]);
+        HashSet<(ResolvedContext, EffectiveModel, Target)> seen = [];
         while (pending.TryPop(out var frame))
         {
             if (frame.Model.Spec.Unidirectional != MappingDirection.FhirToOpenEhr && seen.Add(frame))
@@ -49,7 +50,7 @@ internal static class ForwardTargetValidator
                 Walk(frame.Model.Mappings, "", frame.Site, frame.Site, Report, EnterSlot);
             }
 
-            void EnterSlot(Mapping mapping, Site site)
+            void EnterSlot(Mapping mapping, Target site)
             {
                 if (mapping.SlotArchetype is { } name)
                 {
@@ -95,8 +96,8 @@ internal static class ForwardTargetValidator
         }
     }
 
-    private static bool InvalidLeaf(Site target, bool requireMetadata) => target is Site.Invalid or Site.Meta
-        || (requireMetadata && target is not (Site.Element or Site.Subelement));
+    private static bool InvalidLeaf(Target target, bool requireMetadata) => target.Site is Site.Invalid or Site.Meta
+        || (requireMetadata && target.Site is not (Site.Element or Site.Subelement));
 
     private static string Field(SourcePositions positions, string pointer, string suffix)
     {
@@ -105,8 +106,8 @@ internal static class ForwardTargetValidator
         return positions.Find(field) is null && field.EndsWith("/0/path", StringComparison.Ordinal) ? field[..^7] + "/path" : field;
     }
 
-    private static void Walk(IReadOnlyList<Mapping> mappings, string list, Site resource, Site root,
-        Reporter report, Action<Mapping, Site>? slot, bool requireMetadata = false)
+    private static void Walk(IReadOnlyList<Mapping> mappings, string list, Target resource, Target root,
+        Reporter report, Action<Mapping, Target>? slot, bool requireMetadata = false)
     {
         for (var i = 0; i < mappings.Count; i++)
         {
@@ -122,13 +123,13 @@ internal static class ForwardTargetValidator
             var structural = mapping.With.Value is null && mapping.Type is null or MappingType.None
                 && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null
                 && (mapping.Manual.Count != 0 || mapping.FollowedBy.Count != 0);
-            if (site == Site.Invalid || (site == Site.Meta && !structural)
-                || (requireMetadata && site is not (Site.Meta or Site.Element or Site.Subelement)))
+            if (site.Site == Site.Invalid || (site.Site == Site.Meta && !structural)
+                || (requireMetadata && site.Site is not (Site.Meta or Site.Element or Site.Subelement)))
             {
                 report(mapping, pointer, "/with/fhir", FhirConnectIssueCodes.FhirPath, Message);
             }
 
-            var canonicalChildren = requireMetadata || site == Site.Meta;
+            var canonicalChildren = requireMetadata || site.Site == Site.Meta;
             for (var m = 0; m < mapping.Manual.Count; m++)
             {
                 var manual = mapping.Manual[m];

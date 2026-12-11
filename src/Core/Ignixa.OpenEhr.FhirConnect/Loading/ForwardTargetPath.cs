@@ -30,28 +30,29 @@ internal static class ForwardTargetPath
             : Site.Root;
     }
 
-    public static Site Resolve(string? raw, Site resource, Site root)
+    public static Target Resolve(string? raw, Target resource, Target root)
     {
         if (FhirPathSpec.Parse(raw, out _) is not { } spec)
         {
             return Site.Invalid;
         }
 
-        var site = spec.Anchor == FhirAnchor.Resource ? resource : root;
+        var target = spec.Anchor == FhirAnchor.Resource ? resource : root;
         foreach (var step in spec.Steps)
         {
-            site = Advance(site, step);
-            if (site == Site.Invalid)
+            target = Advance(target, step);
+            if (target.Site == Site.Invalid)
             {
-                return site;
+                return target;
             }
         }
 
-        return site;
+        return target;
     }
 
-    private static Site Advance(Site site, PathStep step)
+    private static Target Advance(Target target, PathStep step)
     {
+        var site = target.Site;
         if (step.Kind != PathStepKind.Element)
         {
             if (site is Site.Meta or Site.Element or Site.Subelement or Site.Invalid || step.WherePath.Any(IsMeta))
@@ -86,13 +87,16 @@ internal static class ForwardTargetPath
         {
             if (!char.IsAsciiLetterLower(name[0]) || name.Contains('_', StringComparison.Ordinal) || name.StartsWith("value", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("extension", StringComparison.OrdinalIgnoreCase) || name.Equals("modifierExtension", StringComparison.OrdinalIgnoreCase)
-                || (name.Equals("security", StringComparison.OrdinalIgnoreCase) && name != "security")
-                || (site == Site.Meta && R4Schema.Element("Meta", name) is null))
+                || (name.Equals("security", StringComparison.OrdinalIgnoreCase) && name != "security"))
             {
                 return Site.Invalid;
             }
 
-            return site == Site.Meta ? Site.Element : Site.Subelement;
+            // The member keeps its R4 type, so its sub-element is checked against that type even when a followedBy
+            // child, a manual entry or a slotted model names it relative to the member.
+            return R4Schema.Element(site == Site.Meta ? "Meta" : target.MemberType!, name) is not { } element ? Site.Invalid
+                : site == Site.Meta ? new Target(Site.Element, element.Types[0])
+                : Site.Subelement;
         }
 
         // Only the result Bundle has entries the engine adds and labels as resources. A writer-backed Bundle (an inline
@@ -110,4 +114,10 @@ internal static class ForwardTargetPath
 
     // The writer's own cast matching (any case, an optional FHIR. prefix and trailing Type), so a cast the writer executes loads.
     private static bool NamesResource(string type) => R4Schema.MatchResourceType(type) is not null;
+
+    /// <summary>A resolved forward target: its site and, at a member of Meta (<see cref="Site.Element"/>), that member's R4 type.</summary>
+    internal readonly record struct Target(Site Site, string? MemberType = null)
+    {
+        public static implicit operator Target(Site site) => new(site);
+    }
 }
