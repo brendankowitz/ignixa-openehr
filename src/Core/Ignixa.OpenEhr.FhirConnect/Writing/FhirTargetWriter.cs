@@ -256,17 +256,19 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        // Steps after the last element step select the resolved occurrence itself; without an element step it is the
-        // parent's, whose own selector intent carries over.
-        var lastElement = -1;
-        for (var index = 0; index < steps.Count; index++)
+        // The handle intends the label when its path applied a where(security...) step to the resource's Meta, or when
+        // it was resolved from a handle that did: the selector may have found a populated Meta, which then records no
+        // selector of its own, yet everything written through or below it is a label write, as with a pending one.
+        var firstElement = -1;
+        for (var index = 0; index < steps.Count && firstElement < 0; index++)
         {
-            lastElement = steps[index].Kind == PathStepKind.Element ? index : lastElement;
+            firstElement = steps[index].Kind == PathStepKind.Element ? index : -1;
         }
 
-        var selectsSecurity = IsResourceMeta(node)
-            && (steps.Skip(lastElement + 1).Any(step => step.Kind == PathStepKind.Where && step.WherePath[0] == "security")
-                || (lastElement < 0 && parent.SelectsSecurity));
+        var selectsSecurity = parent.SelectsSecurity
+            || (parent.Node.Parent is null && firstElement >= 0 && steps[firstElement].Name == "meta"
+                && steps.Skip(firstElement + 1).TakeWhile(step => step.Kind != PathStepKind.Element)
+                    .Any(step => step.Kind == PathStepKind.Where && step.WherePath[0] == "security"));
         return new FhirWriteTarget(this, node, path, origin, selectsSecurity);
     }
 
@@ -1384,7 +1386,7 @@ public sealed class FhirTargetWriter
                 PinObservedOrdinals();
             }
 
-            if (!succeeded && (carriesSecurity || IsSecurityTarget(target.Node)))
+            if (!succeeded && (carriesSecurity || target.SelectsSecurity || IsSecurityTarget(target.Node)))
             {
                 WithholdOwner(target.Origin, target.Path);
             }
@@ -1554,7 +1556,7 @@ public sealed class FhirTargetWriter
 
     private void CheckRefusedPath(FhirWriteTarget parent, string path, FhirWriteOrigin origin)
     {
-        if (IsSecurityTarget(parent.Node) || EntersSecurity(parent.Node, path))
+        if (parent.SelectsSecurity || IsSecurityTarget(parent.Node) || EntersSecurity(parent.Node, path))
         {
             WithholdOwner(origin, path.Length == 0 ? parent.Path : parent.Path + "." + path);
         }

@@ -201,6 +201,58 @@ public class SecurityLabelWriteTests
         _session.Issues.Select(issue => issue.Code).ShouldBe(accepted ? [] : [FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld]);
     }
 
+    [Theory]
+    [InlineData("meta.where(security.code='R')", "", "Meta", """{"versionId":"not an id"}""")]
+    [InlineData("meta.where(security.code='R')", "", "Meta", """{"security":[{"code":17}]}""")]
+    [InlineData("meta.where(security.code='R')", "versionId", null, "not an id")]
+    [InlineData("meta.where(security.code='R')", "tag", "Coding", """{"code":17}""")]
+    public void GivenALabelWrittenFirst_WhenAnInvalidValueIsWrittenThroughALaterSecuritySelector_ThenTheOwnerIsWithheld(string selector, string below, string? fhirType, string value)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        _session.Write(writer, writer.Root, "meta.security.code", "R");
+        var handle = writer.Resolve(writer.Root, selector, false, LabelOrigin).ShouldNotBeNull();
+        var target = writer.Resolve(handle, below, false, LabelOrigin).ShouldNotBeNull();
+
+        // As if the selector had created the Meta: any refused write through it is a failed label write.
+        (fhirType is null ? writer.SetPrimitive(target, value) : writer.SetValue(target, fhirType, JsonNode.Parse(value)!, null)).ShouldBeFalse();
+
+        writer.Build().ShouldBeNull();
+        var withheld = _session.Issues.Single(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld);
+        (withheld.MappingName, withheld.Line, withheld.FhirPath).ShouldBe(("label", 11, target.ToString()));
+        _session.Issues.ShouldAllBe(issue => !issue.Message.Contains("not an id"));
+    }
+
+    [Fact]
+    public void GivenALabelWrittenFirst_WhenAPathBelowALaterSecuritySelectorIsRefused_ThenTheOwnerIsWithheld()
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        _session.Write(writer, writer.Root, "meta.security.code", "R");
+        var handle = writer.Resolve(writer.Root, "meta.where(security.code='R')", false, LabelOrigin).ShouldNotBeNull();
+
+        writer.Resolve(handle, "unknown", false, LabelOrigin).ShouldBeNull();
+
+        writer.Build().ShouldBeNull();
+        _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld]);
+    }
+
+    [Theory]
+    [InlineData("meta", "", "Meta", """{"versionId":"not an id"}""")]
+    [InlineData("meta", "versionId", null, "not an id")]
+    public void GivenALabelWrittenFirst_WhenAnInvalidValueIsWrittenThroughAPlainMeta_ThenOnlyTheWriteIsRefused(string selector, string below, string? fhirType, string value)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        _session.Write(writer, writer.Root, "meta.security.code", "R");
+        var target = writer.Resolve(writer.Resolve(writer.Root, selector, false, LabelOrigin).ShouldNotBeNull(), below, false, LabelOrigin).ShouldNotBeNull();
+
+        (fhirType is null ? writer.SetPrimitive(target, value) : writer.SetValue(target, fhirType, JsonNode.Parse(value)!, null)).ShouldBeFalse();
+
+        writer.Build().ShouldNotBeNull()["meta"]!["security"].ShouldBeJson("""[{"code":"R"}]""");
+        _session.Issues.ShouldHaveSingleItem().Code.ShouldNotBe(FhirConnectIssueCodes.ResourceWithheld);
+    }
+
     [Fact]
     public void GivenAWrittenLabel_WhenTheSameCodingIsWrittenAgain_ThenTheRepeatSucceeds()
     {
