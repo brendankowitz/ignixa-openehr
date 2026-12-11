@@ -19,8 +19,8 @@ namespace Ignixa.OpenEhr.Application;
 /// Each row lists every case its handler can return on a consistent store; a case not listed for an endpoint cannot occur
 /// there. Every write of an EHR, EHR_STATUS, composition or contribution can also meet a collision of a server-generated
 /// uid (EHR id, versioned object uid, contribution uid) with an existing one, which is <see cref="AlreadyExists"/>: 409
-/// like the collisions the rows name. No endpoint below
-/// returns <see cref="NotSupported"/>. The <c>versioned_composition</c> routes always carry the versioned object uid, so
+/// like the collisions the rows name. Only the AQL endpoints return <see cref="NotSupported"/> and
+/// <see cref="ServiceUnavailable"/>. The <c>versioned_composition</c> routes always carry the versioned object uid, so
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
 /// <para>
@@ -307,6 +307,19 @@ namespace Ignixa.OpenEhr.Application;
 /// ordinally): 404.
 /// </description>
 /// </item>
+/// <item>
+/// <term><c>GET /query/aql?q=...</c>, <c>POST /query/aql</c> (<c>q</c>, <c>query_parameters</c>, <c>offset</c>,
+/// <c>fetch</c>, <c>ehr_id</c>)</term>
+/// <description>
+/// 200 with the RESULT_SET (<c>AqlResultSet</c>). <see cref="Invalid"/>: 400, with one fixed sentence that never quotes
+/// the query, its parameters or the store's reason, for a negative <c>offset</c> or <c>fetch</c>; a query that is not
+/// valid AQL (named by the line and column of its first issue alone); an <c>ehr_id</c> given for a query whose FROM does
+/// not start with an EHR, or names an EHR id of its own; or a construct, value or result size the store cannot execute.
+/// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
+/// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
+/// refused to admit the query now; retry later): 503.
+/// </description>
+/// </item>
 /// </list>
 /// </remarks>
 public abstract record OpenEhrProblem
@@ -393,6 +406,15 @@ public abstract record OpenEhrProblem
     /// </summary>
     public sealed record Unprocessable(IReadOnlyList<string> Errors) : OpenEhrProblem;
 
-    /// <summary>The server does not support the request. HTTP 501 on every endpoint.</summary>
+    /// <summary>
+    /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all. HTTP
+    /// 501 on every endpoint.
+    /// </summary>
     public sealed record NotSupported(string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// The server cannot serve the request now for a transient reason, such as the AQL endpoints when the store refuses
+    /// to admit another query; the same request may succeed later. HTTP 503 on every endpoint.
+    /// </summary>
+    public sealed record ServiceUnavailable(string Message) : OpenEhrProblem;
 }

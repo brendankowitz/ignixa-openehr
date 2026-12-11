@@ -5,6 +5,7 @@
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.InMemory;
@@ -63,6 +64,8 @@ public sealed class ApplicationHarness
         UploadTemplate = new UploadTemplateHandler(Store, Time, Templates, Options);
         ListTemplates = new ListTemplatesHandler(Store);
         GetTemplate = new GetTemplateHandler(Store);
+        Aql = new InMemoryAqlExecutor();
+        ExecuteAqlQuery = new ExecuteAqlQueryHandler(Aql, Store, Time);
 
         // Every test COMPOSITION (OpenEhrTestRm.Composition) conforms to this template, so both tenants provision it. The
         // in-memory store completes synchronously, so waiting here does not block.
@@ -124,6 +127,11 @@ public sealed class ApplicationHarness
     public ListTemplatesHandler ListTemplates { get; }
 
     public GetTemplateHandler GetTemplate { get; }
+
+    /// <summary>Gets the in-memory AQL executor, which executes no AQL (every query is not supported, for the store).</summary>
+    public InMemoryAqlExecutor Aql { get; }
+
+    public ExecuteAqlQueryHandler ExecuteAqlQuery { get; }
 
     public static DvCodedText OpenEhrCoded(string code, string rubric) =>
         new()

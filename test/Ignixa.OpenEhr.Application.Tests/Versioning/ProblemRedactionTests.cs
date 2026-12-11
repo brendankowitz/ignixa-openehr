@@ -490,6 +490,7 @@ public sealed class ProblemRedactionTests
             OpenEhrProblem.VersionConflict conflict => [conflict.Message],
             OpenEhrProblem.NotLatest notLatest => [notLatest.Message],
             OpenEhrProblem.NotSupported notSupported => [notSupported.Message],
+            OpenEhrProblem.ServiceUnavailable unavailable => [unavailable.Message],
             _ => throw new ArgumentException($"The problem {problem.GetType().Name} has no text.", nameof(problem)),
         };
         texts.ShouldNotBeEmpty();
