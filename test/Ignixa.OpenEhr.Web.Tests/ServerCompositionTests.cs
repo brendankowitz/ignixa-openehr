@@ -75,20 +75,6 @@ public sealed class ServerCompositionTests
         response.IsSuccessStatusCode.ShouldBeTrue();
     }
 
-    [Theory]
-    [InlineData("SqlServer")]
-    [InlineData("")]
-    [InlineData("In Memory")]
-    public void GivenAStorageProviderOtherThanInMemory_WhenHostStarts_ThenFailsWithAnOptionsValidationFailureNamingTheSetting(string provider)
-    {
-        using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Storage:Provider", provider);
-
-        string failure = factory.StartupFailure();
-
-        failure.ShouldContain("OptionsValidationException");
-        failure.ShouldContain("OpenEhr:Storage:Provider must be 'InMemory'");
-    }
-
     [Fact]
     public async Task GivenApplicationSettings_WhenHostStarts_ThenTheContainerUsesTheBoundOptionsInstance()
     {

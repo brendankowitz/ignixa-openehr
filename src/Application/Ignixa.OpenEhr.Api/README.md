@@ -33,7 +33,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 | Setting | Meaning |
 | --- | --- |
-| `Storage:Provider` | `InMemory` (the default and, for now, the only provider; case-insensitive). Anything else fails startup. The Web host logs a Warning at startup: the in-memory store is not durable. |
+| `Storage:*` | `Provider` is `InMemory` (the default) or `SqlServer`, case-insensitive; see [Storage](#storage). |
 | `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits, `TemplateCatalogMaxEntries` and `TemplateIdMaxUtf8Bytes` (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`, at most 255 characters each; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value; so does a setting of the wrong shape: a non-empty value on `TenantSystemIds` itself (e.g. `OpenEhr__Application__TenantSystemIds=x`, which would otherwise leave every tenant on `DefaultSystemId`) or child keys under a single-valued setting. `TemplateCatalogMaxEntries` (default 256) bounds the parsed templates the catalog keeps across all tenants; the least recently used one is evicted and parsed again when next needed. `TemplateIdMaxUtf8Bytes` (default 256) is the most UTF-8 bytes of a template id, for upload and for the get route alike (see [Definition endpoints](#definition-endpoints)). |
 | `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that; doing so does not raise `Api:MaxJsonBodyBytes`. |
 | `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within `Api:MaxJsonBodyBytes`, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
@@ -59,6 +59,37 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   (`MapInboundClaims` is off).
 - `LocalDemo` authenticates every request as a fixed `local-demo` principal and is allowed **only in the Development
   environment**; any other environment fails startup. Never put it in an appsettings file; use the `LocalDemo` launch profile.
+
+## Storage
+
+The Web host selects the data layer from `OpenEhr:Storage:Provider` in one place (`OpenEhrServerModule`):
+
+| Provider | Store | AQL |
+| --- | --- | --- |
+| `InMemory` (default) | `InMemoryOpenEhrStore`: not durable, for development and tests. The host logs a Warning at startup. | Every query is answered `NotSupported`. |
+| `SqlServer` | `SqlServerOpenEhrStore`, one instance registered as every Domain storage port. | `SqlServerAqlExecutor`. |
+
+`OpenEhr:Storage` is bound setting by setting: an unknown key, a provider other than the two above (compared
+case-insensitively), or a setting of the wrong shape fails startup with an `OptionsValidationException` that names the
+key, never the value. The `SqlServer` section is read only when the provider is `SqlServer`; with `InMemory` it is
+ignored, even when invalid.
+
+```json
+"Storage": {
+  "Provider": "SqlServer",
+  "SqlServer": { "ConnectionString": "<from a secret store, never a committed file>" }
+}
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `Storage:SqlServer:ConnectionString` | Required for `SqlServer` (missing or blank fails startup). It is parsed at startup (`SqlConnectionStringBuilder`, then the keyword cross-checks a `SqlConnection` makes, without opening it); a malformed one fails startup with the fixed `OpenEhr:Storage:SqlServer:ConnectionString is not a well-formed SQL Server connection string.`, because SqlClient's own messages quote parts of the string. |
+
+- The connection string is a secret. It is never logged or echoed; supply it from a secret store or an environment
+  variable (`OpenEhr__Storage__SqlServer__ConnectionString`), not from a committed appsettings file. Prefer Managed
+  Identity (`Authentication=Active Directory Managed Identity`) over a password.
+- Every tenant uses the one configured database; the store binds the tenant into every statement, so tenants share it
+  safely. Per-tenant connection strings (the store and executor already resolve one per tenant) are future work.
 
 ## Routes and tenants
 

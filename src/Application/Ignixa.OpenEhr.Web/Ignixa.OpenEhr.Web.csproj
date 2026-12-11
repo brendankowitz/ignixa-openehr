@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Ignixa.OpenEhr.Api\Ignixa.OpenEhr.Api.csproj" />
     <ProjectReference Include="..\..\DataLayer\Ignixa.OpenEhr.DataLayer.InMemory\Ignixa.OpenEhr.DataLayer.InMemory.csproj" />
+    <ProjectReference Include="..\..\DataLayer\Ignixa.OpenEhr.DataLayer.SqlServer\Ignixa.OpenEhr.DataLayer.SqlServer.csproj" />
   </ItemGroup>
 
   <ItemGroup>
