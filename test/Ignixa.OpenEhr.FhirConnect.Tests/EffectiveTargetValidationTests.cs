@@ -345,19 +345,28 @@ public class EffectiveTargetValidationTests
     }
 
     [Fact]
-    public void GivenABundleStart_WhenEntriesAreLabelledThroughTheCollectionOrTheEntryRoot_ThenTheModelLoadsAndTheEntryCarriesTheLabel()
+    public void GivenABundleStart_WhenTheReferencedEntryWriterIsLabelledThroughTheBloodPressureRoute_ThenTheModelLoadsAndTheEntryCarriesTheLabel()
     {
+        // The BP entry-creation route: entry, then resource with a reference; the referenced writer, not the placeholder, owns meta.
         var repository = Load(
             MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
-                - name: entry
-                  with: { fhir: '$resource.entry.resource' }
-                  reference:
-                    resourceType: Observation
+                - name: parent
+                  type: NONE
+                  with: { fhir: '$resource.entry' }
+                  followedBy:
                     mappings:
-                      - name: status
-                        with: { fhir: '$fhirRoot.status', value: final }
-                      - name: label
-                        with: { fhir: '$fhirRoot.meta.security.code', value: R }
+                      - name: entry
+                        with: { fhir: 'resource' }
+                        reference:
+                          resourceType: Observation
+                          mappings:
+                            - name: status
+                              with: { fhir: '$fhirRoot.status', value: final }
+                            - name: label
+                              with: { fhir: '$fhirRoot.meta.security.code', value: R }
+                - name: read
+                  unidirectional: 'fhir->openehr'
+                  with: { fhir: '$resource.entry.resource.meta.security.code' }
                 - name: inline
                   unidirectional: 'fhir->openehr'
                   with: { fhir: '$resource.entry.resource' }
@@ -377,9 +386,9 @@ public class EffectiveTargetValidationTests
     [Theory]
     [InlineData("Bundle")]
     [InlineData((string?)null)]
-    public void GivenTheResultBundleOrAnUntypedRoot_WhenARelativeTargetAddressesEntryResourceMeta_ThenTheCollectionFormStillLoads(string? resource)
+    public void GivenTheResultBundleOrAnUntypedRoot_WhenARelativeTargetAddressesTheEntryPlaceholdersMeta_ThenItIsRejectedAtItsField(string? resource)
     {
-        Load(
+        var load = FhirConnectRepository.Load([
             MapModel("OBSERVATION.a", ObservationArchetype, resource, """
                 - name: collection
                   type: NONE
@@ -389,7 +398,26 @@ public class EffectiveTargetValidationTests
                       - name: label
                         with: { fhir: 'resource.meta.security.code', value: R }
                 """),
-            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+            Context("OBSERVATION.a", ["OBSERVATION.a"])]);
+
+        AssertSingleFatal(load, FhirConnectIssueCodes.FhirPath, ModelFile, "/mappings/0/followedBy/mappings/0/with/fhir");
+    }
+
+    [Theory]
+    [InlineData("- name: label\n  with: { fhir: '$resource.meta.security.code', value: R }", "/mappings/0/with/fhir")]
+    [InlineData("- name: label\n  with: { fhir: '$resource.entry.resource.meta.security.code', value: R }", "/mappings/0/with/fhir")]
+    [InlineData("- name: label\n  with: { fhir: '$fhirRoot.entry.resource.meta.profile', value: 'urn:p' }", "/mappings/0/with/fhir")]
+    [InlineData("- name: meta\n  with: { fhir: '$resource.entry.resource.meta' }\n  manual:\n    - name: set\n      fhir: { path: 'security.code', value: R }", "/mappings/0/with/fhir|/mappings/0/manual/0/fhir/path")]
+    [InlineData("- name: entry\n  with: { fhir: '$resource.entry.resource' }\n  reference:\n    resourceType: Observation\n    mappings:\n      - name: label\n        with: { fhir: '$resource.entry.resource.meta.security.code', value: R }", "/mappings/0/reference/mappings/0/with/fhir")]
+    public void GivenABundleStart_WhenAMappingWritesMetadataOnTheBundleOrItsEntryPlaceholder_ThenTheWriteIsRejectedAtItsField(string mappings, string fields)
+    {
+        var load = FhirConnectRepository.Load([
+            MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", mappings), Context("OBSERVATION.a", ["OBSERVATION.a"])]);
+
+        var issues = load.Issues.Where(i => i.Code != FhirConnectIssueCodes.DependencyRejected).ToList();
+        issues.ShouldAllBe(i => i.Severity == FhirConnectIssueSeverity.Fatal && i.Code == FhirConnectIssueCodes.FhirPath && i.File == ModelFile && i.Line > 0);
+        issues.Select(i => i.Pointer).ShouldBe(fields.Split('|'));
+        load.Repository.TryGetRootContextByTemplateId("T", out _, out _).ShouldBeFalse();
     }
 
     [Theory]

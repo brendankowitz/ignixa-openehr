@@ -450,9 +450,10 @@ public class SecurityPathTests
     }
 
     [Fact]
-    public void GivenAnInlineEntry_WhenItsLabelTargetsTheUnsupportedBundleMeta_ThenTheEntryIsWithheld()
+    public void GivenAnInlineEntry_WhenItsLabelTargetsTheBundleMeta_ThenTheLoadRejectsTheLabel()
     {
-        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
+        // `$resource` inside an entry's reference.mappings is still the result Bundle, a placeholder that cannot carry meta.
+        var load = FhirConnectRepository.Load([MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", """
             - name: entry
               with: { fhir: '$resource.entry.resource' }
               reference:
@@ -462,29 +463,20 @@ public class SecurityPathTests
                     with: { fhir: '$fhirRoot.status', value: final }
                   - name: label
                     with: { fhir: '$resource.meta.security.code', value: TEST }
-            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"])]);
 
-        AssertWithheld(Run(repository, TestComposition(Observation())));
+        AssertLabelRejected(load, "/mappings/0/reference/mappings/1/with/fhir");
     }
 
     [Fact]
-    public void GivenAnInlineObservation_WhenAContainedMappingCannotWriteItsBundleLabel_ThenTheObservationIsWithheld()
+    public void GivenAnInlineObservation_WhenAContainedMappingTargetsTheBundleLabel_ThenTheLoadRejectsTheLabel()
     {
-        var result = MapNestedEntry(Label, depth: 1);
-
-        Text(SingleResource(result), "resourceType").ShouldBe("Patient");
-        result.Fidelity.ShouldBe(Fidelity.Unmapped);
-        var issue = result.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
-        issue.MappingName.ShouldBe("label");
-        issue.FhirPath.ShouldBe("$resource.meta.security.code");
-        issue.OpenEhrPath.ShouldNotBeNullOrEmpty();
-        issue.Line.ShouldBeGreaterThan(0);
-        issue.Column.ShouldBeGreaterThan(0);
-        issue.Message.ShouldNotContain("TEST");
+        AssertLabelRejected(FhirConnectRepository.Load(NestedEntrySources(Label, depth: 1)),
+            "/mappings/1/reference/mappings/1/reference/mappings/1/with/fhir");
     }
 
     [Fact]
-    public void GivenEntryAndContainedLabels_WhenTheirSharedSourceIsUnresolved_ThenTheEntryIsWithheldOnce()
+    public void GivenTwoContainedLabels_WhenTheirSharedSourceIsUnresolved_ThenTheEntryIsWithheldOnce()
     {
         var result = MapNestedEntry("""
             - name: labels
@@ -492,7 +484,7 @@ public class SecurityPathTests
               manual:
                 - name: codes
                   fhir:
-                    - { path: '$resource.meta.security.code', value: TEST }
+                    - { path: '$fhirRoot.meta.security.system', value: 'urn:s' }
                     - { path: '$fhirRoot.meta.security.code', value: TEST }
             """, depth: 2);
 
@@ -517,9 +509,9 @@ public class SecurityPathTests
     }
 
     [Fact]
-    public void GivenACollectionLabelWithNoNarrowerOwner_WhenItCannotBeWritten_ThenNoEntriesAreReleased()
+    public void GivenACollectionLabelWithNoNarrowerOwner_WhenLoading_ThenTheLoadRejectsTheLabel()
     {
-        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", Label + "\n" + """
+        var load = FhirConnectRepository.Load([MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", Label + "\n" + """
             - name: entry
               with: { fhir: '$resource.entry.resource' }
               reference:
@@ -527,9 +519,9 @@ public class SecurityPathTests
                 mappings:
                   - name: status
                     with: { fhir: '$fhirRoot.status', value: final }
-            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"])]);
 
-        AssertWithheld(Run(repository, TestComposition(Observation())));
+        AssertLabelRejected(load, "/mappings/0/with/fhir");
     }
 
     [Fact]
@@ -557,17 +549,18 @@ public class SecurityPathTests
             var depth = random.Next(1, 6);
             var faultLevel = random.Next(depth);
             var fault = trial switch { 0 => 0, 1 => 5, _ => random.Next(6) };
-            // Inside an inline entry $resource still addresses the collection. A contained $fhirRoot
-            // addresses the child, unless explicitly rebound to the collection by a structural parent.
-            var labelBinding = !bundleStart ? LabelBinding.Resource : trial < 2 ? LabelBinding.FhirRoot : (LabelBinding)random.Next(3);
-            var tree = labelBinding == LabelBinding.Resource ? Label : Label.Replace("$resource", "$fhirRoot", StringComparison.Ordinal);
+            // Inside an inline entry $resource still addresses the collection, a placeholder whose metadata the loader
+            // rejects; so in a Bundle start the label binds the entry's writer through $fhirRoot. The former binding draw
+            // is kept so the remaining random choices, and so the generated trees, stay the same.
+            if (bundleStart && trial >= 2)
+            {
+                _ = random.Next(3);
+            }
+
+            var tree = bundleStart ? Label.Replace("$resource", "$fhirRoot", StringComparison.Ordinal) : Label;
             if (fault == 5)
             {
                 tree = tree.Replace("value: TEST", "value: 'bad  code'", StringComparison.Ordinal);
-            }
-            if (labelBinding == LabelBinding.ReboundFhirRoot)
-            {
-                tree = "- name: bindBundle\n  type: NONE\n  with: { fhir: '$resource' }\n  followedBy:\n    mappings:\n" + Indent(tree);
             }
 
             for (var level = 0; level < depth; level++)
@@ -617,7 +610,7 @@ public class SecurityPathTests
                 aliases.ShouldAllBe(r => (string?)r["reference"] == $"#{targetCount}" && (string?)r["display"] == $"alias-{targetCount}");
                 bundle.Fidelity.ShouldBe(Fidelity.Unmapped);
                 bundle.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.MappingName!.StartsWith("history", StringComparison.Ordinal)).ShouldBe((targetCount - 1) * (aliasCount + 1));
-                var ownerSurvives = labelBinding == LabelBinding.FhirRoot && fault == 0;
+                var ownerSurvives = fault == 0;
                 patient.ContainsKey("extension").ShouldBe(ownerSurvives);
                 bundle.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.MappingName == "ownerReference").ShouldBe(ownerSurvives ? 0 : 1);
                 if (ownerSurvives)
@@ -638,7 +631,7 @@ public class SecurityPathTests
                     entries.Count.ShouldBe(1);
                 }
 
-                if (labelBinding != LabelBinding.FhirRoot || fault != 0)
+                if (fault != 0)
                 {
                     bundle.Fidelity.ShouldBe(Fidelity.Unmapped);
                     bundle.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
@@ -660,8 +653,6 @@ public class SecurityPathTests
     }
 
     private static string Indent(string tree) => "      " + tree.Replace("\n", "\n      ", StringComparison.Ordinal);
-
-    private enum LabelBinding { Resource, FhirRoot, ReboundFhirRoot }
 
     private static string ReplacementHistory(int targets, int aliases)
     {
@@ -695,6 +686,18 @@ public class SecurityPathTests
     }
 
     private static FhirConnectResult<JsonObject> MapNestedEntry(string leaf, int depth, IDataTypeConverter? converter = null, bool throughSlot = false, int? literalId = null, string? siblingMappings = null)
+    {
+        var sources = NestedEntrySources(leaf, depth, throughSlot, literalId, siblingMappings);
+        var repository = Load(sources);
+        var context = siblingMappings is null ? null : new ToFhirContext
+        {
+            ResourceIdProvider = request => request.MappingName.EndsWith("/entry", StringComparison.Ordinal) ? new ResourceIdentity("export", null) : null,
+        };
+        return Run(repository, TestComposition(Observation()), context, converter);
+    }
+
+    /// <summary>A Bundle start whose second entry nests <paramref name="leaf"/> <paramref name="depth"/> contained references deep.</summary>
+    private static FhirConnectSource[] NestedEntrySources(string leaf, int depth, bool throughSlot = false, int? literalId = null, string? siblingMappings = null)
     {
         var relativeStatus = Status.Replace("$resource", "$fhirRoot", StringComparison.Ordinal);
         var mappings = relativeStatus + (throughSlot ? "- name: slot\n  with: { fhir: '$fhirRoot' }\n  slotArchetype: OBSERVATION.slot" : leaf);
@@ -733,19 +736,22 @@ public class SecurityPathTests
                 mappings:
             """ + "\n" + Indent(mappings);
         var start = MapModel("OBSERVATION.a", ObservationArchetype, "Bundle", model);
-        var repository = throughSlot
-            ? Load(start, MapModel("OBSERVATION.slot", ObservationArchetype, "Observation", leaf), Context("OBSERVATION.a", ["OBSERVATION.a", "OBSERVATION.slot"]))
-            : Load(start, Context("OBSERVATION.a", ["OBSERVATION.a"]));
-        var context = siblingMappings is null ? null : new ToFhirContext
-        {
-            ResourceIdProvider = request => request.MappingName.EndsWith("/entry", StringComparison.Ordinal) ? new ResourceIdentity("export", null) : null,
-        };
-        return Run(repository, TestComposition(Observation()), context, converter);
+        return throughSlot
+            ? [start, MapModel("OBSERVATION.slot", ObservationArchetype, "Observation", leaf), Context("OBSERVATION.a", ["OBSERVATION.a", "OBSERVATION.slot"])]
+            : [start, Context("OBSERVATION.a", ["OBSERVATION.a"])];
     }
 
     private static FhirConnectResult<JsonObject> Map(string tree, IDataTypeConverter? converter = null) =>
         Run(Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status + tree), Context("OBSERVATION.a", ["OBSERVATION.a"])),
             TestComposition(Observation()), converter: converter);
+
+    private static void AssertLabelRejected(FhirConnectLoadResult load, string pointer)
+    {
+        var issue = load.Issues.ShouldHaveSingleItem(string.Join("\n", load.Issues));
+        (issue.Severity, issue.Code, issue.File, issue.Pointer).ShouldBe((FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.FhirPath, "maps/OBSERVATION.a.yml", pointer));
+        issue.Line.ShouldBeGreaterThan(0);
+        load.Repository.TryGetRootContextByTemplateId("T", out _, out _).ShouldBeFalse();
+    }
 
     private static void AssertWithheld(FhirConnectResult<JsonObject> result)
     {

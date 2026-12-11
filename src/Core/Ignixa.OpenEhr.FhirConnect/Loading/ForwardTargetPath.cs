@@ -75,7 +75,10 @@ internal static class ForwardTargetPath
         var name = step.Name;
         if (IsMeta(name))
         {
-            return name == "meta" && site is Site.Root or Site.Resource or Site.Collection or Site.EntryResource ? Site.Meta : Site.Invalid;
+            // Only a writer-backed resource carries meta. The result Bundle and its entry.resource are placeholders the
+            // engine fills by references (BundlePosition knows only entry and entry.resource), so metadata written there
+            // would be refused on every run; the referenced writer ($fhirRoot of reference.mappings) owns the entry's meta.
+            return name == "meta" && site is Site.Root or Site.Resource ? Site.Meta : Site.Invalid;
         }
 
         if (site is Site.Invalid or Site.Subelement)
@@ -99,9 +102,9 @@ internal static class ForwardTargetPath
                 : Site.Subelement;
         }
 
-        // Only the result Bundle has entries the engine adds and labels as resources. A writer-backed Bundle (an inline
-        // Bundle entry or contained Bundle) refuses a whole resource at entry.resource, and its entry is no label owner,
-        // so entry.resource.meta there would bypass the canonical rule: it is an ordinary element path.
+        // Only the result Bundle has entries, which the engine adds through references at entry.resource. A writer-backed
+        // Bundle (an inline Bundle entry or contained Bundle) refuses a whole resource at entry.resource, so there entry is
+        // an ordinary element path. An untyped root may still turn out to be the result Bundle, so it keeps the route.
         return (site, name) switch
         {
             (Site.Root or Site.Collection, "entry") => Site.Entry,
