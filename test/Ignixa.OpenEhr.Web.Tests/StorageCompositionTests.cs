@@ -271,6 +271,20 @@ public sealed class StorageCompositionTests
         failure.ShouldNotContain(Secret);
     }
 
+    [Theory]
+    [InlineData("SqlServer")]
+    [InlineData(Secret)]
+    public void GivenAValueOnTheStorageSection_WhenHostStarts_ThenFailsNamingTheSection(string value)
+    {
+        using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Storage", value);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain("OpenEhr:Storage must be a section of settings.");
+        failure.ShouldNotContain(Secret);
+    }
+
     [Fact]
     public void GivenAValueOnTheAqlSection_WhenHostStarts_ThenFailsNamingTheSection()
     {

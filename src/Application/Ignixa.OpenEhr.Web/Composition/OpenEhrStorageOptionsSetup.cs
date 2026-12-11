@@ -41,6 +41,14 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
 
         List<string> failures = [];
         IConfigurationSection section = configuration.GetSection(OpenEhrStorageOptions.SectionName);
+
+        // An empty value is no setting (WebApplicationFactory passes every parent section of its settings with one); any
+        // other value on the section, a provider set one level too high say, is refused rather than ignored.
+        if (section.Value is { Length: > 0 })
+        {
+            failures.Add($"{OpenEhrStorageOptions.SectionName} must be a section of settings.");
+        }
+
         RejectUnknownSettings(section, ["Provider", SqlServerProvider], failures);
 
         IConfigurationSection provider = section.GetSection("Provider");
