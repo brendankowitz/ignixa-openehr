@@ -99,6 +99,7 @@ public sealed class ServerCompositionTests
     [InlineData("OpenEhr:Application:TenantSystemIds:1", "bad id", "TenantSystemIds[1]: a system id must be a UID")]
     [InlineData("OpenEhr:Application:TenantSystemIds:0", "tenant-zero", "OpenEhr:Application:TenantSystemIds:0 is not a tenant number")]
     [InlineData("OpenEhr:Application:TenantSystemIds:x", "tenant-x", "OpenEhr:Application:TenantSystemIds:x is not a tenant number")]
+    [InlineData("OpenEhr:Application:TenantSystemIds", "tenant-two.example", "OpenEhr:Application:TenantSystemIds must be a map of tenant numbers to system ids.")]
     [InlineData("OpenEhr:Application:DefaultCommitterName", " ", "OpenEhr:Application:DefaultCommitterName must not be blank.")]
     [InlineData("OpenEhr:Application:TemplateValidationMaxTemplatePerCommand", "4", "OpenEhr:Application:TemplateValidationMaxTemplatePerCommand is not a setting")]
     public void GivenAnInvalidApplicationSetting_WhenHostStarts_ThenFailsWithAnOptionsValidationFailureNamingIt(string key, string value, string expected)
@@ -111,12 +112,36 @@ public sealed class ServerCompositionTests
         failure.ShouldContain(expected);
     }
 
-    [Fact]
-    public void GivenAnInvalidSystemId_WhenHostStarts_ThenTheFailureNeverEchoesTheValue()
+    [Theory]
+    [InlineData("OpenEhr:Application:DefaultSystemId")]
+    [InlineData("OpenEhr:Application:TenantSystemIds")]
+    public void GivenAnInvalidSystemId_WhenHostStarts_ThenTheFailureNeverEchoesTheValue(string key)
     {
-        using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Application:DefaultSystemId", "secret value");
+        using WebFactory factory = new WebFactory().WithSetting(key, "secret value");
 
         factory.StartupFailure().ShouldNotContain("secret value");
+    }
+
+    // A configuration key can hold a value and child keys at once (an environment variable beside an appsettings section,
+    // say). Neither half may be silently dropped: a map given a value, or a single value given children, fails startup.
+    [Theory]
+    [InlineData("TenantSystemIds", "Zq7Secret.example", "TenantSystemIds:2", "tenant-two.example", "OpenEhr:Application:TenantSystemIds must be a map of tenant numbers to system ids.")]
+    [InlineData("TenantSystemIds:2", "tenant-two.example", "TenantSystemIds:2:x", "Zq7Secret", "OpenEhr:Application:TenantSystemIds:2 must be a system id.")]
+    [InlineData("DefaultSystemId", "server.example", "DefaultSystemId:x", "Zq7Secret", "OpenEhr:Application:DefaultSystemId must be a system id.")]
+    [InlineData("DefaultCommitterName", "Ignixa test", "DefaultCommitterName:x", "Zq7Secret", "OpenEhr:Application:DefaultCommitterName must be a name.")]
+    [InlineData("TemplateCatalogMaxEntries", "12", "TemplateCatalogMaxEntries:x", "Zq7Secret", "OpenEhr:Application:TemplateCatalogMaxEntries must be a positive integer.")]
+    public void GivenAValueAndChildKeysForOneSetting_WhenHostStarts_ThenFailsNamingTheSettingButNotTheValues(
+        string key, string value, string childKey, string childValue, string expected)
+    {
+        using WebFactory factory = new WebFactory()
+            .WithSetting($"OpenEhr:Application:{key}", value)
+            .WithSetting($"OpenEhr:Application:{childKey}", childValue);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain(expected);
+        failure.ShouldNotContain("Zq7Secret");
     }
 
     // The setup binds setting by setting and rejects unknown keys, so an option added to OpenEhrApplicationOptions without

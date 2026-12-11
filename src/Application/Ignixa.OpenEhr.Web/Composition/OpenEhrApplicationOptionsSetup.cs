@@ -12,8 +12,10 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// <summary>
 /// Binds <see cref="OpenEhrApplicationOptions"/> from <c>OpenEhr:Application</c>, setting by setting. The options'
 /// setters throw on invalid limits, which a plain configuration bind would surface as a reflection exception without the
-/// key; here every bad value (and every unknown key, which would otherwise be silently ignored) is collected and thrown as
-/// one <see cref="OptionsValidationException"/> that names the keys, so the host fails to start with a clear message.
+/// key; here every bad value (and every unknown key, which would otherwise be silently ignored, and every setting given
+/// the wrong shape: a non-empty value on the <c>TenantSystemIds</c> map, child keys under a single-valued setting) is
+/// collected and thrown as one <see cref="OptionsValidationException"/> that names the keys, never the values, so the
+/// host fails to start with a clear message.
 /// </summary>
 internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuration) : IConfigureOptions<OpenEhrApplicationOptions>
 {
@@ -54,7 +56,7 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         string key = $"{SectionName}:{setting.Key}";
         if (Limits.TryGetValue(setting.Key, out Action<OpenEhrApplicationOptions, int>? set))
         {
-            if (!int.TryParse(setting.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int limit) || limit <= 0)
+            if (!int.TryParse(ScalarValue(setting), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int limit) || limit <= 0)
             {
                 failures.Add($"{key} must be a positive integer.");
                 return;
@@ -64,7 +66,7 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         }
         else if (setting.Key.Equals(nameof(OpenEhrApplicationOptions.DefaultSystemId), StringComparison.OrdinalIgnoreCase))
         {
-            if (setting.Value is { } systemId)
+            if (ScalarValue(setting) is { } systemId)
             {
                 options.DefaultSystemId = systemId;
             }
@@ -75,7 +77,7 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         }
         else if (setting.Key.Equals(nameof(OpenEhrApplicationOptions.DefaultCommitterName), StringComparison.OrdinalIgnoreCase))
         {
-            if (setting.Value is { } committerName)
+            if (ScalarValue(setting) is { } committerName)
             {
                 options.DefaultCommitterName = committerName;
             }
@@ -95,25 +97,41 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
     }
 
     // Keys are tenant numbers in canonical form, as tenant routes are; the ids themselves are checked by the validator.
+    // A value on the map itself (OpenEhr__Application__TenantSystemIds=x, say) is refused rather than ignored: ignored,
+    // every tenant would silently get DefaultSystemId and the version uids it stamps would name the wrong system. An
+    // empty value names no system id, so it is no map, as an empty JSON object is (and as WebApplicationFactory passes
+    // every parent section of the settings it is given).
     private static void ApplyTenantSystemIds(OpenEhrApplicationOptions options, IConfigurationSection section, List<string> failures)
     {
+        string mapKey = $"{SectionName}:{section.Key}";
+        if (section.Value is { Length: > 0 })
+        {
+            failures.Add($"{mapKey} must be a map of tenant numbers to system ids.");
+            return;
+        }
+
         foreach (IConfigurationSection tenant in section.GetChildren())
         {
-            string key = $"{SectionName}:{section.Key}:{tenant.Key}";
+            string key = $"{mapKey}:{tenant.Key}";
             if (tenant.Key is not [>= '1' and <= '9', ..]
                 || !tenant.Key.All(char.IsAsciiDigit)
                 || !int.TryParse(tenant.Key, NumberStyles.None, CultureInfo.InvariantCulture, out int tenantNumber))
             {
                 failures.Add($"{key} is not a tenant number (a positive integer; tenant 0 is reserved).");
             }
-            else if (tenant.Value is null)
+            else if (ScalarValue(tenant) is { } systemId)
             {
-                failures.Add($"{key} must be a system id.");
+                options.TenantSystemIds[tenantNumber] = systemId;
             }
             else
             {
-                options.TenantSystemIds[tenantNumber] = tenant.Value;
+                failures.Add($"{key} must be a system id.");
             }
         }
     }
+
+    // The value of a single-valued setting, or null when it has none or also has child keys: configuration keeps a value
+    // and children side by side under one key, and binding only the value would silently drop the children.
+    private static string? ScalarValue(IConfigurationSection setting) =>
+        setting.GetChildren().Any() ? null : setting.Value;
 }
