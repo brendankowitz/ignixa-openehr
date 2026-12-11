@@ -41,8 +41,9 @@ neither slices nor truncates. The SQL Server executor caps a result at 1,000 row
 either cap as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
 
 **RESULT_SET.** `AqlResultSetJson.Write` writes `meta` (`_type` `RESULT_SET`, `_created` in UTC with milliseconds,
-`_generator`, `_executed_aql` (the query text as received), `fetch` and `offset` when the request gave them, and
-`resultsize`, the number of rows written), `q`, `columns` (`name`, and `path` unless the column is an aggregate) and
+`_generator`, `fetch` and `offset` when the request gave them, and `resultsize`, the number of rows written), `q` (the
+query as submitted), `columns` (`name`, and `path` unless the column is an aggregate) and
 `rows`. Cells are written as JSON null, strings (temporal values are strings), booleans, exact numbers and JSON values;
-any other CLR type is a programmer error and throws. The meta `_href` and `_schema_version` are the Api's to add, since
+any other CLR type is a programmer error and throws. The optional meta `_executed_aql` (the query after parameter
+replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
 it knows the request URL; a stored query's `name` is not written, since only ad-hoc queries are executed.

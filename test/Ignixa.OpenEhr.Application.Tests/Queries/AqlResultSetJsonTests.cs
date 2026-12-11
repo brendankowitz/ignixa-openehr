@@ -32,7 +32,7 @@ public sealed class AqlResultSetJsonTests
 
         written.ShouldBe(Json(
             "{'meta':{'_type':'RESULT_SET','_created':'2026-12-11T01:02:03.004Z','_generator':'Ignixa openEHR',"
-            + $"'_executed_aql':'{Query}','fetch':2,'offset':1,'resultsize':2}},'q':'{Query}',"
+            + $"'fetch':2,'offset':1,'resultsize':2}},'q':'{Query}',"
             + "'columns':[{'name':'uid','path':'/c/uid/value'},{'name':'#1'}],"
             + "'rows':[[null,'text',true,false,42,7,1.50,-0.000001,0.25,{'a':[1,'b'],'c':null}],['second']]}"));
     }
@@ -46,8 +46,20 @@ public sealed class AqlResultSetJsonTests
 
         written.ShouldBe(Json(
             "{'meta':{'_type':'RESULT_SET','_created':'2026-12-11T01:02:03.004Z','_generator':'Ignixa openEHR',"
-            + $"'_executed_aql':'{Query}','resultsize':0}},'q':'{Query}',"
+            + $"'resultsize':0}},'q':'{Query}',"
             + "'columns':[{'name':'count'}],'rows':[]}"));
+    }
+
+    [Fact]
+    public void GivenAResultSet_WhenWritten_ThenTheMetaHasNoExecutedAqlProperty()
+    {
+        var resultSet = new AqlResultSet(Query, [new AqlResultColumn("uid", "/c/uid/value")], [["x"]], Offset: null, Fetch: null, Created);
+
+        using JsonDocument written = JsonDocument.Parse(Write(resultSet));
+
+        JsonElement meta = written.RootElement.GetProperty("meta");
+        meta.TryGetProperty("_executed_aql", out _).ShouldBeFalse();
+        written.RootElement.GetProperty("q").GetString().ShouldBe(Query);
     }
 
     [Fact]

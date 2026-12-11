@@ -10,12 +10,15 @@ namespace Ignixa.OpenEhr.Application.Queries;
 
 /// <summary>
 /// Writes an <see cref="AqlResultSet"/> as an ITS-REST RESULT_SET:
-/// <c>{"meta":{"_type":"RESULT_SET","_created":...,"_generator":...,"_executed_aql":...,"fetch":...,"offset":...,"resultsize":...},"q":...,"columns":[{"name":...,"path":...}],"rows":[[...]]}</c>.
+/// <c>{"meta":{"_type":"RESULT_SET","_created":...,"_generator":...,"fetch":...,"offset":...,"resultsize":...},"q":...,"columns":[{"name":...,"path":...}],"rows":[[...]]}</c>.
 /// <c>_created</c> is UTC with milliseconds (<c>2026-12-11T01:02:03.004Z</c>); <c>fetch</c> and <c>offset</c> are
 /// omitted when the request gave none, and a column's <c>path</c> when it has none (an aggregate);
-/// <c>resultsize</c> is the number of rows written. The meta <c>_href</c> and <c>_schema_version</c> are not written:
-/// they belong to the Api, which knows the request URL. A stored query's <c>name</c> is not written either, since only
-/// ad-hoc queries are executed. String escaping follows the writer's options.
+/// <c>resultsize</c> is the number of rows written. <c>q</c> is the query as submitted. The optional meta
+/// <c>_executed_aql</c> (the query after parameter replacement) is deliberately not written: the submitted text is not
+/// it (it still holds the placeholders and lacks the implicit <c>ehr_id</c> restriction), and parameter values are never
+/// expanded into the response. The meta <c>_href</c> and <c>_schema_version</c> are not written either: they belong to
+/// the Api, which knows the request URL. A stored query's <c>name</c> is not written, since only ad-hoc queries are
+/// executed. String escaping follows the writer's options.
 /// </summary>
 public static class AqlResultSetJson
 {
@@ -66,7 +69,6 @@ public static class AqlResultSetJson
             "_created",
             resultSet.Created.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture));
         writer.WriteString("_generator", Generator);
-        writer.WriteString("_executed_aql", resultSet.Q);
         if (resultSet.Fetch is { } fetch)
         {
             writer.WriteNumber("fetch", fetch);
