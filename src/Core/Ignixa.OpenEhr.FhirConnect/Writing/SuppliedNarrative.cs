@@ -17,6 +17,16 @@ internal static class SuppliedNarrative
 {
     private const string XmlNamespace = "http://www.w3.org/XML/1998/namespace";
     private const string XmlnsNamespace = "http://www.w3.org/2000/xmlns/";
+    private const string XhtmlNamespace = "http://www.w3.org/1999/xhtml";
+
+    // The R4 narrative elements (txt-1). Their content is text, never a target. style, script, object, embed, svg,
+    // and markup in any other namespace are refused, whatever they hold.
+    private static readonly HashSet<string> LinkFreeElements = new(StringComparer.Ordinal)
+    {
+        "a", "abbr", "acronym", "b", "big", "blockquote", "br", "caption", "cite", "code", "col", "colgroup", "dd", "dfn",
+        "div", "dl", "dt", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li", "ol", "p", "pre", "q", "samp",
+        "small", "span", "strong", "sub", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "tt", "ul", "var",
+    };
 
     // The R4 narrative attributes (txt-1) that cannot hold a URI. href, src, cite, longdesc and every other
     // attribute are refused, whatever their value; style is checked separately.
@@ -29,9 +39,10 @@ internal static class SuppliedNarrative
     };
 
     /// <summary>
-    /// Returns whether a projected Narrative is provably free of links: an object whose every <c>div</c> is well-formed
-    /// XHTML without a document type or processing instruction, whose attributes (with entities and character
-    /// references decoded by the parser) are all link-free. A <c>style</c> passes only without CSS functions, escapes
+    /// Returns whether a projected Narrative is provably free of links: an object whose every <c>div</c> is a single
+    /// XHTML <c>div</c> element, well-formed, without a document type or processing instruction, made only of the R4
+    /// narrative elements in the XHTML namespace, whose attributes (with entities and character references decoded by
+    /// the parser) are all link-free. A <c>style</c> passes only without CSS functions, escapes
     /// or at-rules. Anything else, including text the parser refuses, is not shown to be link-free. The value is
     /// already bounded in size; the parser streams it, resolves nothing external and expands no entity.
     /// </summary>
@@ -72,18 +83,31 @@ internal static class SuppliedNarrative
         try
         {
             using var reader = XmlReader.Create(new StringReader(xhtml), settings);
+            var roots = 0;
             while (reader.Read())
             {
                 switch (reader.NodeType)
                 {
-                    case XmlNodeType.ProcessingInstruction or XmlNodeType.DocumentType or XmlNodeType.EntityReference:
-                        return false; // <?xml-stylesheet href=…?> links too.
-                    case XmlNodeType.Element when !AttributesLinkFree(reader):
-                        return false;
+                    case XmlNodeType.Element:
+                        // Exactly one root, the XHTML div; below it only the narrative elements, all in XHTML.
+                        if ((reader.Depth == 0 && (++roots > 1 || reader.LocalName != "div"))
+                            || reader.NamespaceURI != XhtmlNamespace || !LinkFreeElements.Contains(reader.LocalName)
+                            || !AttributesLinkFree(reader))
+                        {
+                            return false;
+                        }
+
+                        break;
+                    case XmlNodeType.EndElement:
+                        break;
+                    case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace when reader.Depth > 0:
+                        break; // Content of an allowed element is text, not a target.
+                    default:
+                        return false; // <?xml-stylesheet href=…?>, a document type, or text beside the root.
                 }
             }
 
-            return true;
+            return roots == 1;
         }
         catch (XmlException)
         {

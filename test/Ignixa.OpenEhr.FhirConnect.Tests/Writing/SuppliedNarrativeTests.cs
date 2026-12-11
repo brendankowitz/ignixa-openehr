@@ -31,6 +31,10 @@ public class SuppliedNarrativeTests
     [InlineData("""<p xmlns:x=\"urn:x\" x:link=\"Patient/p\">foreign attribute</p>""")]
     [InlineData("""<?xml-stylesheet href=\"Binary/b\"?><p>styled</p>""")]
     [InlineData("""<a href=\"#p\">unclosed""")]
+    [InlineData("""<style>p { background-image: url(https://example.test/Patient/p) }</style><p>Example</p>""")]
+    [InlineData("""<script>location = \"Patient/p\"</script>""")]
+    [InlineData("""<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"1\"/></svg>""")]
+    [InlineData("""<object>Patient/p</object>""")]
     public void GivenSuppliedNarrativeWithALink_WhenBuilding_ThenTheNarrativeIsOmittedAndReported(string content)
     {
         var bundle = new FhirBundleBuilder(_session.Issues);
@@ -41,6 +45,21 @@ public class SuppliedNarrativeTests
         (issue.Severity, issue.Code, issue.FhirPath, issue.Line).ShouldBe((FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirSchema, "Patient.text", 3));
         issue.Message.ShouldNotContain("Binary");
         issue.Message.ShouldNotContain("#p");
+    }
+
+    [Theory]
+    [InlineData("<p>no root div</p>")]
+    [InlineData("<div>not XHTML</div>")]
+    [InlineData("<div xmlns=\\\"http://www.w3.org/1999/xhtml\\\">a</div><div xmlns=\\\"http://www.w3.org/1999/xhtml\\\">b</div>")]
+    [InlineData("text <div xmlns=\\\"http://www.w3.org/1999/xhtml\\\">a</div>")]
+    [InlineData("<p xmlns=\\\"http://www.w3.org/1999/xhtml\\\">wrong root</p>")]
+    public void GivenNarrativeThatIsNotASingleXhtmlDiv_WhenBuilding_ThenItIsOmitted(string div)
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(Resource($$"""{"resourceType":"Patient","id":"p","text":{"status":"generated","div":"{{div}}"},"active":true}"""), WriterSession.Origin);
+
+        bundle.Build()["entry"]![0]!["resource"].ShouldBeJson("""{"resourceType":"Patient","id":"p","active":true}""");
+        _session.SingleIssue().FhirPath.ShouldBe("Patient.text");
     }
 
     [Theory]
