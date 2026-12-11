@@ -102,9 +102,9 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 {
                     // A supplied entry bypasses the value importer. Check its projected wire content
                     // before admission, without dropping part of a supplied Coding or publishing its owner.
-                    if (childDefinition == "Extension" && !HasExtensionContent(child))
+                    if (childDefinition == "Extension" && ExtensionBodyProblem(child) is { } problem)
                     {
-                        issues.Add(WriteFailure.Schema(WriteFailure.MissingExtensionBody)
+                        issues.Add(WriteFailure.Schema(problem)
                             .ToIssue(FhirConnectIssueSeverity.Warning, origin, definition + "." + field.Element.Name));
                         _rejectedChild = true;
                         return;
@@ -499,9 +499,20 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
     // R4 ext-1: id, url and their metadata cannot stand in for a value or a child Extension.
     // A primitive value can legitimately consist of its element metadata (_valueString, for example).
-    internal static bool HasExtensionContent(JsonObject extension) =>
-        (extension["extension"] is JsonArray children && children.OfType<JsonObject>().Any(child => child.Count != 0))
-        || extension.Any(p => IsExtensionValue(p.Key, p.Value));
+    internal static bool HasExtensionContent(JsonObject extension) => HasChildExtensions(extension) || HasExtensionValue(extension);
+
+    // R4 ext-1: exactly one of a value and child extensions. Refused, never repaired by dropping either.
+    internal static string? ExtensionBodyProblem(JsonObject extension) => (HasExtensionValue(extension), HasChildExtensions(extension)) switch
+    {
+        (false, false) => WriteFailure.MissingExtensionBody,
+        (true, true) => WriteFailure.BothExtensionBodies,
+        _ => null,
+    };
+
+    private static bool HasChildExtensions(JsonObject extension) =>
+        extension["extension"] is JsonArray children && children.OfType<JsonObject>().Any(child => child.Count != 0);
+
+    private static bool HasExtensionValue(JsonObject extension) => extension.Any(p => IsExtensionValue(p.Key, p.Value));
 
     private static bool IsExtensionValue(string key, JsonNode? value)
     {

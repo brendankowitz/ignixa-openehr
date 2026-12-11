@@ -68,7 +68,7 @@ public static class FhirConnectIssueCodes
     /// <summary>A FHIR write was refused because its path or value exceeds the published Bundle's JSON nesting limit.</summary>
     public const string FhirDepthLimit = "fhir-depth-limit";
 
-    /// <summary>An Extension assembled field by field never received a value or child extension; it is omitted at build.</summary>
+    /// <summary>An Extension assembled field by field has no body, or both a value and child extensions (R4 ext-1); it is omitted at build.</summary>
     public const string IncompleteExtension = "incomplete-extension";
 
     /// <summary>A write would replace or contradict content already written: a populated singleton, a different primitive value, or a conflicting key of a merged value.</summary>

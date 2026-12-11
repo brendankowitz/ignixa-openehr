@@ -80,8 +80,9 @@ internal static class JsonValueImporter
         }
 
         // Check the whole submitted Extension, before merging with earlier writes. An entirely empty
-        // object still imports nothing; a surviving url or id cannot stand in for the missing body.
-        return into.LacksExtensionBody && into.ChildNames.Any() ? WriteFailure.MissingExtensionBody : null;
+        // object still imports nothing; a surviving url or id cannot stand in for the missing body,
+        // and a value beside child extensions is refused, not repaired (R4 ext-1).
+        return into.ChildNames.Any() ? into.ExtensionBodyProblem : null;
     }
 
     /// <summary>

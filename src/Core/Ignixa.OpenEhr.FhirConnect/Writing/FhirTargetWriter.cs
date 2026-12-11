@@ -665,10 +665,10 @@ public sealed class FhirTargetWriter
             return;
         }
 
-        if (node.LacksExtensionBody)
+        if (node.ExtensionBodyProblem is { } problem)
         {
             var path = ContainedIdentities.PathOf(node);
-            Report(new WriteFailure(FhirConnectIssueCodes.IncompleteExtension, WriteFailure.MissingExtensionBody), origin, path);
+            Report(new WriteFailure(FhirConnectIssueCodes.IncompleteExtension, problem), origin, path);
             if (IsSecurityTarget(node))
             {
                 WithholdOwner(origin, path);

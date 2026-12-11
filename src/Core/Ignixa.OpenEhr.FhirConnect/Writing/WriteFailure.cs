@@ -10,6 +10,8 @@ internal readonly record struct WriteFailure(string Code, string Message)
 {
     public const string MissingExtensionBody = "an Extension has neither a value nor a child extension";
 
+    public const string BothExtensionBodies = "an Extension has both a value and child extensions (R4 ext-1 allows one)";
+
     public static WriteFailure Path(string message) => new(FhirConnectIssueCodes.FhirPath, message);
 
     public static WriteFailure Schema(string message) => new(FhirConnectIssueCodes.FhirSchema, message);

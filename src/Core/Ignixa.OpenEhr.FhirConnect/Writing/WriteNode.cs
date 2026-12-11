@@ -87,11 +87,15 @@ internal sealed class WriteNode
         }
     }
 
-    // Pending handles do not complete an Extension. A detached import contains only normalized,
-    // populated children; the same test applies to a field-by-field write once the writer closes.
-    public bool LacksExtensionBody => Type == "Extension"
-        && !ChildrenOf("value").Any(child => child.Populated)
-        && !ChildrenOf("extension").Any(child => child.Populated);
+    // R4 ext-1: exactly one of a value and child extensions. Pending handles do not count. A detached import contains
+    // only normalized, populated children; the same test applies to a field-by-field write once the writer closes.
+    public string? ExtensionBodyProblem => Type != "Extension" ? null
+        : (ChildrenOf("value").Any(child => child.Populated), ChildrenOf("extension").Any(child => child.Populated)) switch
+        {
+            (false, false) => WriteFailure.MissingExtensionBody,
+            (true, true) => WriteFailure.BothExtensionBodies,
+            _ => null,
+        };
 
     // Resource-root disposition, not a journaled content change. A successful retry cannot undo withholding.
     public bool IsWithheld { get; private set; }

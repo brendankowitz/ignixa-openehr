@@ -61,9 +61,43 @@ public class ExtensionContentTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAnIncrementalExtensionWithBothBodies_WhenBuilding_ThenItIsOmittedAndALabelWithholdsTheOwner(bool atLabel)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var parent = atLabel ? "meta.security.extension" : "extension";
+        if (atLabel)
+        {
+            _session.Write(writer, writer.Root, "meta.security.code", "R");
+        }
+
+        _session.Write(writer, writer.Root, parent + ".url", "urn:sample");
+        _session.Write(writer, writer.Root, parent + ".value.ofType(string)", "v");
+        _session.Write(writer, writer.Root, parent + ".extension.url", "urn:sample:child");
+        _session.Write(writer, writer.Root, parent + ".extension.value.ofType(string)", "x");
+
+        var built = writer.Build();
+
+        if (atLabel)
+        {
+            built.ShouldBeNull();
+            _session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+        }
+        else
+        {
+            built.ShouldBeJson("""{"resourceType":"Observation","status":"final"}""");
+        }
+
+        _session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.IncompleteExtension && !i.Message.Contains("urn:sample"));
+    }
+
+    [Theory]
     [InlineData("""{"url":"urn:sample"}""")]
     [InlineData("""{"id":"marker","url":"urn:sample","valueCoding":{}}""")]
     [InlineData("""{"url":"urn:sample","extension":[{}]}""")]
+    [InlineData("""{"url":"urn:sample","valueString":"v","extension":[{"url":"urn:sample:child","valueString":"x"}]}""")]
     public void GivenAnIncompleteExtension_WhenWritingTheWholeValue_ThenItIsRefusedBeforeMerging(string json)
     {
         var writer = _session.Create("Observation");
@@ -92,6 +126,9 @@ public class ExtensionContentTests
     [InlineData("""{"id":"a","_id":{"extension":[{"url":"urn:sample","valueString":"v"},{"url":"urn:sample"}]}}""")]
     [InlineData("""{"meta":{"versionId":"1","_versionId":{"id":"marker","extension":[{}]}}}""")]
     [InlineData("""{"contained":[{"resourceType":"Patient","id":"c","_id":{"id":"marker","extension":[{"url":"urn:sample"}]}}]}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","valueString":"v","extension":[{"url":"urn:sample:child","valueString":"x"}]}]}""")]
+    [InlineData("""{"meta":{"security":[{"code":"R","extension":[{"url":"urn:sample","valueString":"v","extension":[{"url":"urn:sample:child","valueString":"x"}]}]}]}}""")]
+    [InlineData("""{"extension":[{"url":"urn:sample","extension":[{"url":"urn:sample:child","valueString":"x","extension":[{"url":"urn:sample:leaf","valueBoolean":true}]}]}]}""")]
     public void GivenASuppliedEntryWithAnIncompleteExtension_WhenBuilding_ThenOnlyThatEntryIsRefused(string fields)
     {
         var builder = new FhirBundleBuilder(_session.Issues);
