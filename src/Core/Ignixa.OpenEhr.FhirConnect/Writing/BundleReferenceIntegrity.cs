@@ -22,10 +22,30 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     private readonly List<Edge>? _unresolved = enclosing?.AttachNestedScope();
     private readonly HashSet<(Key Identity, string? Version)> _admitted = [];
 
-    public Entry Add(string? type, string? id, BundleFullUrl? fullUrl)
+    /// <summary>
+    /// The most entries (members, wrappers, headers and cleanup claims) the outer Bundle and every Bundle nested in it may
+    /// register together. Pruning is repeated until no more entries are withheld, so its work grows with this count.
+    /// </summary>
+    internal const int MaxEntries = 10_000;
+
+    private int _entryCount;
+
+    public Entry Add(string? type, string? id, BundleFullUrl? fullUrl, FhirWriteOrigin origin) =>
+        Track(new Entry(type, id, fullUrl, _admitted, issues, Root), origin);
+
+    // Counted on the root, across every namespace. Past the budget the Bundle is withheld: an index that stopped
+    // registering entries would prune against a partial set of identities, so it is never consulted.
+    private Entry Track(Entry entry, FhirWriteOrigin origin)
     {
-        var entry = new Entry(type, id, fullUrl, _admitted, issues, Root);
         _entries.Add(entry);
+        if (++Root._entryCount > MaxEntries && Root.CanPublish)
+        {
+            issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld,
+                    $"the Bundle and the Bundles nested in it register more than {MaxEntries} entries and identity claims; the Bundle is withheld")
+                .ToIssue(FhirConnectIssueSeverity.Error, origin, "Bundle.entry"));
+            Root.CanPublish = false;
+        }
+
         return entry;
     }
 
@@ -67,7 +87,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         foreach (var (type, id, fullUrl) in claims)
         {
-            AddOmitted(type, id, fullUrl);
+            AddOmitted(type, id, fullUrl, origin);
         }
 
     }
@@ -80,8 +100,8 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         return sample.Length <= ClaimLimit ? sample : null;
     }
 
-    public void AddOmitted(string? type, string? id, string? fullUrl) =>
-        Add(type, id is not null && PrimitiveText.IsValidId(id) ? id : null, BundleFullUrl.CleanupOnly(fullUrl));
+    public void AddOmitted(string? type, string? id, string? fullUrl, FhirWriteOrigin origin) =>
+        Add(type, id is not null && PrimitiveText.IsValidId(id) ? id : null, BundleFullUrl.CleanupOnly(fullUrl), origin);
 
     private static string?[] StringClaims(JsonElement obj, string name) => obj.ValueKind == JsonValueKind.Object
         ? [.. obj.EnumerateObject().Where(p => p.NameEquals(name) && p.Value.ValueKind == JsonValueKind.String)
@@ -89,15 +109,16 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         : [null];
 
     // The Bundle header and resource-less wrappers own edges, but never a publication identity.
-    public Entry AddUnidentifiedSource(JsonObject bundle)
-    {
-        var header = new Entry(null, null, null, _admitted, issues, Root, bundle) { Recheck = static () => true };
-        _entries.Add(header);
-        return header;
-    }
+    public Entry AddUnidentifiedSource(JsonObject bundle, FhirWriteOrigin origin) =>
+        Track(new Entry(null, null, null, _admitted, issues, Root, bundle) { Recheck = static () => true }, origin);
 
     public void Prune()
     {
+        if (!Root.CanPublish)
+        {
+            return; // Nothing is published, so nothing is pruned, and no work is spent on an index known to be partial.
+        }
+
         bool withheld;
         do
         {

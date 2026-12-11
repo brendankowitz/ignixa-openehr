@@ -206,7 +206,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             (_root, _issues, _origin) = (root, issues, origin);
             _contained = root.Parent is JsonArray { Parent: JsonObject } holder && holder.GetPropertyName() == "contained";
             _graph = new(issues, enclosing);
-            Header = _graph.AddUnidentifiedSource(root);
+            Header = _graph.AddUnidentifiedSource(root, origin);
         }
 
         public BundleReferenceIntegrity.Entry Header { get; }
@@ -238,7 +238,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
 
             var fullUrl = BundleFullUrl.Validate(claim, origin, _issues);
-            var state = resource is null ? _graph.AddUnidentifiedSource(_root) : _graph.Add(type, id, fullUrl);
+            var state = resource is null ? _graph.AddUnidentifiedSource(_root, origin) : _graph.Add(type, id, fullUrl, origin);
             var metadata = new LocalReferenceIntegrity(_issues, state) { _bareFragmentNamesContainer = _contained };
             var path = "Bundle.entry.fullUrl";
             try
@@ -293,11 +293,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         {
             if (_ambiguousWrappers is { } rejected)
             {
-                foreach (var wrapper in rejected)
-                {
-                    Remove(wrapper, _root);
-                }
-
+                RemoveWrappers(rejected);
                 _ambiguousWrappers = null;
             }
 
@@ -336,12 +332,23 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
 
             _graph.Prune();
-            foreach (var (wrapper, _, state, _) in _members)
+            RemoveWrappers([.. _members.Where(member => member.State.Resource is null && member.Wrapper.Parent is not null).Select(member => member.Wrapper)]);
+        }
+
+        // One pass over Bundle.entry, however many wrappers go: removing them one by one from the front of the same
+        // array would shift every later wrapper each time. An emptied entry array is removed, as Remove does.
+        private void RemoveWrappers(IReadOnlyCollection<JsonObject> wrappers)
+        {
+            if (wrappers.Count == 0 || _root["entry"] is not JsonArray entries)
             {
-                if (state.Resource is null && wrapper.Parent is not null)
-                {
-                    Remove(wrapper, _root);
-                }
+                return;
+            }
+
+            HashSet<JsonNode> omitted = [.. wrappers];
+            entries.RemoveAll(item => item is not null && omitted.Contains(item));
+            if (entries.Count == 0)
+            {
+                _root.Remove("entry");
             }
         }
     }

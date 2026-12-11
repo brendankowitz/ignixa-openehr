@@ -27,7 +27,7 @@ public sealed class FhirBundleBuilder
 {
     private readonly ICollection<FhirConnectIssue> _issues;
     private readonly List<BundleEntry> _entries = [];
-    private List<(string? Type, string? Id, string? FullUrl)>? _rejected;
+    private List<(string? Type, string? Id, string? FullUrl, FhirWriteOrigin Origin)>? _rejected;
     private bool _built;
     private bool _withheld;
 
@@ -97,7 +97,7 @@ public sealed class FhirBundleBuilder
                 return;
             }
 
-            (_rejected ??= []).AddRange(claims);
+            (_rejected ??= []).AddRange(claims.Select(claim => (claim.Type, claim.Id, claim.FullUrl, origin)));
             ReportInvalidEntry("the resource has duplicate members", "Bundle.entry.resource", origin);
             return;
         }
@@ -145,7 +145,7 @@ public sealed class FhirBundleBuilder
         }
         else
         {
-            (_rejected ??= []).Add((resourceType, logicalId, fullUrl));
+            (_rejected ??= []).Add((resourceType, logicalId, fullUrl, origin));
         }
 
         return writer;
@@ -163,15 +163,20 @@ public sealed class FhirBundleBuilder
         }
 
         var integrity = new BundleReferenceIntegrity(_issues);
-        foreach (var (type, id, fullUrl) in _rejected ?? [])
+        foreach (var (type, id, fullUrl, origin) in _rejected ?? [])
         {
             // These entries were rejected before normal identity validation. An invalid id is not an alias.
-            integrity.AddOmitted(type, id, fullUrl);
+            integrity.AddOmitted(type, id, fullUrl, origin);
         }
 
         List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State)> ready = [];
         foreach (var entry in _entries)
         {
+            if (!integrity.CanPublish)
+            {
+                break; // Withheld whole: admitting the remaining entries would publish nothing.
+            }
+
             if (entry.OmitResourceId)
             {
                 entry.Inline!.OmitMappedId();
@@ -181,7 +186,7 @@ public sealed class FhirBundleBuilder
             var id = entry.LogicalId ?? (entry.Inline is { } writer
                 ? writer.Root.Node.ChildrenOf("id").FirstOrDefault(n => n.Populated)?.Value?.GetValue<string>()
                 : LocalReferenceIntegrity.StringField(entry.Resource!, "id"));
-            var state = integrity.Add(type, id, entry.FullUrl);
+            var state = integrity.Add(type, id, entry.FullUrl, entry.Origin);
             var resource = entry.Resource ?? entry.Inline!.Build(state);
             if (resource is null || (entry.Inline is not null && resource.Count == 1))
             {
@@ -273,7 +278,7 @@ public sealed class FhirBundleBuilder
         }
 
         _issues.Add(refusal.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.resource"));
-        (_rejected ??= []).Add((type, logicalId ?? id, fullUrl));
+        (_rejected ??= []).Add((type, logicalId ?? id, fullUrl, origin));
     }
 
     private void ReportInvalidEntry(string problem, string path, FhirWriteOrigin origin) =>
