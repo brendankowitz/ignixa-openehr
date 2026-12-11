@@ -13,8 +13,9 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 {
     private readonly List<Entry> _entries = [];
     private const int ClaimLimit = 64;
+    // Withholding the whole Bundle loses every entry, so it is reported as a withholding (fidelity Unmapped), not a schema problem.
     internal static FhirConnectIssue ExcessClaimsIssue(FhirWriteOrigin origin) =>
-        WriteFailure.Schema("the entry has too many ambiguous identity claims; the Bundle is withheld")
+        new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "the entry has too many ambiguous identity claims; the Bundle is withheld")
             .ToIssue(FhirConnectIssueSeverity.Error, origin, "Bundle.entry");
     private BundleReferenceIntegrity Root => enclosing?.Root ?? this;
     public bool CanPublish { get; private set; } = true;
