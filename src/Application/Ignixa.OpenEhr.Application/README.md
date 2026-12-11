@@ -41,7 +41,10 @@ neither slices nor truncates. The SQL Server executor's row and byte limits are 
 (`SqlServerAqlOptions.MaxRows`, default 1,000, the most rows one execution returns; and `SqlServerAqlOptions.MaxResultBytes`,
 default 8 MiB, the most bytes of returned values it reads). The byte budget measures the materialised cell values (strings
 as UTF-16 (2 bytes per char), numbers as 16 bytes, a COUNT as 8, a boolean as 1, an object or array as 16 bytes per char
-of its JSON text), not the serialised RESULT_SET.
+of its JSON text), not the serialised RESULT_SET. It is a materialisation budget, not only the sum of the returned
+cells: a `MIN` or `MAX` also charges its encoded comparison keys, at 2 bytes per character as they are read and before
+they are decoded (the text key includes its terminator and escapes, the date-time key its timestamp prefix; a numeric
+result adds its 16 bytes after them), so such a query can be refused although its returned cell fits the per-cell sizes above.
 A result above either limit is answered as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
 
 **RESULT_SET.** `AqlResultSetJson.Write` writes `meta` (`_type` `RESULT_SET`, `_created` in UTC with milliseconds,
