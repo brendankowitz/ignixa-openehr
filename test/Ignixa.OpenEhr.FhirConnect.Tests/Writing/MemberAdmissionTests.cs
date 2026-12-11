@@ -143,6 +143,31 @@ public class MemberAdmissionTests
         session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.fullUrl");
     }
 
+    // Bundle.entry is a publication boundary like contained and extension: a singleton object or a non-object item in
+    // place of the array of wrappers withholds the owner, so a withheld member can never be left behind in it.
+    [Theory]
+    [InlineData("top-level", """{"resource":{"resourceType":"Patient","active":true,"meta":{"security":[{}]}}}""")]
+    [InlineData("contained", """{"resource":{"resourceType":"Patient","active":true,"meta":{"security":[{}]}}}""")]
+    [InlineData("top-level", """{"resource":{"resourceType":"Patient","active":true}}""")]
+    [InlineData("top-level", """[{"resource":{"resourceType":"Patient","active":true}},"not a wrapper"]""")]
+    public void GivenABundleEntryThatIsNotAnArrayOfWrappers_WhenBuilding_ThenNoPartOfItsOwnerIsPublished(string position, string entry)
+    {
+        var inner = $$"""{"resourceType":"Bundle","id":"b","type":"collection","entry":{{entry}}}""";
+        var owner = position == "contained"
+            ? $$"""{"resourceType":"Observation","status":"final","focus":[{"reference":"#b"}],"contained":[{{inner}}]}"""
+            : inner;
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(JsonNode.Parse(owner)!.AsObject(), WriterSession.Origin);
+        builder.AddEntry(new JsonObject { ["resourceType"] = "Device", ["status"] = "active" }, WriterSession.Origin);
+
+        var published = builder.Build();
+
+        published.ToJsonString().ShouldNotContain("Patient");
+        published["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"].ShouldBeJson("""{"resourceType":"Device","status":"active"}""");
+        session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.FhirSchema && i.FhirPath == "Bundle.entry");
+    }
+
     // Toolkit lead e2: the issue says the entry gets no fullUrl, so a wrapper without a resource (a batch-response
     // entry) must not publish it either. A valid fullUrl there is kept; it is not an identity.
     [Theory]

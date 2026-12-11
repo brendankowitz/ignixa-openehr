@@ -70,20 +70,22 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 continue;
             }
 
-            // Both are publication boundaries. A malformed array would hide children from Visit;
-            // a singleton in place of an extension array would also escape ancestor pruning.
-            if ((field.Element.HoldsResources || field.Type == "Extension") && (metadata || (field.Element.IsCollection
+            // Publication boundaries: resources, extensions and the entry wrappers of a Bundle. A malformed array would
+            // hide children from Visit; a singleton in place of the array would escape ancestor pruning and wrapper
+            // removal, which work on arrays, so a withheld member could be left behind in it.
+            var childDefinition = metadata ? "Element" : R4Schema.ChildDefinitionPath(definition, field.Element, field.Type);
+            var wrappers = !metadata && childDefinition == "Bundle.entry";
+            if ((field.Element.HoldsResources || field.Type == "Extension" || wrappers) && (metadata || (field.Element.IsCollection
                 ? value is not JsonArray items || items.Any(item => item is not JsonObject)
                 : value is not JsonObject)))
             {
-                var kind = field.Element.HoldsResources ? "a resource-valued field" : "an Extension field";
+                var kind = field.Element.HoldsResources ? "a resource-valued field" : wrappers ? "a Bundle entry field" : "an Extension field";
                 issues.Add(WriteFailure.Schema($"{kind} has malformed content, so its owner is omitted")
                     .ToIssue(FhirConnectIssueSeverity.Warning, origin, definition + "." + field.Element.Name));
                 _rejectedChild = true;
                 continue;
             }
 
-            var childDefinition = metadata ? "Element" : R4Schema.ChildDefinitionPath(definition, field.Element, field.Type);
             if (value is JsonObject single)
             {
                 Visit(single);
