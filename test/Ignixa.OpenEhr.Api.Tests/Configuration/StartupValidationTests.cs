@@ -189,7 +189,7 @@ public sealed class StartupValidationTests
             .Message.ShouldContain("OpenEhr:Api:MaxTemplateUploadBytes must be between 1 and 209715200 bytes");
     }
 
-    private static string StartupFailure(OpenEhrFactory factory)
+    internal static string StartupFailure(OpenEhrFactory factory)
     {
         Exception exception = Should.Throw<Exception>(() => factory.CreateClient().Dispose());
 
