@@ -248,14 +248,6 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        // Charged on the occurrences actually resolved, so a path and the same path resolved step by step get the same
-        // decision. The caller's resolve undoes every occurrence the path created.
-        if (ExceedsContainers(node))
-        {
-            Report(WriteFailure.TooDeep, origin, path);
-            return null;
-        }
-
         // The handle intends the label when its path applied a where(security...) step to the resource's Meta, or when
         // it was resolved from a handle that did: the selector may have found a populated Meta, which then records no
         // selector of its own, yet everything written through or below it is a label write, as with a pending one.
@@ -1501,36 +1493,6 @@ public sealed class FhirTargetWriter
             catch (ArgumentException)
             {
                 // A lazy object with duplicate members: the importer refuses that object before reading below it.
-            }
-        }
-
-        return false;
-    }
-
-    // Whether a resolved occurrence, or a where() literal it or a pending ancestor writes on population, would be
-    // emitted past the budget. Its own object is charged only by what is written into it: a complex value, a child
-    // resolved below it, or a Reference link.
-    private static bool ExceedsContainers(WriteNode node)
-    {
-        List<WriteNode> chain = [];
-        for (WriteNode? current = node; current is not null; current = current.Parent)
-        {
-            chain.Add(current);
-        }
-
-        var enclosing = chain[^1].EnclosingContainers;
-        for (var index = chain.Count - 1; index >= 0; index--)
-        {
-            var current = chain[index];
-            if (index < chain.Count - 1)
-            {
-                enclosing += current.Element!.IsCollection ? 2 : 1;
-            }
-
-            if (enclosing > MaxJsonContainers
-                || current.Discriminators.Any(d => enclosing + d.Path.Sum(element => element.IsCollection ? 2 : 1) > MaxJsonContainers))
-            {
-                return true;
             }
         }
 

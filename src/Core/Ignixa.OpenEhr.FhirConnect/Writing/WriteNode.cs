@@ -17,6 +17,7 @@ internal sealed class WriteNode
 {
     private readonly Dictionary<string, List<WriteNode>> _children = new(StringComparer.Ordinal);
     private readonly WriteJournal _journal;
+    private readonly string? _parentDefinitionPath;
     private WriteNode? _parent;
     private string? _type;
     private FhirWriteOrigin? _populationOrigin;
@@ -31,6 +32,9 @@ internal sealed class WriteNode
     {
         _journal = journal;
         _parent = parent;
+        // Merges can change the parent occurrence, but not its schema position. Keep the definition here so
+        // resolving the next field never has to recursively resolve the definitions of all its ancestors.
+        _parentDefinitionPath = parent?.DefinitionPath;
         Element = element;
         _type = type;
         Discriminators = discriminators;
@@ -76,7 +80,7 @@ internal sealed class WriteNode
             var node = this;
             for (; node._parent is { } parent; node = parent)
             {
-                count += node.Element!.IsCollection ? 2 : 1;
+                count += node.Element!.ContainerCost;
             }
 
             return count + node._rootContainers;
@@ -196,7 +200,7 @@ internal sealed class WriteNode
         (_, null) => null,
         (null, { } resourceType) => resourceType,
         ({ } element, { } type) when R4Schema.IsPrimitive(type) => null,
-        ({ } element, { } type) => R4Schema.ChildDefinitionPath(Parent!.DefinitionPath!, element, type),
+        ({ } element, { } type) => R4Schema.ChildDefinitionPath(_parentDefinitionPath!, element, type),
     };
 
     /// <summary>Gets the profile the occurrence's type is constrained to (SimpleQuantity); null for none.</summary>

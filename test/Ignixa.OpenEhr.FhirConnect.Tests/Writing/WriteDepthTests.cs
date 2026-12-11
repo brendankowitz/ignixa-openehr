@@ -20,6 +20,53 @@ public class WriteDepthTests
     private readonly WriterSession _session = new();
 
     [Theory]
+    [InlineData(30)]
+    [InlineData(5000)]
+    public void GivenALabel_WhenResolvingPastTheBudgetAtOnce_ThenOnlyInBudgetOccurrencesAreStaged(int extensions)
+    {
+        var (bundle, writer) = BundleWithOwner();
+        var label = _session.Resolve(writer, writer.Root, "meta.security");
+        _session.Write(writer, label, "code", "sample-label");
+        var path = string.Join(".", Enumerable.Repeat("extension", extensions));
+
+        // The label is inside six containers; only 29 repeating steps can fit. Fail on the first extra
+        // attachment, even on an unfixed writer, rather than relying on a timeout or exhausting the stack.
+        var records = 0;
+        writer.Journal.BeforeRecord = () => (++records).ShouldBeLessThanOrEqualTo(29);
+        writer.Resolve(label, path, false, DeepOrigin).ShouldBeNull();
+        writer.Journal.BeforeRecord = null;
+        label.Node.ChildrenOf("extension").ShouldBeEmpty();
+
+        var json = FhirJson.ToJson(bundle.Build());
+        json.ShouldContain("\"resourceType\":\"Patient\"");
+        json.ShouldNotContain("\"resourceType\":\"Observation\"");
+        var refusal = _session.Issues.First();
+        refusal.Message.ShouldContain("64 JSON levels");
+        _session.Issues.Last().Code.ShouldBe(FhirConnectIssueCodes.ResourceWithheld);
+        _session.Issues.ShouldAllBe(issue => issue.FhirPath == label.Path + "." + path
+            && issue.MappingName == "deep" && issue.Line == 21 && !issue.Message.Contains("sample-label"));
+    }
+
+    [Theory]
+    [InlineData(29, "extension.unknown")]
+    [InlineData(27, "extension.extension.extension.unknown")]
+    public void GivenAnOverBudgetSelectorBranch_WhenResolving_ThenTheRestOfTheBranchIsNotEvaluated(int extensions, string branch)
+    {
+        var (_, writer) = BundleWithOwner();
+        var label = _session.Resolve(writer, writer.Root, "meta.security");
+        // The selected occurrence fits, but the branch exhausts its budget before the unknown suffix. Counting
+        // names alone is insufficient in the second case: four names remain, but the extension arrays cost extra.
+        var path = string.Join(".", Enumerable.Repeat("extension", extensions)) + $".where({branch}='sample-literal')";
+
+        writer.Resolve(label, path, false, DeepOrigin).ShouldBeNull();
+
+        var refusal = _session.Issues.First();
+        refusal.Message.ShouldContain("64 JSON levels");
+        refusal.Message.ShouldNotContain("sample-literal");
+        _session.Issues.Last().Code.ShouldBe(FhirConnectIssueCodes.ResourceWithheld);
+    }
+
+    [Theory]
     [InlineData(28, "goalId", true)]
     [InlineData(29, "title", true)]
     [InlineData(29, "goalId", false)]
