@@ -27,6 +27,8 @@ public class SuppliedUnreadableValueTests
         "clr-lone-surrogate",
         "clr-surrogate-char",
         "clr-nan",
+        "clr-structured-label",
+        "clr-structured",
         "clr-infinite-float",
     };
 
@@ -86,6 +88,13 @@ public class SuppliedUnreadableValueTests
                 break;
             case "clr-surrogate-char":
                 patient["name"] = new JsonArray(new JsonObject { ["text"] = JsonValue.Create('\uDC00') });
+                break;
+            case "clr-structured-label":
+                // Serialized, the CLR string writes its lone surrogate as U+FFFD: a different label than the caller's.
+                patient["meta"] = new JsonObject { ["security"] = new JsonArray(JsonValue.Create(new { system = "urn:labels", code = "R\uD800" })) };
+                break;
+            case "clr-structured":
+                patient["name"] = new JsonArray(JsonValue.Create(new { text = "sample" }));
                 break;
             case "clr-nan":
                 patient["multipleBirthInteger"] = JsonValue.Create(double.NaN);

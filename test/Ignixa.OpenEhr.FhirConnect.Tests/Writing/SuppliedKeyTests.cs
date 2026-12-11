@@ -68,7 +68,7 @@ public class SuppliedKeyTests
     }
 
     [Fact]
-    public void GivenAClrBackedComplexValue_WhenProjectingSuppliedJson_ThenItsUnknownPropertiesAreNotCopied()
+    public void GivenAClrBackedComplexValue_WhenAdding_ThenTheOpaqueValueRefusesTheEntry()
     {
         var session = new WriterSession();
         var builder = new FhirBundleBuilder(session.Issues);
@@ -78,8 +78,9 @@ public class SuppliedKeyTests
             ["subject"] = JsonValue.Create(new { display = "ok", privateKey = new { reference = "Patient/w" } }),
         };
         builder.AddEntry(supplied, WriterSession.Origin);
-        builder.Build()["entry"]![0]!["resource"].ShouldBeJson("""{"resourceType":"Observation","subject":{"display":"ok"}}""");
-        session.SingleIssue().FhirPath.ShouldBe("Observation.subject");
+        // A structured CLR value is opaque: what it serializes to cannot be shown faithful, so it is not projected.
+        builder.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.resource");
     }
 
     [Fact]

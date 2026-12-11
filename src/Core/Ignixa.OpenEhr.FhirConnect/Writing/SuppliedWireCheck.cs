@@ -159,8 +159,27 @@ internal static class SuppliedWireCheck
             }
         }
 
-        return scalar.TryGetValue<string>(out var text) ? PrimitiveText.IsWellFormedUtf16(text)
-            : !(scalar.TryGetValue<char>(out var character) && char.IsSurrogate(character)) && !PrimitiveText.IsNonFiniteNumber(scalar);
+        if (scalar.TryGetValue<string>(out var text))
+        {
+            return PrimitiveText.IsWellFormedUtf16(text);
+        }
+
+        if ((scalar.TryGetValue<char>(out var character) && char.IsSurrogate(character)) || PrimitiveText.IsNonFiniteNumber(scalar))
+        {
+            return false;
+        }
+
+        // A CLR value that serializes as an object or array is opaque: its members are written by the serializer
+        // (a lone surrogate silently becoming U+FFFD, for one), so what it publishes cannot be shown to be what the
+        // caller holds. Supported scalars (numbers, booleans, Uri, dates) and explicit JsonObject/JsonArray trees stay.
+        try
+        {
+            return scalar.GetValueKind() is not (JsonValueKind.Object or JsonValueKind.Array);
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     // Writes the value with System.Text.Json's default writer (non-ASCII and HTML-sensitive characters escaped), at most
