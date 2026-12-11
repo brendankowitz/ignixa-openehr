@@ -86,6 +86,12 @@ public class ExtensionContentTests
     [InlineData("""{"extension":[[{"url":"urn:sample"}]]}""")]
     [InlineData("""{"extension":[{"url":"urn:sample","_valueString":{"extension":[null]}}]}""")]
     [InlineData("""{"extension":[{"url":"urn:sample","_valueString":"not an Element"}]}""")]
+    [InlineData("""{"meta":{"security":[{"code":"R","extension":[{"url":"urn:sample","extension":[{"url":"urn:sample:inner"}]}]}]}}""")]
+    [InlineData("""{"meta":{"security":[{"code":"R","extension":[{}]}]}}""")]
+    [InlineData("""{"id":"a","_id":{"id":"marker","extension":[{}]}}""")]
+    [InlineData("""{"id":"a","_id":{"extension":[{"url":"urn:sample","valueString":"v"},{"url":"urn:sample"}]}}""")]
+    [InlineData("""{"meta":{"versionId":"1","_versionId":{"id":"marker","extension":[{}]}}}""")]
+    [InlineData("""{"contained":[{"resourceType":"Patient","id":"c","_id":{"id":"marker","extension":[{"url":"urn:sample"}]}}]}""")]
     public void GivenASuppliedEntryWithAnIncompleteExtension_WhenBuilding_ThenOnlyThatEntryIsRefused(string fields)
     {
         var builder = new FhirBundleBuilder(_session.Issues);
