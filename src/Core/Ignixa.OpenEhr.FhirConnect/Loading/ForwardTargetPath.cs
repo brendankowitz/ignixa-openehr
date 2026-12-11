@@ -108,5 +108,6 @@ internal static class ForwardTargetPath
 
     private static bool IsMeta(string name) => name.Equals("meta", StringComparison.OrdinalIgnoreCase);
 
-    private static bool NamesResource(string type) => R4Schema.IsConcreteResource(type.StartsWith("FHIR.", StringComparison.Ordinal) ? type[5..] : type);
+    // The writer's own cast matching (any case, an optional FHIR. prefix and trailing Type), so a cast the writer executes loads.
+    private static bool NamesResource(string type) => R4Schema.MatchResourceType(type) is not null;
 }

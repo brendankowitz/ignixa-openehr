@@ -24,10 +24,14 @@ internal static class R4Schema
 
     private static readonly R4CoreSchemaProvider Provider = new();
     private static readonly ConditionalWeakTable<IType, Dictionary<string, (FhirElement Element, string Type)>> WireFields = new();
+    private static readonly string[] ConcreteResources = [.. Provider.ResourceTypeNames.Where(IsConcreteResource).Order(StringComparer.Ordinal)];
 
     /// <summary>Returns whether <paramref name="name"/> is a concrete (non-abstract) R4 resource type.</summary>
     public static bool IsConcreteResource(string name) =>
         Provider.GetTypeDefinition(name) is { Info: { IsResource: true, IsAbstract: false } info } && info.Name == name;
+
+    /// <summary>Returns the concrete R4 resource type that a cast names under <see cref="MatchType(IReadOnlyList{string}, string)"/>, or null.</summary>
+    public static string? MatchResourceType(string requested) => MatchType(ConcreteResources, requested);
 
     /// <summary>Returns the elements of a definition in schema order.</summary>
     public static IEnumerable<FhirElement> Elements(string definitionPath) =>

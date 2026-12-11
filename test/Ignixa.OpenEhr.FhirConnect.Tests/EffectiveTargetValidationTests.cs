@@ -23,6 +23,7 @@ public class EffectiveTargetValidationTests
     [InlineData("$resource.ofType(Meta).security.code")]
     [InlineData("$fhirRoot.as(FHIR.Coding).code")]
     [InlineData("$resource.as(DomainResource).id")]
+    [InlineData("$resource.as(quantitytype).value")]
     public void GivenARootCastToANonResourceType_WhenLoadingAResourceStart_ThenTheTargetIsRejectedAtItsField(string target)
     {
         var load = LoadObservation(Status + $$"""
@@ -121,6 +122,32 @@ public class EffectiveTargetValidationTests
                         with: { fhir: '$fhirRoot.as(HumanName).text' }
                 """),
             Context("OBSERVATION.a", ["OBSERVATION.a"]));
+    }
+
+    [Fact]
+    public void GivenRootCastsSpelledAsTheWriterMatchesThem_WhenLoadingAndRunning_ThenEachWritesItsResource()
+    {
+        // The writer matches a cast's type in any case and with a trailing "Type" (HAPI class names), as R4Schema.MatchType does.
+        var repository = Load(
+            MapModel("OBSERVATION.a", ObservationArchetype, "Observation", """
+                - name: lower
+                  with: { fhir: '$resource.as(observation).status', value: final }
+                - name: hapi
+                  with: { fhir: '$fhirRoot.ofType(FHIR.ObservationType).code.text', value: sample }
+                - name: subject
+                  with: { fhir: '$resource.subject' }
+                  reference:
+                    resourceType: Patient
+                    mappings:
+                      - name: active
+                        with: { fhir: '$fhirRoot.as(patientType).active', value: 'true' }
+                """),
+            Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+        SingleResource(result).ToJsonString().ShouldBe(
+            """{"resourceType":"Observation","contained":[{"resourceType":"Patient","id":"1","active":true}],"status":"final","code":{"text":"sample"},"subject":{"reference":"#1"}}""");
+        result.Issues.ShouldBeEmpty();
     }
 
     [Theory]
