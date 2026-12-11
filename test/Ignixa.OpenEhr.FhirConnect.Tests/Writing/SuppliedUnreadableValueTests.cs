@@ -23,6 +23,7 @@ public class SuppliedUnreadableValueTests
         "escaped-surrogate",
         "escaped-surrogate-in-narrative",
         "escaped-surrogate-below-duplicate",
+        "escaped-surrogate-property-name",
         "clr-lone-surrogate",
         "clr-surrogate-char",
         "clr-nan",
@@ -47,6 +48,21 @@ public class SuppliedUnreadableValueTests
         _session.Issues.ShouldAllBe(i => i.Line == 3 && !i.Message.Contains("sample"));
     }
 
+    [Fact]
+    public void GivenAMalformedPropertyNameAtTheRoot_WhenAdding_ThenItsClaimsCannotBeReadAndTheBundleIsWithheld()
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        bundle.AddEntry(JsonNode.Parse("""{"resourceType":"Observation","status":"final"}""")!.AsObject(), WriterSession.Origin);
+
+        bundle.AddEntry(JsonNode.Parse("{\"resourceType\":\"Patient\",\"id\":\"p\",\"\\uD800\":1}")!.AsObject(), WriterSession.Origin, fullUrl: TargetUrl);
+
+        FhirJson.ToJson(bundle.Build()).ShouldBe("""{"resourceType":"Bundle","type":"collection"}""");
+        _session.Issues.Select(i => (i.Severity, i.Code, i.FhirPath)).ShouldBe([
+            (FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirSchema, "Bundle.entry.resource"),
+            (FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.ResourceWithheld, "Bundle.entry"),
+        ]);
+    }
+
     private static JsonObject Entry(string input)
     {
         const string Text = "{\"resourceType\":\"Patient\",\"id\":\"p\",\"name\":[{\"text\":\"sample\\uD800\"}]}";
@@ -56,6 +72,8 @@ public class SuppliedUnreadableValueTests
                 return JsonNode.Parse(Text)!.AsObject();
             case "escaped-surrogate-in-narrative":
                 return JsonNode.Parse("{\"resourceType\":\"Patient\",\"id\":\"p\",\"text\":{\"status\":\"generated\",\"div\":\"<div>sample\\uDC00</div>\"}}")!.AsObject();
+            case "escaped-surrogate-property-name":
+                return JsonNode.Parse("{\"resourceType\":\"Patient\",\"id\":\"p\",\"name\":[{\"text\":\"sample\",\"\\uD800\":1}]}")!.AsObject();
             case "escaped-surrogate-below-duplicate":
                 return JsonNode.Parse("{\"resourceType\":\"Patient\",\"id\":\"p\",\"name\":[{\"text\":\"a\",\"text\":\"sample\\uD800\"}]}")!.AsObject();
         }

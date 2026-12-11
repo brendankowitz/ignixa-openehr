@@ -243,13 +243,13 @@ public sealed class FhirBundleBuilder
             type = LocalReferenceIntegrity.StringField(resource, "resourceType");
             id = LocalReferenceIntegrity.StringField(resource, "id");
         }
-        catch (ArgumentException)
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
         {
-            // Duplicate root members: the claims could only be enumerated by reading the input past the limit.
-            // Never prune with an unknown claim set; withhold the Bundle as for too many claims.
+            // Duplicate root members, or a root property name that is not well-formed UTF-16: the claims cannot be
+            // read. Never prune with an unknown claim set; withhold the Bundle as for too many claims.
             _issues.Add(refusal.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.resource"));
             _withheld = true;
-            _issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "the identity claims of an entry past the nesting limit cannot be read; the Bundle is withheld")
+            _issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "the identity claims of a refused entry cannot be read; the Bundle is withheld")
                 .ToIssue(FhirConnectIssueSeverity.Error, origin, "Bundle.entry"));
             return;
         }

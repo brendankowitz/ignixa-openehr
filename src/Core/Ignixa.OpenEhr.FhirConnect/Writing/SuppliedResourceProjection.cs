@@ -77,6 +77,11 @@ internal sealed partial class SuppliedResourceProjection(FhirWriteOrigin origin,
                     return failure;
                 }
             }
+            catch (InvalidOperationException)
+            {
+                // A property name that is not well-formed UTF-16 (an escaped lone surrogate) cannot even be read.
+                return WriteFailure.SuppliedUnreadable;
+            }
         }
 
         return null;
