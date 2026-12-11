@@ -39,3 +39,10 @@ from the parser and the executor; F97 adds them, and the sentence can then name 
 (`offset` rows of the window are skipped, then at most `fetch` are returned). The executor does the slicing; the handler
 neither slices nor truncates. The SQL Server executor caps a result at 1,000 rows and 8 MiB, and answers a result above
 either cap as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
+
+**RESULT_SET.** `AqlResultSetJson.Write` writes `meta` (`_type` `RESULT_SET`, `_created` in UTC with milliseconds,
+`_generator`, `_executed_aql` (the query text as received), `fetch` and `offset` when the request gave them, and
+`resultsize`, the number of rows written), `q`, `columns` (`name`, and `path` unless the column is an aggregate) and
+`rows`. Cells are written as JSON null, strings (temporal values are strings), booleans, exact numbers and JSON values;
+any other CLR type is a programmer error and throws. The meta `_href` and `_schema_version` are the Api's to add, since
+it knows the request URL; a stored query's `name` is not written, since only ad-hoc queries are executed.
