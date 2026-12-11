@@ -7,7 +7,6 @@ using System.Collections.Immutable;
 using System.Data;
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Rm;
@@ -399,9 +398,6 @@ internal sealed partial class AqlSqlCompiler
     private static string LatestLive(string version, string node) =>
         $"{version}.TenantId = @tenantId AND {version}.EhrId = {node}.EhrId AND {version}.ObjectUid = {node}.ObjectUid AND {version}.TrunkVersion = {node}.TrunkVersion AND {version}.IsLatest = 1 AND {version}.DataJson IS NOT NULL";
 
-    [GeneratedRegex(@"^[A-Za-z0-9_.\-]+$")]
-    private static partial Regex SafeNodeId();
-
     private string NodeId(AqlOperand operand, string what)
     {
         string value = operand switch
@@ -413,9 +409,9 @@ internal sealed partial class AqlSqlCompiler
             _ => throw new AqlNotSupportedException($"The {what} must be an id or a parameter."),
         };
 
-        return SafeNodeId().IsMatch(value)
+        return SqlArchetypeNodeId.IsValid(value)
             ? value
-            : throw new AqlNotSupportedException($"The {what} '{value}' contains characters that are not valid in an archetype node id.");
+            : throw new AqlNotSupportedException($"The {what} is not a valid archetype node id.");
     }
 
     // ----- EHR ------------------------------------------------------------------------------------------------
@@ -822,8 +818,9 @@ internal sealed partial class AqlSqlCompiler
                 $"{reference.T} = 3 AND {reference.V} {Symbol(op)} {Text(boolean.Value ? "true" : "false")}",
             AqlScalar.BooleanValue => throw new AqlNotSupportedException("A boolean can only be compared with = or !=."),
             AqlScalar.TextValue text => TextComparison(reference, op, Text(text.Value)),
-            AqlScalar.InstantValue instant => $"{reference.T} = 1 AND {IsInstantType(reference)} AND {OffsetShape(reference.V)} "
-                + $"AND TRY_CONVERT(datetimeoffset(7), {reference.V}, 127) {Symbol(op)} {Instant(instant.Value)}",
+            AqlScalar.InstantValue instant =>
+                $"(CASE WHEN {reference.T} = 1 AND {IsInstantType(reference)} THEN {ExactStoredInstant(reference.V)} END) "
+                + $"{Symbol(op)} {Instant(instant.Value)}",
             _ => throw new AqlNotSupportedException("Unsupported comparison operand."),
         };
         return Flag(test);

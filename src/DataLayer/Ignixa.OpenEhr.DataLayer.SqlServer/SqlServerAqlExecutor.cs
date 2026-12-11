@@ -69,10 +69,10 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             take = take is { } limited ? Math.Min(limited, requested) : requested;
         }
 
-        if (take > _options.MaxRows)
+        if (fetch > _options.MaxRows || take > _options.MaxRows)
         {
             return new AqlExecutionResult.NotSupported(
-                $"The requested {take} rows exceed the configured limit of {_options.MaxRows} rows. Ask for at most {_options.MaxRows} and page through the rest.");
+                $"The requested row count exceeds the configured limit of {_options.MaxRows} rows. Ask for at most {_options.MaxRows} and page through the rest.");
         }
 
         // Keep the lease through compilation and disposal of the reader, command, and connection.

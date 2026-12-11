@@ -149,12 +149,16 @@ public sealed class SqlServerAqlExecutorGuardTests
         _resolverCalls.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task GivenExplicitFetchAboveRowCap_WhenExecuting_ThenNotSupportedWithoutResolving()
+    [Theory]
+    [InlineData("", null)]
+    [InlineData(" LIMIT 2", null)]
+    [InlineData(" LIMIT 2", 2)]
+    public async Task GivenExplicitFetchAboveRowCap_WhenExecuting_ThenNotSupportedWithoutResolving(string window, int? offset)
     {
         AqlExecutionResult result = await ExecuteAsync(
-            "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c",
+            "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c" + window,
             fetch: 11,
+            offset: offset,
             options: new SqlServerAqlOptions { MaxRows = 10 });
 
         result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("10");
@@ -278,6 +282,8 @@ public sealed class SqlServerAqlExecutorGuardTests
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value = c/language/code_string", "path")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/context/start_time/value > '10:00:00'", "time")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/context/start_time/value > '2026-01-01T10:00:00'", "offset")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/context/start_time/value > '2026-01-01T10:00:00.12345678Z'", "precision")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/context/start_time/value > '2026-01-01T10:00:00.12345670001+01:00'", "precision")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value > true", "boolean")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value = $missing", "missing")]
     [InlineData("SELECT c/name/value, COUNT(c/name/value) FROM EHR e CONTAINS COMPOSITION c", "aggregate")]

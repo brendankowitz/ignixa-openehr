@@ -111,6 +111,11 @@ internal abstract partial record AqlScalar
             throw new AqlNotSupportedException($"The date-time {origin} has no offset; add Z or an offset such as +01:00 so it names an instant.");
         }
 
+        if (SubTickPrecision().IsMatch(text))
+        {
+            throw new AqlNotSupportedException("The date-time literal exceeds SQL's fractional-second precision; use an instant representable in 100-nanosecond ticks.");
+        }
+
         if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset instant))
         {
             throw new AqlNotSupportedException($"The date-time {origin} is not a valid ISO 8601 instant.");
@@ -121,4 +126,7 @@ internal abstract partial record AqlScalar
 
     [GeneratedRegex(@"(Z|[+-]\d{2}:\d{2})$")]
     private static partial Regex OffsetSuffix();
+
+    [GeneratedRegex(@"\.[0-9]{7}0*[1-9]")]
+    private static partial Regex SubTickPrecision();
 }

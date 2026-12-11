@@ -71,6 +71,39 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
     }
 
     [SqlServerFact]
+    public async Task GivenStoredTimesWithMixedPrecision_WhenUsingChronologicalOperations_ThenOverprecisionIsRefusedWithoutChangingRawText()
+    {
+        const string Exact = "2026-01-01T10:00:00.1234567Z";
+        foreach (string overprecision in new[]
+        {
+            "2026-01-01T10:00:00.12345678Z",
+            "2026-01-01T10:00:00.12345670Z",
+            "2026-01-01T10:00:00.123456789+01:00",
+            "2026-01-01T10:00:00.123456789012Z",
+            "2026-01-01T10:00:00.99999995Z",
+            "2026-01-01T23:59:59.99999999Z",
+        })
+        {
+            string database = await SeedTimesAsync(Exact, overprecision);
+            RowsOf(await QueryAsync(database, "SELECT " + EventTime + FromBp))
+                .Select(row => row[0]).ShouldBe([Exact, overprecision], ignoreOrder: true);
+
+            foreach (string aql in new[]
+            {
+                "SELECT " + EventTime + FromBp + " WHERE " + EventTime + " >= '" + Exact + "'",
+                "SELECT " + EventTime + FromBp + " ORDER BY " + EventTime,
+                "SELECT DISTINCT " + EventTime + FromBp + " ORDER BY " + EventTime,
+                "SELECT MIN(" + EventTime + "), MAX(" + EventTime + ")" + FromBp,
+            })
+            {
+                var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql);
+                refusal.Reason.ShouldContain("fractional-second precision");
+                refusal.Reason.ShouldNotContain(overprecision);
+            }
+        }
+    }
+
+    [SqlServerFact]
     public async Task GivenInstantsWithoutAnOffsetOrIncomplete_WhenOrderingOrTakingExtrema_ThenEachIsNotSupported()
     {
         foreach (string unordered in new[] { "2026-01-01T09:00:00", "2026-01", "not a time", "2026-01-01T10:00Z" })

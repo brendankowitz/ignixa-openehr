@@ -52,6 +52,23 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
     }
 
     [SqlServerFact]
+    public async Task GivenPersistedNamespacedNodeIds_WhenQueryingWithParameters_ThenContainmentAndProjectedPathMatchExactly()
+    {
+        const string ObservationId = "org.openehr::" + Note;
+        const string ClusterId = "org.openehr::openEHR-EHR-CLUSTER.example.v1";
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        Cluster group = new() { ArchetypeNodeId = ClusterId, Name = new DvText { Value = "nested" } };
+        await NewEhrWithAsync(store, Tenant, Composition("namespaced", Observation(ObservationId, Event(null, group))));
+
+        string aql = "SELECT o/" + ItemPath("$item") + "/name/value FROM EHR e CONTAINS OBSERVATION o[$observation]";
+        var parameters = new Dictionary<string, object?> { ["observation"] = ObservationId, ["item"] = ClusterId };
+
+        Values(await ExecuteAsync(database, aql, parameters)).ShouldBe([["nested"]]);
+        parameters["item"] = ClusterId + "]";
+        (await ExecuteAsync(database, aql, parameters)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+    }
+
+    [SqlServerFact]
     public async Task GivenHistoricalDeletedNonqueryableAndOtherTenantData_WhenQuerying_ThenOnlyLatestLiveQueryableTenantVersionsMatch()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
@@ -253,6 +270,7 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
 
         (await NamesAsync(EventTime + " < '2026-01-01T08:30:00Z'")).ShouldBe(["early"]);
         (await NamesAsync(EventTime + " = '2026-01-01T08:00:00Z'")).ShouldBe(["early"]);
+        (await NamesAsync(EventTime + " = '2026-01-01T08:00:00.0000000000Z'")).ShouldBe(["early"]);
         (await NamesAsync(EventTime + " >= '2026-01-01T10:00:00+01:00'")).ShouldBe(["late"]);
         (await NamesAsync(EventTime + " > $t", new() { ["t"] = new DateTimeOffset(2026, 1, 1, 8, 30, 0, TimeSpan.Zero) })).ShouldBe(["late"]);
         (await NamesAsync("NOT " + EventTime + " < '2026-01-01T08:30:00Z'")).ShouldBe(["junk", "late", "local"]);
