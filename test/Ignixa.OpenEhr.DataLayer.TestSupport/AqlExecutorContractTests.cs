@@ -62,12 +62,7 @@ public abstract class AqlExecutorContractTests : OpenEhrStoreContractTestBase
     public async Task GivenFiveCompositions_WhenRestPagingIsGiven_ThenItSlicesTheWindowTheQuerySelects()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();
-        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
-        foreach (string name in (string[])["c5", "c3", "c1", "c4", "c2"])
-        {
-            await CommitAsync(
-                stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, Guid.NewGuid(), OpenEhrTestRm.At(1), name));
-        }
+        await SeedFiveNamedCompositionsAsync(stores);
 
         // The query's window is c2..c5; the REST offset 1 and fetch 2 then select c3 and c4.
         AqlExecutionResult result = await ExecuteAsync(
@@ -75,6 +70,24 @@ public abstract class AqlExecutorContractTests : OpenEhrStoreContractTestBase
             Tenant1,
             "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value LIMIT 4 OFFSET 1",
             fetch: 2,
+            offset: 1);
+
+        result.ShouldBeOfType<AqlExecutionResult.Rows>().Values.ShouldBe([["c3"], ["c4"]]);
+    }
+
+    [Fact]
+    public async Task GivenAFetchLargerThanTheQueryWindow_WhenRestPagingIsGiven_ThenTheQueryLimitStillBoundsTheRows()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        await SeedFiveNamedCompositionsAsync(stores);
+
+        // The query's window is c2..c4. The REST offset 1 leaves c3 and c4, though fetch 3 would allow
+        // a third row: an executor that ignored the query's LIMIT would also return c5.
+        AqlExecutionResult result = await ExecuteAsync(
+            stores,
+            Tenant1,
+            "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value LIMIT 3 OFFSET 1",
+            fetch: 3,
             offset: 1);
 
         result.ShouldBeOfType<AqlExecutionResult.Rows>().Values.ShouldBe([["c3"], ["c4"]]);
@@ -91,6 +104,16 @@ public abstract class AqlExecutorContractTests : OpenEhrStoreContractTestBase
             stores, Tenant1, "SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c", fetch: int.MaxValue, offset: null);
 
         result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Scope.ShouldBe(AqlNotSupportedScope.Query);
+    }
+
+    private async Task SeedFiveNamedCompositionsAsync(OpenEhrStoreSet stores)
+    {
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        foreach (string name in (string[])["c5", "c3", "c1", "c4", "c2"])
+        {
+            await CommitAsync(
+                stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, Guid.NewGuid(), OpenEhrTestRm.At(1), name));
+        }
     }
 
     private static Task<AqlExecutionResult> ExecuteAsync(
