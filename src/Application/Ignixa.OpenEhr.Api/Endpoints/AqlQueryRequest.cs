@@ -73,7 +73,7 @@ internal sealed class AqlQueryRequest
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(options);
 
-        if (query.Count > options.MaxQueryParameters + ReservedKeys.Length)
+        if (HasTooManyQueryParameters(query, options.MaxQueryParameters))
         {
             return TooManyParameters(options);
         }
@@ -430,6 +430,20 @@ internal sealed class AqlQueryRequest
             $"A query_parameters value is longer than {options.MaxQueryParameterValueLength} characters."));
 
     private static string GivenMoreThanOnce(string name) => $"{name} is given more than once.";
+
+    private static bool HasTooManyQueryParameters(IQueryCollection query, int maximum)
+    {
+        int count = 0;
+        foreach (string key in query.Keys)
+        {
+            if (!ReservedKeys.Contains(key, StringComparer.OrdinalIgnoreCase) && ++count > maximum)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static OpenEhrProblem.Invalid Invalid(string error) => new([error]);
 }

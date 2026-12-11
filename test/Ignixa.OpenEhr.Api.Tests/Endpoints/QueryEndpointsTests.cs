@@ -238,6 +238,21 @@ public sealed class QueryEndpointsTests
     }
 
     [Fact]
+    public async Task GivenTooManyGetQueryKeysAndAnInvalidOffset_WhenGet_ThenTheKeyCountIsCheckedFirst()
+    {
+        await using OpenEhrFactory factory = Enabled().WithSetting("OpenEhr:Api:Aql:MaxQueryParameters", "2");
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get,
+            $"/openehr/v1/query/aql?q={EncodedQuery}&offset=bad&a=1&b=2&c=3&d=4");
+
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(
+            ["query_parameters has more than 2 items."]);
+        _requests.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenAQueryParameterValueLongerThanTheBound_WhenGet_Then400NamingTheBoundButNotTheValue()
     {
         await using OpenEhrFactory factory = Enabled(FakeAqlExecutor.Rows()).WithSetting("OpenEhr:Api:Aql:MaxQueryParameterValueLength", "9");
