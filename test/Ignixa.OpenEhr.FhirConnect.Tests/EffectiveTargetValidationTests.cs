@@ -443,21 +443,23 @@ public class EffectiveTargetValidationTests
     }
 
     [Theory]
-    [InlineData("fhir: '$resource', ")]
-    [InlineData("")]
-    public void GivenAForwardHierarchyConstant_WhenReading_ThenItsWithValueIsRejectedAsAnUnsupportedCombination(string fhir)
+    [InlineData("fhir: '$resource', ", "split: { fhir: { create: resource } }")]
+    [InlineData("", "split: { fhir: { create: resource } }")]
+    [InlineData("fhir: '$resource', ", "")]
+    [InlineData("fhir: '$resource.dosage', ", "split: { openehr: { create: event } }")]
+    public void GivenAForwardHierarchyConstant_WhenReading_ThenItsWithValueIsRejectedAsAnUnsupportedCombination(string fhir, string split)
     {
         var issue = Read(ModelHeader + "\n" + $$"""
             preprocessor:
               hierarchy:
                 with: { {{fhir}}openehr: '$archetype/data[at0001]/events[at0002]', value: constant }
-                split:
-                  fhir: { create: resource }
+                {{split}}
             mappings: []
             """).SingleIssue();
 
         (issue.Severity, issue.Code, issue.FeatureId, issue.Pointer, issue.Line).ShouldBe(
             (FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.UnsupportedFeature, FhirConnectFeatures.WithValueCombination, "/preprocessor/hierarchy/with/value", 11));
+        issue.Column.ShouldBeGreaterThan(0);
     }
 
     [Fact]
@@ -576,17 +578,16 @@ public class EffectiveTargetValidationTests
     }
 
     [Theory]
-    [InlineData("$resource.dosage", "")]
-    [InlineData("$resource", "")]
-    [InlineData("$resource.dosage", ", value: constant")]
-    public void GivenABidirectionalHierarchyThatOnlySplitsOpenEhr_WhenLoadingAndRunningForward_ThenItMapsUnsplitAndLossless(string fhir, string value)
+    [InlineData("$resource.dosage")]
+    [InlineData("$resource")]
+    public void GivenABidirectionalHierarchyThatOnlySplitsOpenEhr_WhenLoadingAndRunningForward_ThenItMapsUnsplitAndLossless(string fhir)
     {
         // Without split.fhir the hierarchy is the inbound side's (a FHIR read and an openEHR split); forward ignores it silently.
         var repository = Load(
             MapModel("OBSERVATION.a", ObservationArchetype, "Observation", Status, $$"""
                 preprocessor:
                   hierarchy:
-                    with: { fhir: '{{fhir}}', openehr: '$archetype/data[at0001]/events[at0002]'{{value}} }
+                    with: { fhir: '{{fhir}}', openehr: '$archetype/data[at0001]/events[at0002]' }
                     split:
                       openehr: { create: event }
                 """),

@@ -71,14 +71,16 @@ internal static class ForwardTargetValidator
         }
     }
 
-    // The engine splits resources only at the resource root, with no split FHIR path, and never writes a hierarchy
-    // constant (ToFhirRun's SplitOccurrences); a forward hierarchy that selects below the root, names a split path or
-    // carries with.value would be reported and not applied on every run. A bidirectional hierarchy without split.fhir
-    // is the inbound side's (its with.fhir a FHIR read): forward runs it unsplit, so only a declared forward split or
-    // an openehr->fhir model is held to these rules. None of this depends on where a slot binds the model, so it is
-    // checked per document.
     private static void CheckHierarchy(HierarchyPreprocessor hierarchy, bool forwardOnly, SourcePositions positions, IssueCollector issues)
     {
+        // Only an explicitly reverse-only model can use the constant as an openEHR assignment.
+        if (hierarchy.With.Value is not null)
+        {
+            issues.Fatal(FhirConnectIssueCodes.UnsupportedFeature, "/preprocessor/hierarchy/with/value",
+                "with.value in a hierarchy is not supported: the engine never writes the constant", FhirConnectFeatures.WithValueCombination);
+        }
+
+        // Without split.fhir a bidirectional model uses with.fhir as an inbound selector and runs unsplit going forward.
         if (hierarchy.Fhir is null && !forwardOnly)
         {
             return;
@@ -88,12 +90,6 @@ internal static class ForwardTargetValidator
         {
             issues.Fatal(FhirConnectIssueCodes.FhirPath, "/preprocessor/hierarchy/with/fhir",
                 "a forward hierarchy splits resources only at the resource root: with.fhir must be $resource or omitted");
-        }
-
-        if (hierarchy.With.Value is not null)
-        {
-            issues.Fatal(FhirConnectIssueCodes.UnsupportedFeature, "/preprocessor/hierarchy/with/value",
-                "with.value in a hierarchy is not supported: the engine never writes the constant", FhirConnectFeatures.WithValueCombination);
         }
 
         if (hierarchy.Fhir?.Path is not null)
