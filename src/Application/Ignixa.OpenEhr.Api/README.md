@@ -111,9 +111,12 @@ transaction under a database-wide lock, so concurrent deployers run one after an
 
 - `ApplySchemaOnStartup: true` applies the pending migrations once while the host starts, before the web server starts
   (it runs in `IHostedLifecycleService.StartingAsync`), so no request is served against an old schema. Stopping the
-  host while it starts cancels the deployment. A failure is logged at Error (never with the connection string;
-  SqlClient's message can name the server or user) and the host does not start. A database at a newer schema version
-  than this build fails startup the same way.
+  host while it starts cancels the deployment. A failure is logged at Error as a fixed message with the exception's
+  type and, for a `SqlException`, its error numbers (`... failed with Microsoft.Data.SqlClient.SqlException (SQL Server
+  error numbers: 53); ...`), never its message or stack (SqlClient's messages can name the server, database or user),
+  and the host fails to start with an `InvalidOperationException` of fixed text and no inner exception, since the host
+  logs whatever a starting service throws. A database at a newer schema version than this build fails startup the
+  same way.
 - With `false` (the default) the server never changes the schema: deploy it out of band, for example from a release
   step that calls `SchemaDeployer.DeployAsync`, with a principal allowed DDL that the server itself need not have.
 
