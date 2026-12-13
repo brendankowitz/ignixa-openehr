@@ -237,11 +237,14 @@ python test/conformance/run_cnf.py --report-only test/conformance/.work/<in-memo
   is the primary run, which the report's existing keys describe as before.
 - Each variant directory is validated exactly like the primary one (run.json schema 1.1, recorded inventory against
   its `output.xml`, runner checks) and classified with the same `named-exceptions.json`, before anything is written.
-  Its server commit must equal the primary's, ignoring a `-dirty` suffix; otherwise exit 2.
+  Both the primary and every variant must be clean server builds (a server commit ending in `-dirty` exits 2 with
+  "variant comparison requires clean server builds"), the server commits must be exactly equal, and the CNF
+  repository, commit and profile in each run.json must equal the primary's; otherwise exit 2.
 - The JSON gets an additive top-level `variants` array (only when `--variant` is given; every other key and
   `schemaVersion` `1.0` are unchanged). Each entry: `label` (`"<storage>, AQL <on|off>"`), `server` (same shape as the
-  top-level `server`), `summary` (same keys), `runnerChecks`, `identicalOutcomes`, and `differingTests` (`id`,
-  `primary`, `variant` outcome per test id that differs; `null` when the test is absent from that run).
+  top-level `server`), `cnf` (same shape as the top-level `cnf`), `summary` (same keys), `runnerChecks`,
+  `identicalOutcomes`, and `differingTests` (`id`, `primary`, `variant` outcome per test id that differs; `null` when
+  the test is absent from that run).
 - The Markdown gets a "Variant runs" section per variant: its configuration, runner checks and summary, then
   "Outcomes identical to the primary run." or the table of differing tests.
 - Exit code `1` also when any variant has a test with outcome `fail` or a runner check that did not pass.

@@ -44,8 +44,9 @@ def test_given_a_variant_when_its_entry_is_built_then_it_carries_the_variant_ser
 
     entry = variant_entry(report_of({"A": "PASS", "B": "FAIL"}), variant)
 
-    assert list(entry) == ["label", "server", "summary", "runnerChecks", "identicalOutcomes", "differingTests"]
+    assert list(entry) == ["label", "server", "cnf", "summary", "runnerChecks", "identicalOutcomes", "differingTests"]
     assert entry["server"] == variant["server"]
+    assert entry["cnf"] == variant["cnf"]
     assert list(entry["server"]) == list(report_of({"A": "PASS"})["server"])
     assert entry["summary"] == variant["summary"]
     assert entry["runnerChecks"] == variant["runnerChecks"]
@@ -85,10 +86,22 @@ def test_given_a_variant_from_another_server_commit_when_its_entry_is_built_then
 
 
 @pytest.mark.parametrize(("primary", "variant"), [("abc", "abc-dirty"), ("abc-dirty", "abc"), ("abc-dirty", "abc-dirty")])
-def test_given_commits_that_differ_only_by_the_dirty_suffix_when_compared_then_they_match(primary, variant):
-    entry = variant_entry(report_of({"A": "PASS"}, server_commit=primary), report_of({"A": "PASS"}, server_commit=variant))
+def test_given_a_dirty_server_build_on_either_side_when_compared_then_error(primary, variant):
+    with pytest.raises(ConformanceError, match="variant comparison requires clean server builds"):
+        variant_entry(report_of({"A": "PASS"}, server_commit=primary), report_of({"A": "PASS"}, server_commit=variant))
 
-    assert entry["identicalOutcomes"] is True
+
+@pytest.mark.parametrize(
+    "cnf",
+    [
+        {"cnf_repository": "https://github.com/someone/fork-of-CNF"},
+        {"cnf_commit": "0000000000000000000000000000000000000000"},
+        {"profile": "FULL"},
+    ],
+)
+def test_given_a_variant_of_another_cnf_repository_commit_or_profile_when_compared_then_error(cnf):
+    with pytest.raises(ConformanceError, match="CNF"):
+        variant_entry(report_of({"A": "PASS"}), report_of({"A": "PASS"}, **cnf))
 
 
 # --- the report document -----------------------------------------------------------------------------------------
@@ -239,11 +252,35 @@ def test_given_a_variant_from_another_server_commit_when_reported_then_exit_two_
     assert cli.written == []
 
 
-def test_given_a_variant_whose_dirty_commit_matches_when_reported_then_it_is_accepted(cli, tmp_path):
+@pytest.mark.parametrize(("primary_commit", "variant_commit"), [("c0ffee", "c0ffee-dirty"), ("c0ffee-dirty", "c0ffee")])
+def test_given_a_dirty_server_build_when_reported_with_a_variant_then_exit_two_and_nothing_written(
+    cli, tmp_path, capsys, primary_commit, variant_commit
+):
+    primary = stage_dir(tmp_path, "p", {"A": "PASS"}, server_commit=primary_commit)
+    variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer", server_commit=variant_commit)
+
+    assert cli("--report-only", primary, "--variant", variant) == 2
+    assert "variant comparison requires clean server builds" in capsys.readouterr().err
+    assert cli.written == []
+
+
+def test_given_a_variant_of_another_cnf_commit_when_reported_then_exit_two_and_nothing_written(cli, tmp_path, capsys):
     primary = stage_dir(tmp_path, "p", {"A": "PASS"})
-    variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer", server_commit="c0ffee-dirty")
+    variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer", cnf_commit="1" * 40)
+
+    assert cli("--report-only", primary, "--variant", variant) == 2
+    assert "CNF" in capsys.readouterr().err
+    assert cli.written == []
+
+
+def test_given_a_variant_when_reported_then_its_entry_carries_the_cnf_from_its_run_json(cli, tmp_path):
+    primary = stage_dir(tmp_path, "p", {"A": "PASS"})
+    variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer")
 
     assert cli("--report-only", primary, "--variant", variant) == 0
+    report = cli.written[0]
+    assert report["variants"][0]["cnf"] == json.loads((variant / "run.json").read_text(encoding="utf-8"))["cnf"]
+    assert report["variants"][0]["cnf"] == report["cnf"]
 
 
 def test_given_a_variant_with_old_metadata_when_reported_then_exit_two_and_nothing_written(cli, tmp_path, capsys):

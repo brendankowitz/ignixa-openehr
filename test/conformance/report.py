@@ -234,16 +234,29 @@ def serialise_json(report: dict) -> str:
 
 
 def variant_entry(primary: dict, variant: dict) -> dict:
-    """The `variants` entry for `variant`, a report of the same server build under another configuration (storage,
-    AQL), compared with `primary` per test id. A test present in only one run differs, with null on the other side.
+    """The `variants` entry for `variant`, a report of the same server build and CNF suite under another configuration
+    (storage, AQL), compared with `primary` per test id. A test present in only one run differs, with null on the
+    other side.
 
-    Raises ConformanceError when the server commits differ (ignoring a `-dirty` suffix): outcomes of two builds are
-    not comparable.
+    Raises ConformanceError, as outcomes would not be comparable, when either server build is dirty (a `-dirty`
+    commit cannot identify what ran), when the server commits differ, or when the CNF repository, commit or profile
+    differ.
     """
-    if _clean_commit(primary) != _clean_commit(variant):
+    commits = (primary["server"]["commit"], variant["server"]["commit"])
+    if any(commit.endswith(_DIRTY_SUFFIX) for commit in commits):
         raise ConformanceError(
-            f"Variant server commit {variant['server']['commit']} differs from the primary run's "
-            f"{primary['server']['commit']}; a variant must test the same server commit."
+            f"variant comparison requires clean server builds (primary {commits[0]}, variant {commits[1]})."
+        )
+    if commits[0] != commits[1]:
+        raise ConformanceError(
+            f"Variant server commit {commits[1]} differs from the primary run's {commits[0]}; "
+            "a variant must test the same server commit."
+        )
+    differing_cnf = [key for key in _CNF_IDENTITY if primary["cnf"][key] != variant["cnf"][key]]
+    if differing_cnf:
+        raise ConformanceError(
+            f"Variant CNF {', '.join(differing_cnf)} differs from the primary run's; a variant must run the same CNF "
+            "suite (repository, commit and profile)."
         )
     primary_outcomes, variant_outcomes = _outcomes(primary), _outcomes(variant)
     differing = [
@@ -254,6 +267,7 @@ def variant_entry(primary: dict, variant: dict) -> dict:
     return {
         "label": f"{variant['server']['storage']}, AQL {'on' if variant['server']['aqlEnabled'] else 'off'}",
         "server": variant["server"],
+        "cnf": variant["cnf"],
         "summary": variant["summary"],
         "runnerChecks": variant["runnerChecks"],
         "identicalOutcomes": not differing,
@@ -266,8 +280,8 @@ def with_variants(report: dict, variants: list[dict]) -> dict:
     return {**report, "variants": variants} if variants else report
 
 
-def _clean_commit(report: dict) -> str:
-    return report["server"]["commit"].removesuffix("-dirty")
+_DIRTY_SUFFIX = "-dirty"
+_CNF_IDENTITY = ("repository", "commit", "profile")
 
 
 def _outcomes(report: dict) -> dict[str, str]:
