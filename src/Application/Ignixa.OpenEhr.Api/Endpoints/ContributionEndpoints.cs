@@ -40,8 +40,7 @@ internal static class ContributionEndpoints
     }
 
     // POST: 201 with the contribution's Location and its uid as the ETag (the spec's ETag_CONTRIBUTION); the body follows
-    // Prefer. It has no If-Match, so a stale preceding version is 409 without an ETag; content that is not acceptable is
-    // 400 (CommitProblem).
+    // Prefer. It has no If-Match, so a stale preceding version is 409 without an ETag.
     private static async Task<IResult> CommitContributionAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
         HttpContext context,
