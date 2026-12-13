@@ -3,8 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Model;
 using Ignixa.OpenEhr.FhirConnect.Reading;
@@ -98,19 +96,34 @@ internal sealed partial class ToOpenEhrRun
 
         return condition.Operator switch
         {
-            ConditionOperator.OneOf => values.Any(value => IsCriterion(value, condition, at)),
-            ConditionOperator.NotOf => !values.Any(value => IsCriterion(value, condition, at)) && !_source.WorkSpent,
+            ConditionOperator.OneOf => AnyCriterion(values, condition, at) is true,
+            ConditionOperator.NotOf => AnyCriterion(values, condition, at) is false,
             ConditionOperator.Empty => values.Count == 0,
             ConditionOperator.NotEmpty => values.Count > 0,
             _ => values.Any(value => condition.Criteria.Any(criterion => R4Schema.MatchType([value.Element.InstanceType], criterion) is not null)),
         };
     }
 
-    // Whether a value's wire text is one of the criteria (ordinal). A complex element has no text and is never one.
-    private bool IsCriterion(SourceElement value, MappingCondition condition, SourceReadOrigin origin) =>
-        _source.ValueOf(value, origin)?.Value is JsonValue wire
-        && (wire.GetValueKind() == JsonValueKind.String ? wire.GetValue<string>() : wire.ToJsonString()) is var text
-        && condition.Criteria.Contains(text, StringComparer.Ordinal);
+    // Whether any value's wire text is one of the criteria (ordinal); a complex element has no text and is never one, and
+    // is decided without a copy. Null when the work budget is spent before an answer: the read stops there and the
+    // condition fails closed whatever the operator.
+    private bool? AnyCriterion(List<SourceElement> values, MappingCondition condition, SourceReadOrigin origin)
+    {
+        foreach (var value in values)
+        {
+            if (_source.PrimitiveText(value, origin) is { } text && condition.Criteria.Contains(text, StringComparer.Ordinal))
+            {
+                return true;
+            }
+
+            if (_source.WorkSpent)
+            {
+                return null;
+            }
+        }
+
+        return false;
+    }
 
     // Whether two view locations are on one line: the same element, or one an ancestor of the other.
     private static bool OnLine(string left, string right) =>

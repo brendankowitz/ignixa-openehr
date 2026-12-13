@@ -349,10 +349,12 @@ internal sealed partial class FhirSource
     }
 
     /// <summary>
-    /// Returns the wire form of a source element as <see cref="ValueOf(SourceElement)"/> does, after charging its copy to
-    /// the call's work budget before anything is copied: one step per JSON value of the fragment and its <c>_</c> sibling,
-    /// and one more per additional started KiB of each string. Null, and the first time reported as a
-    /// <c>mapping-limit</c>, when the budget cannot pay for it, so a large fragment read again and again is bounded too.
+    /// Returns the wire form of a source element as <see cref="ValueOf(SourceElement)"/> does, charging its copy to the
+    /// call's work budget as the fragment is measured, before anything is copied: one step per JSON value of the fragment
+    /// and its <c>_</c> sibling, and one more per additional started KiB of each string. The measurement stops at the
+    /// first step the budget cannot pay, so a fragment past it is never scanned to the end. Null, and the first time
+    /// reported as a <c>mapping-limit</c>, when the budget is or becomes spent, so a large fragment read again and again
+    /// is bounded too.
     /// </summary>
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
     internal FhirValue? ValueOf(SourceElement element, SourceReadOrigin origin)
@@ -362,24 +364,42 @@ internal sealed partial class FhirSource
             return null;
         }
 
-        return TrySpend(CopyCost(wire.Value) + CopyCost(wire.Sibling), DiagnosticPath(element), origin) ? ValueOf(element) : null;
+        return TryChargeCopy(wire.Value, element, origin) && TryChargeCopy(wire.Sibling, element, origin) ? ValueOf(element) : null;
+    }
+
+    /// <summary>
+    /// Returns the wire text of a primitive source element (a string as is, a number or boolean as written), charged
+    /// before it is read: one step, and one more per additional started KiB of a string. A complex element has no text:
+    /// null, decided without copying or measuring it. Null too when the budget is spent (see <see cref="WorkSpent"/>).
+    /// </summary>
+    /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
+    internal string? PrimitiveText(SourceElement element, SourceReadOrigin origin)
+    {
+        if (Locate(element.Element.Location)?.Value is not JsonValue wire)
+        {
+            return null;
+        }
+
+        var text = wire.GetValueKind() == System.Text.Json.JsonValueKind.String ? wire.GetValue<string>() : wire.ToJsonString();
+        return TrySpend(1 + ((Math.Max(text.Length, 1) - 1) / 512), DiagnosticPath(element), origin) ? text : null;
     }
 
     /// <summary>Gets whether the call's work budget is spent: nothing more is read or walked.</summary>
     internal bool WorkSpent => _work.Spent;
 
-    // The JSON values of a fragment (admission bounds it), plus one per additional started KiB of each string.
-    private static long CopyCost(JsonNode? node)
+    // Charges the copy of a fragment (admission bounds it) as it is measured: one step per JSON value, plus one per
+    // additional started KiB of each string. False, reported once, at the first step the budget cannot pay.
+    private bool TryChargeCopy(JsonNode? node, SourceElement element, SourceReadOrigin origin)
     {
-        long cost = 0;
         Stack<JsonNode?> pending = [];
         pending.Push(node);
         while (pending.TryPop(out var current))
         {
+            long cost;
             switch (current)
             {
                 case JsonObject members:
-                    cost++;
+                    cost = 1;
                     foreach (var (_, value) in members)
                     {
                         pending.Push(value);
@@ -387,7 +407,7 @@ internal sealed partial class FhirSource
 
                     break;
                 case JsonArray items:
-                    cost++;
+                    cost = 1;
                     foreach (var item in items)
                     {
                         pending.Push(item);
@@ -395,12 +415,19 @@ internal sealed partial class FhirSource
 
                     break;
                 case JsonValue value:
-                    cost += 1 + (value.GetValueKind() == System.Text.Json.JsonValueKind.String ? (value.GetValue<string>().Length - 1) / 512 : 0);
+                    cost = 1 + (value.GetValueKind() == System.Text.Json.JsonValueKind.String ? (Math.Max(value.GetValue<string>().Length, 1) - 1) / 512 : 0);
                     break;
+                default:
+                    continue;
+            }
+
+            if (!TrySpend(cost, DiagnosticPath(element), origin))
+            {
+                return false;
             }
         }
 
-        return cost;
+        return true;
     }
 
     /// <summary>

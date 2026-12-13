@@ -135,6 +135,29 @@ public class ToOpenEhrConditionTests
         Comments(result).ShouldBe(["Diastolic"]);
     }
 
+    [Fact]
+    public void GivenAMembershipConditionOverALargeComplexValueManyTimes_WhenConverted_ThenTheValueIsNeverCopiedAndLaterMappingsStillRun()
+    {
+        // 100 aligned components each read $resource.code, a CodeableConcept of 1,000 codings (about 4,000 JSON values):
+        // copying it per comparison would cost about 400,000 steps of the 250,000-step budget. A complex value is never a
+        // criterion, so it is decided without a copy and the budget is left for the mappings after it.
+        var codings = string.Join(",", Enumerable.Repeat("""{"system":"http://example.org/cs","code":"c","display":"d"}""", 1_000));
+        var components = string.Join(",", Enumerable.Repeat("""{"code":{"text":"x"}}""", 100));
+        var json = $$$"""{"resourceType":"Observation","status":"final","effectiveDateTime":"2024-03-01T10:00:00+01:00","code":{"text":"bp","coding":[{{{codings}}}]},"component":[{{{components}}}]}""";
+
+        var result = ToOpenEhrWalkTests.Run($$"""
+            - name: "gate"
+              with: { fhir: "$resource", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]" }
+              type: "NONE"
+              fhirCondition: { targetRoot: "$resource.component", targetAttribute: "$resource.code", operator: "one of", criteria: "x" }
+            - name: "after"
+              with: { fhir: "$resource.code.text", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]" }
+            """, json);
+
+        Comments(result).ShouldBe(["bp"], InboundHarness.Describe(result));
+        result.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.MappingLimit || issue.MappingName == "gate", InboundHarness.Describe(result));
+    }
+
     [Theory]
     [InlineData("Quantity", true)]
     [InlineData("QuantityType", true)]
