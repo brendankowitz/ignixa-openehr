@@ -27,17 +27,22 @@ internal sealed partial class OpenEhrValueAdmission
 
     /// <summary>
     /// Whether dropping a supplied member would change what the value asserts rather than only make it less specific
-    /// (coordinator ruling on review finding C1): a qualifier of an ordered or quantified value (a comparator, a normal
-    /// status or range, other reference ranges, an accuracy), a bound of an interval, or the content, location, character
-    /// set or integrity check of multimedia. Such a value is refused, not projected. Every other undeclared optional
-    /// member (for example a precision, an identifier's issuer, type or assigner, a unit system or display, a preferred
-    /// term, a text's formatting, or a member of a term mapping) is dropped: the template's author chose not to store it.
+    /// (coordinator rulings on review findings C1 and round-2 finding 1): a qualifier of an ordered or quantified value
+    /// (a comparator, a normal status or range, other reference ranges, an accuracy), a bound of an interval, the content,
+    /// location, character set or integrity check of multimedia, or a text's language. A text's language overrides the
+    /// language of its enclosing ENTRY or COMPOSITION, and that effective language is not known while staging (the
+    /// caller's construction context arrives only at the build, and a mapped <c>/language</c> may still replace it), so an
+    /// undeclared one always refuses the value, even one that would turn out to match (fail closed). Such a value is
+    /// refused, not projected. Every other undeclared optional member (for example a precision, an identifier's issuer,
+    /// type or assigner, a unit system or display, a preferred term, a text's formatting, or a member of a term mapping)
+    /// is dropped: the template's author chose not to store it.
     /// </summary>
     private static bool ChangesAssertion(RmTypeInfo owner, string name) =>
         (owner.Conforms("DV_ORDERED") && name is "normal_status" or "normal_range" or "other_reference_ranges")
         || (owner.Conforms("DV_QUANTIFIED") && name is "magnitude_status" or "accuracy" or "accuracy_is_percent")
         || (owner.Conforms("DV_INTERVAL") && name is "lower" or "upper")
-        || (owner.Conforms("DV_MULTIMEDIA") && name is "data" or "uri" or "charset" or "integrity_check" or "integrity_check_algorithm");
+        || (owner.Conforms("DV_MULTIMEDIA") && name is "data" or "uri" or "charset" or "integrity_check" or "integrity_check_algorithm")
+        || (owner.Conforms("DV_TEXT") && name is "language");
 
     // A shallow copy of the value with its changed members replaced (a dropped member by null).
     private static object Copy(RmTypeInfo type, object value, Dictionary<RmAttributeInfo, object?> changed)

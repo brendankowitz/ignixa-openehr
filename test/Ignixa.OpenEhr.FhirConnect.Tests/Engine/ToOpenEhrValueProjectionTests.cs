@@ -229,6 +229,30 @@ public class ToOpenEhrValueProjectionTests
         InboundHarness.ShouldNotDisclose(result, "SECRET");
     }
 
+    [Theory]
+    [InlineData("de")]
+    [InlineData("en")]
+    public void GivenANoteWithItsOwnLanguage_WhenItsTextConstraintDoesNotDeclareLanguage_ThenTheValueIsRefusedAtTheLanguage(string noteLanguage)
+    {
+        // The entry's language is English (the caller's context). A German "Gift" must not become an English one, and the
+        // effective entry language is not known while staging, so even a matching language refuses (fail closed).
+        var json = Observation.Replace(
+            "\"note\":[{\"text\":\"SECRET **note**\"}]",
+            $$$"""
+            "note":[{"text":"SECRET-Gift","_text":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/language","valueCode":"{{{noteLanguage}}}"}]}}]
+            """,
+            StringComparison.Ordinal);
+
+        var result = InboundHarness.Run(Repository(), Template, json);
+
+        InboundHarness.Value(result).Language!.CodeString.ShouldBe("en");
+        InboundHarness.Select(InboundHarness.Value(result), Plain + "/value").ShouldBeEmpty();
+        var refusal = Issues(result, "plain").ShouldHaveSingleItem(InboundHarness.Describe(result));
+        (refusal.Code, refusal.OpenEhrPath).ShouldBe((FhirConnectIssueCodes.TemplateConstraint, Plain + "/value/language"));
+        refusal.Message.ShouldBe("the template does not declare this member of the value, and dropping it would change what the value asserts, so the value is not mapped");
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+    }
+
     [Fact]
     public void GivenAnUndeclaredMandatoryContainer_WhenProjected_ThenItIsNotDroppedAndTheValueIsStillRefused()
     {

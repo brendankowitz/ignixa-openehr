@@ -119,7 +119,7 @@ public static class FhirConnectIssueCodes
     /// <c>DV_CODED_TEXT</c>'s <c>mappings</c>). The member is dropped before staging and the rest of the value is kept;
     /// one issue per dropped member, at its openEHR path, reported once the value is staged; fidelity Lossy (DECISION
     /// p11-value-projection). A member whose loss would change what the value asserts (a comparator, a normal range, an
-    /// accuracy, an interval bound, multimedia content) is never dropped: the value is refused with
+    /// accuracy, an interval bound, multimedia content, a text's language) is never dropped: the value is refused with
     /// <see cref="TemplateConstraint"/> at that member instead.
     /// </summary>
     public const string UndeclaredMember = "undeclared-member";
