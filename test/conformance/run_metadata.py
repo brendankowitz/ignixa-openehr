@@ -51,7 +51,7 @@ def load_run_metadata(path: Path) -> dict:
     except json.JSONDecodeError as error:
         raise ConformanceError(f"{path} is not valid JSON: {error}") from error
     if not isinstance(meta, dict) or meta.get("schemaVersion") != SCHEMA_VERSION:
-        raise ConformanceError(f"{path}: schemaVersion must be {SCHEMA_VERSION!r}.")
+        raise ConformanceError(f"{path}: run metadata predates schema 1; re-run the suite.")
     for section in _SECTIONS:
         if section not in meta:
             raise ConformanceError(f"{path}: section {section!r} is missing.")

@@ -96,7 +96,7 @@ def test_given_directory_suite_without_tests_when_run_then_nothing_is_assigned_t
 
 SEND_LINE = "send: b'POST /tenant/{n}/openehr/v1/ehr HTTP/1.1'"
 URLLIB3_LINE = 'http://127.0.0.1:8090 "GET /tenant/{n}/openehr/v1/ehr HTTP/1.1" 200 427'
-REST_JSON_LINE = '"url": "http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr/x"'
+REST_JSON_LINE = '{{"request": {{"method": "GET", "url": "http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr/x"}}}}'
 SESSION_LINE = "Creating Session using : alias=ethlocal, url=http://127.0.0.1:8090/tenant/{n}/openehr/v1, headers={{}}"
 
 
@@ -134,6 +134,87 @@ def test_given_leaf_without_requests_when_observed_then_it_is_still_known_as_a_l
 
     assert observation.leaves == {"S/a.robot", "S/b.robot"}
     assert "S/b.robot" not in observation.requests
+
+
+def test_given_passing_and_failing_leaves_when_observed_then_only_passing_ones_are_recorded_as_passing(tmp_path):
+    robot_root = tmp_path / "robot"
+    write(robot_root / "S" / "ok.robot", "*** Test Cases ***\nT\n    Log    x\n")
+    write(robot_root / "S" / "bad.robot", "*** Test Cases ***\nT\n    Fail    nope\n")
+    output = tmp_path / "o.xml"
+    robot_run(str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
+
+    observation = observe_requests(output, robot_root)
+
+    assert observation.passing == {"S/ok.robot"}
+
+
+REQUESTS_LIBRARY_LINE = "GET Request : url=http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr/x \n path_url=/tenant/{n}/openehr/v1/ehr/x"
+REST_OUTPUT_JSON = (
+    '{{"request": {{"method": "POST", "url": "http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr", "body": null}}, '
+    '"response": {{"status": 201, "body": {{"url": "http://elsewhere/tenant/99/x"}}}}}}'
+)
+
+
+def message_observation(tmp_path: Path, message: str) -> TenantObservation:
+    robot_root = tmp_path / "robot"
+    write(robot_root / "S" / "a.robot", "*** Test Cases ***\nT\n    Log    ${MESSAGE}\n")
+    output = tmp_path / "o.xml"
+    robot_run(
+        str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None,
+        variable=["MESSAGE:" + message.replace("\n", " ")],
+    )
+    return observe_requests(output, robot_root)
+
+
+def test_given_a_requestslibrary_request_message_when_observed_then_its_tenant_counts(tmp_path):
+    observation = message_observation(tmp_path, REQUESTS_LIBRARY_LINE.format(n=4))
+
+    assert observation.requests == {"S/a.robot": {4}}
+
+
+def test_given_a_restinstance_request_json_when_observed_then_only_the_request_url_counts(tmp_path):
+    observation = message_observation(tmp_path, REST_OUTPUT_JSON.format(n=5))
+
+    assert observation.requests == {"S/a.robot": {5}}  # the response body's tenant 99 is ignored
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Note: GET Request : url=http://h/tenant/9/openehr/v1/x",  # not at the start of the message
+        "see send: b'POST /tenant/9/openehr/v1/x",
+        'text http://h:1 "GET /tenant/9/openehr/v1/x HTTP/1.1" 200',
+        '{"response": {"url": "http://h/tenant/9/x"}}',  # not a request
+        '{"request": {"method": "GET"}, "note": "/tenant/9/"}',
+        "Creating Session using : alias=a, url=http://h/tenant/9/openehr/v1",
+        "GET /tenant/9/openehr/v1/ehr",
+    ],
+)
+def test_given_arbitrary_text_that_merely_mentions_a_tenant_when_observed_then_nothing_counts(tmp_path, message):
+    assert message_observation(tmp_path, message).requests == {}
+
+
+def test_given_a_passing_leaf_without_requests_when_checked_then_fail_naming_it():
+    observation = TenantObservation(
+        {"S/a.robot": {1}}, frozenset({"S/a.robot", "S/b.robot"}), frozenset({"S/a.robot", "S/b.robot"})
+    )
+
+    result = check_tenant_isolation({"S/a.robot": 1, "S/b.robot": 2}, observation)
+
+    assert result["status"] == "FAIL"
+    assert "S/b.robot" in result["detail"]
+    assert "passing" in result["detail"]
+
+
+def test_given_a_failing_leaf_without_requests_when_checked_then_it_stays_informational():
+    observation = TenantObservation(
+        {"S/a.robot": {1}}, frozenset({"S/a.robot", "S/b.robot"}), frozenset({"S/a.robot"})
+    )
+
+    result = check_tenant_isolation({"S/a.robot": 1, "S/b.robot": 2}, observation)
+
+    assert result["status"] == "PASS"
+    assert "S/b.robot" in result["detail"]
 
 
 def test_given_requests_only_to_assigned_tenants_when_checked_then_pass_and_silent_leaves_are_listed():

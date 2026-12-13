@@ -123,6 +123,8 @@ def main(argv: list[str]) -> int:
         return _fail(f"{type(error).__name__}: {error}" if not isinstance(error, SetupError) else str(error))
     except KeyboardInterrupt:
         return _fail("interrupted")
+    except Exception as error:  # noqa: BLE001 - any other setup or runner defect is exit 2, never exit 1 (test failures)
+        return _fail(f"unexpected {type(error).__name__}: {error}")
 
 
 def _fail(message: str) -> int:

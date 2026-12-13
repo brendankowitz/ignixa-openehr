@@ -57,12 +57,30 @@ def test_given_metadata_when_built_then_tenant_range_is_recorded():
     assert meta["tenants"] == {"firstId": 7001, "count": 3}
 
 
-def test_given_metadata_with_unsupported_schema_when_loaded_then_error(tmp_path):
+def test_given_metadata_with_unsupported_schema_when_loaded_then_error_says_to_rerun(tmp_path):
     path = tmp_path / "run.json"
     path.write_text(json.dumps({"schemaVersion": "9"}), encoding="utf-8")
 
-    with pytest.raises(ConformanceError, match="schemaVersion"):
+    with pytest.raises(ConformanceError, match="run metadata predates schema 1; re-run the suite"):
         load_run_metadata(path)
+
+
+def test_given_legacy_metadata_without_schema_version_when_loaded_then_error_says_to_rerun(tmp_path):
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps({"generatedAt": "x", "serverCommit": "abc", "suitesRun": ["I_EHR_SERVICE"]}), encoding="utf-8")
+
+    with pytest.raises(ConformanceError, match="run metadata predates schema 1; re-run the suite"):
+        load_run_metadata(path)
+
+
+def test_given_a_legacy_run_directory_when_report_only_is_run_then_exit_code_is_two(tmp_path, monkeypatch, capsys):
+    import run_cnf
+
+    (tmp_path / "run.json").write_text(json.dumps({"serverCommit": "abc"}), encoding="utf-8")
+    monkeypatch.setattr(run_cnf, "ensure_environment", lambda: None)
+
+    assert run_cnf.main(["--report-only", str(tmp_path)]) == 2
+    assert "re-run the suite" in capsys.readouterr().err
 
 
 def test_given_metadata_missing_a_section_when_loaded_then_error_names_it(tmp_path):

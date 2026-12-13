@@ -26,6 +26,25 @@ _BODY_MARKERS = re.compile(r"[{<\[]")
 _STATUS_LIST = re.compile(r"\[\d{3}(, \d{3})*\]")
 _BODY_OMITTED = "<body omitted>"
 _ELLIPSIS = "..."
+WITHHELD_MESSAGE = "Failure message withheld (not a recognised safe shape); see the Robot log."
+# Failure-message shapes that are safe to publish (anchored, no free text beyond short names). Extend only with a
+# shape that can carry no response body, identifier or token.
+_SAFE_SHAPES = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"\d{3} != \d{3}",
+        r"\d{3} is not one of \[\d{3}(, \d{3})*\]",
+        r"Expected property '[A-Za-z0-9_ .\[\]*$-]+' was not found\.",
+        r"DIFF DETECTED!",
+        r"Several failures occurred:",
+        r"Parent suite setup failed:",
+        r"Suite setup failed:",
+        r"Suite teardown failed:",
+        r"Placeholder - no impact on CI!",
+        r"No keyword with name '[^']{1,120}' found\.",
+        r"Resolving variable '\$\{[A-Za-z0-9_. ]+\}' failed: Variable '\$\{[A-Za-z0-9_ ]+\}' not found\.",
+    )
+)
 
 
 @dataclass(frozen=True)
@@ -69,7 +88,29 @@ def sanitise_message(raw: str) -> str:
     and the line truncated.
     """
     line = next((candidate.strip() for candidate in raw.splitlines() if candidate.strip()), "")
-    line = _cut_body(line)
+    return _redact(_cut_body(line))
+
+
+def publishable_message(raw: str) -> str:
+    """The message to publish: the first line if it fully matches a recognised safe shape, else a fixed text.
+
+    The shapes are anchored and carry no free text beyond short names, so no response body, identifier or token can
+    pass as one. The Robot-variable shape is matched on the raw line, before any brace cut. A kept message still goes
+    through token and identifier redaction. An empty message stays empty.
+    """
+    line = " ".join(next((candidate for candidate in raw.splitlines() if candidate.strip()), "").split())
+    if not line:
+        return ""
+    if any(shape.fullmatch(line) for shape in _SAFE_SHAPES):
+        return _redact(line)
+    return WITHHELD_MESSAGE
+
+
+def count_withheld(report: dict) -> int:
+    return sum(1 for suite in report["suites"] for test in suite["tests"] if test["message"] == WITHHELD_MESSAGE)
+
+
+def _redact(line: str) -> str:
     line = _AUTHORIZATION.sub("Authorization: <redacted>", line)
     line = _CREDENTIALS.sub(r"\1 <redacted>", line)
     line = _TOKEN_ASSIGNMENT.sub(r"\1=<redacted>", line)
@@ -236,7 +277,7 @@ def _suite_entry(
                 "robotStatus": test.status,
                 "outcome": outcome,
                 "exceptionId": exception.id if exception is not None else None,
-                "message": "" if test.status == "PASS" else sanitise_message(test.message),
+                "message": "" if test.status == "PASS" else publishable_message(test.message),
             }
         )
     return {"id": suite_id, "title": title, "summary": _summarise(entries), "tests": entries}

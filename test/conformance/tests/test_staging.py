@@ -172,27 +172,24 @@ def test_given_first_id_when_tenants_assigned_then_ids_start_there():
 
 
 def test_given_in_memory_storage_when_first_tenant_id_chosen_then_it_is_one():
-    assert first_tenant_id("InMemory", datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)) == 1
+    assert first_tenant_id("InMemory", 103) == 1
 
 
-def test_given_sql_server_storage_when_first_tenant_id_chosen_then_it_derives_from_epoch_minutes():
-    now = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
-    minutes = int(now.timestamp() // 60)
-
-    assert first_tenant_id("SqlServer", now) == (minutes % 1_000_000) * 1000 + 1
-
-
-def test_given_sql_server_runs_one_minute_apart_when_first_tenant_ids_chosen_then_their_ranges_do_not_overlap():
-    first = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
-    later = datetime(2026, 12, 14, 1, 1, tzinfo=timezone.utc)
-
-    assert first_tenant_id("SqlServer", later) - first_tenant_id("SqlServer", first) == 1000
+def test_given_sql_server_storage_when_first_tenant_id_chosen_then_it_comes_from_the_random_source_in_range():
+    assert first_tenant_id("SqlServer", 103, randbelow=lambda bound: 0) == 1_000_000
+    top = 2_000_000_000 - 103
+    assert first_tenant_id("SqlServer", 103, randbelow=lambda bound: bound - 1) == top
 
 
-def test_given_any_minute_when_sql_server_first_tenant_id_chosen_then_a_full_range_fits_in_an_int32():
-    latest = datetime.fromtimestamp(999_999 * 60, tz=timezone.utc)
+def test_given_the_real_random_source_when_many_bases_are_drawn_then_all_are_in_range_and_the_whole_range_fits():
+    bases = {first_tenant_id("SqlServer", 103) for _ in range(200)}
 
-    assert first_tenant_id("SqlServer", latest) + 999 < 2**31
+    assert all(1_000_000 <= base <= 2_000_000_000 - 103 for base in bases)
+    assert len(bases) > 1  # not a constant
+
+
+def test_given_sql_server_storage_when_first_tenant_id_chosen_then_the_whole_range_fits_in_an_int32():
+    assert first_tenant_id("SqlServer", 103, randbelow=lambda bound: bound - 1) + 102 < 2**31
 
 
 def test_given_instant_when_run_id_created_then_it_is_short_utc_and_sortable():

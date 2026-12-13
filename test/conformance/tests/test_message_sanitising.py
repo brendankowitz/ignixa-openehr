@@ -4,7 +4,9 @@ Order: cut bodies, redact tokens, replace identifiers, then collapse whitespace 
 line is ever considered.
 """
 
-from report import sanitise_message
+import pytest
+
+from report import WITHHELD_MESSAGE, count_withheld, publishable_message, sanitise_message
 
 UUID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
 
@@ -112,3 +114,72 @@ def test_given_message_of_exactly_300_characters_when_sanitised_then_it_is_uncha
 
 def test_given_empty_message_when_sanitised_then_result_is_empty():
     assert sanitise_message("") == ""
+
+
+# --- allow-list: only recognised safe shapes are published ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "400 != 201",
+        "201 is not one of [204]",
+        "422 is not one of [200, 201]",
+        "Expected property 'response body ehr_status uid value' was not found.",
+        "Expected property 'items[0].name.*' was not found.",
+        "DIFF DETECTED!",
+        "Several failures occurred:",
+        "Parent suite setup failed:",
+        "Suite setup failed:",
+        "Suite teardown failed:",
+        "Placeholder - no impact on CI!",
+        "No keyword with name 'Some Missing Keyword' found.",
+        "Resolving variable '${response.status}' failed: Variable '${response}' not found.",
+    ],
+)
+def test_given_a_recognised_safe_shape_when_published_then_it_is_kept_verbatim(message):
+    assert publishable_message(message) == message
+
+
+def test_given_a_safe_shape_on_the_first_line_when_published_then_later_lines_are_dropped():
+    assert publishable_message("Several failures occurred:\n\n1) secret cause") == "Several failures occurred:"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Expected 200 but got the patient record for John Smith",  # plain-text body
+        "token: abc",
+        "[200, 201, {",  # array body
+        '{"error": "x"}',
+        "<html>secret</html>",
+        "400 != 201 and more text",  # not anchored
+        "Expected property 'a{b}' was not found.",
+        "Resolving variable '${a}' failed: Variable '${b}' not found. extra",
+        "No keyword with name '" + "x" * 121 + "' found.",
+    ],
+)
+def test_given_an_unrecognised_shape_when_published_then_a_fixed_text_replaces_it(message):
+    assert publishable_message(message) == WITHHELD_MESSAGE
+
+
+def test_given_a_token_inside_a_safe_shape_when_published_then_it_is_still_redacted():
+    message = "No keyword with name 'Bearer abc.def' found."
+
+    assert publishable_message(message) == "No keyword with name 'Bearer <redacted>"
+
+
+def test_given_an_empty_message_when_published_then_it_stays_empty():
+    assert publishable_message("") == ""
+
+
+def test_given_a_uuid_inside_a_safe_shape_when_published_then_it_is_replaced():
+    message = f"No keyword with name '{UUID}' found."
+
+    assert publishable_message(message) == "No keyword with name '<uuid>' found."
+
+
+def test_given_withheld_messages_when_counted_then_only_the_fixed_text_counts():
+    report = {"suites": [{"tests": [{"message": WITHHELD_MESSAGE}, {"message": "400 != 201"}, {"message": WITHHELD_MESSAGE}]}]}
+
+    assert count_withheld(report) == 2

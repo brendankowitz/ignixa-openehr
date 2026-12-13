@@ -69,6 +69,10 @@ def test_given_venv_with_stale_requirements_when_environment_ensured_then_it_rei
         subprocess.CalledProcessError(1, "git"),
         FileNotFoundError("dotnet"),
         run_cnf.SetupError("pip failed"),
+        ValueError("bad value"),
+        KeyError("missing"),
+        TypeError("wrong type"),
+        RuntimeError("boom"),
     ],
 )
 def test_given_setup_failure_when_run_then_exit_code_is_two_with_a_message(monkeypatch, capsys, error):

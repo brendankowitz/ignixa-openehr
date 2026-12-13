@@ -52,7 +52,48 @@ def load(tmp_path: Path, **overrides) -> RunnerConfig:
     return load_config(write(tmp_path, config_document(**overrides)))
 
 
-def test_given_valid_config_when_loaded_then_values_are_available(tmp_path):
+def test_given_numeric_overlay_entry_when_loaded_then_error_names_the_key(tmp_path):
+    with pytest.raises(ConformanceError, match="overlays"):
+        load(tmp_path, overlays=["vendor/a", 5])
+
+
+def test_given_numeric_allowed_suite_when_loaded_then_error_names_the_key(tmp_path):
+    with pytest.raises(ConformanceError, match="allowedSuites"):
+        load(tmp_path, layoutShim={"allowedSuites": [7]})
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("port", "8090"),
+        ("port", True),
+        ("readyTimeoutSeconds", "120"),
+        ("systemId", 5),
+        ("storage", ["InMemory"]),
+        ("suites", {"id": "x"}),
+        ("suites", [{"id": 1, "title": "t"}]),
+        ("suites", ["I_EHR_SERVICE"]),
+        ("layoutShim", ["I_EHR_SERVICE"]),
+        ("compatibility", {"Api:X": 1}),
+        ("report", {"json": 1, "markdown": "m"}),
+        ("overlays", "vendor/a"),
+    ],
+)
+def test_given_a_value_of_the_wrong_type_when_loaded_then_error_names_the_key(tmp_path, key, value):
+    with pytest.raises(ConformanceError, match=key.split(".")[0]):
+        load(tmp_path, **{key: value})
+
+
+def test_given_non_object_top_level_when_loaded_then_error(tmp_path):
+    path = tmp_path / "conformance.json"
+    path.write_text("[1, 2]", encoding="utf-8")
+
+    with pytest.raises(ConformanceError, match="schemaVersion"):
+        load_config(path)
+
+
+def test_given_valid_config_when_loaded_then_overlays_are_a_tuple_of_strings(tmp_path):
+    assert load(tmp_path).overlays == ("vendor/openehr-cnf-templates", "vendor/openehr-cnf-compositions")
     config = load(tmp_path)
 
     assert config.port == 8090

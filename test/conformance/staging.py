@@ -7,16 +7,17 @@ run works on a copy under test/conformance/.work/<run-id>/.
 import filecmp
 import os
 import re
+import secrets
 import shutil
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
 from errors import ConformanceError
 
 WINDOWS_PATH_LIMIT = 250
-_TENANT_RANGES = 1_000_000
-_TENANT_RANGE_SIZE = 1000
+_MIN_SQL_TENANT_ID = 1_000_000
+_MAX_TENANT_ID = 2_000_000_000
 _TEST_CASES_HEADER = re.compile(r"^\*+\s*test\s+cases?\s*\**\s*$", re.IGNORECASE | re.MULTILINE)
 _ROBOT_SUFFIX = ".robot"
 _INIT_FILE = "__init__.robot"
@@ -30,17 +31,18 @@ def assign_tenants(leaf_files: Iterable[str], first_id: int = 1) -> dict[str, in
     return {path: tenant_id for tenant_id, path in enumerate(ordered, start=first_id)}
 
 
-def first_tenant_id(storage: str, now: datetime) -> int:
-    """First tenant id of a run: 1 for the in-memory store; unique per run (UTC minute) for persistent storage.
+def first_tenant_id(storage: str, tenant_count: int, randbelow: Callable[[int], int] = secrets.randbelow) -> int:
+    """First tenant id of a run: 1 for the in-memory store; random in [1,000,000, 2,000,000,000 - N] for SQL Server.
 
-    SQL Server keeps tenant data between runs and the runner never deletes data, so a re-used tenant id would see
-    the previous run's templates and EHRs. Each run takes 1000 ids: (epoch minutes mod 1,000,000) * 1000 + 1.
-    The largest id stays below 2**31, the range of the tenant id type.
+    SQL Server keeps tenant data between runs and the runner never deletes data, so a re-used tenant id would see an
+    earlier run's templates and EHRs. The range is drawn at random (not from the clock, which two runs could share)
+    and the runner checks that every tenant in it is empty before running; see check_tenants_empty. The largest id
+    stays below 2**31, the range of the tenant id type.
     """
     if storage != "SqlServer":
         return 1
-    epoch_minutes = int(now.astimezone(timezone.utc).timestamp() // 60)
-    return (epoch_minutes % _TENANT_RANGES) * _TENANT_RANGE_SIZE + 1
+    span = _MAX_TENANT_ID - tenant_count - _MIN_SQL_TENANT_ID + 1
+    return _MIN_SQL_TENANT_ID + randbelow(span)
 
 
 def find_leaf_files(robot_root: Path, suite_ids: Sequence[str]) -> list[str]:

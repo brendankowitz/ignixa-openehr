@@ -17,10 +17,10 @@ from conformance_config import RunnerConfig, apply_overrides, build_server_envir
 from errors import ConformanceError
 from layout_shim import ShimPlan, apply_layout_shim, plan_layout_shim
 from named_exceptions import NamedException, exception_tests_not_run, load_named_exceptions
-from report import CollectedTest, ReportInput, assemble_report, collect_tests, write_reports
+from report import CollectedTest, ReportInput, assemble_report, collect_tests, count_withheld, write_reports
 from robot_runner import results_dir, run_suite
 from run_metadata import build_run_metadata, load_run_metadata, report_input_from_metadata, suite_ids
-from runner_checks import check_tenant_zero_unreachable
+from runner_checks import check_tenant_zero_unreachable, check_tenants_empty
 from server import ServerProcess, build_web_project, locate_web_dll
 from staging import (
     assign_tenants,
@@ -83,8 +83,9 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
         raise ConformanceError(f"Run directory {stage} already exists; wait a second and retry.")
     robot_root, shim_plan = _stage(config, stage, shim_enabled=not args.no_layout_shim)
 
-    first_id = first_tenant_id(config.storage, now)
-    tenants = assign_tenants(find_leaf_files(robot_root, [suite.id for suite in config.suites]), first_id)
+    leaves = find_leaf_files(robot_root, [suite.id for suite in config.suites])
+    first_id = first_tenant_id(config.storage, len(leaves))
+    tenants = assign_tenants(leaves, first_id)
     server_url = f"http://127.0.0.1:{config.port}"
     base_urls = {
         file: server_url + config.base_path_template.replace("{tenantId}", str(tenant)) for file, tenant in tenants.items()
@@ -105,6 +106,9 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
     with ServerProcess(dll, settings, config.port, stage / "server.log") as server:
         server.wait_until_ready(config.base_path_template.replace("{tenantId}", str(first_id)) + "/", config.ready_timeout_seconds)
         _announce(f"Server ready on {server_url}")
+        if config.storage == "SqlServer":
+            check_tenants_empty(server_url, config.base_path_template, sorted(tenants.values()))
+            _announce(f"Tenant range {first_id}..{first_id + len(tenants) - 1} is empty")
         checks.append(check_tenant_zero_unreachable(server_url, config.base_path_template, first_id))
         environment = _robot_environment(config, stage, robot_root)
         for suite in config.suites:
@@ -243,6 +247,7 @@ def _print_summary(
         for message, count in failing.most_common(_TOP_MESSAGES):
             _announce(f"    {count} x {message}")
     _announce(f"TOTAL: {_counts(report['summary'])}")
+    _announce(f"Failure messages withheld (not a recognised safe shape): {count_withheld(report)}")
     for check in report["runnerChecks"]:
         _announce(f"runner check {check['id']}: {check['status']}")
     skipped = exception_tests_not_run(exceptions, suites_in_run)

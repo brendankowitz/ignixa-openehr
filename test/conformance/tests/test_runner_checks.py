@@ -7,7 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 import runner_checks
-from runner_checks import check_tenant_zero_unreachable
+from errors import ConformanceError
+from runner_checks import check_tenant_zero_unreachable, check_tenants_empty
 
 TEMPLATE = "/tenant/{tenantId}/openehr/v1"
 
@@ -101,3 +102,47 @@ def test_given_unreachable_server_when_checked_then_fail_with_the_error_class(mo
 
     assert result["status"] == "FAIL"
     assert "URLError" in result["detail"]
+
+
+# --- tenant range preflight (SQL Server) ------------------------------------------------------------------------
+
+
+def fetch_from(answers: dict[int, tuple[int, object]]):
+    requested = []
+
+    def fetch(url: str, path: str):
+        requested.append(path)
+        tenant = int(path.split("/")[2])
+        return answers.get(tenant, (200, []))
+
+    fetch.requested = requested
+    return fetch
+
+
+def test_given_empty_template_lists_when_range_is_checked_then_every_tenant_is_asked_at_the_template_list_route():
+    fetch = fetch_from({})
+
+    check_tenants_empty("http://h", TEMPLATE, [5001, 5002, 5003], fetch)
+
+    assert fetch.requested == [
+        "/tenant/5001/openehr/v1/definition/template/adl1.4",
+        "/tenant/5002/openehr/v1/definition/template/adl1.4",
+        "/tenant/5003/openehr/v1/definition/template/adl1.4",
+    ]
+
+
+def test_given_a_non_empty_list_when_range_is_checked_then_it_fails_with_the_dedicated_database_advice():
+    fetch = fetch_from({5002: (200, [{"template_id": "t"}])})
+
+    with pytest.raises(ConformanceError, match="tenant range not empty; use a dedicated empty database"):
+        check_tenants_empty("http://h", TEMPLATE, [5001, 5002], fetch)
+
+
+def test_given_a_non_list_answer_when_range_is_checked_then_it_fails():
+    with pytest.raises(ConformanceError, match="tenant range not empty"):
+        check_tenants_empty("http://h", TEMPLATE, [5001], fetch_from({5001: (200, {"x": 1})}))
+
+
+def test_given_an_error_status_when_range_is_checked_then_it_fails_naming_the_status_and_tenant():
+    with pytest.raises(ConformanceError, match=r"tenant 5001.*500"):
+        check_tenants_empty("http://h", TEMPLATE, [5001], fetch_from({5001: (500, None)}))

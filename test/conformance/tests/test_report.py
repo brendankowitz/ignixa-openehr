@@ -8,6 +8,7 @@ from robot import run as robot_run
 from errors import ConformanceError
 from named_exceptions import exception_tests_not_run
 from report import (
+    WITHHELD_MESSAGE,
     assemble_report,
     classify_outcome,
     collect_tests,
@@ -141,7 +142,15 @@ def test_given_failure_message_when_assembled_then_message_is_sanitised_and_empt
     report = assemble_report(report_input(suites=[("I_EHR_SERVICE", "EHR", tests)]), [])
 
     messages = [t["message"] for t in report["suites"][0]["tests"]]
-    assert messages == ["Got 400: <body omitted>", ""]
+    assert messages == [WITHHELD_MESSAGE, ""]
+
+
+def test_given_recognised_failure_message_when_assembled_then_it_is_published():
+    tests = [collected("I_EHR_SERVICE/a.robot::Fails", "FAIL", "409 != 201\nmore")]
+
+    report = assemble_report(report_input(suites=[("I_EHR_SERVICE", "EHR", tests)]), [])
+
+    assert report["suites"][0]["tests"][0]["message"] == "409 != 201"
 
 
 def test_given_report_when_assembled_then_top_level_schema_matches_the_agreed_shape():
@@ -194,7 +203,6 @@ def test_given_report_when_rendered_then_markdown_has_title_note_and_escaped_cel
     assert "test/conformance/run_cnf.py" in markdown
     assert "must not be edited by hand" in markdown
     assert "A \\| B" in markdown
-    assert "a \\| b" in markdown
     assert markdown.endswith("\n")
     assert "\r" not in markdown
 

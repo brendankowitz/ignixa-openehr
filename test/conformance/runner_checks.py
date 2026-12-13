@@ -1,11 +1,52 @@
-"""Runner check that needs no Robot: tenant zero is unreachable."""
+"""Checks that need no Robot: tenant zero is unreachable, and a SQL Server tenant range is empty."""
 
+import json
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Sequence
+
+from errors import ConformanceError
 
 TENANT_ZERO_CHECK_ID = "tenant-zero-unreachable"
 _FIXED_EHR_ID = "7d44b88c-4199-4bad-97dc-d78268e01398"
 _REQUEST_TIMEOUT_SECONDS = 15
+_TEMPLATE_LIST_ROUTE = "/definition/template/adl1.4"
+_RANGE_NOT_EMPTY = "tenant range not empty; use a dedicated empty database"
+
+
+def check_tenants_empty(
+    server_url: str,
+    base_path_template: str,
+    tenant_ids: Sequence[int],
+    get_json: Callable[[str, str], tuple[int, object]] | None = None,
+) -> None:
+    """Preflight for persistent storage: every tenant of the run must list no templates.
+
+    The runner never deletes data, so a tenant that already holds templates (a previous run, or any other use of the
+    database) would make the suites meaningless. Raises ConformanceError naming the first offending tenant.
+    """
+    fetch = get_json or request_json
+    for tenant_id in tenant_ids:
+        path = base_path_template.replace("{tenantId}", str(tenant_id)) + _TEMPLATE_LIST_ROUTE
+        status, body = fetch(server_url, path)
+        if status != 200:
+            raise ConformanceError(f"Preflight: GET for tenant {tenant_id} answered {status}, expected 200 and an empty list.")
+        if body != []:
+            raise ConformanceError(f"{_RANGE_NOT_EMPTY} (tenant {tenant_id} lists templates).")
+
+
+def request_json(server_url: str, path: str) -> tuple[int, object]:
+    """GET path as JSON: (status, parsed body); the body is None when the answer is not JSON."""
+    request = urllib.request.Request(server_url + path, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+            status, raw = response.status, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, None
+    try:
+        return status, json.loads(raw)
+    except ValueError:
+        return status, None
 
 
 def check_tenant_zero_unreachable(server_url: str, base_path_template: str, control_tenant_id: int = 1) -> dict:

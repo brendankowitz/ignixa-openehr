@@ -54,9 +54,9 @@ def load_config(path: Path) -> RunnerConfig:
     if not isinstance(document, dict) or document.get("schemaVersion") != SCHEMA_VERSION:
         raise ConformanceError(f"{path}: an object with schemaVersion {SCHEMA_VERSION!r} is required.")
 
-    suites = tuple(SuiteConfig(_text(s, "id"), _text(s, "title")) for s in _list(document, "suites"))
+    suites = _suite_configs(document)
     _check_suites(suites)
-    shim_allowed = frozenset(_list(_object(document, "layoutShim"), "allowedSuites"))
+    shim_allowed = frozenset(_string_list(_object(document, "layoutShim"), "allowedSuites", "layoutShim.allowedSuites"))
     unknown = shim_allowed - {suite.id for suite in suites}
     if unknown:
         raise ConformanceError(f"layoutShim.allowedSuites names unknown suites: {sorted(unknown)}.")
@@ -66,7 +66,7 @@ def load_config(path: Path) -> RunnerConfig:
         cnf_commit=_text(document, "cnfCommit"),
         profile=_text(document, "profile"),
         vendor_root=_text(document, "vendorRoot"),
-        overlays=tuple(_list(document, "overlays")),
+        overlays=tuple(_string_list(document, "overlays")),
         suites=suites,
         layout_shim_allowed_suites=shim_allowed,
         web_project=_text(document, "webProject"),
@@ -77,8 +77,8 @@ def load_config(path: Path) -> RunnerConfig:
         base_path_template=_text(document, "basePathTemplate"),
         named_exceptions=_text(document, "namedExceptions"),
         ready_timeout_seconds=_integer(document, "readyTimeoutSeconds"),
-        report_json=_text(report, "json"),
-        report_markdown=_text(report, "markdown"),
+        report_json=_text(report, "json", "report.json"),
+        report_markdown=_text(report, "markdown", "report.markdown"),
     )
     _validate(config)
     return config
@@ -196,11 +196,25 @@ def _list(source: dict, key: str) -> list:
     return value
 
 
-def _text(source: dict, key: str) -> str:
+def _text(source: dict, key: str, label: str | None = None) -> str:
     value = source.get(key) if isinstance(source, dict) else None
     if not isinstance(value, str) or not value.strip():
-        raise ConformanceError(f"Configuration key {key!r} must be a non-empty string.")
+        raise ConformanceError(f"Configuration key {label or key!r} must be a non-empty string.")
     return value
+
+
+def _string_list(source: dict, key: str, label: str | None = None) -> list[str]:
+    values = _list(source, key)
+    if not all(isinstance(value, str) and value.strip() for value in values):
+        raise ConformanceError(f"Configuration key {label or key!r} must be a list of non-empty strings.")
+    return values
+
+
+def _suite_configs(document: dict) -> tuple[SuiteConfig, ...]:
+    entries = _list(document, "suites")
+    if not all(isinstance(entry, dict) for entry in entries):
+        raise ConformanceError("Configuration key 'suites' must be a list of objects with 'id' and 'title'.")
+    return tuple(SuiteConfig(_text(e, "id", "suites[].id"), _text(e, "title", "suites[].title")) for e in entries)
 
 
 def _integer(source: dict, key: str) -> int:
