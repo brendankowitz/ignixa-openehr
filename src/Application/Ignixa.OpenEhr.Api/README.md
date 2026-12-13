@@ -51,12 +51,38 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `Authentication:TenantClaim` | Token claim type that lists the caller's tenants (default `tenant_id`). Required in `JwtBearer` mode. |
 
 - The whole `Kestrel:Limits` section is bound to Kestrel (body size, header sizes, HTTP/2 limits, ...).
-- Logging: `Microsoft.AspNetCore.Hosting.Diagnostics` is at `Warning` in `appsettings.json` (and so in every
-  environment, Development included). At `Information` it logs every request's full URL with its query string:
-  `GET /ehr?subject_id=` puts a patient identifier there, and `GET /query/aql` puts AQL query text and parameter
-  values there; the RESULT_SET's `_href` repeats the query string. Keep this category above `Information` where logs
-  are not cleared for patient or query data. OpenTelemetry's ASP.NET Core instrumentation redacts query string values
-  in `url.query` by default.
+- Logging request URIs: query strings carry patient and query data. `GET /ehr?subject_id=&subject_namespace=` puts a
+  patient identifier there, `GET /query/aql` the AQL query text and parameter values, and both `/query/aql` endpoints
+  accept `ehr_id` there; the RESULT_SET's `_href` repeats the query string. The Web host redacts them in code: its
+  `ILoggerFactory` (`Ignixa.OpenEhr.Web.Logging`) wraps the loggers of the framework categories that log them, so an
+  event is redacted before any level filter or provider (console, OpenTelemetry, any other) sees it. Configuration
+  chooses levels and providers, not the factory, so no setting (`Logging:LogLevel:*` at `Trace` included) brings the
+  query string back:
+  - `Microsoft.AspNetCore.Hosting.Diagnostics`, Request starting (event 1) and Request finished (event 2): the events
+    keep their level, event id, `{OriginalFormat}` and other properties; a non-empty `QueryString` becomes
+    `?[redacted]`, in the structured property and in the message. The message is then rendered from the template and
+    the redacted properties (a null value reads `(null)`, where the framework writes `-`). A request without a query
+    string is logged unchanged. The request scope (`RequestPath`, `RequestId`) carries no query string.
+  - `Microsoft.AspNetCore.Server.Kestrel.BadRequests`, `.Http2` and `.Http3`: when `Microsoft.AspNetCore.Server.Kestrel`
+    is enabled at `Information`, Kestrel's parser quotes the rejected request line, target or header, or HTTP/2 and
+    HTTP/3 `:path` (up to 128 bytes, query included), in the exception it logs, and the bad-request event (BadRequests
+    event 17) repeats that message as a property. Every string property is cut at its first single quote
+    (`Invalid request line: '[redacted]'`) and an exception whose text contains one is not logged with the event.
+  - With every category at `Trace`, the Web tests send these requests (and a request line Kestrel rejects) and check
+    every message, exception text, structured value and scope; no other category logs the query string. Paths are not
+    redacted: route values such as `/ehr/{ehr_id}` stay in request logs. Minimal API parameter binding logs a value it
+    cannot bind (`Microsoft.AspNetCore.Http.RequestDelegateFactory`, event 3, `Debug`), and no redaction covers it: the
+    endpoints read query parameters from `Request.Query` and bind none, and a new endpoint must keep it that way.
+  - `appsettings.json` keeps `Microsoft.AspNetCore` and `Microsoft.AspNetCore.Hosting.Diagnostics` at `Warning` as
+    defense in depth.
+- OpenTelemetry (F110): the host exports nothing unless `OTEL_EXPORTER_OTLP_ENDPOINT` is configured; then `UseOtlpExporter`
+  exports logs, metrics and traces over OTLP, and nothing else. Exported logs go through the redacting factory above.
+  On traces, ASP.NET Core instrumentation (OpenTelemetry.Instrumentation.AspNetCore 1.21.0) records `url.path` and
+  `url.query` with every query value replaced by `Redacted` (`?subject_id=Redacted&subject_namespace=Redacted`);
+  parameter names are kept, including AQL parameter names, which the client chooses. Setting
+  `OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION` to `true` disables that redaction; the
+  instrumentation reads it through the host configuration, so an environment variable, an `appsettings` key or a
+  command-line argument of that name would all do it. Operators must not set it.
 - Logging a database failure: SqlClient's messages can name the server, the database and the login (`Login failed for
   user '...'`), and an exception wrapping one often repeats its message. A request whose failure has a `DbException`
   anywhere in its chain (inner and aggregated exceptions included) is answered with the generic 500 and logged at Error
