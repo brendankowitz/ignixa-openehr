@@ -31,7 +31,10 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         {
             if (text.StartsWith('#'))
             {
-                _references.Add((reference, text[1..], origin, linked));
+                if (source?.Root.TryChargeReference(origin, "Reference.reference") != false)
+                {
+                    _references.Add((reference, text[1..], origin, linked));
+                }
             }
             else
             {
@@ -201,7 +204,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
 
             integrity.Apply(resource);
-            return integrity._commitments?.All(c => CommittedSecurityLabel.Preserved(c.Owner, c.Labels, issues)) != false;
+            return bundleEntry?.Root.Exhausted != true && integrity._commitments?.All(c => CommittedSecurityLabel.Preserved(c.Owner, c.Labels, issues)) != false;
         }
     }
 
@@ -321,7 +324,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 }
 
                 metadata.Apply(_root);
-                return true;
+                return !Exhausted;
             }
 
             void RejectWrapper()
@@ -397,7 +400,10 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
 
             _graph.Prune();
-            RemoveWrappers([.. _members.Where(member => member.State.Resource is null && member.Wrapper.Parent is not null).Select(member => member.Wrapper)]);
+            if (!Exhausted)
+            {
+                RemoveWrappers([.. _members.Where(member => member.State.Resource is null && member.Wrapper.Parent is not null).Select(member => member.Wrapper)]);
+            }
         }
 
         // One pass over Bundle.entry, however many wrappers go: removing them one by one from the front of the same
@@ -477,8 +483,14 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 }
             }
 
+            ReferenceRemovalBatch? drops = null;
             foreach (var (reference, fragment, origin, linked) in _references)
             {
+                if (bundleEntry?.Root.TryChargeReference(origin, "Reference.reference") == false)
+                {
+                    return changed;
+                }
+
                 if (fragment.Length != 0 && ids.Contains(fragment) && !duplicates.Contains(fragment) && (linked || !_ambiguous.Contains(fragment)))
                 {
                     continue;
@@ -494,8 +506,20 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                     continue; // R4 permits '#' in a contained resource to refer to its container.
                 }
 
-                issues.Add(WriteFailure.OmittedReference.ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
-                Remove(reference, resource);
+                drops ??= new ReferenceRemovalBatch(bundleEntry?.Root, issues, WriteFailure.OmittedReference);
+                if (!drops.TryAdd(reference, resource, origin, path))
+                {
+                    return changed;
+                }
+            }
+
+            if (drops is not null)
+            {
+                if (!drops.Apply())
+                {
+                    return changed;
+                }
+
                 changed = true;
             }
         }
@@ -645,44 +669,5 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         return (metadata || !R4Schema.IsPrimitive(field.Type) ? value is JsonObject : value is JsonValue)
             && FhirJson.HasContent(value);
-    }
-
-    internal static void Remove(JsonNode node, JsonObject resource)
-    {
-        while (node != resource && node.Parent is { } parent)
-        {
-            if (parent is JsonArray array)
-            {
-                if (array.Parent is JsonObject && array.GetPropertyName().StartsWith('_'))
-                {
-                    array[node.GetElementIndex()] = null; // Preserve alignment with the primitive value array.
-                    if (array.Any(item => item is not null))
-                    {
-                        return;
-                    }
-                }
-                else
-                {
-                    array.Remove(node);
-                    if (array.Count != 0)
-                    {
-                        return;
-                    }
-                }
-            }
-            else
-            {
-                var obj = (JsonObject)parent;
-                obj.Remove(node.GetPropertyName());
-                var emptyExtension = obj.Parent is JsonArray { Parent: JsonObject } siblings
-                    && siblings.GetPropertyName() is "extension" or "modifierExtension" && !HasExtensionContent(obj);
-                if (obj.Count != 0 && !emptyExtension && !(obj.Parent == resource["contained"] && obj.All(p => p.Key is "id" or "resourceType")))
-                {
-                    return;
-                }
-            }
-
-            node = parent;
-        }
     }
 }

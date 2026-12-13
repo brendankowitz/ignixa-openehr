@@ -30,13 +30,52 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     private int _entryCount;
 
+    // One account for collection, resolution (including rechecks), removal and array compaction
+    // across all namespaces. A later wave of omissions does not get a fresh allowance.
+    private const int MaxReferenceWork = 100_000;
+    private int _edgeWork;
+    internal int ArraySlotsVisited { get; private set; }
+
+    internal bool TryChargeReference(FhirWriteOrigin origin, string path)
+    {
+        if (!FitsReferenceBudget(origin, path, 1))
+        {
+            return false;
+        }
+
+        Root._edgeWork++;
+        return true;
+    }
+
+    internal bool FitsReferenceBudget(FhirWriteOrigin origin, string path, int units)
+    {
+        if (Exhausted)
+        {
+            return false;
+        }
+
+        if (units > MaxReferenceWork - Root._edgeWork - Root.ArraySlotsVisited)
+        {
+            issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld,
+                    $"Reference cleanup exceeds the {MaxReferenceWork}-unit work budget; the Bundle is withheld")
+                .ToIssue(FhirConnectIssueSeverity.Error, origin, path));
+            Root.CanPublish = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    // The entire scan fits before the first slot is touched. Account for the visits in the compaction loop.
+    internal void VisitArraySlot() => Root.ArraySlotsVisited++;
+
     // Register the identity for a slot already reserved by TryCharge. An ambiguous wrapper may use its slot
     // without registering any identity; its cleanup claims reserve their own slots.
     public Entry Register(string? type, string? id, BundleFullUrl? fullUrl) =>
         Track(new Entry(type, id, fullUrl, _admitted, issues, Root));
 
     /// <summary>
-    /// Gets whether the whole Bundle is already withheld (the entry budget or the claim limit was reached). Callers stop
+    /// Gets whether the whole Bundle is already withheld (an integrity budget or the claim limit was reached). Callers stop
     /// registering, admitting and traversing: nothing more can be published, and the index is known to be partial.
     /// </summary>
     public bool Exhausted => !Root.CanPublish;
@@ -152,6 +191,11 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 // Rebuild the edge lookup after losing a base or introducing a cleanup claim.
             }
 
+            if (Exhausted)
+            {
+                return;
+            }
+
             // A commitment can belong to a descendant rather than to the source of a dropped
             // edge. No surviving source is released on the strength of its pre-prune check.
             withheld = false;
@@ -159,6 +203,11 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             {
                 if (entry.Resource is not null && !entry.Recheck!())
                 {
+                    if (Exhausted)
+                    {
+                        return;
+                    }
+
                     entry.Withhold();
                     withheld = true;
                 }
@@ -187,6 +236,10 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             .Where(group => group.Value > 1).Select(group => group.Key).ToHashSet();
         _unresolved?.Clear();
         var incoming = ResolveEdges(known, uniqueBase).ToLookup(x => x.Key, x => (entry: x.Source, edge: x.Edge));
+        if (Exhausted)
+        {
+            return false; // ResolveEdges stopped early; do not use the incomplete lookup.
+        }
 
         // A dropped Reference may also be part of a source's committed label. Propagate newly withheld
         // identities until no more entries are lost; nothing is reinstated and sources need not precede targets.
@@ -206,18 +259,29 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 }
 
                 // Position all matching References before removing any enclosing Reference.
-                var drops = group.Select(edge => (edge, location: entry.Locate(edge.Reference, resource)))
-                    .Where(x => x.location.HasValue).ToList();
-                foreach (var (edge, location) in drops)
+                var drops = new ReferenceRemovalBatch(Root, issues, new WriteFailure(FhirConnectIssueCodes.UnresolvedReference,
+                    "Reference to a withheld Bundle entry was omitted"));
+                foreach (var edge in group)
                 {
-                    var (root, path) = location!.Value;
-                    issues.Add(new WriteFailure(FhirConnectIssueCodes.UnresolvedReference, "Reference to a withheld Bundle entry was omitted")
-                        .ToIssue(FhirConnectIssueSeverity.Warning, edge.Origin, path));
-                    LocalReferenceIntegrity.Remove(edge.Reference, root);
+                    if (entry.Locate(edge.Reference, resource) is { } location
+                        && !drops.TryAdd(edge.Reference, location.Root, edge.Origin, location.Path))
+                    {
+                        return false;
+                    }
                 }
 
-                if (drops.Count > 0 && !entry.Recheck!())
+                if (!drops.Apply())
                 {
+                    return false;
+                }
+
+                if (drops.Any && !entry.Recheck!())
+                {
+                    if (Exhausted)
+                    {
+                        return false;
+                    }
+
                     foreach (var key in entry.Keys())
                     {
                         surviving[key]--;
@@ -243,6 +307,11 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         {
             foreach (var edge in entry.References)
             {
+                if (!TryChargeReference(edge.Origin, "Reference.reference"))
+                {
+                    yield break;
+                }
+
                 var serviceBase = edge.ServiceBase ?? entry.ServiceBase ?? uniqueBase;
                 if (Entry.Resolve(edge.Text, serviceBase, known) is { } key && known.Contains(key))
                 {
@@ -291,7 +360,13 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
             LocalReferenceIntegrity.PathOf(reference, resource, out _) is { } path ? (resource, path) :
             WrapperRoot is { } root && LocalReferenceIntegrity.PathOf(reference, root, out _) is { } wrapperPath ? (root, wrapperPath) : null;
 
-        public void Record(JsonObject reference, string text, FhirWriteOrigin origin) => _direct.Add(new(reference, text, origin));
+        public void Record(JsonObject reference, string text, FhirWriteOrigin origin)
+        {
+            if (Root.TryChargeReference(origin, "Reference.reference"))
+            {
+                _direct.Add(new(reference, text, origin));
+            }
+        }
 
         public List<Edge> AttachNestedScope()
         {

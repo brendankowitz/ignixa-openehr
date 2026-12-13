@@ -608,6 +608,11 @@ public sealed class FhirTargetWriter
             }
         });
         var resource = numbering.EmitResource(_root, null, containedJson);
+        if (bundleEntry?.Root.Exhausted == true)
+        {
+            return null;
+        }
+
         if (containedJson.Count == 0)
         {
             resource.Remove("contained");
@@ -628,6 +633,11 @@ public sealed class FhirTargetWriter
         }
 
         var keep = CanRelease(bundlePruned: false);
+        if (bundleEntry?.Root.Exhausted == true)
+        {
+            return null;
+        }
+
         ReportContainedLabels(labels, moved: keep);
         if (keep && bundleEntry is not null)
         {
@@ -638,7 +648,13 @@ public sealed class FhirTargetWriter
 
         bool CanRelease(bool bundlePruned)
         {
-            if (integrity.Apply(resource) || bundlePruned)
+            var localPruned = integrity.Apply(resource);
+            if (bundleEntry?.Root.Exhausted == true)
+            {
+                return false;
+            }
+
+            if (localPruned || bundlePruned)
             {
                 integrity.TrimNumberedOrphans(resource);
             }

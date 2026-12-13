@@ -207,12 +207,12 @@ public sealed class FhirBundleBuilder
             ready.Add((entry, state));
         }
 
+        integrity.Prune();
         if (!integrity.CanPublish)
         {
             return bundle;
         }
 
-        integrity.Prune();
         var entries = new JsonArray();
         foreach (var (entry, state) in ready)
         {
