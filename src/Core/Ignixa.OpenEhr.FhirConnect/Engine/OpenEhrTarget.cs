@@ -129,6 +129,16 @@ internal sealed class OpenEhrTarget
 
             if (ManagedField(type.Logical, name, i, path) is { } field)
             {
+                // EVENT_CONTEXT is not LOCATABLE. Binding selects its route for construction, but the RM result has
+                // no node id to force the validator to test this alternative's construction-context values.
+                if (steps.Count == 1 && steps[0] is { Declaration.Children.Count: > 1 } context
+                    && (context.Constraint is not CComplexObject || Lower(context.Constraint.Occurrences) > 1 || context.Constraint.Children.Any(declaration =>
+                        declaration.MatchNegated is true || type.Logical.FindAttribute(declaration.RmAttributeName) is null
+                        || declaration.RmAttributeName is "start_time" or "setting" or "health_care_facility")))
+                {
+                    return Failure(FhirConnectIssueCodes.TemplateConstraint, "the selected context alternative has constraints that cannot be enforced on a managed write");
+                }
+
                 return terminal && segment.NodeId is null
                     ? Success(new OpenEhrTarget(path, OpenEhrTargetKind.Managed, steps.ToImmutable(), GenericName(attribute.RmTypeName), null, null, attribute, [], field))
                     : Failure(FhirConnectIssueCodes.UnsupportedConstruct, "a construction-context field is mapped whole, without predicates or members");

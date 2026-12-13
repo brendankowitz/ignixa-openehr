@@ -83,7 +83,7 @@ internal sealed class OpenEhrWritePlan
     // The claim on COMPOSITION.context when the template declares no node for it: the RM singleton is still one context.
     private readonly Node _rmContext = new(null, null, null, [], 0);
     private readonly List<Group> _groups = [];
-    private readonly Dictionary<ManagedContextField, Managed> _managed = [];
+    private readonly Dictionary<ManagedContextField, Terminal> _managed = [];
     private int _occurrences;
     private int _writes;
     private int _sequence;
@@ -222,39 +222,30 @@ internal sealed class OpenEhrWritePlan
         _groups.Add(group);
 
         // Values this group already counts as a producer of: two merged writes of one group to one value credit it once.
-        var credited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var credited = new HashSet<Terminal>();
         foreach (var write in staged)
         {
             // A merged write is one more producer of the value already staged: the value stays while any producer does.
             if (write.Merged)
             {
-                if (write.MergedInto is Terminal existing && credited.Add(existing))
+                if (write.MergedInto is { } existing && credited.Add(existing))
                 {
                     existing.Producers.Add(group);
                     existing.LiveProducers++;
                     group.Terminals.Add(existing);
                 }
-                else if (write.MergedInto is Managed managed && credited.Add(managed))
-                {
-                    managed.Producers.Add(group);
-                    managed.LiveProducers++;
-                    group.Managed.Add(write.Write.Target.Managed!.Value);
-                }
-
                 continue;
             }
 
+            var terminal = new Terminal(write.Node!, write.Attribute, write.Selector, write.Write.Value, write.Hint, group);
+            write.Node!.Terminals.Add(write.Attribute, terminal);
             if (write.Write.Target.Managed is { } field)
             {
-                _managed[field] = new Managed(write.Write.Value, group);
-                group.Managed.Add(field);
-                continue;
+                _managed.Add(field, terminal);
             }
 
-            var terminal = new Terminal(write.Node!, write.Attribute!, write.Selector!, write.Write.Value, write.Hint, group);
-            write.Node!.Terminals[write.Attribute!] = terminal;
             group.Terminals.Add(terminal);
-            for (var node = write.Node; node is not null; node = node.Parent)
+            for (var node = write.Node; node.Parent is not null; node = node.Parent)
             {
                 node.AddLive(1);
             }
@@ -441,15 +432,15 @@ internal sealed class OpenEhrWritePlan
                     }
 
                     var (contextKeys, contextOwners) = Keys(target.Steps, scope);
-                    return new Staged(write, null, null, null) { Route = target.Steps, Keys = contextKeys, Owners = contextOwners };
+                    return new Staged(write, target.LeafAttribute!.Name) { Route = target.Steps, Keys = contextKeys, Owners = contextOwners };
                 }
 
                 return Charge(1 + scope.Depth, out failure)
-                    ? new Staged(write, null, null, null) { RmContextOwner = scope.OwnerOfRoot() }
+                    ? new Staged(write, target.LeafAttribute!.Name) { RmContextOwner = scope.OwnerOfRoot() }
                     : null;
             }
 
-            return new Staged(write, null, null, null);
+            return new Staged(write, target.LeafAttribute!.Name);
         }
 
         var leaf = target;
@@ -493,7 +484,7 @@ internal sealed class OpenEhrWritePlan
         // The leaf's own node-id predicate selects its template alternative; replay must send it too.
         var attribute = leaf.LeafAttribute!.Name;
         var selector = leaf.Path.Segments[^1].NodeId is { } nodeId ? $"{attribute}[{nodeId.Value}]" : attribute;
-        return new Staged(write, leaf, hint, attribute) { Route = route, Keys = keys, Owners = owners, Selector = selector };
+        return new Staged(write, attribute) { Route = route, Keys = keys, Owners = owners, Selector = selector, Hint = hint };
     }
 
     // Charges planning work before it is done; past MaxWork nothing is charged and the write is refused with mapping-limit.
@@ -531,10 +522,9 @@ internal sealed class OpenEhrWritePlan
     {
         refusal = default;
         competing = null;
-        // A managed context field walks (and claims) the context route too, but writes no value on it.
-        foreach (var write in staged.Where(write => write.Leaf is not null || !write.Route.IsEmpty))
+        foreach (var write in staged)
         {
-            var node = _root;
+            var node = write.RmContextOwner is null ? _root : _rmContext;
             var route = write.Route;
             for (var i = 0; i < route.Length; i++)
             {
@@ -576,10 +566,7 @@ internal sealed class OpenEhrWritePlan
                 node = child;
             }
 
-            if (write.Leaf is not null)
-            {
-                write.Node = node;
-            }
+            write.Node = node;
         }
 
         foreach (var write in staged.Where(write => write.RmContextOwner is not null))
@@ -602,22 +589,15 @@ internal sealed class OpenEhrWritePlan
     {
         refusal = default;
 
-        // The first write of this group at each destination: a node's RM attribute, or a managed field.
-        var first = new Dictionary<(object Owner, string Attribute), Staged>();
+        var first = new Dictionary<(Node Owner, string Attribute), Staged>();
         foreach (var write in staged)
         {
-            var field = write.Write.Target.Managed;
-            var destination = field is { } managedField ? ((object)managedField, string.Empty) : (write.Node!, write.Attribute!);
-            object? committed = field is { } committedField ? _managed.GetValueOrDefault(committedField) : write.Node!.Terminals.GetValueOrDefault(write.Attribute!);
-            var existing = committed switch
-            {
-                Terminal terminal => terminal.Value,
-                Managed value => value.Value,
-                _ => first.GetValueOrDefault(destination)?.Write.Value,
-            };
+            var node = write.Node!;
+            var destination = (node, write.Attribute);
+            var committed = node.Terminals.GetValueOrDefault(write.Attribute);
+            var existing = committed?.Value ?? first.GetValueOrDefault(destination)?.Write.Value;
 
-            if (write.Node is { } element
-                && Exclusive(element, write.Attribute!).Any(excluded => element.Terminals.ContainsKey(excluded) || first.ContainsKey((element, excluded))))
+            if (Exclusive(node, write.Attribute).Any(excluded => node.Terminals.ContainsKey(excluded) || first.ContainsKey((node, excluded))))
             {
                 refusal = new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
                     "an ELEMENT takes either a value or a null flavour (with an optional null reason), and the other is already mapped");
@@ -729,24 +709,6 @@ internal sealed class OpenEhrWritePlan
                 }
             }
         }
-
-        foreach (var field in group.Managed)
-        {
-            _managed[field].LiveProducers--;
-        }
-
-        // A context member supplied only by this group's managed value is missing now: check the contexts again.
-        if (group.Managed.Contains(ManagedContextField.HealthCareFacility) && !IsLive(ManagedContextField.HealthCareFacility))
-        {
-            _buildWork += _occurrences;
-            foreach (var context in _root.Descendants().Where(node => node.Live > 0 && node.Step!.Type.Logical.Conforms("EVENT_CONTEXT")))
-            {
-                if (queued.Add(context))
-                {
-                    queue.Enqueue(context);
-                }
-            }
-        }
     }
 
     // The first member the RM or the template requires of a live occurrence that no live write supplies, as a path.
@@ -814,20 +776,16 @@ internal sealed class OpenEhrWritePlan
         return step.StructureHint is not null && !node.Terminals.Values.Any(terminal => terminal.Live && terminal.Hint is null) ? node.Path : null;
     }
 
-    // Members the builder supplies itself, or takes from the effective construction context: the caller's, as replaced
-    // by managed values that still have a live producer.
-    private bool Supplied(RmTypeInfo type, string name, ConstructionContext caller) =>
+    // Managed terminals count through LiveCount like other mapped fields; the caller can also supply a facility.
+    private static bool Supplied(RmTypeInfo type, string name, ConstructionContext caller) =>
         OpenEhrTarget.IsSetByConstruction(type, name)
         || (type.Conforms("ENTRY") && name == "encoding" && caller.DefaultEncoding is not null)
-        || (type.Conforms("EVENT_CONTEXT") && name == "health_care_facility"
-            && (caller.HealthCareFacility is not null || IsLive(ManagedContextField.HealthCareFacility)));
-
-    private bool IsLive(ManagedContextField field) => _managed.TryGetValue(field, out var managed) && managed.LiveProducers > 0;
+        || (type.Conforms("EVENT_CONTEXT") && name == "health_care_facility" && caller.HealthCareFacility is not null);
 
     private ConstructionContext Effective(ConstructionContext caller)
     {
         var context = caller;
-        foreach (var (field, managed) in _managed.Where(entry => entry.Value.LiveProducers > 0).OrderBy(entry => entry.Key))
+        foreach (var (field, managed) in _managed.Where(entry => entry.Value.Live).OrderBy(entry => entry.Key))
         {
             context = field switch
             {
@@ -879,9 +837,21 @@ internal sealed class OpenEhrWritePlan
         var terminals = node.Terminals.Values.Where(terminal => terminal.Live)
             .OrderBy(terminal => terminal.Hint is not null)
             .ThenBy(terminal => type is null ? 0 : IndexOf(type, terminal.Attribute));
+        OccurrenceHandle? handle = null;
         foreach (var terminal in terminals)
         {
-            node.Handle ??= builder.Bind(ArchetypePath.Parse(node.Path.Length == 0 ? "/" : node.Path).Path!, node.BindKey);
+            // Managed fields come from ConstructionContext, but a declared context still binds its selected route.
+            if (terminal.Selector is null && node.Parent is null)
+            {
+                continue;
+            }
+
+            handle ??= builder.Bind(ArchetypePath.Parse(node.Path.Length == 0 ? "/" : node.Path).Path!, node.BindKey);
+            if (terminal.Selector is null)
+            {
+                continue;
+            }
+
             var hint = terminal.Hint;
             if (hint is null && structureHint is not null)
             {
@@ -889,7 +859,7 @@ internal sealed class OpenEhrWritePlan
                 structureHint = null;
             }
 
-            builder.SetValue(node.Handle, ArchetypePath.Parse(terminal.Selector).Path!, terminal.Value, hint);
+            builder.SetValue(handle, ArchetypePath.Parse(terminal.Selector).Path!, terminal.Value, hint);
         }
 
         var children = node.Children.Where(child => child.Live > 0).ToList();
@@ -961,8 +931,6 @@ internal sealed class OpenEhrWritePlan
 
         /// <summary>The live writes at or below this node; a node without any is not constructed.</summary>
         public int Live { get; private set; }
-
-        public OccurrenceHandle? Handle { get; set; }
 
         /// <summary>
         /// The identity of the source occurrence that fills a singleton: its first owner, refined by later owners that
@@ -1044,14 +1012,14 @@ internal sealed class OpenEhrWritePlan
     }
 
     /// <summary>One staged value at an RM attribute of an occurrence; it lives while any group producing it does.</summary>
-    private sealed class Terminal(Node node, string attribute, string selector, object value, string? hint, Group group)
+    private sealed class Terminal(Node node, string attribute, string? selector, object value, string? hint, Group group)
     {
         public Node Node { get; } = node;
 
         public string Attribute { get; } = attribute;
 
-        /// <summary>The relative path replayed to the builder: the attribute with the node id that selected its template alternative, if any.</summary>
-        public string Selector { get; } = selector;
+        /// <summary>The relative path replayed to the builder, including its selector; null for a managed field.</summary>
+        public string? Selector { get; } = selector;
 
         public object Value { get; } = value;
 
@@ -1075,33 +1043,16 @@ internal sealed class OpenEhrWritePlan
 
         public List<Terminal> Terminals { get; } = [];
 
-        /// <summary>The construction-context fields this group produced a value for.</summary>
-        public List<ManagedContextField> Managed { get; } = [];
-
         public bool Dropped { get; set; }
     }
 
-    /// <summary>A mapped construction-context value; it applies while any group producing it does.</summary>
-    private sealed class Managed(object value, Group group)
-    {
-        public object Value { get; } = value;
-
-        public List<Group> Producers { get; } = [group];
-
-        /// <summary>The producers not omitted.</summary>
-        public int LiveProducers { get; set; } = 1;
-    }
-
-    private sealed class Staged(OpenEhrWrite write, OpenEhrTarget? leaf, string? hint, string? attribute)
+    private sealed class Staged(OpenEhrWrite write, string attribute)
     {
         public OpenEhrWrite Write { get; } = write;
 
-        /// <summary>The leaf written; null for a managed field.</summary>
-        public OpenEhrTarget? Leaf { get; } = leaf;
+        public string? Hint { get; init; }
 
-        public string? Hint { get; } = hint;
-
-        public string? Attribute { get; } = attribute;
+        public string Attribute { get; } = attribute;
 
         public string? Selector { get; init; }
 
@@ -1120,8 +1071,8 @@ internal sealed class OpenEhrWritePlan
 
         public bool Merged { get; set; }
 
-        /// <summary>The staged <see cref="Terminal"/> or <see cref="Managed"/> value a merged write repeats; null when it repeats one of its own group.</summary>
-        public object? MergedInto { get; set; }
+        /// <summary>The committed value a merged write repeats; null when it repeats one of its own group.</summary>
+        public Terminal? MergedInto { get; set; }
     }
 
     private readonly record struct Refusal(OpenEhrWrite Write, string Code, string Message);

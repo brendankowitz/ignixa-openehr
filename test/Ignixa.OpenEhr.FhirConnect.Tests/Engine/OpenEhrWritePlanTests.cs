@@ -23,6 +23,40 @@ public class OpenEhrWritePlanTests
 {
     private const string Marker = "PATIENT-MARKER-4711";
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenManagedOnlyContextMissingASelectedRequirement_WhenBuilt_ThenItsProducersAreDropped(bool merge)
+    {
+        var fixture = new PlanFixture(ContextAlternatives());
+        const string start = "/context[at0001]/start_time";
+        const string missing = "/context[at0001]/other_context";
+        fixture.Stage(10, (start, Time("2025-01-01T00:00:00Z"))).ShouldBeTrue();
+        if (merge)
+        {
+            fixture.Stage(11, (start, Time("2025-01-01T00:00:00Z")), ("/composer", new PartyIdentified { Name = "Lab" })).ShouldBeTrue();
+        }
+
+        var composition = fixture.Build();
+
+        composition.Context!.StartTime!.Value.ShouldBe("2024-01-02T03:04:05Z");
+        composition.Composer.ShouldBeOfType<PartySelf>();
+        fixture.Issues().ShouldBe(merge
+            ? [(FhirConnectIssueCodes.TemplateConstraint, 10, missing), (FhirConnectIssueCodes.TemplateConstraint, 11, missing)]
+            : [(FhirConnectIssueCodes.TemplateConstraint, 10, missing)]);
+    }
+
+    [Fact]
+    public void GivenContextAlternativesConstrainingAManagedValue_WhenResolved_ThenTheUnenforceableSelectionIsRefused()
+    {
+        var fixture = new PlanFixture(ContextAlternatives(prohibitSetting: true));
+        const string start = "/context[at0001]/start_time";
+
+        fixture.Plan.Resolve(Path(start), Origin(17)).ShouldBeNull();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 17, start)]);
+    }
+
     [Fact]
     public void GivenIncompatibleValuesNextToGoodSiblings_WhenBuilt_ThenOnlyTheIncompatibleWritesAreOmitted()
     {
@@ -751,16 +785,18 @@ public class OpenEhrWritePlanTests
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, PlanTemplate.AnalyteName)]);
     }
 
-    private static Templates.OperationalTemplate ContextAlternatives()
+    private static Templates.OperationalTemplate ContextAlternatives(bool prohibitSetting = false)
     {
         const string bounds = "<lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>0</lower><upper>1</upper>";
         static string Child(string type, string id, string attributes = "") =>
             $"<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{type}</rm_type_name><occurrences>{bounds}</occurrences><node_id>{id}</node_id>{attributes}</children>";
-        static string Single(string name, string children) =>
-            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name><existence>{bounds}</existence>{children}</attributes>";
+        static string Single(string name, string children, int lower = 0, int upper = 1) =>
+            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name><existence>" +
+            $"<lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>{lower}</lower><upper>{upper}</upper></existence>{children}</attributes>";
 
         var note = Child("ELEMENT", "at0004", Single("value", Child("DV_TEXT", string.Empty)));
-        var first = Child("EVENT_CONTEXT", "at0001", Single("other_context", Child("ITEM_SINGLE", "at0003", Single("item", note))));
+        var otherContext = Single("other_context", Child("ITEM_SINGLE", "at0003", Single("item", note)), lower: 1);
+        var first = Child("EVENT_CONTEXT", "at0001", prohibitSetting ? Single("setting", string.Empty, upper: 0) : otherContext);
         var xml = $"""
             <template xmlns="http://schemas.openehr.org/v1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
               <language><terminology_id><value>ISO_639-1</value></terminology_id><code_string>en</code_string></language>
