@@ -586,6 +586,53 @@ public sealed class QueryEndpointsTests
         _requests.ShouldBeEmpty();
     }
 
+    // A RESULT_SET carries patient data and an error answers a query: neither may be kept by a cache, whichever
+    // component answers (the handler, the content negotiation filter, or the exception middleware after a body over the
+    // limit).
+    [Fact]
+    public async Task GivenRows_WhenGetOrPost_ThenTheResponseIsNoStore()
+    {
+        await using OpenEhrFactory factory = Enabled(FakeAqlExecutor.Rows("a"));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage get = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/query/aql?q={EncodedQuery}");
+        using HttpResponseMessage post = await client.SendJsonAsync(HttpMethod.Post, "/tenant/1/openehr/v1/query/aql", $$"""{"q":"{{Query}}"}""");
+
+        get.StatusCode.ShouldBe(HttpStatusCode.OK);
+        post.StatusCode.ShouldBe(HttpStatusCode.OK);
+        get.Headers.GetValues("Cache-Control").ShouldBe(["no-store"]);
+        post.Headers.GetValues("Cache-Control").ShouldBe(["no-store"]);
+    }
+
+    [Theory]
+    [InlineData("GET", "/openehr/v1/query/aql", null, null, 400)]
+    [InlineData("POST", "/openehr/v1/query/aql", "[]", null, 400)]
+    [InlineData("GET", "/openehr/v1/query/aql?q=SELECT", null, "application/xml", 406)]
+    [InlineData("POST", "/openehr/v1/query/aql", "{\"q\":\"SELECT e/ehr_id/value AS id FROM EHR e\"}", null, 413)]
+    public async Task GivenAnError_WhenTheQueryRouteAnswers_ThenTheResponseIsNoStore(string method, string path, string? body, string? accept, int status)
+    {
+        await using OpenEhrFactory factory = Enabled(FakeAqlExecutor.Rows()).WithSetting("OpenEhr:Api:MaxJsonBodyBytes", "32");
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            new HttpMethod(method), path, body, accept is null ? [] : [Header("Accept", accept)]);
+
+        ((int)response.StatusCode).ShouldBe(status);
+        response.Headers.GetValues("Cache-Control").ShouldBe(["no-store"]);
+    }
+
+    [Fact]
+    public async Task GivenAqlEnabled_WhenAnotherRouteAnswers_ThenItIsNotMarkedNoStore()
+    {
+        await using OpenEhrFactory factory = Enabled();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendOptionsAsync("/openehr/v1");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Headers.Contains("Cache-Control").ShouldBeFalse();
+    }
+
     private OpenEhrFactory Enabled(FakeAqlExecutor? executor = null)
     {
         OpenEhrFactory factory = OpenEhrFactory.LocalDemo()

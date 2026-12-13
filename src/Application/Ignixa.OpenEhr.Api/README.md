@@ -405,6 +405,11 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
   reason); 404 the `ehr_id` EHR; 406 an `Accept` without JSON; 413 and 415 (`POST`); 501 the store executes no AQL;
   503 the store did not admit the query now (`The server cannot run the query now; retry later.`, `Retry-After: 1`).
   Every request carries the route's tenant to Medino (`ExecuteAqlQuery`).
+- **`Cache-Control: no-store`** on every answer of both endpoints, the RESULT_SET and every error alike, whichever
+  component writes it: the handler, the content negotiation filter (406, 415), authorization (401, 403, the unknown
+  tenant's 404) or the exception middleware (413, 500). The endpoints carry `OpenEhrNoStoreMetadata`; a step right
+  after routing sets the header when the response starts, so the exception middleware clearing a failed response's
+  headers does not drop it. An unmatched route (AQL disabled, a method other than `GET`/`POST`) is not marked.
 
 ### RESULT_SET
 

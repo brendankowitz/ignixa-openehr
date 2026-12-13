@@ -32,12 +32,12 @@ internal static class QueryEndpoints
     private const string QuerySegment = "query";
     private const string AqlSegment = "aql";
 
-    /// <summary>Maps <c>GET /query/aql</c> and <c>POST /query/aql</c>.</summary>
+    /// <summary>Maps <c>GET /query/aql</c> and <c>POST /query/aql</c>; every answer of either is <c>no-store</c>.</summary>
     public static void MapQueryEndpoints(this RouteGroupBuilder group)
     {
         string route = $"/{QuerySegment}/{AqlSegment}";
-        group.MapGet(route, ExecuteGetAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapPost(route, ExecutePostAsync).WithOpenEhrMediaTypes([Json], [Json]);
+        group.MapGet(route, ExecuteGetAsync).WithOpenEhrMediaTypes([], [Json]).WithMetadata(OpenEhrNoStoreMetadata.Instance);
+        group.MapPost(route, ExecutePostAsync).WithOpenEhrMediaTypes([Json], [Json]).WithMetadata(OpenEhrNoStoreMetadata.Instance);
     }
 
     // The query string carries the request; the RESULT_SET's _href is the request's path and query under the openEHR base

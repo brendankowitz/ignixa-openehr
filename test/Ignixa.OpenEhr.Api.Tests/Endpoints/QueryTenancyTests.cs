@@ -82,6 +82,8 @@ public sealed class QueryTenancyTests
 
         await anonymous.ShouldBeOpenEhrErrorAsync(401);
         await otherTenant.ShouldBeOpenEhrErrorAsync(403);
+        anonymous.Headers.GetValues("Cache-Control").ShouldBe(["no-store"]);
+        otherTenant.Headers.GetValues("Cache-Control").ShouldBe(["no-store"]);
         requests.ShouldBeEmpty();
     }
 
