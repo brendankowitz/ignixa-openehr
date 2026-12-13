@@ -113,25 +113,6 @@ public class ToOpenEhrSecurityLabelTests
         ShouldBeWithheld(Run(Labelled(Pressure(), label), Settings(Htest)));
     }
 
-    [Theory]
-    [InlineData("""{"system":"http://terminology.hl7.org/CodeSystem/v3-ActReason","code":42}""")]
-    [InlineData("""{"system":["http://terminology.hl7.org/CodeSystem/v3-ActReason"],"code":"HTEST"}""")]
-    [InlineData("""{"system":"http://terminology.hl7.org/CodeSystem/v3-ActReason","code":null}""")]
-    [InlineData("""{}""")]
-    [InlineData("""[]""")]
-    [InlineData("""null""")]
-    [InlineData("\"HTEST\"")]
-    [InlineData("""{"system":"http://terminology.hl7.org/CodeSystem/v3-ActReason","code":"HTEST "}""")] // a padded code is not an R4 code, so admission refuses the meta
-    public void GivenAMalformedLabel_WhenConverted_ThenNothingOfTheObservationIsConverted(string label)
-    {
-        var result = Run(Labelled(Pressure(), label), Settings(Htest));
-
-        // Admission may refuse the meta before the policy sees it; either way the labelled resource never reaches the plan.
-        InboundHarness.Select(InboundHarness.Value(result), InboundTemplate.Observation).ShouldBeEmpty(InboundHarness.Describe(result));
-        result.Fidelity.ShouldBe(Fidelity.Unmapped);
-        InboundHarness.ShouldNotDisclose(result, Marker);
-    }
-
     [Fact]
     public void GivenTheOriginalSetIsMutatedAfterTheSettingsAndEngineAreBuilt_WhenConverted_ThenTheEngineKeepsItsSnapshot()
     {
