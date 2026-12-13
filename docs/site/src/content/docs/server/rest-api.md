@@ -147,9 +147,11 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   is 400.
 - **`POST /contribution`** takes the spec's `NewContribution` (an optional `uid`, `versions` and `audit`) and commits it
   all or nothing. At most `OpenEhr:Api:MaxContributionVersions` versions (500 by default). Each version's
-  `commit_audit.change_type` decides its operation and is required. A uid already used in the tenant, a stale
-  `preceding_version_uid` or an EHR that is not modifiable is 409 without an `ETag`; a request error is 400 and a content
-  error 422, each error prefixed with its `versions[i]`. `signature` and non-empty `attestations` are refused (400).
+  `commit_audit.change_type` decides its operation and is required. A uid already used in the tenant or a stale
+  `preceding_version_uid` is 409 without an `ETag`, as is a contribution that writes a COMPOSITION to an EHR that is not
+  modifiable; one that writes only the EHR_STATUS is allowed, since `is_modifiable` does not govern the EHR_STATUS. A
+  request error is 400 and a content error 422, each error prefixed with its `versions[i]`. `signature` and non-empty
+  `attestations` are refused (400).
 - **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
   `archetype_details.template_id` names, which the tenant must have provisioned. Any finding, `unsupported-constraint`
   included, is 422 and nothing is committed. Findings are reported as fixed sentences with RM paths, never quoting
