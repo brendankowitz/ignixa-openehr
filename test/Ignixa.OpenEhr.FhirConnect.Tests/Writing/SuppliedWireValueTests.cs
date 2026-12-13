@@ -3,7 +3,10 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
@@ -17,6 +20,54 @@ public class SuppliedWireValueTests
     private const string TargetUrl = "urn:uuid:6f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b";
 
     private readonly WriterSession _session = new();
+
+    [Theory]
+    [InlineData("subject")]
+    [InlineData("id")]
+    public void GivenAnOpaqueValue_WhenCheckingTheEntryAndItsClaims_ThenItsMembersAreNeverRead(string field)
+    {
+        var reads = 0;
+        var opaque = Enumerable.Repeat(1, 1).Select(value => { reads++; return value; });
+        var resource = new JsonObject { ["resourceType"] = "Observation", [field] = JsonValue.Create(opaque) };
+        var builder = new FhirBundleBuilder(_session.Issues);
+        builder.AddEntry(resource, WriterSession.Origin);
+
+        builder.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        reads.ShouldBe(0);
+        _session.Issues.Select(i => i.Code).ShouldBe(field == "id"
+            ? [FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.ResourceWithheld] : [FhirConnectIssueCodes.FhirSchema]);
+    }
+
+    [Fact]
+    public void GivenKnownScalarsWithACallerConverter_WhenAdding_ThenOnlyTheirUnderlyingValuesArePublished()
+    {
+        var converter = new CountingStringConverter();
+        var options = new JsonSerializerOptions { TypeInfoResolver = new DefaultJsonTypeInfoResolver(), Converters = { converter } };
+        var info = (JsonTypeInfo<string>)options.GetTypeInfo(typeof(string));
+        var builder = new FhirBundleBuilder(_session.Issues);
+        builder.AddEntry(new JsonObject
+        {
+            ["resourceType"] = JsonValue.Create("Observation", info),
+            ["status"] = JsonValue.Create("final", info),
+        }, WriterSession.Origin);
+
+        converter.Writes.ShouldBe(0);
+        builder.Build()["entry"]![0]!["resource"].ShouldBeJson("""{"resourceType":"Observation","status":"final"}""");
+        _session.Issues.ShouldBeEmpty();
+    }
+
+    private sealed class CountingStringConverter : JsonConverter<string>
+    {
+        public int Writes { get; private set; }
+
+        public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetString();
+
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+        {
+            Writes++;
+            writer.WriteStringValue(value);
+        }
+    }
 
     [Theory]
     [InlineData(false)]

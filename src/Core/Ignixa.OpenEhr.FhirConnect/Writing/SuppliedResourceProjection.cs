@@ -40,7 +40,7 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
                 : LocalReferenceIntegrity.StringField(input, "resourceType");
             if (type is null || !R4Schema.IsConcreteResource(type))
             {
-                return (JsonObject)input.DeepClone(); // Admission rejects an unknown/missing resource type.
+                return SuppliedWireCheck.CopyWireNode(input).AsObject(); // Admission rejects an unknown/missing resource type.
             }
 
             definition = path = type;
@@ -88,7 +88,7 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
         {
             if (resource && key == "resourceType")
             {
-                projected = value?.DeepClone();
+                projected = value is null ? null : SuppliedWireCheck.CopyWireNode(value);
                 return true;
             }
 
@@ -132,12 +132,7 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
         emptied = false;
         if (value is JsonValue scalar)
         {
-            // A CLR-backed value (a Uri, a date, a number, an object) is read in its wire form, exactly as it will be
-            // published, so admission, reference collection and label checks treat it like the same parsed JSON.
-            // Parsed values and CLR strings already read as such. Unfit has bounded what serializing it can open.
-            value = scalar.TryGetValue<JsonElement>(out _) || scalar.TryGetValue<string>(out _)
-                ? scalar.DeepClone()
-                : JsonNode.Parse(scalar.ToJsonString());
+            value = SuppliedWireCheck.CopyWireNode(scalar);
         }
 
         if (value is JsonObject obj)

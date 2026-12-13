@@ -6,6 +6,7 @@
 using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
@@ -23,6 +24,26 @@ internal static class SuppliedWireCheck
 
     // The writer's default depth limit: recovering claims writes through the whole entry, recursively for programmatic nodes.
     private const int MaxClaimRecoveryDepth = 1000;
+
+    // JsonObject/JsonArray.WriteTo forward these options to their materialized children and stream unexpanded
+    // JsonElements directly. A customized JsonValue must obtain its converter here, not from caller metadata.
+    private static readonly JsonSerializerOptions WireOptions = new() { TypeInfoResolver = new ScalarResolver() };
+
+    private sealed class ScalarResolver : IJsonTypeInfoResolver
+    {
+        private readonly DefaultJsonTypeInfoResolver _builtIns = new();
+
+        public JsonTypeInfo? GetTypeInfo(Type type, JsonSerializerOptions options)
+        {
+            var scalar = Nullable.GetUnderlyingType(type) ?? type;
+            return !scalar.IsEnum && Type.GetTypeCode(scalar) is >= TypeCode.Boolean and <= TypeCode.String
+                || scalar == typeof(Uri) || scalar == typeof(Guid) || scalar == typeof(Version)
+                || scalar == typeof(DateOnly) || scalar == typeof(TimeOnly) || scalar == typeof(DateTimeOffset)
+                || scalar == typeof(TimeSpan) || scalar == typeof(Half) || scalar == typeof(Int128)
+                || scalar == typeof(UInt128) || scalar == typeof(JsonElement)
+                ? _builtIns.GetTypeInfo(type, options) : null;
+        }
+    }
 
     /// <summary>
     /// Returns why a supplied resource cannot be published as a top-level Bundle entry, or null.
@@ -55,7 +76,7 @@ internal static class SuppliedWireCheck
         using var writer = new Utf8JsonWriter(sink, new JsonWriterOptions { MaxDepth = MaxClaimRecoveryDepth });
         try
         {
-            resource.WriteTo(writer);
+            resource.WriteTo(writer, WireOptions);
             writer.Flush();
             return sink.Written <= MaxSuppliedJsonBytes;
         }
@@ -85,7 +106,19 @@ internal static class SuppliedWireCheck
 
         try
         {
-            if (scalar.TryGetValue<JsonElement>(out var element))
+            var parsed = scalar.TryGetValue<JsonElement>(out var element);
+            if (!parsed && PrimitiveText.IsNonFiniteNumber(scalar))
+            {
+                return true; // A number, not text, though it has no wire form either.
+            }
+
+            // RootReadable may have stopped at a refused CLR sibling before it reached this claim.
+            if (Write(scalar, MaxClaimRecoveryDepth) is not null)
+            {
+                return false;
+            }
+
+            if (parsed)
             {
                 text = element.ValueKind == JsonValueKind.String ? element.GetString() : null;
                 return true;
@@ -101,16 +134,7 @@ internal static class SuppliedWireCheck
                 return false; // A lone surrogate is written as U+FFFD, a different text.
             }
 
-            if (PrimitiveText.IsNonFiniteNumber(scalar))
-            {
-                return true; // A number, not text, though it has no wire form either.
-            }
-
-            if (scalar.GetValueKind() == JsonValueKind.String)
-            {
-                text = JsonNode.Parse(scalar.ToJsonString())!.GetValue<string>();
-            }
-
+            CopyWireNode(scalar).AsValue().TryGetValue(out text);
             return true;
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
@@ -118,6 +142,26 @@ internal static class SuppliedWireCheck
             text = null;
             return false;
         }
+    }
+
+    // Never DeepClone a caller's customized JsonValue: cloning also runs its converter. Keep the common parsed
+    // scalar and CLR string paths cheap; normalize anything else with the same options that measured it.
+    public static JsonNode CopyWireNode(JsonNode node)
+    {
+        if (node is JsonValue scalar)
+        {
+            if (scalar.TryGetValue<JsonElement>(out var element))
+            {
+                return JsonValue.Create(element.Clone())!;
+            }
+
+            if (scalar.TryGetValue<string>(out var text))
+            {
+                return JsonValue.Create(text);
+            }
+        }
+
+        return JsonNode.Parse(node.ToJsonString(WireOptions))!;
     }
 
     private static WriteFailure? Check(JsonObject resource)
@@ -183,7 +227,7 @@ internal static class SuppliedWireCheck
             try
             {
                 _ = element.ValueKind == JsonValueKind.String ? element.GetString() : null; // Refuses an escaped lone surrogate.
-                return true;
+                return element.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array);
             }
             catch (InvalidOperationException)
             {
@@ -196,22 +240,7 @@ internal static class SuppliedWireCheck
             return PrimitiveText.IsWellFormedUtf16(text);
         }
 
-        if ((scalar.TryGetValue<char>(out var character) && char.IsSurrogate(character)) || PrimitiveText.IsNonFiniteNumber(scalar))
-        {
-            return false;
-        }
-
-        // A CLR value that serializes as an object or array is opaque: its members are written by the serializer
-        // (a lone surrogate silently becoming U+FFFD, for one), so what it publishes cannot be shown to be what the
-        // caller holds. Supported scalars (numbers, booleans, Uri, dates) and explicit JsonObject/JsonArray trees stay.
-        try
-        {
-            return scalar.GetValueKind() is not (JsonValueKind.Object or JsonValueKind.Array);
-        }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
-        {
-            return false;
-        }
+        return !(scalar.TryGetValue<char>(out var character) && char.IsSurrogate(character));
     }
 
     // Writes the value with System.Text.Json's default writer (non-ASCII and HTML-sensitive characters escaped), at most
@@ -223,7 +252,7 @@ internal static class SuppliedWireCheck
         using var writer = new Utf8JsonWriter(sink, new JsonWriterOptions { MaxDepth = maxDepth });
         try
         {
-            node.WriteTo(writer);
+            node.WriteTo(writer, WireOptions);
             writer.Flush();
             return sink.Written > MaxSuppliedJsonBytes ? WriteFailure.SuppliedTooLarge : null;
         }
