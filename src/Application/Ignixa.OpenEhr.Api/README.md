@@ -612,8 +612,11 @@ parses client XML answers the client's errors itself (template upload: the Appli
   `query_parameters` only), so it is 400 like any unknown attribute; the spec's query docs give `ehr_id` to every
   query request as a query parameter or the `openehr-ehr-id` header, which both endpoints read.
 - `GET /query/aql`: parameter values are strings (the query string has no types); `q`, `offset`, `fetch` and
-  `ehr_id` cannot be AQL parameter names there; and keys are compared case-insensitively, as ASP.NET Core's query
-  collection does, so `Q` is `q` and two keys differing only in case are one parameter given twice (400).
+  `ehr_id` cannot be AQL parameter names there. The reserved names are recognised case-insensitively, and so is a
+  repeated key, because ASP.NET Core's query collection groups keys case-insensitively: `Q` is `q`, and two keys
+  differing only in case are one parameter given twice (400). Binding is not: a parameter binds the `$name` it spells
+  exactly (ordinal, case-sensitive), on `GET` and in `POST`'s `query_parameters` alike, so `?P=1` does not bind `$p`
+  and, with the SQL Server store, a query that uses `$p` is then refused as not executable (400).
 - The query `200` carries no `ETag` (the spec's `200_Query` describes one identifying the RESULT_SET; results are not
   cached or addressable). A query the SQL command timeout stops is not the spec's `408`: the executor reports no
   timeout outcome, so it is the generic 500 (follow-up in the data layer).
