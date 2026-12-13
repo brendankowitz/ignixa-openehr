@@ -26,7 +26,7 @@ def test_given_malformed_output_when_read_by_any_consumer_then_conformance_error
     output.write_text("not xml at all", encoding="utf-8")
     readers = {
         "collect": lambda: collect_tests(output, tmp_path, "vendor"),
-        "observe": lambda: observe_requests(output, tmp_path),
+        "observe": lambda: observe_requests(output, tmp_path, "http://127.0.0.1:8090", "/tenant/{tenantId}/openehr/v1"),
         "modifier_errors": lambda: modifier_errors(output),
     }
 

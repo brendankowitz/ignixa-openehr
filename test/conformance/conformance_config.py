@@ -14,6 +14,8 @@ _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 # Settings the runner owns, in lower case: a compatibility key must not reach them (first segment, or prefix).
 _RUNNER_OWNED_ROOTS = frozenset({"storage", "authentication", "tenancy", "kestrel", "urls"})
 _RUNNER_OWNED_PREFIXES = ("application:defaultsystemid", "application:tenantsystemids")
+# AQL is controlled only by --enable-aql / aqlEnabled, so the report's server.aqlEnabled is what the server ran with.
+_AQL_SECTION = "api:aql"
 _COMPAT_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(:[A-Za-z0-9_]+)*$")
 
 
@@ -80,6 +82,7 @@ def load_config(path: Path) -> RunnerConfig:
         ready_timeout_seconds=_integer(document, "readyTimeoutSeconds"),
         report_json=_text(report, "json", "report.json"),
         report_markdown=_text(report, "markdown", "report.markdown"),
+        aql_enabled=_optional_boolean(document, "aqlEnabled", default=False),
     )
     _validate(config)
     return config
@@ -134,8 +137,8 @@ def build_server_environment(
     }
     for index, tenant_id in enumerate(tenant_ids):
         env[f"OpenEhr__Tenancy__Tenants__{index}__TenantId"] = str(tenant_id)
-    if config.aql_enabled:
-        env["OpenEhr__Api__Aql__Enabled"] = "true"
+    # Always explicit, so appsettings cannot make the server differ from the report's server.aqlEnabled.
+    env["OpenEhr__Api__Aql__Enabled"] = "true" if config.aql_enabled else "false"
     if config.storage == "SqlServer":
         if not sqlserver_connection:
             raise ConformanceError("Storage SqlServer needs a connection string in the environment variable named by --sqlserver-env.")
@@ -176,6 +179,10 @@ def _validate_compat_key(key: str) -> None:
         raise ConformanceError(f"Compatibility key {key!r}: secrets are never taken from configuration or the command line.")
     if lowered.split(":", 1)[0] in _RUNNER_OWNED_ROOTS or lowered.startswith(_RUNNER_OWNED_PREFIXES):
         raise ConformanceError(f"Compatibility key {key!r} would override a setting the runner owns.")
+    if lowered == _AQL_SECTION or lowered.startswith(_AQL_SECTION + ":"):
+        raise ConformanceError(
+            f"Compatibility key {key!r}: AQL is controlled only by --enable-aql (or aqlEnabled in the configuration)."
+        )
 
 
 
@@ -226,6 +233,13 @@ def _integer(source: dict, key: str) -> int:
     value = source.get(key)
     if not isinstance(value, int) or isinstance(value, bool):
         raise ConformanceError(f"Configuration key {key!r} must be an integer.")
+    return value
+
+
+def _optional_boolean(source: dict, key: str, default: bool) -> bool:
+    value = source.get(key, default)
+    if not isinstance(value, bool):
+        raise ConformanceError(f"Configuration key {key!r} must be true or false.")
     return value
 
 

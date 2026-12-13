@@ -3,6 +3,7 @@
 Each is exercised by running Robot on a tiny generated tree, so these tests also pin the Robot behaviour they rely on.
 """
 
+import importlib.util
 import json
 from pathlib import Path
 
@@ -57,6 +58,46 @@ def test_given_environment_when_variables_requested_then_connection_variables_ar
     assert variables["AUTHORIZATION"] == {}
     assert variables["NODENAME"] == variables["CREATING_SYSTEM_ID"] == "my-system"
     assert variables["CONTROL_MODE"] == "NONE"
+
+
+# Every EHRbase-only base URL that the upstream sut_config.py defines with a host (ECIS, admin, heartbeat, Keycloak).
+EHRBASE_ONLY_URLS = {
+    "ECISURL": "http://127.0.0.1:9/ecis-not-supported",
+    "ADMIN_BASEURL": "http://127.0.0.1:9/admin-not-supported",
+    "HEARTBEAT_URL": "http://127.0.0.1:9/heartbeat-not-supported",
+    "KEYCLOAK_URL": "http://127.0.0.1:9/keycloak-not-supported",
+    "KC_AUTH_URL": "http://127.0.0.1:9/keycloak-not-supported/auth",
+    "KC_ACCESS_TOKEN_URL": "http://127.0.0.1:9/keycloak-not-supported/token",
+    "JWT_ISSUERURI": "http://127.0.0.1:9/keycloak-not-supported/issuer",
+}
+
+
+def test_given_environment_when_variables_requested_then_ehrbase_only_urls_point_at_a_refused_local_port(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("IGNIXA_CNF_STAGE", str(tmp_path))
+    monkeypatch.setenv("IGNIXA_CNF_SYSTEM_ID", "my-system")
+
+    variables = get_variables()
+
+    assert {name: variables.get(name) for name in EHRBASE_ONLY_URLS} == EHRBASE_ONLY_URLS
+
+
+def test_given_the_vendored_sut_config_when_scanned_then_every_host_url_it_defines_is_overridden():
+    # Guards the list above against the pinned upstream: any sut_config entry holding an http(s) URL must be either
+    # a per-tenant base URL (RA-3) or one of the refused-port overrides.
+    sut_config = CONFORMANCE_DIR.parent.parent / "vendor/openehr-cnf-robot/robot/_resources/variables/sut_config.py"
+    spec = importlib.util.spec_from_file_location("vendored_sut_config", sut_config)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # defines dictionaries only; get_variables() is not called
+    url_names = {
+        name
+        for config in (module.DEV_CONFIG, module.ADMIN_DEV_CONFIG, module.TEST_CONFIG, module.ADMIN_TEST_CONFIG)
+        for name, value in config.items()
+        if isinstance(value, str) and value.startswith(("http://", "https://"))
+    }
+
+    assert url_names - {"BASEURL"} == set(EHRBASE_ONLY_URLS)
 
 
 def test_given_missing_environment_when_variables_requested_then_error_names_the_variable(monkeypatch):

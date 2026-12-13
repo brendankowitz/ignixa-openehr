@@ -1,5 +1,6 @@
 """The runner adaptations listed in the report (`runner.adaptations`): what differs from running upstream as is."""
 
+from ignixa_variables import EHRBASE_ONLY_URLS
 from layout_shim import ShimPlan
 
 _EVIDENCE_FILE = "I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt.robot:39"
@@ -24,9 +25,10 @@ def build_adaptations(
             "id": "RA-1",
             "description": (
                 "Robot variable file ignixa_variables.py (outranks the suite's sut_config import): no authentication "
-                "header (LocalDemo), system id, CONTROL_MODE NONE (remote SUT), and the data-set path variables, which "
+                "header (LocalDemo), system id, CONTROL_MODE NONE (remote SUT), the data-set path variables, which "
                 "upstream builds from a ${PROJECT_ROOT}/tests/robot/... path that is wrong after upstream's own "
-                "relocation."
+                f"relocation, and the EHRbase-only URLs {', '.join(EHRBASE_ONLY_URLS)} pointed at the refused local "
+                "port http://127.0.0.1:9, so no request leaves this machine."
             ),
         },
         {

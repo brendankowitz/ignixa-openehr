@@ -8,12 +8,28 @@ Configuration comes from environment variables set by run_cnf.py:
   IGNIXA_CNF_STAGE      the staged run directory (contains robot/)
   IGNIXA_CNF_SYSTEM_ID  the server's configured system id
 
-BASEURL, BASE_URL and HEARTBEAT_URL are deliberately not defined here: a variable file outranks every suite, so the
-per-leaf-file tenant URL (RA-3, ignixa_tenants.py) could not take effect.
+BASEURL and BASE_URL are deliberately not defined here: a variable file outranks every suite, so the per-leaf-file
+tenant URL (RA-3, ignixa_tenants.py) could not take effect.
+
+Every other base URL the upstream sut_config.py defines with a host is EHRbase-only (ECIS, admin, heartbeat,
+Keycloak/OAuth). They point at port 9 on the loopback address, where nothing listens, so a keyword that calls one fails
+with a refused connection on this machine instead of sending traffic anywhere else.
 """
 
 import os
 from pathlib import Path
+
+_REFUSED = "http://127.0.0.1:9"
+# Upstream variable name -> refused local URL; the path names what is not supported.
+EHRBASE_ONLY_URLS = {
+    "ECISURL": f"{_REFUSED}/ecis-not-supported",
+    "ADMIN_BASEURL": f"{_REFUSED}/admin-not-supported",
+    "HEARTBEAT_URL": f"{_REFUSED}/heartbeat-not-supported",
+    "KEYCLOAK_URL": f"{_REFUSED}/keycloak-not-supported",
+    "KC_AUTH_URL": f"{_REFUSED}/keycloak-not-supported/auth",
+    "KC_ACCESS_TOKEN_URL": f"{_REFUSED}/keycloak-not-supported/token",
+    "JWT_ISSUERURI": f"{_REFUSED}/keycloak-not-supported/issuer",
+}
 
 # Variable name -> sub-path of test_data_sets, as defined by the upstream keyword files' *** Variables *** sections.
 _DATA_SET_PATHS = {
@@ -48,6 +64,7 @@ def get_variables() -> dict:
         "NODENAME": system_id,
         "CREATING_SYSTEM_ID": system_id,
         "CONTROL_MODE": "NONE",  # Remote SUT: the suite does not control the server.
+        **EHRBASE_ONLY_URLS,
         **data_set_variables(stage),
     }
 

@@ -1,7 +1,8 @@
 """Conformance report: reads Robot output.xml files and the named exceptions, writes the JSON and Markdown reports.
 
-Outcome rules: PASS -> pass (a named exception listing it is stale); FAIL -> named-exception when listed, else fail;
-SKIP -> skip when listed, else fail. Nothing is skipped silently.
+Outcome rules: PASS -> pass (a named exception listing it is stale); a PASS whose body executed `Pass Execution` (a
+vacuous pass) -> skip when listed, else fail; FAIL -> named-exception when listed, else fail; SKIP -> skip when listed,
+else fail. Nothing is skipped silently.
 """
 
 import json
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from errors import ConformanceError
 from named_exceptions import NamedException, check_tests_exist
-from robot_results import load_execution_result
+from robot_results import load_execution_result, passed_through_pass_execution
 
 SCHEMA_VERSION = "1.0"
 MAX_MESSAGE_LENGTH = 300
@@ -27,14 +28,21 @@ _STATUS_LIST = re.compile(r"\[\d{3}(, \d{3})*\]")
 _BODY_OMITTED = "<body omitted>"
 _ELLIPSIS = "..."
 WITHHELD_MESSAGE = "Failure message withheld (not a recognised safe shape); see the Robot log."
-# Failure-message shapes that are safe to publish (anchored, no free text beyond short names). Extend only with a
+NO_KEYWORD_MESSAGE = "No keyword with name <withheld> found."
+# Names a published message may carry. They are restricted to shapes that cannot hold free text, an identifier or a
+# token: lowercase snake segments, small indices, and Robot variable names made of identifiers.
+_SNAKE = r"[a-z_]+"
+_PROPERTY = rf"response body(?: {_SNAKE}| \d{{1,2}})*"
+_IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
+_VARIABLE = rf"\$\{{(?:{_IDENTIFIER}(?:\.{_IDENTIFIER})*|{_IDENTIFIER}(?:\['{_SNAKE}'\])+)\}}"
+# Failure-message shapes that are safe to publish (anchored, no free text beyond the names above). Extend only with a
 # shape that can carry no response body, identifier or token.
 _SAFE_SHAPES = tuple(
     re.compile(pattern)
     for pattern in (
         r"\d{3} != \d{3}",
         r"\d{3} is not one of \[\d{3}(, \d{3})*\]",
-        r"Expected property '[A-Za-z0-9_ .\[\]*$-]+' was not found\.",
+        rf"Expected property '{_PROPERTY}' was not found\.",
         r"DIFF DETECTED!",
         r"Several failures occurred:",
         r"Parent suite setup failed:",
@@ -42,10 +50,12 @@ _SAFE_SHAPES = tuple(
         r"Suite teardown failed:",
         r"Placeholder - no impact on CI!",
         r"NOT APPLICABLE FOR ADL 1\.4",
-        r"No keyword with name '[^']{1,120}' found\.",
-        r"Resolving variable '\$\{[A-Za-z0-9_. ]+\}' failed: Variable '\$\{[A-Za-z0-9_ ]+\}' not found\.",
+        rf"Resolving variable '{_VARIABLE}' failed: Variable '{_VARIABLE}' not found\.",
+        rf"Resolving variable '{_VARIABLE}' failed: KeyError: '{_SNAKE}'",
     )
 )
+# A missing keyword's name is free text (upstream builds keyword names from data), so only the fact is published.
+_NO_KEYWORD = re.compile(r"No keyword with name '.+' found\.")
 
 
 @dataclass(frozen=True)
@@ -56,6 +66,7 @@ class CollectedTest:
     tags: list[str]
     status: str
     message: str
+    vacuous: bool  # passed through `Pass Execution` in its body (see robot_results.passed_through_pass_execution)
 
 
 @dataclass(frozen=True)
@@ -95,13 +106,16 @@ def sanitise_message(raw: str) -> str:
 def publishable_message(raw: str) -> str:
     """The message to publish: the first line if it fully matches a recognised safe shape, else a fixed text.
 
-    The shapes are anchored and carry no free text beyond short names, so no response body, identifier or token can
-    pass as one. The Robot-variable shape is matched on the raw line, before any brace cut. A kept message still goes
-    through token and identifier redaction. An empty message stays empty.
+    The shapes are anchored and carry no free text beyond restricted names, so no response body, identifier or token
+    can pass as one; a missing-keyword message is published without the keyword name. The Robot-variable shapes are
+    matched on the raw line, before any brace cut. A kept message still goes through token and identifier redaction.
+    An empty message stays empty.
     """
     line = " ".join(next((candidate for candidate in raw.splitlines() if candidate.strip()), "").split())
     if not line:
         return ""
+    if _NO_KEYWORD.fullmatch(line):
+        return NO_KEYWORD_MESSAGE
     if any(shape.fullmatch(line) for shape in _SAFE_SHAPES):
         return _redact(line)
     return WITHHELD_MESSAGE
@@ -130,11 +144,6 @@ def _cut_body(line: str) -> str:
             continue
         return f"{line[: marker.start()].rstrip()} {_BODY_OMITTED}"
     return line
-
-
-def is_vacuous_pass(robot_status: str, message: str) -> bool:
-    """A test that passed through Robot's `Pass Execution` (status PASS with a message) is not a conformance pass."""
-    return robot_status == "PASS" and bool(message.strip())
 
 
 def classify_outcome(robot_status: str, listed: bool, vacuous: bool = False) -> tuple[str, bool]:
@@ -251,6 +260,7 @@ def _collect(suite, root: Path, vendor_robot_path: str, collected: list[Collecte
                 tags=[str(tag) for tag in test.tags],
                 status=test.status,
                 message=_failure_message(test.message),
+                vacuous=test.status == "PASS" and passed_through_pass_execution(test),
             )
         )
     for child in suite.suites:
@@ -277,8 +287,7 @@ def _suite_entry(
     entries = []
     for test in tests:
         exception = owner.get(test.id)
-        vacuous = is_vacuous_pass(test.status, test.message)
-        outcome, is_stale = classify_outcome(test.status, exception is not None, vacuous)
+        outcome, is_stale = classify_outcome(test.status, exception is not None, test.vacuous)
         if is_stale and exception is not None:
             stale.setdefault(exception.id, []).append(test.id)
         entries.append(
@@ -290,7 +299,7 @@ def _suite_entry(
                 "robotStatus": test.status,
                 "outcome": outcome,
                 "exceptionId": exception.id if exception is not None else None,
-                "message": "" if test.status == "PASS" and not vacuous else publishable_message(test.message),
+                "message": "" if test.status == "PASS" and not test.vacuous else publishable_message(test.message),
             }
         )
     return {"id": suite_id, "title": title, "summary": _summarise(entries), "tests": entries}

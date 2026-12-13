@@ -9,6 +9,7 @@ from robot import run as robot_run
 from tenant_evidence import (
     TenantObservation,
     check_tenant_isolation,
+    merge_observations,
     modifier_errors,
     observe_requests,
 )
@@ -94,7 +95,10 @@ def test_given_directory_suite_without_tests_when_run_then_nothing_is_assigned_t
 
 # --- evidence from output.xml -------------------------------------------------------------------------------------
 
-SEND_LINE = "send: b'POST /tenant/{n}/openehr/v1/ehr HTTP/1.1'"
+SERVER_URL = "http://127.0.0.1:8090"
+BASE_PATH_TEMPLATE = "/tenant/{tenantId}/openehr/v1"
+# http.client's debug line is the repr of the bytes sent: `\r\n` are literal backslash sequences in the log.
+SEND_LINE = r"send: b'POST /tenant/{n}/openehr/v1/ehr HTTP/1.1\r\nHost: 127.0.0.1:8090\r\nUser-Agent: x\r\n\r\n'"
 URLLIB3_LINE = 'http://127.0.0.1:8090 "GET /tenant/{n}/openehr/v1/ehr HTTP/1.1" 200 427'
 REST_JSON_LINE = '{{"request": {{"method": "GET", "url": "http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr/x"}}}}'
 SESSION_LINE = "Creating Session using : alias=ethlocal, url=http://127.0.0.1:8090/tenant/{n}/openehr/v1, headers={{}}"
@@ -104,11 +108,15 @@ def observe(tmp_path: Path, files: dict[str, list[str]]) -> TenantObservation:
     """Run Robot on leaf files that only log the given lines, then observe the output."""
     robot_root = tmp_path / "robot"
     for relative, lines in files.items():
-        body = "".join(f"    Log    {line}\n" for line in lines) or "    No Operation\n"
+        body = "".join(f"    Log    {_robot_literal(line)}\n" for line in lines) or "    No Operation\n"
         write(robot_root / relative, f"*** Test Cases ***\nT\n{body}")
     output = tmp_path / "o.xml"
     robot_run(str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
-    return observe_requests(output, robot_root)
+    return observe_requests(output, robot_root, SERVER_URL, BASE_PATH_TEMPLATE)
+
+
+def _robot_literal(text: str) -> str:
+    return text.replace("\\", "\\\\")
 
 
 def test_given_the_three_request_shapes_when_observed_then_tenants_are_attributed_to_the_leaf_file(tmp_path):
@@ -143,7 +151,7 @@ def test_given_passing_and_failing_leaves_when_observed_then_only_passing_ones_a
     output = tmp_path / "o.xml"
     robot_run(str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
 
-    observation = observe_requests(output, robot_root)
+    observation = observe_requests(output, robot_root, SERVER_URL, BASE_PATH_TEMPLATE)
 
     assert observation.passing == {"S/ok.robot"}
 
@@ -155,10 +163,27 @@ def test_given_a_pass_through_pass_execution_when_observed_then_it_does_not_coun
     output = tmp_path / "o.xml"
     robot_run(str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
 
-    observation = observe_requests(output, robot_root)
+    observation = observe_requests(output, robot_root, SERVER_URL, BASE_PATH_TEMPLATE)
 
     assert observation.leaves == {"S/na.robot"}
     assert observation.passing == frozenset()
+
+
+def test_given_vacuous_and_real_passes_whatever_their_final_message_when_observed_then_only_real_ones_count(tmp_path):
+    # Vacuousness comes from the executed keywords, not the final message: a teardown can clear the message of a
+    # Pass Execution, and a real pass can carry a message from Set Test Message.
+    robot_root = tmp_path / "robot"
+    write(
+        robot_root / "S" / "cleared.robot",
+        "*** Test Cases ***\nT\n    [Teardown]    Set Test Message    ${EMPTY}\n    Pass Execution    placeholder\n",
+    )
+    write(robot_root / "S" / "noted.robot", "*** Test Cases ***\nT\n    Log    x\n    Set Test Message    note\n")
+    output = tmp_path / "o.xml"
+    robot_run(str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
+
+    observation = observe_requests(output, robot_root, SERVER_URL, BASE_PATH_TEMPLATE)
+
+    assert observation.passing == {"S/noted.robot"}
 
 
 REQUESTS_LIBRARY_LINE = "GET Request : url=http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr/x \n path_url=/tenant/{n}/openehr/v1/ehr/x"
@@ -176,7 +201,7 @@ def message_observation(tmp_path: Path, message: str) -> TenantObservation:
         str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None,
         variable=["MESSAGE:" + message.replace("\n", " ")],
     )
-    return observe_requests(output, robot_root)
+    return observe_requests(output, robot_root, SERVER_URL, BASE_PATH_TEMPLATE)
 
 
 def test_given_a_requestslibrary_request_message_when_observed_then_its_tenant_counts(tmp_path):
@@ -205,6 +230,80 @@ def test_given_a_restinstance_request_json_when_observed_then_only_the_request_u
 )
 def test_given_arbitrary_text_that_merely_mentions_a_tenant_when_observed_then_nothing_counts(tmp_path, message):
     assert message_observation(tmp_path, message).requests == {}
+
+
+# --- only the runner's own server counts as evidence ----------------------------------------------------------------
+
+
+def test_given_a_send_line_whose_host_header_is_the_runner_when_observed_via_cli_variable_then_its_tenant_counts(
+    tmp_path,
+):
+    observation = message_observation(tmp_path, SEND_LINE.format(n=6))
+
+    assert (observation.requests, observation.foreign_requests) == ({"S/a.robot": {6}}, 0)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        r"send: b'POST /tenant/6/openehr/v1/ehr HTTP/1.1\r\nHost: localhost:8080\r\n\r\n'",
+        r"send: b'POST /tenant/6/openehr/v1/ehr HTTP/1.1\r\nHost: 127.0.0.1:8091\r\n\r\n'",
+        'http://localhost:8080 "POST /ehrbase/rest/ecis/v1/composition?format=FLAT HTTP/1.1" 201 12',
+        'http://127.0.0.1:8091 "GET /tenant/6/openehr/v1/ehr HTTP/1.1" 200 12',  # same host, other port
+        'https://127.0.0.1:8090 "GET /tenant/6/openehr/v1/ehr HTTP/1.1" 200 12',  # other scheme
+        "GET Request : url=http://localhost:8080/tenant/6/openehr/v1/ehr",  # tenant path on a foreign host
+        "POST Request : url=http://127.0.0.2:8090/tenant/6/openehr/v1/ehr",
+        '{"request": {"method": "GET", "url": "http://localhost:8080/ehrbase/rest/ecis/v1/composition"}}',
+        '{"request": {"method": "GET", "url": "http://localhost:8090/tenant/6/openehr/v1/ehr"}}',  # name, not address
+    ],
+)
+def test_given_a_request_to_another_host_when_observed_then_it_is_counted_as_foreign_and_is_no_evidence(
+    tmp_path, message
+):
+    observation = message_observation(tmp_path, message)
+
+    assert (observation.requests, observation.foreign_requests) == ({}, 1)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "send: b'POST /tenant/6/openehr/v1/ehr HTTP/1.1'",  # bare path, host unknown
+        r"send: b'POST /tenant/6/openehr/v1/ehr HTTP/1.1\r\nUser-Agent: x\r\nHost: 127.0.0.1:8090\r\n\r\n'",
+        'http://127.0.0.1:8090 "GET /openehr/v1/ehr HTTP/1.1" 404 0',  # runner host, no tenant
+        'http://127.0.0.1:8090 "GET /tenant/6/other HTTP/1.1" 404 0',
+        'http://127.0.0.1:8090 "GET /tenant/06/openehr/v1/ehr HTTP/1.1" 404 0',  # non-canonical id
+        'http://127.0.0.1:8090 "GET /tenant/6/openehr/v10/ehr HTTP/1.1" 404 0',
+    ],
+)
+def test_given_a_request_line_that_is_not_a_runner_tenant_request_when_observed_then_it_is_neither_evidence_nor_foreign(
+    tmp_path, message
+):
+    observation = message_observation(tmp_path, message)
+
+    assert (observation.requests, observation.foreign_requests) == ({}, 0)
+
+
+def test_given_foreign_host_requests_when_checked_then_they_are_listed_in_the_detail_without_failing():
+    observation = TenantObservation({"S/a.robot": {1}}, frozenset({"S/a.robot"}), frozenset({"S/a.robot"}), 2)
+
+    result = check_tenant_isolation({"S/a.robot": 1}, observation)
+
+    assert result["status"] == "PASS"
+    assert "foreign-host requests: 2" in result["detail"]
+
+
+def test_given_no_foreign_host_request_when_checked_then_the_detail_says_so():
+    observation = TenantObservation({"S/a.robot": {1}}, frozenset({"S/a.robot"}))
+
+    assert "foreign-host requests: 0" in check_tenant_isolation({"S/a.robot": 1}, observation)["detail"]
+
+
+def test_given_foreign_requests_in_several_outputs_when_merged_then_they_are_summed():
+    first = TenantObservation({"S/a.robot": {1}}, frozenset({"S/a.robot"}), frozenset(), 1)
+    second = TenantObservation({"T/b.robot": {2}}, frozenset({"T/b.robot"}), frozenset(), 3)
+
+    assert merge_observations([first, second]).foreign_requests == 4
 
 
 def test_given_a_passing_leaf_without_requests_when_checked_then_fail_naming_it():

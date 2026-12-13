@@ -12,7 +12,6 @@ from report import (
     assemble_report,
     classify_outcome,
     collect_tests,
-    is_vacuous_pass,
     render_markdown,
     serialise_json,
 )
@@ -46,14 +45,96 @@ def test_given_vacuous_pass_not_listed_when_classified_then_fail_never_a_conform
     assert classify_outcome("PASS", listed=False, vacuous=True) == ("fail", False)
 
 
-@pytest.mark.parametrize(("status", "message", "expected"), [
-    ("PASS", "", False),
-    ("PASS", "NOT APPLICABLE FOR ADL 1.4", True),
-    ("FAIL", "boom", False),
-    ("SKIP", "why", False),
-])
-def test_given_status_and_message_when_checked_then_only_a_pass_with_a_message_is_vacuous(status, message, expected):
-    assert is_vacuous_pass(status, message) is expected
+# --- vacuous passes are read from the executed keyword tree -------------------------------------------------------
+
+VACUOUS_SUITE = """\
+*** Keywords ***
+Wrapper
+    Pass Execution    nested reason
+Clear Message
+    Set Test Message    ${EMPTY}
+Pass In Teardown
+    No Operation
+    [Teardown]    Pass Execution    keyword teardown reason
+
+*** Test Cases ***
+Direct
+    Pass Execution    NOT APPLICABLE FOR ADL 1.4
+    Log    never runs
+Nested
+    Wrapper
+Inside If
+    IF    True
+        Pass Execution    if reason
+    END
+Conditional True
+    Pass Execution If    True    conditional reason
+Conditional False
+    Pass Execution If    False    conditional reason
+    Log    ran
+Teardown Clears The Message
+    [Teardown]    Clear Message
+    Pass Execution    reason cleared later
+Real Pass With A Message
+    Log    exercised
+    Set Test Message    informational note
+Setup Passes Only The Setup
+    [Setup]    Pass Execution    setup reason
+    Log    body ran
+Keyword Teardown Passes Only The Teardown
+    Pass In Teardown
+"""
+
+
+@pytest.fixture
+def vacuous_output(tmp_path):
+    robot_root = tmp_path / "robot"
+    (robot_root / "I_DEF").mkdir(parents=True)
+    (robot_root / "I_DEF" / "v.robot").write_text(VACUOUS_SUITE, encoding="utf-8")
+    output = tmp_path / "output.xml"
+    robot_run(str(robot_root / "I_DEF"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
+    return {test.name: test for test in collect_tests(output, robot_root, VENDOR)}
+
+
+@pytest.mark.parametrize(
+    "name", ["Direct", "Nested", "Inside If", "Conditional True", "Teardown Clears The Message"]
+)
+def test_given_a_body_that_executed_pass_execution_when_collected_then_the_test_is_vacuous(vacuous_output, name):
+    test = vacuous_output[name]
+
+    assert (test.status, test.vacuous) == ("PASS", True)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Conditional False", "Real Pass With A Message", "Setup Passes Only The Setup", "Keyword Teardown Passes Only The Teardown"],
+)
+def test_given_a_body_that_did_not_pass_execution_when_collected_then_the_test_is_a_real_pass(vacuous_output, name):
+    test = vacuous_output[name]
+
+    assert (test.status, test.vacuous) == ("PASS", False)
+
+
+def test_given_pass_execution_followed_by_a_teardown_clearing_the_message_when_assembled_then_still_a_skip(
+    vacuous_output,
+):
+    test = vacuous_output["Teardown Clears The Message"]
+    exceptions = [named("NE-012", (test.id,), category="upstream-not-ready")]
+
+    report = assemble_report(report_input(suites=[("I_DEF", "Def", [test])]), exceptions)
+
+    assert test.message == ""
+    assert report["suites"][0]["tests"][0]["outcome"] == "skip"
+    assert "staleTests" not in report["namedExceptions"][0]
+
+
+def test_given_a_real_pass_that_set_a_test_message_when_assembled_then_it_is_a_pass(vacuous_output):
+    test = vacuous_output["Real Pass With A Message"]
+
+    report = assemble_report(report_input(suites=[("I_DEF", "Def", [test])]), [])
+
+    assert test.message == "informational note"
+    assert (report["suites"][0]["tests"][0]["outcome"], report["suites"][0]["tests"][0]["message"]) == ("pass", "")
 
 
 def test_given_skipped_test_listed_in_exception_when_classified_then_skip():
@@ -165,7 +246,10 @@ def test_given_failure_message_when_assembled_then_message_is_sanitised_and_empt
 
 
 def test_given_vacuous_pass_listed_when_assembled_then_it_is_a_skip_with_its_pass_message_and_the_exception_id():
-    tests = [collected("I_DEF/a.robot::NA", "PASS", "NOT APPLICABLE FOR ADL 1.4"), collected("I_DEF/a.robot::Real", "PASS")]
+    tests = [
+        collected("I_DEF/a.robot::NA", "PASS", "NOT APPLICABLE FOR ADL 1.4", vacuous=True),
+        collected("I_DEF/a.robot::Real", "PASS"),
+    ]
     exceptions = [named("NE-012", ("I_DEF/a.robot::NA",), category="upstream-not-ready")]
 
     report = assemble_report(report_input(suites=[("I_DEF", "Def", tests)]), exceptions)
@@ -179,12 +263,20 @@ def test_given_vacuous_pass_listed_when_assembled_then_it_is_a_skip_with_its_pas
 
 
 def test_given_vacuous_pass_not_listed_when_assembled_then_it_is_a_failure():
-    tests = [collected("I_DEF/a.robot::NA", "PASS", "NOT APPLICABLE FOR ADL 1.4")]
+    tests = [collected("I_DEF/a.robot::NA", "PASS", "NOT APPLICABLE FOR ADL 1.4", vacuous=True)]
 
     report = assemble_report(report_input(suites=[("I_DEF", "Def", tests)]), [])
 
     assert report["suites"][0]["tests"][0]["outcome"] == "fail"
     assert report["summary"]["failed"] == 1
+
+
+def test_given_pass_with_a_message_but_no_pass_execution_when_assembled_then_it_is_a_pass_without_message():
+    tests = [collected("I_DEF/a.robot::Noted", "PASS", "informational note")]
+
+    report = assemble_report(report_input(suites=[("I_DEF", "Def", tests)]), [])
+
+    assert (report["suites"][0]["tests"][0]["outcome"], report["suites"][0]["tests"][0]["message"]) == ("pass", "")
 
 
 def test_given_recognised_failure_message_when_assembled_then_it_is_published():

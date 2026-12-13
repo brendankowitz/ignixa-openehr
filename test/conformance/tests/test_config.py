@@ -209,11 +209,13 @@ def test_given_safe_compat_key_when_applied_then_it_is_accepted(tmp_path):
     assert result.compatibility == {"Api:Compatibility:EmbedEhrStatusInEhr": "true"}
 
 
-def test_given_default_config_when_environment_built_then_aql_is_not_enabled(tmp_path):
-    env = build_server_environment(load(tmp_path), tenant_ids=[1], sqlserver_connection=None)
+def test_given_default_config_when_environment_built_then_aql_is_explicitly_disabled(tmp_path):
+    config = load(tmp_path)
 
-    assert "OpenEhr__Api__Aql__Enabled" not in env
-    assert load(tmp_path).aql_enabled is False
+    env = build_server_environment(config, tenant_ids=[1], sqlserver_connection=None)
+
+    assert config.aql_enabled is False
+    assert env["OpenEhr__Api__Aql__Enabled"] == "false"
 
 
 def test_given_aql_override_when_environment_built_then_the_aql_endpoints_are_enabled(tmp_path):
@@ -223,6 +225,41 @@ def test_given_aql_override_when_environment_built_then_the_aql_endpoints_are_en
 
     assert config.aql_enabled is True
     assert env["OpenEhr__Api__Aql__Enabled"] == "true"
+
+
+def test_given_aql_enabled_in_the_configuration_file_when_loaded_then_the_environment_enables_aql(tmp_path):
+    config = load(tmp_path, aqlEnabled=True)
+
+    env = build_server_environment(config, tenant_ids=[1], sqlserver_connection=None)
+
+    assert config.aql_enabled is True
+    assert env["OpenEhr__Api__Aql__Enabled"] == "true"
+
+
+def test_given_a_non_boolean_aql_enabled_when_loaded_then_error_names_the_key(tmp_path):
+    with pytest.raises(ConformanceError, match="aqlEnabled"):
+        load(tmp_path, aqlEnabled="false")
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["Api:Aql:Enabled", "api:aql:enabled", "API:AQL:ENABLED", "Api:Aql", "Api:Aql:MaxQueryLength"],
+)
+def test_given_an_aql_setting_as_compat_when_applied_then_error_because_only_enable_aql_controls_it(tmp_path, key):
+    # `--compat Api:Aql:Enabled=false --enable-aql` would make the report say AQL was on while the server had it off.
+    with pytest.raises(ConformanceError, match="enable-aql"):
+        apply_overrides(load(tmp_path), compatibility={key: "false"}, aql_enabled=True)
+
+
+def test_given_an_aql_setting_in_the_configuration_file_compatibility_when_loaded_then_error(tmp_path):
+    with pytest.raises(ConformanceError, match="enable-aql"):
+        load(tmp_path, compatibility={"Api:Aql:Enabled": "true"})
+
+
+def test_given_a_key_that_only_starts_with_the_aql_letters_when_applied_then_it_is_not_protected(tmp_path):
+    result = apply_overrides(load(tmp_path), compatibility={"Api:AqlCompat:X": "1"})
+
+    assert result.compatibility == {"Api:AqlCompat:X": "1"}
 
 
 def test_given_the_shipped_configuration_when_loaded_then_it_enables_the_embed_ehr_status_compatibility_setting():

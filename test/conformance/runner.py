@@ -120,7 +120,10 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
 
     expected = {file: tenant for file, tenant in tenants.items() if file.split("/", 1)[0] in suites_in_run}
     observation = merge_observations(
-        [observe_requests(results_dir(stage, suite_id) / "output.xml", robot_root) for suite_id in sorted(suites_in_run)]
+        [
+            observe_requests(results_dir(stage, suite_id) / "output.xml", robot_root, server_url, config.base_path_template)
+            for suite_id in sorted(suites_in_run)
+        ]
     )
     checks.append(check_tenant_isolation(expected, observation))
     inp = _run_input(config, shim_plan, checks, suites_in_run, len(tenants), first_id, _read_lines(stage / "prerun.log"))

@@ -40,7 +40,7 @@ configuration or named exceptions, staged path too long).
 | `--storage InMemory\|SqlServer` | Storage provider (default `InMemory`), see "SQL Server". |
 | `--sqlserver-env <VAR>` | Environment variable that holds the SQL Server connection string (default `IGNIXA_OPENEHR_CNF_SQLSERVER`). |
 | `--compat Key=Value` | Compatibility setting under `OpenEhr:` (repeatable), see "Compatibility settings". |
-| `--enable-aql` | Enable the server's AQL endpoints (`OpenEhr:Api:Aql:Enabled=true`); recorded in the report as `server.aqlEnabled`. |
+| `--enable-aql` | Enable the server's AQL endpoints (`OpenEhr:Api:Aql:Enabled=true`; same as `"aqlEnabled": true` in `conformance.json`); recorded in the report as `server.aqlEnabled`. |
 | `--configuration Debug\|Release` | `dotnet build` configuration (default `Release`). |
 | `--no-build` | Skip `dotnet build` (the DLL must already exist). |
 | `--no-layout-shim` | Disable adaptation RA-4. |
@@ -50,7 +50,8 @@ configuration or named exceptions, staged path too long).
 | `--config <file>` | Alternative runner configuration (default `conformance.json`). |
 
 Settings live in `conformance.json`: the pinned CNF commit, vendor folders, the ordered suites, the port, the system id
-(`ignixa-openehr-cnf`), storage, compatibility settings, the base path template and the report paths.
+(`ignixa-openehr-cnf`), storage, compatibility settings, the base path template, the report paths and the optional
+`aqlEnabled` (default `false`).
 
 ## What is staged where
 
@@ -90,7 +91,7 @@ adaptation has an id and is listed in the report under `runner.adaptations`.
 
 | Id | Adaptation | Why |
 | --- | --- | --- |
-| RA-1 | Variable file `ignixa_variables.py` (`--variablefile`, which outranks the suite's `sut_config.py` import): `SECURITY_AUTHTYPE=NONE`, `AUTHORIZATION={}` (LocalDemo needs no header), `NODENAME`/`CREATING_SYSTEM_ID` = the configured system id, `CONTROL_MODE=NONE` (remote SUT), and the data-set path variables. | Upstream builds the data-set paths from `${PROJECT_ROOT}/tests/robot/...`, which is wrong after upstream's own relocation. `BASEURL`/`BASE_URL` are deliberately not set here, see RA-3. |
+| RA-1 | Variable file `ignixa_variables.py` (`--variablefile`, which outranks the suite's `sut_config.py` import): `SECURITY_AUTHTYPE=NONE`, `AUTHORIZATION={}` (LocalDemo needs no header), `NODENAME`/`CREATING_SYSTEM_ID` = the configured system id, `CONTROL_MODE=NONE` (remote SUT), and the data-set path variables. Every EHRbase-only URL that upstream's `sut_config.py` defines with a host points at port 9 on the loopback address, where nothing listens: `ECISURL` (`http://127.0.0.1:9/ecis-not-supported`), `ADMIN_BASEURL` (`.../admin-not-supported`), `HEARTBEAT_URL` (`.../heartbeat-not-supported`), `KEYCLOAK_URL`, `KC_AUTH_URL`, `KC_ACCESS_TOKEN_URL` and `JWT_ISSUERURI` (`.../keycloak-not-supported...`). A test checks the list against the vendored `sut_config.py`. | Upstream builds the data-set paths from `${PROJECT_ROOT}/tests/robot/...`, which is wrong after upstream's own relocation. The EHRbase-only URLs default to `http://localhost:8080/ehrbase/...` and `http://localhost:8081/auth`; the FLAT tests call the ECIS URL, and no request may leave the runner (it fails with a refused connection instead). `BASEURL`/`BASE_URL` are deliberately not set here, see RA-3. |
 | RA-2 | Pre-run modifier `ignixa_prerun.py` removes only the suite setups and teardowns `startup SUT` and `shutdown SUT`. The number removed is reported. | They control EHRbase's docker and postgres, parse an EHRbase `pom.xml` and expect an EHRbase-only heartbeat body. Other setups and teardowns (including `restart SUT`, a no-op with `CONTROL_MODE=NONE`) stay. |
 | RA-3 | Tenant per leaf suite file: `ignixa_tenants.py` (a pre-run modifier) defines `${BASEURL}` and `${BASE_URL}` in each leaf file's own variable table. Leaf files with tests get consecutive tenants in sorted staged-path order, over all configured suites (so ids do not change with `--suite`), starting at `1` for the in-memory store. With `--storage SqlServer` the first id is drawn at random with `secrets` from `[1,000,000, 2,000,000,000 - N]` (N is 103 at the pinned commit), because SQL Server keeps tenant data between runs and the runner never deletes data; before any suite runs the runner checks that every tenant in the range lists no templates (see "SQL Server"). The first id is recorded in `run.json`, in the RA-3 entry (`firstTenantId`) and in the `tenant-isolation` detail. | The ITS-REST specification makes a 409 on template re-upload optional and the server answers it, while EHRbase's test SUT allowed overwrite; upstream also expects a fresh SUT per top-level run. A listener cannot do this: Robot runs a suite's imports before it calls a listener, and `Library REST ${BASE_URL}` fixes its URL at import, so relative `REST.POST /ehr` calls would silently go to a shared tenant. The suite's own variable table is read before imports, so the value reaches the library too. |
 | RA-4 | Layout shim (on by default, `--no-layout-shim` disables it). For a literal `Resource` import of the form `../_resources/...` that does not resolve, whose target exists under the staged `robot/_resources`, a stub file is written at the missing path that imports the real file. The affected files are listed in the report. | Upstream moved the `I_DEFINITION_ADL14/<sub>/` leaf files one level deeper without fixing their imports (`Resource ../_resources/keywords/template_opt1.4_keywords.robot` resolves to `I_DEFINITION_ADL14/_resources/...`, which does not exist; evidence: specifications-CNF `239dfb4`, `I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt.robot:39`). |
@@ -106,13 +107,18 @@ two copies of the same keyword or library files and no test data is duplicated.
 The server runs with `OpenEhr:Tenancy:Mode=MultiTenant` and one tenant per leaf suite file (103 at the pinned commit).
 After the run, the check `tenant-isolation` reads the requests Robot logged in `output.xml` and fails if a leaf file
 sent any request to a tenant other than its own. Only real requests count, and only the exact, anchored log formats
-of the `send: b'<METHOD> /tenant/<n>/...` debug line, urllib3's `http://host "<METHOD> /tenant/<n>/... HTTP/1.1" <status>`
-line, RequestsLibrary's `<METHOD> Request : url=http://host/tenant/<n>/...` message, and RESTinstance's request JSON
-(parsed; only `request.url` counts, never a response body); `Creating Session using ... url=...` lines, responses and
-any other text that merely mentions a tenant path never match. The check fails when a request goes to a foreign tenant,
-when no request is found at all (for example with `--loglevel WARN`), and when a leaf file with at least one passed test
-made no request (a passing conformance test must have exercised the server). Leaf files with no request and no pass
-are listed in the check's detail (informational).
+of the `send: b'<METHOD> /tenant/<n>/... HTTP/1.1\r\nHost: <host:port>\r\n...` debug line (it carries only a path, so
+the `Host` header that http.client always sends first gives the host; a send line without it is skipped), urllib3's
+`http://host:port "<METHOD> /tenant/<n>/... HTTP/1.1" <status>` line, RequestsLibrary's `<METHOD> Request :
+url=http://host:port/tenant/<n>/...` message, and RESTinstance's request JSON (parsed; only `request.url` counts, never
+a response body); `Creating Session using ... url=...` lines, responses and any other text that merely mentions a
+tenant path never match. A request is evidence only when its authority (`scheme://host:port`) is exactly the runner's
+server (`http://127.0.0.1:<port>`) and its path starts with `/tenant/<n>/openehr/v1`. A request to any other host
+(for example EHRbase's ECIS URL, see RA-1) is never evidence; the check's detail reports them as `foreign-host
+requests: N`. The check fails when a request goes to a foreign tenant, when no request is found at all (for example
+with `--loglevel WARN`), and when a leaf file with at least one passed test made no request (a passing conformance
+test must have exercised the server). Leaf files with no request and no pass are listed in the check's detail
+(informational).
 
 ### Runner checks
 
@@ -171,9 +177,13 @@ the transitive dependencies those libraries (and pytest, for the runner's own te
   (generated from the JSON, never edited by hand). Test ids look like
   `I_EHR_SERVICE/get_ehr/I_EHR_SERVICE.get_ehr-existing_ehr_by_ehr_id.robot::Get existing EHR`. A failure `message` is
   an allow-list, not a filter: only the first line of Robot's message is considered, and it is published only if it
-  fully matches one of a few anchored safe shapes (`400 != 201`, `201 is not one of [204]`, `Expected property '...' was
-  not found.`, `DIFF DETECTED!`, `Several failures occurred:`, `Parent/Suite setup/teardown failed:`, `No keyword with
-  name '...' found.`, the Robot unresolved-variable message, ...; see `_SAFE_SHAPES` in `report.py`). Anything else
+  fully matches one of a few anchored safe shapes (`400 != 201`, `201 is not one of [204]`, `Expected property
+  'response body ...' was not found.` with only lowercase snake segments and indices up to two digits after `response
+  body`, `DIFF DETECTED!`, `Several failures occurred:`, `Parent/Suite setup/teardown failed:`, the Robot
+  unresolved-variable messages `Resolving variable '${...}' failed: Variable '${...}' not found.` and `Resolving
+  variable '${...}' failed: KeyError: '<lowercase snake>'` with variable names made of identifiers, dotted attributes or
+  quoted lowercase snake subscripts such as `${body['uid']['value']}`, ...; see `_SAFE_SHAPES` in `report.py`). `No
+  keyword with name '...' found.` is published as `No keyword with name <withheld> found.`. Anything else
   becomes `Failure message withheld (not a recognised safe shape); see the Robot log.` and the run prints how many were
   withheld. A kept message still has tokens (`Bearer`/`Basic ...`, `Authorization: ...`, `token=...`) redacted and UUIDs
   and version uids replaced by `<uuid>` and `<version-uid>`. Add a shape only if it can carry no body, id or token.
@@ -216,10 +226,14 @@ A failing test that is expected, with a reason, is listed in `named-exceptions.j
 - A listed test that fails is reported as `named-exception`; one that is skipped is `skip`; one that passes is reported
   as **stale** (`staleTests` on the exception, plus a warning) and counts as a pass: remove it from the exception. A
   failing or skipped test that is not listed is a `fail`; nothing is ever skipped silently.
-- A test that passes through Robot's `Pass Execution` (Robot status PASS with a message) is **not** a conformance pass:
-  it is reported with outcome `skip` when a named exception lists it (never stale) and `fail` otherwise, and it does not
-  count toward "a leaf with a passing test must make requests" in `tenant-isolation`. NE-012 lists the three
-  "NOT APPLICABLE FOR ADL 1.4" placeholders.
+- A test whose body executed Robot's `Pass Execution` (directly or in a nested keyword or control structure), or a
+  `Pass Execution If` whose condition held, is **not** a conformance pass. This is read from the executed keyword tree
+  in `output.xml`, not from the final test message (a teardown can clear the message; a real pass can carry one from
+  `Set Test Message`); a `Pass Execution` in a setup or teardown passes only that setup or teardown and does not count.
+  Such a test is reported with outcome `skip` when a named exception lists it (never stale) and `fail` otherwise, and
+  it does not count toward "a leaf with a passing test must make requests" in `tenant-isolation`. NE-012 lists the
+  three "NOT APPLICABLE FOR ADL 1.4" placeholders. (`Pass Execution If` is recognised by the message it logs at level
+  INFO; the default `--loglevel DEBUG` records it.)
 - Iterate with `python test/conformance/run_cnf.py --report-only test/conformance/.work/<run-id>`.
 
 ## Compatibility settings
@@ -236,14 +250,16 @@ interoperability testing only and recorded as NE-011). Each becomes the environm
 python test/conformance/run_cnf.py --compat Api:Compatibility:EmbedEhrStatusInEhr=true
 ```
 
-`--enable-aql` sets `OpenEhr__Api__Aql__Enabled=true` and the report's `server.aqlEnabled` (also kept in `run.json`);
-the default run leaves AQL off.
+`--enable-aql` (or `"aqlEnabled": true` in `conformance.json`) is the only control for AQL: the one effective value
+sets `OpenEhr__Api__Aql__Enabled` (always passed explicitly, `true` or `false`) and the report's `server.aqlEnabled`
+(also kept in `run.json`); the default run leaves AQL off.
 
 Keys are `:`-separated names (letters, digits, single underscores) relative to `OpenEhr:` and are compared
 case-insensitively, as the configuration system does. A key is refused when it uses another separator or `__`, repeats
-`OpenEhr:`, contains `ConnectionString`, or falls under a setting the runner owns (`Storage`, `Authentication`,
-`Tenancy`, `Kestrel`, `Urls`, `Application:DefaultSystemId`, `Application:TenantSystemIds`), whatever its case; two keys
-that differ only in case are refused too.
+`OpenEhr:`, contains `ConnectionString`, falls under a setting the runner owns (`Storage`, `Authentication`,
+`Tenancy`, `Kestrel`, `Urls`, `Application:DefaultSystemId`, `Application:TenantSystemIds`), or falls under `Api:Aql`
+(so `--compat Api:Aql:Enabled=false --enable-aql` cannot make the report disagree with the server), whatever its case;
+two keys that differ only in case are refused too.
 
 ## SQL Server
 
@@ -258,8 +274,11 @@ deletes data. Each SQL Server run draws a random tenant range (see RA-3) and, be
 in it for `GET /tenant/{id}/openehr/v1/definition/template/adl1.4`; a non-empty list (or any other answer) stops the
 run with exit code 2 and "tenant range not empty; use a dedicated empty database". The range is recorded in `run.json`
 and in the report (RA-3 `firstTenantId`, `tenant-isolation` detail), and the data it leaves behind stays in the
-database. The connection string is read only from the named environment variable, passed to the server only through
-its environment, and is never accepted on the command line, logged or echoed. Use any variable name with
+database. Residual risk: the preflight checks templates only, so data that some other writer left in the range without
+any template would go unnoticed, which is why the database must be dedicated (the random range over about two billion
+ids and the template check, which every earlier suite run trips because every suite file uploads templates, cover
+reuse by this runner). The connection string is read only from the named environment variable, passed to the server
+only through its environment, and is never accepted on the command line, logged or echoed. Use any variable name with
 `--sqlserver-env`.
 
 ## Tests of the runner
