@@ -316,7 +316,9 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   (DV_CODED_TEXT), `data` (COMPOSITION or EHR_STATUS with its `_type`; none for a delete) and `commit_audit`. The
   `commit_audit.change_type` decides the operation (249 create, 250/251/252 update, 523 delete; the Application's
   rules). A `signature` or non-empty `attestations` is 400 (`versions[i].signature is not supported.`): the server does
-  not keep them and will not drop them silently. The ORIGINAL_VERSION `uid` and `contribution` must be a well-formed
+  not keep them and will not drop them silently. Only on a version whose `_type` is `ORIGINAL_VERSION` (wherever the
+  `_type` stands; under `UPDATE_VERSION` or with no `_type` they are 400, unknown attributes, even `null`), the
+  ORIGINAL_VERSION `uid` and `contribution` are accepted; they must be a well-formed
   OBJECT_VERSION_ID and OBJECT_REF (canonical JSON, else 400 at their path; with every mandatory attribute and id in
   its BASE lexical form, else 400 `versions[i].uid is not a well-formed OBJECT_VERSION_ID.` or
   `versions[i].contribution is not a well-formed OBJECT_REF.`, without the value) and are then ignored: the server
@@ -606,7 +608,8 @@ parses client XML answers the client's errors itself (template upload: the Appli
   request headers are ignored. `/directory` is not mapped.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
   than accepted, since the server keeps neither. A version's attributes are the spec's UPDATE_VERSION ones, also under
-  `_type: ORIGINAL_VERSION`, plus the ORIGINAL_VERSION `uid` and `contribution`, which must be a well-formed
+  `_type: ORIGINAL_VERSION`, where (and only where) the ORIGINAL_VERSION `uid` and `contribution` are also accepted;
+  they must be a well-formed
   OBJECT_VERSION_ID and OBJECT_REF (400 otherwise) and are then not honoured: the server assigns the version uid and the
   contribution reference, so a client value is replaced, never stored or echoed. The ORIGINAL_VERSION-only
   `other_input_version_uids` is 400.

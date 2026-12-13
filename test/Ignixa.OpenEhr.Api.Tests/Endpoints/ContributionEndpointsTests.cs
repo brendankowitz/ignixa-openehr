@@ -566,6 +566,7 @@ public sealed class ContributionEndpointsTests
         { """{"versions":[],"audit":{"system_id":"\uD800"}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /audit/system_id)." },
         { """{"versions":[{"\uD800":1}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0])." },
         { """{"versions":[{"_type":"\uD800"}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/_type)." },
+        { """{"versions":[{"_type":"ORIGINAL_VERSIO\uD800","uid":{}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/_type)." },
         { """{"versions":[{"commit_audit":{"system_id":"\uDC00"}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/commit_audit/system_id)." },
         { """{"versions":[],"audit":{"\uDBFF\u0041":1}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /audit)." },
     };
@@ -841,6 +842,59 @@ public sealed class ContributionEndpointsTests
         string text = await response.Content.ReadAsStringAsync();
         await ShouldBeInvalidAsync(response, error);
         text.ShouldNotContain(Secret);
+    }
+
+    // uid and contribution are ORIGINAL_VERSION attributes: under UPDATE_VERSION, or with no _type (the slot's
+    // UPDATE_VERSION), they are unknown, null included.
+    [Theory]
+    [InlineData("UPDATE_VERSION", "uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"Zq7Secret::EMR_APP::1\"}")]
+    [InlineData("UPDATE_VERSION", "uid", "null")]
+    [InlineData("UPDATE_VERSION", "contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}")]
+    [InlineData(null, "uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"Zq7Secret::EMR_APP::1\"}")]
+    [InlineData(null, "contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}")]
+    public async Task GivenAClientUidOrContributionOnAVersionThatIsNotAnOriginalVersion_WhenPosted_Then400AsAnUnknownAttribute(
+        string? type, string name, string value)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject version = Contributions.Create(Compositions.Evaluation);
+        if (type is not null)
+        {
+            version["_type"] = type;
+        }
+
+        version[name] = JsonNode.Parse(value);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([version]));
+
+        string text = await response.Content.ReadAsStringAsync();
+        await ShouldBeInvalidAsync(response, $"The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/{name}).");
+        text.ShouldNotContain(Secret);
+    }
+
+    // The version's _type decides its attributes wherever it stands, so a uid before it is read as an ORIGINAL_VERSION's.
+    [Fact]
+    public async Task GivenAClientUidBeforeTheOriginalVersionType_WhenPosted_Then201()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject version = new()
+        {
+            ["uid"] = new JsonObject { ["_type"] = "OBJECT_VERSION_ID", ["value"] = "Zq7Secret::EMR_APP::1" },
+            ["_type"] = "ORIGINAL_VERSION",
+        };
+        foreach ((string attribute, JsonNode? node) in Contributions.Create(Compositions.Evaluation).ToArray())
+        {
+            version[attribute] = node?.DeepClone();
+        }
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([version]), Header("Prefer", "return=representation"));
+
+        string created = await response.Content.ReadAsStringAsync();
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, created);
+        created.ShouldNotContain(Secret);
     }
 
     [Theory]

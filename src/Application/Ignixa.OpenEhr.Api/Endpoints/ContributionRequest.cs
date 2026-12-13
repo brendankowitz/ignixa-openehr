@@ -38,7 +38,8 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// by the rule configured system ids follow (<see cref="ConfiguredSystemIdProvider"/>: a HIER_OBJECT_ID root with no
 /// <c>::</c> extension) and is then ignored, so another system's id is accepted (F44). A version's <c>signature</c> and
 /// non-empty <c>attestations</c> are refused: the server does not keep them, and dropping them would be silent. A
-/// version's ORIGINAL_VERSION <c>uid</c> and <c>contribution</c> must be a well-formed OBJECT_VERSION_ID and OBJECT_REF
+/// version whose <c>_type</c> is <c>ORIGINAL_VERSION</c> may also carry that type's <c>uid</c> and <c>contribution</c>
+/// (elsewhere they are unknown attributes); they must be a well-formed OBJECT_VERSION_ID and OBJECT_REF
 /// (canonical JSON that <see cref="RmValidator.Validate"/> accepts) and are then ignored: the server assigns both (CNF
 /// fixtures send them), so nothing is lost. <c>other_input_version_uids</c> is not accepted.
 /// </para>
@@ -62,11 +63,11 @@ internal sealed class ContributionRequest
     private static readonly string[] VersionTypes = ["UPDATE_VERSION", "ORIGINAL_VERSION"];
     private static readonly string[] AuditTypes = ["UPDATE_AUDIT", "AUDIT_DETAILS"];
     private static readonly string[] ContributionAttributes = ["uid", "versions", "audit"];
+    private static readonly string[] VersionAttributes = ["preceding_version_uid", "lifecycle_state", "data", "commit_audit", "signature", "attestations"];
 
     // uid and contribution are ORIGINAL_VERSION attributes the server assigns: read for their form only, then dropped, so
     // a client value cannot reach the committed version or the response.
-    private static readonly string[] VersionAttributes =
-        ["preceding_version_uid", "lifecycle_state", "data", "commit_audit", "signature", "attestations", "uid", "contribution"];
+    private static readonly string[] OriginalVersionAttributes = [.. VersionAttributes, "uid", "contribution"];
     private static readonly string[] AuditAttributes = ["system_id", "time_committed", "change_type", "description", "committer"];
 
     private ContributionRequest(Guid? uid, IReadOnlyList<ContributionVersionInput> versions, AuditInput audit)
@@ -178,6 +179,43 @@ internal sealed class ContributionRequest
         }
     }
 
+    // Whether a version's (first) _type is ORIGINAL_VERSION, looked up ahead of its attributes since it decides which
+    // attributes the version has wherever it stands. A name that does not decode is skipped and a _type that does not
+    // decode is not ORIGINAL_VERSION; the attribute pass reports either.
+    private static bool IsOriginalVersion(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            try
+            {
+                if (!property.NameEquals("_type"u8))
+                {
+                    continue;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                continue;
+            }
+
+            try
+            {
+                return property.Value.ValueKind == JsonValueKind.String && property.Value.ValueEquals("ORIGINAL_VERSION"u8);
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     // Reads depth first and keeps the first problem; a method that meets one returns null, and its caller stops.
     private sealed class Reader
     {
@@ -253,7 +291,8 @@ internal sealed class ContributionRequest
         {
             string path = string.Create(CultureInfo.InvariantCulture, $"$.versions[{index}]");
             string field = string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
-            if (Attributes(element, path, VersionTypes, VersionAttributes) is not { } attributes)
+            string[] names = IsOriginalVersion(element) ? OriginalVersionAttributes : VersionAttributes;
+            if (Attributes(element, path, VersionTypes, names) is not { } attributes)
             {
                 return null;
             }
