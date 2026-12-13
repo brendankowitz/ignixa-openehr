@@ -37,9 +37,27 @@ public sealed class OpenEhrVersionAtTimeTests
     }
 
     [Theory]
+    [InlineData("2015-01-20T19:30:22", 2015, 1, 20, 19, 30, 22, 0)]
+    [InlineData("2015-01-20T19:30", 2015, 1, 20, 19, 30, 0, 0)]
+    [InlineData("2015-01-20T19:30:22.528123", 2015, 1, 20, 19, 30, 22, 5_281_230)]
+    [InlineData("2015-01-20T19:30:22.123456789", 2015, 1, 20, 19, 30, 22, 1_234_567)]
+    public void GivenAnExtendedIsoDateTimeWithoutAnOffset_WhenParsed_ThenItIsThatInstantInUtc(
+        string value, int year, int month, int day, int hour, int minute, int second, long fractionTicks)
+    {
+        OpenEhrVersionAtTime.TryParse(value, out DateTimeOffset? time).ShouldBeTrue();
+
+        time.ShouldBe(new DateTimeOffset(year, month, day, hour, minute, second, TimeSpan.Zero).AddTicks(fractionTicks));
+        time!.Value.Offset.ShouldBe(TimeSpan.Zero);
+    }
+
+    [Theory]
     [InlineData("")]
-    [InlineData("2015-01-20T19:30:22")]
     [InlineData("2015-01-20")]
+    [InlineData("20150120T193022")]
+    [InlineData("20150120T1930")]
+    [InlineData("2015-01-20T193022")]
+    [InlineData("2015-01-20T19:30:22.")]
+    [InlineData("2015-01-20T19")]
     [InlineData("2015-02-30T19:30:22Z")]
     [InlineData("2015-01-20T25:30:22Z")]
     [InlineData("2015-01-20 19:30:22Z")]
@@ -48,7 +66,7 @@ public sealed class OpenEhrVersionAtTimeTests
     [InlineData("2015-01-20T19:30:22.Z")]
     [InlineData("yesterday")]
     [InlineData("2015-01-20T19:30:22Z ")]
-    public void GivenAValueThatIsNotAnIsoDateTimeWithAnOffset_WhenParsed_ThenFalse(string value)
+    public void GivenAValueThatIsNotAnExtendedIsoDateTime_WhenParsed_ThenFalse(string value)
     {
         OpenEhrVersionAtTime.TryParse(value, out _).ShouldBeFalse();
     }
@@ -62,6 +80,6 @@ public sealed class OpenEhrVersionAtTimeTests
     [Fact]
     public void GivenAMalformedValue_WhenTheProblemIsBuilt_ThenItIsInvalidWithAFixedMessage()
     {
-        OpenEhrVersionAtTime.Invalid.Errors.ShouldBe(["version_at_time is not an ISO 8601 date-time with a time zone offset."]);
+        OpenEhrVersionAtTime.Invalid.Errors.ShouldBe(["version_at_time is not an extended ISO 8601 date-time."]);
     }
 }

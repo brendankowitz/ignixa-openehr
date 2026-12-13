@@ -494,7 +494,10 @@ Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint t
   `committer.external_ref.id` (a HIER_OBJECT_ID), `committer.external_ref.namespace`, `committer.external_ref.type`,
   `system_id` (accepted and ignored: the server stamps the tenant's system id). Unknown or repeated keys and malformed
   syntax are 400 with a fixed message that never quotes the header.
-- `version_at_time` (`OpenEhrVersionAtTime`): ISO 8601 date-time with an offset; malformed is 400.
+- `version_at_time` (`OpenEhrVersionAtTime`): extended ISO 8601 date-time (`2015-01-20T19:30:22.765+01:00`); the
+  offset is `Z`, `±hh:mm`, `±hhmm` or `±hh`, and with no offset the time is interpreted as UTC (never the server's
+  zone). Fractional seconds past the seventh digit are dropped. The basic format (`20150120T193022`) and anything
+  else malformed is 400, on every route that reads it.
 - Canonical JSON bodies (`OpenEhrJsonContent`): read within `Api:MaxJsonBodyBytes` (or the server's lower body limit;
   over it, 413 before anything is buffered); a body that is not canonical JSON of the expected RM type is 400 with a
   fixed message and the attribute path the serializer reports, never a value.

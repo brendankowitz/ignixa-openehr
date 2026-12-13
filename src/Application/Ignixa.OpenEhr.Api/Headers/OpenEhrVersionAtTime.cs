@@ -12,12 +12,15 @@ using Microsoft.Extensions.Primitives;
 namespace Ignixa.OpenEhr.Api.Headers;
 
 /// <summary>
-/// Parses the <c>version_at_time</c> query parameter: an extended ISO 8601 date-time with a time zone offset, as the
-/// ITS-REST EHR API examples give it (<c>2015-01-20T19:30:22.765+01:00</c>). Seconds and their fraction are optional
-/// (digits beyond the seventh are dropped, .NET's tick precision); the offset is <c>Z</c>, <c>+hh:mm</c>, <c>+hhmm</c>
-/// or <c>+hh</c>. A time without an offset is ambiguous and rejected. A space in place of the offset's <c>+</c> is read
-/// as <c>+</c>: it is what an unencoded <c>+</c> in a query string decodes to, and cannot mean anything else there.
-/// The handlers take the parsed <see cref="DateTimeOffset"/>, so this is where malformed text becomes a 400.
+/// Parses the <c>version_at_time</c> query parameter: an extended ISO 8601 date-time, as the ITS-REST EHR API examples
+/// give it (<c>2015-01-20T19:30:22.765+01:00</c>). Seconds and their fraction are optional (digits beyond the seventh
+/// are dropped, .NET's tick precision); the offset is <c>Z</c>, <c>+hh:mm</c>, <c>+hhmm</c> or <c>+hh</c>. ITS-REST asks
+/// only for "a given time in the extended ISO 8601 format", which permits a local time with no offset; the server has
+/// no client zone to read it in, so a time without an offset is read as UTC (never the server's own zone, which would
+/// make the selected version depend on where the server runs). The basic format (<c>20150120T193022</c>) is rejected.
+/// A space in place of the offset's <c>+</c> is read as <c>+</c>: it is what an unencoded <c>+</c> in a query string
+/// decodes to, and cannot mean anything else there. The handlers take the parsed <see cref="DateTimeOffset"/>, so this
+/// is where malformed text becomes a 400.
 /// </summary>
 public static partial class OpenEhrVersionAtTime
 {
@@ -28,7 +31,7 @@ public static partial class OpenEhrVersionAtTime
 
     /// <summary>Gets the problem for a malformed value (or the parameter given more than once).</summary>
     public static OpenEhrProblem.Invalid Invalid { get; } =
-        new(["version_at_time is not an ISO 8601 date-time with a time zone offset."]);
+        new(["version_at_time is not an extended ISO 8601 date-time."]);
 
     /// <summary>Reads the parameter from <paramref name="request"/>'s query string.</summary>
     public static bool TryParse(HttpRequest request, out DateTimeOffset? versionAtTime)
@@ -71,7 +74,7 @@ public static partial class OpenEhrVersionAtTime
 
     private static string Offset(Match match)
     {
-        if (match.Groups["utc"].Success)
+        if (match.Groups["utc"].Success || !match.Groups["sign"].Success)
         {
             return "+00:00";
         }
@@ -83,7 +86,7 @@ public static partial class OpenEhrVersionAtTime
     }
 
     [GeneratedRegex(
-        @"\A(?<date>[0-9]{4}-[0-9]{2}-[0-9]{2})T(?<hm>[0-9]{2}:[0-9]{2})(?::(?<seconds>[0-9]{2})(?:\.(?<fraction>[0-9]+))?)?(?:(?<utc>Z)|(?<sign>[+ -])(?<offsetHours>[0-9]{2})(?::?(?<offsetMinutes>[0-9]{2}))?)\z",
+        @"\A(?<date>[0-9]{4}-[0-9]{2}-[0-9]{2})T(?<hm>[0-9]{2}:[0-9]{2})(?::(?<seconds>[0-9]{2})(?:\.(?<fraction>[0-9]+))?)?(?:(?<utc>Z)|(?<sign>[+ -])(?<offsetHours>[0-9]{2})(?::?(?<offsetMinutes>[0-9]{2}))?)?\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex DateTime();
 }

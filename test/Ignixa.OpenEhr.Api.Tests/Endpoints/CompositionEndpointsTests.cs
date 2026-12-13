@@ -236,6 +236,46 @@ public sealed class CompositionEndpointsTests
     }
 
     [Theory]
+    [InlineData("composition/{object}", "2026-03-01T12:00:00", false)]
+    [InlineData("composition/{object}", "2026-03-02T11:30:00.456", true)]
+    [InlineData("composition/{object}", "2026-03-02T11:30:00.4559999", false)]
+    [InlineData("versioned_composition/{object}/version", "2026-03-01T12:00", false)]
+    [InlineData("versioned_composition/{object}/version", "2026-03-02T11:30:00.45600001", true)]
+    public async Task GivenTwoVersions_WhenReadAtATimeWithoutAnOffset_ThenTheVersionCurrentAtThatTimeInUtc(
+        string path, string time, bool expectSecond)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        (string ehrId, string first, string second) = await TwoVersionsAsync(client);
+        string route = $"{Base}/ehr/{ehrId}/{path.Replace("{object}", ObjectIdOf(first), StringComparison.Ordinal)}";
+
+        using HttpResponseMessage withoutOffset = await client.SendJsonAsync(HttpMethod.Get, $"{route}?version_at_time={time}");
+        using HttpResponseMessage inUtc = await client.SendJsonAsync(HttpMethod.Get, $"{route}?version_at_time={time}Z");
+
+        withoutOffset.StatusCode.ShouldBe(HttpStatusCode.OK);
+        withoutOffset.ETagUid().ShouldBe(expectSecond ? second : first);
+        inUtc.ETagUid().ShouldBe(withoutOffset.ETagUid());
+    }
+
+    [Theory]
+    [InlineData("composition/{object}", "20260301T120000")]
+    [InlineData("composition/{object}", "20260301T120000Z")]
+    [InlineData("composition/{object}", "2026-03-01T12:00:00.")]
+    [InlineData("versioned_composition/{object}/version", "20260301T120000")]
+    [InlineData("versioned_composition/{object}/version", "2026-03-01")]
+    public async Task GivenABasicOrMalformedVersionAtTime_WhenACompositionIsRead_Then400(string path, string time)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        (string ehrId, string first, _) = await TwoVersionsAsync(client);
+        string route = $"{Base}/ehr/{ehrId}/{path.Replace("{object}", ObjectIdOf(first), StringComparison.Ordinal)}";
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"{route}?version_at_time={time}");
+
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(OpenEhrVersionAtTime.Invalid.Errors);
+    }
+
+    [Theory]
     [InlineData("version_at_time=2026-03-03T00:00:00Z")]
     [InlineData("version_at_time=2026-02-01T00:00:00Z")]
     [InlineData("version_at_time=yesterday")]
