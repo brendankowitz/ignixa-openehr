@@ -319,6 +319,35 @@ public class SourceLimitTests
     }
 
     [Fact]
+    public void GivenWorkForOnlyTheFirstResolution_WhenReadingTwoTargets_ThenNoPartialListIsReturned()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","focus":[{"reference":"Patient/p"},{"reference":"Patient/p"}]}}]}
+            """);
+        var patient = source.Entries[0].Element;
+        var observation = source.Entries[1].Element;
+        var references = source.Select("focus", observation); // Six steps to select the two references.
+        var query = source.Compile("id", SourceFixture.Origin).ShouldNotBeNull();
+        var scope = new SourceScope(patient, patient);
+        for (var read = 0; read < 62_496; read++)
+        {
+            source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull(); // Four steps.
+        }
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            source.Resolve(references[0], null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull(); // One step.
+        }
+
+        // Seven steps left: six for focus, one for its first resolution.
+        source.TrySelect("focus.resolve()", observation).ShouldBeNull();
+        source.TrySelect("id", patient).ShouldBeNull();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "Bundle.entry[1].resource.focus[1]")]);
+    }
+
+    [Fact]
     public void GivenReadsSpendingTheWorkBudget_WhenItIsExactlySpent_ThenTheNextReadIsRefusedOnceAndLaterReadsSilently()
     {
         // One read of "id" evaluates one node with one result (2 steps) and visits the Patient's one id child (2 steps:

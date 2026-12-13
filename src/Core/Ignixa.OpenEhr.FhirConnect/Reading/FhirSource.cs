@@ -158,6 +158,10 @@ internal sealed partial class FhirSource
                     {
                         next.Add(new(target.Element, branch.Enter(target)));
                     }
+                    else if (_work.Spent)
+                    {
+                        return null; // Resolve reported the work limit. Earlier matches are not a complete read.
+                    }
 
                     if (next.Count > SourceLimits.MaxMatches)
                     {
