@@ -1,0 +1,452 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.FhirConnect.Engine;
+using Ignixa.OpenEhr.Paths;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.PlanFixture;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>
+/// The FHIR → openEHR write plan (sub-task 11.8): every write is preflighted against the template and the RM before it
+/// reaches the composition builder, so one bad write is omitted with a positioned issue instead of poisoning the build,
+/// and the accepted writes are replayed with occurrence keys and hints in template and source order.
+/// </summary>
+public class OpenEhrWritePlanTests
+{
+    private const string Marker = "PATIENT-MARKER-4711";
+
+    [Fact]
+    public void GivenIncompatibleValuesNextToGoodSiblings_WhenBuilt_ThenOnlyTheIncompatibleWritesAreOmitted()
+    {
+        var fixture = new PlanFixture();
+        var scope = fixture.Event(0);
+        fixture.StageEvent(scope);
+
+        fixture.Stage(10, scope, (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+        fixture.Stage(11, scope, (PlanTemplate.Taken, Text(Marker))).ShouldBeFalse();
+        fixture.Stage(12, scope, (PlanTemplate.Reading, Coded(Marker, "local", "at9"))).ShouldBeFalse();
+        var analyte = scope.Enter(fixture.Target(PlanTemplate.Analyte), 0);
+        fixture.Stage(13, analyte, (PlanTemplate.AnalyteName, Text("sodium"))).ShouldBeTrue();
+        fixture.Stage(14, analyte, (PlanTemplate.AnalyteValue, new DvQuantity { Magnitude = 140, Units = Marker, UnitsSystem = Marker })).ShouldBeFalse();
+
+        var composition = fixture.Build();
+
+        Select(composition, PlanTemplate.Reading + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(120);
+        Select(composition, PlanTemplate.Taken).ShouldBeEmpty();
+        Select(composition, PlanTemplate.AnalyteName + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvText>().Value.ShouldBe("sodium");
+        Select(composition, PlanTemplate.AnalyteValue).ShouldBeEmpty();
+        fixture.Issues().ShouldBe(
+        [
+            (FhirConnectIssueCodes.TemplateConstraint, 11, PlanTemplate.Taken),
+            (FhirConnectIssueCodes.TemplateConstraint, 12, PlanTemplate.Reading),
+            (FhirConnectIssueCodes.TemplateConstraint, 14, PlanTemplate.AnalyteValue),
+        ]);
+        fixture.Diagnostics.Fidelity.ShouldBe(Fidelity.Unmapped);
+        fixture.Diagnostics.HasFatal.ShouldBeFalse();
+        AssertValueFree(fixture);
+    }
+
+    [Fact]
+    public void GivenValueStagedBeforeItsEventTime_WhenBuilt_ThenTheEventHintIsReplayedFirstAndBothAlternativesResolve()
+    {
+        var fixture = new PlanFixture();
+        var first = fixture.Event(0);
+        var second = fixture.Event(1);
+        fixture.Stage(10, first, (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+        fixture.Stage(11, second, (PlanTemplate.Reading, Text("not measured"))).ShouldBeTrue();
+        fixture.Stage(12, OpenEhrScope.Root, (PlanTemplate.History + "/origin", Time("2024-01-02T03:04:05Z"))).ShouldBeTrue();
+        fixture.Stage(13, second, (PlanTemplate.Event, Time("2024-01-02T04:00:00Z"))).ShouldBeTrue();
+        fixture.Stage(14, first, (PlanTemplate.Event, Time("2024-01-02T03:04:05Z"))).ShouldBeTrue();
+
+        var composition = fixture.Build();
+
+        var events = Select(composition, PlanTemplate.Event);
+        events.Count.ShouldBe(2);
+        events.ShouldAllBe(e => e is PointEvent<ItemStructure>);
+        Select(composition, PlanTemplate.Event + "/time").Cast<DvDateTime>().Select(time => time.Value)
+            .ShouldBe(["2024-01-02T03:04:05Z", "2024-01-02T04:00:00Z"]);
+        var readings = Select(composition, PlanTemplate.Reading + "/value");
+        readings[0].ShouldBeOfType<DvQuantity>();
+        readings[1].ShouldBeOfType<DvText>();
+        fixture.Diagnostics.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenEventWithoutTime_WhenBuilt_ThenItsWritesAreOmittedBeforeConstruction()
+    {
+        var fixture = new PlanFixture();
+        fixture.StageEvent(fixture.Event(0));
+        fixture.Stage(10, fixture.Event(0), (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+        fixture.Stage(11, fixture.Event(1), (PlanTemplate.Reading, Quantity(80))).ShouldBeTrue();
+
+        var composition = fixture.Build();
+
+        Select(composition, PlanTemplate.Event).ShouldHaveSingleItem();
+        Select(composition, PlanTemplate.Reading + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(120);
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 11, PlanTemplate.Event + "/time")]);
+    }
+
+    [Fact]
+    public void GivenHistoryWithoutOrigin_WhenBuilt_ThenTheObservationIsOmittedAndTheCompositionStillBuilds()
+    {
+        var fixture = new PlanFixture();
+        fixture.Stage(10, fixture.Event(0), (PlanTemplate.Event, Time("2024-01-02T03:04:05Z"))).ShouldBeTrue();
+        fixture.Stage(11, fixture.Event(0), (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+        fixture.Stage(12, OpenEhrScope.Root, (PlanTemplate.ContextNote, Text("kept"))).ShouldBeTrue();
+
+        var composition = fixture.Build();
+
+        composition.Content.ShouldBeNull();
+        Select(composition, PlanTemplate.ContextNote + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvText>().Value.ShouldBe("kept");
+        fixture.Issues().Select(issue => (issue.Code, issue.Line)).ShouldBe(
+            [(FhirConnectIssueCodes.TemplateConstraint, 10), (FhirConnectIssueCodes.TemplateConstraint, 11)]);
+        fixture.Issues().ShouldAllBe(issue => issue.OpenEhrPath == PlanTemplate.History + "/origin");
+    }
+
+    [Fact]
+    public void GivenNestedRepeats_WhenBuilt_ThenEachSourceOccurrencePairHasItsOwnOccurrenceInSourceOrder()
+    {
+        var fixture = new PlanFixture();
+        var analyte = fixture.Target(PlanTemplate.Analyte);
+        var comment = fixture.Target(PlanTemplate.AnalyteComment);
+        fixture.StageEvent(fixture.Event(0));
+        fixture.StageEvent(fixture.Event(1), "2024-01-02T05:00:00Z");
+
+        // Staged out of source order: (0,1) before (0,0); the analyte of (1,0) between them.
+        fixture.Stage(10, fixture.Event(0).Enter(analyte, 1), (PlanTemplate.AnalyteName, Text("e0-a1"))).ShouldBeTrue();
+        fixture.Stage(11, fixture.Event(1).Enter(analyte, 0), (PlanTemplate.AnalyteName, Text("e1-a0"))).ShouldBeTrue();
+        fixture.Stage(12, fixture.Event(0).Enter(analyte, 0), (PlanTemplate.AnalyteName, Text("e0-a0"))).ShouldBeTrue();
+        fixture.Stage(13, fixture.Event(0).Enter(analyte, 1).Enter(comment, 1), (PlanTemplate.AnalyteComment, Text("e0-a1-c1"))).ShouldBeTrue();
+        fixture.Stage(14, fixture.Event(0).Enter(analyte, 1).Enter(comment, 0), (PlanTemplate.AnalyteComment, Text("e0-a1-c0"))).ShouldBeTrue();
+
+        var composition = fixture.Build();
+
+        var events = Select(composition, PlanTemplate.Event);
+        events.Count.ShouldBe(2);
+        Names(composition, PlanTemplate.Event + "[1]").ShouldBe(["e0-a0", "e0-a1"]);
+        Names(composition, PlanTemplate.Event + "[2]").ShouldBe(["e1-a0"]);
+        Select(composition, PlanTemplate.Event + "[1]/data[at0003]/items[" + PlanTemplate.AnalyteArchetype + "][2]/items[at0003]/value")
+            .Cast<DvText>().Select(text => text.Value).ShouldBe(["e0-a1-c0", "e0-a1-c1"]);
+        Select(composition, PlanTemplate.AnalyteComment).Count.ShouldBe(2);
+        fixture.Diagnostics.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenOrdinalsThatWouldConcatenateAlike_WhenBuilt_ThenTheyStayDistinctOccurrences()
+    {
+        var fixture = new PlanFixture();
+        var analyte = fixture.Target(PlanTemplate.Analyte);
+        fixture.StageEvent(fixture.Event(0));
+        fixture.Stage(10, fixture.Event(0).Enter(analyte, 1).Enter(analyte, 2), (PlanTemplate.AnalyteName, Text("one-two"))).ShouldBeTrue();
+        fixture.Stage(11, fixture.Event(0).Enter(analyte, 12), (PlanTemplate.AnalyteName, Text("twelve"))).ShouldBeTrue();
+        fixture.Stage(12, fixture.Event(0).Enter(analyte, 1).Enter(analyte, 2), (PlanTemplate.AnalyteValue, Quantity(1, "mmol/l"))).ShouldBeTrue();
+
+        var composition = fixture.Build();
+
+        Names(composition, PlanTemplate.Event).ShouldBe(["one-two", "twelve"]);
+        Select(composition, PlanTemplate.Event + "/data[at0003]/items[" + PlanTemplate.AnalyteArchetype + "][1]/items[at0001]/value").ShouldHaveSingleItem();
+        Select(composition, PlanTemplate.Event + "/data[at0003]/items[" + PlanTemplate.AnalyteArchetype + "][2]/items[at0001]").ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenRepetitionDrivingASingleton_WhenBuilt_ThenItIsNotKeyedAndTheFirstValueWins()
+    {
+        var fixture = new PlanFixture();
+        var reading = fixture.Target(PlanTemplate.Reading);
+        var scope = fixture.Event(0);
+        fixture.StageEvent(scope);
+
+        fixture.Stage(10, scope.Enter(reading, 0), (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+        fixture.Stage(11, scope.Enter(reading, 1), (PlanTemplate.Reading, Quantity(130))).ShouldBeFalse();
+        fixture.Stage(12, scope.Enter(reading, 2), (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+
+        var composition = fixture.Build();
+
+        Select(composition, PlanTemplate.Reading + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(120);
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.OpenEhrConflict, 11, PlanTemplate.Reading)]);
+        fixture.Diagnostics.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenDistinctTemplateSiblingsStagedInReverse_WhenBuilt_ThenTheyFollowTemplateOrder()
+    {
+        var fixture = new PlanFixture();
+        var scope = fixture.Event(0);
+        fixture.Stage(10, scope.Enter(fixture.Target(PlanTemplate.Analyte), 0), (PlanTemplate.AnalyteName, Text("sodium"))).ShouldBeTrue();
+        fixture.Stage(11, scope, (PlanTemplate.Taken, Time("2024-01-02T03:00:00Z"))).ShouldBeTrue();
+        fixture.Stage(12, scope, (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+        fixture.StageEvent(scope);
+
+        var composition = fixture.Build();
+
+        PathReader.Select(composition, Path(PlanTemplate.Event + "/data[at0003]/items")).Select(item => ((Locatable)item.Node).ArchetypeNodeId)
+            .ShouldBe(["at0004", "at0005", PlanTemplate.AnalyteArchetype]);
+    }
+
+    [Fact]
+    public void GivenMoreRepeatsThanTheTemplateAllows_WhenStaged_ThenTheExtraOccurrenceIsRefusedBeforeConstruction()
+    {
+        var fixture = new PlanFixture();
+        var analyte = fixture.Event(0).Enter(fixture.Target(PlanTemplate.Analyte), 0);
+        var comment = fixture.Target(PlanTemplate.AnalyteComment);
+        fixture.StageEvent(fixture.Event(0));
+
+        fixture.Stage(10, analyte.Enter(comment, 0), (PlanTemplate.AnalyteComment, Text("first"))).ShouldBeTrue();
+        fixture.Stage(11, analyte.Enter(comment, 1), (PlanTemplate.AnalyteComment, Text("second"))).ShouldBeTrue();
+        fixture.Stage(12, analyte.Enter(comment, 2), (PlanTemplate.AnalyteComment, Text(Marker))).ShouldBeFalse();
+
+        var composition = fixture.Build();
+
+        Select(composition, PlanTemplate.AnalyteComment + "/value").Cast<DvText>().Select(text => text.Value).ShouldBe(["first", "second"]);
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 12, PlanTemplate.AnalyteComment)]);
+        AssertValueFree(fixture);
+    }
+
+    [Fact]
+    public void GivenAtomicGroupWithOneBadWrite_WhenStaged_ThenNoneOfItsWritesIsKept()
+    {
+        var fixture = new PlanFixture();
+        var scope = fixture.Event(0);
+        fixture.StageEvent(scope);
+
+        fixture.Stage(10, scope, (PlanTemplate.Reading, Quantity(120)), (PlanTemplate.Taken, Text(Marker))).ShouldBeFalse();
+
+        var composition = fixture.Build();
+
+        Select(composition, PlanTemplate.Reading).ShouldBeEmpty();
+        Select(composition, PlanTemplate.Event).ShouldBeEmpty();
+
+        // With its only data write refused, the event lacks its mandatory data, so its time is omitted too.
+        fixture.Issues().ShouldBe(
+        [
+            (FhirConnectIssueCodes.TemplateConstraint, 10, PlanTemplate.Taken),
+            (FhirConnectIssueCodes.TemplateConstraint, 91, PlanTemplate.Event + "/data"),
+        ]);
+    }
+
+    [Fact]
+    public void GivenMappedManagedFields_WhenBuilt_ThenMappedValuesWinAndTheCallerContextIsUnchanged()
+    {
+        var fixture = new PlanFixture();
+        var caller = Context();
+        var snapshot = caller with { };
+        var callerComposer = caller.Composer;
+        var performer = new PartyIdentified { Name = "Lab" };
+        fixture.Stage(10, ("/composer", performer)).ShouldBeTrue();
+        fixture.Stage(11, ("/context/start_time", Time("2022-02-03T04:05:06+01:00"))).ShouldBeTrue();
+        fixture.Stage(12, ("/context/health_care_facility", new PartyIdentified { Name = "Lab" })).ShouldBeTrue();
+        fixture.Stage(13, ("/composer", new PartyIdentified { Name = "Lab" })).ShouldBeTrue();
+        fixture.Stage(14, ("/composer", new PartyIdentified { Name = Marker })).ShouldBeFalse();
+
+        var composition = fixture.Build(caller);
+
+        composition.Composer.ShouldBeOfType<PartyIdentified>().Name.ShouldBe("Lab");
+        composition.Context!.StartTime!.Value.ShouldBe("2022-02-03T04:05:06+01:00");
+        composition.Context.HealthCareFacility!.Name.ShouldBe("Lab");
+        composition.Language!.CodeString.ShouldBe("en");
+        composition.Uid.ShouldBeNull();
+        caller.ShouldBe(snapshot);
+        caller.Composer.ShouldBeSameAs(callerComposer);
+        caller.StartTime!.Value.ShouldBe("2024-01-02T03:04:05Z");
+        caller.HealthCareFacility.ShouldBeNull();
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.OpenEhrConflict, 14, "/composer")]);
+        AssertValueFree(fixture);
+    }
+
+    [Fact]
+    public void GivenManagedValueOfTheWrongType_WhenStaged_ThenItIsRefused()
+    {
+        var fixture = new PlanFixture();
+
+        fixture.Stage(10, ("/context/start_time", Text(Marker))).ShouldBeFalse();
+        fixture.Stage(11, ("/composer", new PartyIdentified())).ShouldBeFalse();
+
+        fixture.Build().Composer.ShouldBeOfType<PartySelf>();
+        fixture.Issues().ShouldBe(
+        [
+            (FhirConnectIssueCodes.TemplateConstraint, 10, "/context/start_time"),
+            (FhirConnectIssueCodes.TemplateConstraint, 11, "/composer"),
+        ]);
+    }
+
+    [Fact]
+    public void GivenCallerContextWithoutStartTimeAndNoMapping_WhenBuilt_ThenNoTimeIsInventedAndTheBuildIsFatal()
+    {
+        var fixture = new PlanFixture();
+        fixture.Stage(10, (PlanTemplate.ContextNote, Text("note"))).ShouldBeTrue();
+
+        fixture.Plan.Build(Context() with { StartTime = null }, CancellationToken.None).ShouldBeNull();
+
+        fixture.Diagnostics.HasFatal.ShouldBeTrue();
+        fixture.Diagnostics.Issues.ShouldContain(issue => issue.Severity == FhirConnectIssueSeverity.Fatal
+            && issue.Code == FhirConnectIssueCodes.TemplateConstraint && issue.OpenEhrPath == "/context/start_time");
+    }
+
+    [Fact]
+    public void GivenCallerContextForAnotherTemplate_WhenBuilt_ThenTheBuildIsFatal()
+    {
+        var fixture = new PlanFixture();
+
+        fixture.Plan.Build(Context() with { TemplateId = "other.v1" }, CancellationToken.None).ShouldBeNull();
+
+        fixture.Diagnostics.HasFatal.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenAbsentTargets_WhenResolvedForAMapping_ThenOneValueFreeIssueEachAndTheBuildIsUnaffected()
+    {
+        var fixture = new PlanFixture();
+        var missingCode = Path(PlanTemplate.Event + "/data[at0003]/items[at0073]");
+        var typo = Path("/perfomer");
+
+        fixture.Plan.Resolve(missingCode, Origin(20)).ShouldBeNull();
+        fixture.Plan.Resolve(missingCode, Origin(20)).ShouldBeNull();
+        fixture.Plan.Resolve(typo, Origin(21)).ShouldBeNull();
+        fixture.Plan.Resolve(typo, Origin(22)).ShouldBeNull();
+        fixture.Plan.Resolve(Path(PlanTemplate.UnfilledSlot), Origin(23)).ShouldBeNull();
+        fixture.Stage(10, (PlanTemplate.ContextNote, Text("note"))).ShouldBeTrue();
+
+        fixture.Build();
+
+        fixture.Issues().ShouldBe(
+        [
+            (FhirConnectIssueCodes.UnresolvedPath, 20, missingCode.Text),
+            (FhirConnectIssueCodes.UnresolvedPath, 21, "/perfomer"),
+            (FhirConnectIssueCodes.UnresolvedPath, 22, "/perfomer"),
+            (FhirConnectIssueCodes.UnsupportedConstruct, 23, PlanTemplate.UnfilledSlot),
+        ]);
+        fixture.Diagnostics.Issues.ShouldAllBe(issue => issue.Severity == FhirConnectIssueSeverity.Warning && issue.MappingName == "mapping");
+    }
+
+    [Fact]
+    public void GivenNullFlavourTarget_WhenResolved_ThenItIsReportedAndOmitted()
+    {
+        var fixture = new PlanFixture();
+
+        fixture.Plan.Resolve(Path(PlanTemplate.Reading + "/null_flavour"), Origin(30)).ShouldBeNull();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.NullFlavour, 30, PlanTemplate.Reading + "/null_flavour")]);
+    }
+
+    /// <summary>
+    /// Guard for DECISION D2 (null_flavour: test first). The builder refuses an ELEMENT's <c>null_flavour</c> the template
+    /// does not declare, so the plan reports it (above); this pins the builder behaviour that CHANGE request asks to lift.
+    /// </summary>
+    [Fact]
+    public void GivenUndeclaredNullFlavour_WhenWrittenThroughTheBuilder_ThenTheBuilderRefusesIt()
+    {
+        var builder = new CompositionBuilder(PlanTemplate.Template, Context());
+        var history = builder.Bind(Path(PlanTemplate.History));
+        builder.SetValue(history, Path("origin"), Time("2024-01-02T03:04:05Z"));
+        var point = builder.Bind(Path(PlanTemplate.Event), new OccurrenceKey("e"));
+        builder.SetValue(point, Path("time"), Time("2024-01-02T03:04:05Z"), "POINT_EVENT");
+        var reading = builder.Bind(Path(PlanTemplate.Reading), new OccurrenceKey("e"));
+        builder.SetValue(reading, Path("null_flavour"), Coded("unknown", "openehr", "253"));
+
+        var result = builder.Finalize();
+
+        result.Composition.ShouldBeNull();
+        result.Issues.ShouldHaveSingleItem().Path.ShouldEndWith("/null_flavour");
+    }
+
+    [Fact]
+    public void GivenValueOutsideItsTemplateDomain_WhenBuilt_ThenTemplateValidationIsTheFatalFinalGate()
+    {
+        var fixture = new PlanFixture();
+        var scope = fixture.Event(0);
+        fixture.StageEvent(scope);
+        fixture.Stage(10, scope, (PlanTemplate.Reading, Quantity(120, "kg"))).ShouldBeTrue();
+
+        fixture.Plan.Build(Context(), CancellationToken.None).ShouldBeNull();
+
+        fixture.Diagnostics.HasFatal.ShouldBeTrue();
+        fixture.Diagnostics.Issues.ShouldAllBe(issue => issue.Severity == FhirConnectIssueSeverity.Fatal && issue.Code == FhirConnectIssueCodes.TemplateConstraint);
+        AssertValueFree(fixture);
+    }
+
+    [Fact]
+    public void GivenTheSameStaging_WhenBuiltTwice_ThenTheCompositionsAreIdentical()
+    {
+        OpenEhrJson.Serialize(BuildSample()).ShouldBe(OpenEhrJson.Serialize(BuildSample()));
+
+        static Composition BuildSample()
+        {
+            var fixture = new PlanFixture();
+            var analyte = fixture.Target(PlanTemplate.Analyte);
+            fixture.StageEvent(fixture.Event(0));
+            fixture.Stage(10, fixture.Event(0), (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+            fixture.Stage(11, fixture.Event(0).Enter(analyte, 1), (PlanTemplate.AnalyteName, Text("b"))).ShouldBeTrue();
+            fixture.Stage(12, fixture.Event(0).Enter(analyte, 0), (PlanTemplate.AnalyteName, Text("a"))).ShouldBeTrue();
+            return fixture.Build();
+        }
+    }
+
+    [Fact]
+    public void GivenStagedValue_WhenTheCallerChangesItAfterBuild_ThenTheCompositionKeepsItsCopy()
+    {
+        var fixture = new PlanFixture();
+        var value = Text("before");
+        fixture.Stage(10, (PlanTemplate.ContextNote, value)).ShouldBeTrue();
+
+        var composition = fixture.Build();
+        value.Value = "after";
+
+        Select(composition, PlanTemplate.ContextNote + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvText>().Value.ShouldBe("before");
+    }
+
+    [Fact]
+    public void GivenWriteBudgetSpent_WhenStaged_ThenOneLimitIssueAndFurtherGroupsAreRefused()
+    {
+        var fixture = new PlanFixture();
+        var note = fixture.Target(PlanTemplate.ContextNote);
+        var write = new OpenEhrWrite(note, Text("same"));
+        for (var i = 0; i < OpenEhrWritePlan.MaxWrites; i++)
+        {
+            fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [write]).ShouldBeTrue();
+        }
+
+        fixture.Plan.Stage(Origin(11), OpenEhrScope.Root, [write]).ShouldBeFalse();
+        fixture.Plan.Stage(Origin(12), OpenEhrScope.Root, [write]).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 11, PlanTemplate.ContextNote)]);
+        fixture.Build();
+    }
+
+    [Fact]
+    public void GivenOccurrenceBudgetSpent_WhenStaged_ThenTheGroupThatWouldExceedItIsRefused()
+    {
+        var fixture = new PlanFixture();
+        var analyte = fixture.Target(PlanTemplate.Analyte);
+        var name = fixture.Target(PlanTemplate.AnalyteName);
+        var scope = fixture.Event(0);
+        fixture.StageEvent(scope);
+        var accepted = 0;
+        for (var i = 0; i < OpenEhrWritePlan.MaxOccurrences; i++)
+        {
+            if (!fixture.Plan.Stage(Origin(10), scope.Enter(analyte, i), [new OpenEhrWrite(name, Text("n"))]))
+            {
+                break;
+            }
+
+            accepted++;
+        }
+
+        // observation, history, event and its tree are four occurrences; each analyte adds a cluster and an element.
+        accepted.ShouldBe((OpenEhrWritePlan.MaxOccurrences - 4) / 2);
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, PlanTemplate.AnalyteName)]);
+    }
+
+    private static string[] Names(Composition composition, string eventPath) =>
+        [.. Select(composition, eventPath + "/data[at0003]/items[" + PlanTemplate.AnalyteArchetype + "]/items[at0002]/value")
+            .Cast<DvText>().Select(text => text.Value!)];
+
+    private static void AssertValueFree(PlanFixture fixture) =>
+        fixture.Diagnostics.Issues.ShouldAllBe(issue =>
+            !issue.Message.Contains(Marker) && (issue.OpenEhrPath == null || !issue.OpenEhrPath.Contains(Marker)));
+}

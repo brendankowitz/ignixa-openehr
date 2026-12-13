@@ -22,7 +22,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 ///           [openEHR-EHR-CLUSTER.plan_analyte.v1] filled slot 0..*, items 1..*:
 ///             [at0001] ELEMENT 0..1 = DV_QUANTITY (no units list)
 ///             [at0002] ELEMENT 0..1 = DV_TEXT
-///             [at0003] ELEMENT 0..* = DV_TEXT
+///             [at0003] ELEMENT 0..2 = DV_TEXT
 ///           [at0006] unfilled CLUSTER slot 0..*
 /// </code>
 /// No constraint declares <c>composer</c>, <c>context/start_time</c>, <c>origin</c> or an event's <c>time</c>: they
@@ -58,7 +58,7 @@ internal static class PlanTemplate
                 Multiple("items", 1, null,
                     Complex("ELEMENT", "at0001", Occurrences(0, 1), Single("value", Quantity(null))),
                     Complex("ELEMENT", "at0002", Occurrences(0, 1), Single("value", Leaf("DV_TEXT"))),
-                    Complex("ELEMENT", "at0003", Occurrences(0, null), Single("value", Leaf("DV_TEXT")))),
+                    Complex("ELEMENT", "at0003", Occurrences(0, 2), Single("value", Leaf("DV_TEXT")))),
             ],
             Terms(("at0000", "Analyte"), ("at0001", "Result"), ("at0002", "Analyte name"), ("at0003", "Comment")));
 

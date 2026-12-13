@@ -8,8 +8,10 @@ using Ignixa.OpenEhr.Fhir.DataTypes;
 namespace Ignixa.OpenEhr.FhirConnect.Reading;
 
 /// <summary>
-/// The issues of one source read, in the order they were found, and the worst fidelity they imply. Every message is a
-/// fixed text and every path is built from R4 schema names and numeric indices, so no supplied text reaches them. At
+/// The issues of one source read, and of the openEHR write plan of the same conversion, in the order they were found,
+/// and the worst fidelity they imply. Every message is a fixed text, every FHIR path is built from R4 schema names and
+/// numeric indices, and every openEHR path is mapping-authored or built from template node ids, so no supplied text
+/// reaches them. At
 /// most <see cref="SourceLimits.MaxIssues"/> are listed: two slots are reserved, one for the summary saying that more
 /// were found and one for the first limit failure (<c>input-limit</c> or <c>mapping-limit</c>) found once the others
 /// are full, so a flood of earlier issues never hides why the source or a read was refused. The fidelity still counts
@@ -32,7 +34,9 @@ internal sealed class SourceDiagnostics
     public bool HasFatal { get; private set; }
 
     /// <summary>Records an issue. A fatal issue implies <see cref="Fidelity.Unmapped"/>.</summary>
-    public void Add(FhirConnectIssueSeverity severity, string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin = null)
+    /// <param name="openEhrPath">The openEHR path the issue is about; defaults to the origin's.</param>
+    public void Add(FhirConnectIssueSeverity severity, string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin = null,
+        string? openEhrPath = null)
     {
         HasFatal |= severity == FhirConnectIssueSeverity.Fatal;
         fidelity = severity == FhirConnectIssueSeverity.Fatal ? Fidelity.Unmapped : fidelity;
@@ -65,7 +69,7 @@ internal sealed class SourceDiagnostics
             origin?.Location.Column ?? 0,
             string.Empty,
             FhirPath: fhirPath,
-            OpenEhrPath: origin?.OpenEhrPath,
+            OpenEhrPath: openEhrPath ?? origin?.OpenEhrPath,
             MappingName: origin?.MappingName));
     }
 }

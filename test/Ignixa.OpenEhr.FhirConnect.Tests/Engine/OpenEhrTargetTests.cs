@@ -163,9 +163,28 @@ public class OpenEhrTargetTests
         (resolution.Target is null).ShouldBe(kind is null);
     }
 
+    [Theory]
+    [InlineData("/context/start_time", "Managed", null)]
+    [InlineData("/context/health_care_facility", "Managed", null)]
+    [InlineData("/context/other_context", null, FhirConnectIssueCodes.UnsupportedConstruct)]
+    [InlineData("/context/end_time", null, FhirConnectIssueCodes.UnsupportedConstruct)]
+    [InlineData("/context", null, FhirConnectIssueCodes.UnsupportedConstruct)]
+    public void GivenTemplateWithoutContext_WhenContextFieldsAreResolved_ThenOnlyManagedFieldsResolveThroughTheRm(string path, string? kind, string? code)
+    {
+        var resolution = OpenEhrTarget.Resolve(MinimalTemplate.Value, ArchetypePath.Parse(path).Path!);
+
+        resolution.Target?.Kind.ShouldBe(Enum.Parse<OpenEhrTargetKind>(kind!));
+        resolution.Code.ShouldBe(code);
+        (resolution.Target is null).ShouldBe(kind is null);
+    }
+
     private const string KdsEvent = "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]";
 
     private static readonly Lazy<OperationalTemplate> KdsTemplate = new(() => EngineFixtures.Template(EngineFixtures.KdsOpt));
+
+    // A CNF template whose COMPOSITION declares no context: its context fields resolve through the RM only.
+    private static readonly Lazy<OperationalTemplate> MinimalTemplate =
+        new(() => EngineFixtures.Template("vendor/openehr-cnf-templates/valid_templates/minimal/minimal_observation.opt"));
 
     private static OpenEhrTargetResolution Resolve(string path) =>
         OpenEhrTarget.Resolve(PlanTemplate.Template, ArchetypePath.Parse(path).Path!);
