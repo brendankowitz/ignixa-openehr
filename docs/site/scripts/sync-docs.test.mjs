@@ -404,6 +404,35 @@ describe('transformMarkdown links', () => {
         assert.throws(() => transform('# T\n\n<template><a href="t.md">x</a></template>\n'), rejected('t.md'));
       });
 
+      // [attribute, HTML with a relative URL, the relative URL, the same HTML with portable URLs]
+      for (const [attribute, relativeHtml, url, absoluteHtml] of [
+        ['poster', '<video poster="p.png"></video>', 'p.png', '<video poster="https://e.com/p.png"></video>'],
+        ['data', '<object data="d.svg"></object>', 'd.svg', '<object data="//cdn.e.com/d.svg"></object>'],
+        ['action', '<form action="a.php"></form>', 'a.php', '<form action="https://e.com/a.php"></form>'],
+        ['formaction', '<form><button formaction="f.php">b</button></form>', 'f.php', '<form><button formaction="#f">b</button></form>'],
+        ['cite', '<blockquote cite="c.html">q</blockquote>', 'c.html', '<blockquote cite="urn:isbn:0451450523">q</blockquote>'],
+        ['background', '<table background="b.png"><tr><td>x</td></tr></table>', 'b.png', '<table background="https://e.com/b.png"><tr><td>x</td></tr></table>'],
+        ['longdesc', '<img alt="x" longdesc="l.html">', 'l.html', '<img alt="x" longdesc="https://e.com/l.html">'],
+        ['imagesrcset', '<link rel="preload" as="image" imagesrcset="https://e.com/a.png 1x, b.png 2x">', 'b.png', '<link rel="preload" as="image" imagesrcset="https://e.com/a.png 1x, //e.com/b.png 2x">'],
+        ['xlink:href', '<svg><a xlink:href="x.md">s</a></svg>', 'x.md', '<svg><a xlink:href="https://e.com/x.md">s</a></svg>'],
+        ['xlink:href', '<svg>\n<use xlink:href="u.svg#a"/>\n</svg>', 'u.svg#a', '<svg>\n<use xlink:href="#a"/>\n</svg>'],
+        ['href', '<svg>\n<image href="i.png"/>\n</svg>', 'i.png', '<svg>\n<image href="https://e.com/i.png"/>\n</svg>'],
+      ]) {
+        it(`rejects a relative ${attribute} (${relativeHtml.split('\n').join(' ')}) and accepts a portable one`, () => {
+          assert.throws(
+            () => transform(`# T\n\n${relativeHtml}\n`),
+            (error) => rejected(url)(error) && error.message.includes(`${attribute}="`),
+          );
+          const body = `${absoluteHtml}\n`;
+          assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+        });
+      }
+
+      it('does not treat a data attribute outside <object> as a URL', () => {
+        const body = '<div data="not-a-url">x</div>\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
       it('accepts attribute-like text that is not an attribute', () => {
         const body = '<pre>example href="manual.md"</pre>\n\nInline <code>src=x.png</code> too.\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));

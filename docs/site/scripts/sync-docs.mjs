@@ -101,8 +101,25 @@ function collectNodes(node, skip, found = []) {
   return found;
 }
 
-// hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects.
-const HTML_URL_ATTRIBUTES = new Map([['href', 'href'], ['src', 'src'], ['srcSet', 'srcset']]);
+// hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects. `href` covers
+// inline SVG too, which parses `href` and `xlink:href` (as `xLinkHref`) in the SVG and HTML namespaces alike.
+const HTML_URL_ATTRIBUTES = new Map([
+  ['href', 'href'],
+  ['src', 'src'],
+  ['srcSet', 'srcset'],
+  ['imageSrcSet', 'imagesrcset'],
+  ['poster', 'poster'],
+  ['data', 'data'],
+  ['action', 'action'],
+  ['formAction', 'formaction'],
+  ['cite', 'cite'],
+  ['background', 'background'],
+  ['longDesc', 'longdesc'],
+  ['xLinkHref', 'xlink:href'],
+]);
+const SRCSET_ATTRIBUTES = new Set(['srcset', 'imagesrcset']);
+// `data` is a URL only on <object>; elsewhere it is an unknown attribute with no URL meaning.
+const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'object';
 // A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; HTTP(S)
 // schemes need an explicit authority because `https:manual.md` resolves against the page URL in a browser.
 const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
@@ -127,8 +144,9 @@ function srcsetUrls(srcset) {
 }
 
 /**
- * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative `href`, `src` or `srcset` would 404 on
- * the site. Fails closed on any URL that has no scheme and is neither protocol-relative nor a `#fragment`.
+ * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
+ * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL that has no scheme
+ * and is neither protocol-relative nor a `#fragment`.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
  */
@@ -137,11 +155,11 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
     if (node.type === 'element') {
       for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
         const raw = node.properties[property];
-        if (typeof raw !== 'string') {
+        if (typeof raw !== 'string' || !appliesTo(attribute, node.tagName)) {
           continue;
         }
         const value = raw.trim();
-        const relative = (attribute === 'srcset' ? srcsetUrls(value) : [value]).find((url) => !isPortableUrl(url));
+        const relative = (SRCSET_ATTRIBUTES.has(attribute) ? srcsetUrls(value) : [value]).find((url) => !isPortableUrl(url));
         if (relative !== undefined) {
           throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
         }
