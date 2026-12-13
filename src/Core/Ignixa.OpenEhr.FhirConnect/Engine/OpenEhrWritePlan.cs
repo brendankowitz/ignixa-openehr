@@ -112,6 +112,9 @@ internal sealed class OpenEhrWritePlan
     // Path nodes kept by the dropped-member records of staged groups (see MaxRetainedDropNodes).
     private int _retainedDropNodes;
 
+    /// <summary>The path nodes the dropped-member records of staged groups keep (at most <see cref="MaxRetainedDropNodes"/>).</summary>
+    internal int RetainedDropNodes => _retainedDropNodes;
+
     /// <summary>The planning steps spent on staging and caller values (see <see cref="MaxWork"/>).</summary>
     internal long Work => _work;
     private bool _built;
