@@ -175,10 +175,11 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   nothing from the store and does not include the template check, which runs only when planning found no error. After
   that, the answer is one of these, alone and never merged into a planning 400: template findings (400; the check
   skips an update whose preceding version has the last version number); a missing EHR or target versioned object
-  (404); a delete of a composition that is already deleted, a version whose content and preceding version differ in
-  kind, or an update whose supplied preceding version is the actual latest and has the last version number (400); a
-  contribution `uid` already used, a `preceding_version_uid` that does not match the latest (even one whose version
-  number never existed), an EHR that is not modifiable, a created versioned object's uid already used, or an
+  (404); a delete whose supplied preceding version is the latest and is already a deletion, a version whose content
+  and preceding version differ in kind, or an update or delete whose supplied preceding version is the actual latest
+  and has the last version number (400); a contribution `uid` already used, a `preceding_version_uid` that does not
+  match the latest (even one whose version number never existed, and for a delete even when the latest is already a
+  deletion), an EHR that is not modifiable, a created versioned object's uid already used, or an
   EHR_STATUS subject already linked to another EHR (409). If the commit fails and the contribution `uid` has meanwhile
   been used by a concurrent commit, the answer is that duplicate `uid` (409) instead of the commit's failure. Planning
   errors and template findings about one version are prefixed with its `versions[i]`, and the contribution audit's
