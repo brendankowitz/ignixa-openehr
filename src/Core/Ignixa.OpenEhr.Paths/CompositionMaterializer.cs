@@ -99,10 +99,16 @@ internal sealed class CompositionMaterializer(OperationalTemplate template, Cons
         var attribute = children[0].Attribute!;
         if (!attribute.IsContainer)
         {
-            var child = Create(children[0]);
+            var occurrence = children[0];
+            var child = Create(occurrence);
             if (child is not null)
             {
                 attribute.Set(parent, child);
+                if (parent is Element && attribute.Name == NullFlavour.Attribute && child is DvCodedText flavour
+                    && NullFlavour.Check(flavour, occurrence.Path) is { } finding)
+                {
+                    issues.Add(finding.Path, finding.Description);
+                }
             }
 
             return;
