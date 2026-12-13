@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "generatedAt": "2026-12-13T17:44:54Z",
+  "generatedAt": "2026-12-13T18:24:21Z",
   "cnf": {
     "repository": "https://github.com/openEHR/specifications-CNF",
     "commit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
@@ -8,7 +8,7 @@
     "profile": "CORE"
   },
   "server": {
-    "commit": "98cd8f5c48e09e559376e3f24b487e411bf78fec8b2585f1d49944b8a50dbc8f",
+    "commit": "0c024fd765d29705fddc0885d8ed23aca138f9f03eb12d273e4f61739abf0740",
     "storage": "InMemory",
     "tenancyMode": "MultiTenant",
     "baseUrlTemplate": "/tenant/{tenantId}/openehr/v1",
@@ -3995,7 +3995,7 @@
       "id": "NE-013",
       "title": "Template re-upload in a precondition; later steps not executed",
       "category": "sut-configuration",
-      "reason": "Each test's precondition re-uploads a template that an earlier test in the same suite file already uploaded to its tenant; the server answers 409 (ITS-REST permits it; template overwrite is not supported) and Robot stops the test there. Unexecuted steps include `commit composition (JSON)` and `update a composition for versioned composition tests`, which post canonical XML (NE-014), and, for the three 'using AQL' tests, the ad-hoc AQL query; verified with AQL enabled on SqlServer (LocalDB, run 1213T141330): the 409 aborts before the commit and the query. Per test: [COMPOSITION_JSON_Berlin_time_zone, COMPOSITION_JSON_no_time_zone, COMPOSITION_JSON_utc] 409 at `upload OPT`; not executed: `create EHR`, `commit composition (JSON)`, `execute ad-hoc query and check result (loaded DB)` | [C.6__A)_Get_Versioned_COMPOSITION 2] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `update a composition for versioned composition tests`, `get versioned composition of EHR by UID` | [C.6__A)_Get_Versioned_COMPOSITION 3] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `create fake EHR`, `get versioned composition of EHR by UID` | [C.6__A)_Get_Versioned_COMPOSITION 4, C.6__A)_Get_Versioned_COMPOSITION 6] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `get versioned composition of EHR by UID` | [C.6__A)_Get_Versioned_COMPOSITION 5] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `create fake composition`, `get versioned composition of EHR by UID` | [C.6__B)_Get_Versioned_COMPOSITION_Revision_History 2, C.6__B)_Get_Versioned_COMPOSITION_Revision_History 3] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `update a composition for versioned composition tests`, `get revision history of versioned composition of EHR by UID` | [C.6__B)_Get_Versioned_COMPOSITION_Revision_History 4] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `create fake EHR`, `get revision history of versioned composition of EHR by UID` | [C.6__B)_Get_Versioned_COMPOSITION_Revision_History 5] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `create fake composition`, `get revision history of versioned composition of EHR by UID` | [C.6__C)_Get_Versioned_COMPOSITION_By_Time 2, C.6__C)_Get_Versioned_COMPOSITION_By_Time 4, C.6__C)_Get_Versioned_COMPOSITION_By_Time 5a, C.6__C)_Get_Versioned_COMPOSITION_By_Time 7a, C.6__C)_Get_Versioned_COMPOSITION_By_Time 7b, C.6__C)_Get_Versioned_COMPOSITION_By_Time 7e, C.6__C)_Get_Versioned_COMPOSITION_By_Time 7f] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `get version of versioned composition of EHR by UID and time` | [C.6__C)_Get_Versioned_COMPOSITION_By_Time 3] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `capture point in time`, `update a composition for versioned composition tests`, `get version of versioned composition of EHR by UID and time` | [C.6__C)_Get_Versioned_COMPOSITION_By_Time 5b, C.6__C)_Get_Versioned_COMPOSITION_By_Time 6] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `update a composition for versioned composition tests`, `get version of versioned composition of EHR by UID and time` | [C.6__C)_Get_Versioned_COMPOSITION_By_Time 7c] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `create fake EHR`, `get version of versioned composition of EHR by UID and time` | [C.6__C)_Get_Versioned_COMPOSITION_By_Time 7d] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `create fake composition`, `get version of versioned composition of EHR by UID and time` | [C.6__D)_Get_Versioned_COMPOSITION_By_Version 1b, C.6__D)_Get_Versioned_COMPOSITION_By_Version 1c, C.6__D)_Get_Versioned_COMPOSITION_By_Version 1d, C.6__D)_Get_Versioned_COMPOSITION_By_Version 1e] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `update a composition for versioned composition tests`, `get version of versioned composition of EHR by UID` | [C.6__D)_Get_Versioned_COMPOSITION_By_Version 1f] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `generate random version_uid`, `get version of versioned composition of EHR by UID` | [C.6__D)_Get_Versioned_COMPOSITION_By_Version 2] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `generate random ehr_id`, `get version of versioned composition of EHR by UID` | [C.6__D)_Get_Versioned_COMPOSITION_By_Version 3] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `create fake composition`, `get version of versioned composition of EHR by UID` | [C.6__D)_Get_Versioned_COMPOSITION_By_Version 4] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `get version of versioned composition of EHR by UID` | [C.6__D)_Get_Versioned_COMPOSITION_By_Version 5] 409 at `upload OPT` inside `create EHR and commit a composition for versioned composition tests`; not executed: `commit composition (JSON)`, `update a composition for versioned composition tests`, `generate random version_uid`, `get version of versioned composition of EHR by UID`",
+      "reason": "Each test's precondition re-uploads a template that an earlier test in the same suite file already uploaded to its tenant; the server answers 409 (ITS-REST permits it; template overwrite is not supported) and Robot aborts the test there, so the remaining steps never ran: among them the canonical-XML composition commit and update (NE-014) and, for the three 'using AQL' time-zone tests, the ad-hoc AQL query (verified on SqlServer with AQL enabled). The complete ordered list of steps that did not run, per test, is in test/conformance/evidence/ne-013-not-run.json; every run and every --report-only checks it against the Robot output.",
       "reference": "test/conformance/README.md",
       "approval": "approved",
       "tests": [
@@ -4032,7 +4032,8 @@
         "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::3. Get Versioned Composition Of EHR by Version UID Invalid Versioned Object UID (JSON)",
         "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::4. Get Versioned Composition Of Existing EHR by Version UID Invalid Version UID (JSON)",
         "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::5. Get Versioned Composition Of Existing EHR With 2 Versions by Version UID Invalid Version UID (JSON)"
-      ]
+      ],
+      "evidence": "test/conformance/evidence/ne-013-not-run.json"
     },
     {
       "id": "NE-014",
@@ -4194,7 +4195,7 @@
     {
       "label": "SqlServer, AQL on",
       "server": {
-        "commit": "98cd8f5c48e09e559376e3f24b487e411bf78fec8b2585f1d49944b8a50dbc8f",
+        "commit": "0c024fd765d29705fddc0885d8ed23aca138f9f03eb12d273e4f61739abf0740",
         "storage": "SqlServer",
         "tenancyMode": "MultiTenant",
         "baseUrlTemplate": "/tenant/{tenantId}/openehr/v1",
@@ -4221,12 +4222,12 @@
         {
           "id": "tenant-zero-unreachable",
           "status": "PASS",
-          "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404; GET /tenant/0/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; POST /tenant/0/openehr/v1/ehr -> 404; GET /tenant/00/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; OPTIONS /tenant/1419809291/openehr/v1/ -> 200 (positive control)"
+          "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404; GET /tenant/0/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; POST /tenant/0/openehr/v1/ehr -> 404; GET /tenant/00/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; OPTIONS /tenant/435816961/openehr/v1/ -> 200 (positive control)"
         },
         {
           "id": "tenant-isolation",
           "status": "PASS",
-          "detail": "Tenant ids 1419809291..1419809393: 93 of 103 leaf suite files sent requests; foreign-host requests: 0. Ran tests without any request and without a pass: I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_latest_version.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_non_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_specific_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_latest_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_specific_version.robot, I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt_twice_no_conflict.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_ehr_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot"
+          "detail": "Tenant ids 435816961..435817063: 93 of 103 leaf suite files sent requests; foreign-host requests: 0. Ran tests without any request and without a pass: I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_latest_version.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_non_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_specific_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_latest_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_specific_version.robot, I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt_twice_no_conflict.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_ehr_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot"
         }
       ],
       "identicalOutcomes": true,
