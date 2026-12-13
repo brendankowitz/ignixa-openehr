@@ -16,6 +16,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class ToOpenEhrConditionTests
 {
     private const string Comment = InboundTemplate.Comment;
+    private const string Components = "$resource.component.code.coding.display";
 
     private static FhirConnectResult<Composition> RunComment(string condition, string extra = "", string fhir = "$resource.code.text") =>
         ToOpenEhrWalkTests.Run(
@@ -101,6 +102,44 @@ public class ToOpenEhrConditionTests
 
         Comments(result).ShouldBeEmpty();
         result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.FhirPath && issue.MappingName == "comment");
+    }
+
+    [Theory]
+    [InlineData("$resource", "statuz", "empty")]
+    [InlineData("$resource", "statuz", "not of")]
+    [InlineData("$resource.statuz", null, "empty")]
+    [InlineData("$resource.interpretation", "codingz.code", "empty")]
+    [InlineData("$resource.component", "code.codingz.code", "not of", Components)]
+    [InlineData("$resource", "component.where(codez.text = 'x')", "empty")]
+    public void GivenAConditionNamingAMemberItsR4TypeDoesNotHave_WhenConverted_ThenItFailsClosedWithAPositionedValueFreeIssue(string root, string? attribute, string op, string fhir = "$resource.code.text")
+    {
+        // A misspelled member selects nothing, which empty and not of would otherwise take as absence; it is invalid
+        // whatever the data, so it is reported even when its root is absent.
+        var attributes = attribute is null ? string.Empty : $", targetAttribute: \"{attribute}\"";
+        var criteria = op == "not of" ? ", criteria: \"x\"" : string.Empty;
+
+        var result = RunComment($$"""{ targetRoot: "{{root}}"{{attributes}}, operator: "{{op}}"{{criteria}} }""", fhir: fhir);
+
+        Comments(result).ShouldBeEmpty();
+        var issue = result.Issues.Where(issue => issue.MappingName == "comment").ShouldHaveSingleItem(InboundHarness.Describe(result));
+        issue.Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+        issue.Line.ShouldBeGreaterThan(0);
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        InboundHarness.ShouldNotDisclose(result, "bp");
+    }
+
+    [Theory]
+    [InlineData("$resource", "issued")]
+    [InlineData("$resource.interpretation", "coding.code")]
+    [InlineData("$resource.component", "value.ofType(Quantity).comparator", Components)]
+    [InlineData("$resource.hasMember.resolve()", "statuz")]
+    public void GivenAConditionOnAKnownOptionalMemberThatIsAbsent_WhenConverted_ThenEmptyHoldsWithoutAnIssue(string root, string attribute, string fhir = "$resource.code.text")
+    {
+        // Past a resolve() the resource type is known only from the data, so a member there is not checked statically.
+        var result = RunComment($$"""{ targetRoot: "{{root}}", targetAttribute: "{{attribute}}", operator: "empty" }""", fhir: fhir);
+
+        Comments(result).ShouldBe(fhir == Components ? ["Other", "Diastolic", "Systolic"] : ["bp"], InboundHarness.Describe(result));
+        result.Issues.ShouldNotContain(issue => issue.MappingName == "comment");
     }
 
     [Theory]

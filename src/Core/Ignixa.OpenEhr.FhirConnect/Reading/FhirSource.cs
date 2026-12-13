@@ -510,6 +510,38 @@ internal sealed partial class FhirSource
         return false;
     }
 
+    /// <summary>
+    /// Returns the R4 definition of a source element (its resource type, a type name, or a backbone path such as
+    /// <c>Observation.component</c>), from its location in its resource; null when it cannot be told from the location.
+    /// </summary>
+    internal string? DefinitionOf(SourceElement element)
+    {
+        var owner = element.Owner;
+        var location = element.Element.Location;
+        if (location == owner.ViewPath)
+        {
+            return owner.ResourceType;
+        }
+
+        if (!location.StartsWith(owner.ViewPath + ".", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var definition = owner.ResourceType;
+        foreach (var (name, _) in Steps(location[(owner.ViewPath.Length + 1)..]))
+        {
+            if (R4Schema.ElementForJsonKey(definition, name) is not var (field, type))
+            {
+                return null;
+            }
+
+            definition = R4Schema.ChildDefinitionPath(definition, field, type);
+        }
+
+        return definition;
+    }
+
     /// <summary>Returns the diagnostic path of a source element: its view location with a bare resource named by its type.</summary>
     internal string DiagnosticPath(SourceElement element) => DiagnosticPath(element.Element.Location);
 

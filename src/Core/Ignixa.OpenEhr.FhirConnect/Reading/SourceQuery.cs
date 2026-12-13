@@ -86,6 +86,33 @@ internal sealed class SourceQuery
         return true;
     }
 
+    /// <summary>
+    /// Checks every navigation step of the read against the R4 schema, from the definitions of <c>$resource</c>
+    /// (<paramref name="resource"/>), <c>$fhirRoot</c> (<paramref name="fhirRoot"/>) and the focus: false when a step names
+    /// a member that none of the possible types of its input has, which would select nothing whatever the data. A step
+    /// whose input type is not known statically (after a <c>resolve()</c> without a cast, below an element holding whole
+    /// resources, after a function that does not select elements) is not checked. <paramref name="selected"/> is the
+    /// definitions the read selects, or null when they are not known.
+    /// </summary>
+    public bool TryCheckSchema(string? resource, string? fhirRoot, IReadOnlyList<string>? focus, out IReadOnlyList<string>? selected)
+    {
+        var walk = new SchemaWalk(resource, fhirRoot);
+        selected = focus;
+        for (var i = 0; i < Segments.Count; i++)
+        {
+            // A segment after a resolve() starts at the resolved resource, whose type only the data knows.
+            var input = i == 0 ? focus : null;
+            selected = Segments[i] is { } segment ? walk.Walk(segment, input, null, inWhere: false) : input;
+            if (walk.Unknown)
+            {
+                selected = null;
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // Whether a step of the segment's own path (not a where criterion) is a function over the whole focus collection.
     private static bool AggregatesAfterResolve(Expression? segment)
     {
@@ -214,6 +241,96 @@ internal sealed class SourceQuery
 
         body = "%" + variable + text[end..];
         return true;
+    }
+
+    // Infers the R4 definitions each step of a lowered read can select (a type name, or a backbone path such as
+    // Observation.component) and records a step naming a member none of them has. Null is "not known": nothing below it
+    // is checked.
+    private sealed class SchemaWalk(string? resource, string? fhirRoot)
+    {
+        public bool Unknown { get; private set; }
+
+        public IReadOnlyList<string>? Walk(Expression? expression, IReadOnlyList<string>? input, IReadOnlyList<string>? self, bool inWhere)
+        {
+            var implicitFocus = inWhere ? self : input;
+            switch (expression)
+            {
+                case null:
+                    return implicitFocus;
+                case VariableRefExpression { Name: ResourceVariable }:
+                    return One(resource);
+                case VariableRefExpression { Name: FhirRootVariable }:
+                    return One(fhirRoot);
+                case ScopeExpression { ScopeName: "that" }:
+                    return input;
+                case ScopeExpression { ScopeName: "this" }:
+                    return self;
+                case ChildExpression child:
+                    return Step(Walk(child.Focus, input, self, inWhere), child.ChildName);
+                case PropertyAccessExpression property:
+                    return Step(property.Focus is null ? implicitFocus : Walk(property.Focus, input, self, inWhere), property.PropertyName);
+                case BinaryExpression binary:
+                    Walk(binary.Left, input, self, inWhere);
+                    Walk(binary.Right, input, self, inWhere);
+                    return null;
+                case ParenthesizedExpression parenthesized:
+                    return Walk(parenthesized.InnerExpression, input, self, inWhere);
+                case FunctionCallExpression call:
+                    var focus = call.Focus is null ? implicitFocus : Walk(call.Focus, input, self, inWhere);
+                    switch (call.FunctionName)
+                    {
+                        case "ofType" or "as" when call.Arguments is [IdentifierExpression { Name: var type }]:
+                            return [type];
+                        case "where" when call.Arguments.Count == 1:
+                            Walk(call.Arguments[0], input, focus, inWhere: true);
+                            return focus;
+                        case "first":
+                            return focus;
+                        default:
+                            return null;
+                    }
+
+                default:
+                    return null;
+            }
+        }
+
+        private static IReadOnlyList<string>? One(string? definition) => definition is null ? null : [definition];
+
+        // The definitions a member selects from each possible input definition: by its name (a choice by its logical
+        // name gives each of its types) or its wire name (valueQuantity). Unknown when no input has it.
+        private IReadOnlyList<string>? Step(IReadOnlyList<string>? definitions, string name)
+        {
+            if (definitions is null || definitions.Any(definition => !R4Schema.Elements(definition).Any()))
+            {
+                return null;
+            }
+
+            List<string> selected = [];
+            var known = false;
+            foreach (var definition in definitions)
+            {
+                if (R4Schema.Element(definition, name) is { } element)
+                {
+                    known = true;
+                    selected.AddRange(element.Types.Select(type => R4Schema.ChildDefinitionPath(definition, element, type)));
+                }
+                else if (R4Schema.ElementForJsonKey(definition, name) is var (field, type))
+                {
+                    known = true;
+                    selected.Add(R4Schema.ChildDefinitionPath(definition, field, type));
+                }
+            }
+
+            if (!known)
+            {
+                Unknown = true;
+                return null;
+            }
+
+            // An element holding whole resources (Bundle.entry.resource, contained) is typed only by its data.
+            return selected.Any(definition => definition is "Resource" or "DomainResource") ? null : [.. selected.Distinct(StringComparer.Ordinal)];
+        }
     }
 
     // Checks the dialect and rebuilds the expression with normalized cast types. Expressions are immutable, so an
