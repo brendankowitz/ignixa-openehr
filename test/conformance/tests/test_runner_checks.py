@@ -1,10 +1,12 @@
 """Runner check that runs outside Robot: tenant zero is unreachable."""
 
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+import runner_checks
 from runner_checks import check_tenant_zero_unreachable
 
 TEMPLATE = "/tenant/{tenantId}/openehr/v1"
@@ -29,7 +31,7 @@ class StubServer:
                 pass
 
         self.requests: list[str] = []
-        self._server = HTTPServer(("127.0.0.1", 0), Handler)
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
@@ -52,7 +54,7 @@ def stub():
         server.close()
 
 
-def test_given_tenant_zero_answering_404_and_tenant_one_200_when_checked_then_pass_with_each_request_listed(stub):
+def test_given_tenant_zero_answering_404_and_the_control_tenant_200_when_checked_then_pass_with_each_request_listed(stub):
     server = stub({"1": 200})
 
     result = check_tenant_zero_unreachable(server.url, TEMPLATE)
@@ -63,6 +65,15 @@ def test_given_tenant_zero_answering_404_and_tenant_one_200_when_checked_then_pa
     assert "POST /tenant/0/openehr/v1/ehr -> 404" in result["detail"]
     assert "GET /tenant/00/openehr/v1/ehr/" in result["detail"]
     assert "OPTIONS /tenant/1/openehr/v1/ -> 200" in result["detail"]
+
+
+def test_given_a_non_default_control_tenant_when_checked_then_the_positive_control_uses_it(stub):
+    server = stub({"5001": 200})
+
+    result = check_tenant_zero_unreachable(server.url, TEMPLATE, control_tenant_id=5001)
+
+    assert result["status"] == "PASS"
+    assert "OPTIONS /tenant/5001/openehr/v1/ -> 200" in result["detail"]
 
 
 def test_given_tenant_zero_answering_200_when_checked_then_fail(stub):
@@ -80,10 +91,13 @@ def test_given_positive_control_not_200_when_checked_then_fail_not_pass(stub):
     assert "control" in result["detail"].lower()
 
 
-def test_given_unreachable_server_when_checked_then_fail_with_the_error_class(stub):
-    server = stub({})
-    server.close()
+def test_given_unreachable_server_when_checked_then_fail_with_the_error_class(monkeypatch):
+    def refuse(*_):
+        raise urllib.error.URLError("connection refused")
 
-    result = check_tenant_zero_unreachable(server.url, TEMPLATE)
+    monkeypatch.setattr(runner_checks, "request_status", refuse)
+
+    result = check_tenant_zero_unreachable("http://127.0.0.1:1", TEMPLATE)
 
     assert result["status"] == "FAIL"
+    assert "URLError" in result["detail"]

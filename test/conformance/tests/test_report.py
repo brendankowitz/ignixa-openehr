@@ -6,58 +6,15 @@ import pytest
 from robot import run as robot_run
 
 from errors import ConformanceError
-from named_exceptions import NamedException
+from named_exceptions import exception_tests_not_run
 from report import (
-    CollectedTest,
-    ReportInput,
     assemble_report,
     classify_outcome,
     collect_tests,
     render_markdown,
     serialise_json,
 )
-
-VENDOR = "vendor/openehr-cnf-robot/robot"
-
-
-def named(id_: str, tests: tuple[str, ...], **overrides) -> NamedException:
-    fields = dict(
-        id=id_, title="Title", category="spec-deviation", reason="Because.",
-        reference="docs/x.md", approval="approved", tests=tests,
-    )
-    fields.update(overrides)
-    return NamedException(**fields)
-
-
-def collected(test_id: str, status: str, message: str = "") -> CollectedTest:
-    name = test_id.split("::", 1)[1]
-    return CollectedTest(
-        id=test_id, name=name, file=f"{VENDOR}/{test_id.split('::', 1)[0]}", tags=["t"], status=status, message=message
-    )
-
-
-def report_input(**overrides) -> ReportInput:
-    fields = dict(
-        generated_at="2026-12-14T00:00:00Z",
-        cnf_repository="https://github.com/openEHR/specifications-CNF",
-        cnf_commit="239dfb4ed2c634ca713aee95df074604a6f5ab56",
-        vendor_path="vendor/openehr-cnf-robot",
-        profile="CORE",
-        server_commit="abc123",
-        storage="InMemory",
-        tenancy_mode="MultiTenant",
-        base_url_template="/tenant/{tenantId}/openehr/v1",
-        authentication="LocalDemo",
-        aql_enabled=False,
-        compatibility={},
-        python="3.12.10",
-        robot_framework="6.1.1",
-        adaptations=[{"id": "RA-1", "description": "Variables."}],
-        runner_checks=[{"id": "tenant-zero-unreachable", "status": "PASS", "detail": "ok"}],
-        suites=[("I_EHR_SERVICE", "EHR", [collected("I_EHR_SERVICE/a.robot::A", "PASS")])],
-    )
-    fields.update(overrides)
-    return ReportInput(**fields)
+from report_helpers import VENDOR, collected, named, report_input
 
 
 # --- classify_outcome -------------------------------------------------------------------------------------------
@@ -146,9 +103,26 @@ def test_given_exception_listing_missing_test_when_assembled_then_error_names_it
 def test_given_exception_for_suite_not_run_when_assembled_then_it_is_ignored_for_that_test():
     exceptions = [named("NE-001", ("I_EHR_STATUS/b.robot::B",))]
 
-    report = assemble_report(report_input(), exceptions, suites_in_run={"I_EHR_SERVICE"})
+    report = assemble_report(
+        report_input(), exceptions, configured_suites={"I_EHR_SERVICE", "I_EHR_STATUS"}, suites_in_run={"I_EHR_SERVICE"}
+    )
 
     assert report["suites"][0]["tests"][0]["outcome"] == "pass"
+
+
+def test_given_exception_for_unconfigured_suite_when_assembled_then_error_even_in_a_partial_run():
+    exceptions = [named("NE-001", ("I_TYPO/b.robot::B",))]
+
+    with pytest.raises(ConformanceError, match="I_TYPO"):
+        assemble_report(
+            report_input(), exceptions, configured_suites={"I_EHR_SERVICE"}, suites_in_run={"I_EHR_SERVICE"}
+        )
+
+
+def test_given_exceptions_when_listing_exception_tests_not_run_then_only_those_ids_are_returned():
+    exceptions = [named("NE-001", ("I_EHR_STATUS/b.robot::B", "I_EHR_SERVICE/a.robot::A"))]
+
+    assert exception_tests_not_run(exceptions, {"I_EHR_SERVICE"}) == ["I_EHR_STATUS/b.robot::B"]
 
 
 def test_given_duplicate_test_ids_when_assembled_then_error():
@@ -285,13 +259,13 @@ def test_given_robot_output_when_collected_then_statuses_tags_and_vendored_file_
     assert by_name["Passing test"].file == f"{VENDOR}/I_EHR_SERVICE/sub/ok.robot"
 
 
-def test_given_suite_setup_failure_when_collected_then_its_tests_are_failures_with_the_message(robot_output):
+def test_given_suite_setup_failure_when_collected_then_its_tests_are_failures_with_only_the_first_message_line(robot_output):
     robot_root, output = robot_output
 
     by_name = {t.name: t for t in collect_tests(output, robot_root, VENDOR)}
 
     assert by_name["Never runs"].status == "FAIL"
-    assert "setup exploded" in by_name["Never runs"].message
+    assert by_name["Never runs"].message == "Parent suite setup failed:"
 
 
 def test_given_robot_output_when_collected_in_execution_order_then_order_is_stable(robot_output):
@@ -302,12 +276,12 @@ def test_given_robot_output_when_collected_in_execution_order_then_order_is_stab
     assert names == ["Passing test", "Failing test", "Skipped test", "Multi failure", "Never runs"]
 
 
-def test_given_header_line_ending_in_colon_when_collected_then_the_first_cause_is_kept_with_it(robot_output):
+def test_given_header_line_ending_in_colon_when_collected_then_only_that_line_is_kept(robot_output):
     robot_root, output = robot_output
 
     by_name = {t.name: t for t in collect_tests(output, robot_root, VENDOR)}
 
-    assert by_name["Multi failure"].message == "Several failures occurred: 1) first cause"
+    assert by_name["Multi failure"].message == "Several failures occurred:"
 
 
 def test_given_output_outside_the_stage_when_collected_then_error(tmp_path, robot_output):

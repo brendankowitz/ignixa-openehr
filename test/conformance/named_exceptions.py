@@ -39,15 +39,37 @@ def load_named_exceptions(path: Path) -> list[NamedException]:
 
 
 def check_tests_exist(
-    exceptions: list[NamedException], known_test_ids: set[str], suites_in_run: set[str] | None = None
-) -> None:
-    """Every listed test must exist in the run; tests of suites outside a partial run are not checked."""
+    exceptions: list[NamedException],
+    known_test_ids: set[str],
+    configured_suites: set[str],
+    suites_in_run: set[str],
+) -> list[str]:
+    """Validate the listed test ids against the run; return the ids that were skipped because their suite did not run.
+
+    An id whose suite is not a configured suite is always an error (a typo must never be ignored). In a full run
+    every id must exist; in a partial run only ids of suites that ran are checked.
+    """
+    skipped: list[str] = []
     for exception in exceptions:
         for test_id in exception.tests:
-            if suites_in_run is not None and test_id.split("/", 1)[0] not in suites_in_run:
-                continue
-            if test_id not in known_test_ids:
+            suite = _suite_of(test_id)
+            if suite not in configured_suites:
+                raise ConformanceError(
+                    f"Named exception {exception.id} lists test id {test_id!r} of suite {suite!r}, which is not a configured suite."
+                )
+            if suite not in suites_in_run:
+                skipped.append(test_id)
+            elif test_id not in known_test_ids:
                 raise ConformanceError(f"Named exception {exception.id} lists unknown test id {test_id!r}.")
+    return skipped
+
+
+def exception_tests_not_run(exceptions: list[NamedException], suites_in_run: set[str]) -> list[str]:
+    return [t for exception in exceptions for t in exception.tests if _suite_of(t) not in suites_in_run]
+
+
+def _suite_of(test_id: str) -> str:
+    return test_id.split("/", 1)[0]
 
 
 def _read_document(path: Path) -> dict:

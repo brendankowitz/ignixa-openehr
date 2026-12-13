@@ -8,15 +8,15 @@ _FIXED_EHR_ID = "7d44b88c-4199-4bad-97dc-d78268e01398"
 _REQUEST_TIMEOUT_SECONDS = 15
 
 
-def check_tenant_zero_unreachable(server_url: str, base_path_template: str) -> dict:
-    """Tenant 0 (and its non-canonical spelling 00) must answer 404 for every request, while tenant 1 answers 200.
+def check_tenant_zero_unreachable(server_url: str, base_path_template: str, control_tenant_id: int = 1) -> dict:
+    """Tenant 0 (and its non-canonical spelling 00) must answer 404 for every request, while a served tenant answers 200.
 
-    The positive control (OPTIONS on tenant 1 must be 200) makes the check fail, not pass, when the server is not
-    answering at all. The detail lists request lines and statuses only, never bodies.
+    The positive control (OPTIONS on a served tenant must be 200) makes the check fail, not pass, when the server is
+    not answering at all. The detail lists request lines and statuses only, never bodies.
     """
     zero = base_path_template.replace("{tenantId}", "0")
     double_zero = base_path_template.replace("{tenantId}", "00")
-    one = base_path_template.replace("{tenantId}", "1")
+    one = base_path_template.replace("{tenantId}", str(control_tenant_id))
     must_be_404 = [
         ("OPTIONS", f"{zero}/"),
         ("GET", f"{zero}/ehr/{_FIXED_EHR_ID}"),

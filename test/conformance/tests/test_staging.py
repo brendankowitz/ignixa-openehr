@@ -8,8 +8,11 @@ import pytest
 from errors import ConformanceError
 from staging import (
     assign_tenants,
+    check_planned_path_lengths,
     check_staged_path_lengths,
     find_leaf_files,
+    first_tenant_id,
+    longest_planned_path,
     new_run_id,
     overlay_data,
     stage_robot_tree,
@@ -117,6 +120,79 @@ def test_given_enforcement_off_when_checked_then_long_paths_are_only_measured(tm
 
 def test_given_empty_stage_when_checked_then_longest_is_zero(tmp_path):
     assert check_staged_path_lengths(tmp_path, limit=10, enforce=True) == 0
+
+
+# --- planned paths (checked before anything is copied) ------------------------------------------------------------
+
+
+def planned_tree(tmp_path: Path):
+    vendor_robot = tmp_path / "vendor" / "robot"
+    write(vendor_robot / "S" / "a.robot")
+    write(vendor_robot / "_resources" / "test_data_sets" / "x" / "deep" / ("n" * 30 + ".json"))
+    overlay = tmp_path / "vendor" / "compositions"
+    write(overlay / "LICENSE")
+    write(overlay / "ehr" / "valid" / ("o" * 50 + ".json"))
+    return vendor_robot, [overlay], tmp_path / "stage"
+
+
+def test_given_planned_paths_when_longest_is_computed_then_overlay_files_are_placed_under_test_data_sets(tmp_path):
+    vendor_robot, overlays, stage = planned_tree(tmp_path)
+
+    longest = longest_planned_path(stage, vendor_robot, overlays)
+
+    expected = stage / "robot" / "_resources" / "test_data_sets" / "ehr" / "valid" / ("o" * 50 + ".json")
+    assert longest == expected
+
+
+def test_given_planned_path_over_limit_when_preflighted_then_error_names_it_and_nothing_was_created(tmp_path):
+    vendor_robot, overlays, stage = planned_tree(tmp_path)
+    expected = stage / "robot" / "_resources" / "test_data_sets" / "ehr" / "valid" / ("o" * 50 + ".json")
+
+    with pytest.raises(ConformanceError) as error:
+        check_planned_path_lengths(stage, vendor_robot, overlays, limit=len(str(expected)) - 1, enforce=True)
+
+    assert str(expected) in str(error.value)
+    assert not stage.exists()
+
+
+def test_given_planned_paths_within_limit_when_preflighted_then_the_longest_length_is_returned(tmp_path):
+    vendor_robot, overlays, stage = planned_tree(tmp_path)
+    expected = stage / "robot" / "_resources" / "test_data_sets" / "ehr" / "valid" / ("o" * 50 + ".json")
+
+    assert check_planned_path_lengths(stage, vendor_robot, overlays, limit=len(str(expected)), enforce=True) == len(
+        str(expected)
+    )
+
+
+# --- tenant ids ---------------------------------------------------------------------------------------------------
+
+
+def test_given_first_id_when_tenants_assigned_then_ids_start_there():
+    assert assign_tenants(["B/b.robot", "A/a.robot"], first_id=5001) == {"A/a.robot": 5001, "B/b.robot": 5002}
+
+
+def test_given_in_memory_storage_when_first_tenant_id_chosen_then_it_is_one():
+    assert first_tenant_id("InMemory", datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)) == 1
+
+
+def test_given_sql_server_storage_when_first_tenant_id_chosen_then_it_derives_from_epoch_minutes():
+    now = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
+    minutes = int(now.timestamp() // 60)
+
+    assert first_tenant_id("SqlServer", now) == (minutes % 1_000_000) * 1000 + 1
+
+
+def test_given_sql_server_runs_one_minute_apart_when_first_tenant_ids_chosen_then_their_ranges_do_not_overlap():
+    first = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
+    later = datetime(2026, 12, 14, 1, 1, tzinfo=timezone.utc)
+
+    assert first_tenant_id("SqlServer", later) - first_tenant_id("SqlServer", first) == 1000
+
+
+def test_given_any_minute_when_sql_server_first_tenant_id_chosen_then_a_full_range_fits_in_an_int32():
+    latest = datetime.fromtimestamp(999_999 * 60, tz=timezone.utc)
+
+    assert first_tenant_id("SqlServer", latest) + 999 < 2**31
 
 
 def test_given_instant_when_run_id_created_then_it_is_short_utc_and_sortable():

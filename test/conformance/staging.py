@@ -15,17 +15,32 @@ from pathlib import Path
 from errors import ConformanceError
 
 WINDOWS_PATH_LIMIT = 250
+_TENANT_RANGES = 1_000_000
+_TENANT_RANGE_SIZE = 1000
 _TEST_CASES_HEADER = re.compile(r"^\*+\s*test\s+cases?\s*\**\s*$", re.IGNORECASE | re.MULTILINE)
 _ROBOT_SUFFIX = ".robot"
 _INIT_FILE = "__init__.robot"
 
 
-def assign_tenants(leaf_files: Iterable[str]) -> dict[str, int]:
-    """Give each leaf suite file its own tenant: ids 1..N in sorted path order, independent of discovery order."""
+def assign_tenants(leaf_files: Iterable[str], first_id: int = 1) -> dict[str, int]:
+    """Give each leaf suite file its own tenant: consecutive ids from first_id in sorted path order."""
     ordered = sorted(leaf_files)
     if len(set(ordered)) != len(ordered):
         raise ConformanceError("Duplicate leaf suite file paths while assigning tenants.")
-    return {path: tenant_id for tenant_id, path in enumerate(ordered, start=1)}
+    return {path: tenant_id for tenant_id, path in enumerate(ordered, start=first_id)}
+
+
+def first_tenant_id(storage: str, now: datetime) -> int:
+    """First tenant id of a run: 1 for the in-memory store; unique per run (UTC minute) for persistent storage.
+
+    SQL Server keeps tenant data between runs and the runner never deletes data, so a re-used tenant id would see
+    the previous run's templates and EHRs. Each run takes 1000 ids: (epoch minutes mod 1,000,000) * 1000 + 1.
+    The largest id stays below 2**31, the range of the tenant id type.
+    """
+    if storage != "SqlServer":
+        return 1
+    epoch_minutes = int(now.astimezone(timezone.utc).timestamp() // 60)
+    return (epoch_minutes % _TENANT_RANGES) * _TENANT_RANGE_SIZE + 1
 
 
 def find_leaf_files(robot_root: Path, suite_ids: Sequence[str]) -> list[str]:
@@ -60,9 +75,14 @@ def overlay_data(overlay_roots: Sequence[Path], data_dir: Path) -> int:
     for root in overlay_roots:
         if not root.is_dir():
             raise ConformanceError(f"Overlay folder not found: {root}")
-        for data_root in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        for data_root in _overlay_data_roots(root):
             copied += _overlay_directory(data_root, data_dir / data_root.name, data_dir)
     return copied
+
+
+def _overlay_data_roots(root: Path) -> list[Path]:
+    """The data directories of an overlay folder: its top-level directories except dot-directories."""
+    return sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
 def _overlay_directory(source_dir: Path, target_dir: Path, data_dir: Path) -> int:
@@ -84,9 +104,39 @@ def check_staged_path_lengths(stage: Path, limit: int = WINDOWS_PATH_LIMIT, enfo
     """Return the length of the longest absolute path under the stage; on Windows fail if it exceeds `limit`.
 
     Windows tools (Python's open, Robot's file keywords) hit MAX_PATH-style failures with long paths, and upstream
-    suites write temporary files into the data directories, so this is checked after staging, before anything runs.
+    suites write temporary files into the data directories. This is the check after staging; the preflight below
+    runs before anything is copied.
     """
     longest = max((p for p in stage.rglob("*")), key=lambda p: len(str(p)), default=None)
+    return _enforce_path_limit(longest, limit, enforce)
+
+
+def longest_planned_path(stage: Path, vendor_robot: Path, overlay_roots: Sequence[Path]) -> Path | None:
+    """The longest absolute path the staging would create, computed from the sources without copying anything."""
+    planned = [stage / "robot" / p.relative_to(vendor_robot) for p in vendor_robot.rglob("*") if p.is_file()]
+    data_dir = stage / "robot" / "_resources" / "test_data_sets"
+    for root in overlay_roots:
+        if not root.is_dir():
+            raise ConformanceError(f"Overlay folder not found: {root}")
+        for data_root in _overlay_data_roots(root):
+            planned += [data_dir / data_root.name / p.relative_to(data_root) for p in data_root.rglob("*") if p.is_file()]
+    return max(planned, key=lambda p: len(str(p)), default=None)
+
+
+def check_planned_path_lengths(
+    stage: Path,
+    vendor_robot: Path,
+    overlay_roots: Sequence[Path],
+    limit: int = WINDOWS_PATH_LIMIT,
+    enforce: bool | None = None,
+) -> int:
+    """Preflight: fail (on Windows) before copying when a planned staged path would exceed the limit."""
+    if not vendor_robot.is_dir():
+        raise ConformanceError(f"Vendored robot tree not found: {vendor_robot}")
+    return _enforce_path_limit(longest_planned_path(stage, vendor_robot, overlay_roots), limit, enforce)
+
+
+def _enforce_path_limit(longest: Path | None, limit: int, enforce: bool | None) -> int:
     length = len(str(longest)) if longest is not None else 0
     enforced = (os.name == "nt") if enforce is None else enforce
     if enforced and length > limit:

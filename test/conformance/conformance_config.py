@@ -11,8 +11,10 @@ SCHEMA_VERSION = "1.0"
 STORAGE_PROVIDERS = ("InMemory", "SqlServer")
 TENANT_PLACEHOLDER = "{tenantId}"
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
-# Settings the runner owns: a compatibility key must not override them.
-_RUNNER_OWNED_PREFIXES = ("Tenancy:", "Authentication:", "Storage:", "Application:DefaultSystemId")
+# Settings the runner owns, in lower case: a compatibility key must not reach them (first segment, or prefix).
+_RUNNER_OWNED_ROOTS = frozenset({"storage", "authentication", "tenancy", "kestrel", "urls"})
+_RUNNER_OWNED_PREFIXES = ("application:defaultsystemid", "application:tenantsystemids")
+_COMPAT_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(:[A-Za-z0-9_]+)*$")
 
 
 @dataclass(frozen=True)
@@ -116,7 +118,7 @@ def compatibility_env_name(key: str) -> str:
 
 
 def build_server_environment(
-    config: RunnerConfig, tenant_count: int, sqlserver_connection: str | None
+    config: RunnerConfig, tenant_ids: list[int], sqlserver_connection: str | None
 ) -> dict[str, str]:
     """Environment variables to add for the server process. Nothing is written to a file."""
     env = {
@@ -127,8 +129,8 @@ def build_server_environment(
         "OpenEhr__Application__DefaultSystemId": config.system_id,
         "OpenEhr__Storage__Provider": config.storage,
     }
-    for index in range(tenant_count):
-        env[f"OpenEhr__Tenancy__Tenants__{index}__TenantId"] = str(index + 1)
+    for index, tenant_id in enumerate(tenant_ids):
+        env[f"OpenEhr__Tenancy__Tenants__{index}__TenantId"] = str(tenant_id)
     if config.storage == "SqlServer":
         if not sqlserver_connection:
             raise ConformanceError("Storage SqlServer needs a connection string in the environment variable named by --sqlserver-env.")
@@ -150,15 +152,26 @@ def _validate(config: RunnerConfig) -> None:
         raise ConformanceError(f"port out of range: {config.port}.")
     for key in config.compatibility:
         _validate_compat_key(key)
+    lowered = [key.lower() for key in config.compatibility]
+    if len(set(lowered)) != len(lowered):
+        raise ConformanceError("Compatibility keys that differ only in case name the same setting; use one spelling.")
 
 
 def _validate_compat_key(key: str) -> None:
-    if not key or key.startswith("OpenEhr:") or any(c.isspace() for c in key):
-        raise ConformanceError(f"Compatibility key {key!r} must be a configuration path under OpenEhr: without spaces.")
-    if "ConnectionString" in key:
+    """Keys are `:`-separated configuration paths under OpenEhr:. They are compared case-insensitively, as the
+    configuration system does, so a differently cased spelling cannot reach a setting the runner owns."""
+    if not _COMPAT_KEY.match(key) or "__" in key:
+        raise ConformanceError(
+            f"Compatibility key {key!r} must be ':'-separated names of letters, digits and single underscores."
+        )
+    lowered = key.lower()
+    if lowered.startswith("openehr:"):
+        raise ConformanceError(f"Compatibility key {key!r} is relative to OpenEhr: and must not repeat it.")
+    if "connectionstring" in lowered:
         raise ConformanceError(f"Compatibility key {key!r}: secrets are never taken from configuration or the command line.")
-    if key.startswith(_RUNNER_OWNED_PREFIXES):
+    if lowered.split(":", 1)[0] in _RUNNER_OWNED_ROOTS or lowered.startswith(_RUNNER_OWNED_PREFIXES):
         raise ConformanceError(f"Compatibility key {key!r} would override a setting the runner owns.")
+
 
 
 def _check_suites(suites: tuple[SuiteConfig, ...]) -> None:

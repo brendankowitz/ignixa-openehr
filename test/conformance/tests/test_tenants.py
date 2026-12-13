@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 from robot import run as robot_run
 
-from tenant_evidence import check_tenant_isolation, modifier_errors, observe_request_tenants
+from tenant_evidence import (
+    TenantObservation,
+    check_tenant_isolation,
+    modifier_errors,
+    observe_requests,
+)
 
 CONFORMANCE_DIR = Path(__file__).resolve().parent.parent
 URL_1 = "http://h/tenant/1/openehr/v1"
@@ -89,38 +94,62 @@ def test_given_directory_suite_without_tests_when_run_then_nothing_is_assigned_t
 
 # --- evidence from output.xml -------------------------------------------------------------------------------------
 
+SEND_LINE = "send: b'POST /tenant/{n}/openehr/v1/ehr HTTP/1.1'"
+URLLIB3_LINE = 'http://127.0.0.1:8090 "GET /tenant/{n}/openehr/v1/ehr HTTP/1.1" 200 427'
+REST_JSON_LINE = '"url": "http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr/x"'
+SESSION_LINE = "Creating Session using : alias=ethlocal, url=http://127.0.0.1:8090/tenant/{n}/openehr/v1, headers={{}}"
 
-@pytest.fixture
-def requests_output(tmp_path):
+
+def observe(tmp_path: Path, files: dict[str, list[str]]) -> TenantObservation:
+    """Run Robot on leaf files that only log the given lines, then observe the output."""
     robot_root = tmp_path / "robot"
-    write(robot_root / "S" / "a.robot", "*** Test Cases ***\nT\n    Log    POST /tenant/1/openehr/v1/ehr HTTP/1.1\n")
-    write(
-        robot_root / "S" / "b.robot",
-        "*** Settings ***\nSuite Teardown    Log    DELETE /tenant/3/openehr/v1/x\n\n*** Test Cases ***\nT\n"
-        "    Log    GET /tenant/2/openehr/v1/ehr\n    Log    GET /tenant/2/openehr/v1/ehr/x\n",
-    )
+    for relative, lines in files.items():
+        body = "".join(f"    Log    {line}\n" for line in lines) or "    No Operation\n"
+        write(robot_root / relative, f"*** Test Cases ***\nT\n{body}")
     output = tmp_path / "o.xml"
     robot_run(str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
-    return robot_root, output
+    return observe_requests(output, robot_root)
 
 
-def test_given_output_with_requests_when_observed_then_tenants_are_attributed_to_the_leaf_file(requests_output):
-    robot_root, output = requests_output
+def test_given_the_three_request_shapes_when_observed_then_tenants_are_attributed_to_the_leaf_file(tmp_path):
+    observation = observe(
+        tmp_path,
+        {
+            "S/a.robot": [SEND_LINE.format(n=1)],
+            "S/b.robot": [URLLIB3_LINE.format(n=2), REST_JSON_LINE.format(n=3)],
+        },
+    )
 
-    observed = observe_request_tenants(output, robot_root)
-
-    assert observed == {"S/a.robot": {1}, "S/b.robot": {2, 3}}
+    assert observation.requests == {"S/a.robot": {1}, "S/b.robot": {2, 3}}
 
 
-def test_given_requests_only_to_assigned_tenants_when_checked_then_pass():
-    result = check_tenant_isolation({"S/a.robot": 1, "S/b.robot": 2}, {"S/a.robot": {1}, "S/b.robot": {2}})
+def test_given_session_creation_lines_when_observed_then_they_are_not_counted_as_requests(tmp_path):
+    observation = observe(tmp_path, {"S/a.robot": [SESSION_LINE.format(n=7)]})
+
+    assert observation.requests == {}
+
+
+def test_given_leaf_without_requests_when_observed_then_it_is_still_known_as_a_leaf_that_ran_tests(tmp_path):
+    observation = observe(tmp_path, {"S/a.robot": [SEND_LINE.format(n=1)], "S/b.robot": []})
+
+    assert observation.leaves == {"S/a.robot", "S/b.robot"}
+    assert "S/b.robot" not in observation.requests
+
+
+def test_given_requests_only_to_assigned_tenants_when_checked_then_pass_and_silent_leaves_are_listed():
+    observation = TenantObservation({"S/a.robot": {1}}, frozenset({"S/a.robot", "S/b.robot"}))
+
+    result = check_tenant_isolation({"S/a.robot": 1, "S/b.robot": 2}, observation)
 
     assert result["id"] == "tenant-isolation"
     assert result["status"] == "PASS"
+    assert "S/b.robot" in result["detail"]  # informational: ran tests, made no request
 
 
 def test_given_request_to_another_tenant_when_checked_then_fail_naming_file_and_tenants():
-    result = check_tenant_isolation({"S/a.robot": 1, "S/b.robot": 2}, {"S/a.robot": {1, 2}, "S/b.robot": {2}})
+    observation = TenantObservation({"S/a.robot": {1, 2}, "S/b.robot": {2}}, frozenset({"S/a.robot", "S/b.robot"}))
+
+    result = check_tenant_isolation({"S/a.robot": 1, "S/b.robot": 2}, observation)
 
     assert result["status"] == "FAIL"
     assert "S/a.robot" in result["detail"]
@@ -128,7 +157,30 @@ def test_given_request_to_another_tenant_when_checked_then_fail_naming_file_and_
 
 
 def test_given_no_requests_observed_at_all_when_checked_then_fail_because_nothing_is_verified():
-    result = check_tenant_isolation({"S/a.robot": 1}, {})
+    result = check_tenant_isolation({"S/a.robot": 1}, TenantObservation({}, frozenset({"S/a.robot"})))
 
     assert result["status"] == "FAIL"
     assert "DEBUG" in result["detail"]
+
+
+def test_given_only_session_creation_lines_for_the_assigned_tenant_when_checked_then_fail_not_false_pass(tmp_path):
+    # Shape 1: the old check counted 'Creating Session' lines as evidence, so a leaf whose session line named its own
+    # tenant passed without a single request being seen.
+    observation = observe(tmp_path, {"S/a.robot": [SESSION_LINE.format(n=2)]})
+
+    result = check_tenant_isolation({"S/a.robot": 2}, observation)
+
+    assert result["status"] == "FAIL"
+
+
+def test_given_wrong_tenant_request_seen_only_on_a_send_line_when_checked_then_fail_even_if_others_passed(tmp_path):
+    # Shape 2: one leaf is clean, the other misroutes; a check that only needs "some requests observed" would pass.
+    observation = observe(
+        tmp_path,
+        {"S/a.robot": [URLLIB3_LINE.format(n=1)], "S/b.robot": [SESSION_LINE.format(n=2), SEND_LINE.format(n=1)]},
+    )
+
+    result = check_tenant_isolation({"S/a.robot": 1, "S/b.robot": 2}, observation)
+
+    assert result["status"] == "FAIL"
+    assert "S/b.robot" in result["detail"]

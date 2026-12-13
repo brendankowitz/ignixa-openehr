@@ -11,17 +11,22 @@ def count_prerun_removals(log_lines: list[str]) -> int:
 
 
 def build_adaptations(
-    cnf_repository: str, cnf_commit: str, shim_plan: ShimPlan | None, tenant_files: int, prerun_removals: int
+    cnf_repository: str,
+    cnf_commit: str,
+    shim_plan: ShimPlan | None,
+    tenant_files: int,
+    first_tenant_id: int,
+    prerun_removals: int,
 ) -> list[dict]:
     """RA-1..RA-3 always; RA-4 only when the layout shim was enabled for the run."""
     adaptations = [
         {
             "id": "RA-1",
             "description": (
-                "Robot variable file ignixa_variables.py (outranks the suite's sut_config import): base URL, "
-                "heartbeat URL, no authentication header (LocalDemo), system id, CONTROL_MODE NONE (remote SUT), and the "
-                "data-set path variables, which upstream builds from a ${PROJECT_ROOT}/tests/robot/... path that is "
-                "wrong after upstream's own relocation."
+                "Robot variable file ignixa_variables.py (outranks the suite's sut_config import): no authentication "
+                "header (LocalDemo), system id, CONTROL_MODE NONE (remote SUT), and the data-set path variables, which "
+                "upstream builds from a ${PROJECT_ROOT}/tests/robot/... path that is wrong after upstream's own "
+                "relocation."
             ),
         },
         {
@@ -36,13 +41,15 @@ def build_adaptations(
             "id": "RA-3",
             "description": (
                 "Tenant per leaf suite file: each .robot file with tests runs against its own tenant "
-                "(ids 1..N in sorted staged path order, defined in the file's own variable table by the pre-run "
-                "modifier ignixa_tenants.py before any import, so libraries imported with ${BASE_URL} get it too), "
-                "because the server answers 409 on template re-upload where EHRbase's test SUT overwrote, and "
-                "upstream expects a fresh SUT per top-level run. The runner verifies from output.xml that no file "
-                "sent a request to another tenant (check tenant-isolation)."
+                "(consecutive ids in sorted staged path order, starting at firstTenantId: 1 for the in-memory store, "
+                "unique per run for SQL Server so no run sees an earlier run's data; defined in the file's own "
+                "variable table by the pre-run modifier ignixa_tenants.py before any import, so libraries imported "
+                "with ${BASE_URL} get it too), because the server answers 409 on template re-upload where EHRbase's "
+                "test SUT overwrote, and upstream expects a fresh SUT per top-level run. The runner verifies from "
+                "output.xml that no file sent a request to another tenant (check tenant-isolation)."
             ),
             "leafFiles": tenant_files,
+            "firstTenantId": first_tenant_id,
         },
     ]
     if shim_plan is not None:

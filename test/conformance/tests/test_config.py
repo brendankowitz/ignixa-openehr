@@ -130,10 +130,48 @@ def test_given_connection_string_as_compat_when_applied_then_error(tmp_path):
         apply_overrides(base, compatibility={"Storage:SqlServer:ConnectionString": "x"})
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "storage:sqlserver:connectionstring",  # runner-owned and secret, in lower case
+        "STORAGE__X",  # double underscore is the environment separator, not a key separator
+        "Api__Compatibility__X",
+        "Api.Compatibility.X",
+        "Api/Compatibility/X",
+        "tenancy:mode",
+        "AUTHENTICATION:Mode",
+        "kestrel:endpoints",
+        "Urls",
+        "urls:x",
+        "application:defaultsystemid",
+        "Application:TenantSystemIds:2",
+        "openehr:Api:X",
+        "Api:Compat ibility",
+        "",
+    ],
+)
+def test_given_unsafe_compat_key_when_applied_then_error(tmp_path, key):
+    with pytest.raises(ConformanceError):
+        apply_overrides(load(tmp_path), compatibility={key: "x"})
+
+
+def test_given_keys_differing_only_in_case_when_applied_then_error(tmp_path):
+    base = load(tmp_path, compatibility={"Api:Compatibility:X": "1"})
+
+    with pytest.raises(ConformanceError, match="case"):
+        apply_overrides(base, compatibility={"api:compatibility:x": "2"})
+
+
+def test_given_safe_compat_key_when_applied_then_it_is_accepted(tmp_path):
+    result = apply_overrides(load(tmp_path), compatibility={"Api:Compatibility:EmbedEhrStatusInEhr": "true"})
+
+    assert result.compatibility == {"Api:Compatibility:EmbedEhrStatusInEhr": "true"}
+
+
 def test_given_in_memory_config_when_environment_built_then_runner_owned_settings_are_set(tmp_path):
     config = load(tmp_path, compatibility={"Api:Compatibility:EmbedEhrStatusInEhr": "true"})
 
-    env = build_server_environment(config, tenant_count=3, sqlserver_connection=None)
+    env = build_server_environment(config, tenant_ids=[1, 2, 3], sqlserver_connection=None)
 
     assert env["ASPNETCORE_ENVIRONMENT"] == "Development"
     assert env["ASPNETCORE_URLS"] == "http://127.0.0.1:8090"
@@ -150,7 +188,7 @@ def test_given_in_memory_config_when_environment_built_then_runner_owned_setting
 def test_given_sqlserver_when_environment_built_then_connection_string_and_schema_flag_are_set(tmp_path):
     config = apply_overrides(load(tmp_path), storage="SqlServer")
 
-    env = build_server_environment(config, tenant_count=1, sqlserver_connection="Server=(localdb)\\x;Database=d")
+    env = build_server_environment(config, tenant_ids=[1], sqlserver_connection="Server=(localdb)\\x;Database=d")
 
     assert env["OpenEhr__Storage__Provider"] == "SqlServer"
     assert env["OpenEhr__Storage__SqlServer__ConnectionString"] == "Server=(localdb)\\x;Database=d"
@@ -161,4 +199,13 @@ def test_given_sqlserver_without_connection_string_when_environment_built_then_e
     config = apply_overrides(load(tmp_path), storage="SqlServer")
 
     with pytest.raises(ConformanceError, match="SqlServer"):
-        build_server_environment(config, tenant_count=1, sqlserver_connection=None)
+        build_server_environment(config, tenant_ids=[1], sqlserver_connection=None)
+
+
+def test_given_non_consecutive_start_when_environment_built_then_tenants_use_the_given_ids(tmp_path):
+    config = load(tmp_path)
+
+    env = build_server_environment(config, tenant_ids=[5001, 5002], sqlserver_connection=None)
+
+    assert env["OpenEhr__Tenancy__Tenants__0__TenantId"] == "5001"
+    assert env["OpenEhr__Tenancy__Tenants__1__TenantId"] == "5002"

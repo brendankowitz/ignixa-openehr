@@ -10,18 +10,21 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from robot.api import ExecutionResult
-
 from errors import ConformanceError
 from named_exceptions import NamedException, check_tests_exist
+from robot_results import load_execution_result
 
 SCHEMA_VERSION = "1.0"
 MAX_MESSAGE_LENGTH = 300
 _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 _VERSION_UID = re.compile(rf"{_UUID}::[^\s:]+::\d+")
 _UUID_PATTERN = re.compile(_UUID)
-_CREDENTIALS = re.compile(r"\b(Bearer|Basic) .*")
-_BODY_START = re.compile(r"[{\[].*")
+_CREDENTIALS = re.compile(r"\b(Bearer|Basic) .*", re.IGNORECASE)
+_AUTHORIZATION = re.compile(r"\bAuthorization:.*", re.IGNORECASE)
+_TOKEN_ASSIGNMENT = re.compile(r"\b((?:access_|id_|refresh_)?token)=\S*", re.IGNORECASE)
+_BODY_MARKERS = re.compile(r"[{<\[]")
+_STATUS_LIST = re.compile(r"\[\d{3}(, \d{3})*\]")
+_BODY_OMITTED = "<body omitted>"
 _ELLIPSIS = "..."
 
 
@@ -59,15 +62,31 @@ class ReportInput:
 
 
 def sanitise_message(raw: str) -> str:
-    """First failure line with tokens, identifiers and any response body removed, at most 300 characters."""
+    """First failure line only, safe to publish: no body, token or identifier, at most 300 characters.
+
+    Order matters: bodies are cut first (so nothing after the cut can leak), then tokens are redacted, then
+    identifiers become placeholders (the placeholders contain `<` and must not be cut), then whitespace is collapsed
+    and the line truncated.
+    """
     line = next((candidate.strip() for candidate in raw.splitlines() if candidate.strip()), "")
+    line = _cut_body(line)
+    line = _AUTHORIZATION.sub("Authorization: <redacted>", line)
     line = _CREDENTIALS.sub(r"\1 <redacted>", line)
+    line = _TOKEN_ASSIGNMENT.sub(r"\1=<redacted>", line)
     line = _VERSION_UID.sub("<version-uid>", line)
     line = _UUID_PATTERN.sub("<uuid>", line)
-    line = _BODY_START.sub("<body omitted>", line)
     line = " ".join(line.split())
     if len(line) > MAX_MESSAGE_LENGTH:
         line = line[: MAX_MESSAGE_LENGTH - len(_ELLIPSIS)] + _ELLIPSIS
+    return line
+
+
+def _cut_body(line: str) -> str:
+    """Cut at the first `{`, `<` or `[`, except a short status list such as `[200, 204]`."""
+    for marker in _BODY_MARKERS.finditer(line):
+        if marker.group() == "[" and _STATUS_LIST.match(line, marker.start()):
+            continue
+        return f"{line[: marker.start()].rstrip()} {_BODY_OMITTED}"
     return line
 
 
@@ -86,7 +105,7 @@ def collect_tests(output_xml: Path, robot_root: Path, vendor_robot_path: str) ->
     """Read one Robot output.xml: tests in execution order, ids relative to the staged robot tree."""
     if not output_xml.is_file():
         raise ConformanceError(f"Robot output not found: {output_xml}")
-    result = ExecutionResult(str(output_xml))
+    result = load_execution_result(output_xml)
     root = robot_root.resolve()
     collected: list[CollectedTest] = []
     _collect(result.suite, root, vendor_robot_path, collected)
@@ -94,15 +113,22 @@ def collect_tests(output_xml: Path, robot_root: Path, vendor_robot_path: str) ->
 
 
 def assemble_report(
-    inp: ReportInput, exceptions: list[NamedException], suites_in_run: set[str] | None = None
+    inp: ReportInput,
+    exceptions: list[NamedException],
+    configured_suites: set[str] | None = None,
+    suites_in_run: set[str] | None = None,
 ) -> dict:
-    """Build the report document. Raises ConformanceError for duplicate ids or exceptions naming unknown tests."""
+    """Build the report document. Raises ConformanceError for duplicate ids or exceptions naming unknown tests.
+
+    Defaults describe a full run: every suite in `inp` is configured and ran.
+    """
     all_tests = [test for _, _, tests in inp.suites for test in tests]
     ids = [test.id for test in all_tests]
     duplicates = sorted({test_id for test_id in ids if ids.count(test_id) > 1})
     if duplicates:
         raise ConformanceError(f"Duplicate test id: {duplicates[0]!r}.")
-    check_tests_exist(exceptions, set(ids), suites_in_run)
+    ran = {suite_id for suite_id, _, _ in inp.suites}
+    check_tests_exist(exceptions, set(ids), configured_suites or ran, suites_in_run or ran)
 
     owner = {test_id: exception for exception in exceptions for test_id in exception.tests}
     stale: dict[str, list[str]] = {}
@@ -188,14 +214,8 @@ def _relative_source(suite, root: Path) -> str:
 
 
 def _failure_message(message: str) -> str:
-    """First line of a failure message; when it only introduces the cause (ends in ':') the next line is kept too.
-
-    Robot writes 'Suite setup failed:' or 'Several failures occurred:' on its own line, the cause on the next.
-    """
-    lines = [line.strip() for line in message.splitlines() if line.strip()]
-    if len(lines) > 1 and lines[0].endswith(":"):
-        return f"{lines[0]} {lines[1]}"
-    return lines[0] if lines else ""
+    """The first non-blank line of a Robot failure message (the parent's rule: first line only)."""
+    return next((line.strip() for line in message.splitlines() if line.strip()), "")
 
 
 def _suite_entry(

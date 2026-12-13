@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 from errors import ConformanceError
@@ -16,7 +17,26 @@ from runner_checks import request_status
 
 _STOP_TIMEOUT_SECONDS = 20
 _POLL_INTERVAL_SECONDS = 0.5
-_INHERITED_SETTINGS_TO_DROP = ("ASPNETCORE_ENVIRONMENT", "ASPNETCORE_URLS", "DOTNET_ENVIRONMENT")
+# The only inherited variables, upper case (Windows environment names are case-insensitive). Everything else, in
+# particular OpenEhr__*, ASPNETCORE_* and DOTNET_* settings and any secret, is dropped so the host's configuration
+# comes from the runner alone.
+ALLOWED_INHERITED_VARIABLES = frozenset(
+    {
+        "PATH",  # find the dotnet host and its dependencies
+        "PATHEXT",  # Windows executable lookup
+        "SYSTEMROOT",  # Winsock and the .NET runtime need it on Windows
+        "SYSTEMDRIVE",
+        "WINDIR",
+        "COMSPEC",
+        "TEMP",  # temporary files
+        "TMP",
+        "TMPDIR",
+        "DOTNET_ROOT",  # where a non-default dotnet install lives
+        "DOTNET_ROOT(X86)",
+        "DOTNET_ROOT_X64",
+        "DOTNET_ROOT_ARM64",
+    }
+)
 
 
 def is_port_in_use(port: int) -> bool:
@@ -45,14 +65,12 @@ def locate_web_dll(project: Path, configuration: str) -> Path:
     return candidates[0]
 
 
-def server_process_environment(settings: dict[str, str]) -> dict[str, str]:
-    """The parent environment without ambient OpenEhr settings, plus the given ones."""
-    inherited = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("OpenEhr__") and key not in _INHERITED_SETTINGS_TO_DROP
-    }
-    return {**inherited, **settings}
+def server_process_environment(settings: dict[str, str], inherited: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The allow-listed part of the parent environment plus the runner's settings."""
+    source = os.environ if inherited is None else inherited
+    kept = {key: value for key, value in source.items() if key.upper() in ALLOWED_INHERITED_VARIABLES}
+    replaced = {key.upper() for key in settings}
+    return {**{k: v for k, v in kept.items() if k.upper() not in replaced}, **settings}
 
 
 class ServerProcess:

@@ -105,10 +105,35 @@ def test_given_exception_for_unknown_test_when_checked_then_error_names_the_test
     loaded = load_named_exceptions(write(tmp_path, [entry()]))
 
     with pytest.raises(ConformanceError, match="a.robot::A test"):
-        check_tests_exist(loaded, {"other.robot::B"})
+        check_tests_exist(loaded, {"other.robot::B"}, {"I_EHR_SERVICE"}, {"I_EHR_SERVICE"})
 
 
-def test_given_exception_for_known_test_when_checked_then_no_error(tmp_path):
+def test_given_exception_for_known_test_when_checked_then_no_error_and_nothing_is_skipped(tmp_path):
     loaded = load_named_exceptions(write(tmp_path, [entry()]))
 
-    check_tests_exist(loaded, {"I_EHR_SERVICE/a.robot::A test"})
+    skipped = check_tests_exist(loaded, {"I_EHR_SERVICE/a.robot::A test"}, {"I_EHR_SERVICE"}, {"I_EHR_SERVICE"})
+
+    assert skipped == []
+
+
+def test_given_exception_for_suite_that_is_not_configured_when_checked_then_error_even_in_a_partial_run(tmp_path):
+    loaded = load_named_exceptions(write(tmp_path, [entry(tests=["I_TYPO/a.robot::A"])]))
+
+    with pytest.raises(ConformanceError, match="I_TYPO"):
+        check_tests_exist(loaded, set(), {"I_EHR_SERVICE", "I_EHR_STATUS"}, {"I_EHR_SERVICE"})
+
+
+def test_given_exception_for_configured_suite_not_run_when_checked_then_it_is_skipped_and_reported(tmp_path):
+    loaded = load_named_exceptions(write(tmp_path, [entry(tests=["I_EHR_STATUS/b.robot::B"])]))
+
+    skipped = check_tests_exist(loaded, set(), {"I_EHR_SERVICE", "I_EHR_STATUS"}, {"I_EHR_SERVICE"})
+
+    assert skipped == ["I_EHR_STATUS/b.robot::B"]
+
+
+def test_given_full_run_when_exception_lists_a_missing_test_then_it_is_an_error(tmp_path):
+    loaded = load_named_exceptions(write(tmp_path, [entry(tests=["I_EHR_STATUS/b.robot::B"])]))
+    suites = {"I_EHR_SERVICE", "I_EHR_STATUS"}
+
+    with pytest.raises(ConformanceError, match="b.robot::B"):
+        check_tests_exist(loaded, {"I_EHR_SERVICE/a.robot::A"}, suites, suites)

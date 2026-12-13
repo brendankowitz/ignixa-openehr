@@ -7,10 +7,10 @@ COMMIT = "239dfb4ed2c634ca713aee95df074604a6f5ab56"
 REPOSITORY = "https://github.com/openEHR/specifications-CNF"
 
 
-def adaptations(shim_plan, removals=0, tenant_files=3):
+def adaptations(shim_plan, removals=0, tenant_files=3, first_tenant_id=1):
     return build_adaptations(
         cnf_repository=REPOSITORY, cnf_commit=COMMIT, shim_plan=shim_plan, tenant_files=tenant_files,
-        prerun_removals=removals,
+        first_tenant_id=first_tenant_id, prerun_removals=removals,
     )
 
 
@@ -46,11 +46,18 @@ def test_given_unresolved_imports_when_built_then_they_are_listed_in_ra4():
     assert adaptations(plan)[3]["unresolvedImports"] == ["S/a.robot: ../x.robot"]
 
 
-def test_given_removals_when_built_then_ra2_reports_the_count_and_ra3_the_file_count():
-    result = adaptations(shim_plan(), removals=7, tenant_files=135)
+def test_given_removals_when_built_then_ra2_reports_the_count_and_ra3_the_file_count_and_first_tenant_id():
+    result = adaptations(shim_plan(), removals=7, tenant_files=135, first_tenant_id=7001)
 
     assert result[1]["removed"] == 7
     assert result[2]["leafFiles"] == 135
+    assert result[2]["firstTenantId"] == 7001
+
+
+def test_given_ra1_when_built_then_it_does_not_claim_to_set_the_base_url():
+    ra1 = adaptations(shim_plan())[0]["description"]
+
+    assert "base URL" not in ra1 and "heartbeat" not in ra1
 
 
 def test_given_prerun_log_lines_when_counted_then_each_line_is_one_removal():
