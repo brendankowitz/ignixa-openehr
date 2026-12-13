@@ -160,6 +160,30 @@ public class SourceLimitTests
         source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "Bundle.entry[32].resource.hasMember[0]")]);
     }
 
+    [Fact]
+    public void GivenAChainReachedThroughABundleRootRead_WhenFollowed_ThenEnteringTheEntryIsNotAHop()
+    {
+        var entries = string.Join(",", Enumerable.Range(0, 35).Select(i =>
+            $$$"""{"resource":{"resourceType":"Observation","id":"o{{{i}}}","status":"final","hasMember":[{"reference":"Observation/o{{{i + 1}}}"}]}}"""));
+        var source = SourceFixture.Read($$"""{"resourceType":"Bundle","type":"collection","entry":[{{entries}}]}""");
+        var start = source.TrySelectMatches("entry.resource.where(id = 'o0').hasMember", source.Root).ShouldNotBeNull().ShouldHaveSingleItem();
+        var (member, trail) = (start.Element, start.Trail);
+        var hops = 0;
+        for (; ; hops++)
+        {
+            if (source.Resolve(member, null, trail, SourceFixture.Origin) is not { } next)
+            {
+                break;
+            }
+
+            trail = trail.Enter(next);
+            member = source.Select("hasMember", next.Element).ShouldHaveSingleItem();
+        }
+
+        hops.ShouldBe(32);
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "Bundle.entry[32].resource.hasMember[0]")]);
+    }
+
     [Theory]
     [InlineData(1_024, true)]
     [InlineData(1_025, false)]

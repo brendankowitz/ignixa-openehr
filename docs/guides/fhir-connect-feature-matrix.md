@@ -470,7 +470,7 @@ Each limit is charged before the work it bounds. The first value past it is refu
 | Entries and resources besides the root | 1,024: every `Bundle.entry` of every Bundle (charged before the entry is admitted, whether or not it has a resource, so a request-only entry counts too) and every contained or embedded resource; an entry's own resource takes its entry's slot | `input-limit` error at the holding element (`Bundle.entry`); nothing is read |
 | Contained resources of one resource | 256 | `input-limit` at `….contained`; that resource is not read |
 | Reference resolutions | 4,096 per call, misses included | one `mapping-limit`; no later reference resolves |
-| Active reference hops | 32 | `mapping-limit`; that reference is not followed |
+| Active reference hops | 32 followed references (entering the resource that owns a reference, such as an entry reached from the Bundle root, is not a hop) | `mapping-limit`; that reference is not followed |
 | Matches of one read | 1,024; at most one past the cap is collected | `mapping-limit`; that read selects nothing |
 | FHIRPath work | 250,000 steps per call: one per evaluated node plus one per result, and one per request for an element's children plus one per child, charged before the evaluator gets them (the first request for a name is charged by the values the snapshot holds under it, before the typed element materializes anything), so a comparison of complex operands, which the evaluator makes child by child, is metered too | one `mapping-limit`; no later read runs |
 | Mapping FHIR path | 4,096 characters, 64 steps, parentheses 64 deep | `fhir-path`; the read is not made |
