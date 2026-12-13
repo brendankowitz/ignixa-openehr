@@ -52,6 +52,21 @@ public class FhirSourceReaderContractTests
     }
 
     [Theory]
+    [InlineData("""{"resource":{"resourceType":"Patient","id":"p"},"link":[{"relation":"self","url":"http://x.example/Patient/p"}]}""")]
+    [InlineData("""{"link":[{"relation":"self","url":"http://x.example/Patient/p"}],"resource":{"resourceType":"Patient","id":"p"}}""")]
+    [InlineData("""{"resource":{"resourceType":"Patient","id":"p"},"search":{"mode":"match"},"link":[{"relation":"a","url":"http://x"},{"relation":"b","url":"http://y"}]}""")]
+    public void GivenAnEntryWithLinksBeforeOrAfterItsResource_WhenRead_ThenTheResourceIsTheEntrysEitherWay(string entry)
+    {
+        var source = SourceFixture.Read("""{"resourceType":"Bundle","type":"collection","entry":[""" + entry + """
+            ,{"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p"}}}]}
+            """);
+
+        source.Entries.Select(read => read.ResourceType).ShouldBe(["Patient", "Observation"]);
+        source.Select("subject.resolve()", source.Entries[1].Element).ShouldHaveSingleItem().Owner.ShouldBeSameAs(source.Entries[0]);
+        source.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData(FhirVersion.Unspecified)]
     [InlineData(FhirVersion.Stu3)]

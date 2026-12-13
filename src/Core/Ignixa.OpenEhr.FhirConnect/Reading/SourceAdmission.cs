@@ -247,13 +247,15 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         JsonArray admittedItems = [];
         for (var i = 0; i < items.Count; i++)
         {
-            frame.EntryResource = null;
-            if (!Charge() || items[i] is not JsonObject item || AdmitObject(item, childDefinition, SourcePath.Child(path, element.Name, i), frame) is not { } admittedItem)
+            var itemPath = SourcePath.Child(path, element.Name, i);
+            var parts = frame.Parts.Count;
+            if (!Charge() || items[i] is not JsonObject item || AdmitObject(item, childDefinition, itemPath, frame) is not { } admittedItem)
             {
                 return false;
             }
 
-            entries?.Add(Entry(i, item, admittedItem, frame.EntryResource));
+            // The entry's own resource, whatever order its members came in: the one part of the wrapper read as an entry.
+            entries?.Add(Entry(i, item, admittedItem, frame.Parts.Skip(parts).FirstOrDefault(part => part.Role == SourceResourceRole.Entry).Part));
             admittedItems.Add(admittedItem);
         }
 
@@ -387,7 +389,6 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             {
                 snapshot[key] = single.Json;
                 frame.Parts.Add((single, role));
-                frame.EntryResource = role == SourceResourceRole.Entry ? single : frame.EntryResource;
             }
 
             return true;
@@ -507,8 +508,5 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         public List<(SourceResource Part, SourceResourceRole Role)> Parts { get; } = [];
 
         public List<SourceEntry> Entries { get; } = [];
-
-        /// <summary>Gets or sets the resource of the Bundle entry being admitted, if it was read.</summary>
-        public SourceResource? EntryResource { get; set; }
     }
 }
