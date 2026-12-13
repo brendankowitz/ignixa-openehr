@@ -165,6 +165,14 @@ internal sealed partial class FhirSource
         }
 
         _tainted = null;
+
+        // A member the focus's R4 type does not have selects nothing whatever the data: the read is reported and is not
+        // proof of absence (it still runs, selecting what it can).
+        if (!KnowsMembers(query, 0, DefinitionOf(scope.Resource), DefinitionOf(scope.FhirRoot), DefinitionOf(focus), origin))
+        {
+            complete = false;
+        }
+
         var (resourceVariable, fhirRootVariable) = SourceQuery.VariableNames;
         var context = new FhirEvaluationContext()
             .WithEnvironmentVariable(resourceVariable, scope.Resource.Element)

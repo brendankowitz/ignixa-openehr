@@ -91,14 +91,8 @@ internal sealed partial class ToOpenEhrRun
         {
             foreach (var root in aligned)
             {
-                // A root whose type only its data tells (past a resolve()) is checked once it is read.
-                if (rootDefinitions is null && _source.DefinitionOf(root.Element) is { } rootDefinition
-                    && !query!.TryCheckSchema(resourceDefinition, fhirRootDefinition, [rootDefinition], out _))
-                {
-                    ReportUnknownMember(at);
-                    return false;
-                }
-
+                // A root whose type only its data tells (past a resolve()) is checked by the read itself against the
+                // root's actual type: a member it does not have makes the read incomplete.
                 if (_source.Evaluate(query!, root.Element, scope, root.Trail, at, out var attributeComplete) is not { } found || !attributeComplete)
                 {
                     return false;

@@ -171,6 +171,33 @@ public class ToOpenEhrManualTests
         }
     }
 
+    [Theory]
+    [InlineData("notte", false)]
+    [InlineData("issued", true)]
+    public void GivenASelectorAndAnEmptyItemOnAnotherMember_WhenTheSelectorMatchesNothing_ThenOnlyAKnownAbsentMemberActsAsAbsence(string member, bool written)
+    {
+        // The note is populated; a misspelled selector (notte) selects nothing but does not show that it is absent.
+        var mappings = $$"""
+            - name: "noNotes"
+              with: { fhir: "$resource.{{member}}", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]" }
+              manual:
+                - name: "none"
+                  openehr:
+                    - { path: "$openehrRoot", value: "nothing noted" }
+                  fhirCondition: { targetRoot: "$resource", targetAttribute: "interpretation", operator: "empty" }
+            """;
+
+        var result = Run(mappings, extra: ""","note":[{"text":"a"}]""");
+
+        ToOpenEhrWalkTests.Texts(InboundHarness.Value(result), InboundTemplate.Comment).ShouldBe(written ? ["nothing noted"] : [], InboundHarness.Describe(result));
+        if (member == "notte")
+        {
+            var issue = result.Issues.Where(issue => issue.MappingName == "noNotes").ShouldHaveSingleItem(InboundHarness.Describe(result));
+            issue.Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+            issue.Line.ShouldBeGreaterThan(0);
+        }
+    }
+
     [Fact]
     public void GivenANonEmptyConditionAndAnAbsentSource_WhenConverted_ThenNoAbsenceActionIsTaken()
     {
