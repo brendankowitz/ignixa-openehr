@@ -8,6 +8,8 @@ data types, following the field tables of the HL7 openEHR data-type mapping IG. 
 issues. Contract: C-DT@1. For the fidelity model and the number rules, see
 [Data-type mapping](/ignixa-openehr/fhir-integration/data-types/).
 
+Full reference: [Ignixa.OpenEhr.Fhir.DataTypes README](/ignixa-openehr/reference/fhir-data-types/).
+
 ```csharp
 IDataTypeConverter converter = new DataTypeConverter();
 
