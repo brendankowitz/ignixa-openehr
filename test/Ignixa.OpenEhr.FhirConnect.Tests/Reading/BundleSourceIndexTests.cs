@@ -214,6 +214,41 @@ public class BundleSourceIndexTests
         ]);
     }
 
+    [Theory]
+    [InlineData("subject")]
+    [InlineData("subject.reference")]
+    [InlineData("focus")]
+    [InlineData("focus.reference")]
+    public void GivenATargetTheEnclosingReferenceDoesNotAllow_WhenItsLiteralIsResolved_ThenItIsUnresolvedLikeTheReference(string path)
+    {
+        // subject names a Specimen, which Observation.subject does not allow; focus says Reference.type Group of a Patient.
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Specimen","id":"s"}},
+              {"resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","status":"final",
+                "subject":{"reference":"Specimen/s"},"focus":[{"reference":"Patient/p","type":"Group"}]}}]}
+            """);
+
+        source.Select(path + ".resolve()", source.Entries[2].Element).ShouldBeEmpty();
+        source.Issues.ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.UnresolvedReference);
+    }
+
+    [Fact]
+    public void GivenAnAllowedTarget_WhenItsLiteralIsResolved_ThenItResolvesLikeTheReference()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","status":"final",
+                "subject":{"reference":"Patient/p","type":"Patient"},"focus":[{"reference":"Patient/p"}]}}]}
+            """);
+
+        source.Select("subject.reference.resolve().id", source.Entries[1].Element).Values().ShouldBe(["p"]);
+        source.Select("focus.reference.resolve().id", source.Entries[1].Element).Values().ShouldBe(["p"]);
+        source.Issues.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenAReferenceCycle_WhenFollowedInARead_ThenTheBackEdgeIsSkippedOnceAndDistinctPathsToOneTargetAreNot()
     {

@@ -47,7 +47,7 @@ internal sealed partial class FhirSource
         {
             if (!ReferenceEquals(resource, root))
             {
-                resource.Attach(new SourceElement(Navigate(element, resource.ViewPath), resource));
+                resource.Attach(new SourceElement(ElementAt(element, resource.ViewPath)!, resource)); // Admission put it there.
             }
 
             _byViewPath[resource.ViewPath] = resource;
@@ -163,8 +163,8 @@ internal sealed partial class FhirSource
     }
 
     /// <summary>
-    /// Returns the resource <paramref name="reference"/> (a Reference, or the text of its <c>reference</c>) names, or null
-    /// with a positioned, value-free <c>unresolved-reference</c> (Unmapped):
+    /// Returns the resource <paramref name="reference"/> (a Reference, or its <c>reference</c> child, which is checked as its
+    /// enclosing Reference) names, or null with a positioned, value-free <c>unresolved-reference</c> (Unmapped):
     /// <list type="bullet">
     /// <item><c>#id</c>: a resource contained in the origin's container (the origin itself unless it is contained); a bare
     /// <c>#</c> in a contained resource is its container.</item>
@@ -200,12 +200,13 @@ internal sealed partial class FhirSource
         }
 
         var failure = ReferenceFailure.NoLiteral;
-        if (Literal(reference.Element) is var (text, declaredType))
+        var element = EnclosingReference(reference.Element) ?? reference.Element;
+        if (Literal(element) is var (text, declaredType))
         {
             var lookup = Locate(reference.Owner, text);
             var target = lookup.Target;
             failure = target is null ? lookup.Failure
-                : !Allows(reference.Element, text, declaredType, expectedType, target) ? ReferenceFailure.WrongType
+                : !Allows(element, text, declaredType, expectedType, target) ? ReferenceFailure.WrongType
                 : inside.Contains(target) ? ReferenceFailure.Cycle
                 : ReferenceFailure.None;
             if (failure == ReferenceFailure.None)
@@ -248,6 +249,12 @@ internal sealed partial class FhirSource
         ReferenceFailure.Cycle => "the reference leads back to a resource the read is already inside (a reference cycle), so it is not followed",
         _ => "an entry of the Bundle has a type or id that cannot be read, so no reference in it is resolved",
     };
+
+    // The Reference whose literal child (Reference.reference) the element is, so resolving the literal is checked like
+    // resolving the Reference: its declared type and its element's R4 target types. Null for anything else.
+    private IElement? EnclosingReference(IElement element) =>
+        element.Name == "reference" && element.Value is string && !string.IsNullOrEmpty(element.Location)
+        && ElementAt(Root.Element, SourcePath.Parent(element.Location)) is { InstanceType: "Reference", Value: null } parent ? parent : null;
 
     // The reference text of a Reference, or of a string-typed element that holds it (Ignixa types Reference.reference as
     // a Reference with a value), and the Reference's declared type.
@@ -324,13 +331,19 @@ internal sealed partial class FhirSource
         return origin.Namespace is { } index ? index.Find(text, origin.ServiceBase) : ReferenceLookup.Fail(ReferenceFailure.NotFound);
     }
 
-    // The view holds only schema-approved names, so an element's location is a path of names and indices in it.
-    private static IElement Navigate(IElement root, string viewPath)
+    // The view holds only schema-approved names, so an element's location is a path of names and indices in it. Null when
+    // nothing is there.
+    private static IElement? ElementAt(IElement root, string viewPath)
     {
         var element = root;
         foreach (var (name, index) in Steps(viewPath).Skip(1))
         {
-            element = element.Children(name)[index ?? 0];
+            if (element.Children(name) is not { } children || (index ?? 0) >= children.Count)
+            {
+                return null;
+            }
+
+            element = children[index ?? 0];
         }
 
         return element;
