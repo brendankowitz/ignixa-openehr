@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections;
-using System.Globalization;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
 
@@ -36,25 +35,24 @@ internal sealed partial class OpenEhrValueAdmission
     private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, RmTypeInfo> _storageTypes = new(ReferenceEqualityComparer.Instance);
     private readonly Func<long, bool> _charge;
-    private readonly List<string>? _dropped;
+    private readonly ProjectionDrops? _dropped;
 
-    private OpenEhrValueAdmission(Func<long, bool> charge, List<string>? dropped = null)
+    private OpenEhrValueAdmission(Func<long, bool> charge, ProjectionDrops? dropped = null)
     {
         _charge = charge;
         _dropped = dropped;
     }
 
     // The member path, relative to the leaf, of a projection's refusal (a member it may not drop); null otherwise.
-    private string? RefusedAt { get; set; }
+    private MemberPath? RefusedAt { get; set; }
 
     /// <summary>Checks <paramref name="value"/> for the leaf <paramref name="leaf"/>, projecting it when asked.</summary>
     /// <param name="charge">Reserves work from the plan before visiting alternatives, values, members, list items, text or copies.</param>
     /// <param name="dropped">
     /// Null to check the value as it is. Otherwise the value is projected (DECISION p11-value-projection): each optional
-    /// member that the check would refuse only because the constraint does not declare it is dropped instead, and its
-    /// path relative to the leaf, built of RM attribute names and 1-based list positions (for example
-    /// <c>units_system</c> or <c>mappings[2]/target/preferred_term</c>), is added here. The list is only meaningful when
-    /// the check succeeds.
+    /// member that the check would refuse only because the constraint does not declare it is dropped instead and
+    /// recorded here, as a compact path relative to the leaf of RM attribute names and 1-based list positions (for
+    /// example <c>mappings[2]/target/preferred_term</c>). Only meaningful when the check succeeds.
     /// </param>
     /// <param name="hint">The RM type hint the builder needs to choose the leaf's alternative; null when it needs none.</param>
     /// <param name="admitted">
@@ -70,7 +68,7 @@ internal sealed partial class OpenEhrValueAdmission
     /// code is <see cref="FhirConnectIssueCodes.MappingLimit"/> when the work or nesting limit prevented the check.
     /// </returns>
     public static (string Code, string Message)? Check(
-        OpenEhrTarget leaf, object value, Func<long, bool> charge, List<string>? dropped, out string? hint, out object admitted, out string? refusedAt)
+        OpenEhrTarget leaf, object value, Func<long, bool> charge, ProjectionDrops? dropped, out string? hint, out object admitted, out string? refusedAt)
     {
         admitted = value;
         refusedAt = null;
@@ -94,9 +92,9 @@ internal sealed partial class OpenEhrValueAdmission
         }
 
         var admission = new OpenEhrValueAdmission(charge, dropped);
-        if (admission.Shape(value, selected, choice.Node, dropped is null ? null : string.Empty, out admitted) is { } finding)
+        if (admission.Shape(value, selected, choice.Node, null, out admitted) is { } finding)
         {
-            refusedAt = admission.RefusedAt;
+            refusedAt = admission.RefusedAt?.ToString();
             return finding;
         }
 
@@ -296,8 +294,9 @@ internal sealed partial class OpenEhrValueAdmission
                 && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _));
 
     // With projection (_dropped set), an undeclared optional member is dropped instead of refused and admitted is the
-    // value without it; path is then the member path so far (null without projection, so no path is built).
-    private (string Code, string Message)? Shape(object value, RmValueTypeResolution selected, CObject? constraint, string? path, out object admitted)
+    // value without it; path is then the value's own member path (null at the leaf, and always null without projection,
+    // so no path is built).
+    private (string Code, string Message)? Shape(object value, RmValueTypeResolution selected, CObject? constraint, MemberPath? path, out object admitted)
     {
         admitted = value;
         if (!_charge(1))
@@ -344,7 +343,7 @@ internal sealed partial class OpenEhrValueAdmission
             }
 
             var declarations = Declarations(constraint, logical.Name);
-            var memberPath = path is null ? null : path + logical.Name;
+            var memberPath = _dropped is null ? null : new MemberPath(path, logical.Name, 0);
             object? kept;
             if (memberPath is not null && IsUndeclaredOptional(selected.Logical, logical, constraint, declarations))
             {
@@ -387,7 +386,7 @@ internal sealed partial class OpenEhrValueAdmission
     }
 
     private (string Code, string Message)? Attribute(
-        object member, RmTypeInfo owner, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? constraint, List<CAttribute> declarations, string? path, out object admitted)
+        object member, RmTypeInfo owner, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? constraint, List<CAttribute> declarations, MemberPath? path, out object admitted)
     {
         admitted = member;
         var candidates = Candidates(declarations);
@@ -440,7 +439,7 @@ internal sealed partial class OpenEhrValueAdmission
                 return Constraint("a list of the value has a null member");
             }
 
-            if (Member(item, attribute, storage, candidate, path is null ? null : string.Create(CultureInfo.InvariantCulture, $"{path}[{i + 1}]"), out var admittedItem) is { } finding)
+            if (Member(item, attribute, storage, candidate, path?.At(i + 1), out var admittedItem) is { } finding)
             {
                 return finding;
             }
@@ -467,7 +466,7 @@ internal sealed partial class OpenEhrValueAdmission
         return null;
     }
 
-    private (string Code, string Message)? Member(object member, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? candidate, string? path, out object admitted)
+    private (string Code, string Message)? Member(object member, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? candidate, MemberPath? path, out object admitted)
     {
         admitted = member;
         if (member is string text && !_charge(PlanTextWork.AdditionalUnits(text)))
@@ -478,7 +477,7 @@ internal sealed partial class OpenEhrValueAdmission
         var typeName = candidate?.RmTypeName ?? attribute.RmTypeName;
         if (ValueTypeOf(attribute, storage, candidate) is { } valueType)
         {
-            return Shape(member, valueType, candidate, path is null ? null : path + "/", out admitted);
+            return Shape(member, valueType, candidate, path, out admitted);
         }
 
         return IsScalarType(attribute, candidate, typeName) && attribute.ElementClrType.IsInstanceOfType(member) && storage.ElementClrType.IsInstanceOfType(member)

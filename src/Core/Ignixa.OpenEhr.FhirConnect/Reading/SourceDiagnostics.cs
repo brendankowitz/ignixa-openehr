@@ -37,6 +37,20 @@ internal sealed class SourceDiagnostics
 
     public bool HasFatal { get; private set; }
 
+    /// <summary>Gets whether an ordinary issue added now would be listed (rather than only counted by the summary).</summary>
+    public bool CanList => !_truncated && _issues.Count < SourceLimits.MaxIssues - 2;
+
+    /// <summary>
+    /// Counts an ordinary issue without listing it, so that its text never has to be built: the fidelity counts it, and
+    /// the summary says that more issues were found than are listed. For issues reported last, when <see cref="CanList"/>
+    /// is false or their details were not kept.
+    /// </summary>
+    public void CountUnlisted(Fidelity fidelity)
+    {
+        Fidelity = (Fidelity)Math.Max((int)Fidelity, (int)(fidelity == Fidelity.Lossless ? Fidelity.Lossy : fidelity));
+        Summarize();
+    }
+
     /// <summary>Records an issue. A fatal issue implies <see cref="Fidelity.Unmapped"/>.</summary>
     /// <param name="openEhrPath">The openEHR path the issue is about; defaults to the origin's.</param>
     /// <param name="dataTypeIssue">For a <c>data-type</c> issue, the converter's issue, already redacted by the caller.</param>

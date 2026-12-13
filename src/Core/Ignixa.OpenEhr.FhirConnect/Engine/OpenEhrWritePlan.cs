@@ -77,6 +77,14 @@ internal sealed class OpenEhrWritePlan
     /// </summary>
     public const int MaxWork = 1_048_576;
 
+    /// <summary>
+    /// The most path nodes the dropped-member records of one conversion keep until the build (each record counts its
+    /// depth; a node is a parent reference, a shared attribute name and a position, about 40 bytes, so the records stay
+    /// well under a megabyte). Drops past it are counted, not kept: the issue list can show at most
+    /// <see cref="SourceLimits.MaxIssues"/> issues anyway, and its summary still counts the rest.
+    /// </summary>
+    public const int MaxRetainedDropNodes = 16_384;
+
     private static readonly TemplateValidationOptions ConversionValidation = new() { ValueSetMembershipPolicy = ValueSetMembershipPolicy.LexicalOnly };
 
     private readonly OperationalTemplate _template;
@@ -100,6 +108,9 @@ internal sealed class OpenEhrWritePlan
     private const string UndeclaredMemberDropped = "the template does not declare this optional RM member of the value at its target, so the member is dropped and the rest of the value is kept";
 
     private long _buildWork;
+
+    // Path nodes kept by the dropped-member records of staged groups (see MaxRetainedDropNodes).
+    private int _retainedDropNodes;
 
     /// <summary>The planning steps spent on staging and caller values (see <see cref="MaxWork"/>).</summary>
     internal long Work => _work;
@@ -166,14 +177,19 @@ internal sealed class OpenEhrWritePlan
 
         _writes += writes.Count;
         var staged = new List<Staged>(writes.Count);
+
+        // The group's projections share what is left of the conversion's allowance for dropped-member records; it is
+        // spent only if the group commits.
+        var dropNodes = 0;
         foreach (var write in writes)
         {
-            if (Admit(write, scope, out var failure, out var failureAt) is not { } admitted)
+            if (Admit(write, scope, MaxRetainedDropNodes - _retainedDropNodes - dropNodes, out var failure, out var failureAt) is not { } admitted)
             {
                 Refuse(origin, failureAt ?? write.Target.Path.Text, failure.Code, failure.Message);
                 return false;
             }
 
+            dropNodes += admitted.Drops?.RetainedNodes ?? 0;
             staged.Add(admitted);
         }
 
@@ -253,10 +269,14 @@ internal sealed class OpenEhrWritePlan
         }
 
         // A projection's drops wait for the build: settlement may still omit this group, and a value that is not in the
-        // returned composition kept nothing of itself.
+        // returned composition kept nothing of itself. Only the compact records are held, with the write's leaf path once.
+        _retainedDropNodes += dropNodes;
         foreach (var write in staged)
         {
-            group.ProjectionDrops.AddRange(write.Dropped.Select(path => (write.Write.FhirPath, path)));
+            if (write.Drops is { Count: > 0 } drops)
+            {
+                group.Projections.Add(new HeldDrops(write.Write.FhirPath, write.LeafPath!, drops));
+            }
         }
 
         return true;
@@ -325,13 +345,28 @@ internal sealed class OpenEhrWritePlan
             return null;
         }
 
-        // Only now is every surviving group's value in the result: report what their projections dropped.
-        foreach (var group in _groups.Where(group => !group.Dropped))
+        // Only now is every surviving group's value in the result: report what their projections dropped. A path is built
+        // only for a kept record the issue list can still show; every other drop is counted by the list's summary.
+        var surviving = _groups.Where(group => !group.Dropped).SelectMany(group => group.Projections.Select(held => (group, held))).ToList();
+        foreach (var (group, held) in surviving)
         {
-            foreach (var (fhirPath, openEhrPath) in group.ProjectionDrops)
+            foreach (var member in held.Drops.Retained)
             {
-                _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, fhirPath, Fidelity.Lossy, group.Origin, openEhrPath);
+                if (_diagnostics.CanList)
+                {
+                    _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, held.FhirPath, Fidelity.Lossy, group.Origin,
+                        held.LeafPath + "/" + member);
+                }
+                else
+                {
+                    _diagnostics.CountUnlisted(Fidelity.Lossy);
+                }
             }
+        }
+
+        if (surviving.Any(entry => entry.held.Drops.Count > entry.held.Drops.Retained.Count))
+        {
+            _diagnostics.CountUnlisted(Fidelity.Lossy);
         }
 
         return composition;
@@ -417,7 +452,8 @@ internal sealed class OpenEhrWritePlan
     }
 
     // failureAt: the openEHR path a refusal is about when it is a member of the value rather than the target itself.
-    private Staged? Admit(OpenEhrWrite write, OpenEhrScope scope, out (string Code, string Message) failure, out string? failureAt)
+    // dropRecordNodes: the path nodes this write's projection may keep as dropped-member records (see MaxRetainedDropNodes).
+    private Staged? Admit(OpenEhrWrite write, OpenEhrScope scope, int dropRecordNodes, out (string Code, string Message) failure, out string? failureAt)
     {
         failure = default;
         failureAt = null;
@@ -487,7 +523,7 @@ internal sealed class OpenEhrWritePlan
             leaf = resolved;
         }
 
-        var dropped = write.Projectable ? new List<string>() : null;
+        var dropped = write.Projectable ? new ProjectionDrops(dropRecordNodes) : null;
         if (OpenEhrValueAdmission.Check(leaf, write.Value, Charge, dropped, out var hint, out var admitted, out var refusedAt) is { } refused)
         {
             failure = refused;
@@ -511,7 +547,7 @@ internal sealed class OpenEhrWritePlan
         return new Staged(ReferenceEquals(admitted, write.Value) ? write : write with { Value = admitted }, attribute)
         {
             Route = route, Keys = keys, Owners = owners, Selector = selector, Hint = hint,
-            Dropped = dropped is null ? [] : [.. dropped.Select(member => leaf.Path.Text + "/" + member)],
+            Drops = dropped, LeafPath = dropped is null ? null : leaf.Path.Text,
         };
     }
 
@@ -1129,11 +1165,14 @@ internal sealed class OpenEhrWritePlan
         public bool Dropped { get; set; }
 
         /// <summary>
-        /// The members its writes' projections dropped (each write's FHIR path and the member's openEHR path), reported
-        /// only if the group survives settlement and the composition is returned.
+        /// The writes' dropped members, held as compact records and reported only if the group survives settlement and
+        /// the composition is returned.
         /// </summary>
-        public List<(string? FhirPath, string OpenEhrPath)> ProjectionDrops { get; } = [];
+        public List<HeldDrops> Projections { get; } = [];
     }
+
+    /// <summary>One projected write's dropped members, with the FHIR path of its source and its leaf's openEHR path, held once.</summary>
+    private sealed record HeldDrops(string? FhirPath, string LeafPath, ProjectionDrops Drops);
 
     private sealed class Staged(OpenEhrWrite write, string attribute)
     {
@@ -1145,8 +1184,11 @@ internal sealed class OpenEhrWritePlan
 
         public string? Selector { get; init; }
 
-        /// <summary>The openEHR paths of the members a projection dropped from the value; its group holds them until the build.</summary>
-        public string[] Dropped { get; init; } = [];
+        /// <summary>The members a projection dropped from the value, as compact records; its group holds them until the build.</summary>
+        public ProjectionDrops? Drops { get; init; }
+
+        /// <summary>The openEHR path of the leaf the projected value was admitted at, for its drops.</summary>
+        public string? LeafPath { get; init; }
 
         /// <summary>For a managed context field when the template declares no context node: the owner of the RM context.</summary>
         public OpenEhrScope? RmContextOwner { get; init; }

@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Engine;
+using Ignixa.OpenEhr.FhirConnect.Reading;
 using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.PlanFixture;
 
@@ -102,6 +103,65 @@ public class OpenEhrPlanProjectionTests
         target.PreferredTerm.ShouldBe("one");
         fixture.Stage(12, (PlanTemplate.BoundedNote, Text("later"))).ShouldBeFalse();
         fixture.Issues().ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public void GivenManyAcceptedWritesEachDroppingManyMembers_WhenStaged_ThenWhatIsHeldForTheBuildIsSmallAndTheListedOutputUnchanged()
+    {
+        // 100 groups x 300 dropped preferred terms. Holding a full path per drop until the build would keep megabytes
+        // of text for at most 254 listable issues; the plan keeps compact records under a conversion-wide cap instead.
+        var fixture = new PlanFixture(PlanTemplate.BoundedTemplate);
+        var target = Code("SNOMED-CT", "1");
+        target.PreferredTerm = "one";
+        var write = Projectable(fixture, PlanTemplate.BoundedNote + "/value",
+            new DvText { Value = "note", Mappings = [.. Enumerable.Repeat(new TermMapping { Match = '=', Target = target }, 300)] });
+        fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [write]).ShouldBeTrue();
+        var before = GC.GetTotalMemory(forceFullCollection: true);
+
+        for (var i = 1; i < 100; i++)
+        {
+            fixture.Plan.Stage(Origin(10 + i), OpenEhrScope.Root, [write]).ShouldBeTrue();
+        }
+
+        var held = GC.GetTotalMemory(forceFullCollection: true) - before;
+        held.ShouldBeLessThan(2 * 1024 * 1024);
+        fixture.Build(Context() with { TemplateId = PlanTemplate.BoundedTemplateId, HealthCareFacility = new PartyIdentified { Name = "Lab" } });
+        var issues = fixture.Diagnostics.Issues;
+        issues.Count.ShouldBe(SourceLimits.MaxIssues - 1);
+        issues.Take(issues.Count - 1).ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.UndeclaredMember);
+        (issues[0].Line, issues[0].OpenEhrPath).ShouldBe((10, PlanTemplate.BoundedNote + "/value/mappings[1]/target/preferred_term"));
+        (issues[^2].Line, issues[^2].OpenEhrPath).ShouldBe((10, PlanTemplate.BoundedNote + "/value/mappings[254]/target/preferred_term"));
+        (issues[^1].Code, issues[^1].Message).ShouldBe((FhirConnectIssueCodes.InputLimit, "more issues were found than are listed; the fidelity still counts them"));
+        fixture.Diagnostics.Fidelity.ShouldBe(Fidelity.Lossy);
+    }
+
+    [Fact]
+    public void GivenRecordsHeldByAGroupThatIsPruned_WhenTheAllowanceIsSpent_ThenASurvivingGroupsDropIsStillCountedByTheSummary()
+    {
+        // The second event never gets a time, so its group (6,000 dropped preferred terms of depth 3, more records than
+        // the conversion keeps, leaving fewer than 2 of its nodes) is pruned. The first event's coded text then has no
+        // room left for its depth-2 record, but its drop still counts.
+        var fixture = new PlanFixture(ProjectionTemplate.Template);
+        var first = OpenEhrScope.Root.Enter(fixture.Target(ProjectionTemplate.Event), 0);
+        var second = OpenEhrScope.Root.Enter(fixture.Target(ProjectionTemplate.Event), 1);
+        fixture.Stage(90, (ProjectionTemplate.History + "/origin", Time("2024-01-02T03:04:05Z"))).ShouldBeTrue();
+        fixture.Stage(91, first, (ProjectionTemplate.Event, Time("2024-01-02T03:04:05Z"))).ShouldBeTrue();
+        var target = Code("SNOMED-CT", "1");
+        target.PreferredTerm = "one";
+        var coded = new DvCodedText { Value = "coded", DefiningCode = Code("local", "at1"), Mappings = [.. Enumerable.Repeat(new TermMapping { Match = '=', Target = target }, 6_000)] };
+        fixture.Plan.Stage(Origin(10), second, [Projectable(fixture, ProjectionTemplate.Mapped + "/value", coded)]).ShouldBeTrue();
+        var survivor = new DvCodedText { Value = "kept", DefiningCode = Code("local", "at2") };
+        survivor.DefiningCode.PreferredTerm = "kept";
+        fixture.Plan.Stage(Origin(11), first, [Projectable(fixture, ProjectionTemplate.Coded + "/value", survivor)]).ShouldBeTrue();
+
+        fixture.Build(Context() with { TemplateId = ProjectionTemplate.TemplateId });
+
+        fixture.Issues().ShouldBe(
+        [
+            (FhirConnectIssueCodes.TemplateConstraint, 10, ProjectionTemplate.Event + "/time"),
+            (FhirConnectIssueCodes.InputLimit, 0, null),
+        ]);
+        fixture.Diagnostics.Issues[^1].Message.ShouldBe("more issues were found than are listed; the fidelity still counts them");
     }
 
     private static OpenEhrWrite Projectable(PlanFixture fixture, string path, object value, string? fhirPath = null) =>
