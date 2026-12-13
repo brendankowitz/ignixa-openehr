@@ -274,6 +274,24 @@ describe('summarizeReport rejects', () => {
     }
   });
 
+  // adaptations.py (build_adaptations) always emits RA-1, RA-2 and RA-3, and RA-4 when the layout shim is enabled, so a
+  // report without them would silently drop the disclosure of how the run differs from upstream.
+  it('runner adaptations without exactly one RA-1, RA-2 and RA-3, or with more than one RA-4', () => {
+    const byId = (r, id) => r.runner.adaptations.find((a) => a.id === id);
+    rejects((r) => (r.runner.adaptations = []), /runner\.adaptations must hold exactly one "RA-1" adaptation \(found 0\)/);
+    for (const id of ['RA-1', 'RA-2', 'RA-3']) {
+      const pattern = new RegExp(`runner\\.adaptations must hold exactly one "${id}" adaptation \\(found (0|2)\\)`);
+      rejects((r) => (r.runner.adaptations = r.runner.adaptations.filter((a) => a.id !== id)), pattern);
+      rejects((r) => r.runner.adaptations.push(structuredClone(byId(r, id))), pattern);
+    }
+    rejects((r) => r.runner.adaptations.push(structuredClone(byId(r, 'RA-4'))), /runner\.adaptations must hold at most one "RA-4" adaptation \(found 2\)/);
+  });
+
+  it('accepts runner adaptations without RA-4, as in a run with the layout shim disabled', () => {
+    const summary = summarizeReport(mutated((r) => (r.runner.adaptations = r.runner.adaptations.filter((a) => a.id !== 'RA-4'))));
+    assert.deepEqual(summary.adaptations.map((a) => a.id), ['RA-1', 'RA-2', 'RA-3']);
+  });
+
   it('a duplicate, missing or unknown runner check', () => {
     rejects((r) => r.runnerChecks.push({ ...r.runnerChecks[0] }), /runnerChecks.*tenant-zero-unreachable/);
     rejects((r) => r.runnerChecks.pop(), /runnerChecks.*tenant-isolation/);

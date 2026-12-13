@@ -237,6 +237,23 @@ function readAdaptation(value, where) {
   };
 }
 
+/** adaptations.py (build_adaptations) always emits these, and RA-4 only when the layout shim is enabled. */
+const REQUIRED_ADAPTATION_IDS = ['RA-1', 'RA-2', 'RA-3'];
+const OPTIONAL_ADAPTATION_IDS = ['RA-4'];
+
+/** The runner adaptations in report order: RA-1 to RA-3 exactly once each and RA-4 at most once, so none is lost unseen. */
+function readAdaptations(value, where) {
+  const adaptations = requireArray(value, where).map((a, i) => readAdaptation(a, `${where}[${i}]`));
+  const count = (id) => adaptations.filter((a) => a.id === id).length;
+  for (const id of REQUIRED_ADAPTATION_IDS) {
+    if (count(id) !== 1) fail(`${where} must hold exactly one ${show(id)} adaptation (found ${count(id)})`);
+  }
+  for (const id of OPTIONAL_ADAPTATION_IDS) {
+    if (count(id) > 1) fail(`${where} must hold at most one ${show(id)} adaptation (found ${count(id)})`);
+  }
+  return adaptations;
+}
+
 function readNamedException(value, index) {
   const at = `namedExceptions[${index}]`;
   requireObject(value, at);
@@ -458,7 +475,8 @@ const runProblems = ({ summary, runnerChecks }, prefix = '') => [
  *   the named exceptions grouped by category, the runner adaptations, the variants with their configuration
  *   differences from the primary run, and `problems`: failed tests or runner checks the page must make prominent
  * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome,
- *   category, approval, runner check or status, a summary that does not add up or does not match the tests, a
+ *   category, approval, runner check or status, runner adaptations other than exactly one RA-1, RA-2 and RA-3 and at
+ *   most one RA-4, a summary that does not add up or does not match the tests, a
  *   duplicate suite, test or named exception id, a suite (or a variant's differing test) of a suite that is not
  *   configured, a test id outside its suite, or named exceptions that disagree with
  *   the tests' outcomes and exceptionIds under the runner's rules (see checkNamedExceptions), or a variant that is not
@@ -475,7 +493,7 @@ export function summarizeReport(report) {
   const runner = requireObject(report.runner, 'runner');
   const python = requireString(runner.python, 'runner.python');
   const robotFramework = requireString(runner.robotFramework, 'runner.robotFramework');
-  const adaptations = requireArray(runner.adaptations, 'runner.adaptations').map((a, i) => readAdaptation(a, `runner.adaptations[${i}]`));
+  const adaptations = readAdaptations(runner.adaptations, 'runner.adaptations');
 
   const namedExceptions = requireArray(report.namedExceptions, 'namedExceptions').map(readNamedException);
   requireUnique(namedExceptions.map((e) => e.id), 'named exception id');
