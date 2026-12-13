@@ -307,10 +307,20 @@ ignored and leave AQL off) fails startup naming the key, never the value.
 | --- | --- | --- |
 | `Enabled` | `false` | `true` or `false`; see above. |
 | `MaxQueryLength` | 16384 | Most characters of `q`, 1 to 1,048,576. |
-| `MaxQueryParameters` | 64 | Most query parameters one request binds, 0 to 1,024. On `GET` the query string may have at most this many keys plus four (`q`, `offset`, `fetch`, `ehr_id`); the count is checked before any key is interpreted. |
+| `MaxQueryParameters` | 64 | Most query parameters one request binds, 0 to 1,024. On `GET` the query string may have at most this many keys plus four (`q`, `offset`, `fetch`, `ehr_id`); the count is checked before any key is interpreted. On `POST` it is checked before each parameter's name and value are decoded, so the first parameter over it is refused unread. |
 | `MaxQueryParameterValueLength` | 4096 | Most characters of one string parameter value, 1 to 1,048,576. |
 
-`GET` is also bounded by the server's request-line limit (Kestrel's default is 8 KiB), so long queries should use `POST`.
+`GET`'s query string is parsed by the transport (ASP.NET Core builds `Request.Query` from the whole query string
+before the endpoint runs), so what bounds a `GET` before anything is allocated is the server's request-line limit
+(`Kestrel:Limits:MaxRequestLineSize`, 8 KiB by default) and, for the `openehr-ehr-id` header, its header limits. The
+key count, `q` length and value length checks run after that parse, on the parsed collection. Long queries should use
+`POST`.
+
+`POST` reads the bounded body (`Api:MaxJsonBodyBytes`) without building a string over its bound: `q` and a parameter
+value are measured by their decoded length (an escape such as `\u0041` is one character, an escaped surrogate pair
+two) and refused over their bound before they are decoded, and an attribute name longer than `query_parameters` is
+refused as unknown the same way. A string both over its bound and not decodable (not UTF-8, or escaping a lone
+surrogate) is answered as undecodable. A parameter name is bounded only by the body.
 
 The executor's own caps (`OpenEhr:Storage:SqlServer:Aql:*`, see [AQL limits](#aql-limits): admission, query shape,
 rows, result bytes, command timeout) apply after these request bounds and stay in force.

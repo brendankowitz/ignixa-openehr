@@ -4,8 +4,10 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Unicode;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Queries;
@@ -33,6 +35,7 @@ internal sealed class AqlQueryRequest
     private const string EhrIdName = "ehr_id";
     private const string QueryParametersName = "query_parameters";
     private const string NotJsonObject = "The request body is not a JSON object.";
+    private const string UnknownAttribute = "The request body has an attribute other than q, offset, fetch and query_parameters.";
     private const string NoParameterName = "A query parameter has no name.";
 
     // The query string keys that are not query parameters; compared as the query collection compares its keys.
@@ -67,7 +70,8 @@ internal sealed class AqlQueryRequest
     /// integers in ASCII digits), and every other key but <c>ehr_id</c> (see <see cref="ReadEhrId"/>) as a query
     /// parameter whose value is the string given (the spec's <c>query_parameters</c>, <c>style: form</c>,
     /// <c>explode: true</c>). Each key at most once. The number of query-parameter keys is checked before any key is
-    /// interpreted.
+    /// interpreted; the collection itself is parsed by the transport first, so a <c>GET</c> is bounded before then only
+    /// by the server's request-line limit.
     /// </summary>
     public static OpenEhrResult<AqlQueryRequest> FromQueryString(IQueryCollection query, OpenEhrAqlOptions options)
     {
@@ -117,10 +121,14 @@ internal sealed class AqlQueryRequest
                 return Invalid("A query parameter is given more than once.");
             }
 
-            if (AddParameter(parameters, name, values[0] ?? string.Empty, options) is { } parameterProblem)
+            // The key count was checked before this loop, so only the value's length is left to check.
+            string value = values[0] ?? string.Empty;
+            if (value.Length > options.MaxQueryParameterValueLength)
             {
-                return parameterProblem;
+                return QueryParameterValueTooLong(options);
             }
+
+            parameters.Add(name, value);
         }
 
         return new AqlQueryRequest(q!, parameters, offset, fetch);
@@ -131,7 +139,9 @@ internal sealed class AqlQueryRequest
     /// (required, a string), <c>offset</c> and <c>fetch</c> (non-negative 32-bit integers) and <c>query_parameters</c>
     /// (an object), each at most once, <c>null</c> being absent. A parameter's value is a string, a number, a Boolean or
     /// <c>null</c>; a number is passed as its <see cref="JsonElement"/>, so the executor reads its exact lexeme rather
-    /// than a rounded binary or decimal value. The body is read with one forward pass of <see cref="Utf8JsonReader"/>,
+    /// than a rounded binary or decimal value. A name or string is bounded by its decoded length, never its escaped form,
+    /// and refused over its bound without being built; <c>query_parameters</c> is counted before each parameter is
+    /// decoded. The body is read with one forward pass of <see cref="Utf8JsonReader"/>,
     /// which stops at the first problem: malformed JSON, another root kind, trailing content, or a name or string that
     /// is not valid UTF-8 or escapes a lone surrogate is <c>The request body is not a JSON object.</c>
     /// </summary>
@@ -197,14 +207,15 @@ internal sealed class AqlQueryRequest
         HashSet<string> seen = new(StringComparer.Ordinal);
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
-            if (Decode(ref reader) is not { } name)
+            // A name longer than every attribute's is none of them, so it is never decoded whole.
+            if (!TryDecode(ref reader, QueryParametersName.Length, out string? name, out bool tooLong))
             {
-                return Invalid(NotJsonObject);
+                return Invalid(tooLong ? UnknownAttribute : NotJsonObject);
             }
 
             if (!BodyAttributes.Contains(name, StringComparer.Ordinal))
             {
-                return Invalid("The request body has an attribute other than q, offset, fetch and query_parameters.");
+                return Invalid(UnknownAttribute);
             }
 
             if (!seen.Add(name))
@@ -254,9 +265,12 @@ internal sealed class AqlQueryRequest
             return Invalid("q must be a string.");
         }
 
-        q = Decode(ref reader);
+        if (!TryDecode(ref reader, options.MaxQueryLength, out q, out bool tooLong))
+        {
+            return tooLong ? QueryTooLong(options) : Invalid(NotJsonObject);
+        }
 
-        return q is null ? Invalid(NotJsonObject) : QueryText(q, options);
+        return QueryText(q, options);
     }
 
     private static OpenEhrProblem.Invalid? ReadPaging(ref Utf8JsonReader reader, string name, out int? value)
@@ -281,7 +295,14 @@ internal sealed class AqlQueryRequest
 
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
-            if (Decode(ref reader) is not { } name)
+            // Counted before the parameter is decoded: one over the bound is refused without reading its name or value.
+            if (parameters.Count == options.MaxQueryParameters)
+            {
+                return TooManyParameters(options);
+            }
+
+            // A name is bounded only by the body: the options bound the number of parameters and their values.
+            if (!TryDecode(ref reader, int.MaxValue, out string? name, out _))
             {
                 return Invalid(NotJsonObject);
             }
@@ -301,9 +322,9 @@ internal sealed class AqlQueryRequest
             switch (reader.TokenType)
             {
                 case JsonTokenType.String:
-                    if (Decode(ref reader) is not { } text)
+                    if (!TryDecode(ref reader, options.MaxQueryParameterValueLength, out string? text, out bool tooLong))
                     {
-                        return Invalid(NotJsonObject);
+                        return tooLong ? QueryParameterValueTooLong(options) : Invalid(NotJsonObject);
                     }
 
                     value = text;
@@ -326,29 +347,109 @@ internal sealed class AqlQueryRequest
                     return Invalid("A query_parameters value must be a string, number, boolean or null.");
             }
 
-            if (AddParameter(parameters, name, value, options) is { } problem)
-            {
-                return problem;
-            }
+            parameters.Add(name, value);
         }
 
         return null;
     }
 
-    // The reader keeps names and strings as the body's bytes and decodes them only when asked, throwing
-    // InvalidOperationException when they are not UTF-8 or escape a lone surrogate; such a body is not a JSON object.
-    // Called only on a name or string token, so no other misuse reaches the catch.
-    private static string? Decode(ref Utf8JsonReader reader)
+    // Decodes the name or string token the reader is on when it has at most maxLength UTF-16 characters, never building
+    // a longer string; tooLong tells a value over the bound from one that is not UTF-8 or escapes a lone surrogate (the
+    // reader throws InvalidOperationException decoding those). No byte of the token decodes to more than one character,
+    // so a token of at most maxLength bytes is decoded as it is. A longer one is measured without being decoded (the
+    // reader's CopyString would unescape it whole into a buffer of its raw length first), after a UTF-8 check, so a value
+    // both too long and undecodable is undecodable, as it was when every value was decoded whole. The reader reads one
+    // contiguous body, so the token is never a sequence.
+    private static bool TryDecode(
+        ref Utf8JsonReader reader, int maxLength, [NotNullWhen(true)] out string? text, out bool tooLong)
     {
+        Debug.Assert(!reader.HasValueSequence, "The reader reads one contiguous body.");
+        text = null;
+        tooLong = false;
+        ReadOnlySpan<byte> raw = reader.ValueSpan;
+        if (raw.Length > maxLength)
+        {
+            if (!Utf8.IsValid(raw) || !TryMeasureUtf16Length(raw, out int length))
+            {
+                return false;
+            }
+
+            if (length > maxLength)
+            {
+                tooLong = true;
+                return false;
+            }
+        }
+
         try
         {
-            return reader.GetString();
+            text = reader.GetString()!;
         }
         catch (InvalidOperationException)
         {
-            return null;
+            return false;
         }
+
+        // Holds whenever the measure agrees with the reader; checked so the bound never rests on that agreement alone.
+        if (text.Length > maxLength)
+        {
+            text = null;
+            tooLong = true;
+            return false;
+        }
+
+        return true;
     }
+
+    // The UTF-16 length the bytes of a name or string token decode to, without decoding them. The bytes are valid UTF-8
+    // (the caller checks) and their escapes well formed (Utf8JsonReader.Read checks). A UTF-8 sequence is one character,
+    // or two for a four-byte one. An escape is one character, but an escaped surrogate must be a high one followed at
+    // once by an escaped low one, which is two: false otherwise, the rule the reader applies when it unescapes.
+    private static bool TryMeasureUtf16Length(ReadOnlySpan<byte> raw, out int length)
+    {
+        length = 0;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            byte current = raw[i];
+            if (current != (byte)'\\')
+            {
+                length += (current & 0xC0) == 0x80 ? 0 : current >= 0xF0 ? 2 : 1;
+                continue;
+            }
+
+            if (raw[++i] != (byte)'u')
+            {
+                length++;
+                continue;
+            }
+
+            // i is on the u; the four hex digits follow it.
+            int scalar = Hex(raw.Slice(i + 1, 4));
+            i += 4;
+            if (scalar is < 0xD800 or > 0xDFFF)
+            {
+                length++;
+                continue;
+            }
+
+            if (scalar >= 0xDC00
+                || raw.Length < i + 7
+                || raw[i + 1] != (byte)'\\'
+                || raw[i + 2] != (byte)'u'
+                || Hex(raw.Slice(i + 3, 4)) is < 0xDC00 or > 0xDFFF)
+            {
+                return false;
+            }
+
+            i += 6;
+            length += 2;
+        }
+
+        return true;
+    }
+
+    private static int Hex(ReadOnlySpan<byte> digits) =>
+        int.Parse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
 
     private static OpenEhrProblem.Invalid? Single(IQueryCollection query, string key, out string? value)
     {
@@ -374,10 +475,11 @@ internal sealed class AqlQueryRequest
             return Invalid("q is required.");
         }
 
-        return q.Length > options.MaxQueryLength
-            ? Invalid(string.Create(CultureInfo.InvariantCulture, $"q is longer than {options.MaxQueryLength} characters."))
-            : null;
+        return q.Length > options.MaxQueryLength ? QueryTooLong(options) : null;
     }
+
+    private static OpenEhrProblem.Invalid QueryTooLong(OpenEhrAqlOptions options) =>
+        Invalid(string.Create(CultureInfo.InvariantCulture, $"q is longer than {options.MaxQueryLength} characters."));
 
     // ASCII digits only: no sign, no whitespace, no fraction or exponent. A negative value is refused here, before the
     // handler, so offset and fetch have one answer whatever their spelling.
@@ -404,23 +506,6 @@ internal sealed class AqlQueryRequest
     }
 
     private static OpenEhrProblem.Invalid NotPaging(string name) => Invalid($"{name} must be a non-negative integer.");
-
-    private static OpenEhrProblem.Invalid? AddParameter(
-        Dictionary<string, object?> parameters, string name, object? value, OpenEhrAqlOptions options)
-    {
-        if (parameters.Count == options.MaxQueryParameters)
-        {
-            return TooManyParameters(options);
-        }
-
-        if (value is string text && text.Length > options.MaxQueryParameterValueLength)
-        {
-            return QueryParameterValueTooLong(options);
-        }
-
-        parameters.Add(name, value);
-        return null;
-    }
 
     private static OpenEhrProblem.Invalid TooManyParameters(OpenEhrAqlOptions options) =>
         Invalid(string.Create(CultureInfo.InvariantCulture, $"query_parameters has more than {options.MaxQueryParameters} items."));
