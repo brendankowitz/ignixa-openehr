@@ -6,6 +6,8 @@ description: The OPT 1.4 parser, the immutable constraint model and the composit
 `Ignixa.OpenEhr.Templates` parses openEHR operational templates (OPT 1.4, ITS-XML `Template.xsd`) into an immutable
 constraint model, and validates typed RM compositions against them. Contract: C-OPT@1.
 
+Full reference: [Ignixa.OpenEhr.Templates README](/ignixa-openehr/reference/templates/).
+
 ```csharp
 using var stream = File.OpenRead("vital_signs.opt");
 OperationalTemplate template = OperationalTemplateParser.Parse(stream); // the stream is left open
@@ -24,12 +26,18 @@ namespace.
 
 - **Errors throw.** Syntax errors throw `OperationalTemplateParseException` with a `Reason` and a 1-based `LineNumber`
   and `LinePosition`. The parser rejects unknown elements, repeated single-valued elements, missing required elements,
-  unknown `xsi:type`s, malformed values and non-finite reals.
-- **Safe for untrusted input.** DTDs are prohibited and no external resource is resolved. Input is capped at
-  `OperationalTemplateParser.DefaultMaxCharactersInDocument` (50 Mi characters); `Parse(stream, maxCharactersInDocument)`
-  sets another positive cap. Constraint and assertion nesting is limited to 64 levels.
+  unknown `xsi:type`s, malformed values, non-finite reals, and surrounding whitespace in `template_id/value`.
+- **Safe for untrusted input.** DTDs are prohibited and no external resource is resolved. Every input is bounded by the
+  limits below; exceeding one throws `OperationalTemplateParseException`.
 - **Warnings are listed.** Non-fatal findings are in `OperationalTemplate.Issues` (`OperationalTemplateIssue`, codes
   `unaddressable-children` and `unapplied-template-constraint`). A warning means the parsed result is incomplete.
+
+| Limit | Value |
+| --- | --- |
+| Document size | `OperationalTemplateParser.DefaultMaxCharactersInDocument`: 50 Mi characters. `Parse(stream, maxCharactersInDocument)` sets another positive cap; there is no unlimited setting. |
+| XML element depth | `OperationalTemplateParser.MaxElementDepth`: 512 levels, counting the root element as level 1. It applies anywhere in the document, skipped metadata included. The streaming reader rejects the first start element past it before adding it to the XML tree. |
+| Constraint objects and assertion expressions | 64 levels each, counted separately. |
+| Template `default_value` data | 64 elements deep. |
 
 Not supported: `C_DV_SCALE` and `C_DV_STATE` (rejected), template metadata and ontology bindings other than those on
 each archetype root (skipped). Template-level default values are kept in `OperationalTemplate.DefaultValues` as XML and
@@ -62,25 +70,70 @@ The model mirrors AOM 1.4. Every type is immutable and safe to share across thre
 
 `TemplateValidator.Validate(composition, template)` returns `TemplateValidationIssue` values, each with a `Path`, a
 `Code` and a `Message`. An empty result means the supported constraints pass. It does not change the composition and
-does not call terminology services.
+does not call terminology services; a host can supply a pinned code-set membership port instead (see
+[Code references](#code-references)). The overload `Validate(composition, template, options, cancellationToken)` takes a
+`TemplateValidationOptions`:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `MaxWorkUnits` | 100,000 | Work allowed for one validation. Over it, validation stops with one `unsupported-constraint` finding. |
+| `CodeReferenceMembership` | `null` | The host's `ICodeReferenceMembership` for `C_CODE_REFERENCE` constraints. |
+| `ValueSetMembershipPolicy` | `RequireProvider` | What a value-set reference does without a membership provider. |
 
 It checks:
 
 - archetype-root identity and metadata, RM type conformance, existence, cardinality and occurrences;
 - names, codes, quantities, ordinals and primitive constraints (strings, integers, reals, booleans, dates, times,
   date-times and durations), including `ARCHETYPE_INTERNAL_REF` targets;
+- external code references (`C_CODE_REFERENCE`) in the two recognized forms below;
 - archetype slots, including supported `archetype_id/value matches` assertions;
 - parse warnings, reported as findings at `/`, so an incomplete OPT cannot pass silently.
 
-Constraints it cannot evaluate (external terminology references, negated attributes, unsupported assertions,
+Constraints it cannot evaluate (a code reference in an unrecognized form, negated attributes, unsupported assertions,
 constrained keyed containers, and some uniqueness and temporal comparisons) produce an `unsupported-constraint` issue
 rather than passing.
 
+### Code references
+
+A `C_CODE_REFERENCE` is a `CCodePhrase` whose `ReferenceSetUri` is set. The parser reads its text once into
+`CCodePhrase.Reference`, a `CodeReference` with `Text`, `Name` and `IsValueSet`. Two forms are recognized:
+
+| Reference text | `Name` | `IsValueSet` |
+| --- | --- | --- |
+| `terminology:{id}`, for example `terminology:SNOMED-CT` | `{id}` | `false` |
+| `ValueSet/$expand?url={canonical}` | `{canonical}` | `true` |
+
+Any other text (a value-set URL with a `|` version or extra query parameters included) leaves `Reference` `null`, and
+every code that reaches the constraint is `unsupported-constraint`.
+
+For a recognized reference the validator checks, in order, stopping at the first failure:
+
+1. the ordinary code-phrase checks (non-empty `terminology_id` and `code_string`, and any terminology or code list on the
+   constraint);
+2. the terminology: `terminology_id` must equal `Name` ordinally; for a value set the full reference text is accepted
+   too;
+3. the code syntax: `code_string` must be a well-formed FHIR code;
+4. membership, when a provider is configured: `ICodeReferenceMembership.Contains(reference, terminologyId, codeString)`
+   returns `CodeMembership.Member` (passes), `NotMember` (a `code-phrase` finding) or `Unknown` (`unsupported-constraint`).
+   Unknown and any undefined value fail closed.
+
+A `terminology:{id}` reference is fully checked by steps 1 to 3 when no provider is configured. A value-set reference
+fails closed instead:
+
+| `ValueSetMembershipPolicy` | Value-set reference without a provider |
+| --- | --- |
+| `RequireProvider` (default) | `unsupported-constraint`; membership cannot be shown. |
+| `LexicalOnly` | Steps 1 to 3 only. This does not establish membership; use it only where terminology and syntax checks are enough, such as during conversion. |
+
+A configured provider is used under either policy. It must be deterministic, pinned to a local snapshot, must not use
+the network, and must bound its own work; its exceptions propagate to the caller.
+
 :::note
-Run `RmValidator.Validate` separately for general RM invariants. ADR 2612 requires every composition commit to run both
-validators, and requires the planned server to reject a commit with HTTP 422 on any template issue, including
-`unsupported-constraint`. The server endpoints are planned.
+Run `RmValidator.Validate` separately for general RM invariants. The server runs both validators on every composition
+it commits and answers 422 on any finding, including `unsupported-constraint`. It configures no membership provider, so
+a template with a value-set reference makes every composition that reaches the reference fail with 422. See
+[REST API](/ignixa-openehr/server/rest-api/#versioning-and-contributions).
 :::
 
-The [package README](https://github.com/brendankowitz/ignixa-openehr/blob/main/src/Core/Ignixa.OpenEhr.Templates/README.md)
-records the CNF fixtures the validator is tested against and the known parser tolerances.
+The [reference page](/ignixa-openehr/reference/templates/) also records the CNF fixtures the validator is tested against,
+the work and diagnostic text budgets, and the known parser tolerances.
