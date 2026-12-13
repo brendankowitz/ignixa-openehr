@@ -226,6 +226,27 @@ public class ToOpenEhrReferenceTests
     }
 
     [Fact]
+    public void GivenABundleStartWritingAnObservationsValueDirectlyToASingletonElement_WhenConverted_ThenTheEventTakesThatObservationsTime()
+    {
+        // No frame drives the event: the Bundle root is not its owner, the first writer's Observation is.
+        var repository = EngineHarness.Load(
+            EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, "Bundle", """
+                - name: "systolic"
+                  with: { fhir: "$resource.entry.resource.ofType(Observation).component.where(code.coding.code = '8480-6').value", openehr: "$composition/content[openEHR-EHR-OBSERVATION.inbound_test.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0004]" }
+                """),
+            EngineHarness.Context("start", ["start"], templateId: InboundTemplate.TemplateId));
+        var bundle = $$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[{"resource":{{{ToOpenEhrWalkTests.Pressure("o1", 120, 80, "2024-03-02T10:00:00+01:00")}}}}]}
+            """;
+
+        var result = InboundHarness.Run(repository, InboundTemplate.Template, bundle);
+
+        var composition = InboundHarness.Value(result);
+        ToOpenEhrWalkTests.Magnitudes(composition, InboundTemplate.Systolic).ShouldBe([120], InboundHarness.Describe(result));
+        InboundHarness.Select(composition, InboundTemplate.Event + "/time").Cast<DvDateTime>().Select(time => time.Value).ShouldBe(["2024-03-02T10:00:00+01:00"]);
+    }
+
+    [Fact]
     public void GivenAReportWithoutATimeWhoseResultsHaveOne_WhenConverted_ThenNoResultsTimeStandsInForTheReports()
     {
         var bundle = Report("""{"reference":"Observation/a"}""", Analyte("a", "sodium", 140)).Replace("\"effectiveDateTime\":\"2024-04-01T08:00:00Z\",", string.Empty, StringComparison.Ordinal);

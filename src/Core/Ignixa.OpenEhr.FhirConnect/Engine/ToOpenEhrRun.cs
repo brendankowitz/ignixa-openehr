@@ -148,7 +148,12 @@ internal sealed partial class ToOpenEhrRun
             }
             var scope = type == "Bundle" ? OpenEhrScope.Root : OpenEhrScope.Root.Enter(site, StartRead, i);
             var frame = new InboundFrame(context, model, archetype, archetype, start.Element, start.Element, ReferenceTrail.Empty.Enter(start), scope, NestedRootStart: false);
-            _frameSources[scope.Identity] = start.Element;
+            if (!ReferenceEquals(scope, OpenEhrScope.Root))
+            {
+                // Only a frame that drives an occurrence owns it. The synthetic root of a Bundle start drives nothing, so
+                // an event no frame drives is owned by the resource its first value was read from, never the Bundle.
+                _frameSources[scope.Identity] = start.Element;
+            }
 
             // The start frame is registered like a slot entry, so a slot back to the start model here is refused.
             var entry = (context, model, archetype.Text, start.Element.Element.Location);
