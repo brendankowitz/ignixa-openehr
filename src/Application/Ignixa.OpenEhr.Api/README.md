@@ -416,9 +416,10 @@ the Api owns added at the end of `meta`:
 - Rows are never truncated: a result over the executor's row or byte caps is 400 (not executable).
 - **Echoed request text, an exemption.** The RESULT_SET's `q` and `_href` are success metadata the spec defines: `q`
   echoes the query text, and `_href` (GET only) the query string with every parameter name and value. Both go only to
-  the authenticated caller who sent them, in the answer to that same request. Nowhere else is a request value echoed:
-  every error response (400, 404, 406, 413, 415, 501, 503) is fixed text (a parse error adds only its line and column)
-  that never quotes the query, a parameter name or a value.
+  the authenticated caller who sent them, in the answer to that same request. Nowhere else is a request value echoed,
+  apart from the route's tenant number in the 404 `Tenant N was not found.`: every other error response (400, 404, 406,
+  413, 415, 501, 503) is fixed text (a parse error adds only its line and column) that never quotes the query, a
+  parameter name or a value.
 
 ## Headers
 
