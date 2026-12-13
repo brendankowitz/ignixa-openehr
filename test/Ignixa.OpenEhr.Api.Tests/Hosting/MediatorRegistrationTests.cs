@@ -34,7 +34,7 @@ public sealed class MediatorRegistrationTests
         OpenEhrSystemInfo systemInfo = await mediator.SendAsync(new GetSystemInfoQuery(), CancellationToken.None);
         OpenEhrResult<IReadOnlyList<TemplateView>> templates = await mediator.SendAsync(new ListTemplatesQuery(new TenantId(1)), CancellationToken.None);
 
-        systemInfo.ShouldBeSameAs(OpenEhrSystemInfo.Current);
+        systemInfo.ShouldBeSameAs(OpenEhrSystemInfo.For(aqlEnabled: false));
         templates.Value.ShouldBeEmpty();
     }
 }

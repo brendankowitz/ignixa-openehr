@@ -75,20 +75,6 @@ public sealed class ServerCompositionTests
         response.IsSuccessStatusCode.ShouldBeTrue();
     }
 
-    [Theory]
-    [InlineData("SqlServer")]
-    [InlineData("")]
-    [InlineData("In Memory")]
-    public void GivenAStorageProviderOtherThanInMemory_WhenHostStarts_ThenFailsWithAnOptionsValidationFailureNamingTheSetting(string provider)
-    {
-        using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Storage:Provider", provider);
-
-        string failure = factory.StartupFailure();
-
-        failure.ShouldContain("OptionsValidationException");
-        failure.ShouldContain("OpenEhr:Storage:Provider must be 'InMemory'");
-    }
-
     [Fact]
     public async Task GivenApplicationSettings_WhenHostStarts_ThenTheContainerUsesTheBoundOptionsInstance()
     {
@@ -120,9 +106,11 @@ public sealed class ServerCompositionTests
     [InlineData("OpenEhr:Application:TemplateValidationMaxTemplatesPerCommand", "0", "OpenEhr:Application:TemplateValidationMaxTemplatesPerCommand must be a positive integer.")]
     [InlineData("OpenEhr:Application:TemplateCatalogMaxEntries", "0", "OpenEhr:Application:TemplateCatalogMaxEntries must be a positive integer.")]
     [InlineData("OpenEhr:Application:TemplateCatalogMaxEntries", "lots", "OpenEhr:Application:TemplateCatalogMaxEntries must be a positive integer.")]
+    [InlineData("OpenEhr:Application:TemplateCatalogMaxEntries", "64\0", "OpenEhr:Application:TemplateCatalogMaxEntries must be a positive integer.")]
     [InlineData("OpenEhr:Application:TemplateIdMaxUtf8Bytes", "0", "OpenEhr:Application:TemplateIdMaxUtf8Bytes must be a positive integer.")]
     [InlineData("OpenEhr:Application:DefaultSystemId", "not a system id", "DefaultSystemId: a system id must be a UID")]
     [InlineData("OpenEhr:Application:TenantSystemIds:1", "bad id", "TenantSystemIds[1]: a system id must be a UID")]
+    [InlineData("OpenEhr:Application:TenantSystemIds:1\0", "tenant-one.example", "OpenEhr:Application:TenantSystemIds:1\0 is not a tenant number")]
     [InlineData("OpenEhr:Application:TenantSystemIds:0", "tenant-zero", "OpenEhr:Application:TenantSystemIds:0 is not a tenant number")]
     [InlineData("OpenEhr:Application:TenantSystemIds:x", "tenant-x", "OpenEhr:Application:TenantSystemIds:x is not a tenant number")]
     [InlineData("OpenEhr:Application:TenantSystemIds", "tenant-two.example", "OpenEhr:Application:TenantSystemIds must be a map of tenant numbers to system ids.")]

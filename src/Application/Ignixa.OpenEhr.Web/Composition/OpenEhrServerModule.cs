@@ -4,20 +4,24 @@
 // -------------------------------------------------------------------------------------------------
 
 using Autofac;
+using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.DataLayer.InMemory;
+using Ignixa.OpenEhr.DataLayer.SqlServer;
+using Ignixa.OpenEhr.Domain.Storage;
 using Microsoft.Extensions.Options;
 
 namespace Ignixa.OpenEhr.Web.Composition;
 
 /// <summary>
 /// Composes the server behind the Api: the Application layer with the bound <see cref="OpenEhrApplicationOptions"/>, and
-/// the data layer chosen by <c>OpenEhr:Storage:Provider</c>. This is the one place a storage provider is selected (the SQL
-/// Server data layer joins here). Pair it with <see cref="OpenEhrServerServiceCollectionExtensions.AddOpenEhrServer"/>.
+/// the data layer chosen by <c>OpenEhr:Storage:Provider</c>. This is the one place a storage provider is selected and
+/// registered. Pair it with <see cref="OpenEhrServerServiceCollectionExtensions.AddOpenEhrServer"/>.
 /// </summary>
 internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
 {
     /// <inheritdoc />
+    /// <exception cref="Microsoft.Extensions.Options.OptionsValidationException">The storage settings are not valid.</exception>
     protected override void Load(ContainerBuilder builder)
     {
         // Registered before the Application module, whose IfNotRegistered default is then skipped. Resolving it runs the
@@ -28,13 +32,39 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
             .SingleInstance();
         builder.RegisterModule<OpenEhrApplicationModule>();
 
+        // Both providers: the exception middleware and the schema deployment log a database failure as its error numbers.
+        builder.RegisterType<SqlClientDatabaseErrorDescriber>().As<IDatabaseErrorDescriber>().SingleInstance();
+
+        // The provider decides which registrations exist, so it is read now, by the same setup as the validated
+        // IOptions<OpenEhrStorageOptions>; invalid storage settings fail the host build here.
         var storage = new OpenEhrStorageOptions();
-        configuration.GetSection(OpenEhrStorageOptions.SectionName).Bind(storage);
-        if (storage.IsInMemory)
+        new OpenEhrStorageOptionsSetup(configuration).Configure(storage);
+        if (storage.SqlServer is { } sqlServer)
+        {
+            RegisterSqlServer(builder, sqlServer);
+        }
+        else
         {
             builder.RegisterModule<InMemoryDataLayerModule>();
         }
+    }
 
-        // Any other provider registers nothing: OpenEhrStorageOptionsValidator fails the host start before a request.
+    // One store instance serves every storage port it implements, as the in-memory module does. The settings instance is
+    // registered too: it is the one the store and executor are built from.
+    private static void RegisterSqlServer(ContainerBuilder builder, OpenEhrSqlServerStorageOptions sqlServer)
+    {
+        builder.RegisterInstance(sqlServer);
+        builder.Register(_ => new SqlServerOpenEhrStore(sqlServer.ConnectionStringFor))
+            .AsImplementedInterfaces()
+            .SingleInstance();
+        builder.Register(_ => new SqlServerAqlExecutor(sqlServer.ConnectionStringFor, sqlServer.Aql))
+            .As<IAqlExecutor>()
+            .SingleInstance();
+
+        if (sqlServer.ApplySchemaOnStartup)
+        {
+            builder.RegisterInstance<SchemaDeployment>(SchemaDeployer.DeployAsync);
+            builder.RegisterType<SqlServerSchemaDeploymentService>().As<IHostedService>().SingleInstance();
+        }
     }
 }

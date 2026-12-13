@@ -56,7 +56,8 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         string key = $"{SectionName}:{setting.Key}";
         if (Limits.TryGetValue(setting.Key, out Action<OpenEhrApplicationOptions, int>? set))
         {
-            if (!int.TryParse(ScalarValue(setting), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int limit) || limit <= 0)
+            string? text = setting.ScalarValue();
+            if (!IsInteger(text) || !int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int limit) || limit <= 0)
             {
                 failures.Add($"{key} must be a positive integer.");
                 return;
@@ -66,7 +67,7 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         }
         else if (setting.Key.Equals(nameof(OpenEhrApplicationOptions.DefaultSystemId), StringComparison.OrdinalIgnoreCase))
         {
-            if (ScalarValue(setting) is { } systemId)
+            if (setting.ScalarValue() is { } systemId)
             {
                 options.DefaultSystemId = systemId;
             }
@@ -77,7 +78,7 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         }
         else if (setting.Key.Equals(nameof(OpenEhrApplicationOptions.DefaultCommitterName), StringComparison.OrdinalIgnoreCase))
         {
-            if (ScalarValue(setting) is { } committerName)
+            if (setting.ScalarValue() is { } committerName)
             {
                 options.DefaultCommitterName = committerName;
             }
@@ -119,7 +120,7 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
             {
                 failures.Add($"{key} is not a tenant number (a positive integer; tenant 0 is reserved).");
             }
-            else if (ScalarValue(tenant) is { } systemId)
+            else if (tenant.ScalarValue() is { } systemId)
             {
                 options.TenantSystemIds[tenantNumber] = systemId;
             }
@@ -130,8 +131,11 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         }
     }
 
-    // The value of a single-valued setting, or null when it has none or also has child keys: configuration keeps a value
-    // and children side by side under one key, and binding only the value would silently drop the children.
-    private static string? ScalarValue(IConfigurationSection setting) =>
-        setting.GetChildren().Any() ? null : setting.Value;
+    // An optional sign then ASCII digits only: int.TryParse ignores trailing NULs whatever its NumberStyles.
+    private static bool IsInteger(string? text)
+    {
+        ReadOnlySpan<char> digits = text is ['+' or '-', ..] ? text.AsSpan(1) : text.AsSpan();
+
+        return !digits.IsEmpty && !digits.ContainsAnyExceptInRange('0', '9');
+    }
 }

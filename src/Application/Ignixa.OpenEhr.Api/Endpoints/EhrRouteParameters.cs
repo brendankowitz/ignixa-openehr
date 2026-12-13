@@ -12,9 +12,11 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// <summary>
 /// The route parameters of the EHR API and how they are read. An identifier the Application takes typed (a UUID or an
 /// OBJECT_VERSION_ID) is parsed here, so malformed text is <see cref="OpenEhrProblem.Invalid"/> (400) with a fixed message
-/// naming the parameter, never its value. <c>uid_based_id</c> on a composition read is either form, so it is passed on as
-/// text and the Application reads it, once <see cref="UidBased"/> has refused the spellings of a UUID other than its
-/// canonical one.
+/// naming the parameter, never its value. A UUID has one spelling, its canonical <c>8-4-4-4-12</c> layout of ASCII
+/// hexadecimal digits (see <see cref="Uuid"/>), checked character by character before <see cref="Guid"/> reads it, since
+/// <see cref="Guid.TryParseExact(string, string, out Guid)"/> alone also accepts <c>0x</c> prefixes and signs within its
+/// groups. <c>uid_based_id</c> on a composition read is either form, so it is passed on as text and the Application reads
+/// it, once <see cref="UidBased"/> has refused the spellings of a UUID other than its canonical one.
 /// </summary>
 internal static class EhrRouteParameters
 {
@@ -25,9 +27,10 @@ internal static class EhrRouteParameters
     public const string ContributionUid = "contribution_uid";
 
     /// <summary>
-    /// Reads a UUID in its canonical hyphenated form (<c>8-4-4-4-12</c> hexadecimal digits, either case), the form this
-    /// server writes EHR ids and versioned object uids in; braces, parentheses, the undelimited form and surrounding
-    /// whitespace are refused, so one identifier has one spelling.
+    /// Reads a UUID in its canonical hyphenated form (<c>8-4-4-4-12</c> ASCII hexadecimal digits, either case), the form
+    /// this server writes EHR ids and versioned object uids in; braces, parentheses, the undelimited form, surrounding
+    /// whitespace, and the <c>0x</c> prefixes and signs <see cref="Guid.TryParseExact(string, string, out Guid)"/> accepts
+    /// within a group are refused, so one identifier has one spelling.
     /// </summary>
     public static OpenEhrResult<Guid> Uuid(string value, string name) =>
         TryParseUuid(value, out Guid uuid) ? uuid : new OpenEhrProblem.Invalid([$"{name} is not a UUID."]);
@@ -35,12 +38,9 @@ internal static class EhrRouteParameters
     /// <summary>Whether <paramref name="value"/> is a UUID in exactly its canonical hyphenated form (see <see cref="Uuid"/>).</summary>
     public static bool TryParseUuid([NotNullWhen(true)] string? value, out Guid uuid)
     {
-        // Guid.TryParseExact trims leading and trailing whitespace even for an exact format; the "D" form is 36
-        // characters, so the length check leaves nothing to trim.
-        const int CanonicalLength = 36;
         uuid = default;
 
-        return value is { Length: CanonicalLength } && Guid.TryParseExact(value, "D", out uuid);
+        return value is not null && IsCanonicalLayout(value) && Guid.TryParseExact(value, "D", out uuid);
     }
 
     /// <summary>Reads an OBJECT_VERSION_ID (<c>object_id::creating_system_id::version_tree_id</c>).</summary>
@@ -65,5 +65,28 @@ internal static class EhrRouteParameters
             ? new OpenEhrProblem.Invalid(
                 ["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."])
             : value;
+    }
+
+    // The layout is checked here rather than left to Guid.TryParseExact's "D" format, which also reads a 36-character
+    // value with a 0x or 0X prefix or a sign inside a group ("0xABCDEF-1234-...", "01234567-+123-...") and trims
+    // surrounding whitespace.
+    private static bool IsCanonicalLayout(string value)
+    {
+        const int CanonicalLength = 36;
+        if (value.Length != CanonicalLength)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < CanonicalLength; index++)
+        {
+            bool valid = index is 8 or 13 or 18 or 23 ? value[index] == '-' : char.IsAsciiHexDigit(value[index]);
+            if (!valid)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

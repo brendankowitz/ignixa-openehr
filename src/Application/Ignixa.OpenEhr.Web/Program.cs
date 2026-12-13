@@ -9,7 +9,9 @@ using Ignixa.OpenEhr.Api;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Web;
 using Ignixa.OpenEhr.Web.Composition;
+using Ignixa.OpenEhr.Web.Logging;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using OpenTelemetry;
@@ -30,6 +32,11 @@ builder.WebHost.ConfigureKestrel((context, options) =>
 });
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
+
+// Framework request logs carry the request URI, and query strings here carry patient and query data. The logger factory
+// redacts it in the framework categories that log it (Logging/LogRedaction) before any level filter or provider sees an
+// event; levels are configuration, the factory is not, so no setting can turn the redaction off.
+builder.Services.Replace(ServiceDescriptor.Singleton<ILoggerFactory, RequestDataRedactingLoggerFactory>());
 builder.Host.ConfigureContainer<ContainerBuilder>((context, container) =>
 {
     container.RegisterModule<OpenEhrApiModule>();

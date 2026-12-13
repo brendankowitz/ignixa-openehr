@@ -23,8 +23,8 @@ namespace Ignixa.OpenEhr.Api;
 public static class OpenEhrApiServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers options (bound from the <c>OpenEhr</c> section and validated at host start: tenancy, authentication and
-    /// the Api limits), Medino, authentication with
+    /// Registers options (bound from the <c>OpenEhr</c> section and validated at host start: tenancy, authentication,
+    /// the Api limits and the AQL endpoints' settings), Medino, authentication with
     /// the JwtBearer and LocalDemo schemes, the authorization fallback policy that requires an authenticated user, and the
     /// <see cref="OpenEhrAuthorizationPolicies.TenantAccess"/> policy.
     /// Pair it with <see cref="OpenEhrApiModule"/> in the Autofac container.
@@ -34,8 +34,15 @@ public static class OpenEhrApiServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        // The binder ignores a value on the Tenants list itself (OpenEhr__Tenancy__Tenants=2, say), so the host would
+        // silently serve other tenants than the one named; it is refused. An empty value names no tenant, as an empty
+        // JSON array does not (and WebApplicationFactory passes every parent section of its settings with one).
+        IConfigurationSection tenancy = configuration.GetSection(OpenEhrTenancyOptions.SectionName);
         services.AddOptions<OpenEhrTenancyOptions>()
-            .Bind(configuration.GetSection(OpenEhrTenancyOptions.SectionName))
+            .Bind(tenancy)
+            .Validate(
+                _ => tenancy.GetSection(nameof(OpenEhrTenancyOptions.Tenants)).Value is not { Length: > 0 },
+                $"{OpenEhrTenancyOptions.SectionName}:{nameof(OpenEhrTenancyOptions.Tenants)} must be a list of tenants.")
             .ValidateOnStart();
         services.AddOptions<OpenEhrAuthenticationOptions>()
             .Bind(configuration.GetSection(OpenEhrAuthenticationOptions.SectionName))
@@ -43,9 +50,12 @@ public static class OpenEhrApiServiceCollectionExtensions
         services.AddOptions<OpenEhrApiOptions>()
             .Bind(configuration.GetSection(OpenEhrApiOptions.SectionName))
             .ValidateOnStart();
+        services.AddOptions<OpenEhrAqlOptions>().ValidateOnStart();
+        services.AddSingleton<IConfigureOptions<OpenEhrAqlOptions>>(new OpenEhrAqlOptionsSetup(configuration));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrTenancyOptions>, OpenEhrTenancyOptionsValidator>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrAuthenticationOptions>, OpenEhrAuthenticationOptionsValidator>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrApiOptions>, OpenEhrApiOptionsValidator>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrAqlOptions>, OpenEhrAqlOptionsValidator>());
 
         services.Configure<RouteOptions>(options =>
             options.SetParameterPolicy<OpenEhrTenantIdRouteConstraint>(OpenEhrTenantIdRouteConstraint.Name));

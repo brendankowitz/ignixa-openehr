@@ -26,7 +26,8 @@ namespace Ignixa.OpenEhr.Api.Errors;
 /// <item><term>NotModifiable</term><description>409, fixed message.</description></item>
 /// <item><term>Invalid</term><description>400, fixed message, <c>errors[]</c> from the problem (bounded, see below).</description></item>
 /// <item><term>Unprocessable</term><description>422, fixed message, <c>errors[]</c> from the problem (bounded, see below).</description></item>
-/// <item><term>NotSupported</term><description>501, fixed message.</description></item>
+/// <item><term>NotSupported</term><description>501, the handler's message.</description></item>
+/// <item><term>ServiceUnavailable</term><description>503, the handler's message, <c>Retry-After: 1</c>.</description></item>
 /// </list>
 /// The handlers' messages and errors never quote client values (the Application contract), so they are written as they
 /// are. Each error becomes a <c>DV_CODED_TEXT</c> in the <c>local</c> terminology whose code is the status. At most the
@@ -47,11 +48,12 @@ public static class OpenEhrProblemResults
     /// <summary>The message of <see cref="OpenEhrProblem.Unprocessable"/>.</summary>
     public const string UnprocessableMessage = "The request content is not acceptable openEHR content.";
 
-    /// <summary>The message of <see cref="OpenEhrProblem.NotSupported"/>.</summary>
-    public const string NotSupportedMessage = "The server does not support this request.";
-
     /// <summary>The item written after the errors kept when a problem has more than the bounds allow.</summary>
     public const string ErrorsOmittedMessage = "Further errors were omitted.";
+
+    // The Retry-After of ServiceUnavailable. The store's refusal is transient admission pressure (it waits a fraction of a
+    // second for a slot before refusing), so one second is a short, fixed back-off that does not invite a retry storm.
+    private const int RetryAfterSeconds = 1;
 
     // Bounds on the errors[] of Invalid and Unprocessable. A problem's errors grow with the request (one per bad version or
     // content node), so the answer is bounded whatever the request: the first errors in order, at most MaxErrorItems of
@@ -82,17 +84,20 @@ public static class OpenEhrProblemResults
             OpenEhrProblem.NotModifiable => Error(StatusCodes.Status409Conflict, NotModifiableMessage),
             OpenEhrProblem.Invalid invalid => Error(StatusCodes.Status400BadRequest, InvalidMessage, invalid.Errors),
             OpenEhrProblem.Unprocessable unprocessable => Error(StatusCodes.Status422UnprocessableEntity, UnprocessableMessage, unprocessable.Errors),
-            OpenEhrProblem.NotSupported => Error(StatusCodes.Status501NotImplemented, NotSupportedMessage),
+            OpenEhrProblem.NotSupported notSupported => Error(StatusCodes.Status501NotImplemented, notSupported.Message),
+            OpenEhrProblem.ServiceUnavailable unavailable =>
+                Error(StatusCodes.Status503ServiceUnavailable, unavailable.Message, retryAfterSeconds: RetryAfterSeconds),
             _ => throw new ArgumentOutOfRangeException(nameof(problem), problem.GetType().Name, "The Api does not map this kind of problem."),
         };
     }
 
-    private static OpenEhrErrorResult Error(int status, string message, IReadOnlyList<string>? errors = null, string? eTag = null)
+    private static OpenEhrErrorResult Error(
+        int status, string message, IReadOnlyList<string>? errors = null, string? eTag = null, int? retryAfterSeconds = null)
     {
         string code = status.ToString(CultureInfo.InvariantCulture);
         OpenEhrErrorItem[] items = errors is null ? [] : Items(errors, code);
 
-        return new OpenEhrErrorResult(new OpenEhrErrorResponse(message, status, items), eTag);
+        return new OpenEhrErrorResult(new OpenEhrErrorResponse(message, status, items), eTag, retryAfterSeconds);
     }
 
     private static OpenEhrErrorItem[] Items(IReadOnlyList<string> errors, string code)
