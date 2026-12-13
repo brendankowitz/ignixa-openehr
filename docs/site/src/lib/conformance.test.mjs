@@ -250,6 +250,30 @@ describe('summarizeReport rejects', () => {
     }
   });
 
+  // The build log is public, and a reference's path, query or fragment can hold a token, so a bad reference or evidence
+  // link is reported by its field path and a fixed reason only, never by any part of its value.
+  it('a malformed reference or evidence link, without echoing any part of it', () => {
+    const malformed = [
+      'docs/MARKERPATH.md?q=MARKERQ#MARKERF',
+      '../docs/MARKERPATH.md?q=MARKERQ#MARKERF',
+      'https://example.org:99999/MARKERPATH?q=MARKERQ#MARKERF',
+      'https://[MARKERPATH]/x?q=MARKERQ#MARKERF',
+      { MARKERPATH: 'MARKERQ', MARKERF: 1 },
+      '',
+    ];
+    for (const field of ['reference', 'evidence']) {
+      for (const value of malformed) {
+        assert.throws(
+          () => summarizeReport(mutated((r) => (r.namedExceptions[3][field] = value))),
+          (error) =>
+            error.message.startsWith(`Invalid conformance report: namedExceptions[3] (${realReport().namedExceptions[3].id}).${field} `) &&
+            !/MARKERPATH|MARKERQ|MARKERF/.test(error.message),
+          `${field} = ${JSON.stringify(value)}`,
+        );
+      }
+    }
+  });
+
   it('a duplicate, missing or unknown runner check', () => {
     rejects((r) => r.runnerChecks.push({ ...r.runnerChecks[0] }), /runnerChecks.*tenant-zero-unreachable/);
     rejects((r) => r.runnerChecks.pop(), /runnerChecks.*tenant-isolation/);

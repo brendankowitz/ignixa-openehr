@@ -64,9 +64,10 @@ function parseRepoLink(value) {
  * Every distinct link to this repository's main branch in an `href` or `src` attribute of `html`: GitHub blob, tree,
  * edit and raw pages, and raw.githubusercontent.com files. URLs in text are not links and are ignored.
  * @param {string} html a built page
- * @returns {{ url: string, kind: 'blob' | 'tree' | 'edit' | 'raw', path: string | undefined }[]} in document order;
- *   `url` is the attribute value as written (trimmed), `path` the repository path (`.` for the root), or undefined
- *   when the URL has an invalid percent-escape
+ * @returns {{ url: string, kind: 'blob' | 'tree' | 'edit' | 'raw', path: string | undefined, line: number, column: number }[]}
+ *   in document order; `url` is the attribute value as written (trimmed), `path` the repository path (`.` for the root),
+ *   or undefined when the URL has an invalid percent-escape, and `line`:`column` where the element holding the first
+ *   occurrence starts in `html`
  */
 export function extractRepoLinks(html) {
   const links = new Map();
@@ -75,7 +76,8 @@ export function extractRepoLinks(html) {
       const value = node.properties?.[property];
       const parsed = typeof value === 'string' ? parseRepoLink(value) : undefined;
       if (parsed !== undefined && !links.has(parsed.key)) {
-        links.set(parsed.key, parsed.link);
+        const { line, column } = node.position.start;
+        links.set(parsed.key, { ...parsed.link, line, column });
       }
     }
     node.children?.forEach(visit);
@@ -86,21 +88,22 @@ export function extractRepoLinks(html) {
 
 /**
  * The links whose target is not on GitHub: a blob, raw or edit link must name a git-tracked file, and a tree link a
- * directory with tracked files under it. Matching is exact, case included, as on GitHub. A bad link is given by its kind
- * and a reason naming at most its repository path, never by its URL: the result is printed to the public build log, and a
- * URL's query or fragment can hold a token.
+ * directory with tracked files under it. Matching is exact, case included, as on GitHub. A bad link is given only by its
+ * position, its kind and a fixed reason, never by anything derived from its URL, not even its repository path: the
+ * result is printed to the public build log, and any part of a URL (path, query or fragment) can hold a token.
  * @param {ReturnType<typeof extractRepoLinks>} links
  * @param {{ files: Set<string>, directories: Set<string> }} tracked the tracked paths, from listTrackedPaths
- * @returns {{ kind: 'blob' | 'tree' | 'edit' | 'raw', reason: string }[]}
+ * @returns {{ kind: 'blob' | 'tree' | 'edit' | 'raw', line: number, column: number, reason: string }[]}
  */
 export function findBadRepoLinks(links, tracked) {
-  return links.flatMap(({ kind, path }) => {
+  return links.flatMap(({ kind, path, line, column }) => {
+    const bad = (reason) => [{ kind, line, column, reason }];
     if (path === undefined) {
-      return [{ kind, reason: 'its path has an invalid percent-escape' }];
+      return bad('its path has an invalid percent-escape');
     }
     if (kind === 'tree') {
-      return tracked.directories.has(path) ? [] : [{ kind, reason: `"${path}" is not a directory with git-tracked files` }];
+      return tracked.directories.has(path) ? [] : bad('not a directory with git-tracked files');
     }
-    return tracked.files.has(path) ? [] : [{ kind, reason: `"${path}" is not a git-tracked file` }];
+    return tracked.files.has(path) ? [] : bad('not a git-tracked file');
   });
 }

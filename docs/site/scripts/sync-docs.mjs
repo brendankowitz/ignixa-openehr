@@ -66,9 +66,9 @@ const encodePath = (resolved) =>
 
 /**
  * The destination of a link, image or definition `node`, rewritten for the site.
- * A failure names the file, the node's line:column and kind (`link`, `image` or `definition`) and a fixed reason; it
- * never echoes the destination, whose query or fragment can hold a token and would be written to the public build log.
- * Only when the reason needs it does it name the repository path the destination resolves to, which has neither.
+ * A failure names only the file, the node's line:column and kind (`link`, `image` or `definition`) and a fixed reason.
+ * Nothing derived from the destination is printed, not even the repository path it resolves to: any part of it (path,
+ * query or fragment) can hold a token and would be written to the public build log. The position finds the link.
  */
 function resolveTarget(node, { repoRelativePath, routes, exists, isDirectory }, isImage = false) {
   const target = node.url;
@@ -91,18 +91,18 @@ function resolveTarget(node, { repoRelativePath, routes, exists, isDirectory }, 
   }
   const route = isImage ? undefined : routes.get(resolved);
   if (directoryIntent && (route !== undefined || (exists(resolved) && !isDirectory(resolved)))) {
-    throw fail(`ends with a trailing slash, but "${resolved}" is a file, not a directory; remove the trailing slash`);
+    throw fail('ends with a trailing slash, but it is a file, not a directory; remove the trailing slash');
   }
   if (route !== undefined) {
     return `${route}${suffix}`;
   }
   // GitHub URLs are not checked by the site's link validator, so a typo here would only surface as a 404.
   if (!exists(resolved)) {
-    throw fail(`resolves to "${resolved}", which does not exist in the repository; fix the path`);
+    throw fail('does not exist in the repository (git does not track it); fix the path');
   }
   if (isDirectory(resolved)) {
     if (isImage) {
-      throw fail(`resolves to "${resolved}", which is a directory, not an image file; fix the path`);
+      throw fail('is a directory, not an image file; fix the path');
     }
     // GitHub shows a directory on its /tree/ page; the repository root is the tree of the default branch itself.
     return `${REPO_URL}/tree/main${resolved === '.' ? '' : `/${encodePath(resolved)}`}${suffix}`;

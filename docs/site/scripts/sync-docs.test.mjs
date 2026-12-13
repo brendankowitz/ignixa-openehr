@@ -926,59 +926,68 @@ describe('transformMarkdown links', () => {
     assert.throws(() => transform('# T\n\n[x](../../../outside.md)\n'), /docs\/adr\/adr-1\.md.*outside/s);
   });
 
-  // The build log is public: a destination's query or fragment can hold a token, so a link failure names the file, the
-  // node's line:column, its kind and a fixed reason, and at most the repository path it resolves to, never the destination.
-  describe('link failures never echo the destination', () => {
-    const failsWithout = (secret, ...expected) => (error) =>
-      !error.message.includes(secret) && expected.every((part) => error.message.includes(part));
+  // The build log is public: a destination's path, query or fragment can hold a token, so a link failure names only the
+  // file, the node's line:column, its kind and a fixed reason. Nothing derived from the destination is printed, not
+  // even the repository path it resolves to.
+  describe('link failures never echo the destination or anything derived from it', () => {
+    const MARKED = 'MARKERPATH.md?q=MARKERQ#MARKERF';
+    const redacted = (expected) => (error) =>
+      error.message === expected && !/MARKERPATH|MARKERQ|MARKERF/.test(error.message);
+    const MISSING = 'target does not exist in the repository (git does not track it); fix the path';
 
-    it('reports a missing target by its resolved path, without the query', () => {
+    it('reports a missing link target by position and kind only', () => {
+      assert.throws(() => transformIn([], `# T\n\nSee [x](docs/${MARKED}).\n`), redacted(`docs/guides/g.md:3:5: link ${MISSING}`));
+    });
+
+    it('reports a missing image or definition target by position and kind only', () => {
+      assert.throws(() => transformIn([], `# T\n\n![i](${MARKED})\n`), redacted(`docs/guides/g.md:3:1: image ${MISSING}`));
+      assert.throws(() => transformIn([], `# T\n\n[r]\n\n[r]: ../../${MARKED}\n`), redacted(`docs/guides/g.md:5:1: definition ${MISSING}`));
+    });
+
+    it('reports a target outside the repository by position and kind only', () => {
       assert.throws(
-        () => transformIn([], '# T\n\nSee [x](missing.md?token=abc123).\n'),
-        failsWithout('abc123', 'docs/guides/g.md:3:5: link ', '"docs/guides/missing.md"', 'does not exist'),
+        () => transformIn([], `# T\n\n[x](../../../../${MARKED})\n`),
+        redacted('docs/guides/g.md:3:1: link target points outside the repository'),
       );
     });
 
-    it('reports a target outside the repository without the destination or query', () => {
+    it('reports a file written with a trailing slash by position and kind only', () => {
       assert.throws(
-        () => transformIn([], '# T\n\n[x](../../../../etc/passwd?k=s3cret)\n'),
-        (error) =>
-          failsWithout('s3cret', 'docs/guides/g.md:3:1: link ', 'outside the repository')(error) && !error.message.includes('passwd'),
+        () => transformIn(['docs/guides/MARKERPATH.md'], '# T\n\n[x](MARKERPATH.md/?q=MARKERQ#MARKERF)\n'),
+        redacted('docs/guides/g.md:3:1: link target ends with a trailing slash, but it is a file, not a directory; remove the trailing slash'),
       );
     });
 
-    it('names an image or a definition by kind, without its fragment', () => {
-      assert.throws(() => transformIn([], '# T\n\n![i](gone.png#k=s3cret)\n'), failsWithout('s3cret', 'docs/guides/g.md:3:1: image ', '"docs/guides/gone.png"'));
+    it('reports an image of a directory by position and kind only', () => {
       assert.throws(
-        () => transformIn([], '# T\n\n[r]\n\n[r]: gone.md?k=s3cret\n'),
-        failsWithout('s3cret', 'docs/guides/g.md:5:1: definition ', '"docs/guides/gone.md"'),
+        () => transformIn([], '# T\n\n![d](MARKERPATH?q=MARKERQ#MARKERF)\n', 'docs/guides/g.md', ['docs/guides/MARKERPATH']),
+        redacted('docs/guides/g.md:3:1: image target is a directory, not an image file; fix the path'),
       );
     });
 
-    it('reports an invalid percent-escape without the destination', () => {
-      assert.throws(() => transformIn([], '# T\n\n[x](a%zz-s3cret.md)\n'), failsWithout('s3cret', 'docs/guides/g.md:3:1: link ', 'percent-escape'));
+    it('reports an invalid percent-escape by position and kind only', () => {
+      assert.throws(
+        () => transformIn([], '# T\n\n[x](MARKERPATH%zz.md?q=MARKERQ#MARKERF)\n'),
+        redacted('docs/guides/g.md:3:1: link target has an invalid percent-escape in its path'),
+      );
     });
   });
 
   describe('targets that are not synced docs must exist', () => {
-    // `where` is the source file, the node's line:column and its kind; the target is named by its resolved repo path.
-    const missing = (where, resolved) => (error) =>
-      error.message.startsWith(`${where} target resolves to "${resolved}"`) && /does not exist/.test(error.message);
+    // `where` is the source file, the node's line:column and its kind; the target itself is never named.
+    const missing = (where) => (error) => error.message.startsWith(`${where} target does not exist in the repository`);
 
-    it('throws naming the source position and resolved path for a link to a missing file', () => {
-      assert.throws(
-        () => transformIn([], '# T\n\n[m](fhir-connect-feature-matix.md)\n'),
-        missing('docs/guides/g.md:3:1: link', 'docs/guides/fhir-connect-feature-matix.md'),
-      );
+    it('throws naming the source position for a link to a missing file', () => {
+      assert.throws(() => transformIn([], '# T\n\n[m](fhir-connect-feature-matix.md)\n'), missing('docs/guides/g.md:3:1: link'));
     });
 
-    it('throws naming the source position and resolved path for a missing image', () => {
-      assert.throws(() => transformIn([], '# T\n\n![i](missing.png)\n'), missing('docs/guides/g.md:3:1: image', 'docs/guides/missing.png'));
+    it('throws naming the source position for a missing image', () => {
+      assert.throws(() => transformIn([], '# T\n\n![i](missing.png)\n'), missing('docs/guides/g.md:3:1: image'));
     });
 
     it('throws for a reference definition to a missing file, used by a link or an image', () => {
-      assert.throws(() => transformIn([], '# T\n\n[r]\n\n[r]: ../../src/Nope.cs\n'), missing('docs/guides/g.md:5:1: definition', 'src/Nope.cs'));
-      assert.throws(() => transformIn([], '# T\n\n![r]\n\n[r]: gone.png\n'), missing('docs/guides/g.md:5:1: definition', 'docs/guides/gone.png'));
+      assert.throws(() => transformIn([], '# T\n\n[r]\n\n[r]: ../../src/Nope.cs\n'), missing('docs/guides/g.md:5:1: definition'));
+      assert.throws(() => transformIn([], '# T\n\n![r]\n\n[r]: gone.png\n'), missing('docs/guides/g.md:5:1: definition'));
     });
 
     it('still rewrites links and images whose decoded target exists', () => {
@@ -994,8 +1003,7 @@ describe('transformMarkdown links', () => {
 
   describe('directory targets', () => {
     const dirs = ['src', 'src/Core', '.'];
-    const isDirectoryError = (where, resolved) => (error) =>
-      error.message.startsWith(`${where} target resolves to "${resolved}", which is a directory`);
+    const isDirectoryError = (where) => (error) => error.message.startsWith(`${where} target is a directory, not an image file`);
 
     it('rewrites a link to a directory to a GitHub tree URL, keeping a trailing slash, anchor or query out of the path', () => {
       const out = transformIn([], '# T\n\n[a](../../src/Core) [b](../../src/Core/#readme) [c](<../../src/>)\n', 'docs/guides/g.md', dirs);
@@ -1012,39 +1020,38 @@ describe('transformMarkdown links', () => {
       assert.ok(out.endsWith(`[core]: ${REPO}/tree/main/src/Core\n`), out);
     });
 
-    it('fails naming the source position and resolved path for an image of a directory', () => {
-      assert.throws(() => transformIn([], '# T\n\n![d](../../src/Core)\n', 'docs/guides/g.md', dirs), isDirectoryError('docs/guides/g.md:3:1: image', 'src/Core'));
+    it('fails naming the source position for an image of a directory', () => {
+      assert.throws(() => transformIn([], '# T\n\n![d](../../src/Core)\n', 'docs/guides/g.md', dirs), isDirectoryError('docs/guides/g.md:3:1: image'));
     });
 
     it('fails for a reference definition used by an image, alone or shared with a link', () => {
       const where = 'docs/guides/g.md:5:1: definition';
-      assert.throws(() => transformIn([], '# T\n\n![d][core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError(where, 'src'));
-      assert.throws(() => transformIn([], '# T\n\n![d][core] [core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError(where, 'src'));
+      assert.throws(() => transformIn([], '# T\n\n![d][core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError(where));
+      assert.throws(() => transformIn([], '# T\n\n![d][core] [core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError(where));
     });
 
     // A trailing slash says "directory"; GitHub and the site would 404 on a file or page written as `file/`.
-    const notADirectory = (where, resolved) => (error) =>
-      error.message.startsWith(`${where} target ends with a trailing slash, but "${resolved}" is a file, not a directory`);
+    const notADirectory = (where) => (error) => error.message.startsWith(`${where} target ends with a trailing slash, but it is a file, not a directory`);
 
-    for (const [label, markdown, where, resolved] of [
-      ['a link to a tracked file', '[x](../../src/x.cs/)', '3:1: link', 'src/x.cs'],
-      ['a link to a tracked file, with an anchor', '[x](../../src/x.cs/#L3)', '3:1: link', 'src/x.cs'],
-      ['an image of a tracked file', '![x](../../src/p.png/)', '3:1: image', 'src/p.png'],
-      ['a reference definition to a tracked file', '[x]\n\n[x]: ../../src/x.cs/', '5:1: definition', 'src/x.cs'],
-      ['a link to a synced doc', '[x](../adr/adr-2.md/)', '3:1: link', 'docs/adr/adr-2.md'],
-      ['a link to a synced doc, with an anchor', '[x](../adr/adr-2.md/#a)', '3:1: link', 'docs/adr/adr-2.md'],
-      ['an image of a synced doc', '![x](../adr/adr-2.md/)', '3:1: image', 'docs/adr/adr-2.md'],
+    for (const [label, markdown, where] of [
+      ['a link to a tracked file', '[x](../../src/x.cs/)', '3:1: link'],
+      ['a link to a tracked file, with an anchor', '[x](../../src/x.cs/#L3)', '3:1: link'],
+      ['an image of a tracked file', '![x](../../src/p.png/)', '3:1: image'],
+      ['a reference definition to a tracked file', '[x]\n\n[x]: ../../src/x.cs/', '5:1: definition'],
+      ['a link to a synced doc', '[x](../adr/adr-2.md/)', '3:1: link'],
+      ['a link to a synced doc, with an anchor', '[x](../adr/adr-2.md/#a)', '3:1: link'],
+      ['an image of a synced doc', '![x](../adr/adr-2.md/)', '3:1: image'],
     ]) {
       it(`fails for ${label} written with a trailing slash`, () => {
         const existing = ['src/x.cs', 'src/p.png', 'docs/adr/adr-2.md'];
-        assert.throws(() => transformIn(existing, `# T\n\n${markdown}\n`, 'docs/guides/g.md', dirs), notADirectory(`docs/guides/g.md:${where}`, resolved));
+        assert.throws(() => transformIn(existing, `# T\n\n${markdown}\n`, 'docs/guides/g.md', dirs), notADirectory(`docs/guides/g.md:${where}`));
       });
     }
 
     it('still fails a slash-terminated target that does not exist as missing', () => {
       assert.throws(
         () => transformIn([], '# T\n\n[x](../../src/nope/)\n', 'docs/guides/g.md', dirs),
-        (error) => error.message.includes('"src/nope"') && /does not exist/.test(error.message),
+        (error) => error.message.startsWith('docs/guides/g.md:3:1: link target does not exist in the repository'),
       );
     });
   });
@@ -1208,7 +1215,7 @@ describe('syncDocs', () => {
       await writeTracked(repoRoot, 'docs/guides/to-local.md', '# To local\n\n[l](local.md)\n');
       await assert.rejects(
         syncDocs({ repoRoot, siteRoot }),
-        (error) => error.message.startsWith('docs/guides/to-local.md:3:1: link target resolves to "docs/guides/local.md"') && /does not exist/.test(error.message),
+        (error) => error.message.startsWith('docs/guides/to-local.md:3:1: link target does not exist in the repository'),
       );
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
@@ -1299,8 +1306,8 @@ describe('syncDocs', () => {
           ['No heading.\n', /no H1/],
           ['# Rm\n\n<img src="logo.png">\n', /raw HTML src attribute has a relative URL/],
           ['# X <img src="readme-rel.png">\n\nAbout it.\n', /raw HTML src attribute has a relative URL/],
-          ['# Rm\n\n[gone](Gone.cs)\n', /:3:1: link target resolves to "src\/Core\/Ignixa\.OpenEhr\.Rm\/Gone\.cs", which does not exist/],
-          ['# Rm\n\n[paths](../Ignixa.OpenEhr.Paths/README.md/)\n', /:3:1: link target ends with a trailing slash, but "src\/Core\/Ignixa\.OpenEhr\.Paths\/README\.md" is a file, not a directory/],
+          ['# Rm\n\n[gone](Gone.cs)\n', /:3:1: link target does not exist in the repository/],
+          ['# Rm\n\n[paths](../Ignixa.OpenEhr.Paths/README.md/)\n', /:3:1: link target ends with a trailing slash, but it is a file, not a directory/],
         ]) {
           await write(repoRoot, RM, text);
           await assert.rejects(
@@ -1351,7 +1358,7 @@ describe('syncDocs', () => {
     await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
     await writeTracked(repoRoot, 'docs/guides/typo.md', '# Typo\n\n[m](../../src/y.cs)\n');
     try {
-      await assert.rejects(syncDocs({ repoRoot, siteRoot }), /docs\/guides\/typo\.md:3:1: link target resolves to "src\/y\.cs", which does not exist/);
+      await assert.rejects(syncDocs({ repoRoot, siteRoot }), /docs\/guides\/typo\.md:3:1: link target does not exist in the repository/);
       assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/adr/stale.md'), 'utf8'), 'stale');
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
@@ -1363,23 +1370,18 @@ describe('syncDocs', () => {
       await writeTracked(repoRoot, 'docs/guides/links.md', `# Links\n\n[t](${destination})\n`);
       return syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') });
     };
-    const notTracked = (resolved) => (error) =>
-      error.message.startsWith(`docs/guides/links.md:3:1: link target resolves to "${resolved}"`) && /does not exist/.test(error.message);
+    const notTracked = (error) => error.message.startsWith('docs/guides/links.md:3:1: link target does not exist in the repository');
 
     for (const [label, rel, destinations] of [
-      ['an untracked file', 'appsettings.Development.local.json', [['../../appsettings.Development.local.json', 'appsettings.Development.local.json']]],
-      [
-        'an untracked directory or a file in it',
-        'bin/Debug/out.dll',
-        [['../../bin/Debug/out.dll', 'bin/Debug/out.dll'], ['../../bin/Debug', 'bin/Debug'], ['../../bin/', 'bin']],
-      ],
+      ['an untracked file', 'appsettings.Development.local.json', ['../../appsettings.Development.local.json']],
+      ['an untracked directory or a file in it', 'bin/Debug/out.dll', ['../../bin/Debug/out.dll', '../../bin/Debug', '../../bin/']],
     ]) {
       it(`rejects a link to ${label} that exists on disk`, async () => {
         const repoRoot = await fixture();
         await write(repoRoot, rel, '{}');
         try {
-          for (const [destination, resolved] of destinations) {
-            await assert.rejects(syncWithLink(repoRoot, destination), notTracked(resolved));
+          for (const destination of destinations) {
+            await assert.rejects(syncWithLink(repoRoot, destination), notTracked);
           }
         } finally {
           await rm(repoRoot, { recursive: true, force: true });
@@ -1393,7 +1395,7 @@ describe('syncDocs', () => {
       await write(repoRoot, 'node_modules/pkg/index.js', '');
       git(repoRoot, 'add', '-A');
       try {
-        await assert.rejects(syncWithLink(repoRoot, '../../node_modules/pkg/index.js'), notTracked('node_modules/pkg/index.js'));
+        await assert.rejects(syncWithLink(repoRoot, '../../node_modules/pkg/index.js'), notTracked);
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
       }
@@ -1416,13 +1418,13 @@ describe('syncDocs', () => {
       }
     });
 
-    it('fails naming the source position and resolved path for an image of a tracked directory', async () => {
+    it('fails naming the source position for an image of a tracked directory', async () => {
       const repoRoot = await fixture();
       await writeTracked(repoRoot, 'docs/guides/pics.md', '# Pics\n\n![all](../../src)\n');
       try {
         await assert.rejects(
           syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
-          (error) => error.message.startsWith('docs/guides/pics.md:3:1: image target resolves to "src", which is a directory'),
+          (error) => error.message.startsWith('docs/guides/pics.md:3:1: image target is a directory, not an image file'),
         );
       } finally {
         await rm(repoRoot, { recursive: true, force: true });

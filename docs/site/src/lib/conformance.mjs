@@ -194,16 +194,18 @@ const REPO_PATH = /^[A-Za-z0-9_.-][^\s#?\\:]*$/;
 
 /**
  * A link for a reference: an http(s) URL is kept as is (any text after it becomes `note`); anything else must be a
- * repository path, optionally with a `#anchor`, and links to its GitHub blob.
+ * repository path, optionally with a `#anchor`, and links to its GitHub blob. A failure names the field and a fixed
+ * reason, never any part of the value: the message reaches the public build log, and a path, query or fragment can hold
+ * a token.
  */
 function referenceLink(value, where) {
-  requireString(value, where);
+  if (typeof value !== 'string' || value === '') {
+    fail(`${where} must be a non-empty string`);
+  }
   const url = /^https?:\/\/\S+/.exec(value);
   if (url !== null) {
-    try {
-      new URL(url[0]);
-    } catch {
-      fail(`${where} is not a valid URL (got ${show(value)})`);
+    if (!URL.canParse(url[0])) {
+      fail(`${where} is an http(s) reference that is not a valid URL`);
     }
     return { href: url[0], text: url[0], note: value.slice(url[0].length).trim() };
   }
@@ -211,7 +213,7 @@ function referenceLink(value, where) {
   const repoPath = anchorAt === -1 ? value : value.slice(0, anchorAt);
   const anchor = anchorAt === -1 ? '' : value.slice(anchorAt);
   if (!REPO_PATH.test(repoPath) || repoPath.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {
-    fail(`${where} must be an http(s) URL or a repository-relative path such as docs/adr/x.md#anchor (got ${show(value)})`);
+    fail(`${where} must be an http(s) URL or a repository-relative path such as docs/adr/x.md#anchor`);
   }
   const href = `${REPO_BLOB_URL}${repoPath.split('/').map(encodeURIComponent).join('/')}${anchor}`;
   return { href, text: value, note: '' };
