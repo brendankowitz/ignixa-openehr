@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sidebar } from '../sidebar.mjs';
 import { summarizeReport } from '../src/lib/conformance.mjs';
+import { primaryRunnerCheckIds } from './conformance-page.mjs';
 import { extractRepoLinks, findBadRepoLinks } from './github-links.mjs';
 import { distPageFor, listSyncedSources, listTrackedPaths } from './sync-docs.mjs';
 
@@ -90,10 +91,11 @@ if (conformanceHtml === undefined) {
   if (totals.join(',') !== expectedTotals.join(',')) {
     problems.push(`dist/conformance/index.html totals row is [${totals.join(', ')}], expected [${expectedTotals.join(', ')}] (total, passed, named exceptions, skipped, failed) from docs/conformance-report.json`);
   }
-  for (const { id } of report.runnerChecks) {
-    if (!conformanceHtml.includes(`<code>${id}</code>`)) {
-      problems.push(`dist/conformance/index.html does not show runner check ${id}`);
-    }
+  // Exactly the report's checks, once each and in order, in the primary run's table; the variant tables repeat the ids.
+  const expectedChecks = report.runnerChecks.map((check) => check.id);
+  const shownChecks = primaryRunnerCheckIds(conformanceHtml);
+  if (shownChecks.join(',') !== expectedChecks.join(',')) {
+    problems.push(`dist/conformance/index.html runner-check table lists [${shownChecks.join(', ')}], expected [${expectedChecks.join(', ')}] from docs/conformance-report.json`);
   }
 }
 
