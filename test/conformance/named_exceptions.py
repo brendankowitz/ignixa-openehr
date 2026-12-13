@@ -11,6 +11,7 @@ CATEGORIES = frozenset(
     {"spec-deviation", "out-of-scope", "upstream-defect", "upstream-not-ready", "sut-configuration"}
 )
 APPROVALS = frozenset({"approved", "proposed"})
+APPROVED = "approved"
 _WILDCARDS = ("*", "?")
 
 
@@ -23,6 +24,11 @@ class NamedException:
     reference: str
     approval: str
     tests: tuple[str, ...]
+
+    @property
+    def approved(self) -> bool:
+        """Only an approved exception classifies tests; a proposed one is pending."""
+        return self.approval == APPROVED
 
 
 def load_named_exceptions(path: Path) -> list[NamedException]:

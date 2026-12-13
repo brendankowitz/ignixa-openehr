@@ -200,7 +200,8 @@ def assemble_report(
     ran = {suite_id for suite_id, _, _ in inp.suites}
     check_tests_exist(exceptions, set(ids), configured_suites or ran, suites_in_run or ran)
 
-    owner = {test_id: exception for exception in exceptions for test_id in exception.tests}
+    # Only an approved exception classifies tests; a proposed one is pending and its tests keep their own outcome.
+    owner = {test_id: exception for exception in exceptions if exception.approved for test_id in exception.tests}
     stale: dict[str, list[str]] = {}
     suites = [_suite_entry(sid, title, tests, owner, stale) for sid, title, tests in inp.suites]
     return {
@@ -383,7 +384,14 @@ def _exception_entry(exception: NamedException, stale_tests: list[str]) -> dict:
     }
     if stale_tests:
         entry["staleTests"] = stale_tests
+    if not exception.approved:
+        entry["pending"] = True
     return entry
+
+
+def has_pending_exceptions(report: dict) -> bool:
+    """True when a named exception is proposed, not approved: the run is not accepted until it is decided."""
+    return any(exception.get("pending") for exception in report["namedExceptions"])
 
 
 def _cell(text: object) -> str:
@@ -478,11 +486,19 @@ def _named_exception_lines(exceptions: list[dict]) -> list[str]:
     if not exceptions:
         return [*lines, "None.", ""]
     for exception in exceptions:
+        pending = bool(exception.get("pending"))
         lines += [
-            f"### {exception['id']}: {exception['title']}",
+            f"### {exception['id']}: {exception['title']}" + (" (pending approval)" if pending else ""),
             "",
             f"- Category: {exception['category']}",
             f"- Approval: {exception['approval']}",
+        ]
+        if pending:
+            lines.append(
+                "- Pending: proposed, not approved. It classifies none of its tests (they keep their own outcome) "
+                "and the run fails until it is approved or removed."
+            )
+        lines += [
             f"- Reason: {exception['reason']}",
             f"- Reference: {exception['reference']}",
             f"- Tests: {len(exception['tests'])}" if exception["tests"] else "- Tests: applies to the whole run",

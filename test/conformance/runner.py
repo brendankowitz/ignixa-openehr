@@ -23,6 +23,7 @@ from report import (
     assemble_report,
     collect_tests,
     count_withheld,
+    has_pending_exceptions,
     variant_entry,
     with_variants,
     write_reports,
@@ -74,7 +75,7 @@ def execute(args: argparse.Namespace) -> int:
     _print_summary(report, stage, REPO_ROOT / config.report_json, exceptions, set(suite_ids(metadata)))
     if not args.report_only and not args.keep_work:
         shutil.rmtree(stage / "robot")
-    failed = any(_failed(result) for result in (report, *variants))
+    failed = any(_failed(result) for result in (report, *variants)) or has_pending_exceptions(report)
     return EXIT_TEST_FAILURES if failed else EXIT_OK
 
 
@@ -298,6 +299,10 @@ def _print_summary(
     if skipped:
         _announce(f"note: {len(skipped)} named-exception test id(s) belong to suites that did not run and were not checked")
     for exception in report["namedExceptions"]:
+        if exception.get("pending"):
+            _announce(
+                f"warning: {exception['id']} is proposed, not approved: it classifies none of its tests and the run fails"
+            )
         for test in exception.get("staleTests", []):
             _announce(f"warning: {exception['id']} lists a test that now passes (stale): {test}")
     for variant in report.get("variants", []):

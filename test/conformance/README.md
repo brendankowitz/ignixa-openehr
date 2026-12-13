@@ -273,7 +273,10 @@ A failing test that is expected, with a reason, is listed in `named-exceptions.j
 ```
 
 - Categories: `spec-deviation`, `out-of-scope`, `upstream-defect`, `upstream-not-ready`, `sut-configuration`.
-  Approval: `proposed` until the parent (owner of the conformance decision) approves it, then `approved`.
+  Approval: `proposed` until the parent (owner of the conformance decision) approves it, then `approved`. A
+  `proposed` exception is pending: it classifies none of its tests (a failing or skipped test stays `fail`, a passing
+  one `pass`, never stale), it is marked `"pending": true` in the JSON and "(pending approval)" in the Markdown, and
+  the run exits 1 until it is approved or removed.
 - `tests` are exact test ids (no wildcards). Validation fails the run (exit 2) on duplicate ids, an unknown category or
   approval, an empty reason or reference, a test listed in two exceptions, or a test id whose suite is not a configured
   suite. In a full run every id must also exist in the run. With `--suite`, ids of configured suites that did not run

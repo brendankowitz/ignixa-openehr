@@ -1,21 +1,14 @@
 """Variant runs: a labelled second run (other storage, AQL) carried in the report of a primary run."""
 
 import json
-from pathlib import Path
 
 import pytest
-from robot import run as robot_run
 
 from errors import ConformanceError
 from report import assemble_report, render_markdown, variant_entry, with_variants
 from report_helpers import collected, report_input
-from run_metadata import build_run_metadata
+from run_dir_helpers import CHECKS_PASS, stage_dir
 
-PASSING = ("PASS", "")
-CHECKS_PASS = [
-    {"id": "tenant-zero-unreachable", "status": "PASS", "detail": "ok"},
-    {"id": "tenant-isolation", "status": "PASS", "detail": "ok"},
-]
 
 
 def report_of(statuses: dict[str, str], **overrides) -> dict:
@@ -151,46 +144,6 @@ def test_given_a_variant_with_differing_outcomes_when_rendered_then_the_differin
 # --- the command line --------------------------------------------------------------------------------------------
 
 CHECK_FAIL = [CHECKS_PASS[0], {"id": "tenant-isolation", "status": "FAIL", "detail": "x"}]
-
-
-def stage_dir(tmp_path: Path, name: str, statuses: dict[str, str], **overrides) -> Path:
-    """A completed run directory (robot/ deleted) for suite I_EHR_SERVICE with tests of the given Robot statuses."""
-    import shutil
-
-    stage = tmp_path / name
-    suite_dir = stage / "robot" / "I_EHR_SERVICE"
-    suite_dir.mkdir(parents=True)
-    body = "".join(f"{test}\n    {'Log    ok' if status == 'PASS' else 'Fail    400 != 201'}\n" for test, status in statuses.items())
-    (suite_dir / "a.robot").write_text(f"*** Test Cases ***\n{body}", encoding="utf-8")
-    robot_run(
-        str(suite_dir), output=str(stage / "results" / "I_EHR_SERVICE" / "output.xml"), log="NONE", report="NONE",
-        stdout=None, stderr=None,
-    )
-    shutil.rmtree(stage / "robot")
-    fields = dict(runner_checks=CHECKS_PASS, suites=[("I_EHR_SERVICE", "EHR", [])], server_commit="c0ffee")
-    fields.update(overrides)
-    inventory = {"I_EHR_SERVICE": [f"I_EHR_SERVICE/a.robot::{test}" for test in statuses]}
-    (stage / "run.json").write_text(
-        json.dumps(build_run_metadata(report_input(**fields), 1, 1, "DEBUG", inventory)), encoding="utf-8"
-    )
-    return stage
-
-
-@pytest.fixture
-def cli(monkeypatch):
-    """run_cnf.main with no named exceptions; captures what would be written instead of writing docs/."""
-    import run_cnf
-
-    written: list[dict] = []
-    monkeypatch.setattr(run_cnf, "ensure_environment", lambda: None)
-    monkeypatch.setattr("runner.load_named_exceptions", lambda _: [])
-    monkeypatch.setattr("runner.write_reports", lambda report, *_: written.append(report))
-
-    def main(*arguments: str) -> int:
-        return run_cnf.main([str(argument) for argument in arguments])
-
-    main.written = written
-    return main
 
 
 def test_given_a_variant_option_when_arguments_are_parsed_then_it_is_repeatable_and_empty_by_default():
