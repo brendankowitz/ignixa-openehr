@@ -245,14 +245,19 @@ Canonical JSON only (`application/json` in and out): an `Accept` without JSON is
 (its errors are JSON, as every error is). Every endpoint below is under both tenant bases with the tenant policy, and
 every write but a contribution takes the `openehr-version` and `openehr-audit-details` headers as its audit (see
 [Headers](#headers)); a contribution's audits are in its body and those headers are ignored there. Problems follow the
-table on `OpenEhrProblem` through `OpenEhrProblemResults`.
+table on `OpenEhrProblem` through `OpenEhrProblemResults`, except that a content error (`Unprocessable`: the EHR_STATUS
+breaks an RM rule or has an incomplete subject `external_ref`) is 400, not 422, on the three endpoints whose response set
+lists no 422: `POST /ehr` and `PUT /ehr/{ehr_id}` (`ehr_create`, `ehr_create_with_id`: 201, 400, 409) and
+`PUT /ehr/{ehr_id}/ehr_status` (`ehr_status_update`: 200, 204, 400, 404, 412), per `ehr-validation.openapi.yaml` at
+specifications-ITS-REST commit `9d25ea783f790512e05f908ef743626b4f7e8d2c`. The composition create and update list 422
+and keep it. See [Problem mapping](#problem-mapping).
 
 | Endpoint | Answer |
 | --- | --- |
-| `POST /ehr`, `PUT /ehr/{ehr_id}` | Optional EHR_STATUS body (none: the default status). 201, `Location` `ehr/{ehr_id}`, `ETag` the EHR id, `Last-Modified` its creation; body per `Prefer`: none, `{"uid": ehr_id}` or the EHR resource. |
+| `POST /ehr`, `PUT /ehr/{ehr_id}` | Optional EHR_STATUS body (none: the default status). 201, `Location` `ehr/{ehr_id}`, `ETag` the EHR id, `Last-Modified` its creation; body per `Prefer`: none, `{"uid": ehr_id}` or the EHR resource. An EHR_STATUS that is not acceptable content is 400 (not 422) with the content message and its `errors[]`. |
 | `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=` | 200, the EHR resource. Both subject parameters are required, once each and not empty (else 400). |
 | `GET /ehr/{ehr_id}/ehr_status[?version_at_time=]`, `.../ehr_status/{version_uid}` | 200, the EHR_STATUS; `ETag` its version uid, `Last-Modified` its commit time. |
-| `PUT /ehr/{ehr_id}/ehr_status` | `If-Match` required. 204 (`return=minimal`, the default) or 200 with `{"uid": version uid}` or the committed EHR_STATUS; `ETag`, `Location` (`ehr/{ehr_id}/ehr_status/{version_uid}`) and `Last-Modified` of the new version. Stale `If-Match`: 412 with the latest version as `ETag`. |
+| `PUT /ehr/{ehr_id}/ehr_status` | `If-Match` required. 204 (`return=minimal`, the default) or 200 with `{"uid": version uid}` or the committed EHR_STATUS; `ETag`, `Location` (`ehr/{ehr_id}/ehr_status/{version_uid}`) and `Last-Modified` of the new version. Stale `If-Match`: 412 with the latest version as `ETag`. An EHR_STATUS that is not acceptable content is 400 (not 422) with the content message and its `errors[]`. |
 | `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../revision_history` | 200, the VERSIONED_EHR_STATUS (`uid`, `owner_id`, `time_created`) or the REVISION_HISTORY (`items[]`, each with its commit audit). |
 | `GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=]`, `.../version/{version_uid}` | 200, the ORIGINAL_VERSION, with `ETag` and `Last-Modified`. |
 | `POST /ehr/{ehr_id}/composition` | 201, `Location` `ehr/{ehr_id}/composition/{version_uid}`, `ETag` the version uid, `Last-Modified`; body per `Prefer`: none, `{"uid": version uid}` or the committed COMPOSITION. |
@@ -495,7 +500,9 @@ Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint t
 ## Problem mapping
 
 `OpenEhrProblemResults.ToResult(problem, context)` is the one mapping from an Application `OpenEhrProblem` to the answer
-(the full per-endpoint table is on `OpenEhrProblem`):
+(the full per-endpoint table is on `OpenEhrProblem`; the Api departs from it only for `Unprocessable` on the endpoints
+below). The context (`OpenEhrProblemContext`, flags an endpoint combines) states what the endpoint asked of the store
+and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `UnprocessableAsBadRequest`.
 
 | Problem | Answer |
 | --- | --- |
@@ -504,12 +511,14 @@ Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint t
 | `VersionConflict` | 412 with `ETag` (latest version) on a direct `If-Match` update; 409 otherwise (a contribution) |
 | `NotLatest` | 409; with `ETag` (latest version) on a direct `DELETE` |
 | `Invalid` | 400, `errors[]` from the problem (bounded, below) |
-| `Unprocessable` | 422, `errors[]` from the problem (bounded, below) |
+| `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}` and `PUT /ehr/{ehr_id}/ehr_status`, whose response sets in `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) list 400 but no 422 |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
 
 Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
-`ServiceUnavailable`, whose handler messages never quote client values. Each error is a `DV_CODED_TEXT` in the `local` terminology coded with the status.
+`ServiceUnavailable`, whose handler messages never quote client values. An `Unprocessable` answered 400 keeps its own
+message (`The request content is not acceptable openEHR content.`), so a client can still tell a content error from a
+request error (`The request is not valid.`). Each error is a `DV_CODED_TEXT` in the `local` terminology coded with the status.
 `errors[]` is bounded whatever the request: at most the first 100 errors, and at most 64 KiB of their UTF-8 text, are
 written, in order; when any is left out, one more item says `Further errors were omitted.` (a backstop: endpoints also
 bound their input, such as a contribution's versions).
@@ -608,6 +617,10 @@ parses client XML answers the client's errors itself (template upload: the Appli
 - The query `200` carries no `ETag` (the spec's `200_Query` describes one identifying the RESULT_SET; results are not
   cached or addressable). A query the SQL command timeout stops is not the spec's `408`: the executor reports no
   timeout outcome, so it is the generic 500 (follow-up in the data layer).
+- `POST /ehr/{ehr_id}/contribution`: a content error (a version's content breaks an RM rule or its template) is 422,
+  although `contribution_create` in `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) lists 201, 400,
+  404 and 409 only. Unlike `POST /ehr`, `PUT /ehr/{ehr_id}` and `PUT .../ehr_status`, which answer such content 400
+  as their response sets require, the contribution keeps 422 pending a separate decision.
 - `_schema_version` is `1.1.0`, the implemented ITS-REST release; the spec fixes no value (its example has `1.0.0`).
 
 ## Known limitations
