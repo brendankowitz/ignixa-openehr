@@ -420,6 +420,14 @@ describe('transformMarkdown frontmatter', () => {
     assert.ok(!out.includes('<code>') && !out.includes('<img'), out);
   });
 
+  // A line break renders as a break on GitHub and the site, so the title keeps the words apart rather than joining them.
+  it('turns a <br> in the heading into one space, whatever its case, slash or attributes', () => {
+    assert.equal(titleOf(transform('# A<br>B\n')), 'A B');
+    assert.equal(titleOf(transform('# A <BR/> B\n')), 'A B');
+    assert.equal(titleOf(transform('# A<br class="x" />B\n')), 'A B');
+    assert.equal(titleOf(transform('# A<bra>B\n')), 'AB');
+  });
+
   it('quotes a title holding quotes, backslashes, brackets and asterisks so the YAML reads back the plain text', () => {
     const out = transform('# A "q" \\\\ [b] * &amp; c\n');
     assert.match(out, /^---\ntitle: "A \\"q\\" \\\\ \[b\] \* & c"\n/);

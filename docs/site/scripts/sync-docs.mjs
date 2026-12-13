@@ -140,15 +140,21 @@ function collectNodes(node, skip, found = []) {
   return found;
 }
 
+// A `<br>` tag in any case, with an optional slash or attributes (`<br>`, `<BR/>`, `<br class="x" />`), not `<bra>`.
+const LINE_BREAK_TAG = /^<br(?:[\t\n\f\r /][^>]*)?>$/i;
+
 /**
  * The plain text of a heading: its text and inline-code values in order (as mdast-util-to-string does, but with no
- * raw HTML and no image alt text), with each run of ASCII whitespace collapsed to one space and the ends trimmed.
+ * raw HTML and no image alt text), each `<br>` read as a space since it renders as a break, with each run of ASCII
+ * whitespace collapsed to one space and the ends trimmed.
  */
 function plainText(node) {
   const parts = [];
   const visit = (n) => {
     if (n.type === 'text' || n.type === 'inlineCode') {
       parts.push(n.value);
+    } else if (n.type === 'html' && LINE_BREAK_TAG.test(n.value)) {
+      parts.push(' ');
     }
     n.children?.forEach(visit);
   };
