@@ -166,7 +166,7 @@ public sealed class FhirConnectEngine
     public FhirConnectResult<Composition> ToOpenEhr(ResourceJsonNode source, string templateId, ConstructionContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return ToOpenEhr(() => FhirSourceReader.Read(source, cancellationToken, new SourceProtection()), templateId, context, cancellationToken);
+        return ToOpenEhr(() => FhirSourceReader.Read(source, cancellationToken, new SourceProtection(_settings.CarriedSecurityLabels)), templateId, context, cancellationToken);
     }
 
     /// <summary>
@@ -183,7 +183,7 @@ public sealed class FhirConnectEngine
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public FhirConnectResult<Composition> ToOpenEhr(ReadOnlyMemory<byte> utf8Json, FhirVersion? fhirVersion, string templateId, ConstructionContext context, CancellationToken cancellationToken = default) =>
-        ToOpenEhr(() => FhirSourceReader.Read(utf8Json, fhirVersion, cancellationToken, new SourceProtection()), templateId, context, cancellationToken);
+        ToOpenEhr(() => FhirSourceReader.Read(utf8Json, fhirVersion, cancellationToken, new SourceProtection(_settings.CarriedSecurityLabels)), templateId, context, cancellationToken);
 
     /// <summary>
     /// Maps a source supplied as a <see cref="JsonElement"/>: its raw UTF-8 is measured and read as
@@ -199,7 +199,7 @@ public sealed class FhirConnectEngine
             throw new ArgumentException("The JSON element has no value.", nameof(json));
         }
 
-        return ToOpenEhr(() => FhirSourceReader.Read(json, fhirVersion, cancellationToken, new SourceProtection()), templateId, context, cancellationToken);
+        return ToOpenEhr(() => FhirSourceReader.Read(json, fhirVersion, cancellationToken, new SourceProtection(_settings.CarriedSecurityLabels)), templateId, context, cancellationToken);
     }
 
     private FhirConnectResult<Composition> ToOpenEhr(Func<FhirSource> read, string templateId, ConstructionContext context, CancellationToken cancellationToken)

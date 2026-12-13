@@ -22,6 +22,15 @@ internal static class EngineFixtures
     private static readonly Lazy<FhirConnectRepository> BloodPressure = new(() => LoadRepository(BloodPressureMappings));
     private static readonly Lazy<FhirConnectRepository> Kds = new(() => LoadRepository(KdsMappings));
 
+    /// <summary>The purpose-of-use label every vendored KDS MII input carries (<c>v3-ActReason|HTEST</c>).</summary>
+    public static SecurityLabel HtestLabel { get; } = new("http://terminology.hl7.org/CodeSystem/v3-ActReason", "HTEST");
+
+    /// <summary>
+    /// The settings of the KDS acceptance fixture: it carries <c>v3-ActReason|HTEST</c> and no other label. Test
+    /// configuration only; the engine's default carries none.
+    /// </summary>
+    public static ToOpenEhrSettings KdsSettings { get; } = new() { CarriedSecurityLabels = new HashSet<SecurityLabel> { HtestLabel } };
+
     public static FhirConnectRepository BloodPressureRepository => BloodPressure.Value;
 
     public static FhirConnectRepository KdsRepository => Kds.Value;

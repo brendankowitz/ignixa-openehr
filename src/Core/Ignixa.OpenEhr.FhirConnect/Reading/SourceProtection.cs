@@ -17,7 +17,12 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// <remarks>Owned by one conversion; not thread-safe. Results are memoized per resource.</remarks>
 internal sealed class SourceProtection
 {
+    private readonly IReadOnlySet<SecurityLabel> _carried;
     private readonly Dictionary<SourceResource, bool> _labelled = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Creates the policy of one conversion.</summary>
+    /// <param name="carried">The labels the destination carries (<see cref="ToOpenEhrSettings.CarriedSecurityLabels"/>), already an immutable snapshot.</param>
+    public SourceProtection(IReadOnlySet<SecurityLabel> carried) => _carried = carried;
 
     /// <summary>Returns the resource whose label protects <paramref name="resource"/> (itself or one it is part of), or null.</summary>
     public SourceResource? Protecting(SourceResource? resource)
@@ -35,21 +40,34 @@ internal sealed class SourceProtection
 
     /// <summary>
     /// Whether the destination carries <paramref name="label"/> (one <c>meta.security</c> Coding), so it does not protect
-    /// its resource from conversion. This is the policy's single admission point: in v0.1 no label is carried.
+    /// its resource from conversion. This is the policy's single admission point. A label is carried only when it is an
+    /// object with a string <c>system</c> and a string <c>code</c> that exactly match an allowed label (ordinally), and
+    /// neither has a primitive extension (<c>_system</c>, <c>_code</c>) nor does the Coding have an extension of its own:
+    /// an extension may qualify the label's meaning, so such a label fails closed. Anything else, including a shape the
+    /// reader would already have refused, is not carried.
     /// </summary>
-    private static bool IsCarried(JsonNode? label)
-    {
-        _ = label;
-        return false;
-    }
+    private bool IsCarried(JsonNode? label) =>
+        label is JsonObject coding
+        && !coding.ContainsKey("_system") && !coding.ContainsKey("_code") && !coding.ContainsKey("extension")
+        && StringMember(coding, "system") is { } system
+        && StringMember(coding, "code") is { } code
+        && _carried.Contains(new SecurityLabel(system, code));
 
-    // Its own uncarried label, or one of a resource it contains (contained nesting is bounded by the source depth).
+    private static string? StringMember(JsonObject coding, string name) =>
+        coding[name] is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text) ? text : null;
+
+    // Its own uncarried label, or one of a resource it contains (contained nesting is bounded by the source depth). A
+    // security member that is not an array cannot be read as labels, so it protects the resource.
     private bool Labelled(SourceResource resource)
     {
         if (!_labelled.TryGetValue(resource, out var labelled))
         {
-            labelled = (resource.Json["meta"]?["security"] is JsonArray labels && labels.Any(label => !IsCarried(label)))
-                || resource.Contained.Any(Labelled);
+            labelled = resource.Json["meta"]?["security"] switch
+            {
+                null => false,
+                JsonArray labels => labels.Any(label => !IsCarried(label)),
+                _ => true,
+            } || resource.Contained.Any(Labelled);
             _labelled[resource] = labelled;
         }
 
