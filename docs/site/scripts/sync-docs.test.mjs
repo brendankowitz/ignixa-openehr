@@ -687,6 +687,8 @@ describe('transformMarkdown links', () => {
         ['srcset', '<img srcset="https://example.org/a.png 1x,&nbsp;https://example.org/b.png 2x">'],
         ['action', '<form action="&nbsp;https://example.org/a"></form>'],
         ['href', '<a href="&#x2003;https://example.org/x">x</a>'],
+        ['ping', '<a href="https://example.org/" ping="&nbsp;https://example.org/p">x</a>'],
+        ['ping', '<a href="https://example.org/" ping="https://example.org/p &nbsp;https://example.org/q">x</a>'],
       ]) {
         it(`rejects a Unicode space the browser keeps in ${attribute} (${html})`, () => {
           assert.throws(
@@ -713,6 +715,11 @@ describe('transformMarkdown links', () => {
 
       it('accepts any URL with a scheme, and a fragment written as a character reference', () => {
         const body = '<a href="tel:+123456789">t</a> <a href="&#35;local">f</a> <a href="urn:isbn:0451450523">u</a> <img src="blob:https://e.com/1">\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('is not a security filter: javascript:, file: and drive-letter URLs pass, as the README says', () => {
+        const body = '<a href="javascript:void(0)">j</a> <a href="file:///etc/hosts">f</a> <img src="C:/x.png"> <a href="https://e.com/" ping="file:///p">p</a>\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
@@ -753,6 +760,7 @@ describe('transformMarkdown links', () => {
         ['xlink:href', '<svg><a xlink:href="x.md">s</a></svg>', 'x.md', '<svg><a xlink:href="https://e.com/x.md">s</a></svg>'],
         ['xlink:href', '<svg>\n<use xlink:href="u.svg#a"/>\n</svg>', 'u.svg#a', '<svg>\n<use xlink:href="#a"/>\n</svg>'],
         ['href', '<svg>\n<image href="i.png"/>\n</svg>', 'i.png', '<svg>\n<image href="https://e.com/i.png"/>\n</svg>'],
+        ['ping', '<a href="https://e.com/" ping="https://e.com/p p.php">x</a>', 'p.php', '<a href="https://e.com/" PING = \' https://e.com/p&#10;//e.com/q&#9;\'>x</a>'],
       ]) {
         it(`rejects a relative ${attribute} (${relativeHtml.split('\n').join(' ')}) and accepts a portable one`, () => {
           assert.throws(

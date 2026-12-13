@@ -170,13 +170,17 @@ const HTML_URL_ATTRIBUTES = new Map([
   ['cite', 'cite'],
   ['background', 'background'],
   ['longDesc', 'longdesc'],
+  ['ping', 'ping'],
   ['xLinkHref', 'xlink:href'],
 ]);
 const SRCSET_ATTRIBUTES = new Set(['srcset', 'imagesrcset']);
+// `ping` is a list of URLs separated by ASCII whitespace.
+const SPACE_SEPARATED_ATTRIBUTES = new Set(['ping']);
 // `data` is a URL only on <object>; elsewhere it is an unknown attribute with no URL meaning.
 const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'object';
 // A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; HTTP(S)
-// schemes need an explicit authority because `https:manual.md` resolves against the page URL in a browser.
+// schemes need an explicit authority because `https:manual.md` resolves against the page URL in a browser. This keeps
+// links from breaking on the site; it is not a security filter, so any scheme (`javascript:`, `file:`, `C:`) passes.
 const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 const isPortableUrl = (url) =>
   PORTABLE_URL.test(url) && (!/^https?:/i.test(url) || /^https?:\/\//i.test(url));
@@ -203,6 +207,33 @@ function srcsetUrls(srcset) {
 }
 
 /**
+ * The value of `node`'s attribute as written, entities decoded. hast splits a space-separated attribute such as `ping`
+ * into tokens after trimming it with String#trim, which also drops the Unicode spaces a browser keeps, so such a value
+ * is read again from its source (the `verbose` parse records where each attribute is) as a `title`, which hast leaves whole.
+ */
+function attributeValue(node, property, html) {
+  const value = node.properties[property];
+  if (!Array.isArray(value)) {
+    return value;
+  }
+  const { start, end } = node.data.position.properties[property];
+  const source = html.slice(start.offset, end.offset);
+  const afterName = source.slice(source.search(/[\t\n\f\r =]|$/));
+  return fromHtml(`<a title${afterName}>`, { fragment: true }).children[0].properties.title;
+}
+
+/** The URLs in an attribute value already trimmed of ASCII whitespace. */
+function attributeUrls(attribute, value) {
+  if (SRCSET_ATTRIBUTES.has(attribute)) {
+    return srcsetUrls(value);
+  }
+  if (SPACE_SEPARATED_ATTRIBUTES.has(attribute)) {
+    return value === '' ? [] : value.split(/[\t\n\f\r ]+/);
+  }
+  return [value];
+}
+
+/**
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
  * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL that has no scheme
  * and is neither protocol-relative nor a `#fragment`.
@@ -213,12 +244,12 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
   const visit = (node) => {
     if (node.type === 'element') {
       for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
-        const raw = node.properties[property];
+        const raw = attributeValue(node, property, html);
         if (typeof raw !== 'string' || !appliesTo(attribute, node.tagName)) {
           continue;
         }
         const value = trimAsciiWhitespace(raw);
-        const relative = (SRCSET_ATTRIBUTES.has(attribute) ? srcsetUrls(value) : [value]).find((url) => !isPortableUrl(url));
+        const relative = attributeUrls(attribute, value).find((url) => !isPortableUrl(url));
         if (relative !== undefined) {
           throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
         }
@@ -229,7 +260,7 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
       visit(child);
     }
   };
-  visit(fromHtml(html, { fragment: true }));
+  visit(fromHtml(html, { fragment: true, verbose: true }));
 }
 
 /**
