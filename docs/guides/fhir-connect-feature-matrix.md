@@ -421,7 +421,7 @@ The FHIR → openEHR engine (`ToOpenEhr`, contract C-FC@1) is being built in lay
 
 ### Source admission
 
-- **R4 only, explicitly.** The `ResourceJsonNode` must be tagged `FhirVersion.R4`. An untagged (null or `Unspecified`) node is not assumed to be R4: like any other release it is a fatal `unsupported-fhir-version`, and nothing is read.
+- **R4 only, explicitly.** The `ResourceJsonNode` must be tagged `FhirVersion.R4` (the raw ingress takes the release as an argument, checked before anything is measured). An untagged (null or `Unspecified`) node is not assumed to be R4: like any other release it is a fatal `unsupported-fhir-version`, and nothing is read.
 - **One view.** A Bundle is the root of the source. Any other resource is the one entry of a virtual collection Bundle (D4), so a Bundle-start mapping reads a bare Observation and its Bundle form alike. Diagnostics name a bare resource by its type (`Observation.status`), not by its place in the virtual Bundle.
 - **Private snapshot.** The supplied JSON is admitted into a private copy, read as typed R4 elements (`ResourceJsonNode.ToElement` with the Ignixa.Specification R4 schema) through Ignixa.FhirPath. The caller's JSON is never changed, and later changes to it do not reach the source.
 - **Only the R4 wire form is read.**
@@ -462,13 +462,16 @@ The target must be the only read resource with that identity and version: unlike
 
 ### Per-call limits
 
-Each limit is charged before the work it bounds. The first value past it is refused with one positioned, value-free issue, and nothing throws. Sizes follow the Bundle writer's conventions: UTF-8 bytes as System.Text.Json's default writer emits them, and nesting counted in JSON containers. Unlike the writer's supplied-entry check, the size is counted exactly, by scanning each token (a parsed string from its raw UTF-8) without handing it to the writer, so a huge or heavily escaped value is refused without a buffer of its size. A container the caller parsed and has not expanded is measured in its parsed form, token by token, without being expanded: no name is decoded and no item materialized before it is counted, and every member counts, duplicate names included. When the size or depth cannot be established the source is refused (`invalid-value` error at `Resource`). The parse itself cannot be bounded here: the caller must bound the size and depth of untrusted text before parsing it (the host bounds the body).
+Each limit is charged before the work it bounds. The first value past it is refused with one positioned, value-free issue, and nothing throws. Sizes follow the Bundle writer's conventions: UTF-8 bytes as System.Text.Json's default writer emits them, and nesting counted in JSON containers. Unlike the writer's supplied-entry check, the size is counted exactly, by scanning each token (a parsed string from its raw UTF-8) without handing it to the writer, so a huge or heavily escaped value is refused without a buffer of its size. The size, the nesting and the number of JSON values are all measured before admission, each value counted before it is visited, unknown and malformed subtrees included. Only public System.Text.Json APIs are used.
+
+- **Raw ingress (for untrusted requests).** `FhirSourceReader.Read(ReadOnlyMemory<byte> utf8Json, FhirVersion? fhirVersion, CancellationToken)`, and the same for a `JsonElement`, measure the raw UTF-8 in one forward `Utf8JsonReader` pass before any DOM is built, so input past a cap is refused without allocating for it; whitespace is not counted. Only then is the source parsed and read like a node. Text that is not one JSON value (trailing content, comments) is `invalid-value` at `Resource`. The engine-level `ToOpenEhr` will expose this overload; the `$toopenehr` endpoint passes the request body through it.
+- **Node ingress.** A `ResourceJsonNode` is measured as given. A container the caller parsed lazily is expanded when measured (System.Text.Json has no public way to see its members otherwise), so bounding the parse of untrusted text is the caller's responsibility, as on the Bundle writer's side; use the raw ingress. An object whose members cannot be enumerated (duplicate names in parsed text) is written to a buffer that refuses to grow past the bytes left, and read back. When the size cannot be established the source is refused (`invalid-value` error at `Resource`).
 
 | Quantity | Limit | Past it |
 | --- | --- | --- |
 | Source size | 4 MiB as written | `input-limit` error at `Resource`; nothing is read |
 | Nesting | 64 JSON containers, the root included | `input-limit` error at `Resource`; nothing is read |
-| JSON values visited | 65,536 (root, member values, array items) | `input-limit` error at the root; nothing is read |
+| JSON values | 65,536 (root, member values, array items), counted before admission | `input-limit` error at `Resource`; nothing is read |
 | Entries and resources besides the root | 1,024: every `Bundle.entry` of every Bundle (charged before the entry is admitted, whether or not it has a resource, so a request-only entry counts too) and every contained or embedded resource; an entry's own resource takes its entry's slot | `input-limit` error at the holding element (`Bundle.entry`); nothing is read |
 | Contained resources of one resource | 256 | `input-limit` at `….contained`; that resource is not read |
 | Reference resolutions | 4,096 per call, misses included | one `mapping-limit`; no later reference resolves |

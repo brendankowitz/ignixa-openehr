@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Fhir.DataTypes;
@@ -21,6 +23,10 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// <item>The supplied JSON is measured (<see cref="SourceWireMeasure"/>) and admitted into a private snapshot
 /// (<see cref="SourceAdmission"/>) within the per-call <see cref="SourceLimits"/>, and read as typed R4 elements
 /// (<c>ResourceJsonNode.ToElement</c> with the Ignixa.Specification R4 schema) through Ignixa.FhirPath.</item>
+/// <item>Two ingresses: raw UTF-8 (or a <see cref="JsonElement"/>), measured by a streaming pass before any DOM is
+/// built, which a host serving untrusted requests uses; and a <see cref="ResourceJsonNode"/>, whose tree is measured as
+/// given. A node the caller parsed lazily is expanded when measured, so bounding that parse is the caller's
+/// responsibility, as on the Bundle writer's side.</item>
 /// <item>Resources that positively name different subjects reject the whole source (D4).</item>
 /// </list>
 /// The caller's JSON is never changed, and later changes to it do not reach the source.
@@ -30,8 +36,99 @@ internal static class FhirSourceReader
     private const string UnsupportedVersionMessage = "the FHIR to openEHR direction reads only a source explicitly tagged FHIR R4";
     private const string MixedSubjectsMessage = "the resources of the source name more than one subject, so none of them is read";
     private const string UnreadableMessage = "the source holds a value without a JSON form, so none of it is read";
+    private const string NotJsonMessage = "the source is not one well-formed JSON value, so none of it is read";
 
-    /// <summary>Reads <paramref name="source"/>. Never throws for any content; problems are positioned, value-free issues of the result.</summary>
+    /// <summary>
+    /// Reads a source supplied as raw UTF-8 JSON (the additive raw ingress of C-FC@1: a host passes the request body as
+    /// received). The bytes are measured in one forward <see cref="Utf8JsonReader"/> pass against the 4 MiB, depth and
+    /// value caps before any DOM is built, so input past a cap is refused without allocating for it; only then is the
+    /// source parsed and read as <see cref="Read(ResourceJsonNode, CancellationToken)"/> reads it. Never throws for any
+    /// content.
+    /// </summary>
+    /// <param name="utf8Json">One JSON value; only whitespace may follow it.</param>
+    /// <param name="fhirVersion">The release the caller asserts; only <see cref="FhirVersion.R4"/> is read.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static FhirSource Read(ReadOnlyMemory<byte> utf8Json, FhirVersion? fhirVersion, CancellationToken cancellationToken) =>
+        ReadUtf8(utf8Json.Span, fhirVersion, cancellationToken);
+
+    /// <summary>
+    /// Reads a source supplied as a <see cref="JsonElement"/>: its raw UTF-8 is measured and read as
+    /// <see cref="Read(ReadOnlyMemory{byte}, FhirVersion?, CancellationToken)"/> reads raw input.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="json"/> is the default (undefined) element.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static FhirSource Read(JsonElement json, FhirVersion? fhirVersion, CancellationToken cancellationToken)
+    {
+        if (json.ValueKind == JsonValueKind.Undefined)
+        {
+            throw new ArgumentException("The JSON element has no value.", nameof(json));
+        }
+
+        return ReadUtf8(JsonMarshal.GetRawUtf8Value(json), fhirVersion, cancellationToken);
+    }
+
+    private static FhirSource ReadUtf8(ReadOnlySpan<byte> utf8, FhirVersion? fhirVersion, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var diagnostics = new SourceDiagnostics();
+        if (fhirVersion != FhirVersion.R4)
+        {
+            diagnostics.Add(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.UnsupportedFhirVersion, UnsupportedVersionMessage, null, Fidelity.Unmapped);
+            return FhirSource.Empty(diagnostics, cancellationToken);
+        }
+
+        if (Refused(SourceWireMeasure.Measure(utf8), NotJsonMessage, diagnostics))
+        {
+            return FhirSource.Empty(diagnostics, cancellationToken);
+        }
+
+        // Within every cap, so the DOM built here is bounded by them.
+        JsonNode? node;
+        try
+        {
+            node = JsonNode.Parse(utf8, documentOptions: new JsonDocumentOptions { MaxDepth = SourceLimits.MaxDepth });
+        }
+        catch (JsonException)
+        {
+            node = null;
+        }
+
+        if (node is not JsonObject json)
+        {
+            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InvalidValue, node is null ? NotJsonMessage : SourceAdmission.NotAResourceMessage, SourcePath.Unknown, Fidelity.Unmapped);
+            return FhirSource.Empty(diagnostics, cancellationToken);
+        }
+
+        return Read(new ResourceJsonNode(json, FhirVersion.R4), cancellationToken);
+    }
+
+    // Reports a measure past a cap, or that cannot be established (positioned at Resource); false when it fits.
+    private static bool Refused(SourceWireMeasure.Outcome outcome, string unreadableMessage, SourceDiagnostics diagnostics)
+    {
+        var (code, message) = outcome switch
+        {
+            SourceWireMeasure.Outcome.TooLarge => (FhirConnectIssueCodes.InputLimit, $"the source is larger than {SourceLimits.MaxSourceBytes / (1024 * 1024)} MiB of UTF-8 JSON, so none of it is read"),
+            SourceWireMeasure.Outcome.TooDeep => (FhirConnectIssueCodes.InputLimit, $"the source nests JSON deeper than {SourceLimits.MaxDepth} levels, so none of it is read"),
+            SourceWireMeasure.Outcome.TooManyValues => (FhirConnectIssueCodes.InputLimit, $"the source has more than {SourceLimits.MaxNodes} JSON values, so none of it is read"),
+            SourceWireMeasure.Outcome.Unreadable => (FhirConnectIssueCodes.InvalidValue, unreadableMessage),
+            _ => (null, null),
+        };
+        if (code is null)
+        {
+            return false;
+        }
+
+        diagnostics.Add(FhirConnectIssueSeverity.Error, code, message!, SourcePath.Unknown, Fidelity.Unmapped);
+        return true;
+    }
+
+    /// <summary>
+    /// Reads <paramref name="source"/>, measuring its tree as given. Never throws for any content; problems are
+    /// positioned, value-free issues of the result. A container the caller parsed lazily (<c>JsonNode.Parse</c>) is
+    /// expanded when it is measured: the caller must bound the size and depth of untrusted text before parsing it, or use
+    /// <see cref="Read(ReadOnlyMemory{byte}, FhirVersion?, CancellationToken)"/>.
+    /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static FhirSource Read(ResourceJsonNode source, CancellationToken cancellationToken)
@@ -51,19 +148,9 @@ internal static class FhirSourceReader
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
-        switch (SourceWireMeasure.Measure(json))
+        if (Refused(SourceWireMeasure.Measure(json), UnreadableMessage, diagnostics))
         {
-            case SourceWireMeasure.Outcome.TooLarge:
-                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit,
-                    $"the source is larger than {SourceLimits.MaxSourceBytes / (1024 * 1024)} MiB of UTF-8 JSON, so none of it is read", SourcePath.Unknown, Fidelity.Unmapped);
-                return FhirSource.Empty(diagnostics, cancellationToken);
-            case SourceWireMeasure.Outcome.TooDeep:
-                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit,
-                    $"the source nests JSON deeper than {SourceLimits.MaxDepth} levels, so none of it is read", SourcePath.Unknown, Fidelity.Unmapped);
-                return FhirSource.Empty(diagnostics, cancellationToken);
-            case SourceWireMeasure.Outcome.Unreadable:
-                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InvalidValue, UnreadableMessage, SourcePath.Unknown, Fidelity.Unmapped);
-                return FhirSource.Empty(diagnostics, cancellationToken);
+            return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
         if (SourceAdmission.ResourceTypeOf(json) is not { } rootType)

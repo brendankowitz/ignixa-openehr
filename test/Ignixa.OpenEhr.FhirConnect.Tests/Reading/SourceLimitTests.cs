@@ -66,8 +66,40 @@ public class SourceLimitTests
         var source = SourceFixture.Read(Given(strings));
 
         source.Entries.Count.ShouldBe(read ? 1 : 0);
-        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InputLimit, "Patient")]);
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InputLimit, "Resource")]);
         AssertRejected(source, read);
+    }
+
+    public static TheoryData<string, bool> RawSourcesAroundTheCaps()
+    {
+        const string Prefix = """{"resourceType":"Patient","name":[{"text":" """;
+        const string Suffix = "\"}]}";
+        var prefix = Prefix.TrimEnd();
+        string Sized(int extra) => prefix + new string('a', (4 * 1024 * 1024) - prefix.Length - Suffix.Length + extra) + Suffix;
+        string Nested(int arrays) => """{"resourceType":"Patient","extra":""" + new string('[', arrays) + new string(']', arrays) + "}";
+        return new()
+        {
+            { Sized(0), true },
+            { Sized(1), false },
+            { "  \n" + Sized(0).Replace(":", " : ", StringComparison.Ordinal) + "\n", true }, // Whitespace is not written.
+            { Nested(63), true },
+            { Nested(64), false },
+            { Given(65_531), true },
+            { Given(65_532), false },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(RawSourcesAroundTheCaps))]
+    public void GivenRawUtf8AroundEachCap_WhenRead_ThenOnlyInputPastACapIsRefused(string json, bool read)
+    {
+        var source = FhirSourceReader.Read(Encoding.UTF8.GetBytes(json), Ignixa.Abstractions.FhirVersion.R4, CancellationToken.None);
+
+        source.Entries.Count.ShouldBe(read ? 1 : 0);
+        if (!read)
+        {
+            source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
+        }
     }
 
     [Theory]

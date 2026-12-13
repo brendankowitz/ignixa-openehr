@@ -3,7 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Runtime.CompilerServices;
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -13,30 +13,29 @@ using System.Text.Json.Nodes;
 namespace Ignixa.OpenEhr.FhirConnect.Reading;
 
 /// <summary>
-/// Measures the supplied JSON before anything reads it, in the units the Bundle writer measures a supplied entry
-/// (<c>SuppliedWireCheck</c>): the UTF-8 bytes System.Text.Json's default writer would emit (non-ASCII and HTML-sensitive
-/// characters escaped, no indentation), and nesting in containers. Nothing is handed to the writer, and nothing is
-/// expanded before it is counted: the walk counts each token as it scans it, a parsed name or string straight from its
-/// raw UTF-8, so a huge or heavily escaped value is refused after at most the limit's worth of scanning and without a
-/// buffer of its size. A container the caller parsed and has not expanded is walked in its parsed form, every member
-/// included (also duplicate names, which no expanded object can hold), so no name is decoded and no item materialized.
-/// The count is exact, so a source of exactly <see cref="SourceLimits.MaxSourceBytes"/> fits and one more byte does not.
-/// When the size or depth cannot be established, the source is <see cref="Outcome.Unreadable"/>.
+/// Measures the supplied JSON before anything reads it, against the per-call caps of <see cref="SourceLimits"/>: the
+/// UTF-8 bytes System.Text.Json's default writer would emit for it (non-ASCII and HTML-sensitive characters escaped, no
+/// indentation, the units the Bundle writer measures a supplied entry in), its nesting in containers, and the JSON values
+/// it holds (the root, every member value and every array item). Every value is counted before it is visited, and a
+/// name or string is counted as it is scanned, so the measure stops at the first cap it meets. The byte count is exact,
+/// so a source of exactly <see cref="SourceLimits.MaxSourceBytes"/> fits and one more byte does not. Public
+/// System.Text.Json APIs only.
+/// <list type="bullet">
+/// <item><see cref="Measure(ReadOnlySpan{byte})"/>: raw UTF-8, read once with a <see cref="Utf8JsonReader"/> before any
+/// DOM exists, so input past a cap is refused without allocating for it.</item>
+/// <item><see cref="Measure(JsonNode)"/>: a node tree as given. A container the caller parsed lazily is expanded when it
+/// is walked (System.Text.Json has no public way to see its members otherwise), so bounding the parse of untrusted text
+/// is the caller's responsibility, as on the Bundle writer's side; the raw ingress exists for that. An object whose
+/// members cannot be enumerated (duplicate names in parsed text) is measured by writing it to a bounded buffer and
+/// reading that back.</item>
+/// </list>
 /// </summary>
-/// <remarks>
-/// System.Text.Json keeps a parsed container's form in a private field until the container is first expanded, and offers
-/// no public way to read it without expanding; the walk reads that field with an <see cref="UnsafeAccessorAttribute"/>.
-/// If a later System.Text.Json no longer has it, every source with a parsed container is refused (fail closed, and the
-/// measure tests fail), never expanded unbounded. The parse itself, and a container the caller has already expanded,
-/// cannot be bounded here: the caller must bound the size and depth of untrusted text before parsing it (the host bounds
-/// the request body, design §3).
-/// </remarks>
 internal static class SourceWireMeasure
 {
     /// <summary>What the measure found.</summary>
     public enum Outcome
     {
-        /// <summary>Within both limits, and writable as JSON.</summary>
+        /// <summary>Within every cap, and writable as JSON.</summary>
         Fits,
 
         /// <summary>More than <see cref="SourceLimits.MaxSourceBytes"/> bytes as written.</summary>
@@ -45,31 +44,32 @@ internal static class SourceWireMeasure
         /// <summary>Nested deeper than <see cref="SourceLimits.MaxDepth"/> containers.</summary>
         TooDeep,
 
-        /// <summary>A value without a JSON form (a non-finite or unsupported CLR value), or a size that cannot be established.</summary>
+        /// <summary>More than <see cref="SourceLimits.MaxNodes"/> JSON values.</summary>
+        TooManyValues,
+
+        /// <summary>Not JSON, a value without a JSON form (a non-finite or unsupported CLR value), or a size that cannot be established.</summary>
         Unreadable,
     }
 
+    /// <summary>Measures raw UTF-8 JSON (one value, nothing after it but whitespace) in one forward pass.</summary>
+    public static Outcome Measure(ReadOnlySpan<byte> utf8) => Count(utf8).Outcome;
+
+    /// <summary>Measures a node tree as given (see the type's remarks on lazily parsed containers).</summary>
     public static Outcome Measure(JsonNode node) => Count(node).Outcome;
 
     /// <summary>Returns the outcome and, when it fits, the exact number of bytes the default writer would emit.</summary>
-    internal static (Outcome Outcome, long Bytes) Count(JsonNode node)
+    internal static (Outcome Outcome, long Bytes) Count(ReadOnlySpan<byte> utf8)
     {
-        var walk = new Walk();
-        try
-        {
-            return (walk.Node(node, depth: 1), walk.Bytes);
-        }
-        catch (MissingMemberException)
-        {
-            return (Outcome.Unreadable, walk.Bytes); // The parsed form cannot be read without expanding it.
-        }
+        var tally = new Tally();
+        return (tally.Utf8(utf8, depth: 1), tally.Bytes);
     }
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_jsonElement")]
-    private static extern ref JsonElement? ParsedObject(JsonObject node);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_jsonElement")]
-    private static extern ref JsonElement? ParsedArray(JsonArray node);
+    /// <inheritdoc cref="Count(ReadOnlySpan{byte})"/>
+    internal static (Outcome Outcome, long Bytes) Count(JsonNode node)
+    {
+        var tally = new Tally();
+        return (tally.Node(node, depth: 1), tally.Bytes);
+    }
 
     // The bytes the default writer emits for one character outside the ASCII it writes as is: a short escape for a few
     // controls and the backslash, \uXXXX otherwise.
@@ -87,12 +87,96 @@ internal static class SourceWireMeasure
         };
     }
 
-    private sealed class Walk
+    private sealed class Tally
     {
+        private int _values;
+
         public long Bytes { get; private set; }
+
+        // Raw UTF-8: one Utf8JsonReader pass. Each value token is counted before it is visited; containers open at
+        // depth, the root at the depth given (a subtree read back from a bounded buffer starts deeper).
+        public Outcome Utf8(ReadOnlySpan<byte> utf8, int depth)
+        {
+            var reader = new Utf8JsonReader(utf8, new JsonReaderOptions { MaxDepth = SourceLimits.MaxDepth + 1 });
+            Span<bool> first = stackalloc bool[SourceLimits.MaxDepth + 2];
+            Span<bool> inArray = stackalloc bool[SourceLimits.MaxDepth + 2];
+            var level = 0;
+            try
+            {
+                while (reader.Read())
+                {
+                    var outcome = Outcome.Fits;
+                    var token = reader.TokenType;
+                    if (token == JsonTokenType.PropertyName)
+                    {
+                        outcome = Add(first[level] ? 3 : 4); // The quotes, the colon and a separator after the first.
+                        first[level] = false;
+                        outcome = outcome == Outcome.Fits ? RawText(reader.ValueSpan) : outcome;
+                    }
+                    else if (token is JsonTokenType.EndObject or JsonTokenType.EndArray)
+                    {
+                        level--;
+                        outcome = Add(1);
+                    }
+                    else
+                    {
+                        // A value: an array item takes a separator after the first; a member value follows its name.
+                        var separator = level > 0 && inArray[level] && !first[level] ? 1 : 0;
+                        if (level > 0 && inArray[level])
+                        {
+                            first[level] = false;
+                        }
+
+                        outcome = Value() != Outcome.Fits ? Outcome.TooManyValues : Add(separator);
+                        if (outcome == Outcome.Fits)
+                        {
+                            switch (token)
+                            {
+                                case JsonTokenType.StartObject or JsonTokenType.StartArray:
+                                    if (depth + level > SourceLimits.MaxDepth)
+                                    {
+                                        return Outcome.TooDeep;
+                                    }
+
+                                    level++;
+                                    first[level] = true;
+                                    inArray[level] = token == JsonTokenType.StartArray;
+                                    outcome = Add(1);
+                                    break;
+                                case JsonTokenType.String:
+                                    outcome = Add(2) == Outcome.Fits ? RawText(reader.ValueSpan) : Outcome.TooLarge;
+                                    break;
+                                case JsonTokenType.Null:
+                                    outcome = Add(4);
+                                    break;
+                                default:
+                                    outcome = Add(reader.ValueSpan.Length); // A number or a literal, written as read.
+                                    break;
+                            }
+                        }
+                    }
+
+                    if (outcome != Outcome.Fits)
+                    {
+                        return outcome;
+                    }
+                }
+
+                return Outcome.Fits;
+            }
+            catch (JsonException)
+            {
+                return Outcome.Unreadable; // Not JSON, or more than one value.
+            }
+        }
 
         public Outcome Node(JsonNode? node, int depth)
         {
+            if (Value() != Outcome.Fits)
+            {
+                return Outcome.TooManyValues;
+            }
+
             switch (node)
             {
                 case null:
@@ -102,7 +186,7 @@ internal static class SourceWireMeasure
                 case JsonArray array:
                     return Array(array, depth);
                 default:
-                    return Value(node.AsValue());
+                    return Scalar(node.AsValue());
             }
         }
 
@@ -113,36 +197,55 @@ internal static class SourceWireMeasure
                 return Outcome.TooDeep;
             }
 
-            if (ParsedObject(obj) is { } parsed)
-            {
-                return Element(parsed, depth);
-            }
-
-            List<KeyValuePair<string, JsonNode?>> members;
+            var outcome = Add(1); // The opening brace; each member adds its separator or the closing brace.
+            var members = 0;
             try
             {
-                members = [.. obj];
+                // Enumerated in place: nothing is copied (a lazily parsed object is expanded here, see the remarks).
+                foreach (var (name, value) in obj)
+                {
+                    members++;
+                    outcome = outcome == Outcome.Fits ? Add(4) : outcome; // The quotes, the colon and a separator.
+                    outcome = outcome == Outcome.Fits ? Text(name.AsSpan()) : outcome;
+                    outcome = outcome == Outcome.Fits ? Node(value, depth + 1) : outcome;
+                    if (outcome != Outcome.Fits)
+                    {
+                        return outcome;
+                    }
+                }
+            }
+            catch (ArgumentException) when (members == 0)
+            {
+                // Duplicate names in parsed text: the object cannot be expanded. Its parsed form is written to a
+                // buffer that refuses to grow past the bytes left, and read back.
+                Bytes--; // The brace is counted again when read back.
+                _values--; // So is the object itself.
+                return Unexpandable(obj, depth);
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException)
             {
-                // An expanded object cannot hold duplicate names; an ill-formed one is not read by admission, but its
-                // size is unknown, so the source is refused.
-                return Outcome.Unreadable;
+                return Outcome.Unreadable; // A member name that is not well-formed: the size cannot be established.
             }
 
-            var outcome = Add(Math.Max(2, 1 + members.Count)); // The braces and the separating commas.
-            foreach (var (name, value) in members)
+            return members == 0 ? Add(1) : outcome;
+        }
+
+        private Outcome Unexpandable(JsonObject obj, int depth)
+        {
+            var buffer = new BoundedBuffer(SourceLimits.MaxSourceBytes - Bytes);
+            try
             {
-                outcome = outcome == Outcome.Fits ? Add(3) : outcome; // The quotes and the colon.
-                outcome = outcome == Outcome.Fits ? Text(name.AsSpan()) : outcome;
-                outcome = outcome == Outcome.Fits ? Node(value, depth + 1) : outcome;
-                if (outcome != Outcome.Fits)
+                using (var writer = new Utf8JsonWriter(buffer))
                 {
-                    return outcome;
+                    obj.WriteTo(writer);
                 }
             }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException or JsonException)
+            {
+                return buffer.Exceeded ? Outcome.TooLarge : Outcome.Unreadable;
+            }
 
-            return outcome;
+            return Utf8(buffer.WrittenSpan, depth);
         }
 
         private Outcome Array(JsonArray array, int depth)
@@ -152,78 +255,23 @@ internal static class SourceWireMeasure
                 return Outcome.TooDeep;
             }
 
-            if (ParsedArray(array) is { } parsed)
+            var outcome = Add(1); // The opening bracket; each item adds its separator or the closing bracket.
+            var items = 0;
+            foreach (var item in array)
             {
-                return Element(parsed, depth);
+                items++;
+                outcome = outcome == Outcome.Fits ? Add(1) : outcome;
+                outcome = outcome == Outcome.Fits ? Node(item, depth + 1) : outcome;
+                if (outcome != Outcome.Fits)
+                {
+                    return outcome;
+                }
             }
 
-            var outcome = Add(Math.Max(2, 1 + array.Count)); // The brackets and the separating commas.
-            for (var i = 0; i < array.Count && outcome == Outcome.Fits; i++)
-            {
-                outcome = Node(array[i], depth + 1);
-            }
-
-            return outcome;
+            return items == 0 ? Add(1) : outcome;
         }
 
-        // A parsed container the caller has not expanded, measured from its parsed form token by token: nothing is
-        // expanded or decoded, a name or string is scanned from its raw UTF-8 and stops at the limit, every member counts
-        // (also duplicate names), and the first container past the depth limit stops the walk.
-        private Outcome Element(JsonElement element, int depth)
-        {
-            switch (element.ValueKind)
-            {
-                case JsonValueKind.Object:
-                    if (depth > SourceLimits.MaxDepth)
-                    {
-                        return Outcome.TooDeep;
-                    }
-
-                    var outcome = Add(1); // The opening brace; each member adds its separator or the closing brace.
-                    var members = 0;
-                    foreach (var property in element.EnumerateObject())
-                    {
-                        members++;
-                        outcome = outcome == Outcome.Fits ? Add(4) : outcome; // The quotes, the colon and a separator.
-                        outcome = outcome == Outcome.Fits ? RawText(JsonMarshal.GetRawUtf8PropertyName(property)) : outcome;
-                        outcome = outcome == Outcome.Fits ? Element(property.Value, depth + 1) : outcome;
-                        if (outcome != Outcome.Fits)
-                        {
-                            return outcome;
-                        }
-                    }
-
-                    return members == 0 ? Add(1) : outcome;
-                case JsonValueKind.Array:
-                    if (depth > SourceLimits.MaxDepth)
-                    {
-                        return Outcome.TooDeep;
-                    }
-
-                    outcome = Add(1);
-                    var items = 0;
-                    foreach (var item in element.EnumerateArray())
-                    {
-                        items++;
-                        outcome = outcome == Outcome.Fits ? Add(1) : outcome; // A separator, or the closing bracket.
-                        outcome = outcome == Outcome.Fits ? Element(item, depth + 1) : outcome;
-                        if (outcome != Outcome.Fits)
-                        {
-                            return outcome;
-                        }
-                    }
-
-                    return items == 0 ? Add(1) : outcome;
-                case JsonValueKind.String:
-                    return Add(2) == Outcome.Fits ? RawText(JsonMarshal.GetRawUtf8Value(element)[1..^1]) : Outcome.TooLarge;
-                case JsonValueKind.Null:
-                    return Add(4);
-                default:
-                    return Add(JsonMarshal.GetRawUtf8Value(element).Length); // A number or a literal, written as parsed.
-            }
-        }
-
-        private Outcome Value(JsonValue value)
+        private Outcome Scalar(JsonValue value)
         {
             if (value.TryGetValue<JsonElement>(out var element))
             {
@@ -258,7 +306,7 @@ internal static class SourceWireMeasure
         {
             while (!text.IsEmpty)
             {
-                var length = Rune.DecodeFromUtf16(text, out var rune, out var consumed) == System.Buffers.OperationStatus.Done ? EscapedLength(rune) : 6;
+                var length = Rune.DecodeFromUtf16(text, out var rune, out var consumed) == OperationStatus.Done ? EscapedLength(rune) : 6;
                 if (Add(length) != Outcome.Fits)
                 {
                     return Outcome.TooLarge;
@@ -270,8 +318,8 @@ internal static class SourceWireMeasure
             return Outcome.Fits;
         }
 
-        // The raw UTF-8 of a parsed string, still JSON-escaped: each character is unescaped as it is scanned and counted
-        // as the writer would escape it again.
+        // The raw UTF-8 of a parsed name or string, still JSON-escaped: each character is unescaped as it is scanned and
+        // counted as the writer would escape it again.
         private Outcome RawText(ReadOnlySpan<byte> raw)
         {
             while (!raw.IsEmpty)
@@ -279,7 +327,7 @@ internal static class SourceWireMeasure
                 int length, consumed;
                 if (raw[0] != (byte)'\\')
                 {
-                    length = Rune.DecodeFromUtf8(raw, out var rune, out consumed) == System.Buffers.OperationStatus.Done ? EscapedLength(rune) : 6;
+                    length = Rune.DecodeFromUtf8(raw, out var rune, out consumed) == OperationStatus.Done ? EscapedLength(rune) : 6;
                 }
                 else if (raw[1] != (byte)'u')
                 {
@@ -315,10 +363,49 @@ internal static class SourceWireMeasure
         // Four hexadecimal digits the parser has already validated.
         private static char Hex(ReadOnlySpan<byte> digits) => System.Buffers.Text.Utf8Parser.TryParse(digits, out ushort value, out _, 'X') ? (char)value : '\uFFFD';
 
+        // Counts one JSON value before it is visited.
+        private Outcome Value() => ++_values > SourceLimits.MaxNodes ? Outcome.TooManyValues : Outcome.Fits;
+
         private Outcome Add(long bytes)
         {
             Bytes += bytes;
             return Bytes > SourceLimits.MaxSourceBytes ? Outcome.TooLarge : Outcome.Fits;
+        }
+    }
+
+    // A buffer that keeps what is written and refuses to grow past its limit, when the writer asks for room (so
+    // disposing the writer cannot throw). It never allocates more than the limit plus one request.
+    private sealed class BoundedBuffer(long limit) : IBufferWriter<byte>
+    {
+        private byte[] _buffer = new byte[256];
+        private int _written;
+
+        public bool Exceeded { get; private set; }
+
+        public ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
+
+        public void Advance(int count) => _written += count;
+
+        public Memory<byte> GetMemory(int sizeHint = 0) => Room(sizeHint);
+
+        public Span<byte> GetSpan(int sizeHint = 0) => Room(sizeHint).Span;
+
+        private Memory<byte> Room(int sizeHint)
+        {
+            // A request is at most six times the text it encodes (escaping), so one whose minimal size no longer fits is refused.
+            var needed = Math.Max(sizeHint, 1);
+            if (_written + (needed / 6) > limit)
+            {
+                Exceeded = true;
+                throw new InvalidOperationException("The measured JSON exceeds its size limit.");
+            }
+
+            if (_buffer.Length - _written < needed)
+            {
+                System.Array.Resize(ref _buffer, Math.Max(_buffer.Length * 2, _written + needed));
+            }
+
+            return _buffer.AsMemory(_written);
         }
     }
 }

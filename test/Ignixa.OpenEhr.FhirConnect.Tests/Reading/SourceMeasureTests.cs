@@ -4,7 +4,9 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Ignixa.Abstractions;
 using Ignixa.OpenEhr.FhirConnect.Reading;
 using Xunit.Abstractions;
 
@@ -38,47 +40,59 @@ public class SourceMeasureTests(ITestOutputHelper output)
         bytes.ShouldBeLessThan(8L * 1024 * 1024);
     }
 
-    [Fact]
-    public void GivenAHugePropertyNameInAParsedObject_WhenRead_ThenItIsRefusedWithoutDecodingTheName()
+    public static TheoryData<string, string> OverCapSources() => new()
     {
-        // 32 Mi characters of name in an object the caller parsed and has not expanded.
-        var json = SourceFixture.Parse("""{"resourceType":"Patient","name":[{" """.TrimEnd() + new string('n', 32 * 1024 * 1024) + "\":1}]}");
-        _ = SourceFixture.Read("""{"resourceType":"Patient"}""");
+        // 32 Mi characters of a member name.
+        { "huge name", """{"resourceType":"Patient","name":[{" """.TrimEnd() + new string('n', 32 * 1024 * 1024) + "\":1}]}" },
 
-        var start = GC.GetAllocatedBytesForCurrentThread();
-        var source = SourceFixture.Read(json);
-        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
-
-        output.WriteLine($"bytes={bytes}");
-        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
-        bytes.ShouldBeLessThan(8L * 1024 * 1024);
-    }
-
-    [Fact]
-    public void GivenAWideParsedArray_WhenRead_ThenItIsRefusedWithoutMaterializingItsItems()
-    {
         // 1.5 Mi items of "a", 4 bytes each with the comma: 6 MiB as written.
-        var json = SourceFixture.Parse("""{"resourceType":"Patient","name":[{"given":[""" + string.Join(",", Enumerable.Repeat("\"a\"", 1536 * 1024)) + "]}]}");
-        _ = SourceFixture.Read("""{"resourceType":"Patient"}""");
+        { "wide array", """{"resourceType":"Patient","name":[{"given":[""" + string.Join(",", Enumerable.Repeat("\"a\"", 1536 * 1024)) + "]}]}" },
+
+        // An oversized value under a duplicate name, which no expanded object can hold.
+        { "duplicate names", """{"resourceType":"Patient","active":true,"x":{"a":1,"a":" """.TrimEnd() + new string('v', 5 * 1024 * 1024) + "\"}}" },
+    };
+
+    [Theory]
+    [MemberData(nameof(OverCapSources))]
+    public void GivenOverCapRawUtf8_WhenRead_ThenItIsRefusedBeforeAnyDomIsBuilt(string name, string json)
+    {
+        var utf8 = Encoding.UTF8.GetBytes(json);
+        _ = FhirSourceReader.Read(Encoding.UTF8.GetBytes("""{"resourceType":"Patient"}"""), FhirVersion.R4, CancellationToken.None);
 
         var start = GC.GetAllocatedBytesForCurrentThread();
-        var source = SourceFixture.Read(json);
+        var source = FhirSourceReader.Read(utf8, FhirVersion.R4, CancellationToken.None);
         var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
 
-        output.WriteLine($"bytes={bytes}");
+        output.WriteLine($"{name}: bytes={bytes}");
         source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
-        bytes.ShouldBeLessThan(8L * 1024 * 1024);
+        bytes.ShouldBeLessThan(256L * 1024);
     }
 
-    [Fact]
-    public void GivenAnOversizedValueInAnObjectWithDuplicateNames_WhenRead_ThenItCountsAndTheSourceIsRefused()
+    [Theory]
+    [MemberData(nameof(OverCapSources))]
+    public void GivenOverCapParsedNode_WhenRead_ThenTheTreeAsGivenIsMeasuredAndRefused(string name, string json)
     {
-        var json = SourceFixture.Parse("""{"resourceType":"Patient","active":true,"x":{"a":1,"a":" """.TrimEnd() + new string('v', 5 * 1024 * 1024) + "\"}}");
+        // A lazily parsed node is expanded as it is measured: bounding its parse is the caller's responsibility.
+        var source = SourceFixture.Read(SourceFixture.Parse(json));
 
-        var source = SourceFixture.Read(json);
-
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")], name);
         source.Entries.ShouldBeEmpty();
-        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
+    }
+
+    [Theory]
+    [InlineData("""{"resourceType":"Patient","x":[ZEROS]}""")]
+    [InlineData("""{"resourceType":"Patient","name":[{"given":[ZEROS]}]}""")]
+    [InlineData("""{"resourceType":"Patient","x":{"a":1,"a":[ZEROS]}}""")]
+    public void GivenMoreThanSixtyFiveThousandValuesInAnySubtree_WhenRead_ThenTheyAreCountedBeforeTheyAreVisited(string template)
+    {
+        // A million zeroes (2 MiB as written): within the size, past the 65,536 values, wherever they are.
+        var json = template.Replace("ZEROS", string.Join(",", Enumerable.Repeat("0", 1_000_000)), StringComparison.Ordinal);
+
+        var raw = FhirSourceReader.Read(Encoding.UTF8.GetBytes(json), FhirVersion.R4, CancellationToken.None);
+        var node = SourceFixture.Read(json);
+
+        raw.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
+        node.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
     }
 
     [Fact]
@@ -100,8 +114,13 @@ public class SourceMeasureTests(ITestOutputHelper output)
     private static void AssertExact(JsonObject json)
     {
         var (outcome, bytes) = SourceWireMeasure.Count(json);
+        long written = Encoding.UTF8.GetByteCount(json.ToJsonString());
 
         outcome.ShouldBe(SourceWireMeasure.Outcome.Fits);
-        bytes.ShouldBe(Encoding.UTF8.GetByteCount(json.ToJsonString()));
+        bytes.ShouldBe(written);
+
+        // The raw pass counts the same bytes from any spelling of the JSON: compact, or indented with escapes kept.
+        SourceWireMeasure.Count(Encoding.UTF8.GetBytes(json.ToJsonString())).ShouldBe((SourceWireMeasure.Outcome.Fits, written));
+        SourceWireMeasure.Count(Encoding.UTF8.GetBytes(json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }))).ShouldBe((SourceWireMeasure.Outcome.Fits, written));
     }
 }

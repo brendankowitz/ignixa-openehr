@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Fhir.DataTypes;
@@ -64,6 +66,69 @@ public class FhirSourceReaderContractTests
         source.Entries.Select(read => read.ResourceType).ShouldBe(["Patient", "Observation"]);
         source.Select("subject.resolve()", source.Entries[1].Element).ShouldHaveSingleItem().Owner.ShouldBeSameAs(source.Entries[0]);
         source.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("4")]
+    [InlineData("7")]
+    public void GivenAnMiiBundleAsRawUtf8OrAnElement_WhenRead_ThenItReadsExactlyAsItsNode(string patient)
+    {
+        var utf8 = File.ReadAllBytes(RepoRoot.Combine($"vendor/openfhir-fixtures/kds/laborbericht/toOpenEHR/input/DiagnosticReport-mii-exa-test-data-patient-{patient}-labreport-1.json"));
+        using var document = JsonDocument.Parse(utf8);
+
+        var node = SourceFixture.Read(JsonNode.Parse(utf8)!.AsObject());
+        var raw = FhirSourceReader.Read(utf8, FhirVersion.R4, CancellationToken.None);
+        var element = FhirSourceReader.Read(document.RootElement, FhirVersion.R4, CancellationToken.None);
+
+        foreach (var read in (FhirSource[])[raw, element])
+        {
+            read.Issues.ShouldBe(node.Issues);
+            read.Entries.Select(entry => (entry.ResourceType, entry.Id)).ShouldBe(node.Entries.Select(entry => (entry.ResourceType, entry.Id)));
+            read.Select("entry.resource.ofType(Observation).value.ofType(Quantity).value").Values()
+                .ShouldBe(node.Select("entry.resource.ofType(Observation).value.ofType(Quantity).value").Values());
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(FhirVersion.R5)]
+    public void GivenRawUtf8NotTaggedR4_WhenRead_ThenItIsAFatalUnsupportedVersionWithNothingMeasured(FhirVersion? version)
+    {
+        var source = FhirSourceReader.Read(Encoding.UTF8.GetBytes("not even JSON"), version, CancellationToken.None);
+
+        source.HasFatal.ShouldBeTrue();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.UnsupportedFhirVersion, null)]);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{\"resourceType\":\"Observation\"")]
+    [InlineData("{\"resourceType\":\"Observation\",\"status\":\"final\"} {}")]
+    [InlineData("{\"resourceType\":\"Observation\",/* c */\"status\":\"final\"}")]
+    [InlineData("[{\"resourceType\":\"Observation\"}]")]
+    [InlineData("{\"resourceType\":\"NotAType\"}")]
+    public void GivenRawUtf8ThatIsNotOneR4Resource_WhenRead_ThenNothingIsReadAndTheIssueIsAtResource(string text)
+    {
+        var source = FhirSourceReader.Read(Encoding.UTF8.GetBytes(text), FhirVersion.R4, CancellationToken.None);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, SourcePath.Unknown)]);
+    }
+
+    [Fact]
+    public void GivenTheDefaultJsonElement_WhenRead_ThenItIsAnArgumentError() =>
+        Should.Throw<ArgumentException>(() => FhirSourceReader.Read(default(JsonElement), FhirVersion.R4, CancellationToken.None));
+
+    [Fact]
+    public void GivenTheSameRawUtf8_WhenTheCallerChangesItAfterwards_ThenTheSourceIsUnchanged()
+    {
+        var utf8 = Encoding.UTF8.GetBytes("""{"resourceType":"Observation","status":"final"}""");
+        var source = FhirSourceReader.Read(utf8, FhirVersion.R4, CancellationToken.None);
+
+        utf8.AsSpan().Fill((byte)' ');
+
+        source.Select("status", source.Entries[0].Element).Values().ShouldBe(["final"]);
     }
 
     [Theory]
