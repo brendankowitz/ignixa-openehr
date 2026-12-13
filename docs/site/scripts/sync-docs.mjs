@@ -38,7 +38,7 @@ const encodePath = (resolved) =>
     .map((segment) => encodeURIComponent(segment).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
     .join('/');
 
-function resolveTarget(target, { repoRelativePath, syncedPaths, exists }, isImage = false) {
+function resolveTarget(target, { repoRelativePath, syncedPaths, exists, isDirectory }, isImage = false) {
   // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone.
   if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target)) {
     return target;
@@ -59,6 +59,13 @@ function resolveTarget(target, { repoRelativePath, syncedPaths, exists }, isImag
   // GitHub URLs are not checked by the site's link validator, so a typo here would only surface as a 404.
   if (!exists(resolved)) {
     throw new Error(`${repoRelativePath}: link "${target}" resolves to "${resolved}", which does not exist in the repository; fix the path`);
+  }
+  if (isDirectory(resolved)) {
+    if (isImage) {
+      throw new Error(`${repoRelativePath}: image "${target}" resolves to "${resolved}", which is a directory, not an image file; fix the path`);
+    }
+    // GitHub shows a directory on its /tree/ page; the repository root is the tree of the default branch itself.
+    return `${REPO_URL}/tree/main${resolved === '.' ? '' : `/${encodePath(resolved)}`}${suffix}`;
   }
   // Images must load inline, so they point at the raw file rather than GitHub's HTML blob page.
   return isImage ? `${RAW_URL}/${encodePath(resolved)}${suffix}` : `${REPO_URL}/blob/main/${encodePath(resolved)}${suffix}`;
@@ -227,20 +234,20 @@ function linkEdits(text, nodes, context) {
  * Only destinations are replaced, so the rest of the markdown is byte-identical.
  *
  * @param {string} source markdown text of the canonical file
- * @param {{ repoRelativePath: string, syncedPaths: ReadonlySet<string>, exists: (repoRelativePath: string) => boolean }} options
+ * @param {{ repoRelativePath: string, syncedPaths: ReadonlySet<string>, exists: (repoRelativePath: string) => boolean, isDirectory: (repoRelativePath: string) => boolean }} options
  *   `repoRelativePath` is the posix path from the repo root; `syncedPaths` holds the repo-relative paths of
  *   every file the sync publishes, so links between them can become site routes; `exists` reports whether a
  *   decoded posix repo-relative path (file or directory, no trailing slash) is tracked by git, and is asked about
- *   every other relative target.
+ *   every other relative target; `isDirectory` reports whether such an existing path is a directory (`.` for the root).
  * @returns {string} the generated page
  * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading, or links
- *   outside the repository or to a path that does not exist
+ *   outside the repository or to a path that does not exist, or has an image of a directory
  */
 export function transformMarkdown(source, options) {
   return transformWithTitle(source, options).page;
 }
 
-function transformWithTitle(source, { repoRelativePath, syncedPaths, exists }) {
+function transformWithTitle(source, { repoRelativePath, syncedPaths, exists, isDirectory }) {
   const text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   if (/^---[ \t]*\n/.test(text)) {
     throw new Error(`${repoRelativePath}: canonical docs must not have frontmatter (the sync generates it); remove it from the source file`);
@@ -265,7 +272,7 @@ function transformWithTitle(source, { repoRelativePath, syncedPaths, exists }) {
     assertNoRelativeHtmlUrls(node.value, repoRelativePath);
   }
   const rewritable = nodes.filter((n) => REWRITTEN_TYPES.has(n.type));
-  const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, rewritable, { repoRelativePath, syncedPaths, exists })];
+  const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, rewritable, { repoRelativePath, syncedPaths, exists, isDirectory })];
   let body = text;
   for (const { span: [start, end], replacement } of edits.sort((a, b) => b.span[0] - a.span[0])) {
     body = body.slice(0, start) + replacement + body.slice(end);
@@ -449,10 +456,11 @@ export async function syncDocs({ repoRoot, siteRoot }) {
   const syncedPaths = new Set(sources.map((s) => s.repoRelativePath));
   const tracked = listTrackedPaths(repoRoot);
   const exists = (repoRelativePath) => tracked.files.has(repoRelativePath) || tracked.directories.has(repoRelativePath);
+  const isDirectory = (repoRelativePath) => tracked.directories.has(repoRelativePath);
   const outputs = [];
   const synced = [];
   for (const { repoRelativePath, file } of sources) {
-    const { page, title } = transformWithTitle(await readFile(file, 'utf8'), { repoRelativePath, syncedPaths, exists });
+    const { page, title } = transformWithTitle(await readFile(file, 'utf8'), { repoRelativePath, syncedPaths, exists, isDirectory });
     outputs.push({ relativeOutput: repoRelativePath.replace(/^docs\//, ''), page });
     synced.push({ repoRelativePath, title, route: routeFor(repoRelativePath) });
   }

@@ -14,12 +14,20 @@ const synced = new Set([
   'docs/guides/matrix.md',
   'docs/guides/sub/index.md',
 ]);
-// Most tests are about rewriting, so every unsynced target exists unless a test says otherwise.
+// Most tests are about rewriting, so every unsynced target exists, as a file, unless a test says otherwise.
 const transform = (source, repoRelativePath = 'docs/adr/adr-1.md') =>
-  transformMarkdown(source, { repoRelativePath, syncedPaths: synced, exists: () => true });
-/** Transforms `source` in a repository holding only the `existing` repo-relative paths (plus the synced docs). */
-const transformIn = (existing, source, repoRelativePath = 'docs/guides/g.md') =>
-  transformMarkdown(source, { repoRelativePath, syncedPaths: synced, exists: (p) => existing.includes(p) });
+  transformMarkdown(source, { repoRelativePath, syncedPaths: synced, exists: () => true, isDirectory: () => false });
+/**
+ * Transforms `source` in a repository holding only the `existing` repo-relative files and the `directories` (plus
+ * the synced docs).
+ */
+const transformIn = (existing, source, repoRelativePath = 'docs/guides/g.md', directories = []) =>
+  transformMarkdown(source, {
+    repoRelativePath,
+    syncedPaths: synced,
+    exists: (p) => existing.includes(p) || directories.includes(p),
+    isDirectory: (p) => directories.includes(p),
+  });
 
 /** Every node of `type` in the parsed markdown, in document order; a generated page's frontmatter is dropped first. */
 const parsedNodes = (markdown, type) => {
@@ -486,6 +494,36 @@ describe('transformMarkdown links', () => {
     });
   });
 
+  describe('directory targets', () => {
+    const dirs = ['src', 'src/Core', '.'];
+    const isDirectoryError = (destination) => (error) =>
+      error.message.includes('docs/guides/g.md') && error.message.includes(destination) && /directory/.test(error.message);
+
+    it('rewrites a link to a directory to a GitHub tree URL, keeping a trailing slash, anchor or query out of the path', () => {
+      const out = transformIn([], '# T\n\n[a](../../src/Core) [b](../../src/Core/#readme) [c](<../../src/>)\n', 'docs/guides/g.md', dirs);
+      assert.ok(out.includes(`[a](${REPO}/tree/main/src/Core) [b](${REPO}/tree/main/src/Core#readme) [c](${REPO}/tree/main/src)`), out);
+    });
+
+    it('rewrites a link to the repository root to the tree URL of the default branch', () => {
+      const out = transformIn([], '# T\n\n[root](../../) [r2](../..#readme)\n', 'docs/guides/g.md', dirs);
+      assert.ok(out.includes(`[root](${REPO}/tree/main) [r2](${REPO}/tree/main#readme)`), out);
+    });
+
+    it('rewrites a reference definition used only by links to the tree URL', () => {
+      const out = transformIn([], '# T\n\n[core] and [c][core]\n\n[core]: ../../src/Core\n', 'docs/guides/g.md', dirs);
+      assert.ok(out.endsWith(`[core]: ${REPO}/tree/main/src/Core\n`), out);
+    });
+
+    it('fails naming the source and destination for an image of a directory', () => {
+      assert.throws(() => transformIn([], '# T\n\n![d](../../src/Core)\n', 'docs/guides/g.md', dirs), isDirectoryError('../../src/Core'));
+    });
+
+    it('fails for a reference definition used by an image, alone or shared with a link', () => {
+      assert.throws(() => transformIn([], '# T\n\n![d][core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError('../../src'));
+      assert.throws(() => transformIn([], '# T\n\n![d][core] [core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError('../../src'));
+    });
+  });
+
   it('keeps a link whose path has balanced parentheses in one piece and encodes the parentheses', () => {
     const out = transform('# T\n\n[a](../../src/Foo(Bar).cs) after\n');
     assert.match(out, new RegExp(`\\[a\\]\\(${REPO}/blob/main/src/Foo%28Bar%29\\.cs\\) after`));
@@ -654,16 +692,31 @@ describe('syncDocs', () => {
       }
     });
 
-    it('accepts a link to a tracked file, and to a directory holding a tracked file', async () => {
+    it('accepts a link to a tracked file, and to a directory holding a tracked file, which becomes a tree URL', async () => {
       const repoRoot = await fixture();
       await write(repoRoot, 'src/deep/er/y.cs', '');
       git(repoRoot, 'add', '-A');
       try {
         await syncWithLink(repoRoot, '../../src/deep/er/y.cs');
+        let page = await readFile(path.join(repoRoot, 'docs/site/src/content/docs/guides/links.md'), 'utf8');
+        assert.match(page, new RegExp(`\\[t\\]\\(${REPO}/blob/main/src/deep/er/y\\.cs\\)`));
         await syncWithLink(repoRoot, '../../src/deep/');
         await syncWithLink(repoRoot, '../../src/deep');
-        const page = await readFile(path.join(repoRoot, 'docs/site/src/content/docs/guides/links.md'), 'utf8');
-        assert.match(page, new RegExp(`\\[t\\]\\(${REPO}/(blob|tree)/main/src/deep\\)`));
+        page = await readFile(path.join(repoRoot, 'docs/site/src/content/docs/guides/links.md'), 'utf8');
+        assert.match(page, new RegExp(`\\[t\\]\\(${REPO}/tree/main/src/deep\\)`));
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('fails naming the source and destination for an image of a tracked directory', async () => {
+      const repoRoot = await fixture();
+      await write(repoRoot, 'docs/guides/pics.md', '# Pics\n\n![all](../../src)\n');
+      try {
+        await assert.rejects(
+          syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
+          (error) => error.message.includes('docs/guides/pics.md') && error.message.includes('../../src') && /directory/.test(error.message),
+        );
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
       }
