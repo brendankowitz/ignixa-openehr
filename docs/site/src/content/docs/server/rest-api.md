@@ -172,11 +172,14 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   while planning the commit, request errors first and then content errors, within the
   [error-item limits](/ignixa-openehr/server/errors/#error-items) (the first 100 items and 64 KiB of their text), so
   request errors can crowd out every content error. Only the errors found while planning are combined; planning reads
-  nothing from the store and does not include the template check. The template check runs only when planning found no
-  error, and the checks that need the store (such as a uid already used, a stale `preceding_version_uid`, an EHR that
-  is not modifiable or a deleted composition deleted again) only when the template check passes. The first of these
-  that fails is the answer, alone and with its own status (400 for template findings, 409 for a conflict), never merged
-  into a planning 400. A version's errors are prefixed with its `versions[i]` and the contribution audit's with
+  nothing from the store and does not include the template check, which runs only when planning found no error. After
+  that, the answer is one of these, alone and never merged into a planning 400: template findings (400; an update whose
+  preceding version has the last version number is not checked, and the commit refuses it with 400); a missing EHR or
+  preceding version (404); a delete of a composition that is already deleted, or a version whose content and
+  preceding version differ in kind (400); a contribution `uid` already used, a stale `preceding_version_uid` or an EHR
+  that is not modifiable (409). If the commit fails and the contribution `uid` has meanwhile been used by a concurrent
+  commit, the answer is that duplicate `uid` (409) instead of the commit's failure. A version's errors are prefixed
+  with its `versions[i]` and the contribution audit's with
   `audit:`; the error for a nil contribution `uid` has no prefix. `signature` and non-empty `attestations` are refused
   (400).
 - **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
