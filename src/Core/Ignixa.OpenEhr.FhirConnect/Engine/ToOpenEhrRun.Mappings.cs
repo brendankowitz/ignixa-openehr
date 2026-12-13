@@ -108,7 +108,7 @@ internal sealed partial class ToOpenEhrRun
                 return;
             }
 
-            if (Withheld(match.Element, origin) || !Holds(mapping.FhirCondition, match, frame, frame.FhirRoot, origin))
+            if (!Holds(mapping.FhirCondition, match, frame, frame.FhirRoot, origin))
             {
                 continue;
             }
@@ -298,7 +298,10 @@ internal sealed partial class ToOpenEhrRun
     /// The FHIR matches of a mapping's (or hierarchy's) path in <paramref name="frame"/>: the preceding FHIR occurrence when
     /// the path is absent, otherwise the bounded read (<see cref="FhirSource.Evaluate"/>) with <c>$resource</c> and
     /// <c>$fhirRoot</c> bound. A schema miss refuses dispatch of the whole selector even when FHIRPath produced
-    /// matches (for example via <c>empty()</c>). A skipped resolution branch only rules out an absence action.
+    /// matches (for example via <c>empty()</c>). A skipped resolution branch only rules out an absence action. The
+    /// matches are what creates frames, dispatches and establishes presence or absence, so a match that belongs to a
+    /// protected resource (which plain navigation can return without looking inside it) refuses the selector as a
+    /// whole (<c>resource-withheld</c>): a withheld match is never evidence for anything.
     /// </summary>
     private IReadOnlyList<SourceMatch>? ReadForDispatch(string? expression, InboundFrame frame, SourceReadOrigin origin, out SourceReadStatus status)
     {
@@ -314,7 +317,12 @@ internal sealed partial class ToOpenEhrRun
         }
 
         var matches = _source.Evaluate(query, frame.FhirRoot, new SourceScope(frame.Resource, frame.FhirRoot), frame.Trail, origin, out status, out _);
-        return status == SourceReadStatus.SchemaMiss ? null : matches;
+        if (status == SourceReadStatus.SchemaMiss || (matches is not null && AnyWithheld(matches.Select(match => match.Element), origin)))
+        {
+            return null;
+        }
+
+        return matches;
     }
 
     private SourceQuery? Compile(string expression, SourceReadOrigin origin)
