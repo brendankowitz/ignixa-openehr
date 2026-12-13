@@ -96,6 +96,21 @@ public static class FhirConnectIssueCodes
     public const string UnsupportedConstruct = "unsupported-construct";
 
     /// <summary>
+    /// FHIR → openEHR: a staged openEHR write does not fit the operational template or the RM, so it is omitted before
+    /// construction: a value type or populated member the target does not admit, an occurrence beyond its allowed count,
+    /// or a mandatory member its occurrence never received. Fatal when the composition built from the accepted writes is
+    /// rejected by the builder or by template validation: no composition is returned then.
+    /// </summary>
+    public const string TemplateConstraint = "template-constraint";
+
+    /// <summary>
+    /// FHIR → openEHR: a write would replace an openEHR value already staged at a singleton, or a construction-context
+    /// field already mapped, with a different value. The first value is kept and the later one is not mapped; identical
+    /// writes are merged without an issue.
+    /// </summary>
+    public const string OpenEhrConflict = "openehr-conflict";
+
+    /// <summary>
     /// The data-type converter (C-DT@1) could not carry a value, or carried it with losses;
     /// <see cref="FhirConnectIssue.DataTypeIssue"/> holds the converter's issue.
     /// </summary>

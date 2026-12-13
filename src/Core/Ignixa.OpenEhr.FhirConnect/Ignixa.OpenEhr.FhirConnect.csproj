@@ -18,10 +18,12 @@
     <PackageReference Include="Ignixa.FhirPath" />
   </ItemGroup>
 
-  <!-- The openEHR -> FHIR engine: typed RM (Rm), archetype paths (Paths) and the C-DT@1 data-type converters (Fhir.DataTypes). -->
+  <!-- The openEHR -> FHIR engine: typed RM (Rm), archetype paths (Paths) and the C-DT@1 data-type converters (Fhir.DataTypes).
+       The FHIR -> openEHR direction also resolves targets against, and validates against, operational templates (Templates). -->
   <ItemGroup>
     <ProjectReference Include="..\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
     <ProjectReference Include="..\Ignixa.OpenEhr.Paths\Ignixa.OpenEhr.Paths.csproj" />
+    <ProjectReference Include="..\Ignixa.OpenEhr.Templates\Ignixa.OpenEhr.Templates.csproj" />
     <ProjectReference Include="..\Ignixa.OpenEhr.Fhir.DataTypes\Ignixa.OpenEhr.Fhir.DataTypes.csproj" />
   </ItemGroup>
 
