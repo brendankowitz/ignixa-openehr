@@ -478,22 +478,58 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
-    public void GivenNullFlavourTarget_WhenResolved_ThenItIsReportedAndOmitted()
+    public void GivenUndeclaredNullFlavourTarget_WhenStagedAndBuilt_ThenTheElementCarriesItWithoutAValue()
     {
         var fixture = new PlanFixture();
+        var scope = fixture.Event(0);
+        fixture.StageEvent(scope);
 
-        fixture.Plan.Resolve(Path(PlanTemplate.Taken + "/null_flavour"), Origin(30)).ShouldBeNull();
+        fixture.Stage(30, scope, (PlanTemplate.Taken + "/null_flavour", Coded("unknown", "openehr", "253"))).ShouldBeTrue();
 
-        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.NullFlavour, 30, PlanTemplate.Taken + "/null_flavour")]);
+        var composition = fixture.Build();
+
+        var taken = Select(composition, PlanTemplate.Taken).ShouldHaveSingleItem().ShouldBeOfType<Element>();
+        taken.Value.ShouldBeNull();
+        taken.NullFlavour.ShouldNotBeNull().DefiningCode.ShouldNotBeNull().CodeString.ShouldBe("253");
+        fixture.Issues().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenUndeclaredNullFlavourAndAValue_WhenStaged_ThenTheContradictingWriteIsRefused()
+    {
+        var fixture = new PlanFixture();
+        var scope = fixture.Event(0);
+        fixture.StageEvent(scope);
+
+        fixture.Stage(30, scope, (PlanTemplate.Taken, Time("2024-01-02T03:00:00Z"))).ShouldBeTrue();
+        fixture.Stage(31, scope, (PlanTemplate.Taken + "/null_flavour", Coded("unknown", "openehr", "253"))).ShouldBeFalse();
+
+        var composition = fixture.Build();
+
+        var taken = Select(composition, PlanTemplate.Taken).ShouldHaveSingleItem().ShouldBeOfType<Element>();
+        taken.Value.ShouldBeOfType<DvDateTime>();
+        taken.NullFlavour.ShouldBeNull();
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.OpenEhrConflict, 31, PlanTemplate.Taken + "/null_flavour")]);
     }
 
     /// <summary>
     /// Guard for DECISION D2 (null_flavour: test first). Since Paths p7k the builder admits an ELEMENT's whole
-    /// DV_CODED_TEXT <c>null_flavour</c> that the template neither declares nor prohibits; the plan still reports the
-    /// target as unplaceable (above), so this pins the builder behaviour a later plan change would build on.
+    /// DV_CODED_TEXT <c>null_flavour</c> that the template neither declares nor prohibits; the plan resolves such a
+    /// terminal target (above), and this pins the builder behaviour it relies on.
     /// </summary>
     [Fact]
     public void GivenUndeclaredNullFlavour_WhenWrittenThroughTheBuilder_ThenTheBuilderAdmitsIt()
+    {
+        var result = BuildTakenWithNullFlavour(Coded("unknown", "openehr", "253"));
+
+        result.Issues.ShouldBeEmpty();
+        var taken = Select(result.Composition.ShouldNotBeNull(), PlanTemplate.Taken).ShouldHaveSingleItem().ShouldBeOfType<Element>();
+        taken.Value.ShouldBeNull();
+        taken.NullFlavour.ShouldNotBeNull().DefiningCode.ShouldNotBeNull().CodeString.ShouldBe("253");
+        taken.NullFlavour.DefiningCode!.TerminologyId!.Value.ShouldBe("openehr");
+    }
+
+    private static BuildResult BuildTakenWithNullFlavour(DvCodedText nullFlavour)
     {
         var builder = new CompositionBuilder(PlanTemplate.Template, Context());
         var history = builder.Bind(Path(PlanTemplate.History));
@@ -501,15 +537,9 @@ public class OpenEhrWritePlanTests
         var point = builder.Bind(Path(PlanTemplate.Event), new OccurrenceKey("e"));
         builder.SetValue(point, Path("time"), Time("2024-01-02T03:04:05Z"), "POINT_EVENT");
         var taken = builder.Bind(Path(PlanTemplate.Taken), new OccurrenceKey("e"));
-        builder.SetValue(taken, Path("null_flavour"), Coded("unknown", "openehr", "253"));
+        builder.SetValue(taken, Path("null_flavour"), nullFlavour);
 
-        var result = builder.Finalize();
-
-        result.Issues.ShouldBeEmpty();
-        var element = Select(result.Composition.ShouldNotBeNull(), PlanTemplate.Taken).ShouldHaveSingleItem().ShouldBeOfType<Element>();
-        element.Value.ShouldBeNull();
-        element.NullFlavour.ShouldNotBeNull().DefiningCode.ShouldNotBeNull().CodeString.ShouldBe("253");
-        element.NullFlavour.DefiningCode!.TerminologyId!.Value.ShouldBe("openehr");
+        return builder.Finalize();
     }
 
     [Fact]

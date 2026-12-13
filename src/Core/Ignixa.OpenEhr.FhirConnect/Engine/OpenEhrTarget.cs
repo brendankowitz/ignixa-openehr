@@ -189,9 +189,13 @@ internal sealed class OpenEhrTarget
             }
             else if (declarations.Count == 0)
             {
+                // Paths admits a whole DV_CODED_TEXT here when the template neither declares nor prohibits it (p7k);
+                // a path below it names a member, and values are written whole.
                 if (name == "null_flavour" && type.Logical.Conforms("ELEMENT"))
                 {
-                    return Failure(FhirConnectIssueCodes.NullFlavour, "the template has no place for a null flavour on this ELEMENT");
+                    return terminal
+                        ? Success(Leaf(path, steps, node, type, attribute, []))
+                        : Failure(FhirConnectIssueCodes.NullFlavour, "an undeclared null flavour is written whole, not by member");
                 }
 
                 if (!terminal)
