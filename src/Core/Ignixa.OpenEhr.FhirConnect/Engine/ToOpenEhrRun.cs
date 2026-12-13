@@ -237,36 +237,32 @@ internal sealed partial class ToOpenEhrRun
     /// The frames a model's <c>preprocessor.hierarchy</c> anchors: one per match of its FHIR path (default
     /// <c>$resource</c>), each driving the deepest repeating node of its openEHR path that no enclosing frame drives yet
     /// (one clinical event per source driving the split; inside a slot whose event is already driven, the existing one).
-    /// Resource splitting on the FHIR side is not an instruction to create more resources inbound. An openEHR-side split
-    /// is not supported and reported; the model then runs unanchored.
+    /// Resource splitting on the FHIR side is not an instruction to create more resources inbound. A selector that matches
+    /// nothing anchors nothing, so the model's mappings do not run; a hierarchy whose openEHR path cannot be resolved
+    /// (reported) refuses the model rather than flattening it. An openEHR-side split (<c>split.openehr</c>) is not
+    /// supported: it is reported, and the anchoring by <c>hierarchy.with</c> still applies.
     /// </summary>
     private IReadOnlyList<InboundFrame> Anchors(InboundFrame frame, SourceReadOrigin origin)
     {
-        if (frame.Model.Preprocessor?.Hierarchy is not { } hierarchy)
+        if (frame.Model.Preprocessor?.Hierarchy is not { With.OpenEhr: { } openEhr } hierarchy)
         {
             return [frame];
         }
 
         if (hierarchy.OpenEhr is not null)
         {
-            ReportModelOnce(frame.Model, FhirConnectIssueCodes.UnsupportedConstruct, "an openEHR-side hierarchy split (split.openehr) is not supported; the model's mappings run without it");
-            return [frame];
+            ReportModelOnce(frame.Model, FhirConnectIssueCodes.UnsupportedConstruct, "preprocessor.hierarchy.split.openehr is not supported and is not applied; the hierarchy's anchoring still is");
         }
 
-        if (hierarchy.With.OpenEhr is null || Compose(hierarchy.With.OpenEhr, frame, origin) is not { } path || _plan.Resolve(path, origin with { OpenEhrPath = path.Text }) is not { } target)
+        if (Compose(openEhr, frame, origin) is not { } path || _plan.Resolve(path, origin with { OpenEhrPath = path.Text }) is not { } target)
         {
-            return [frame];
+            return [];
         }
 
         var fhirPath = hierarchy.With.Fhir ?? "$resource";
         if (Read(fhirPath, frame, origin) is not { } matches)
         {
             return [];
-        }
-
-        if (matches.Count == 0)
-        {
-            return [frame];
         }
 
         var anchor = AnchorOf(target, frame.Scope, origin);

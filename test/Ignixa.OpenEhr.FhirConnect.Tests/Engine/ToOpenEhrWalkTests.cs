@@ -120,6 +120,44 @@ public class ToOpenEhrWalkTests
     }
 
     [Fact]
+    public void GivenAHierarchySelectorThatMatchesNothing_WhenConverted_ThenTheModelsMappingsDoNotRun()
+    {
+        const string preprocessor = """
+            preprocessor:
+              hierarchy:
+                with: { fhir: "$resource.component", openehr: "$archetype/data[at0001]/events[at0002]" }
+            """;
+        const string mappings = """
+            - name: "comment"
+              with: { fhir: "$resource.code.text", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]" }
+            """;
+
+        var composition = InboundHarness.Value(Run(mappings, """{"resourceType":"Observation","status":"final","code":{"text":"bp"},"effectiveDateTime":"2024-03-01T10:00:00Z"}""", preprocessor: preprocessor));
+
+        InboundHarness.Select(composition, Event).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAnOpenEhrSideSplit_WhenConverted_ThenItIsReportedAndTheHierarchyStillAnchorsEachMatch()
+    {
+        const string preprocessor = """
+            preprocessor:
+              hierarchy:
+                with: { fhir: "$resource.component", openehr: "$archetype/data[at0001]/events[at0002]" }
+                split: { openehr: { create: "event" } }
+            """;
+        const string mappings = """
+            - name: "value"
+              with: { fhir: "$fhirRoot.value", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]" }
+            """;
+
+        var result = Run(mappings, Pressure("o1", 120, 80), preprocessor: preprocessor);
+
+        InboundHarness.Select(InboundHarness.Value(result), Event).Count.ShouldBe(3);
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnsupportedConstruct && issue.Message.Contains("split.openehr", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void GivenASourceWithoutATimeForItsEvent_WhenConverted_ThenTheEventIsOmittedAndNoTimeIsInvented()
     {
         var json = Pressure("o1", 120, 80).Replace("\"effectiveDateTime\":\"2024-03-01T10:00:00+01:00\",", string.Empty, StringComparison.Ordinal);
