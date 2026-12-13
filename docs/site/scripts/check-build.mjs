@@ -1,4 +1,4 @@
-// Post-build assertion: the synced canonical docs and every sidebar page made it into dist/.
+// Post-build assertion: the synced canonical docs, the project README pages and every sidebar page made it into dist/.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,14 +45,16 @@ for (const route of new Set(sidebarRoutes(sidebar))) {
   }
 }
 
-for (const { repoRelativePath } of await listSyncedSources(repoRoot)) {
-  const page = distPageFor(repoRelativePath);
+for (const { repoRelativePath, route } of await listSyncedSources(repoRoot)) {
+  const page = distPageFor(route);
   if ((await readIfPresent(path.join(dist, page))) === undefined) {
     problems.push(`missing page for synced source ${repoRelativePath}: dist/${page}`);
   }
 }
-if ((await readIfPresent(path.join(dist, 'adr', 'index.html'))) === undefined) {
-  problems.push('missing generated ADR index: dist/adr/index.html');
+for (const index of ['adr/index.html', 'reference/index.html']) {
+  if ((await readIfPresent(path.join(dist, index))) === undefined) {
+    problems.push(`missing generated index: dist/${index}`);
+  }
 }
 
 for (const route of SYNCED_PAGES) {
@@ -74,4 +76,4 @@ if (problems.length > 0) {
   console.error(`check-build: ${problems.length} problem(s):\n- ${problems.join('\n- ')}`);
   process.exit(1);
 }
-console.log(`check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc, and all sidebar entries present in dist/)`);
+console.log(`check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, and all sidebar entries present in dist/)`);

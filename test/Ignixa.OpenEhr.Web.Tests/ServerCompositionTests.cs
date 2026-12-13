@@ -136,6 +136,20 @@ public sealed class ServerCompositionTests
         factory.StartupFailure().ShouldNotContain("secret value");
     }
 
+    [Theory]
+    [InlineData("Zq7Secret")]
+    [InlineData("1000")]
+    public void GivenAValueOnTheApplicationSection_WhenHostStarts_ThenFailsNamingTheSection(string value)
+    {
+        using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Application", value);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain("OpenEhr:Application must be a section of settings.");
+        failure.ShouldNotContain("Zq7Secret");
+    }
+
     // A configuration key can hold a value and child keys at once (an environment variable beside an appsettings section,
     // say). Neither half may be silently dropped: a map given a value, or a single value given children, fails startup.
     [Theory]

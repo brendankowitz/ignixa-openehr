@@ -70,17 +70,26 @@ authentication, a request to such an endpoint is answered in this order:
 
 All three use the [openEHR error body](/ignixa-openehr/server/errors/).
 
-No protected openEHR endpoint exists yet, so today's tenant-qualified requests take one of three other paths:
+Requests that reach no protected endpoint take one of three other paths:
 
 - **`OPTIONS /`** is anonymous and tenant-agnostic. Neither the tenant claim nor tenant existence is checked; see
   [REST API](/ignixa-openehr/server/rest-api/#options--system-information).
 - **Another method on a mapped path**, such as `GET /tenant/1/openehr/v1`, returns 405
   `The method is not allowed for this resource.`
-- **An unknown path** returns 404 `The requested resource was not found.`
+- **An unknown path** returns 404 `The requested resource was not found.` This includes `/query/aql` while
+  `OpenEhr:Api:Aql:Enabled` is `false`.
 
 The last two fall under the fallback policy, which only requires an authenticated caller; the tenant claim and tenant
 existence are not checked. With JWT bearer authentication, a request without a valid token gets 401 before the 405 or
 404. `LocalDemo` authenticates every request, so it answers 405 or 404 directly.
+
+## Committers are client-asserted
+
+Authorization decides who may write to a tenant, not who the audit trail says wrote. A version's and a contribution's
+`committer` is what the client sends, in `openehr-audit-details` or a contribution body's audits, or
+`OpenEhr:Application:DefaultCommitterName` when it sends none. It is not checked against, or derived from, the
+authenticated principal, and the principal is not recorded with the version. Where attribution matters, keep an access
+log of authenticated principals.
 
 ## LocalDemo
 

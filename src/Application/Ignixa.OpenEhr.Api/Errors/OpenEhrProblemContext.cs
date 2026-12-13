@@ -6,23 +6,35 @@
 namespace Ignixa.OpenEhr.Api.Errors;
 
 /// <summary>
-/// What the endpoint that received a problem asked of the store, which decides the status and headers of some problems
-/// (see <see cref="OpenEhrProblemResults"/>).
+/// What the endpoint that received a problem asked of the store, and what its ITS-REST response set allows, which decide
+/// the status and headers of some problems (see <see cref="OpenEhrProblemResults"/>). Each flag governs one kind of
+/// problem, so an endpoint combines the facts that hold for it.
 /// </summary>
+[Flags]
 public enum OpenEhrProblemContext
 {
-    /// <summary>No precondition header and not a direct delete: reads, creates and contribution commits.</summary>
-    None,
+    /// <summary>
+    /// None of the facts below (no precondition header, not a direct delete, <c>Unprocessable</c> is 422): every endpoint
+    /// not named on another flag, such as reads, the composition create and contribution commits.
+    /// </summary>
+    None = 0,
 
     /// <summary>
     /// A direct update guarded by <c>If-Match</c> (<c>PUT .../composition/{versioned_object_uid}</c>,
     /// <c>PUT .../ehr_status</c>): a stale precondition is 412 with the latest version as the <c>ETag</c>.
     /// </summary>
-    IfMatchUpdate,
+    IfMatchUpdate = 1,
 
     /// <summary>
     /// A direct delete (<c>DELETE .../composition/{preceding_version_uid}</c>): a preceding version that is not the latest
     /// is 409 with the latest version as the <c>ETag</c>.
     /// </summary>
-    DirectDelete,
+    DirectDelete = 2,
+
+    /// <summary>
+    /// The endpoint's ITS-REST response set lists 400 but no 422 (<c>POST /ehr</c>, <c>PUT /ehr/{ehr_id}</c>,
+    /// <c>PUT .../ehr_status</c>; <c>ehr-validation.openapi.yaml</c> at <c>9d25ea78</c>): content that is not acceptable
+    /// is 400, with the same message and errors as the 422 elsewhere.
+    /// </summary>
+    UnprocessableAsBadRequest = 4,
 }

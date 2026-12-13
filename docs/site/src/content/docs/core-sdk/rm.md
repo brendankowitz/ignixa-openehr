@@ -7,6 +7,8 @@ description: The openEHR Reference Model 1.1.0 as generated C# classes, the RM t
 uses, plus a reflection-free type registry and a validator. Everything is in the single namespace `Ignixa.OpenEhr.Rm`.
 Contract: C-RM@1.
 
+Full reference: [Ignixa.OpenEhr.Rm README](/ignixa-openehr/reference/rm/).
+
 ## Generated from the BMM
 
 The classes under `Generated/` are generated from the openEHR BMM schemas vendored in `vendor/openehr-bmm`
@@ -59,8 +61,7 @@ offending value. Rules cover, among others:
 - `PARTY_REF.type`, `PARTY_IDENTIFIED` basic validity, `DV_URI` and `DV_EHR_URI` structure;
 - `DV_PROPORTION`, `DV_QUANTITY.precision`, `DV_AMOUNT.accuracy` and `DV_MULTIMEDIA` invariants.
 
-The [package README](https://github.com/brendankowitz/ignixa-openehr/blob/main/src/Core/Ignixa.OpenEhr.Rm/README.md)
-lists every rule id.
+The [reference page](/ignixa-openehr/reference/rm/) lists every rule id.
 
 :::note
 Terminology and code-set membership, `DV_INTERVAL` limit ordering, `HISTORY`/`EVENT` temporal arithmetic, `ITEM_TABLE`

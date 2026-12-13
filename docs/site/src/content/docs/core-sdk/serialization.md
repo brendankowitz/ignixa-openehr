@@ -6,6 +6,8 @@ description: openEHR canonical JSON for the Ignixa openEHR Reference Model.
 `Ignixa.OpenEhr.Serialization` reads and writes openEHR canonical JSON for the RM types in `Ignixa.OpenEhr.Rm`. It is
 driven by `RmTypeRegistry` metadata and its generated accessors, with no reflection. Contract: C-JSON@1.
 
+Full reference: [Ignixa.OpenEhr.Serialization README](/ignixa-openehr/reference/serialization/).
+
 ```csharp
 string json = OpenEhrJson.Serialize(composition);
 Composition read = OpenEhrJson.Deserialize<Composition>(json);
