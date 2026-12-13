@@ -76,6 +76,34 @@ public class SourceWorkTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void GivenAnAbsentChoiceBesideManySiblings_WhenRead_ThenTheSiblingsAreNotEnumerated()
+    {
+        // No value[x], and 20,000 components: Ignixa's choice fallback would walk every child to look for valueXxx.
+        var components = string.Join(",", Enumerable.Repeat("""{"code":{"text":"c"}}""", 20_000));
+        var source = SourceFixture.Read("""{"resourceType":"Observation","status":"final","component":[""" + components + "]}");
+        var observation = source.Entries[0].Element;
+        _ = source.TrySelect("status", observation);
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var value = source.TrySelect("value", observation);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        output.WriteLine($"bytes={bytes}");
+        value.ShouldNotBeNull().ShouldBeEmpty();
+        bytes.ShouldBeLessThan(256L * 1024);
+    }
+
+    [Fact]
+    public void GivenAPresentChoice_WhenReadByItsName_ThenItIsStillSelected()
+    {
+        var source = SourceFixture.Read("""{"resourceType":"Observation","status":"final","valueQuantity":{"value":1},"_status":{"id":"s"}}""");
+        var observation = source.Entries[0].Element;
+
+        source.Select("value.ofType(Quantity).value", observation).Values().ShouldBe(["1"]);
+        source.Select("status.id", observation).Values().ShouldBe(["s"]);
+    }
+
+    [Fact]
     public void GivenABundleOfTenTwentyFourEntries_WhenRead_ThenEachEntryIsFoundWithoutRewrappingTheEntryList()
     {
         var json = SourceFixture.Parse(Bundle(1_024));

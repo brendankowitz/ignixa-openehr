@@ -25,6 +25,8 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
 {
     private readonly Dictionary<string, IReadOnlyList<IElement>> _children = new(StringComparer.Ordinal);
     private IReadOnlyList<IElement>? _all;
+    private JsonObject? _json;
+    private bool _jsonLocated;
     private (object? Value, bool Read) _value;
 
     public string Name => element.Name;
@@ -56,8 +58,12 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
         var children = name is null ? _all : _children.GetValueOrDefault(name);
         if (children is null)
         {
-            work.Charge(1 + (work.Reading ? Bound(name) : 0));
-            children = Wrap(element.Children(name));
+            var (values, present) = Snapshot(name);
+            work.Charge(1 + values);
+
+            // An element the snapshot does not hold is not asked for: for an absent choice Ignixa would enumerate every
+            // sibling to look for a typed name.
+            children = present ? Wrap(element.Children(name)) : [];
             if (name is null)
             {
                 _all = children;
@@ -78,26 +84,39 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
     public T? Meta<T>()
         where T : class => element.Meta<T>();
 
-    // How many values the snapshot holds under the name (a choice's typed names and the _ sibling included), or under
-    // every name: at least as many as the typed children. Counted without enumerating the typed element.
-    private long Bound(string? name)
+    // How many values the snapshot holds under the name (its wire keys: the name, a choice's typed names, the _
+    // sibling), or under every name: at least as many as the typed children, counted without enumerating the typed
+    // element; and whether it holds any. Without a snapshot object (a primitive without metadata) the element is asked.
+    private (long Values, bool Present) Snapshot(string? name)
     {
-        if (objectAt(element.Location) is not { } json)
+        if (!_jsonLocated)
         {
-            return 0;
+            _json = objectAt(element.Location);
+            _jsonLocated = true;
+        }
+
+        if (_json is not { } json)
+        {
+            return (0, true);
         }
 
         long values = 0;
+        var present = false;
         foreach (var (key, value) in json)
         {
-            if (name is null || key.AsSpan(key.StartsWith('_') ? 1 : 0).StartsWith(name, StringComparison.Ordinal))
+            if (name is null || IsWireKey(key.AsSpan(key.StartsWith('_') ? 1 : 0), name))
             {
                 values += value is JsonArray items ? items.Count : 1;
+                present = true;
             }
         }
 
-        return values;
+        return (values, present || name is null);
     }
+
+    // The JSON names of an element: its name, or for a choice its name followed by a type (valueQuantity).
+    private static bool IsWireKey(ReadOnlySpan<char> key, string name) =>
+        key.StartsWith(name, StringComparison.Ordinal) && (key.Length == name.Length || char.IsAsciiLetterUpper(key[name.Length]));
 
     private IReadOnlyList<IElement> Wrap(IReadOnlyList<IElement> children) => children.Count == 0 ? [] : [.. children.Select(child => new SourceNode(child, work, objectAt))];
 }
