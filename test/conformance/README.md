@@ -243,6 +243,14 @@ python test/conformance/run_cnf.py --report-only test/conformance/.work/<in-memo
   Both the primary and every variant must be clean server builds (a server commit ending in `-dirty` exits 2 with
   "variant comparison requires clean server builds"), the server commits must be exactly equal, and the CNF
   repository, commit and profile in each run.json must equal the primary's; otherwise exit 2.
+- "Clean" is decided when each run starts, from `git status --porcelain --untracked-files=no` of this checkout, so
+  any tracked change counts, including the reports. A full run rewrites the tracked `docs/conformance-report.json`
+  and `.md`, so a second run started straight after it in the same checkout records the server as `-dirty` even
+  though no server source changed, and the comparison later refuses it. Start every run of a comparison from the
+  same clean commit. Either restore the generated reports before each run
+  (`git restore docs/conformance-report.json docs/conformance-report.md`), or run each configuration in its own
+  clean worktree at that commit. Then combine the run directories with `--report-only ... --variant ...`, which reads
+  the commit each run recorded and may be run in a checkout with modified reports.
 - The JSON gets an additive top-level `variants` array (only when `--variant` is given; every other key and
   `schemaVersion` `1.0` are unchanged). Each entry: `label` (`"<storage>, AQL <on|off>"`), `server` (same shape as the
   top-level `server`), `cnf` (same shape as the top-level `cnf`), `summary` (same keys), `runnerChecks`,
