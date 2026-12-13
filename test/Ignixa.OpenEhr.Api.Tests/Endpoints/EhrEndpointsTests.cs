@@ -270,6 +270,71 @@ public sealed class EhrEndpointsTests
             .ShouldBe(["The request body is not canonical JSON for a EHR_STATUS (at /_type)."]);
     }
 
+    [Theory]
+    [InlineData("POST /ehr")]
+    [InlineData("PUT /ehr/{ehr_id}")]
+    [InlineData("PUT /ehr/{ehr_id}/ehr_status")]
+    [InlineData("POST /ehr/{ehr_id}/contribution")]
+    public async Task GivenASuppliedEhrStatusWithoutSubject_WhenWritten_Then400WithTheSubjectError(string route)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+
+        HttpResponseMessage response;
+        string expectedError;
+        switch (route)
+        {
+            case "POST /ehr":
+                response = await client.SendJsonAsync(HttpMethod.Post, $"{SingleTenantBase}/ehr", EhrStatuses.WithoutSubject());
+                expectedError = "EHR_STATUS.subject is mandatory.";
+                break;
+
+            case "PUT /ehr/{ehr_id}":
+                response = await client.SendJsonAsync(
+                    HttpMethod.Put, $"{SingleTenantBase}/ehr/{Guid.NewGuid():D}", EhrStatuses.WithoutSubject());
+                expectedError = "EHR_STATUS.subject is mandatory.";
+                break;
+
+            case "PUT /ehr/{ehr_id}/ehr_status":
+            {
+                string ehrId = await client.CreateEhrAsync();
+                using HttpResponseMessage status = await client.SendJsonAsync(
+                    HttpMethod.Get, $"{SingleTenantBase}/ehr/{ehrId}/ehr_status");
+                response = await client.SendJsonAsync(
+                    HttpMethod.Put,
+                    $"{SingleTenantBase}/ehr/{ehrId}/ehr_status",
+                    EhrStatuses.WithoutSubject(),
+                    Header("If-Match", $"\"{status.ETagUid()}\""));
+                expectedError = "EHR_STATUS.subject is mandatory.";
+                break;
+            }
+
+            case "POST /ehr/{ehr_id}/contribution":
+            {
+                string ehrId = await client.CreateEhrAsync();
+                using HttpResponseMessage status = await client.SendJsonAsync(
+                    HttpMethod.Get, $"{SingleTenantBase}/ehr/{ehrId}/ehr_status");
+                string statusVersion = status.ETagUid();
+                string contribution = Contributions.Body(
+                    [Contributions.Update(EhrStatuses.WithoutSubject(), statusVersion)]);
+                response = await client.SendJsonAsync(
+                    HttpMethod.Post, $"{SingleTenantBase}/ehr/{ehrId}/contribution", contribution);
+                expectedError = "versions[0]: EHR_STATUS.subject is mandatory.";
+                break;
+            }
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(route));
+        }
+
+        using (response)
+        {
+            (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+            message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+            errors.ShouldBe([expectedError]);
+        }
+    }
+
     // ehr_create and ehr_create_with_id list 201, 400 and 409 (no 422), so content that breaks an RM rule is 400, still
     // with the content message and errors (ehr-validation.openapi.yaml at 9d25ea78).
     public static TheoryData<string, string, string, string[]> CreateWithAnEhrStatusBreakingAnRmRuleCases

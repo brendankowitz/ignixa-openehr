@@ -21,6 +21,10 @@ internal static class EhrStatuses
     public static string Anonymous(bool isModifiable = true, string? uid = null) =>
         Status("""{"_type":"PARTY_SELF"}""", isModifiable, uid);
 
+    /// <summary>An EHR_STATUS without the mandatory subject.</summary>
+    public static string WithoutSubject() =>
+        """{"_type":"EHR_STATUS","archetype_node_id":"openEHR-EHR-EHR_STATUS.generic.v1","name":{"_type":"DV_TEXT","value":"EHR status"},"is_queryable":true,"is_modifiable":true}""";
+
     /// <summary>
     /// EHR_STATUS bodies that decode but break an RM rule (the CNF I_EHR_SERVICE create_ehr cases), each with the content
     /// errors the server reports for it, in order.
