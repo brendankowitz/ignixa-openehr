@@ -17,7 +17,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 ///     data[at0001] HISTORY
 ///       events[at0002] EVENT (abstract) 0..*
 ///         data[at0003] ITEM_TREE / items:
-///           [at0004] ELEMENT 0..1  = DV_QUANTITY (mm[Hg]) | DV_TEXT [at0090], or a declared null_flavour
+///           [at0004] ELEMENT 0..1  = DV_QUANTITY (mm[Hg]) | DV_TEXT [at0090], or a declared null_flavour and null_reason
 ///           [at0005] ELEMENT 0..1  = DV_DATE_TIME
 ///           [openEHR-EHR-CLUSTER.plan_analyte.v1] filled slot 0..*, items 1..*:
 ///             [at0001] ELEMENT 0..1 = DV_QUANTITY (no units list)
@@ -92,7 +92,8 @@ internal static class PlanTemplate
                                     Complex("ITEM_TREE", "at0003", Occurrences(1, 1),
                                         Multiple("items", 0, null,
                                             Complex("ELEMENT", "at0004", Occurrences(0, 1),
-                                                Single("value", Quantity("mm[Hg]"), Complex("DV_TEXT", "at0090", Occurrences(1, 1))), Single("null_flavour", Leaf("DV_CODED_TEXT"))),
+                                                Single("value", Quantity("mm[Hg]"), Complex("DV_TEXT", "at0090", Occurrences(1, 1))), Single("null_flavour", Leaf("DV_CODED_TEXT")),
+                                                Single("null_reason", Leaf("DV_TEXT"))),
                                             Complex("ELEMENT", "at0005", Occurrences(0, 1), Single("value", Leaf("DV_DATE_TIME"))),
                                             analyte,
                                             Slot("CLUSTER", "at0006")))))))),

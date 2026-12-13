@@ -279,6 +279,43 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
+    public void GivenNullReasonForAnElement_WhenStagedWithOrWithoutAValue_ThenOnlyANullElementKeepsIt()
+    {
+        var fixture = new PlanFixture();
+        var withValue = fixture.Event(0);
+        var withFlavour = fixture.Event(1);
+        var reasonOnly = fixture.Event(2);
+        fixture.StageEvent(withValue);
+        fixture.StageEvent(withFlavour, "2024-01-02T05:00:00Z");
+        fixture.StageEvent(reasonOnly, "2024-01-02T06:00:00Z");
+        var reason = Text("not measured");
+
+        fixture.Stage(10, withValue, (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+        fixture.Stage(11, withValue, (PlanTemplate.Reading + "/null_reason", reason)).ShouldBeFalse();
+        fixture.Stage(12, withFlavour, (PlanTemplate.Reading + "/null_reason", reason), (PlanTemplate.Reading + "/null_flavour", Coded("unknown", "openehr", "253"))).ShouldBeTrue();
+        fixture.Stage(13, reasonOnly, (PlanTemplate.Reading + "/null_reason", reason)).ShouldBeTrue();
+        fixture.Stage(14, reasonOnly, (PlanTemplate.Taken, Time("2024-01-02T06:00:00Z"))).ShouldBeTrue();
+        fixture.Stage(15, withFlavour, (PlanTemplate.Reading, Quantity(80))).ShouldBeFalse();
+
+        var composition = fixture.Build();
+
+        var readings = Select(composition, PlanTemplate.Reading).Cast<Element>().ToList();
+        readings.Count.ShouldBe(2);
+        readings[0].Value.ShouldBeOfType<DvQuantity>();
+        readings[0].NullReason.ShouldBeNull();
+        readings[1].Value.ShouldBeNull();
+        readings[1].NullFlavour.ShouldNotBeNull();
+        readings[1].NullReason!.Value.ShouldBe("not measured");
+        Select(composition, PlanTemplate.Taken).ShouldHaveSingleItem();
+        fixture.Issues().ShouldBe(
+        [
+            (FhirConnectIssueCodes.OpenEhrConflict, 11, PlanTemplate.Reading + "/null_reason"),
+            (FhirConnectIssueCodes.OpenEhrConflict, 15, PlanTemplate.Reading),
+            (FhirConnectIssueCodes.TemplateConstraint, 13, PlanTemplate.Reading + "/null_flavour"),
+        ]);
+    }
+
+    [Fact]
     public void GivenEqualValueStillProducedByALiveGroup_WhenAnotherProducerIsOmitted_ThenTheValueIsKept()
     {
         var fixture = new PlanFixture();

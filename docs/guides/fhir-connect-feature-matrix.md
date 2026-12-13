@@ -514,7 +514,7 @@ The values of one mapping occurrence are staged as one atomic group. A group is 
 - every populated member of the value must be admitted by the selected constraint or required by the RM (the builder's whole-value rule), and the value must keep the RM rules of its type (`template-constraint`);
 - a new occurrence must fit its template occurrences, its attribute's cardinality and the RM's (`template-constraint`);
 - it must not contradict a value already staged at the same singleton or managed field: identical values merge silently, a different one is refused and the first is kept (`openehr-conflict`), never last-wins.
-- an ELEMENT takes a value or a null flavour (where the template declares one), never both: the later of the two is refused (`openehr-conflict`).
+- an ELEMENT takes a value or a null flavour (where the template declares one), never both, and a null reason only without a value: the later of two contradicting writes is refused (`openehr-conflict`). An ELEMENT left with neither a value nor a null flavour (a null reason alone) is omitted before construction (`template-constraint` at its `null_flavour`).
 
 Template value domains (units lists, code lists, ranges) are not checked per value: template validation of the built composition is the final gate (below).
 

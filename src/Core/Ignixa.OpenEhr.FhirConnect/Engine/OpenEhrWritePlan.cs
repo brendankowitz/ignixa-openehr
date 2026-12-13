@@ -329,14 +329,16 @@ internal sealed class OpenEhrWritePlan
         return false;
     }
 
-    // The RM invariant of ELEMENT (Is_null_valid): it has a null flavour exactly when it has no value.
-    private static string? Exclusive(Node node, string attribute) =>
-        node.Step?.Type.Logical.Conforms("ELEMENT") != true ? null
+    // The RM invariants of ELEMENT (openehr_rm_1.1.0): it is null exactly when it has no value; it has a null flavour
+    // exactly when it is null; and a null reason implies it is null. So a value excludes a null flavour and a null
+    // reason, and each of those excludes a value.
+    private static string[] Exclusive(Node node, string attribute) =>
+        node.Step?.Type.Logical.Conforms("ELEMENT") != true ? []
         : attribute switch
         {
-            "value" => "null_flavour",
-            "null_flavour" => "value",
-            _ => null,
+            "value" => ["null_flavour", "null_reason"],
+            "null_flavour" or "null_reason" => ["value"],
+            _ => [],
         };
 
     private static int CompareOrdinals(IReadOnlyList<int> left, IReadOnlyList<int> right)
@@ -557,11 +559,11 @@ internal sealed class OpenEhrWritePlan
                 _ => first.GetValueOrDefault(destination)?.Write.Value,
             };
 
-            if (write.Node is { } element && Exclusive(element, write.Attribute!) is { } excluded
-                && (element.Terminals.ContainsKey(excluded) || first.ContainsKey((element, excluded))))
+            if (write.Node is { } element
+                && Exclusive(element, write.Attribute!).Any(excluded => element.Terminals.ContainsKey(excluded) || first.ContainsKey((element, excluded))))
             {
                 refusal = new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
-                    "an ELEMENT takes either a value or a null flavour, and the other is already mapped");
+                    "an ELEMENT takes either a value or a null flavour (with an optional null reason), and the other is already mapped");
                 return false;
             }
 
@@ -740,6 +742,12 @@ internal sealed class OpenEhrWritePlan
             {
                 return node.Path + "/" + name + (required is CArchetypeRoot root ? $"[{root.ArchetypeId}]" : required.NodeId is { } id ? $"[{id}]" : string.Empty);
             }
+        }
+
+        // A null ELEMENT (no value, perhaps a null reason) must say why with a null flavour (Inv_null_flavour_indicated).
+        if (type.Conforms("ELEMENT") && node.LiveCount("value") == 0 && node.LiveCount("null_flavour") == 0)
+        {
+            return node.Path + "/null_flavour";
         }
 
         // An abstract template node is resolved by the hint of a write on it that needs no hint of its own.
