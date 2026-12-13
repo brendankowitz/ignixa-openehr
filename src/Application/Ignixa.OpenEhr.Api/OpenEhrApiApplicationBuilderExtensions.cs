@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Api.Tenancy;
 using Microsoft.AspNetCore.Builder;
 
@@ -13,8 +14,8 @@ namespace Ignixa.OpenEhr.Api;
 public static class OpenEhrApiApplicationBuilderExtensions
 {
     /// <summary>
-    /// Adds, in order: the exception middleware, status code pages, routing, authentication, authorization and tenant
-    /// resolution. Map endpoints after this call.
+    /// Adds, in order: the exception middleware, status code pages, routing, the <c>no-store</c> marking of endpoints
+    /// that ask for it, authentication, authorization and tenant resolution. Map endpoints after this call.
     /// </summary>
     public static IApplicationBuilder UseOpenEhrApi(this IApplicationBuilder app)
     {
@@ -31,6 +32,9 @@ public static class OpenEhrApiApplicationBuilderExtensions
             context.HttpContext.RequestAborted));
 
         app.UseRouting();
+
+        // After routing, so the endpoint is known, and before everything that can answer for it.
+        app.Use(OpenEhrNoStoreMetadata.ApplyAsync);
         app.UseAuthentication();
         app.UseAuthorization();
         app.UseMiddleware<OpenEhrTenantResolutionMiddleware>();

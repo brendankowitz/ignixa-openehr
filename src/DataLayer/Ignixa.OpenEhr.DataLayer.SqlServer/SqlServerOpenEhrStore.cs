@@ -40,6 +40,7 @@ public sealed partial class SqlServerOpenEhrStore :
     IVersionedObjectStore,
     IContributionStore,
     ITemplateStore,
+    ITemplateSummaryStore,
     IIngestionStore
 {
     private const string TenantWriteLockPrefix = "Ignixa.OpenEhr.Tenant.";

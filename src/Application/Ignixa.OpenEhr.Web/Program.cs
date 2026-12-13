@@ -8,7 +8,10 @@ using Autofac.Extensions.DependencyInjection;
 using Ignixa.OpenEhr.Api;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Web;
+using Ignixa.OpenEhr.Web.Composition;
+using Ignixa.OpenEhr.Web.Logging;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using OpenTelemetry;
@@ -18,18 +21,30 @@ using OpenTelemetry.Trace;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-// The default host does not bind Kestrel:Limits to KestrelServerOptions, so without this the MaxRequestBodySize from
-// appsettings, environment variables or the command line is silently ignored; Kestrel's default applies when unset.
+// The default host does not bind Kestrel:Limits to KestrelServerOptions (only endpoints and certificates are read from
+// Kestrel), so without this every limit in appsettings, environment variables or the command line is silently ignored.
+// The whole section is bound: MaxRequestBodySize (appsettings sets the body limit), header and HTTP/2 limits alike; a
+// limit that is not configured keeps Kestrel's default.
 builder.WebHost.ConfigureKestrel((context, options) =>
 {
     options.AddServerHeader = false;
-    options.Limits.MaxRequestBodySize = context.Configuration.GetValue<long?>("Kestrel:Limits:MaxRequestBodySize") ?? options.Limits.MaxRequestBodySize;
+    context.Configuration.GetSection("Kestrel:Limits").Bind(options.Limits);
 });
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
-builder.Host.ConfigureContainer<ContainerBuilder>(container => container.RegisterModule<OpenEhrApiModule>());
+
+// Framework request logs carry the request URI, and query strings here carry patient and query data. The logger factory
+// redacts it in the framework categories that log it (Logging/LogRedaction) before any level filter or provider sees an
+// event; levels are configuration, the factory is not, so no setting can turn the redaction off.
+builder.Services.Replace(ServiceDescriptor.Singleton<ILoggerFactory, RequestDataRedactingLoggerFactory>());
+builder.Host.ConfigureContainer<ContainerBuilder>((context, container) =>
+{
+    container.RegisterModule<OpenEhrApiModule>();
+    container.RegisterModule(new OpenEhrServerModule(context.Configuration));
+});
 
 builder.Services.AddOpenEhrApi(builder.Configuration);
+builder.Services.AddOpenEhrServer(builder.Configuration);
 
 OpenTelemetryBuilder telemetry = builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource => resource.AddService("Ignixa.OpenEhr"))
@@ -45,7 +60,13 @@ builder.Services.AddHealthChecks()
 
 WebApplication app = builder.Build();
 
+// Validates every ValidateOnStart option now. Left to RunAsync, a failure there disposes the host, and
+// WebApplicationFactory, which starts the built host on its own thread while this entry point runs on, can then fail
+// resolving from the disposed host instead of reporting the validation error.
+app.Services.GetRequiredService<IStartupValidator>().Validate();
+
 StartupLog.LogAuthenticationPosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrAuthenticationOptions>>().Value);
+StartupLog.LogStoragePosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrStorageOptions>>().Value);
 
 app.UseOpenEhrApi();
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = check => check.Tags.Contains("live") }).AllowAnonymous();

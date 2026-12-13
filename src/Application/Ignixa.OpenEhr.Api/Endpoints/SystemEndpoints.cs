@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Tenancy;
+using Medino;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -20,11 +21,12 @@ internal static class SystemEndpoints
     /// </summary>
     public static void MapSystemEndpoints(this RouteGroupBuilder group)
     {
-        group.MapMethods("/", ["OPTIONS"], (HttpContext context) =>
+        group.MapMethods("/", ["OPTIONS"], async (HttpContext context, IMediator mediator, CancellationToken cancellationToken) =>
         {
+            OpenEhrSystemInfo systemInfo = await mediator.SendAsync(new GetSystemInfoQuery(), cancellationToken);
             context.Response.Headers.Allow = "OPTIONS";
 
-            return TypedResults.Json(OpenEhrSystemInfo.Current);
+            return TypedResults.Json(systemInfo);
         })
         .AllowAnonymous()
         .WithMetadata(new OpenEhrTenantAgnosticMetadata());

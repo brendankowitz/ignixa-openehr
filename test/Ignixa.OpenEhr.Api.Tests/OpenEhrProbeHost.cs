@@ -130,5 +130,5 @@ internal sealed class OpenEhrProbeHost : IDisposable, IAsyncDisposable
         }
     }
 
-    private static IResult ProbeTenant(TenantContext tenant) => TypedResults.Ok(tenant.TenantId);
+    private static IResult ProbeTenant(TenantContext tenant) => TypedResults.Ok(tenant.TenantId.Value);
 }

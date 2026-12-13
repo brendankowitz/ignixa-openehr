@@ -91,6 +91,10 @@ public sealed partial class SqlServerOpenEhrStore
             throw new ArgumentException("The version uid is not a valid OBJECT_VERSION_ID.", nameof(versionUid));
         }
 
+        // Observed before the object id is judged: every other path sees the token when it opens its connection, and the
+        // answer below needs none. A malformed selector, above, keeps precedence over a canceled token.
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Every stored uid's object id is a lower-case D-form UUID (VersionWrite enforces it), so a selector spelled any
         // other way (not a UUID, the N form, upper case) names no stored object. The whole uid must still match exactly,
         // so a branch version matches nothing, since only trunk versions are stored.

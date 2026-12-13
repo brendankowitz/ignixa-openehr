@@ -6,6 +6,7 @@
 using System.Globalization;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Api.Routing;
+using Ignixa.OpenEhr.Domain;
 using Microsoft.AspNetCore.Http;
 
 namespace Ignixa.OpenEhr.Api.Tenancy;
@@ -55,7 +56,7 @@ public sealed class OpenEhrTenantResolutionMiddleware(RequestDelegate next)
 
     private Task Resolve(HttpContext context, int tenantId)
     {
-        context.Features.Set(new TenantContext(tenantId));
+        context.Features.Set(new TenantContext(new TenantId(tenantId)));
 
         return next(context);
     }

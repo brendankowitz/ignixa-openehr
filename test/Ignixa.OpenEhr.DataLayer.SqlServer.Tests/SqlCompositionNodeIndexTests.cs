@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
+using System.Text.Json;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
@@ -145,6 +147,292 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
 
         (await NodesAsync(version)).ShouldBeEmpty();
     }
+
+    [SqlServerTheory]
+    [InlineData("at0001")]
+    [InlineData("at0001.1")]
+    [InlineData("id5")]
+    [InlineData("openEHR-EHR-OBSERVATION.test-x.v1.2")]
+    [InlineData("org.openehr::openEHR-EHR-OBSERVATION.test.v1")]
+    public async Task GivenValidNodeId_WhenInserting_ThenItIsStoredVerbatimInTheColumnAndThePath(string nodeId)
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, CompositionWithContentNodeId(nodeId));
+
+        NodeRow content = (await NodesAsync(version)).Single(n => n.Ordinal == 1);
+        content.ArchetypeNodeId.ShouldBe(nodeId);
+        content.ArchetypePath.ShouldBe($"/content[{nodeId}]");
+    }
+
+    [SqlServerTheory]
+    [InlineData("at0001]/events[at0002")]
+    [InlineData("at0001][2")]
+    [InlineData("at0001 and name/value='x'")]
+    [InlineData("at0001,'x'")]
+    [InlineData("at0001 ")]
+    [InlineData(" at0001")]
+    [InlineData("at0001\n")]
+    [InlineData("[at0001]")]
+    [InlineData("at 0001")]
+    [InlineData("at0001/x")]
+    [InlineData("at0001'")]
+    [InlineData("openEHR-EHR-OBSERVATION.test")]
+    [InlineData("OBSERVATION")]
+    public async Task GivenInvalidNonEmptyNodeId_WhenInserting_ThenItIsRejectedAndNothingIsStored(string nodeId)
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => InsertCommittedAsync(version, CompositionWithContentNodeId(nodeId)));
+
+        ex.Message.ShouldContain("archetype_node_id");
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenInvalidNonEmptyRootNodeId_WhenInserting_ThenItIsRejectedAndNothingIsStored()
+    {
+        const string canonicalJson = """{"_type":"COMPOSITION","archetype_node_id":"not a node id"}""";
+        StoredVersion version = await StoredVersionAsync();
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(() => InsertCommittedAsync(version, canonicalJson));
+
+        ex.Message.ShouldContain("archetype_node_id");
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenInvalidNodeIdAfterRowsWereInserted_WhenTheTransactionRollsBack_ThenNoPartialNodesRemain()
+    {
+        string valid = OpenEhrJson.Serialize(NestedComposition().Composition);
+        StoredVersion version = await StoredVersionAsync();
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await SqlCompositionNodeIndex.InsertAsync(
+                connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, valid, CancellationToken.None);
+
+            await Should.ThrowAsync<InvalidOperationException>(
+                () => SqlCompositionNodeIndex.InsertAsync(
+                    connection, transaction, Tenant, version.EhrId, version.ObjectUid, 2, CompositionWithContentNodeId("bad id"), CancellationToken.None));
+
+            (await CountNodesAsync(connection, transaction, version)).ShouldBe(11);
+            await transaction.RollbackAsync();
+        }
+
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenInputLargerThanThePayloadLimit_WhenInserting_ThenItIsRejectedBeforeAnySqlAndNothingIsStored()
+    {
+        string canonicalJson = CompositionWithName(new string('a', SqlCompositionNodeIndex.MaxPayloadBytes));
+        StoredVersion version = await StoredVersionAsync();
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(version.Database);
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(() => InsertCommittedAsync(version, canonicalJson));
+
+        ex.Message.ShouldContain("limit");
+        recorder.Commands.ShouldNotContain(c => c.Text.Contains("dbo.Node", StringComparison.Ordinal));
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenSmallInputWhoseNodeFragmentsExpandPastThePayloadLimit_WhenInserting_ThenItIsRejectedAndNothingIsStored()
+    {
+        // Every nested LOCATABLE repeats the innermost one's name in its own fragment, so the encoded rows are about
+        // (depth x leaf size) while the input is only about one leaf size.
+        const int depth = 60;
+        int leafSize = (SqlCompositionNodeIndex.MaxPayloadBytes / depth) + (1024 * 1024);
+        string canonicalJson = NestedSections(depth, new string('a', leafSize));
+        canonicalJson.Length.ShouldBeLessThan(SqlCompositionNodeIndex.MaxPayloadBytes / 8);
+        StoredVersion version = await StoredVersionAsync();
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(version.Database);
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(() => InsertCommittedAsync(version, canonicalJson));
+
+        ex.Message.ShouldContain("limit");
+        recorder.Commands.ShouldNotContain(c => c.Text.Contains("dbo.Node", StringComparison.Ordinal));
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenDeepCompositionWithinThePayloadLimit_WhenInserting_ThenEveryNodeIsStored()
+    {
+        const int depth = 60;
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, NestedSections(depth, new string('a', 1024)));
+
+        (await NodesAsync(version)).Count.ShouldBe(depth + 1);
+    }
+
+    [SqlServerFact]
+    public async Task GivenCanceledToken_WhenInserting_ThenItIsObservedBeforeAnySqlAndNothingIsStored()
+    {
+        string canonicalJson = OpenEhrJson.Serialize(NestedComposition().Composition);
+        StoredVersion version = await StoredVersionAsync();
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(version.Database);
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await Should.ThrowAsync<OperationCanceledException>(
+                () => SqlCompositionNodeIndex.InsertAsync(
+                    connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, canonicalJson, canceled.Token));
+            await transaction.RollbackAsync();
+        }
+
+        recorder.Commands.ShouldNotContain(c => c.Text.Contains("dbo.Node", StringComparison.Ordinal));
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenQuoteHeavyCompositionWhoseEscapedRowFitsTheLimit_WhenInserting_ThenItIsStoredVerbatim()
+    {
+        // Each quote in the stored JSON is escaped again in the payload, so the row is a few times the input size; a
+        // bound assuming the worst-case escape for every character (6 bytes) would reject this legitimate composition.
+        string canonicalJson = CompositionWithName(QuoteHeavyText(quotes: 2 * 1024 * 1024));
+        canonicalJson.Length.ShouldBeGreaterThan(SqlCompositionNodeIndex.MaxPayloadBytes / 8);
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, canonicalJson);
+
+        NodeRow root = (await NodesAsync(version)).ShouldHaveSingleItem();
+        root.JsonFragment.ShouldBe(canonicalJson);
+    }
+
+    [SqlServerFact]
+    public async Task GivenQuoteHeavyCompositionWhoseEscapedRowExceedsTheLimit_WhenInserting_ThenItIsRejectedAndNothingIsStored()
+    {
+        // The input is under the limit in characters, but its escaped row is over it.
+        string canonicalJson = CompositionWithName(QuoteHeavyText(quotes: 9 * 1024 * 1024));
+        canonicalJson.Length.ShouldBeLessThan(SqlCompositionNodeIndex.MaxPayloadBytes);
+        StoredVersion version = await StoredVersionAsync();
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(version.Database);
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(() => InsertCommittedAsync(version, canonicalJson));
+
+        ex.Message.ShouldContain("limit");
+        recorder.Commands.ShouldNotContain(c => c.Text.Contains("dbo.Node", StringComparison.Ordinal));
+        (await NodesAsync(version)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenOneLargeFragmentWithinTheLimit_WhenBuildingTheRows_ThenNoEscapedCopyOfTheWholeFragmentIsMade()
+    {
+        // A whole-string write escapes into a scratch buffer sized for the worst case (6 bytes per character) before
+        // anything can be measured; the rows are built in bounded pieces, so the work is about the payload itself.
+        const int characters = 8 * 1024 * 1024;
+        string canonicalJson = CompositionWithName(new string('a', characters));
+        StoredVersion version = await StoredVersionAsync();
+        await using var connection = new SqlConnection(version.Database);
+        await connection.OpenAsync();
+        await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+
+        // The rows are built synchronously before the first SQL await, so the caller's thread allocation up to the
+        // call's return covers the whole serialization.
+        long before = GC.GetAllocatedBytesForCurrentThread();
+#pragma warning disable CA2025 // The task is awaited below, before the connection and transaction are disposed; it is held only to measure the synchronous prefix.
+        Task insert = SqlCompositionNodeIndex.InsertAsync(
+            connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, canonicalJson, CancellationToken.None);
+#pragma warning restore CA2025
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        await insert;
+        await transaction.CommitAsync();
+
+        // Measured: about 13 bytes per character piecewise (raw text, document, doubling buffer, final string), against
+        // about 29 when the whole fragment is escaped into a worst-case scratch buffer first. The bound sits between,
+        // with room for runtime and allocator variation.
+        allocated.ShouldBeLessThan(characters * 20L);
+    }
+
+    // The node index writes each fragment in 16,384-character pieces (SqlCompositionNodeIndex.FragmentPieceChars).
+    // The root's fragment is the whole input, so a unit placed at a given offset of the input is cut there.
+    [SqlServerTheory]
+    [InlineData(16383)] // the high surrogate ends the first piece, the low surrogate starts the second
+    [InlineData(16382)] // the pair ends exactly at the boundary
+    [InlineData(16384)] // the pair starts exactly at the boundary
+    [InlineData(32767)] // the same split at the second boundary
+    public async Task GivenLiteralSurrogatePairAcrossAPieceBoundary_WhenInserting_ThenItIsStoredVerbatim(int pairStart)
+    {
+        // Valid JSON that holds the character literally, as non-canonical writers may; the canonical writer would escape it.
+        const string pair = "\U0001F600";
+        string canonicalJson = CompositionWithName(TextWithUnitAt(pair + "\u00E9", pairStart));
+        canonicalJson.IndexOf(pair, StringComparison.Ordinal).ShouldBe(pairStart);
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, canonicalJson);
+
+        NodeRow root = (await NodesAsync(version)).Single(n => n.Ordinal == 0);
+        root.JsonFragment.ShouldBe(canonicalJson);
+    }
+
+    [SqlServerTheory]
+    [InlineData(16383)] // the backslash of the first escape ends the first piece
+    [InlineData(16386)] // the cut falls inside the \uXXXX digits of the high surrogate escape
+    [InlineData(16389)] // the cut falls between the high and low surrogate escapes
+    public async Task GivenEscapedSurrogatePairAcrossAPieceBoundary_WhenInserting_ThenItIsStoredVerbatim(int escapeStart)
+    {
+        // The canonical form of a supplementary character: two six-character escapes in the stored text.
+        const string escapedPair = "\\ud83d\\ude00";
+        string canonicalJson = CompositionWithName(TextWithUnitAt(escapedPair, escapeStart));
+        canonicalJson.IndexOf(escapedPair, StringComparison.Ordinal).ShouldBe(escapeStart);
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, canonicalJson);
+
+        NodeRow root = (await NodesAsync(version)).Single(n => n.Ordinal == 0);
+        root.JsonFragment.ShouldBe(canonicalJson);
+    }
+
+    /// <summary>
+    /// Name text that places <paramref name="unit"/> at character <paramref name="offset"/> of the whole
+    /// <see cref="CompositionWithName"/> document.
+    /// </summary>
+    private static string TextWithUnitAt(string unit, int offset)
+    {
+        int textStart = CompositionWithName("~").IndexOf('~', StringComparison.Ordinal);
+        return new string('a', offset - textStart) + unit;
+    }
+
+    /// <summary>JSON string content of <paramref name="quotes"/> escaped quotes (two characters each).</summary>
+    private static string QuoteHeavyText(int quotes) => string.Concat(Enumerable.Repeat("\\\"", quotes));
+
+    /// <summary>A COMPOSITION whose own name text is <paramref name="text"/>.</summary>
+    private static string CompositionWithName(string text) =>
+        $$$"""{"_type":"COMPOSITION","archetype_node_id":"{{{CompositionArchetype}}}","name":{"_type":"DV_TEXT","value":"{{{text}}}"}}""";
+
+    /// <summary>
+    /// A COMPOSITION holding <paramref name="depth"/> SECTIONs nested one inside the next; the innermost is named
+    /// <paramref name="leafText"/>.
+    /// </summary>
+    private static string NestedSections(int depth, string leafText)
+    {
+        var json = new StringBuilder($$"""{"_type":"COMPOSITION","archetype_node_id":"{{CompositionArchetype}}","content":[""");
+        for (int level = 1; level < depth; level++)
+        {
+            json.Append("""{"_type":"SECTION","archetype_node_id":"at0001","items":[""");
+        }
+
+        json.Append($$$"""{"_type":"SECTION","archetype_node_id":"at0001","name":{"_type":"DV_TEXT","value":"{{{leafText}}}"}}""");
+        for (int level = 1; level < depth; level++)
+        {
+            json.Append("]}");
+        }
+
+        return json.Append("]}").ToString();
+    }
+
+    /// <summary>A COMPOSITION with one content ELEMENT-like node whose archetype_node_id is exactly <paramref name="nodeId"/>.</summary>
+    private static string CompositionWithContentNodeId(string nodeId) =>
+        $$"""{"_type":"COMPOSITION","archetype_node_id":"{{CompositionArchetype}}","content":[{"_type":"SECTION","archetype_node_id":{{JsonSerializer.Serialize(nodeId)}}}]}""";
 
     /// <summary>
     /// A COMPOSITION whose context holds a LOCATABLE under the non-LOCATABLE EVENT_CONTEXT, and whose OBSERVATION

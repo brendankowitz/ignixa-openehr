@@ -15,6 +15,19 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     private const string StorageTablesSql =
         "SELECT t.name FROM sys.tables AS t WHERE SCHEMA_NAME(t.schema_id) = N'dbo' ORDER BY t.name;";
 
+    private const string NodeParentIndexSql =
+        """
+        SELECT CONCAT(i.name COLLATE DATABASE_DEFAULT, N'|', i.type_desc COLLATE DATABASE_DEFAULT, N'|', i.is_unique, N'|',
+            STRING_AGG(c.name COLLATE DATABASE_DEFAULT, N',') WITHIN GROUP (ORDER BY ic.key_ordinal))
+        FROM sys.indexes AS i
+        JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+        JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+        WHERE i.object_id = OBJECT_ID(N'dbo.Node') AND i.name = N'IX_Node_Parent'
+        GROUP BY i.name, i.type_desc, i.is_unique;
+        """;
+
+    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes"];
+
     [SqlServerFact]
     public async Task GivenEmptyDatabase_WhenDeploying_ThenLedgerRecordsEachMigrationOnceInOrder()
     {
@@ -22,7 +35,45 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+    }
+
+    [SqlServerFact]
+    public async Task GivenEmptyDatabase_WhenDeploying_ThenNodeHasANonUniqueParentIndexLedByTheChainKey()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, NodeParentIndexSql)).ShouldBe(
+            ["IX_Node_Parent|NONCLUSTERED|0|TenantId,EhrId,ObjectUid,TrunkVersion,ParentOrdinal"]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenVersionTwoDatabaseWithNodeRows_WhenDeployingLatest_ThenOnlyTheIndexAndLedgerRowAreAdded()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 2, CancellationToken.None);
+        var ehrId = Guid.NewGuid();
+        var objectUid = Guid.NewGuid();
+        await StorageRows.InsertFirstVersionAsync(database, 7, ehrId, objectUid);
+        await StorageRows.InsertNodeAsync(database, 7, ehrId, objectUid, 0, null, "/0/");
+        await StorageRows.InsertNodeAsync(database, 7, ehrId, objectUid, 1, 0, "/0/1/");
+        const string NodesSql = "SELECT (SELECT * FROM dbo.Node ORDER BY TenantId, EhrId, ObjectUid, TrunkVersion, Ordinal FOR JSON PATH);";
+        const string LedgerWithTimesSql =
+            "SELECT CONCAT(Version, N':', Name, N'@', CONVERT(nvarchar(33), AppliedAtUtc, 126)) FROM dbo.SchemaVersion ORDER BY Version;";
+        string nodesBefore = string.Concat(await TestSql.StringsAsync(database, NodesSql));
+        IReadOnlyList<string> ledgerBefore = await TestSql.StringsAsync(database, LedgerWithTimesSql);
+        (await TestSql.StringsAsync(database, NodeParentIndexSql)).ShouldBeEmpty();
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        string.Concat(await TestSql.StringsAsync(database, NodesSql)).ShouldBe(nodesBefore);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.Node;")).ShouldBe(2);
+        IReadOnlyList<string> ledgerAfter = await TestSql.StringsAsync(database, LedgerWithTimesSql);
+        ledgerAfter.Take(2).ShouldBe(ledgerBefore);
+        ledgerAfter.Select(row => row[..row.IndexOf('@', StringComparison.Ordinal)]).ShouldBe(LatestLedger);
+        (await TestSql.StringsAsync(database, NodeParentIndexSql)).ShouldHaveSingleItem();
     }
 
     [SqlServerFact]
@@ -60,7 +111,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     [SqlServerFact]
-    public async Task GivenVersionOneDatabaseWithData_WhenDeployingLatest_ThenNodeIsAddedAndDataIsKept()
+    public async Task GivenVersionOneDatabaseWithData_WhenDeployingLatest_ThenNodeAndItsIndexAreAddedAndDataIsKept()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
         await SchemaDeployer.DeployAsync(database, 1, CancellationToken.None);
@@ -70,7 +121,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
         await StorageRows.InsertNodeAsync(database, 7, ehrId, objectUid, 0, null, "/0/");
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE TenantId = 7;")).ShouldBe(1);
     }
@@ -86,7 +137,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
-        before.Count.ShouldBe(2);
+        before.Count.ShouldBe(LatestLedger.Length);
         (await TestSql.StringsAsync(database, LedgerWithTimesSql)).ShouldBe(before);
     }
 
@@ -97,7 +148,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => SchemaDeployer.DeployAsync(database, CancellationToken.None))));
 
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 
     [SqlServerFact]
@@ -135,7 +186,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 
     [SqlServerFact]
@@ -167,6 +218,29 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         commands.Where(c => c.Timeout != 0).Select(c => c.Text).ShouldBeEmpty();
     }
 
+    // The compatibility check reads the level of the database the connection is in, by name (the form compatible with every
+    // supported level); and, like the XACT_ABORT setup, it runs without a timeout. Each is pinned by its own command, since
+    // the aggregate test above passes while any one of them regresses next to commands that are correct.
+    [SqlServerFact]
+    public async Task GivenConnectionStringWithACommandTimeout_WhenDeploying_ThenTheCompatibilityCheckAndXactAbortSetupEachRunWithoutATimeout()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        string withTimeout = new SqlConnectionStringBuilder(database) { CommandTimeout = 7 }.ConnectionString;
+        using SqlCommandRecorder recorder = SqlCommandRecorder.Start(database);
+
+        await SchemaDeployer.DeployAsync(withTimeout, CancellationToken.None);
+
+        (string Text, int Timeout) compatibility = recorder.Commands.Single(
+            c => c.Text.Contains("compatibility_level", StringComparison.Ordinal));
+        compatibility.Text.ShouldContain("name = DB_NAME()");
+        compatibility.Text.ShouldNotContain("DB_ID");
+        compatibility.Timeout.ShouldBe(0);
+
+        recorder.Commands.Where(c => c.Text.Contains("XACT_ABORT", StringComparison.Ordinal))
+            .ShouldAllBe(c => c.Timeout == 0);
+        recorder.Commands.ShouldContain(c => c.Text.Contains("XACT_ABORT", StringComparison.Ordinal));
+    }
+
     [SqlServerFact]
     public async Task GivenDatabaseAtCompatibilityLevel130_WhenDeploying_ThenItDeploysEveryMigration()
     {
@@ -175,7 +249,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 
     // The level changes only the test's own database, which the fixture drops. The database name comes from the
@@ -197,7 +271,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
 
-        ex.Message.ShouldContain("version 2");
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(["1:BaselineStorage", "2:Node"]);
+        ex.Message.ShouldContain("version 3");
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 }

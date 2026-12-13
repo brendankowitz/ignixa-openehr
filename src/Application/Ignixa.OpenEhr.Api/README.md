@@ -10,6 +10,19 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 ```json
 "OpenEhr": {
+  "Storage": { "Provider": "InMemory" },
+  "Application": {
+    "DefaultSystemId": "ignixa-openehr",
+    "TenantSystemIds": { "2": "tenant-two.example" },
+    "DefaultCommitterName": "Ignixa openEHR",
+    "TemplateValidationMaxWorkUnitsPerComposition": 100000,
+    "TemplateCatalogMaxEntries": 256,
+    "TemplateIdMaxUtf8Bytes": 256
+  },
+  "Api": {
+    "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500, "MaxJsonBodyBytes": 10485760,
+    "Aql": { "Enabled": false, "MaxQueryLength": 16384, "MaxQueryParameters": 64, "MaxQueryParameterValueLength": 4096 }
+  },
   "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
   "Authentication": {
     "Mode": "JwtBearer",
@@ -23,19 +36,148 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 | Setting | Meaning |
 | --- | --- |
+| `Storage:*` | `Provider` is `InMemory` (the default) or `SqlServer`, case-insensitive; see [Storage](#storage). |
+| `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits, `TemplateCatalogMaxEntries` and `TemplateIdMaxUtf8Bytes` (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`, at most 255 characters each; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value; so does a setting of the wrong shape: a non-empty value on `TenantSystemIds` itself (e.g. `OpenEhr__Application__TenantSystemIds=x`, which would otherwise leave every tenant on `DefaultSystemId`) or child keys under a single-valued setting. `TemplateCatalogMaxEntries` (default 256) bounds the parsed templates the catalog keeps across all tenants; the least recently used one is evicted and parsed again when next needed. `TemplateIdMaxUtf8Bytes` (default 256) is the most UTF-8 bytes of a template id, for upload and for the get route alike (see [Definition endpoints](#definition-endpoints)). |
+| `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that; doing so does not raise `Api:MaxJsonBodyBytes`. |
+| `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within `Api:MaxJsonBodyBytes`, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
+| `Api:MaxJsonBodyBytes` | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution), 1 to 104,857,600 bytes (100 MiB). Default 10 MiB: a COMPOSITION is typically tens of KB, so a contribution of hundreds still fits, while a JSON body is buffered whole and then held as an RM object graph several times its size. The effective limit is the lower of this and the server's request body limit when the server reports one (none, or a limit that is off, leaves this one), so raising the Kestrel limit for template uploads does not raise it. It is applied before anything is buffered: a declared `Content-Length` over it is refused unread, otherwise at most the limit plus one byte is read. Over it: 413 `Payload Too Large` (the server's own fixed answer), before the contribution versions count and before anything reaches the Application. Independent of `Api:MaxTemplateUploadBytes`. |
+| `Api:Aql:*` | The AQL endpoints: `Enabled` (default `false`) and their request bounds; see [AQL](#aql). |
 | `Tenancy:Mode` | `SingleTenant` (exactly one tenant) or `MultiTenant`. |
-| `Tenancy:Tenants` | Served tenant ids. At least one, all greater than 0, no duplicates. Tenant 0 is reserved. |
+| `Tenancy:Tenants` | Served tenant ids. At least one, all greater than 0, no duplicates. Tenant 0 is reserved. A non-empty value on `Tenants` itself (e.g. `OpenEhr__Tenancy__Tenants=2`, which the binder would otherwise ignore) fails startup with `OpenEhr:Tenancy:Tenants must be a list of tenants.`; an empty one is no list and is ignored. |
 | `Authentication:Mode` | `JwtBearer` (production) or `LocalDemo`. |
 | `Authentication:Authority` | OIDC authority (issuer). While it is empty every bearer token is rejected. |
 | `Authentication:Audience` | Expected audience. Required when an Authority is set. |
 | `Authentication:RequireHttpsMetadata` | Must be `true` outside Development. |
 | `Authentication:TenantClaim` | Token claim type that lists the caller's tenants (default `tenant_id`). Required in `JwtBearer` mode. |
 
+- The whole `Kestrel:Limits` section is bound to Kestrel (body size, header sizes, HTTP/2 limits, ...).
+- Logging request URIs: query strings carry patient and query data. `GET /ehr?subject_id=&subject_namespace=` puts a
+  patient identifier there, `GET /query/aql` the AQL query text and parameter values, and both `/query/aql` endpoints
+  accept `ehr_id` there; the RESULT_SET's `_href` repeats the query string. The Web host redacts them in code: its
+  `ILoggerFactory` (`Ignixa.OpenEhr.Web.Logging`) wraps the loggers of the framework categories that log them, so an
+  event is redacted before any level filter or provider (console, OpenTelemetry, any other) sees it. Configuration
+  chooses levels and providers, not the factory, so no setting (`Logging:LogLevel:*` at `Trace` included) brings the
+  query string back:
+  - `Microsoft.AspNetCore.Hosting.Diagnostics`, Request starting (event 1) and Request finished (event 2): the events
+    keep their level, event id, `{OriginalFormat}` and other properties; a non-empty `QueryString` becomes
+    `?[redacted]`, in the structured property and in the message. The message is then rendered from the template and
+    the redacted properties (a null value reads `(null)`, where the framework writes `-`). A request without a query
+    string is logged unchanged. The request scope (`RequestPath`, `RequestId`) carries no query string.
+  - `Microsoft.AspNetCore.Server.Kestrel.BadRequests`, `.Http2` and `.Http3`: when `Microsoft.AspNetCore.Server.Kestrel`
+    is enabled at `Information`, Kestrel's parser quotes the rejected request line, target or header, or HTTP/2 and
+    HTTP/3 `:path` (up to 128 bytes, query included), in the exception it logs, and the bad-request event (BadRequests
+    event 17) repeats that message as a property. Every string property is cut at its first single quote
+    (`Invalid request line: '[redacted]'`) and an exception whose text contains one is not logged with the event.
+  - With every category at `Trace`, the Web tests send these requests (and a request line Kestrel rejects) and check
+    every message, exception text, structured value and scope; no other category logs the query string. Paths are not
+    redacted: route values such as `/ehr/{ehr_id}` stay in request logs. Minimal API parameter binding logs a value it
+    cannot bind (`Microsoft.AspNetCore.Http.RequestDelegateFactory`, event 3, `Debug`), and no redaction covers it: the
+    endpoints read query parameters from `Request.Query` and bind none, and a new endpoint must keep it that way.
+  - `appsettings.json` keeps `Microsoft.AspNetCore` and `Microsoft.AspNetCore.Hosting.Diagnostics` at `Warning` as
+    defense in depth.
+- OpenTelemetry (F110): the host exports nothing unless `OTEL_EXPORTER_OTLP_ENDPOINT` is configured; then `UseOtlpExporter`
+  exports logs, metrics and traces over OTLP, and nothing else. Exported logs go through the redacting factory above.
+  On traces, ASP.NET Core instrumentation (OpenTelemetry.Instrumentation.AspNetCore 1.21.0) records `url.path` and
+  `url.query` with every query value replaced by `Redacted` (`?subject_id=Redacted&subject_namespace=Redacted`);
+  parameter names are kept, including AQL parameter names, which the client chooses. Setting
+  `OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION` to `true` disables that redaction; the
+  instrumentation reads it through the host configuration, so an environment variable, an `appsettings` key or a
+  command-line argument of that name would all do it. Operators must not set it.
+- Logging a database failure: SqlClient's messages can name the server, the database and the login (`Login failed for
+  user '...'`), and an exception wrapping one often repeats its message. A request whose failure has a `DbException`
+  anywhere in its chain (inner and aggregated exceptions included) is answered with the generic 500 and logged at Error
+  as one fixed line, `A database operation failed; trace id <id>. Exception types: <every type in the chain, outermost
+  first>. Database error numbers: <numbers>.`, without its message, the exception object, its inner exceptions or its
+  stack. The numbers are each `SqlException`'s SQL Server error numbers (the Web host registers a SqlClient
+  `IDatabaseErrorDescriber`; without one the Api logs `DbException.ErrorCode`). Once the response has started, the
+  same line says `after the response started` and the middleware throws an `InvalidOperationException` of fixed text
+  with no inner exception (the server logs what escapes); after a client abort it throws a plain cancellation. The
+  schema deployment logs its failures with the same description (`ExceptionDescription`). Other unexpected exceptions
+  are logged with the exception, as before.
+- The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
+  `OpenEhrApplicationOptions` instance is the one the Application layer uses.
+
 - `OpenEhr:Authentication` is the only source of JwtBearer settings. The framework's `Authentication:Schemes:Bearer`
   section is ignored (its keys, issuers and audiences cannot widen trust). Claim types are the raw JWT names
   (`MapInboundClaims` is off).
 - `LocalDemo` authenticates every request as a fixed `local-demo` principal and is allowed **only in the Development
   environment**; any other environment fails startup. Never put it in an appsettings file; use the `LocalDemo` launch profile.
+
+## Storage
+
+The Web host selects the data layer from `OpenEhr:Storage:Provider` in one place (`OpenEhrServerModule`):
+
+| Provider | Store | AQL |
+| --- | --- | --- |
+| `InMemory` (default) | `InMemoryOpenEhrStore`: not durable, for development and tests. The host logs a Warning at startup. | Every query is answered `NotSupported`. |
+| `SqlServer` | `SqlServerOpenEhrStore`, one instance registered as every Domain storage port. | `SqlServerAqlExecutor`. |
+
+`OpenEhr:Storage` is bound setting by setting: an unknown key, a provider other than the two above (compared
+case-insensitively), or a setting of the wrong shape fails startup with an `OptionsValidationException` that names the
+key, never the value. The `SqlServer` section is read only when the provider is `SqlServer`; with `InMemory` it is
+ignored, even when invalid.
+
+```json
+"Storage": {
+  "Provider": "SqlServer",
+  "SqlServer": {
+    "ConnectionString": "<from a secret store, never a committed file>",
+    "ApplySchemaOnStartup": false,
+    "Aql": { "MaxRows": 1000, "CommandTimeout": "00:00:30" }
+  }
+}
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `Storage:SqlServer:ConnectionString` | Required for `SqlServer` (missing or blank fails startup). It is parsed at startup (`SqlConnectionStringBuilder`, then the keyword cross-checks a `SqlConnection` makes, without opening it); a malformed one fails startup with the fixed `OpenEhr:Storage:SqlServer:ConnectionString is not a well-formed SQL Server connection string.`, because SqlClient's own messages quote parts of the string. |
+| `Storage:SqlServer:ApplySchemaOnStartup` | `true` or `false` (default), in any case and nothing else: no surrounding whitespace, NUL or other form (`1`, `yes`), which fail startup naming the key. See [Schema deployment](#schema-deployment). |
+| `Storage:SqlServer:Aql:*` | The AQL executor's limits; see [AQL limits](#aql-limits). |
+
+- The connection string is a secret. It is never logged or echoed; supply it from a secret store or an environment
+  variable (`OpenEhr__Storage__SqlServer__ConnectionString`), not from a committed appsettings file. Prefer Managed
+  Identity (`Authentication=Active Directory Managed Identity`) over a password.
+- Every tenant uses the one configured database; the store binds the tenant into every statement, so tenants share it
+  safely. Per-tenant connection strings (the store and executor already resolve one per tenant) are future work.
+
+### Schema deployment
+
+The database must be provisioned (and at compatibility level 130 or higher); the server never creates one. Its schema
+is the embedded, ordered migrations of `Ignixa.OpenEhr.DataLayer.SqlServer` (`SchemaDeployer`), applied in one
+transaction under a database-wide lock, so concurrent deployers run one after another.
+
+- `ApplySchemaOnStartup: true` applies the pending migrations once while the host starts, before the web server starts
+  (it runs in `IHostedLifecycleService.StartingAsync`), so no request is served against an old schema. Stopping the
+  host while it starts cancels the deployment. A failure is logged at Error as a fixed message with the type of every
+  exception in its chain and the error numbers of any database exception in it, as the request path logs a database
+  failure (`... failed with Microsoft.Data.SqlClient.SqlException (SQL Server
+  error numbers: 53); ...`), never its message or stack (SqlClient's messages can name the server, database or user),
+  and the host fails to start with an `InvalidOperationException` of fixed text and no inner exception, since the host
+  logs whatever a starting service throws. A database at a newer schema version than this build fails startup the
+  same way.
+- With `false` (the default) the server never changes the schema: deploy it out of band, for example from a release
+  step that calls `SchemaDeployer.DeployAsync`, with a principal allowed DDL that the server itself need not have.
+
+### AQL limits
+
+`OpenEhr:Storage:SqlServer:Aql` sets `SqlServerAqlOptions` setting by setting for the server instance's
+`SqlServerAqlExecutor`. Each server instance enforces these caps independently; they are not cluster-wide. An absent
+setting keeps its default; a bad value or an unknown key fails startup naming the key. Integers are invariant-culture
+digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a result limit is refused with 400
+(`The AQL query uses a construct, value or result size this server cannot execute.`), never truncated.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MaxConcurrentQueries` | 16 | Concurrent AQL calls across all tenants on this server instance (positive). |
+| `MaxConcurrentQueriesPerTenant` | 4 | Concurrent AQL calls of one tenant on this server instance (positive). |
+| `AdmissionWaitTimeout` | `00:00:00.250` | How long a call waits for admission before it is answered busy (positive). |
+| `MaxContainmentNodes` | 48 | FROM nodes, Boolean groups included (positive). |
+| `MaxJoinUnits` | 128 | Estimated containment and path joins (positive). |
+| `MaxProjectedPaths` | 32 | SELECT columns plus ORDER BY paths (positive). |
+| `MaxPredicateTerms` | 64 | Predicate terms, Boolean nodes and MATCHES values included (positive). |
+| `MaxRows` | 1000 | Rows one execution returns; a larger fetch, or a larger result without one, is not supported (positive, below 2147483647). |
+| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads (positive). |
+| `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds (positive, at most 2147483647 seconds). |
 
 ## Routes and tenants
 
@@ -48,6 +190,326 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   resolution and content negotiation; endpoints added to a group inherit all three.
 - `OPTIONS /` (the system information document) is anonymous (`security: []` in the spec) and tenant-agnostic: it is
   served without a token and returns the same document for every route-valid tenant id, whether or not the tenant exists.
+  It is answered through Medino (`GetSystemInfoQuery`, an Api query) and lists only the mapped groups
+  (`OpenEhrSystemInfo`): `/definition` and `/ehr`, and `/query` when `Api:Aql:Enabled` (see [AQL](#aql)).
+- Every endpoint calls Medino requests only, with the request's `CancellationToken`, and passes the resolved
+  `TenantContext.TenantId` (the Domain `TenantId`) on every request.
+
+## Definition endpoints
+
+| Endpoint | Answer |
+| --- | --- |
+| `POST /definition/template/adl1.4` (`application/xml`) | 201, `Location` to the template, body per `Prefer`: none (`return=minimal`, default), `{"template_id": "..."}` (`return=identifier`, JSON) or the OPT (`return=representation`, XML). No `ETag`. 400 not a valid OPT or undecodable, or a template id over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes or not usable as one path segment (see below), 406 when `Accept` refuses the preferred body (checked before anything is stored), 409 template id taken, 413 over `MaxTemplateUploadBytes`, 415 another content type. |
+| `GET /definition/template/adl1.4` | 200, JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order (`created_timestamp` UTC with milliseconds; a value the store did not record is omitted). |
+| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` (see the encoding rules). 400 a `template_id` over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (default 256; `template_id exceeds N UTF-8 bytes.` with N the setting, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 any `Accept` without XML (web templates are not served). |
+
+Upload and read share one template id bound (F84), `Application:TemplateIdMaxUtf8Bytes`: upload refuses a longer id
+(400, `The template id is longer than the server accepts.`) before anything is stored, and the get route reads the same
+registered `OpenEhrApplicationOptions` instance, so upload and read agree for the current configuration. Lowering the
+setting after templates were stored makes the stored templates whose ids are now too long unreadable by id (400) until
+it is raised again. Upload also refuses (400, `The template id cannot be used as a single URL path segment.`) an id the
+get route could not address reliably: one containing `/` (ASP.NET Core keeps `%2F` encoded in route values), `\` or a
+control character, or one that is `.` or `..`.
+
+Template upload is authenticated and tenant-authorized like every tenant route; it is never anonymous.
+
+The list ignores the spec's optional filter and paging query parameters (`template_id`, `concept`,
+`version`, `offset`, `fetch` in the pinned OpenAPI): they are not supported yet, and the full list of the
+tenant's templates is returned whatever they say. Supporting them is a tracked follow-up.
+
+### Template encoding
+
+- **Upload.** The body is read as bytes, at most `MaxTemplateUploadBytes` + 1 (a larger body is 413 and is never
+  buffered whole), then decoded strictly: a byte order mark first (UTF-8, UTF-16, UTF-32; not kept in the text), else the
+  `charset` of `Content-Type`, else the encoding the XML declaration names (read as ASCII; an encoding that could not
+  have written that declaration is refused), else UTF-8. Invalid bytes, or an unknown or unsupported encoding (only
+  .NET's built-in UTF-8/16/32, US-ASCII and ISO-8859-1 are supported), are 400 with a fixed message. Only then is the
+  text handed to `UploadTemplateCommand`, which stores it exactly. The declaration is looked for only at the start of
+  the body and only within its first 1,024 bytes (a real one is a few dozen); one whose encoding name ends later, after
+  that much whitespace, is not seen, so the body is read as UTF-8 and bytes that are not UTF-8 are 400.
+- **Read** (and `return=representation`). The stored text is served in the encoding its XML declaration names, with the
+  encoding's standard name in the declaration and as the `charset` (an alias such as `latin1` or `ucs-2` is rewritten to
+  `iso-8859-1` or `utf-16`; a standard name keeps its spelling). UTF-16 and UTF-32 in either byte order (`UTF-16BE`,
+  `unicode`, ...) are named `utf-16` or `utf-32` and are the only ones served with a byte order mark, which states the
+  byte order; a stored leading U+FEFF is never emitted otherwise. No declaration, or none naming an encoding, is UTF-8.
+  An encoding .NET does not support, or one that cannot encode the text (a character ISO-8859-1 lacks), has its
+  declaration rewritten to `encoding="UTF-8"` and is served as UTF-8. So the declaration, the `charset` and the bytes
+  always agree.
+
+## EHR endpoints
+
+Canonical JSON only (`application/json` in and out): an `Accept` without JSON is 406, another request content type is
+415. `DELETE` composition does not check `Accept`: its 204 has no body and the spec gives it no `Accept` parameter
+(its errors are JSON, as every error is). Every endpoint below is under both tenant bases with the tenant policy, and
+every write but a contribution takes the `openehr-version` and `openehr-audit-details` headers as its audit (see
+[Headers](#headers)); a contribution's audits are in its body and those headers are ignored there. Problems follow the
+table on `OpenEhrProblem` through `OpenEhrProblemResults`.
+
+| Endpoint | Answer |
+| --- | --- |
+| `POST /ehr`, `PUT /ehr/{ehr_id}` | Optional EHR_STATUS body (none: the default status). 201, `Location` `ehr/{ehr_id}`, `ETag` the EHR id, `Last-Modified` its creation; body per `Prefer`: none, `{"uid": ehr_id}` or the EHR resource. |
+| `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=` | 200, the EHR resource. Both subject parameters are required, once each and not empty (else 400). |
+| `GET /ehr/{ehr_id}/ehr_status[?version_at_time=]`, `.../ehr_status/{version_uid}` | 200, the EHR_STATUS; `ETag` its version uid, `Last-Modified` its commit time. |
+| `PUT /ehr/{ehr_id}/ehr_status` | `If-Match` required. 204 (`return=minimal`, the default) or 200 with `{"uid": version uid}` or the committed EHR_STATUS; `ETag`, `Location` (`ehr/{ehr_id}/ehr_status/{version_uid}`) and `Last-Modified` of the new version. Stale `If-Match`: 412 with the latest version as `ETag`. |
+| `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../revision_history` | 200, the VERSIONED_EHR_STATUS (`uid`, `owner_id`, `time_created`) or the REVISION_HISTORY (`items[]`, each with its commit audit). |
+| `GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=]`, `.../version/{version_uid}` | 200, the ORIGINAL_VERSION, with `ETag` and `Last-Modified`. |
+| `POST /ehr/{ehr_id}/composition` | 201, `Location` `ehr/{ehr_id}/composition/{version_uid}`, `ETag` the version uid, `Last-Modified`; body per `Prefer`: none, `{"uid": version uid}` or the committed COMPOSITION. |
+| `GET /ehr/{ehr_id}/composition/{uid_based_id}[?version_at_time=]` | A version uid reads that version; a versioned object uid the latest or the one at the time. 200 with `ETag` and `Last-Modified`; a deleted version is 204 with no body and no headers. |
+| `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
+| `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
+| `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400, a content error (a version's content breaks an RM rule or its template) 422, each error prefixed with its `versions[i]`. |
+| `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
+
+- **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
+  `ORIGINAL_VERSION` (its `contribution` an OBJECT_REF to the CONTRIBUTION, `lifecycle_state` coded in the openEHR
+  terminology), `VERSIONED_COMPOSITION`, `VERSIONED_EHR_STATUS`, `REVISION_HISTORY` and `CONTRIBUTION` (`uid`,
+  `versions` as OBJECT_REFs whose `id` is the version's OBJECT_VERSION_ID and whose `type` is `COMPOSITION` or
+  `EHR_STATUS`, and the committed `audit`). Every OBJECT_REF is in the
+  `local` namespace. The EHR resource has `system_id`, `ehr_id`, `ehr_status` (an OBJECT_REF whose id is the latest
+  EHR_STATUS version uid, as the spec's 1.1 schema has it) and `time_created`. Only the `return=identifier` body
+  (`ResourceIdentifier`, the spec's `Identifier` schema) is not an RM type.
+- **Route identifiers.** `ehr_id`, a versioned object uid (`PUT` composition, `versioned_composition`) and a
+  `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it: 8-4-4-4-12 ASCII
+  hexadecimal digits (either case) and nothing else, so no braces, no `0x` prefix or sign within a group, and no
+  surrounding whitespace (`%20` before or after it is refused too); else 400, naming the parameter. A version uid
+  (`ehr_status/{version_uid}`, `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400).
+  `uid_based_id` on the composition read is passed on as text for the Application to read as either form, but first
+  the same strict rule applies: no surrounding whitespace, and a value without `::` (a versioned object uid) must be a
+  UUID in its canonical hyphenated form, so braces, parentheses and the undelimited 32-digit form are refused (400,
+  before anything reaches Medino). A version uid (`uuid::system_id::version`) is read as before.
+- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body
+  (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
+  anything reaches Medino. `version_at_time` is read only where the spec declares it: on
+  `/ehr_status/{version_uid}` a version uid given with it is 400 (the Application's answer);
+  `/version/{version_uid}` declares none, so there the uid alone selects and `version_at_time` is ignored.
+- **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
+  `time_committed` are written to the millisecond with their offset. A composition's first commit is always strictly
+  after its EHR's creation, so the two never share an instant.
+
+### Contributions
+
+The body is the spec's `NewContribution`, read as strictly as `OpenEhrJson` reads RM objects (`ContributionRequest`):
+a JSON object with only the spec's attributes, each at most once (`null` is absent), every RM value in it read by
+`OpenEhrJson` at its static type.
+
+- `uid` (optional): a HIER_OBJECT_ID whose value is a bare UUID in the canonical form route identifiers take (else 400,
+  `uid is not a contribution uid ...`, without the value); none, and the server mints one. `versions` and `audit` are
+  required (400 when absent).
+- **Versions bound.** More than `Api:MaxContributionVersions` versions is 400 `versions has more than N items.`, checked
+  first once the body is read within `Api:MaxJsonBodyBytes` (an over-limit body is 413 and never counted): a single
+  reader pass counts every root `versions` array (escaped or repeated names included) and stops at the
+  first item past the bound, so neither the rest of the body nor any version is read.
+- Each of `versions[]` (UPDATE_VERSION): `preceding_version_uid` (OBJECT_VERSION_ID), `lifecycle_state`
+  (DV_CODED_TEXT), `data` (COMPOSITION or EHR_STATUS with its `_type`; none for a delete) and `commit_audit`. The
+  `commit_audit.change_type` decides the operation (249 create, 250/251/252 update, 523 delete; the Application's
+  rules). A `signature` or non-empty `attestations` is 400 (`versions[i].signature is not supported.`): the server does
+  not keep them and will not drop them silently.
+- `audit` and each `commit_audit` (UPDATE_AUDIT): `change_type`, `description`, `committer`, and optionally
+  `system_id` and `time_committed`.
+- `_type` is optional; when given it must be `CONTRIBUTION`, `UPDATE_VERSION` or `ORIGINAL_VERSION`, and `UPDATE_AUDIT` or
+  `AUDIT_DETAILS` for the audits (the spec asks servers to accept both).
+- Anything else (malformed JSON, another JSON kind, an unknown or repeated attribute, a name or string that is not
+  valid UTF-8 or escapes a lone surrogate, an RM value that is not canonical JSON) is 400
+  `The request body is not canonical JSON for a CONTRIBUTION (at <path>).`, the path naming the attribute
+  as `OpenEhrJsonContent` does (names and indices, never a value; for a name that does not decode, its object). The
+  first problem found, after the versions bound, is the answer.
+- **System ids (F44).** The server stamps the tenant's system id and the commit time on every audit. A client
+  `system_id` (`audit.system_id`, `versions[i].commit_audit.system_id`) is checked at the boundary by the rule
+  configured system ids follow (`ConfiguredSystemIdProvider`: a `HierObjectId` that parses, with no `::` extension, so
+  a UUID, ISO OID or INTERNET_ID), through the same public Rm check. A malformed one is 400 naming the field
+  (`audit.system_id is not a system id (a UID with no '::' extension).`), never the value; a well-formed id of another
+  system is accepted and replaced by the tenant's. A client `time_committed` must be a canonical DV_DATE_TIME whose
+  value is an openEHR ISO 8601 date-time (a possibly partial date, or a full date with `T` and a time; the Rm's
+  `Iso8601DateTime`), else 400 naming the field (`audit.time_committed is not an ISO 8601 date-time.`,
+  `versions[i].commit_audit.time_committed ...`), never the value; a valid one is replaced too.
+
+## AQL
+
+### Enabling the AQL endpoints (F96)
+
+`OpenEhr:Api:Aql:Enabled` is `false` by default. One AQL query can cost far more than any other request (it is
+compiled to SQL over every composition the tenant has), and the SQL Server store shares one database across tenants,
+so a tenant's queries compete with every other tenant's reads and writes. Running client queries is therefore a
+deployment decision, taken once the workload is isolated (below), not a default.
+
+- `false`: the `/query` routes are not mapped at all, so `GET`/`POST /query/aql` answer like any unmapped route (404
+  for an authenticated caller, 401 without a token) and `OPTIONS /` does not list `/query`.
+- `true`: `GET` and `POST /query/aql` are mapped under both tenant bases, tenant-scoped like every other route (the
+  route-group guard tests cover them), and `OPTIONS /` lists `/query`. With the `InMemory` store, every query that
+  parses and whose `ehr_id` resolves is 501 (`This server's storage does not execute AQL queries.`); a parse error is
+  400 and an unknown `ehr_id` is 404.
+
+`OpenEhr:Api:Aql` is read setting by setting, like `Application` and `Storage`: an unknown key, an unreadable value, a
+setting of the wrong shape or a non-empty value on `Aql` itself (`OpenEhr__Api__Aql=true`, which would otherwise be
+ignored and leave AQL off) fails startup naming the key, never the value.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | `false` | `true` or `false`, in any case and nothing else (no surrounding whitespace, NUL, `1` or `yes`: those fail startup naming the key); see above. |
+| `MaxQueryLength` | 16384 | Most characters of `q`, 1 to 1,048,576. |
+| `MaxQueryParameters` | 64 | Most query parameters one request binds, 0 to 1,024. On `GET` the query string may have at most this many keys plus four (`q`, `offset`, `fetch`, `ehr_id`); the count is checked before any key is interpreted. On `POST` it is checked before each parameter's name and value are decoded, so the first parameter over it is refused unread. |
+| `MaxQueryParameterValueLength` | 4096 | Most characters of one string parameter value, 1 to 1,048,576. |
+
+`GET`'s query string is parsed by the transport (ASP.NET Core builds `Request.Query` from the whole query string
+before the endpoint runs), so what bounds a `GET` before anything is allocated is the server's request-line limit
+(`Kestrel:Limits:MaxRequestLineSize`, 8 KiB by default) and, for the `openehr-ehr-id` header, its header limits. The
+key count, `q` length and value length checks run after that parse, on the parsed collection. Long queries should use
+`POST`.
+
+`POST` reads the bounded body (`Api:MaxJsonBodyBytes`) without building a string over its bound: `q` and a parameter
+value are measured by their decoded length (an escape such as `\u0041` is one character, an escaped surrogate pair
+two) and refused over their bound before they are decoded, and an attribute name longer than `query_parameters` is
+refused as unknown the same way. A string both over its bound and not decodable (not UTF-8, or escaping a lone
+surrogate) is answered as undecodable. A parameter name is bounded only by the body.
+
+The executor's own caps (`OpenEhr:Storage:SqlServer:Aql:*`, see [AQL limits](#aql-limits): admission, query shape,
+rows, result bytes, command timeout) apply after these request bounds and stay in force.
+
+### SQL workload isolation
+
+When tenants that do not trust each other share one SQL Server, the executor's caps bound what one query asks for, but
+not what SQL Server spends on it. Put the server's login in a Resource Governor workload group as well, and keep the
+executor's caps. For example (in `master`, by a `sysadmin`; the login name is the one in the connection string):
+
+```sql
+CREATE RESOURCE POOL OpenEhrPool WITH (MAX_CPU_PERCENT = 60, MAX_MEMORY_PERCENT = 50);
+CREATE WORKLOAD GROUP OpenEhr WITH (
+    MAX_DOP = 2,                           -- no query takes the whole machine
+    REQUEST_MAX_CPU_TIME_SEC = 30,         -- see the note below
+    REQUEST_MAX_MEMORY_GRANT_PERCENT = 10, -- of the pool, per request
+    GROUP_MAX_REQUESTS = 32                -- concurrent requests; more wait in SQL Server
+) USING OpenEhrPool;
+GO
+CREATE FUNCTION dbo.OpenEhrClassifier() RETURNS sysname WITH SCHEMABINDING
+AS
+BEGIN
+    RETURN CASE WHEN SUSER_SNAME() = N'ignixa_openehr' THEN N'OpenEhr' ELSE N'default' END;
+END;
+GO
+ALTER RESOURCE GOVERNOR WITH (CLASSIFIER_FUNCTION = dbo.OpenEhrClassifier);
+ALTER RESOURCE GOVERNOR RECONFIGURE;
+```
+
+- Resource Governor is not available in every SQL Server edition; check the edition in use. Azure SQL Database has no
+  Resource Governor configuration; use elastic pool / service tier limits there.
+- `REQUEST_MAX_CPU_TIME_SEC` only raises an event by default; SQL Server aborts such requests only with trace flag
+  2422 on. `OpenEhr:Storage:SqlServer:Aql:CommandTimeout` is the hard per-query stop either way.
+- The store's reads and writes use the same login and connection string as the executor, so the group caps them too.
+  With N server instances sharing that login, SQL Server can see up to N ×
+  `OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries` concurrent AQL requests, plus store traffic; size the group so
+  commits are not starved. A separate connection string (and login) for AQL, which would let queries have a group of
+  their own, is future work.
+- Size `GROUP_MAX_REQUESTS` above (number of server instances ×
+  `OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries`) plus expected concurrent store requests. This lets the
+  executor's admission (answered 503 at once) refuse excess queries before SQL Server queues them.
+
+### Query endpoints
+
+| Endpoint | Request |
+| --- | --- |
+| `GET /query/aql?q=...[&offset=][&fetch=][&ehr_id=][&{name}={value}...]` | `q` the query text (required, not empty). `offset` and `fetch` non-negative 32-bit integers in at most ten ASCII digits (no sign, space, NUL, fraction or exponent). Every other key is a query parameter (the spec's `query_parameters`, `style: form`, `explode: true`) whose value is the string given, so `?systolic=140` binds the string `"140"`. Each key at most once. GET parameter values are strings, so a GET parameter compared with a number or Boolean matches no rows; use POST for typed values. |
+| `POST /query/aql` (`application/json`) | The spec's `AdhocQueryExecute`: `{"q": "...", "offset": n, "fetch": n, "query_parameters": {"name": value, ...}}`. A JSON object with only those attributes, each at most once, `null` as absent; `q` a string, `offset`/`fetch` non-negative 32-bit integers, `query_parameters` an object whose values are strings, numbers, Booleans or `null` (an array or object is 400). A number is passed to the executor as its JSON element, so the exact lexeme is compared (no binary or decimal rounding). The body is read within `Api:MaxJsonBodyBytes` (413 over it). |
+
+- **`ehr_id`** (both endpoints): the `ehr_id` query parameter or the `openehr-ehr-id` header, at most once between
+  them (both, or either repeated, is 400 `ehr_id is given more than once.`), a UUID in the canonical form route
+  identifiers take (else 400 `ehr_id is not a UUID.`). It scopes a query whose FROM starts with an EHR naming no EHR id
+  to that EHR (the handler's rule; otherwise 400); an EHR the tenant does not have is 404.
+- **Bounds.** Over a bound is 400 naming the field and the bound, never the value: `q is longer than N characters.`,
+  `query_parameters has more than N items.`, `A query_parameters value is longer than N characters.`
+- **Order of checks.** The request (query string, or body size then body), then `ehr_id`; the first that fails is the
+  answer, and nothing reaches Medino before both pass. Every refusal is one fixed sentence that never quotes a value or
+  a client's parameter name: `q is required.`, `q must be a string.`, `offset must be a non-negative integer.`,
+  `q is given more than once.`, `A query parameter is given more than once.`, `A query parameter has no name.`,
+  `query_parameters must be a JSON object.`, `query_parameters has a name more than once.`, and for the body as a
+  whole `The request body is not a JSON object.` (malformed JSON, another root kind, trailing content, a name or
+  string that is not UTF-8 or escapes a lone surrogate), `The request body has an attribute other than q, offset,
+  fetch and query_parameters.` and `The request body has an attribute more than once.`
+- **Answers.** 200 with the RESULT_SET; 400 (the request; a query that does not parse, named only by line and column:
+  `The AQL query is not valid (line L, column C).`; `ehr_id` on a query it does not apply to; a query the store cannot
+  execute: `The AQL query uses a construct, value or result size this server cannot execute.`, never the store's
+  reason); 404 the `ehr_id` EHR; 406 an `Accept` without JSON; 413 and 415 (`POST`); 501 the store executes no AQL;
+  503 the store did not admit the query now (`The server cannot run the query now; retry later.`, `Retry-After: 1`).
+  Every request carries the route's tenant to Medino (`ExecuteAqlQuery`).
+- **`Cache-Control: no-store`** on every answer of both endpoints, the RESULT_SET and every error alike, whichever
+  component writes it: the handler, the content negotiation filter (406, 415), authorization (401, 403, the unknown
+  tenant's 404) or the exception middleware (413, 500). The endpoints carry `OpenEhrNoStoreMetadata`; a step right
+  after routing sets the header when the response starts, so the exception middleware clearing a failed response's
+  headers does not drop it. An unmatched route (AQL disabled, a method other than `GET`/`POST`) is not marked.
+
+### RESULT_SET
+
+`200` is `application/json; charset=utf-8`, the RESULT_SET the Application writes (`AqlResultSetJson`) with the meta
+the Api owns added at the end of `meta`:
+
+```json
+{"meta":{"_type":"RESULT_SET","_created":"2026-12-11T01:02:03.004Z","_generator":"Ignixa openEHR",
+  "fetch":2,"offset":1,"resultsize":2,"_href":"/openehr/v1/query/aql?q=...&offset=1&fetch=2","_schema_version":"1.1.0"},
+ "q":"SELECT e/ehr_id/value AS id FROM EHR e","columns":[{"name":"id","path":"/ehr_id/value"}],"rows":[["a"],["b"]]}
+```
+
+- `_href` (GET only, as the spec says: "URL of the executed query (only for GET endpoint)"): the request's path and
+  query string, as received, under the openEHR base the request used (`/tenant/{id}/openehr/v1` or `/openehr/v1`,
+  after the server path base), never built from `Host`. It repeats the query string, parameter values included, to
+  the caller who sent them.
+- `_schema_version`: `1.1.0`, the ITS-REST release that defines the RESULT_SET and that `OPTIONS /` reports.
+- `fetch` and `offset` only when the request gave them; `resultsize` is the rows returned. `_executed_aql` and `name`
+  are not written (see `AqlResultSetJson`). Strings are escaped by `Utf8JsonWriter`'s default encoder, so HTML-sensitive
+  characters appear as `\u0026`, `\u003C` and so on.
+- Rows are never truncated: a result over the executor's row or byte caps is 400 (not executable).
+- **Echoed request text, an exemption.** The RESULT_SET's `q` and `_href` are success metadata the spec defines: `q`
+  echoes the query text, and `_href` (GET only) the query string with every parameter name and value. Both go only to
+  the authenticated caller who sent them, in the answer to that same request. Nowhere else is a request value echoed,
+  apart from the route's tenant number in the 404 `Tenant N was not found.`: every other error response (400, 404, 406,
+  413, 415, 501, 503) is fixed text (a parse error adds only its line and column) that never quotes the query, a
+  parameter name or a value.
+
+## Headers
+
+Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint that needs them:
+
+- `Prefer` (`OpenEhrPrefer`): the first `return=` preference (`minimal`, the default, `identifier`, `representation`;
+  case-insensitive, quoted or not); other preferences, parameters and whitespace are tolerated. `Preference-Applied`
+  is set only when the request asked for the preference that was honoured.
+- `ETag` (`OpenEhrETag`): always weak, `W/"<uid>"`.
+- `If-Match` (`OpenEhrIfMatch`): exactly one version uid as `"uid"`, `W/"uid"` or legacy unquoted `uid`; missing or
+  malformed is 400.
+- `Location` (`OpenEhrLocation`): on a 201, and on the 200 or 204 of an update (the new version); an absolute path
+  under the base the request used (`/tenant/{id}/openehr/v1` or `/openehr/v1`, after the server path base), never built
+  from `Host`. Reads, where the spec deprecates it, and deletes do not set it.
+- `Last-Modified` (`OpenEhrLastModified`): RFC 1123 GMT from the version's `TimeCommitted`.
+- `openehr-version` and `openehr-audit-details` (`OpenEhrAuditHeaders`; the legacy `openEHR-VERSION` and
+  `openEHR-AUDIT_DETAILS` are accepted): comma-separated `key="value"` items over any number of lines, keys
+  `lifecycle_state.code_string`; `change_type.code_string`, `description.value`, `committer.name`,
+  `committer.external_ref.id` (a HIER_OBJECT_ID), `committer.external_ref.namespace`, `committer.external_ref.type`,
+  `system_id` (accepted and ignored: the server stamps the tenant's system id). Unknown or repeated keys and malformed
+  syntax are 400 with a fixed message that never quotes the header.
+- `version_at_time` (`OpenEhrVersionAtTime`): ISO 8601 date-time with an offset; malformed is 400.
+- Canonical JSON bodies (`OpenEhrJsonContent`): read within `Api:MaxJsonBodyBytes` (or the server's lower body limit;
+  over it, 413 before anything is buffered); a body that is not canonical JSON of the expected RM type is 400 with a
+  fixed message and the attribute path the serializer reports, never a value.
+
+## Problem mapping
+
+`OpenEhrProblemResults.ToResult(problem, context)` is the one mapping from an Application `OpenEhrProblem` to the answer
+(the full per-endpoint table is on `OpenEhrProblem`):
+
+| Problem | Answer |
+| --- | --- |
+| `EhrNotFound`, `NotFound` | 404 |
+| `AlreadyExists`, `NotModifiable` | 409 |
+| `VersionConflict` | 412 with `ETag` (latest version) on a direct `If-Match` update; 409 otherwise (a contribution) |
+| `NotLatest` | 409; with `ETag` (latest version) on a direct `DELETE` |
+| `Invalid` | 400, `errors[]` from the problem (bounded, below) |
+| `Unprocessable` | 422, `errors[]` from the problem (bounded, below) |
+| `NotSupported` | 501 |
+| `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
+
+Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
+`ServiceUnavailable`, whose handler messages never quote client values. Each error is a `DV_CODED_TEXT` in the `local` terminology coded with the status.
+`errors[]` is bounded whatever the request: at most the first 100 errors, and at most 64 KiB of their UTF-8 text, are
+written, in order; when any is left out, one more item says `Further errors were omitted.` (a backstop: endpoints also
+bound their input, such as a contribution's versions).
 
 ## Authentication and tenant authorization
 
@@ -65,6 +527,12 @@ Order of outcomes for a tenant-qualified request:
    tenant existence is not revealed.
 3. **404** `Tenant N was not found.` authorized, but the tenant is not served by this host.
 
+**Committers are client-asserted.** A version's and a contribution's `committer` (a PARTY_PROXY) is what the client
+sends, in `openehr-audit-details` or a contribution body's `audit` and `commit_audit`s, or `DefaultCommitterName` when it
+sends none. It is not checked against, nor derived from, the authenticated principal, and the principal is not recorded
+with the version: authorization decides who may write to a tenant, not who the audit trail says wrote. Treat
+`committer` as the client's statement, and keep an access log of authenticated principals where attribution matters.
+
 ## Error body
 
 Every error the host produces has the openEHR shape; messages are fixed and never carry exception details:
@@ -74,4 +542,75 @@ Every error the host produces has the openEHR shape; messages are fixed and neve
 ```
 
 `code` is the HTTP status; `errors` is always present and holds `DV_CODED_TEXT` items when there are any. Unhandled
-exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side.
+exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side (a database
+failure as its types and error numbers only; see the logging note under [Configuration](#configuration)). A stored template
+that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error; the
+body never carries the reason, which would quote the OPT. Two exceptions, both with fixed messages, mean that:
+the Application's `StoredTemplateUnparseableException` (the template catalog parses a stored OPT that is not
+well-formed or not a valid OPT 1.4) and the Api's `StoredTemplateUnencodableException` (the template encoder of
+`GET /definition/template/adl1.4/{template_id}` and upload `return=representation` meets text no encoding can write).
+No other exception gets that answer: an `XmlException`, `EncoderFallbackException` or
+`OperationalTemplateParseException` from anywhere else is an unexpected error (the generic 500). An endpoint that
+parses client XML answers the client's errors itself (template upload: the Application reports an unparsable OPT as
+`Invalid`, 400).
+
+## Deviations from the specification
+
+- `openehr-audit-details`: `committer.external_ref.id` must be a `HIER_OBJECT_ID` (a UID with an optional `::`
+  extension). The RM types `PARTY_REF.id` as `OBJECT_ID`, which also admits `GENERIC_ID` and the other subtypes; any
+  other id is 400.
+- `GET /definition/template/adl1.4`: the optional query parameters `template_id`, `concept`, `version`, `offset`,
+  and `fetch` are ignored. The spec's default of returning only the latest version of each template when `version`
+  is absent is not applied either; every stored template is returned (see [Definition endpoints](#definition-endpoints)).
+- EHR API representations other than canonical JSON (canonical XML, `application/openehr.wt.flat+json`,
+  `application/openehr.wt.structured+json`) are not supported: 406 for `Accept`, 415 for a request body.
+- The EHR resource omits `ehr_access`, which the RM makes mandatory: this server has no EHR_ACCESS. The RM's optional
+  `contributions`, `compositions`, `directory` and `folders` are not in the spec's schema and are omitted too.
+- `return=identifier` answers `{"uid": "..."}`, the spec's `Identifier` schema (and the overview's "Prefer only
+  identifier"), for every EHR API write but a composition `DELETE` (always 204, no body): the EHR id for an EHR create,
+  the contribution uid for a contribution commit, the new version uid otherwise (EHR_STATUS update, composition create
+  and update).
+- A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists
+  only 200 and 404: it is a malformed request URL, which the spec's 400 covers.
+- The `openehr-item-tag` and `openehr-version-item-tag` headers and the `/tags` routes are not supported; the item-tag
+  request headers are ignored. `/directory` is not mapped.
+- `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
+  than accepted, since the server keeps neither. A version's attributes are the spec's UPDATE_VERSION ones, also under
+  `_type: ORIGINAL_VERSION`: the ORIGINAL_VERSION-only `uid`, `contribution` and `other_input_version_uids` are 400.
+  The spec marks `lifecycle_state`, `commit_audit` and each audit's `change_type` and `committer` required; absent, they
+  take the Application's defaults (lifecycle `532`, committer `DefaultCommitterName`, contribution change type `249`),
+  except a version's change type, which decides the operation and is 400 when absent. A client `system_id` is
+  validated, then replaced by the tenant's (the spec: "when provided, it will be validated").
+- `GET /ehr/{ehr_id}` and `GET /ehr?subject_id=...` answer without `ETag` or `Last-Modified`, as their spec responses
+  define none.
+- The VERSIONED_COMPOSITION, VERSIONED_EHR_STATUS and REVISION_HISTORY reads (`versioned_*/{...}` and
+  `.../revision_history`) answer without `ETag` or `Last-Modified` either: their spec responses (`200_VERSIONED_*`,
+  `200_REVISION_HISTORY`) define only `Content-Type`. The ORIGINAL_VERSION reads (`.../version[/{version_uid}]`) carry
+  both.
+- A deleted ORIGINAL_VERSION (lifecycle state `523`) omits `data`, which the spec's `UMOriginalVersionOfComposition`
+  schema lists as required. The RM's `ORIGINAL_VERSION.data` may be empty, and the Application contract
+  (`VersionView.IsDeleted`: a deletion has no content) decides; a client must not expect `data` on a deleted version.
+- `POST /query/aql`: `ehr_id` is not a body attribute (the spec's `AdhocQueryExecute` has `q`, `offset`, `fetch` and
+  `query_parameters` only), so it is 400 like any unknown attribute; the spec's query docs give `ehr_id` to every
+  query request as a query parameter or the `openehr-ehr-id` header, which both endpoints read.
+- `GET /query/aql`: parameter values are strings (the query string has no types); `q`, `offset`, `fetch` and
+  `ehr_id` cannot be AQL parameter names there; and keys are compared case-insensitively, as ASP.NET Core's query
+  collection does, so `Q` is `q` and two keys differing only in case are one parameter given twice (400).
+- The query `200` carries no `ETag` (the spec's `200_Query` describes one identifying the RESULT_SET; results are not
+  cached or addressable). A query the SQL command timeout stops is not the spec's `408`: the executor reports no
+  timeout outcome, so it is the generic 500 (follow-up in the data layer).
+- `_schema_version` is `1.1.0`, the implemented ITS-REST release; the spec fixes no value (its example has `1.0.0`).
+
+## Known limitations
+
+- **Serialized RESULT_SETs are held while slow clients read them (F109).** A `200` from `/query/aql` is written whole
+  into pooled buffers before it is sent (`AqlResultSetContent`: a cell that cannot be written fails before anything is
+  sent, and the body gives `Content-Length`), and those buffers, with the executor's rows, are held until the client
+  has read the response. The executor's admission limits (`OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries` and
+  `MaxConcurrentQueriesPerTenant`) cover running the query only: the lease is released when the rows are returned,
+  before the answer is written. So many concurrent clients that read slowly can each hold a multiple of
+  `OpenEhr:Storage:SqlServer:Aql:MaxResultBytes` (the rows and their serialized JSON) at once, bounded by the server's
+  connection and request limits rather than by the AQL settings. Kestrel's minimum response data rate (by default 240
+  bytes per second after a 5 second grace period) drops a reader that stalls, not one that reads just above it. Keep
+  `MaxResultBytes` modest and bound connections at the server or a reverse proxy. Streaming the RESULT_SET, or holding
+  admission until it is written, is future work; no code addresses this yet.

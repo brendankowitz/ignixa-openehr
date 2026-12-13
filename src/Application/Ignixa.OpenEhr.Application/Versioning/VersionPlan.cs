@@ -194,7 +194,7 @@ internal sealed record VersionPlan(
             _ => null,
         };
         string type = data is EhrStatus ? "EHR_STATUS" : "COMPOSITION";
-        return Guid.TryParse(objectId, out Guid named) && (target is null || named == target)
+        return UuidText.TryParse(objectId, out Guid named) && (target is null || named == target)
             ? null
             : $"{type}.uid does not name the versioned object being updated.";
     }
@@ -336,7 +336,7 @@ internal sealed record VersionPlan(
             return null;
         }
 
-        bool namesObject = Guid.TryParse(parsed.ObjectIdPart, out Guid objectUid);
+        bool namesObject = UuidText.TryParse(parsed.ObjectIdPart, out Guid objectUid);
         target = namesObject ? objectUid : null;
         if (parsed.IsBranch)
         {

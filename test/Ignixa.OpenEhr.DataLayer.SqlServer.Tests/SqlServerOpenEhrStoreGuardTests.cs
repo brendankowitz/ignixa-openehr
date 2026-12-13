@@ -98,6 +98,39 @@ public sealed class SqlServerOpenEhrStoreGuardTests
         _resolverCalls.ShouldBe(0);
     }
 
+    // The malformed-selector check comes first, as it does for an uncancelled token: a malformed selector is the caller's
+    // error whatever the token says.
+    [Fact]
+    public async Task GivenCanceledTokenAndMalformedVersionSelector_WhenGettingAVersion_ThenItStillThrowsArgumentException()
+    {
+        SqlServerOpenEhrStore store = CreateStore();
+        var selector = new ObjectVersionId { Value = $"{Guid.NewGuid():D}::test-system" };
+
+        Task task = store.GetVersionAsync(Tenant, Guid.NewGuid(), selector, new CancellationToken(canceled: true));
+
+        (await Should.ThrowAsync<ArgumentException>(task)).ParamName.ShouldBe("versionUid");
+        _resolverCalls.ShouldBe(0);
+    }
+
+    // A selector whose object id is not a lower-case D-form UUID names no stored object, which the store answers without
+    // a database call; a canceled token still wins over that answer.
+    [Theory]
+    [InlineData("not-a-guid")]
+    [InlineData("0F8FAD5B-D9CB-469F-A165-70867728950E")]
+    public async Task GivenCanceledTokenAndNonCanonicalObjectId_WhenGettingAVersion_ThenItIsCanceledWithoutResolvingAConnection(string objectId)
+    {
+        SqlServerOpenEhrStore store = CreateStore();
+        ObjectVersionId selector = ObjectVersionId.Create(objectId, StoreTestRm.SystemId, 1);
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        Exception? failure = await Record.ExceptionAsync(
+            () => store.GetVersionAsync(Tenant, Guid.NewGuid(), selector, cancellation.Token));
+
+        failure.ShouldBeAssignableTo<OperationCanceledException>()!.CancellationToken.ShouldBe(cancellation.Token);
+        _resolverCalls.ShouldBe(0);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

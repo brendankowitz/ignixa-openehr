@@ -86,6 +86,28 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
+    public async Task GivenCompositionWithInvalidNodeId_WhenCommitted_ThenTheNodeIndexFailureSurfacesAndNoRowIsKept()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        VersionWrite composition = TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(0));
+        composition.Data.ShouldBeOfType<Composition>().Content =
+            [new Section { Name = new DvText { Value = "Section" }, ArchetypeNodeId = "at0001]/x[at0002" }];
+        ContributionWrite write = TestWrites.Contribution(
+            ehrId,
+            TestRm.At(0),
+            [TestWrites.CreateEhrStatusVersion(Guid.NewGuid(), new SubjectKey("patients", "bad-node-id"), TestRm.At(0)), composition],
+            new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(0)));
+
+        InvalidOperationException failure = await Should.ThrowAsync<InvalidOperationException>(
+            () => store.CommitAsync(Tenant, write, null, CancellationToken.None));
+
+        failure.Message.ShouldContain("archetype_node_id");
+        (await CountRowsAsync(database, Tenant)).Where(table => table.Rows != 0).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
     public async Task GivenCompositionCreatedUpdatedAndDeleted_WhenCommitted_ThenEachLiveVersionHasNodeRowsFromItsStoredJsonAndNothingElseHasAny()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
@@ -244,6 +266,7 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
 
         ShouldBeFixed(
             failure, "The associated versioned object must belong to the contribution or its EHR.", ehrId, compositionUid, strayUid);
+        failure.ParamName.ShouldBe("ingestion");
     }
 
     [SqlServerFact]

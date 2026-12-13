@@ -3,16 +3,73 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Data.Common;
+using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Templates;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Ignixa.OpenEhr.Api.Tests.Errors;
 
 public sealed class OpenEhrExceptionMiddlewareTests
 {
+    private const string SecretUser = "kiteZq7user";
+    private const string ProviderMessage = $"Cannot open database \"ZqDbSecret\" requested by the login. Login failed for user '{SecretUser}'.";
+
+    public static TheoryData<Exception> StoredTemplateFailures => new()
+    {
+        UnparseableStoredTemplate(),
+        UnencodableStoredTemplate(),
+    };
+
+    // Only the stored-template exceptions get the stored-template answer: an XML, encoder or OPT parse failure from
+    // anywhere else is no evidence of a broken stored template, so it is an unexpected error like any other.
+    public static TheoryData<Exception> OtherXmlFailures => new()
+    {
+        ParseFailure(),
+        new System.Xml.XmlException("secret-detail <concept>Vital</concept>", null, 3, 7),
+        new System.Text.EncoderFallbackException("secret-detail"),
+    };
+
+    [Theory]
+    [MemberData(nameof(StoredTemplateFailures))]
+    public async Task GivenAStoredTemplateThatNoLongerReads_WhenItEscapesAHandler_ThenAFixed500AndAnErrorLog(Exception failure)
+    {
+        DefaultHttpContext context = CreateContext();
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        ReadBody(context).ShouldBe("""{"message":"A stored template could not be read. Trace id: trace-123","code":500,"errors":[]}""");
+        logger.Levels.ShouldContain(LogLevel.Error);
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherXmlFailures))]
+    public async Task GivenAnXmlFailureThatIsNotAStoredTemplate_WhenItEscapesAHandler_ThenTheGeneric500(Exception failure)
+    {
+        DefaultHttpContext context = CreateContext();
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        ReadBody(context).ShouldBe("""{"message":"An unexpected error occurred. Trace id: trace-123","code":500,"errors":[]}""");
+        logger.Levels.ShouldContain(LogLevel.Error);
+    }
+
     [Fact]
     public async Task GivenUnhandledException_WhenInvoked_ThenWrites500WithTraceIdAndNoDetails()
     {
@@ -126,6 +183,108 @@ public sealed class OpenEhrExceptionMiddlewareTests
         thrown.Message.ShouldBe("late failure");
     }
 
+    // A provider's message can name the login, database or server, as can the messages of exceptions wrapping it. None
+    // reaches the log or the body: the log line is fixed, with the trace id, the type of every exception in the chain
+    // (inner and aggregated ones included, outermost first) and the database exceptions' error codes.
+    public static TheoryData<Exception, string, string> DatabaseFailures => new()
+    {
+        { new ProviderException(18456), typeof(ProviderException).FullName!, "18456" },
+        {
+            new ProviderException(18456, new InvalidOperationException(ProviderMessage)),
+            $"{typeof(ProviderException).FullName}, System.InvalidOperationException",
+            "18456"
+        },
+        {
+            new InvalidOperationException(ProviderMessage, new ProviderException(4060)),
+            $"System.InvalidOperationException, {typeof(ProviderException).FullName}",
+            "4060"
+        },
+        {
+            new AggregateException(ProviderMessage, new ProviderException(53), new InvalidOperationException(ProviderMessage, new ProviderException(4060))),
+            $"System.AggregateException, {typeof(ProviderException).FullName}, System.InvalidOperationException, {typeof(ProviderException).FullName}",
+            "53, 4060"
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(DatabaseFailures))]
+    public async Task GivenADatabaseFailure_WhenItEscapesAHandler_ThenTheGeneric500AndAFixedLogLineWithoutItsText(
+        Exception failure, string exceptionTypes, string errorNumbers)
+    {
+        DefaultHttpContext context = CreateContext();
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        ReadBody(context).ShouldBe("""{"message":"An unexpected error occurred. Trace id: trace-123","code":500,"errors":[]}""");
+        logger.Entries.ShouldHaveSingleItem().ShouldBe((
+            LogLevel.Error,
+            $"A database operation failed; trace id trace-123. Exception types: {exceptionTypes}. Database error numbers: {errorNumbers}.",
+            (Exception?)null));
+    }
+
+    // A provider that keeps its numbers outside DbException.ErrorCode (SqlClient) supplies them through the host's describer.
+    [Fact]
+    public async Task GivenADatabaseErrorDescriber_WhenADatabaseFailureEscapes_ThenTheLogLineHasItsNumbers()
+    {
+        DefaultHttpContext context = CreateContext();
+        var logger = new RecordingLogger();
+        IDatabaseErrorDescriber describer = Substitute.For<IDatabaseErrorDescriber>();
+        describer.ErrorNumbers(Arg.Any<DbException>()).Returns([18456, 4060]);
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw new ProviderException(-2146232060), logger, describer);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        logger.Entries.ShouldHaveSingleItem().Message.ShouldBe(
+            $"A database operation failed; trace id trace-123. Exception types: {typeof(ProviderException).FullName}. Database error numbers: 18456, 4060.");
+    }
+
+    // Rethrown as itself, the failure would be logged with its text by the server; it is replaced by an exception of fixed
+    // text and no inner exception, which still aborts the started response.
+    [Fact]
+    public async Task GivenResponseAlreadyStarted_WhenADatabaseFailureEscapes_ThenAFixedExceptionIsThrownAndLogged()
+    {
+        DefaultHttpContext context = CreateContext();
+        context.Features.Set<IHttpResponseFeature>(new StartedResponseFeature());
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw new ProviderException(18456, new InvalidOperationException(ProviderMessage)), logger);
+
+        InvalidOperationException thrown = await Should.ThrowAsync<InvalidOperationException>(() => middleware.InvokeAsync(context));
+
+        thrown.Message.ShouldBe("A database operation failed after the response started; trace id trace-123.");
+        thrown.InnerException.ShouldBeNull();
+        logger.Entries.ShouldHaveSingleItem().ShouldBe((
+            LogLevel.Error,
+            $"A database operation failed after the response started; trace id trace-123. Exception types: {typeof(ProviderException).FullName}, System.InvalidOperationException. Database error numbers: 18456.",
+            (Exception?)null));
+    }
+
+    // A client that has gone away gets no body and no Error entry, as for any failure; the failure still does not leave
+    // as itself, but as a cancellation of the request without it.
+    [Fact]
+    public async Task GivenADatabaseFailureAfterClientAbort_WhenInvoked_ThenACancellationWithoutItPropagatesAndNothingIsLoggedAtError()
+    {
+        DefaultHttpContext context = CreateContext();
+        using var cts = new CancellationTokenSource();
+        context.RequestAborted = cts.Token;
+        await cts.CancelAsync();
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw new ProviderException(18456), logger);
+
+        OperationCanceledException thrown = await Should.ThrowAsync<OperationCanceledException>(() => middleware.InvokeAsync(context));
+
+        thrown.ToString().ShouldNotContain(SecretUser, Case.Insensitive);
+        thrown.InnerException.ShouldBeNull();
+        thrown.CancellationToken.ShouldBe(cts.Token);
+        context.Response.Body.Length.ShouldBe(0);
+        logger.Levels.ShouldNotContain(LogLevel.Error);
+        logger.Levels.ShouldNotContain(LogLevel.Critical);
+        logger.Entries.ShouldAllBe(entry => !entry.Message.Contains(SecretUser, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static DefaultHttpContext CreateContext()
     {
         var context = new DefaultHttpContext { TraceIdentifier = "trace-123" };
@@ -133,6 +292,28 @@ public sealed class OpenEhrExceptionMiddlewareTests
 
         return context;
     }
+
+    // The exception's constructor is internal to the parser, so one is obtained the way a stored OPT would produce it.
+    private static OperationalTemplateParseException ParseFailure()
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("<template xmlns=\"http://schemas.openehr.org/v1\"><secret-detail/></template>"));
+
+        return Should.Throw<OperationalTemplateParseException>(() => OperationalTemplateParser.Parse(stream));
+    }
+
+    // The catalog is the only producer of this exception: it is obtained from a store holding text that is not XML.
+    private static StoredTemplateUnparseableException UnparseableStoredTemplate()
+    {
+        ITemplateStore store = Substitute.For<ITemplateStore>();
+        store.GetAsync(Arg.Any<TenantId>(), "broken", Arg.Any<CancellationToken>())
+            .Returns(new TemplateRecord("broken", "<template><secret-detail>", "c", "a", DateTimeOffset.UnixEpoch));
+        var catalog = new TemplateCatalog(store, new OpenEhrApplicationOptions());
+
+        return Should.Throw<StoredTemplateUnparseableException>(() => catalog.GetAsync(new TenantId(1), "broken", CancellationToken.None));
+    }
+
+    private static StoredTemplateUnencodableException UnencodableStoredTemplate() =>
+        Should.Throw<StoredTemplateUnencodableException>(() => TemplateXmlEncoding.Encode("<template>secret-detail\uD800</template>"));
 
     private static string ReadBody(DefaultHttpContext context)
     {
@@ -146,13 +327,24 @@ public sealed class OpenEhrExceptionMiddlewareTests
     {
         public List<LogLevel> Levels { get; } = [];
 
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
             Levels.Add(logLevel);
+            Entries.Add((logLevel, formatter(state, exception), exception));
+        }
+    }
+
+    // A provider exception whose message, like SqlClient's, names the login and the database.
+    private sealed class ProviderException(int errorCode, Exception? inner = null) : DbException(ProviderMessage, inner)
+    {
+        public override int ErrorCode => errorCode;
     }
 
     private sealed class StartedResponseFeature : HttpResponseFeature

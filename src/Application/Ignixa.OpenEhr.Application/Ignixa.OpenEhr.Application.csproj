@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Ignixa.OpenEhr.Domain\Ignixa.OpenEhr.Domain.csproj" />
+    <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Aql\Ignixa.OpenEhr.Aql.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Templates\Ignixa.OpenEhr.Templates.csproj" />

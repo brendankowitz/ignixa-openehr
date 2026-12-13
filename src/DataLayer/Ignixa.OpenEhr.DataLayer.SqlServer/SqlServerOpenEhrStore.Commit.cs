@@ -177,9 +177,12 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
             tenantId,
             async (transaction, ct) =>
             {
-                if (association is not null)
+                if (association is not null
+                    && !await AssociationTargetExistsAsync(transaction, tenantId, contribution, association, ct))
                 {
-                    await ValidateAssociationTargetAsync(transaction, tenantId, contribution, association, ct);
+                    // A programmer error, so it throws rather than returning a typed failure.
+                    throw new ArgumentException(
+                        "The associated versioned object must belong to the contribution or its EHR.", nameof(ingestion));
                 }
 
                 CommitResult? failure = await CheckContributionAsync(transaction, tenantId, contribution, versions, ct);
@@ -208,8 +211,7 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
             cancellationToken);
     }
 
-    // A programmer error, so it throws rather than returning a typed failure.
-    private static async Task ValidateAssociationTargetAsync(
+    private static async Task<bool> AssociationTargetExistsAsync(
         SqlTransaction transaction,
         TenantId tenantId,
         ContributionWrite contribution,
@@ -217,20 +219,14 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         CancellationToken cancellationToken)
     {
         bool inContribution = contribution.Versions.Any(v => v.VersionedObjectUid == association.VersionedObjectUid);
-        if (inContribution
+        return inContribution
             || await ExistsAsync(
                 transaction,
                 tenantId,
                 SelectVersionedObjectSql,
                 cancellationToken,
                 SqlParameters.UniqueIdentifier("@ehrId", contribution.EhrId),
-                SqlParameters.UniqueIdentifier("@objectUid", association.VersionedObjectUid)))
-        {
-            return;
-        }
-
-        throw new ArgumentException(
-            "The associated versioned object must belong to the contribution or its EHR.", nameof(association));
+                SqlParameters.UniqueIdentifier("@objectUid", association.VersionedObjectUid));
     }
 
     /// <summary>

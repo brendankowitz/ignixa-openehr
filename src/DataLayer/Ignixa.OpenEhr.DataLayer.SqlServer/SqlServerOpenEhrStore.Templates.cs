@@ -45,6 +45,13 @@ public sealed partial class SqlServerOpenEhrStore
 
     private const string SelectTemplateSql = SelectTemplateColumns + " AND " + TemplateIdMatches + ";";
 
+    private const string SelectTemplateSummariesSql =
+        """
+        SELECT TemplateId, Concept, ArchetypeId, CreatedTimestamp
+        FROM dbo.Template
+        WHERE TenantId = @tenantId;
+        """;
+
     /// <inheritdoc />
     public async Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken)
     {
@@ -89,6 +96,16 @@ public sealed partial class SqlServerOpenEhrStore
         return templates;
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken)
+    {
+        List<TemplateSummary> summaries = await QueryListAsync(
+            tenantId, SelectTemplateSummariesSql, ReadTemplateSummary, cancellationToken);
+        // Match ListAsync's UTF-16 ordering; SQL comparisons pad shorter strings with spaces.
+        summaries.Sort(static (left, right) => string.CompareOrdinal(left.TemplateId, right.TemplateId));
+        return summaries;
+    }
+
     private static TemplateRecord ReadTemplate(SqlDataReader reader) =>
         new(
             reader.GetString(0),
@@ -96,4 +113,11 @@ public sealed partial class SqlServerOpenEhrStore
             reader.GetNullableString(2),
             reader.GetNullableString(3),
             reader.GetUtcDateTimeOffset(4));
+
+    private static TemplateSummary ReadTemplateSummary(SqlDataReader reader) =>
+        new(
+            reader.GetString(0),
+            reader.GetNullableString(1),
+            reader.GetNullableString(2),
+            reader.GetUtcDateTimeOffset(3));
 }
