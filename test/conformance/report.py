@@ -13,7 +13,7 @@ from pathlib import Path
 
 from errors import ConformanceError
 from named_exceptions import NamedException, check_tests_exist
-from robot_results import load_execution_result, passed_through_pass_execution, relative_source
+from robot_results import load_execution_result, not_run_steps, passed_through_pass_execution, relative_source
 
 SCHEMA_VERSION = "1.0"
 MAX_MESSAGE_LENGTH = 300
@@ -75,6 +75,7 @@ class CollectedTest:
     status: str
     message: str
     vacuous: bool  # passed through `Pass Execution` in its body (see robot_results.passed_through_pass_execution)
+    not_run: tuple[str, ...] = ()  # keywords recorded as NOT RUN, in execution order (robot_results.not_run_steps)
 
 
 @dataclass(frozen=True)
@@ -326,6 +327,7 @@ def _collect(suite, root: Path, vendor_robot_path: str, collected: list[Collecte
                 status=test.status,
                 message=_failure_message(test.message),
                 vacuous=test.status == "PASS" and passed_through_pass_execution(test),
+                not_run=tuple(not_run_steps(test)),
             )
         )
     for child in suite.suites:
@@ -384,6 +386,8 @@ def _exception_entry(exception: NamedException, stale_tests: list[str]) -> dict:
     }
     if stale_tests:
         entry["staleTests"] = stale_tests
+    if exception.evidence:
+        entry["evidence"] = exception.evidence
     if not exception.approved:
         entry["pending"] = True
     return entry
@@ -501,6 +505,10 @@ def _named_exception_lines(exceptions: list[dict]) -> list[str]:
         lines += [
             f"- Reason: {exception['reason']}",
             f"- Reference: {exception['reference']}",
+        ]
+        if exception.get("evidence"):
+            lines.append(f"- Evidence: `{exception['evidence']}` (steps not run per test; checked against every run)")
+        lines += [
             f"- Tests: {len(exception['tests'])}" if exception["tests"] else "- Tests: applies to the whole run",
         ]
         lines += [f"  - `{test}`" for test in exception["tests"]]

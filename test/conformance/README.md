@@ -50,6 +50,7 @@ or named exceptions, a `--loglevel` above INFO, staged path too long).
 | `--keep-work` | Keep the staged `robot/` tree. By default it is deleted after the report is written; `results/` (logs, `output.xml`), `server.log` and `run.json` always stay. |
 | `--report-only <stage dir>` | Rebuild the report from an existing run directory without starting anything. Use it to iterate on named exceptions. |
 | `--variant <run dir>` | Only with `--report-only` (repeatable): add another completed run of the same server commit, for example SQL Server with AQL on, as a labelled variant run; see "Variant runs". |
+| `--write-evidence <exception id>` | Only with `--report-only <run dir>` (and without `--variant`): regenerate that named exception's NOT RUN evidence file from the run; no report is written. See "Named exceptions". |
 | `--loglevel <level>` | Robot log level (default `DEBUG`). Only `TRACE`, `DEBUG` or `INFO` (optionally `LEVEL:DEFAULT`) are accepted; anything above INFO (`WARN`, `ERROR`, `NONE`) stops the run with exit code 2, because vacuous-pass detection and the tenant evidence read messages Robot records only at INFO or lower. |
 | `--config <file>` | Alternative runner configuration (default `conformance.json`). |
 
@@ -294,6 +295,16 @@ A failing test that is expected, with a reason, is listed in `named-exceptions.j
   three "NOT APPLICABLE FOR ADL 1.4" placeholders. (`Pass Execution If` is recognised by the message it logs at level
   INFO, which is why the runner refuses a `--loglevel` above INFO.)
 - Iterate with `python test/conformance/run_cnf.py --report-only test/conformance/.work/<run-id>`.
+- An exception may carry `evidence`, a repository-relative path to a NOT RUN evidence file
+  `{test id: [steps not run]}`: for each listed test, the full names of every keyword Robot recorded with status
+  `NOT RUN`, at any depth, in execution order (setup, body, teardown; each keyword's body before the next step),
+  repeats kept, arguments never included. It is generated mechanically from `output.xml` with
+  `python test/conformance/run_cnf.py --report-only <run dir> --write-evidence <exception id>` (no report is written).
+  Every run and every `--report-only` (variants included) compares each listed test's NOT RUN steps with the recorded
+  ones; any difference, a listed test missing from the file or a test in the file that the exception does not list,
+  exits 2 naming the exception and test. NE-013 uses `evidence/ne-013-not-run.json`: after the 409 template re-upload
+  aborts each test, it lists every step that never ran (for the time-zone tests that includes the teardown `restart
+  SUT` database steps, which `Delete All Templates` skips with `CONTROL_MODE=NONE`).
 
 ## Compatibility settings
 

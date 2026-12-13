@@ -15,6 +15,7 @@ from robot.version import get_version as robot_version
 from adaptations import build_adaptations, count_prerun_removals
 from conformance_config import RunnerConfig, apply_overrides, build_server_environment, load_config, parse_compat_overrides
 from errors import ConformanceError
+from evidence import check_not_run_evidence, not_run_evidence, write_not_run_evidence
 from layout_shim import ShimPlan, apply_layout_shim, plan_layout_shim
 from named_exceptions import NamedException, exception_tests_not_run, load_named_exceptions
 from report import (
@@ -61,8 +62,12 @@ def execute(args: argparse.Namespace) -> int:
     check_log_level(args.loglevel)
     if args.variant and not args.report_only:
         raise ConformanceError("--variant is valid only together with --report-only <primary run directory>.")
+    if args.write_evidence and (not args.report_only or args.variant):
+        raise ConformanceError("--write-evidence is valid only together with --report-only <run directory>, without --variant.")
     config = _effective_config(args)
     exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions)
+    if args.write_evidence:
+        return _write_evidence(Path(args.report_only).resolve(), args.write_evidence, exceptions)
     if args.report_only:
         stage = Path(args.report_only).resolve()
     else:
@@ -240,9 +245,22 @@ def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions:
     """The report from run.json and the Robot results. Only named exceptions and the suite list come from now.
 
     Every recorded suite must have an output.xml whose test ids are exactly the inventory recorded in run.json at run
-    time (so it works after robot/ is deleted); anything else is not evidence (exit 2), checked before any report is
-    written.
+    time (so it works after robot/ is deleted), and every named exception with evidence must match the run's NOT RUN
+    steps; anything else is not evidence (exit 2), checked before any report is written.
     """
+    suites = _collect_suites(metadata, stage)
+    report = assemble_report(
+        report_input_from_metadata(metadata, suites),
+        exceptions,
+        configured_suites={suite.id for suite in config.suites},
+        suites_in_run=set(suite_ids(metadata)),
+    )
+    tests = {test.id: test for _, _, suite_tests in suites for test in suite_tests}
+    check_not_run_evidence(exceptions, tests, set(suite_ids(metadata)), REPO_ROOT)
+    return report
+
+
+def _collect_suites(metadata: dict, stage: Path) -> list[tuple[str, str, list[CollectedTest]]]:
     vendor_robot = f"{metadata['cnf']['vendorPath']}/robot"
     suites: list[tuple[str, str, list[CollectedTest]]] = []
     for suite in metadata["suites"]:
@@ -252,12 +270,21 @@ def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions:
             raise ConformanceError(f"{output} has no test results for suite {suite['id']}; the run is incomplete.")
         compare_test_ids(suite["id"], suite["tests"], [test.id for test in tests], "the inventory recorded in run.json")
         suites.append((suite["id"], suite["title"], tests))
-    return assemble_report(
-        report_input_from_metadata(metadata, suites),
-        exceptions,
-        configured_suites={suite.id for suite in config.suites},
-        suites_in_run=set(suite_ids(metadata)),
-    )
+    return suites
+
+
+def _write_evidence(stage: Path, exception_id: str, exceptions: list[NamedException]) -> int:
+    """--write-evidence: regenerate one exception's NOT RUN evidence file from a validated run; no report."""
+    exception = next((e for e in exceptions if e.id == exception_id), None)
+    if exception is None:
+        raise ConformanceError(f"--write-evidence: no named exception {exception_id}.")
+    if exception.evidence is None:
+        raise ConformanceError(f"--write-evidence: named exception {exception_id} has no 'evidence' path.")
+    suites = _collect_suites(load_run_metadata(stage / RUN_METADATA), stage)
+    document = not_run_evidence(exception, {test.id: test for _, _, tests in suites for test in tests})
+    write_not_run_evidence(REPO_ROOT / exception.evidence, document)
+    _announce(f"Wrote {exception.evidence}: {len(document)} tests, {sum(len(s) for s in document.values())} steps not run")
+    return EXIT_OK
 
 
 def _server_commit() -> str:

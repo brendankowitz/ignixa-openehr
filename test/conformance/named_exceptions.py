@@ -24,6 +24,8 @@ class NamedException:
     reference: str
     approval: str
     tests: tuple[str, ...]
+    # Repo-relative path of a NOT RUN evidence file ({test id: [steps not run]}), checked against every run.
+    evidence: str | None = None
 
     @property
     def approved(self) -> bool:
@@ -111,7 +113,28 @@ def _parse_entry(entry: object, index: int) -> NamedException:
         reference=_required_text(entry, "reference", label),
         approval=approval,
         tests=_parse_tests(entry.get("tests"), label, allow_empty=category == "sut-configuration"),
+        evidence=_parse_evidence(entry, label),
     )
+
+
+def _parse_evidence(entry: dict, label: str) -> str | None:
+    """An optional repo-relative POSIX path to a .json evidence file, never outside the repository."""
+    if "evidence" not in entry:
+        return None
+    value = entry["evidence"]
+    parts = value.split("/") if isinstance(value, str) else []
+    if (
+        not isinstance(value, str)
+        or not value.endswith(".json")
+        or value.startswith("/")
+        or "\\" in value
+        or ":" in value
+        or any(part in ("", ".", "..") for part in parts)
+    ):
+        raise ConformanceError(
+            f"Named exception {label}: 'evidence' must be a repository-relative POSIX path to a .json file."
+        )
+    return value
 
 
 def _required_text(entry: dict, key: str, label: str) -> str:

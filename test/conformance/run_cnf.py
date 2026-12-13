@@ -42,6 +42,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--variant", action="append", default=[], metavar="RUN_DIR",
         help="with --report-only: add this run directory as a labelled variant run (repeatable)",
     )
+    parser.add_argument(
+        "--write-evidence", metavar="EXCEPTION_ID",
+        help="with --report-only: regenerate this named exception's NOT RUN evidence file from the run (no report)",
+    )
     parser.add_argument("--loglevel", default="DEBUG", help="Robot log level (default DEBUG)")
     return parser.parse_args(argv)
 

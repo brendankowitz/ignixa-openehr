@@ -15,13 +15,16 @@ CHECKS_PASS = [
 ]
 
 
-def stage_dir(tmp_path: Path, name: str, statuses: dict[str, str], **overrides) -> Path:
-    """A completed run directory (robot/ deleted) for suite I_EHR_SERVICE with tests of the given Robot statuses."""
+def stage_dir(tmp_path: Path, name: str, statuses: dict[str, str], suite_text: str | None = None, **overrides) -> Path:
+    """A completed run directory (robot/ deleted) for suite I_EHR_SERVICE with tests of the given Robot statuses.
+
+    `suite_text` replaces the generated a.robot; its test names must be the keys of `statuses`.
+    """
     stage = tmp_path / name
     suite_dir = stage / "robot" / "I_EHR_SERVICE"
     suite_dir.mkdir(parents=True)
     body = "".join(f"{test}\n    {'Log    ok' if status == 'PASS' else 'Fail    400 != 201'}\n" for test, status in statuses.items())
-    (suite_dir / "a.robot").write_text(f"*** Test Cases ***\n{body}", encoding="utf-8")
+    (suite_dir / "a.robot").write_text(suite_text or f"*** Test Cases ***\n{body}", encoding="utf-8")
     robot_run(
         str(suite_dir), output=str(stage / "results" / "I_EHR_SERVICE" / "output.xml"), log="NONE", report="NONE",
         stdout=None, stderr=None,

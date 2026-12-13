@@ -43,6 +43,38 @@ def relative_source(suite, root: Path) -> str:
         raise ConformanceError(f"Suite source {suite.source} is outside the staged robot tree {root}.") from error
 
 
+_KEYWORD_TYPES = frozenset({"KEYWORD", "SETUP", "TEARDOWN"})
+_NOT_RUN = "NOT RUN"
+
+
+def not_run_steps(test) -> list[str]:
+    """Full names (`library or resource.keyword`) of every keyword in the test with status NOT RUN, at any depth, in
+    execution order: setup, body, teardown, each keyword's own body before the next step. Repeats are kept, so the
+    list's order and counts are exactly the steps Robot recorded as not run (no arguments: they can carry data)."""
+    steps: list[str] = []
+    _collect_not_run(test, steps)
+    return steps
+
+
+def _collect_not_run(item, steps: list[str]) -> None:
+    for child in _execution_children(item):
+        if getattr(child, "type", None) in _KEYWORD_TYPES and child.status == _NOT_RUN:
+            steps.append(child.name)
+        _collect_not_run(child, steps)
+
+
+def _execution_children(item):
+    setup = getattr(item, "setup", None)
+    if setup:
+        yield setup
+    for child in getattr(item, "body", ()):
+        if getattr(child, "type", None) != "MESSAGE":
+            yield child
+    teardown = getattr(item, "teardown", None)
+    if teardown:
+        yield teardown
+
+
 def passed_through_pass_execution(test) -> bool:
     """True when the test's body (at any nesting depth) executed BuiltIn's `Pass Execution`, or a `Pass Execution If`
     whose condition held: the test ended there with PASS without exercising anything after it.

@@ -15,11 +15,11 @@ def named(id_: str, tests: tuple[str, ...], **overrides) -> NamedException:
     return NamedException(**fields)
 
 
-def collected(test_id: str, status: str, message: str = "", vacuous: bool = False) -> CollectedTest:
+def collected(test_id: str, status: str, message: str = "", vacuous: bool = False, not_run: tuple[str, ...] = ()) -> CollectedTest:
     name = test_id.split("::", 1)[1]
     return CollectedTest(
         id=test_id, name=name, file=f"{VENDOR}/{test_id.split('::', 1)[0]}", tags=["t"], status=status, message=message,
-        vacuous=vacuous,
+        vacuous=vacuous, not_run=not_run,
     )
 
 
