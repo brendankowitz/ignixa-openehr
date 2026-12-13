@@ -778,13 +778,13 @@ public sealed class ContributionEndpointsTests
         (await version.Content.ReadAsStringAsync()).ShouldNotContain(ClientContribution);
     }
 
-    // The two are ignored, so their value is never read: any JSON is accepted and none of it is kept.
+    // The two are read for their form only, then ignored: a well-formed value is accepted and none of it is kept.
     [Theory]
-    [InlineData("uid", "\"Zq7Secret\"")]
-    [InlineData("uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":7}")]
-    [InlineData("contribution", "5")]
+    [InlineData("uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"Zq7Secret::EMR_APP::1\"}")]
+    [InlineData("uid", "{\"value\":\"Zq7Secret::EMR_APP::2\"}")]
     [InlineData("contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}")]
-    public async Task GivenAVersionWithAnyClientUidOrContribution_WhenPosted_Then201AndTheValueIsNotKept(string name, string value)
+    [InlineData("contribution", "{\"_type\":\"OBJECT_REF\",\"id\":{\"_type\":\"GENERIC_ID\",\"value\":\"Zq7Secret\",\"scheme\":\"local\"},\"namespace\":\"EHR::COMMON\",\"type\":\"CONTRIBUTION\"}")]
+    public async Task GivenAWellFormedClientUidOrContributionOnAnOriginalVersion_WhenPosted_Then201AndTheValueIsNotKept(string name, string value)
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
@@ -806,6 +806,41 @@ public sealed class ContributionEndpointsTests
             HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_composition/{ObjectIdOf(versionUid)}/version/{versionUid}");
         await ShouldBeVersionAsync(stored, ContributionUid, "249", Contributions.Committer, description: null, "532");
         (await stored.Content.ReadAsStringAsync()).ShouldNotContain(Secret);
+    }
+
+    // Ignored is not unread: a value that is not a well-formed OBJECT_VERSION_ID or OBJECT_REF is refused, without the value.
+    // The value is spliced in as JSON text, so escapes such as a lone surrogate reach the server as written.
+    [Theory]
+    [InlineData("uid", "\"Zq7Secret\"", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid).")]
+    [InlineData("uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":7}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid/value).")]
+    [InlineData("uid", "{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid/_type).")]
+    [InlineData("uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"Zq7Secret\"}", "versions[0].uid is not a well-formed OBJECT_VERSION_ID.")]
+    [InlineData("uid", "{}", "versions[0].uid is not a well-formed OBJECT_VERSION_ID.")]
+    [InlineData("uid", "\"\\uD800\"", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid).")]
+    [InlineData("uid", "{\"value\":\"Zq7Secret\\uD800::EMR_APP::1\"}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid/value).")]
+    [InlineData("contribution", "5", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/contribution).")]
+    [InlineData("contribution", "{\"id\":{\"value\":\"Zq7Secret\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/contribution/id).")]
+    [InlineData("contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"},\"type\":\"CONTRIBUTION\"}", "versions[0].contribution is not a well-formed OBJECT_REF.")]
+    [InlineData("contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret!\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}", "versions[0].contribution is not a well-formed OBJECT_REF.")]
+    [InlineData("contribution", "{\"\\uD800\":[1,{\"x\":null}]}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/contribution).")]
+    public async Task GivenAMalformedClientUidOrContributionOnAnOriginalVersion_WhenPosted_Then400NamingTheFieldButNotTheValue(
+        string name, string value, string error)
+    {
+        const string Placeholder = "VALUE_PLACEHOLDER";
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject version = Contributions.Create(Compositions.Evaluation);
+        version["_type"] = "ORIGINAL_VERSION";
+        version[name] = Placeholder;
+        string body = Contributions.Body([version]).Replace($"\"{Placeholder}\"", value, StringComparison.Ordinal);
+        body.ShouldContain(value);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        string text = await response.Content.ReadAsStringAsync();
+        await ShouldBeInvalidAsync(response, error);
+        text.ShouldNotContain(Secret);
     }
 
     [Theory]

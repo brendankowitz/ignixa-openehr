@@ -38,8 +38,9 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// by the rule configured system ids follow (<see cref="ConfiguredSystemIdProvider"/>: a HIER_OBJECT_ID root with no
 /// <c>::</c> extension) and is then ignored, so another system's id is accepted (F44). A version's <c>signature</c> and
 /// non-empty <c>attestations</c> are refused: the server does not keep them, and dropping them would be silent. A
-/// version's ORIGINAL_VERSION <c>uid</c> and <c>contribution</c> are accepted with any value and ignored: the server
-/// assigns both (CNF fixtures send them), so nothing is lost. <c>other_input_version_uids</c> is not accepted.
+/// version's ORIGINAL_VERSION <c>uid</c> and <c>contribution</c> must be a well-formed OBJECT_VERSION_ID and OBJECT_REF
+/// (canonical JSON that <see cref="RmValidator.Validate"/> accepts) and are then ignored: the server assigns both (CNF
+/// fixtures send them), so nothing is lost. <c>other_input_version_uids</c> is not accepted.
 /// </para>
 /// <para>
 /// The first problem found, in document order of the spec's attributes, is the answer, once the number of versions is
@@ -62,8 +63,8 @@ internal sealed class ContributionRequest
     private static readonly string[] AuditTypes = ["UPDATE_AUDIT", "AUDIT_DETAILS"];
     private static readonly string[] ContributionAttributes = ["uid", "versions", "audit"];
 
-    // uid and contribution are ORIGINAL_VERSION attributes the server assigns: accepted, never read, so a client value
-    // (whatever its JSON) cannot reach the committed version or the response.
+    // uid and contribution are ORIGINAL_VERSION attributes the server assigns: read for their form only, then dropped, so
+    // a client value cannot reach the committed version or the response.
     private static readonly string[] VersionAttributes =
         ["preceding_version_uid", "lifecycle_state", "data", "commit_audit", "signature", "attestations", "uid", "contribution"];
     private static readonly string[] AuditAttributes = ["system_id", "time_committed", "change_type", "description", "committer"];
@@ -278,6 +279,12 @@ internal sealed class ContributionRequest
                 }
             }
 
+            if (!ServerAssigned<ObjectVersionId>(attributes, "uid", path, field, "OBJECT_VERSION_ID")
+                || !ServerAssigned<ObjectRef>(attributes, "contribution", path, field, "OBJECT_REF"))
+            {
+                return null;
+            }
+
             ObjectVersionId? precedingVersionUid = null;
             DvCodedText? lifecycleState = null;
             Locatable? data = null;
@@ -458,6 +465,27 @@ internal sealed class ContributionRequest
             value = Rm<T>(element, $"{path}.{name}");
 
             return value is not null;
+        }
+
+        // Reads a value the server assigns itself for its form only, then drops it: when present it must be canonical JSON
+        // for a T that RmValidator finds valid (mandatory attributes, BASE lexical forms of its ids); false (with the
+        // problem) otherwise.
+        private bool ServerAssigned<T>(Dictionary<string, JsonElement> attributes, string name, string path, string field, string rmType)
+            where T : class
+        {
+            T? value = null;
+            if (!Optional(attributes, name, path, ref value))
+            {
+                return false;
+            }
+
+            if (value is not null && RmValidator.Validate(value).Count > 0)
+            {
+                Fail(Invalid($"{field}.{name} is not a well-formed {rmType}."));
+                return false;
+            }
+
+            return true;
         }
 
         private T? Rm<T>(JsonElement element, string path)
