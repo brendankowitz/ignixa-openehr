@@ -32,7 +32,8 @@ namespace Ignixa.OpenEhr.Application;
 /// a contribution version whose change type is invalid is not examined further for its audit or content. A detected
 /// request error (a malformed uid or precondition, invalid audit input, a duplicate target in a contribution, a missing
 /// version, a contribution version create or update without content (an EHR create without an EHR_STATUS gets the
-/// default status instead), content of the wrong kind for the operation as the request itself shows
+/// default status instead), a supplied EHR_STATUS without its mandatory <c>subject</c> (reported alone, without the
+/// content's other errors), content of the wrong kind for the operation as the request itself shows
 /// it) is <see cref="Invalid"/> (400), which lists the detected request errors first and then any detected content
 /// errors. (b) Otherwise a detected content error (a COMPOSITION or EHR_STATUS that breaks an RM rule, has no canonical
 /// JSON form or is not of a registered RM type, or an EHR_STATUS whose subject has an incomplete external_ref) is
@@ -99,14 +100,15 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>POST /ehr</c></term>
 /// <description>
-/// <see cref="Invalid"/> (invalid audit input): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule):
-/// 422. <see cref="AlreadyExists"/> (the subject already has an EHR): 409.
+/// <see cref="Invalid"/> (invalid audit input, or a supplied EHR_STATUS without a <c>subject</c>; an absent one is
+/// defaulted): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422.
+/// <see cref="AlreadyExists"/> (the subject already has an EHR): 409.
 /// </description>
 /// </item>
 /// <item>
 /// <term><c>PUT /ehr/{ehr_id}</c></term>
 /// <description>
-/// <see cref="Invalid"/> (the nil UUID as EHR id, or invalid audit input): 400; a nil EHR id is answered on its own,
+/// <see cref="Invalid"/> (the nil UUID as EHR id, invalid audit input, or a supplied EHR_STATUS without a <c>subject</c>): 400; a nil EHR id is answered on its own,
 /// before the EHR_STATUS and audit are planned, so their errors are not listed with it. <see cref="Unprocessable"/> (the
 /// EHR_STATUS breaks an RM rule): 422. <see cref="AlreadyExists"/> (the EHR id is taken, or the subject already has an EHR): 409.
 /// </description>
@@ -129,7 +131,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <item>
 /// <term><c>PUT /ehr/{ehr_id}/ehr_status</c> (<c>If-Match</c>)</term>
 /// <description>
-/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid audit input, or a content uid that does not
+/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid audit input, an EHR_STATUS without a
+/// <c>subject</c>, or a content uid that does not
 /// name the EHR's EHR_STATUS: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
 /// extensions included, or the preceding version is the last version number (<c>int.MaxValue</c>), which no version can
 /// follow): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422.
@@ -177,7 +180,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>POST /ehr/{ehr_id}/contribution</c> (no <c>If-Match</c>)</term>
 /// <description>
 /// <see cref="Invalid"/> (planning-time request errors: an empty contribution, an invalid audit, version or contribution
-/// uid, a create or update with no content (a delete's content is ignored), a duplicate target, content of the wrong
+/// uid, a create or update with no content (a delete's content is ignored), an EHR_STATUS version without a
+/// <c>subject</c>, a duplicate target, content of the wrong
 /// kind for the operation as the request shows it): 400, listing the detected request errors of the audit and the
 /// versions first and then any detected content errors. <see cref="Unprocessable"/> (no detected request error, only
 /// content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, has no canonical JSON form, is not of a

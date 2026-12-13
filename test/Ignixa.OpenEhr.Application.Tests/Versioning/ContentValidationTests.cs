@@ -75,15 +75,20 @@ public sealed class ContentValidationTests
     }
 
     [Fact]
-    public async Task GivenEhrStatusWithoutSubject_WhenCreatingEhr_ThenTheDefaultedSubjectSatisfiesValidation()
+    public async Task GivenContributionEhrStatusVersionWithoutSubject_WhenCommitting_ThenInvalidForThatVersionAndNothingIsCommitted()
     {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
         EhrStatus status = OpenEhrTestRm.EhrStatus();
         status.Subject = null;
+        int commits = _app.UnitOfWork.Commits.Count;
 
-        OpenEhrResult<EhrView> result = await _app.CreateEhr.HandleAsync(
-            new CreateEhrCommand(Tenant, status, AuditInput.Empty), CancellationToken.None);
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new ContributionVersionInput(OpenEhrTestRm.Composition(), null, ApplicationHarness.ChangeType("249")),
+            new ContributionVersionInput(status, ehr.EhrStatus.Uid, ApplicationHarness.ChangeType("251")));
 
-        result.Value.EhrStatus.Data.ShouldBeOfType<EhrStatus>().Subject.ShouldBeOfType<PartySelf>();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["versions[1]: EHR_STATUS.subject is mandatory."]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
     [Fact]
