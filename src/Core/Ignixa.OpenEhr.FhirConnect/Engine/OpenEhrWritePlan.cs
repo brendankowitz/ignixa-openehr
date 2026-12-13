@@ -67,7 +67,7 @@ internal sealed class OpenEhrWritePlan
 
     /// <summary>
     /// The most planning steps one plan spends staging (value objects and populated members checked, route steps times
-    /// scope frames, equality pairs visited and merged writes credited), and again, separately, settling mandatory
+    /// scope frames, equality pairs visited, text admitted or compared, and merged writes credited), and again, separately, settling mandatory
     /// members before construction.
     /// </summary>
     public const int MaxWork = 1_048_576;
@@ -463,14 +463,18 @@ internal sealed class OpenEhrWritePlan
             leaf = resolved;
         }
 
-        if (OpenEhrValueAdmission.Check(leaf, write.Value, MaxWork - _work, out var hint, out var work) is { } refused)
+        var refusal = OpenEhrValueAdmission.Check(leaf, write.Value, MaxWork - _work, out var hint, out var work);
+        if (!Charge(work, out failure))
         {
-            _work += work;
+            return null;
+        }
+
+        if (refusal is { } refused)
+        {
             failure = refused;
             return null;
         }
 
-        _work += work;
         var route = leaf.Steps;
 
         // Finding each step's owner walks the scope's frames; building its key copies the owner's identity.
@@ -610,7 +614,7 @@ internal sealed class OpenEhrWritePlan
                 continue;
             }
 
-            if (!RmValueEquality.Equal(existing, write.Write.Value, ChargePair))
+            if (!RmValueEquality.Equal(existing, write.Write.Value, ChargeComparison))
             {
                 refusal = _workExhausted ? new Refusal(write.Write, FhirConnectIssueCodes.MappingLimit, WorkExhausted)
                     : new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
@@ -624,7 +628,7 @@ internal sealed class OpenEhrWritePlan
 
         return true;
 
-        bool ChargePair() => Charge(1, out _);
+        bool ChargeComparison(int units) => Charge(units, out _);
     }
 
     private void Refuse(SourceReadOrigin origin, OpenEhrTarget target, string code, string message) =>

@@ -689,6 +689,34 @@ public class OpenEhrWritePlanTests
         composition.Composer.ShouldBeOfType<PartySelf>();
     }
 
+    [Theory]
+    [InlineData("/composer")]
+    [InlineData(PlanTemplate.ContextNote)]
+    public void GivenDistinctEqualLongStrings_WhenMerged_ThenTextWorkRollsBackTheGroupAndLatchesTheLimit(string path)
+    {
+        var fixture = new PlanFixture();
+        var name = new string('x', 1_000_000);
+        var equalName = new string('x', name.Length);
+        ReferenceEquals(name, equalName).ShouldBeFalse();
+        object Value(string text) => path == "/composer" ? new PartyIdentified { Name = text } : Text(text);
+        fixture.Stage(10, (path, Value(name))).ShouldBeTrue();
+
+        var copy = new OpenEhrWrite(fixture.Target(path), Value(equalName));
+        var start = new OpenEhrWrite(fixture.Target("/context/start_time"), Time("2025-01-01T00:00:00Z"));
+        // 300 admissions fit, as would 300 comparisons alone. Together they exceed the work cap, not the write cap.
+        fixture.Plan.Stage(Origin(11), OpenEhrScope.Root, [start, .. Enumerable.Repeat(copy, 300)]).ShouldBeFalse();
+        fixture.Plan.Work.ShouldBeLessThanOrEqualTo(OpenEhrWritePlan.MaxWork);
+        fixture.Stage(12, ("/context/health_care_facility", new PartyIdentified { Name = "Later" })).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 11, path)]);
+        var composition = fixture.Build();
+        composition.Context!.StartTime!.Value.ShouldBe("2024-01-02T03:04:05Z");
+        composition.Context.HealthCareFacility.ShouldBeNull();
+        var retained = path == "/composer" ? composition.Composer.ShouldBeOfType<PartyIdentified>().Name
+            : Select(composition, PlanTemplate.ContextNote + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvText>().Value;
+        retained.ShouldBe(name);
+    }
+
     [Fact]
     public void GivenAmbiguousValue_WhenRefused_ThenScanningItsAlternativesWasCharged()
     {

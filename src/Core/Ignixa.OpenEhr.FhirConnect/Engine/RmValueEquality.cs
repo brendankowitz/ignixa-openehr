@@ -22,13 +22,13 @@ internal sealed class RmValueEquality
             pair => HashCode.Combine(ReferenceEqualityComparer.Instance.GetHashCode(pair.Left), ReferenceEqualityComparer.Instance.GetHashCode(pair.Right)));
 
     private readonly Dictionary<(object, object), int> _heights = new(PairIdentity);
-    private readonly Func<bool> _charge;
+    private readonly Func<int, bool> _charge;
 
-    private RmValueEquality(Func<bool> charge) => _charge = charge;
+    private RmValueEquality(Func<int, bool> charge) => _charge = charge;
 
     // A failed charge stops comparison before inspecting that pair; the caller owns the latched work budget.
-    public static bool Equal(object left, object right, Func<bool> charge) =>
-        charge() && (ReferenceEquals(left, right) || new RmValueEquality(charge).Compare(left, right, 0) is not null);
+    public static bool Equal(object left, object right, Func<int, bool> charge) =>
+        charge(1) && (ReferenceEquals(left, right) || new RmValueEquality(charge).Compare(left, right, 0) is not null);
 
     // Height counts non-identical pairs: an identical reference needs no descent or depth check.
     // Cache only completed comparisons (a cycle still hits MaxDepth), including their height so reaching a
@@ -47,7 +47,9 @@ internal sealed class RmValueEquality
 
         if (left is string text)
         {
-            return string.Equals(text, (string)right, StringComparison.Ordinal) ? 0 : null;
+            var other = (string)right;
+            return text.Length == other.Length && _charge(PlanTextWork.AdditionalUnits(text))
+                && string.Equals(text, other, StringComparison.Ordinal) ? 0 : null;
         }
 
         if (_heights.TryGetValue((left, right), out var height))
@@ -60,7 +62,7 @@ internal sealed class RmValueEquality
         {
             foreach (var attribute in type.Attributes)
             {
-                if (!_charge() || !MatchChild(attribute.Get(left), attribute.Get(right)))
+                if (!_charge(1) || !MatchChild(attribute.Get(left), attribute.Get(right)))
                 {
                     return null;
                 }
@@ -76,7 +78,7 @@ internal sealed class RmValueEquality
 
             foreach (var key in leftEntries.Keys)
             {
-                if (!_charge() || !rightEntries.Contains(key) || !MatchChild(leftEntries[key], rightEntries[key]))
+                if (!_charge(1) || !rightEntries.Contains(key) || !MatchChild(leftEntries[key], rightEntries[key]))
                 {
                     return null;
                 }
@@ -92,7 +94,7 @@ internal sealed class RmValueEquality
 
             for (var i = 0; i < leftItems.Count; i++)
             {
-                if (!_charge() || !MatchChild(leftItems[i], rightItems[i]))
+                if (!_charge(1) || !MatchChild(leftItems[i], rightItems[i]))
                 {
                     return null;
                 }

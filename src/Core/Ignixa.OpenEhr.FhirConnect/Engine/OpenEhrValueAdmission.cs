@@ -40,7 +40,7 @@ internal sealed class OpenEhrValueAdmission
     /// <summary>Checks <paramref name="value"/> for the leaf <paramref name="leaf"/>.</summary>
     /// <param name="budget">
     /// The planning steps the check may spend: two per template alternative of the leaf, charged before they are scanned,
-    /// then one per value object and one per populated member.
+    /// then one per value object and one per populated member, plus each additional started KiB of string payload.
     /// </param>
     /// <param name="hint">The RM type hint the builder needs to choose the leaf's alternative; null when it needs none.</param>
     /// <param name="work">The steps spent; past <paramref name="budget"/> the check stops at once.</param>
@@ -91,6 +91,11 @@ internal sealed class OpenEhrValueAdmission
 
         if (choice.Type is not { } selected)
         {
+            if (value is string text && (work += PlanTextWork.AdditionalUnits(text)) > budget)
+            {
+                return (FhirConnectIssueCodes.MappingLimit, Exhausted);
+            }
+
             return logical.ElementClrType != typeof(object) && logical.ElementClrType.IsInstanceOfType(value) && storage.ElementClrType.IsInstanceOfType(value)
                 ? null
                 : (FhirConnectIssueCodes.TemplateConstraint, "the value is not of the type the target holds");
@@ -108,7 +113,7 @@ internal sealed class OpenEhrValueAdmission
     }
 
     /// <summary>
-    /// Counts, within <paramref name="budget"/>, the objects and populated members of an RM value that has no template
+    /// Counts, within <paramref name="budget"/>, the objects, populated members and text of an RM value that has no template
     /// constraint (a construction-context value), so a later full walk of it (RM validation) is paid for first.
     /// </summary>
     /// <returns>The steps counted; more than <paramref name="budget"/> when the walk stopped at the budget.</returns>
@@ -121,6 +126,12 @@ internal sealed class OpenEhrValueAdmission
         while (pending.TryPop(out var current) && work <= budget)
         {
             work++;
+            if (current is string text)
+            {
+                work += PlanTextWork.AdditionalUnits(text);
+                continue;
+            }
+
             if (!RmTypeRegistry.TryGetByClrType(current.GetType(), out var type) || type.IsEnumeration || !visited.Add(current))
             {
                 continue;
@@ -338,6 +349,11 @@ internal sealed class OpenEhrValueAdmission
 
     private string? Member(object member, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? candidate)
     {
+        if (member is string text && (_work += PlanTextWork.AdditionalUnits(text)) > _budget)
+        {
+            return Exhausted;
+        }
+
         var typeName = candidate?.RmTypeName ?? attribute.RmTypeName;
         if (attribute.TryResolveValueType(typeName, out var resolution)
             && !resolution.Logical.IsAbstract && !resolution.Logical.Conforms("PATHABLE")
