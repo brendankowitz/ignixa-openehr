@@ -23,7 +23,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <b>Round-trip evidence</b> is what the vendored mappings carry in both directions, projected from each Observation
 /// (<see cref="Facts"/>): <c>code.text</c> (the <c>description</c> mapping, ELEMENT at0033) and each systolic (8480-6) and
 /// diastolic (8462-4) component's value and UCUM unit code, keyed by its LOINC code, so a value that changes component
-/// is a different fact while wire order is not a fact. The event time is evidence on the composition only
+/// is a different fact while wire order is not a fact. The output's components are checked apart
+/// (<see cref="ShouldHaveTheMappedComponents"/>): exactly systolic then diastolic, so an extra or reordered component
+/// fails even though the facts cannot see it. The event time is evidence on the composition only
 /// (<see cref="Clinical"/>): it comes from <c>effectiveDateTime</c> through the event adapter, but no vendored mapping
 /// maps an event time back to FHIR.
 /// </para>
@@ -117,15 +119,18 @@ public class BloodPressureRoundTripTests
         var (_, _, roundTripped) = RoundTrip(Source);
 
         ShouldCarryTheSourceFacts(roundTripped);
+        ShouldHaveTheMappedComponents(roundTripped);
     }
 
     [Theory]
     [MemberData(nameof(Shapes))]
     public void GivenACodedBloodPressureObservation_WhenConverted_ThenTheCompositionIsValidWithOnePointEventAtTheEffectiveTime(string shape)
     {
-        var (result, composition, _) = RoundTrip(Shaped(shape, Source));
+        var (result, composition, roundTripped) = RoundTrip(Shaped(shape, Source));
 
         ShouldBeTheSourceComposition(composition);
+        ShouldCarryTheSourceFacts(roundTripped);
+        ShouldHaveTheMappedComponents(roundTripped);
         result.Issues.ShouldNotContain(issue => issue.Severity == FhirConnectIssueSeverity.Fatal || issue.Severity == FhirConnectIssueSeverity.Error, InboundHarness.Describe(result));
         Issues(result, shape).ShouldBe(ExpectedIssues, ignoreOrder: true);
         result.Fidelity.ShouldBe(Fidelity.Unmapped);
@@ -142,6 +147,8 @@ public class BloodPressureRoundTripTests
         OpenEhrJson.Serialize(bundled.Composition).ShouldBe(OpenEhrJson.Serialize(bare.Composition));
         Facts(bundled.Observation).ShouldBe(Facts(bare.Observation));
         ShouldCarryTheSourceFacts(bundled.Observation);
+        ShouldHaveTheMappedComponents(bare.Observation);
+        ShouldHaveTheMappedComponents(bundled.Observation);
         Issues(bundled.Result, "bundle").ShouldBe(Issues(bare.Result, "bare"), ignoreOrder: true);
     }
 
@@ -156,6 +163,8 @@ public class BloodPressureRoundTripTests
 
         ShouldBeTheSourceComposition(composition);
         ShouldCarryTheSourceFacts(roundTripped);
+        ShouldHaveTheMappedComponents(roundTripped);
+
         // The unrelated component's code was read as condition evidence; its value is reported uncovered, not placed.
         result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnmappedSource && issue.FhirPath == "Observation.component[0].valueQuantity", InboundHarness.Describe(result));
     }
@@ -173,8 +182,8 @@ public class BloodPressureRoundTripTests
         JsonNode.DeepEquals(roundTripped["performer"], JsonNode.Parse("""[{"display":"John Doe"}]""")).ShouldBeTrue();
 
         // loincCodeManual: each component's coding is the code constant of its openEHR node, without the source's system.
+        ShouldHaveTheMappedComponents(roundTripped);
         var codes = Items(roundTripped, "component").Select(component => component["code"]).ToList();
-        codes.Count.ShouldBe(2);
         JsonNode.DeepEquals(codes[0], JsonNode.Parse("""{"coding":[{"code":"8480-6"}]}""")).ShouldBeTrue(codes[0]?.ToJsonString());
         JsonNode.DeepEquals(codes[1], JsonNode.Parse("""{"coding":[{"code":"8462-4"}]}""")).ShouldBeTrue(codes[1]?.ToJsonString());
         ((string?)bundle["type"]).ShouldBe("collection");
@@ -261,6 +270,25 @@ public class BloodPressureRoundTripTests
         Should.Throw<ShouldAssertException>(() => ShouldBeTheSourceComposition(FromJson(broken)));
     }
 
+    [Fact]
+    public void GivenTheRoundTrippedObservationWithAnExtraOrReorderedComponent_WhenChecked_ThenTheComponentCheckFailsWhereTheFactsCannot()
+    {
+        var (_, _, roundTripped) = RoundTrip(Source);
+
+        var extraCoded = roundTripped.DeepClone().AsObject();
+        extraCoded["component"]!.AsArray().Add(JsonNode.Parse("""{"code":{"coding":[{"code":"8478-0"}]},"valueQuantity":{"value":98,"system":"http://unitsofmeasure.org","code":"mm[Hg]"}}"""));
+        var extraUncoded = roundTripped.DeepClone().AsObject();
+        extraUncoded["component"]!.AsArray().Add(JsonNode.Parse("""{"code":{"text":"stray"},"valueQuantity":{"value":125,"system":"http://unitsofmeasure.org","code":"mm[Hg]"}}"""));
+        var reordered = roundTripped.DeepClone().AsObject();
+        reordered["component"] = new JsonArray(Items(roundTripped, "component").Reverse().Select(component => component.DeepClone()).ToArray());
+
+        foreach (var broken in new[] { extraCoded, extraUncoded, reordered })
+        {
+            ShouldCarryTheSourceFacts(broken);
+            Should.Throw<ShouldAssertException>(() => ShouldHaveTheMappedComponents(broken));
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Shapes))]
     public void GivenASystolicQuantityWithAUnitButNoValue_WhenConverted_ThenItIsReportedPositionedAndNothingIsCoerced(string shape)
@@ -320,6 +348,21 @@ public class BloodPressureRoundTripTests
 
     /// <summary>The FHIR assertion of the round trip; the red cases require it to fail on a broken variant.</summary>
     private static void ShouldCarryTheSourceFacts(JsonObject observation) => Facts(observation).ShouldBe(ExpectedFacts);
+
+    /// <summary>
+    /// The components of a full reading as ToFhir writes them, which <see cref="Facts"/> does not see: one Observation
+    /// with exactly two components, systolic then diastolic (the order of the ToFhir mappings, not the source's wire
+    /// order), each with exactly one coding. An extra component, coded or not, or a reordered output fails.
+    /// </summary>
+    private static void ShouldHaveTheMappedComponents(JsonObject observation)
+    {
+        ((string?)observation["resourceType"]).ShouldBe("Observation");
+        Items(observation, "component").Select(ComponentCodes).ShouldBe(new[] { SystolicCode, DiastolicCode });
+    }
+
+    // A component's coding codes, joined; empty when it has no coding.
+    private static string ComponentCodes(JsonObject component) =>
+        string.Join('+', Items(component["code"], "coding").Select(coding => coding["code"]?.GetValue<string>() ?? "(no code)"));
 
     /// <summary>
     /// The round-trip facts of an Observation, sorted: its <c>code.text</c>, and per systolic or diastolic component its
