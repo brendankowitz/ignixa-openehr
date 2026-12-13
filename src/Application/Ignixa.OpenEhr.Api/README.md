@@ -574,3 +574,17 @@ parses client XML answers the client's errors itself (template upload: the Appli
   cached or addressable). A query the SQL command timeout stops is not the spec's `408`: the executor reports no
   timeout outcome, so it is the generic 500 (follow-up in the data layer).
 - `_schema_version` is `1.1.0`, the implemented ITS-REST release; the spec fixes no value (its example has `1.0.0`).
+
+## Known limitations
+
+- **Serialized RESULT_SETs are held while slow clients read them (F109).** A `200` from `/query/aql` is written whole
+  into pooled buffers before it is sent (`AqlResultSetContent`: a cell that cannot be written fails before anything is
+  sent, and the body gives `Content-Length`), and those buffers, with the executor's rows, are held until the client
+  has read the response. The executor's admission limits (`OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries` and
+  `MaxConcurrentQueriesPerTenant`) cover running the query only: the lease is released when the rows are returned,
+  before the answer is written. So many concurrent clients that read slowly can each hold a multiple of
+  `OpenEhr:Storage:SqlServer:Aql:MaxResultBytes` (the rows and their serialized JSON) at once, bounded by the server's
+  connection and request limits rather than by the AQL settings. Kestrel's minimum response data rate (by default 240
+  bytes per second after a 5 second grace period) drops a reader that stalls, not one that reads just above it. Keep
+  `MaxResultBytes` modest and bound connections at the server or a reverse proxy. Streaming the RESULT_SET, or holding
+  admission until it is written, is future work; no code addresses this yet.
