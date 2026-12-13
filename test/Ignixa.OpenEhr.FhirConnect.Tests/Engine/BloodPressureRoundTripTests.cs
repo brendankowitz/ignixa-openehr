@@ -32,7 +32,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <para>
 /// <b>Not carried</b> by the vendored mappings, and so not round-trip evidence: <c>status</c> and the panel coding
 /// (85354-9) have no node in the OPT and no mapping; inbound they are reported as <c>unmapped-source</c>, outbound they
-/// are absent. <c>effectiveDateTime</c> stops at the composition. Each is pinned below rather than left out silently.
+/// are absent. Nor is <c>Quantity.system</c>: the template drops <c>units_system</c> (<c>undeclared-member</c>), and the
+/// converter supplies UCUM on the way back with a <c>data-type</c> warning, whatever the source had.
+/// <c>effectiveDateTime</c> stops at the composition. Each is pinned below rather than left out silently.
 /// </para>
 /// <para>
 /// <b>Constants of the ToFhir direction</b> are asserted apart and kept out of the projection: <c>performer.display</c>
@@ -52,6 +54,7 @@ public class BloodPressureRoundTripTests
     private const string DiastolicCode = "8462-4";
     private const string Effective = "2024-05-01T09:30:00+02:00";
     private const string Content = "/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]";
+    private const string Ucum = "http://unitsofmeasure.org";
 
     private const string Systolic = """
         {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6"}]},"valueQuantity":{"value":125,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}
@@ -270,6 +273,40 @@ public class BloodPressureRoundTripTests
         Should.Throw<ShouldAssertException>(() => ShouldBeTheSourceComposition(FromJson(broken)));
     }
 
+    [Theory]
+    [InlineData("supplied")]
+    [InlineData("absent")]
+    public void GivenTheSourceUnitSystem_WhenRoundTripped_ThenTheReturnedSystemIsTheConvertersUcumFallbackWithItsWarningNotAPreservedFact(string sourceSystem)
+    {
+        var source = sourceSystem == "supplied" ? Source : Source.Replace($"\"system\":\"{Ucum}\",", string.Empty, StringComparison.Ordinal);
+        Items(Resource(source), "component").Select(component => component["valueQuantity"]!.AsObject().ContainsKey("system")).ShouldAllBe(has => has == (sourceSystem == "supplied"));
+        var engine = Engine();
+
+        // Inbound: the template keeps magnitude and units only, so a supplied system is dropped and reported.
+        var inbound = engine.ToOpenEhr(InboundHarness.Node(source), TemplateId, InboundHarness.Context(TemplateId));
+        var composition = InboundHarness.Value(inbound);
+        Clinical(composition).ShouldBe(ExpectedClinical);
+        inbound.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.UndeclaredMember && issue.OpenEhrPath!.EndsWith("/value/units_system", StringComparison.Ordinal))
+            .ShouldBe(sourceSystem == "supplied" ? 2 : 0, InboundHarness.Describe(inbound));
+
+        // Outbound: with no units_system the converter supplies UCUM, because FHIR requires a system beside a code, and
+        // says so for each quantity. The same system comes back whether the source had one or not: it is not preserved.
+        var outbound = engine.ToFhir(composition, TemplateId, new ToFhirContext());
+        var observation = Resources(outbound.Value.ShouldNotBeNull(string.Join("\n", outbound.Issues))).ShouldHaveSingleItem();
+        Items(observation, "component").Select(component => component["valueQuantity"]?["system"]?.GetValue<string>()).ShouldBe(new[] { Ucum, Ucum });
+        outbound.Issues.Select(issue => $"{issue.Code}|{issue.Severity}|{issue.MappingName}|{issue.OpenEhrPath?.Replace(Content, "~", StringComparison.Ordinal)}|{issue.DataTypeIssue?.Path}|{issue.DataTypeIssue?.LedgerRow}")
+            .ShouldBe(
+                [
+                    "data-type|Warning|value|~[1]/data[at0001]/events[at0006][1]/data[at0003]/items[at0004][1]|DV_QUANTITY.units_system|dv-quantity-to-quantity#dv-quantity.units_system",
+                    "data-type|Warning|value|~[1]/data[at0001]/events[at0006][1]/data[at0003]/items[at0005][1]|DV_QUANTITY.units_system|dv-quantity-to-quantity#dv-quantity.units_system",
+                ],
+                ignoreOrder: true);
+        outbound.Fidelity.ShouldBe(Fidelity.Lossy);
+
+        // The preserved facts (value and unit code) are the same either way; the system is not one of them.
+        ShouldCarryTheSourceFacts(observation);
+    }
+
     [Fact]
     public void GivenTheRoundTrippedObservationWithAnExtraOrReorderedComponent_WhenChecked_ThenTheComponentCheckFailsWhereTheFactsCannot()
     {
@@ -415,8 +452,9 @@ public class BloodPressureRoundTripTests
 
     /// <summary>
     /// The round-trip facts of an Observation, sorted: its <c>code.text</c>, and per systolic or diastolic component its
-    /// LOINC code(s), value (exact, scale ignored) and UCUM unit code. Other components, constants and unmapped members are
-    /// not read.
+    /// LOINC code(s), value (exact, scale ignored) and UCUM unit code (<c>Quantity.code</c>). Other components, constants,
+    /// unmapped members and <c>Quantity.system</c> are not read: the returned system is the converter's UCUM fallback
+    /// whatever the source had, asserted apart with its warning.
     /// </summary>
     private static string[] Facts(JsonObject observation)
     {
