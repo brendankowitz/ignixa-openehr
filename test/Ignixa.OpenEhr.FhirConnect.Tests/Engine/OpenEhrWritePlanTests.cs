@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Engine;
 using Ignixa.OpenEhr.Paths;
@@ -257,6 +258,29 @@ public class OpenEhrWritePlanTests
         caller.HealthCareFacility.ShouldBeNull();
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.OpenEhrConflict, 14, "/composer")]);
         AssertValueFree(fixture);
+    }
+
+    [Fact]
+    public void GivenPredicateSelectedContext_WhenAnotherSourceAddsAManagedField_ThenItConflictsWithTheContextOwner()
+    {
+        var fixture = new PlanFixture(ContextAlternatives());
+        const string selected = "/context[at0001]";
+        const string note = selected + "/other_context[at0003]/item[at0004]";
+        const string facility = selected + "/health_care_facility";
+        const string start = "2024-01-03T04:05:06Z";
+        var context = fixture.Target(selected);
+        var first = OpenEhrScope.Root.Enter(context, "encounter", 0);
+        var second = OpenEhrScope.Root.Enter(context, "encounter", 1);
+
+        fixture.Stage(10, first, (note, Text("note")), (selected + "/start_time", Time(start))).ShouldBeTrue();
+        fixture.Stage(11, second, (facility, new PartyIdentified { Name = "Other lab" })).ShouldBeFalse();
+        fixture.Stage(12, second, (selected + "/start_time", Time(start))).ShouldBeTrue();
+
+        var composition = fixture.Build();
+        composition.Context!.HealthCareFacility.ShouldBeNull();
+        composition.Context.StartTime!.Value.ShouldBe(start);
+        composition.Context.OtherContext.ShouldBeOfType<ItemSingle>().Item!.Value.ShouldBeOfType<DvText>().Value.ShouldBe("note");
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.OpenEhrConflict, 11, facility)]);
     }
 
     [Fact]
@@ -674,6 +698,34 @@ public class OpenEhrWritePlanTests
         // observation, history, event and its tree are four occurrences; each analyte adds a cluster and an element.
         accepted.ShouldBe((OpenEhrWritePlan.MaxOccurrences - 4) / 2);
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, PlanTemplate.AnalyteName)]);
+    }
+
+    private static Templates.OperationalTemplate ContextAlternatives()
+    {
+        const string bounds = "<lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>0</lower><upper>1</upper>";
+        static string Child(string type, string id, string attributes = "") =>
+            $"<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{type}</rm_type_name><occurrences>{bounds}</occurrences><node_id>{id}</node_id>{attributes}</children>";
+        static string Single(string name, string children) =>
+            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name><existence>{bounds}</existence>{children}</attributes>";
+
+        var note = Child("ELEMENT", "at0004", Single("value", Child("DV_TEXT", string.Empty)));
+        var first = Child("EVENT_CONTEXT", "at0001", Single("other_context", Child("ITEM_SINGLE", "at0003", Single("item", note))));
+        var xml = $"""
+            <template xmlns="http://schemas.openehr.org/v1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+              <language><terminology_id><value>ISO_639-1</value></terminology_id><code_string>en</code_string></language>
+              <template_id><value>{PlanTemplate.TemplateId}</value></template_id><concept>Context alternatives</concept>
+              <definition>
+                <rm_type_name>COMPOSITION</rm_type_name><occurrences>{bounds}</occurrences><node_id>at0000</node_id>
+                {Single("context", first + Child("EVENT_CONTEXT", "at0002"))}
+                <archetype_id><value>{PlanTemplate.CompositionArchetype}</value></archetype_id>
+                <term_definitions code="at0000"><items id="text">Context alternatives</items></term_definitions>
+                <term_definitions code="at0003"><items id="text">Extension</items></term_definitions>
+                <term_definitions code="at0004"><items id="text">Note</items></term_definitions>
+              </definition>
+            </template>
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        return Templates.OperationalTemplateParser.Parse(stream);
     }
 
     private static OpenEhrScope Deep(PlanFixture fixture, int frames)

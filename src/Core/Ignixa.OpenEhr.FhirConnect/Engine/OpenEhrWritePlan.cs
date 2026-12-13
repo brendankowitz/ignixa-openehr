@@ -433,16 +433,15 @@ internal sealed class OpenEhrWritePlan
             // so without a template node for it the same claim is kept on a synthetic occurrence below the root.
             if (field is ManagedContextField.StartTime or ManagedContextField.Setting or ManagedContextField.HealthCareFacility)
             {
-                if (ArchetypePath.TryParse("/context", out var contextPath)
-                    && Lookup(contextPath).Target is { Kind: OpenEhrTargetKind.Occurrence } context)
+                if (!target.Steps.IsEmpty)
                 {
-                    if (!Charge(1 + ((long)context.Steps.Length * (scope.Depth + 1)), out failure))
+                    if (!Charge(1 + ((long)target.Steps.Length * (scope.Depth + 1)), out failure))
                     {
                         return null;
                     }
 
-                    var (contextKeys, contextOwners) = Keys(context.Steps, scope);
-                    return new Staged(write, null, null, null) { Route = context.Steps, Keys = contextKeys, Owners = contextOwners };
+                    var (contextKeys, contextOwners) = Keys(target.Steps, scope);
+                    return new Staged(write, null, null, null) { Route = target.Steps, Keys = contextKeys, Owners = contextOwners };
                 }
 
                 return Charge(1 + scope.Depth, out failure)

@@ -63,7 +63,7 @@ internal sealed class OpenEhrTarget
 
     /// <summary>
     /// The template nodes from the composition to the node addressed (<see cref="OpenEhrTargetKind.Occurrence"/>) or to
-    /// the node that owns the leaf (<see cref="OpenEhrTargetKind.Leaf"/>); empty for the root and for a managed field.
+    /// the node that owns a leaf or managed field; empty for the root, its own fields, and fields of an undeclared context.
     /// </summary>
     public ImmutableArray<OpenEhrTargetStep> Steps { get; }
 
@@ -130,7 +130,7 @@ internal sealed class OpenEhrTarget
             if (ManagedField(type.Logical, name, i, path) is { } field)
             {
                 return terminal && segment.NodeId is null
-                    ? Success(new OpenEhrTarget(path, OpenEhrTargetKind.Managed, [], GenericName(attribute.RmTypeName), null, null, attribute, [], field))
+                    ? Success(new OpenEhrTarget(path, OpenEhrTargetKind.Managed, steps.ToImmutable(), GenericName(attribute.RmTypeName), null, null, attribute, [], field))
                     : Failure(FhirConnectIssueCodes.UnsupportedConstruct, "a construction-context field is mapped whole, without predicates or members");
             }
 
