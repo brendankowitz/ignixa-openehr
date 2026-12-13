@@ -90,6 +90,23 @@ internal sealed class OpenEhrScope
         return Root;
     }
 
+    /// <summary>
+    /// The owner of an RM singleton directly below the composition that the template does not declare (its context):
+    /// the innermost frame driving the composition itself, or the root scope.
+    /// </summary>
+    internal OpenEhrScope OwnerOfRoot()
+    {
+        for (var frame = this; frame.Driven is { } driven; frame = frame.Parent!)
+        {
+            if (driven.Steps.Length == 0)
+            {
+                return frame;
+            }
+        }
+
+        return Root;
+    }
+
     /// <summary>The ordinals of this frame chain, outermost first; repeats of one node are ordered by them.</summary>
     internal IReadOnlyList<int> Ordinals()
     {

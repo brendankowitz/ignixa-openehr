@@ -58,6 +58,16 @@ internal static class PlanTemplate
 
     private static readonly Lazy<OperationalTemplate> Parsed = new(Parse);
     private static readonly Lazy<OperationalTemplate> ParsedBounded = new(ParseBounded);
+    private static readonly Lazy<OperationalTemplate> ParsedBare = new(ParseBare);
+
+    /// <summary>The id of <see cref="BareTemplate"/>.</summary>
+    public const string BareTemplateId = "fhirconnect.plan_bare.en.v1";
+
+    /// <summary>
+    /// A third tiny OPT whose COMPOSITION constrains nothing, not even its context: a metadata-only composition is valid,
+    /// and every context field resolves through the RM.
+    /// </summary>
+    public static OperationalTemplate BareTemplate => ParsedBare.Value;
 
     public static OperationalTemplate Template => Parsed.Value;
 
@@ -156,6 +166,27 @@ internal static class PlanTemplate
                                             Complex("ELEMENT", "at0005", Occurrences(2, 2), Single("value", Leaf("DV_TEXT"))))))))))}
                 <archetype_id><value>openEHR-EHR-COMPOSITION.plan_bounds.v1</value></archetype_id>
                 {Terms(("at0000", "Plan bounds"), ("at0001", "Extension"), ("at0002", "Note"), ("at0004", "Pairs"), ("at0005", "Pair"), ("at0006", "Twin"), ("at0007", "Choice"), ("at0008", "Option"))}
+              </definition>
+            </template>
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        var template = OperationalTemplateParser.Parse(stream);
+        template.Issues.ShouldBeEmpty();
+        return template;
+    }
+
+    private static OperationalTemplate ParseBare()
+    {
+        var xml = $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <template xmlns="http://schemas.openehr.org/v1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+              <language><terminology_id><value>ISO_639-1</value></terminology_id><code_string>en</code_string></language>
+              <template_id><value>{BareTemplateId}</value></template_id>
+              <concept>Plan bare</concept>
+              <definition>
+                <rm_type_name>COMPOSITION</rm_type_name>{Occurrences(1, 1)}<node_id>at0000</node_id>
+                <archetype_id><value>openEHR-EHR-COMPOSITION.plan_bare.v1</value></archetype_id>
+                {Terms(("at0000", "Plan bare"))}
               </definition>
             </template>
             """;

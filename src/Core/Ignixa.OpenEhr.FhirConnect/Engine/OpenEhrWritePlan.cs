@@ -78,6 +78,9 @@ internal sealed class OpenEhrWritePlan
     private readonly Dictionary<string, OpenEhrTargetResolution> _resolutions = new(StringComparer.Ordinal);
     private readonly HashSet<(string File, int Line, int Column, string MappingName, string Path)> _reported = [];
     private readonly Node _root = new(null, null, null, [], 0);
+
+    // The claim on COMPOSITION.context when the template declares no node for it: the RM singleton is still one context.
+    private readonly Node _rmContext = new(null, null, null, [], 0);
     private readonly List<Group> _groups = [];
     private readonly Dictionary<ManagedContextField, Managed> _managed = [];
     private int _occurrences;
@@ -200,7 +203,7 @@ internal sealed class OpenEhrWritePlan
         {
             foreach (var (node, claim) in claims)
             {
-                node.Claim = claim.Length > node.Claim!.Length ? claim : node.Claim;
+                node.Claim = node.Claim is null || claim.Length > node.Claim.Length ? claim : node.Claim;
             }
         }
 
@@ -409,14 +412,20 @@ internal sealed class OpenEhrWritePlan
             }
 
             // A field of the composition's own context belongs to that context occurrence, so it is claimed like any
-            // singleton on a route; the caller's fallback values are not claims.
-            if (field is ManagedContextField.StartTime or ManagedContextField.Setting or ManagedContextField.HealthCareFacility
-                && ArchetypePath.TryParse("/context", out var contextPath)
-                && Lookup(contextPath).Target is { Kind: OpenEhrTargetKind.Occurrence } context)
+            // singleton on a route; the caller's fallback values are not claims. COMPOSITION.context is an RM singleton,
+            // so without a template node for it the same claim is kept on a synthetic occurrence below the root.
+            if (field is ManagedContextField.StartTime or ManagedContextField.Setting or ManagedContextField.HealthCareFacility)
             {
-                _work += 1 + ((long)context.Steps.Length * (scope.Depth + 1));
-                var (contextKeys, contextOwners) = Keys(context.Steps, scope);
-                return new Staged(write, null, null, null) { Route = context.Steps, Keys = contextKeys, Owners = contextOwners };
+                if (ArchetypePath.TryParse("/context", out var contextPath)
+                    && Lookup(contextPath).Target is { Kind: OpenEhrTargetKind.Occurrence } context)
+                {
+                    _work += 1 + ((long)context.Steps.Length * (scope.Depth + 1));
+                    var (contextKeys, contextOwners) = Keys(context.Steps, scope);
+                    return new Staged(write, null, null, null) { Route = context.Steps, Keys = contextKeys, Owners = contextOwners };
+                }
+
+                _work += 1 + scope.Depth;
+                return new Staged(write, null, null, null) { RmContextOwner = scope.OwnerOfRoot() };
             }
 
             return new Staged(write, null, null, null);
@@ -535,6 +544,19 @@ internal sealed class OpenEhrWritePlan
             if (write.Leaf is not null)
             {
                 write.Node = node;
+            }
+        }
+
+        foreach (var write in staged.Where(write => write.RmContextOwner is not null))
+        {
+            var owner = write.RmContextOwner!.Identity;
+            if (_rmContext.Claim is not { } claim || owner.StartsWith(claim, StringComparison.Ordinal))
+            {
+                claims.Add((_rmContext, owner));
+            }
+            else if (!claim.StartsWith(owner, StringComparison.Ordinal))
+            {
+                competing ??= write;
             }
         }
 
@@ -1044,6 +1066,9 @@ internal sealed class OpenEhrWritePlan
         public string? Attribute { get; } = attribute;
 
         public string? Selector { get; init; }
+
+        /// <summary>For a managed context field when the template declares no context node: the owner of the RM context.</summary>
+        public OpenEhrScope? RmContextOwner { get; init; }
 
         /// <summary>The template nodes the write passes: a leaf's route, or the context route of a managed context field.</summary>
         public ImmutableArray<OpenEhrTargetStep> Route { get; init; } = [];

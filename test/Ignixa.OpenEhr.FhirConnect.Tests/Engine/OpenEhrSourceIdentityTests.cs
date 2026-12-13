@@ -84,6 +84,28 @@ public class OpenEhrSourceIdentityTests
     }
 
     [Fact]
+    public void GivenContextFieldsFromDistinctSourcesWithoutAContextNode_WhenStaged_ThenTheRmContextIsClaimedToo()
+    {
+        var fixture = new PlanFixture(PlanTemplate.BareTemplate);
+        OpenEhrTarget.Resolve(PlanTemplate.BareTemplate, Path("/context")).Target.ShouldBeNull();
+        var root = fixture.Target("/");
+        var first = OpenEhrScope.Root.Enter(root, "report", 0);
+        var second = OpenEhrScope.Root.Enter(root, "report", 1);
+
+        fixture.Stage(10, first, ("/context/start_time", Time("2022-02-03T04:05:06+01:00"))).ShouldBeTrue();
+        fixture.Stage(11, second, ("/context/health_care_facility", new PartyIdentified { Name = "Other lab" })).ShouldBeFalse();
+        fixture.Stage(12, second, ("/context/start_time", Time("2022-02-03T04:05:06+01:00"))).ShouldBeTrue();
+        fixture.Stage(13, second, ("/composer", new PartyIdentified { Name = "Lab" })).ShouldBeTrue();
+
+        var composition = fixture.Build(Context() with { TemplateId = PlanTemplate.BareTemplateId });
+
+        composition.Context!.StartTime!.Value.ShouldBe("2022-02-03T04:05:06+01:00");
+        composition.Context.HealthCareFacility.ShouldBeNull();
+        composition.Composer.ShouldBeOfType<PartyIdentified>().Name.ShouldBe("Lab");
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.OpenEhrConflict, 11, "/context/health_care_facility")]);
+    }
+
+    [Fact]
     public void GivenTwoReadsAtTheSameOrdinal_WhenTheyDriveOneRepeat_ThenEachHasItsOwnOccurrence()
     {
         var fixture = new PlanFixture();
