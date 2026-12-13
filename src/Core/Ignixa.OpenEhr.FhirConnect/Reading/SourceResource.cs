@@ -89,7 +89,10 @@ internal sealed class SourceResource
     internal BundleSourceIndex? Index { get; set; }
 
     /// <summary>Gets the namespace the resource's references resolve in: its Bundle's entries, or those of the resource it is part of.</summary>
-    internal BundleSourceIndex? Namespace => IsEntry ? Parent!.Index : Parent?.Namespace;
+    internal BundleSourceIndex? Namespace => NamespaceOwner?.Index;
+
+    /// <summary>Gets the Bundle whose entries are the resource's namespace: the Bundle of an entry, or that of the resource it is part of.</summary>
+    internal SourceResource? NamespaceOwner => IsEntry ? Parent : Parent?.NamespaceOwner;
 
     /// <summary>Gets the REST base relative references resolve against: that of its entry's RESTful fullUrl, or of the resource it is part of.</summary>
     internal string? ServiceBase

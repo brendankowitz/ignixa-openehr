@@ -158,6 +158,37 @@ public class SourceSubjectTests
     }
 
     [Fact]
+    public void GivenTwoNestedBundlesEachWithItsOwnPatientP_WhenTheirIdentifiersDiffer_ThenTheSubjectsConflict()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+                {"resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"http://mrn","value":"1"}]}},
+                {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p"}}}]}},
+              {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+                {"resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"http://mrn","value":"2"}]}},
+                {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p"}}}]}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+    }
+
+    [Fact]
+    public void GivenAnUnresolvedRelativeSubjectInAnotherBundle_WhenCompared_ThenItIsNotComparableWithANestedOne()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+                {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p"}}}]}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/q"}}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(2);
+        source.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenTwoObservationsEachContainingItsOwnPatientP_WhenTheirIdentifiersDiffer_ThenTheSubjectsConflict()
     {
         var source = SourceFixture.Read("""

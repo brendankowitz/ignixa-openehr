@@ -255,7 +255,7 @@ internal sealed partial class FhirSource
             return text.StartsWith('#') ? Add(facts, "local", $"{(resource.Container ?? resource).Ordinal}{text}")
                 : UriIdentity.HasScheme(versionless) ? Add(facts, "uri", ReferenceIdentity.Key(versionless))
                 : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase ? Add(facts, "uri", ReferenceIdentity.Key(serviceBase + versionless))
-                : Add(facts, "text", versionless);
+                : Add(facts, "text:" + NamespaceOf(resource), versionless);
         }
 
         // What a target is known by, built once: the resource, only the aliases it can be resolved by (a contained resource
@@ -277,7 +277,7 @@ internal sealed partial class FhirSource
             {
                 built &= subject.FullUrl is not { } fullUrl || Add(facts, "uri", ReferenceIdentity.Key(fullUrl));
                 built &= subject.Id is not { } id
-                    || (subject.ServiceBase is { } subjectBase ? Add(facts, "uri", ReferenceIdentity.Key($"{subjectBase}{subject.ResourceType}/{id}")) : Add(facts, "text", $"{subject.ResourceType}/{id}"));
+                    || (subject.ServiceBase is { } subjectBase ? Add(facts, "uri", ReferenceIdentity.Key($"{subjectBase}{subject.ResourceType}/{id}")) : Add(facts, "text:" + NamespaceOf(subject), $"{subject.ResourceType}/{id}"));
             }
 
             foreach (var identifier in subject.Json["identifier"] as JsonArray ?? [])
@@ -287,6 +287,12 @@ internal sealed partial class FhirSource
 
             return built ? _targets[subject] = [.. facts] : null;
         }
+
+        // The Bundle whose entries a no-base relative identity names, by its ordinal: a relative literal resolves in the
+        // namespace of the resource that holds it, and an entry's Type/id is known only in its own Bundle. It is part of the
+        // fact's kind, so two nested Bundles' Patient/p are neither the same identity nor comparable as identities.
+        private static string NamespaceOf(SourceResource resource) =>
+            resource.NamespaceOwner?.Ordinal.ToString(CultureInfo.InvariantCulture) ?? "none";
 
         private bool AddIdentifier(HashSet<int> facts, JsonNode? identifier) =>
             identifier?["value"] is not JsonValue value
