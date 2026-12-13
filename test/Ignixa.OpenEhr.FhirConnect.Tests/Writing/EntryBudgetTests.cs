@@ -25,6 +25,40 @@ public class EntryBudgetTests(ITestOutputHelper output)
     private readonly WriterSession _session = new();
 
     [Theory]
+    [InlineData(false, 3)]
+    [InlineData(true, 5)]
+    public void GivenABudgetReachedInAMemberCallback_WhenAdmitting_ThenNoSiblingIssueFollowsTheError(bool inResponse, int slotsLeft)
+    {
+        var graph = new BundleReferenceIntegrity(_session.Issues);
+        for (var i = 0; i < Budget - slotsLeft; i++)
+        {
+            graph.TryCharge(WriterSession.Origin).ShouldBeTrue();
+        }
+
+        var owner = graph.Register("Bundle", null, null);
+        var nested = Nested(2, bad: i => i == 1);
+        var deeper = Nested(1, bad: _ => false);
+        if (inResponse)
+        {
+            var outcome = Nested(1, bad: _ => false);
+            outcome["entry"]![0]!["resource"] = deeper;
+            nested["entry"]![0] = new JsonObject { ["response"] = new JsonObject { ["status"] = "200", ["outcome"] = outcome } };
+        }
+        else
+        {
+            nested["entry"]![0]!["resource"] = deeper;
+        }
+
+        var keep = LocalReferenceIntegrity.CheckSupplied(nested, "Bundle", WriterSession.Origin, _session.Issues, owner);
+
+        keep.ShouldBeFalse();
+        var issue = _session.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.Severity, issue.FhirPath, issue.Line)
+            .ShouldBe((FhirConnectIssueCodes.ResourceWithheld, FhirConnectIssueSeverity.Error, "Bundle.entry", 3));
+        nested["entry"]!.AsArray().Count.ShouldBe(2); // No compaction against a partial index.
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void GivenAnAmbiguousWrapperAtTheBoundary_WhenBuilding_ThenWrapperAndCleanupClaimCostSeparateSlots(bool hasClaim)

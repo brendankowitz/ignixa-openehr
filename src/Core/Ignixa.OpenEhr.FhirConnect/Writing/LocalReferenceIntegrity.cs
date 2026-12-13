@@ -69,6 +69,11 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
         foreach (var (key, value) in node)
         {
+            if (source?.Root.Exhausted == true)
+            {
+                return; // A preceding field may have registered an embedded Bundle in the shared graph.
+            }
+
             var metadata = key.StartsWith('_');
             if (R4Schema.ElementForJsonKey(definition, metadata ? key[1..] : key) is not { } field)
             {
@@ -99,9 +104,9 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             {
                 foreach (var item in array)
                 {
-                    if (scope is { Exhausted: true })
+                    if (source?.Root.Exhausted == true)
                     {
-                        break; // The whole Bundle is withheld: traversing more wrappers would publish nothing.
+                        return;
                     }
 
                     if (item is JsonObject child)
@@ -286,6 +291,10 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
                 path = "Bundle.entry";
                 metadata.Collect(wrapper, path, origin, state, scope: null, memberResource: resource is not null);
+                if (Exhausted)
+                {
+                    return;
+                }
             }
             catch (ArgumentException)
             {
@@ -347,7 +356,13 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                         // traversal prunes any Bundle it holds and so produces that Bundle's unresolved
                         // absolute edges. They must exist before this namespace resolves and forwards its
                         // own: an enclosing namespace looks again only after it withholds another entry.
-                        if (!keepWrapper())
+                        var keep = keepWrapper();
+                        if (Exhausted)
+                        {
+                            return;
+                        }
+
+                        if (!keep)
                         {
                             state.Withhold();
                         }
@@ -358,12 +373,22 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                     bool CheckMember()
                     {
                         var keepResource = PrepareSupplied(resource, (string)resource["resourceType"]!, _origin, _issues, state);
+                        if (Exhausted)
+                        {
+                            return false;
+                        }
+
                         state.Recheck = () => keepWrapper() && keepResource();
                         return state.Recheck();
                     }
 
-                    if (MemberAdmission.AdmitMember(resource, _origin, _issues, state, CheckMember)
-                        && state.PublishedFullUrl is null && wrapper.Remove("fullUrl"))
+                    var admitted = MemberAdmission.AdmitMember(resource, _origin, _issues, state, CheckMember);
+                    if (Exhausted)
+                    {
+                        return; // Do not admit a sibling or compact against the now partial index.
+                    }
+
+                    if (admitted && state.PublishedFullUrl is null && wrapper.Remove("fullUrl"))
                     {
                         wrapper.Remove("_fullUrl");
                     }
@@ -395,13 +420,21 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
     private bool KeepChildren()
     {
+        if (bundleEntry?.Root.Exhausted == true)
+        {
+            return false;
+        }
+
         foreach (var nested in _nestedBundles ?? [])
         {
             nested.Prune();
+            if (nested.Exhausted)
+            {
+                return false;
+            }
         }
 
-        // A nested Bundle that exhausted the shared budget withholds everything; stop before admitting embedded resources.
-        return !_rejectedChild && _nestedBundles?.Any(nested => nested.Exhausted) != true && _embedded?.Any(keep => !keep()) != true;
+        return !_rejectedChild && _embedded?.Any(keep => !keep()) != true;
     }
 
     public static IEnumerable<(string Fragment, FhirWriteOrigin Origin, string Path)> MetadataLiterals(WriteNode node)
