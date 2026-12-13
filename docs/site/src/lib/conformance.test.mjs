@@ -23,6 +23,15 @@ const outcomeCounts = (tests) => ({
   skipped: tests.filter((t) => t.outcome === 'skip').length,
 });
 
+const findException = (r, id) => r.namedExceptions.find((e) => e.id === id);
+const findTest = (r, id) => r.suites.flatMap((s) => s.tests).find((t) => t.id === id);
+
+/** Recomputes every suite summary and the top-level summary from the tests, as the runner does. */
+const recount = (r) => {
+  for (const suite of r.suites) suite.summary = outcomeCounts(suite.tests);
+  r.summary = outcomeCounts(r.suites.flatMap((s) => s.tests));
+};
+
 describe('summarizeReport on the real report', () => {
   const raw = realReport();
   const summary = summarizeReport(raw);
@@ -222,13 +231,13 @@ describe('summarizeReport rejects', () => {
   });
 
   it('a duplicate suite id', () => {
-    rejects((r) => (r.suites[1].id = r.suites[0].id), /duplicate suite id "I_DEFINITION_ADL14"/);
+    rejects((r) => r.suites.push(structuredClone(r.suites[0])), /duplicate suite id "I_DEFINITION_ADL14"/);
   });
 
   it('a duplicate test id, even when the counts still add up', () => {
     // Replacing one test id with another of the same suite keeps every summary balanced; only the ids show it.
     rejects((r) => (r.suites[1].tests[1].id = r.suites[1].tests[0].id), /duplicate test id ".*"/);
-    rejects((r) => (r.suites[2].tests[0].id = r.suites[0].tests[0].id), /duplicate test id ".*"/);
+    rejects((r) => (r.suites[2].tests[5].id = r.suites[2].tests[0].id), /duplicate test id ".*"/);
   });
 
   it('a duplicate named-exception id', () => {
@@ -263,6 +272,126 @@ describe('summarizeReport rejects', () => {
       (r) => (r.variants[0].differingTests = [{ id: 'x', primary: 'pass', variant: 'fail' }]),
       /variants\[0\]\.identicalOutcomes is true but differingTests lists 1 test/,
     );
+  });
+});
+
+describe('summarizeReport checks the named exceptions against the tests', () => {
+  const rejects = (mutate, pattern) => assert.throws(() => summarizeReport(mutated(mutate)), pattern);
+  // Changing outcomes of the primary run would make the variant disagree with it; these cases are about the primary run.
+  const accepted = (mutate) => summarizeReport(mutated((r) => (mutate(r), delete r.variants)));
+
+  it('rejects an empty test list outside sut-configuration, and accepts it for sut-configuration', () => {
+    rejects((r) => {
+      const ne001 = findException(r, 'NE-001');
+      assert.equal(ne001.category, 'upstream-not-ready');
+      ne001.tests = [];
+    }, /NE-001.*tests must not be empty/);
+    assert.equal(findException(realReport(), 'NE-011').tests.length, 0);
+    assert.equal(findException(realReport(), 'NE-011').category, 'sut-configuration');
+  });
+
+  it('rejects a pending flag that disagrees with the approval', () => {
+    rejects((r) => (findException(r, 'NE-001').pending = true), /NE-001.*pending is true but approval is "approved"/);
+    rejects((r) => (findException(r, 'NE-001').approval = 'proposed'), /NE-001.*pending is false but approval is "proposed"/);
+  });
+
+  it('rejects a pending exception that still classifies its tests', () => {
+    rejects((r) => {
+      const ne001 = findException(r, 'NE-001');
+      ne001.approval = 'proposed';
+      ne001.pending = true;
+    }, /exceptionId "NE-001", expected null/);
+  });
+
+  it('accepts a pending exception whose tests keep their own outcome', () => {
+    const summary = accepted((r) => {
+      const ne005 = findException(r, 'NE-005');
+      ne005.approval = 'proposed';
+      ne005.pending = true;
+      Object.assign(findTest(r, ne005.tests[0]), { outcome: 'fail', exceptionId: null });
+      recount(r);
+    });
+    assert.deepEqual(summary.problems, ['1 test failed without a named exception']);
+  });
+
+  it('rejects a test listed by an approved exception without its exceptionId, or with another one', () => {
+    rejects((r) => (findTest(r, findException(r, 'NE-005').tests[0]).exceptionId = null), /exceptionId null, expected "NE-005"/);
+    rejects((r) => (findTest(r, findException(r, 'NE-005').tests[0]).exceptionId = 'NE-001'), /exceptionId "NE-001", expected "NE-005"/);
+  });
+
+  it('rejects a test listed by two exceptions', () => {
+    rejects((r) => findException(r, 'NE-002').tests.push(findException(r, 'NE-001').tests[0]), /listed in both NE-001 and NE-002/);
+    rejects((r) => findException(r, 'NE-001').tests.push(findException(r, 'NE-001').tests[0]), /listed in both NE-001 and NE-001/);
+  });
+
+  it('rejects an outcome the exception rules cannot produce', () => {
+    // An unlisted test is pass or fail; a skip or named exception needs an approved exception that lists it.
+    rejects((r) => {
+      const test = r.suites[0].tests.find((t) => t.outcome === 'pass' && t.exceptionId === null);
+      test.outcome = 'skip';
+      recount(r);
+    }, /outcome "skip".*must be one of "pass", "fail"/);
+    // A listed test that failed is a named exception, never a fail.
+    rejects((r) => {
+      findTest(r, findException(r, 'NE-005').tests[0]).outcome = 'fail';
+      recount(r);
+    }, /outcome "fail".*must be one of "named-exception", "skip"/);
+  });
+
+  it('rejects a listed test that passed but is not marked stale', () => {
+    rejects((r) => {
+      findTest(r, findException(r, 'NE-005').tests[0]).outcome = 'pass';
+      recount(r);
+    }, /outcome "pass".*must be one of "named-exception", "skip"/);
+  });
+
+  it('accepts a stale test: listed, passed, marked stale, counted as a pass', () => {
+    const summary = accepted((r) => {
+      const ne005 = findException(r, 'NE-005');
+      findTest(r, ne005.tests[0]).outcome = 'pass';
+      ne005.staleTests = [ne005.tests[0]];
+      recount(r);
+    });
+    const ne005 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-005');
+    assert.deepEqual(ne005.staleTests, ne005.tests);
+    assert.equal(summary.summary.passed, realReport().summary.passed + 1);
+  });
+
+  it('rejects a stale test that did not pass, is not listed, did not run, or belongs to a pending exception', () => {
+    rejects((r) => {
+      const ne005 = findException(r, 'NE-005');
+      ne005.staleTests = [ne005.tests[0]];
+    }, /outcome "named-exception".*must be one of "pass"/);
+    rejects((r) => (findException(r, 'NE-005').staleTests = [findException(r, 'NE-001').tests[0]]), /NE-005.*staleTests.*not in its tests/);
+    rejects((r) => {
+      const ne005 = findException(r, 'NE-005');
+      const ghost = 'I_EHR_SERVICE/x/I_EHR_SERVICE.x.robot::Ghost';
+      ne005.tests.push(ghost);
+      ne005.staleTests = [ghost];
+    }, /NE-005 has .*Ghost.* in staleTests, but that test did not run/);
+    rejects((r) => {
+      const ne005 = findException(r, 'NE-005');
+      Object.assign(ne005, { approval: 'proposed', pending: true, staleTests: [ne005.tests[0]] });
+      Object.assign(findTest(r, ne005.tests[0]), { outcome: 'pass', exceptionId: null });
+      recount(r);
+    }, /NE-005.*pending exception has staleTests/);
+  });
+
+  it('rejects a listed test of a suite that ran but is missing from the run', () => {
+    rejects((r) => findException(r, 'NE-005').tests.push('I_EHR_SERVICE/x/I_EHR_SERVICE.x.robot::Ghost'), /NE-005 lists .*Ghost.*did not run/);
+  });
+
+  it('accepts a partial run in which an exception lists tests of a suite that did not run', () => {
+    const summary = accepted((r) => {
+      const dropped = r.suites.pop();
+      assert.ok(r.namedExceptions.some((e) => e.tests.some((t) => t.startsWith(`${dropped.id}/`))));
+      recount(r);
+    });
+    assert.equal(summary.suites.length, realReport().suites.length - 1);
+  });
+
+  it('rejects a test whose id does not belong to its suite', () => {
+    rejects((r) => (r.suites[1].tests[0].id = 'I_DEFINITION_ADL14/x/y.robot::Moved'), /suites\[1\]\.tests\[0\]\.id .* must start with "I_EHR_SERVICE\/"/);
   });
 });
 

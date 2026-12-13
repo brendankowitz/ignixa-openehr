@@ -240,40 +240,99 @@ function readNamedException(value, index) {
   requireObject(value, at);
   const id = requireString(value.id, `${at}.id`);
   const where = `${at} (${id})`;
+  const category = requireOneOf(value.category, CATEGORIES, `${where}.category`);
+  const approval = requireOneOf(value.approval, APPROVALS, `${where}.approval`);
+  // The runner marks exactly the proposed exceptions `"pending": true` and omits the key otherwise.
+  const pending = optional(value.pending, requireBoolean, `${where}.pending`) ?? false;
+  if (pending !== (approval === 'proposed')) {
+    fail(`${where}.pending is ${pending} but approval is ${show(approval)}`);
+  }
+  const tests = requireStrings(value.tests, `${where}.tests`);
+  if (tests.length === 0 && category !== 'sut-configuration') {
+    fail(`${where}.tests must not be empty (only a sut-configuration exception applies to the whole run)`);
+  }
+  const staleTests = optional(value.staleTests, requireStrings, `${where}.staleTests`) ?? [];
+  const notListed = staleTests.find((test) => !tests.includes(test));
+  if (notListed !== undefined) {
+    fail(`${where}.staleTests names ${show(notListed)}, which is not in its tests`);
+  }
+  if (pending && staleTests.length > 0) {
+    fail(`${where}: a pending exception has staleTests, but it classifies none of its tests`);
+  }
   return {
     id,
     title: requireString(value.title, `${where}.title`),
-    category: requireOneOf(value.category, CATEGORIES, `${where}.category`),
+    category,
     reason: requireString(value.reason, `${where}.reason`),
     reference: referenceLink(value.reference, `${where}.reference`),
-    approval: requireOneOf(value.approval, APPROVALS, `${where}.approval`),
-    pending: optional(value.pending, requireBoolean, `${where}.pending`) ?? false,
-    tests: requireStrings(value.tests, `${where}.tests`),
-    staleTests: optional(value.staleTests, requireStrings, `${where}.staleTests`) ?? [],
+    approval,
+    pending,
+    tests,
+    staleTests,
     evidence: optional(value.evidence, referenceLink, `${where}.evidence`),
   };
 }
 
-/** A suite with its summary checked against its tests' outcomes. */
-function readSuite(value, index, exceptionIds) {
+const suiteOf = (testId) => testId.split('/', 1)[0];
+
+/**
+ * Cross-checks the named exceptions against the executed tests with the runner's outcome rules (test/conformance,
+ * report.py): each test is listed by at most one exception; only an approved exception classifies its tests, so a test
+ * carries the id of the approved exception that lists it and otherwise null; an unclassified test is `pass` or `fail`;
+ * a classified one is `named-exception` or `skip`, or `pass` exactly when it is in the exception's `staleTests`.
+ * A listed test must have run unless its suite did not run at all (a partial `--suite` run).
+ */
+function checkNamedExceptions(namedExceptions, suites) {
+  const owners = new Map();
+  for (const exception of namedExceptions) {
+    for (const testId of exception.tests) {
+      if (owners.has(testId)) fail(`test ${show(testId)} is listed in both ${owners.get(testId).id} and ${exception.id}`);
+      owners.set(testId, exception);
+    }
+  }
+  const tests = new Map(suites.flatMap((suite) => suite.tests.map((test) => [test.id, test])));
+  const suitesRun = new Set(suites.map((suite) => suite.id));
+  for (const [testId, exception] of owners) {
+    if (tests.has(testId)) continue;
+    if (exception.staleTests.includes(testId)) {
+      fail(`named exception ${exception.id} has ${show(testId)} in staleTests, but that test did not run`);
+    }
+    if (suitesRun.has(suiteOf(testId))) {
+      fail(`named exception ${exception.id} lists ${show(testId)}, which did not run although its suite ran`);
+    }
+  }
+  for (const test of tests.values()) {
+    const owner = owners.get(test.id);
+    const classifiedBy = owner !== undefined && !owner.pending ? owner.id : null;
+    if (test.exceptionId !== classifiedBy) {
+      fail(`test ${show(test.id)} has exceptionId ${show(test.exceptionId)}, expected ${show(classifiedBy)}`);
+    }
+    const allowed = classifiedBy === null ? ['pass', 'fail'] : owner.staleTests.includes(test.id) ? ['pass'] : ['named-exception', 'skip'];
+    if (!allowed.includes(test.outcome)) {
+      fail(`test ${show(test.id)} has outcome ${show(test.outcome)}, but with exceptionId ${show(classifiedBy)} it must be one of ${allowed.map(show).join(', ')}`);
+    }
+  }
+}
+
+/** A suite with its summary checked against its tests' outcomes; each test id starts with the suite id. */
+function readSuite(value, index) {
   const where = `suites[${index}]`;
   requireObject(value, where);
+  const id = requireString(value.id, `${where}.id`);
   const tests = requireArray(value.tests, `${where}.tests`).map((test, i) => {
     const at = `${where}.tests[${i}]`;
     requireObject(test, at);
+    const testId = requireString(test.id, `${at}.id`);
+    if (!testId.startsWith(`${id}/`)) {
+      fail(`${at}.id ${show(testId)} must start with ${show(`${id}/`)}`);
+    }
     const outcome = readOutcome(test.outcome, `${at}.outcome`);
-    const exceptionId = test.exceptionId ?? null;
-    if (exceptionId !== null && !exceptionIds.has(requireString(exceptionId, `${at}.exceptionId`))) {
-      fail(`${at}.exceptionId ${show(exceptionId)} names no entry in namedExceptions`);
-    }
-    if (outcome === 'named-exception' && exceptionId === null) {
-      fail(`${at} has outcome "named-exception" but no exceptionId`);
-    }
-    return { id: requireString(test.id, `${at}.id`), name: requireString(test.name, `${at}.name`), outcome, exceptionId };
+    const exceptionId = test.exceptionId === null || test.exceptionId === undefined ? null : requireString(test.exceptionId, `${at}.exceptionId`);
+    return { id: testId, name: requireString(test.name, `${at}.name`), outcome, exceptionId };
   });
   const summary = readSummary(value.summary, `${where}.summary`);
   requireSameSummary(summary, countOutcomes(tests.map((t) => t.outcome)), `${where}.summary`, 'count over its tests');
-  return { id: requireString(value.id, `${where}.id`), title: requireString(value.title, `${where}.title`), summary, tests };
+  return { id, title: requireString(value.title, `${where}.title`), summary, tests };
 }
 
 function readVariant(value, index, primaryConfiguration) {
@@ -316,7 +375,8 @@ const runProblems = ({ summary, runnerChecks }, prefix = '') => [
  *   differences from the primary run, and `problems`: failed tests or runner checks the page must make prominent
  * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome,
  *   category, approval, runner check or status, a summary that does not add up or does not match the tests, a
- *   duplicate suite, test or named exception id, or a named exception id that a test names but the report does not list
+ *   duplicate suite, test or named exception id, a test id outside its suite, or named exceptions that disagree with
+ *   the tests' outcomes and exceptionIds under the runner's rules (see checkNamedExceptions)
  */
 export function summarizeReport(report) {
   requireObject(report, 'report');
@@ -333,11 +393,11 @@ export function summarizeReport(report) {
 
   const namedExceptions = requireArray(report.namedExceptions, 'namedExceptions').map(readNamedException);
   requireUnique(namedExceptions.map((e) => e.id), 'named exception id');
-  const exceptionIds = new Set(namedExceptions.map((e) => e.id));
 
-  const suites = requireArray(report.suites, 'suites').map((suite, i) => readSuite(suite, i, exceptionIds));
+  const suites = requireArray(report.suites, 'suites').map(readSuite);
   requireUnique(suites.map((s) => s.id), 'suite id');
   requireUnique(suites.flatMap((s) => s.tests.map((t) => t.id)), 'test id');
+  checkNamedExceptions(namedExceptions, suites);
   const summary = readSummary(report.summary, 'summary');
   requireSameSummary(summary, addSummaries(suites.map((s) => s.summary)), 'summary', 'sum over suites');
   const runnerChecks = readRunnerChecks(report.runnerChecks, 'runnerChecks');
