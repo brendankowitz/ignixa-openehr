@@ -5,7 +5,7 @@
       "id": "NE-001",
       "title": "Upstream Fail placeholders",
       "category": "upstream-not-ready",
-      "reason": "Upstream marks these tests not-ready and TODO; each test body is only `Fail    Placeholder - no impact on CI!` (specifications-CNF 239dfb4), so they never exercise a server.",
+      "reason": "Upstream tags these tests TODO (`Force Tags` in each file), and each test body calls the keyword `THIS IS JUST A PLACEHOLDER!` (vendor/openehr-cnf-robot/robot/_resources/keywords/generic_keywords.robot:652), whose body is `Fail    Placeholder - no impact on CI!` and whose teardown adds the tags not-ready and TODO (specifications-CNF 239dfb4); the four delete-OPT tests first log `NOT IMPLEMENTED` as a warning. They never exercise a server.",
       "reference": "vendor/openehr-cnf-robot/SOURCE.md",
       "approval": "approved",
       "tests": [
@@ -54,7 +54,7 @@
       "id": "NE-004",
       "title": "204 No Content expected for EHR create",
       "category": "upstream-defect",
-      "reason": "The tests expect 204 No Content for POST /ehr and PUT /ehr/{ehr_id} without Prefer or with return=minimal (EHRbase's legacy behaviour). ITS-REST 1.1 defines only 201 (with 400 and 409) for ehr_create and ehr_create_with_id; the server answers 201.",
+      "reason": "The tests expect 204 No Content for POST /ehr and PUT /ehr/{ehr_id} without Prefer or with return=minimal (EHRbase's legacy behaviour). ITS-REST 1.1 defines only 201 (with 400 and 409) for ehr_create and ehr_create_with_id; the server answers 201. `005 - POST /ehr (no headers)` (I_EHR_SERVICE.create_ehr-main.robot:208) sends a malformed `Prefer=WLADISLAW` (line 209), which carries no return preference, so the server applies the default return=minimal.",
       "reference": "https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)",
       "approval": "approved",
       "tests": [
@@ -199,7 +199,7 @@
       "id": "NE-014",
       "title": "COMPOSITION commit keyword posts canonical XML",
       "category": "out-of-scope",
-      "reason": "Upstream keyword `commit composition (JSON)` (and `update composition (JSON)`) send the XML fixture with Content-Type application/xml despite their name (the keyword carries its own `TODO: FIX ME! rename/replace KW`). The server accepts canonical JSON only and answers 415, as documented.",
+      "reason": "Upstream keyword `commit composition (JSON)` (and `update composition (JSON)`) send the XML fixture with Content-Type application/xml despite their name (the keyword carries its own `TODO: FIX ME! rename/replace KW`). Likewise `update non-existent composition (JSON)` (composition_keywords.robot:522) PUTs the XML fixture and expects 404, while the commit keywords POST it and expect 201. The server accepts canonical JSON only and answers 415 to all of them, as documented.",
       "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
       "approval": "approved",
       "tests": [
