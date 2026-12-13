@@ -63,6 +63,9 @@ public sealed class AqlOptionsStartupTests
     [InlineData("MaxQueryLength", "1.5")]
     [InlineData("MaxQueryParameters", "2147483648")]
     [InlineData("MaxQueryParameterValueLength", "Zq7Secret")]
+    [InlineData("MaxQueryLength", "64\0")]
+    [InlineData("MaxQueryParameters", "2\0\0")]
+    [InlineData("MaxQueryParameterValueLength", "-\0")]
     public void GivenALimitThatIsNotAnInteger_WhenHostStarts_ThenFailsNamingTheSettingButNotTheValue(string setting, string value)
     {
         using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting($"OpenEhr:Api:Aql:{setting}", value);
@@ -91,6 +94,7 @@ public sealed class AqlOptionsStartupTests
 
     [Theory]
     [InlineData("MaxQueryLength", "1")]
+    [InlineData("MaxQueryLength", "+1")]
     [InlineData("MaxQueryLength", "1048576")]
     [InlineData("MaxQueryParameters", "0")]
     [InlineData("MaxQueryParameters", "1024")]

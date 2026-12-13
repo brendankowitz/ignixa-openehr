@@ -37,6 +37,7 @@ internal sealed class AqlQueryRequest
     private const string NotJsonObject = "The request body is not a JSON object.";
     private const string UnknownAttribute = "The request body has an attribute other than q, offset, fetch and query_parameters.";
     private const string NoParameterName = "A query parameter has no name.";
+    private const int MaxPagingDigits = 10;
 
     // The query string keys that are not query parameters; compared as the query collection compares its keys.
     private static readonly string[] ReservedKeys = [QName, OffsetName, FetchName, EhrIdName];
@@ -481,8 +482,9 @@ internal sealed class AqlQueryRequest
     private static OpenEhrProblem.Invalid QueryTooLong(OpenEhrAqlOptions options) =>
         Invalid(string.Create(CultureInfo.InvariantCulture, $"q is longer than {options.MaxQueryLength} characters."));
 
-    // ASCII digits only: no sign, no whitespace, no fraction or exponent. A negative value is refused here, before the
-    // handler, so offset and fetch have one answer whatever their spelling.
+    // One to ten ASCII digits (int.MaxValue has ten): no sign, whitespace, fraction or exponent. The layout is checked
+    // first because int.TryParse, even with NumberStyles.None, ignores trailing NULs. A negative value is refused here,
+    // before the handler, so offset and fetch have one answer whatever their spelling.
     private static OpenEhrProblem.Invalid? ReadPaging(IQueryCollection query, string name, out int? value)
     {
         value = null;
@@ -496,7 +498,9 @@ internal sealed class AqlQueryRequest
             return null;
         }
 
-        if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int number))
+        if (text.Length is 0 or > MaxPagingDigits
+            || text.AsSpan().ContainsAnyExceptInRange('0', '9')
+            || !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int number))
         {
             return NotPaging(name);
         }
