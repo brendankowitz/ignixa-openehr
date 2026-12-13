@@ -451,42 +451,51 @@ internal sealed partial class FhirSource
     }
 
     // Charges the copy of a fragment (admission bounds it) as it is measured: one step per JSON value, plus one per
-    // additional started KiB of each string. False, reported once, at the first step the budget cannot pay.
+    // additional started KiB of each string. A container reserves one step for each immediate child before any of them
+    // is queued, so a wide container past the budget is refused before its children are touched. False, reported once,
+    // at the first charge the budget cannot pay.
     private bool TryChargeCopy(JsonNode? node, SourceElement element, SourceReadOrigin origin)
     {
-        Stack<JsonNode?> pending = [];
+        if (node is null)
+        {
+            return true;
+        }
+
+        if (!TrySpend(1, DiagnosticPath(element), origin))
+        {
+            return false;
+        }
+
+        Stack<JsonNode> pending = [];
         pending.Push(node);
         while (pending.TryPop(out var current))
         {
-            long cost;
-            switch (current)
+            // The node's own step is paid (by its container's reservation, or above for the root); what remains is its
+            // children's steps, reserved before they are queued, or a long string's extra KiB.
+            var cost = current switch
             {
-                case JsonObject members:
-                    cost = 1;
-                    foreach (var (_, value) in members)
-                    {
-                        pending.Push(value);
-                    }
-
-                    break;
-                case JsonArray items:
-                    cost = 1;
-                    foreach (var item in items)
-                    {
-                        pending.Push(item);
-                    }
-
-                    break;
-                case JsonValue value:
-                    cost = 1 + (value.GetValueKind() == System.Text.Json.JsonValueKind.String ? (Math.Max(value.GetValue<string>().Length, 1) - 1) / 512 : 0);
-                    break;
-                default:
-                    continue;
-            }
-
-            if (!TrySpend(cost, DiagnosticPath(element), origin))
+                JsonObject members => members.Count,
+                JsonArray items => items.Count,
+                JsonValue value when value.GetValueKind() == System.Text.Json.JsonValueKind.String => (Math.Max(value.GetValue<string>().Length, 1) - 1) / 512,
+                _ => 0,
+            };
+            if (cost > 0 && !TrySpend(cost, DiagnosticPath(element), origin))
             {
                 return false;
+            }
+
+            var children = current switch
+            {
+                JsonObject members => members.Select(member => member.Value),
+                JsonArray items => items,
+                _ => [],
+            };
+            foreach (var child in children)
+            {
+                if (child is not null)
+                {
+                    pending.Push(child);
+                }
             }
         }
 

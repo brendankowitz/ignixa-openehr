@@ -198,4 +198,22 @@ public class SourceHostileInputTests
         transcript.Add(source.Fidelity.ToString());
         return transcript;
     }
+
+    [Fact]
+    public void GivenAWideArrayWithAlmostNoWorkLeft_WhenItsFragmentIsCopied_ThenTheCopyIsRefusedBeforeTheArraysChildrenAreQueued()
+    {
+        // 20,000 codings: queuing them before charging would allocate a work stack of about half a megabyte.
+        var codings = string.Join(",", Enumerable.Repeat("""{"code":"c"}""", 20_000));
+        var source = SourceFixture.Read($$$"""{"resourceType":"Observation","status":"final","code":{"coding":[{{{codings}}}]}}""");
+        var code = source.Select("code", source.Entries[0].Element).ShouldHaveSingleItem();
+        source.TrySpend(SourceLimits.MaxWork - 1_000, null, SourceFixture.Origin).ShouldBeTrue();
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var value = source.ValueOf(code, SourceFixture.Origin);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        value.ShouldBeNull();
+        allocated.ShouldBeLessThan(64 * 1024);
+        source.Issues.ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.MappingLimit);
+    }
 }
