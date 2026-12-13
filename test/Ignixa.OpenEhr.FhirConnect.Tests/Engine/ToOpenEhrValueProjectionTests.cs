@@ -145,7 +145,22 @@ public class ToOpenEhrValueProjectionTests
         target.CodeString.ShouldBe("271649006");
         target.TerminologyId!.Value.ShouldBe("http://snomed.info/sct");
         target.PreferredTerm.ShouldBeNull();
-        Drops(result, "mapped").ShouldBe([Mapped + "/value/mappings/target/preferred_term"]);
+        Drops(result, "mapped").ShouldBe([Mapped + "/value/mappings[1]/target/preferred_term"]);
+    }
+
+    [Fact]
+    public void GivenTwoExtraCodingsWithDisplays_WhenTheirTermMappingsAreProjected_ThenEachDropIsReportedAtItsOwnListPosition()
+    {
+        var json = Observation.Replace(
+            "{\"system\":\"http://snomed.info/sct\",\"code\":\"271649006\",\"display\":\"SECRET-display\"}",
+            "{\"system\":\"http://snomed.info/sct\",\"code\":\"271649006\",\"display\":\"SECRET-display\"},{\"system\":\"http://snomed.info/sct\",\"code\":\"72313002\",\"display\":\"SECRET-second\"}",
+            StringComparison.Ordinal);
+
+        var result = InboundHarness.Run(Repository(), Template, json);
+
+        Value<DvCodedText>(result, Mapped).Mappings!.Select(mapping => mapping.Target!.PreferredTerm).ShouldBe([null, null]);
+        Drops(result, "mapped").ShouldBe([Mapped + "/value/mappings[1]/target/preferred_term", Mapped + "/value/mappings[2]/target/preferred_term"]);
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
     }
 
     [Fact]

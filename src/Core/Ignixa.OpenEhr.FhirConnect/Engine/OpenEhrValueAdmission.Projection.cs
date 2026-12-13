@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.FhirConnect.Reading;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
 
@@ -36,11 +37,14 @@ internal sealed partial class OpenEhrValueAdmission
         return copy;
     }
 
-    // Items of one list repeat the same member paths; each path is kept once. Called only while projecting.
+    // Each member path is distinct: a list item's path carries its 1-based position (as Paths writes it), and a cycle is
+    // refused. Past the issue list's own capacity a further path could never be listed (the list is full and carries its
+    // "more issues" summary by then), so it is not kept, which bounds the memory; the member is still dropped. Called
+    // only while projecting.
     private void Drop(string path)
     {
         var dropped = _dropped!;
-        if (!dropped.Contains(path, StringComparer.Ordinal))
+        if (dropped.Count < SourceLimits.MaxIssues)
         {
             dropped.Add(path);
         }

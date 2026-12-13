@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections;
+using System.Globalization;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
 
@@ -46,8 +47,9 @@ internal sealed partial class OpenEhrValueAdmission
     /// <param name="dropped">
     /// Null to check the value as it is. Otherwise the value is projected (DECISION p11-value-projection): each optional
     /// member that the check would refuse only because the constraint does not declare it is dropped instead, and its
-    /// path relative to the leaf, built of RM attribute names (for example <c>units_system</c> or
-    /// <c>defining_code/preferred_term</c>), is added here. The list is only meaningful when the check succeeds.
+    /// path relative to the leaf, built of RM attribute names and 1-based list positions (for example
+    /// <c>units_system</c> or <c>mappings[2]/target/preferred_term</c>), is added here. The list is only meaningful when
+    /// the check succeeds.
     /// </param>
     /// <param name="hint">The RM type hint the builder needs to choose the leaf's alternative; null when it needs none.</param>
     /// <param name="admitted">
@@ -419,7 +421,7 @@ internal sealed partial class OpenEhrValueAdmission
                 return Constraint("a list of the value has a null member");
             }
 
-            if (Member(item, attribute, storage, candidate, path, out var admittedItem) is { } finding)
+            if (Member(item, attribute, storage, candidate, path is null ? null : string.Create(CultureInfo.InvariantCulture, $"{path}[{i + 1}]"), out var admittedItem) is { } finding)
             {
                 return finding;
             }
