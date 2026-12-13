@@ -52,9 +52,11 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 
 - The whole `Kestrel:Limits` section is bound to Kestrel (body size, header sizes, HTTP/2 limits, ...).
 - Logging: `Microsoft.AspNetCore.Hosting.Diagnostics` is at `Warning` in `appsettings.json` (and so in every
-  environment, Development included). At `Information` it logs every request's full URL with its query string, and
-  `GET /ehr?subject_id=` puts a patient identifier there; do not lower it where logs are not cleared for patient data.
-  OpenTelemetry's ASP.NET Core instrumentation redacts query string values in `url.query` by default.
+  environment, Development included). At `Information` it logs every request's full URL with its query string:
+  `GET /ehr?subject_id=` puts a patient identifier there, and `GET /query/aql` puts AQL query text and parameter
+  values there; the RESULT_SET's `_href` repeats the query string. Keep this category above `Information` where logs
+  are not cleared for patient or query data. OpenTelemetry's ASP.NET Core instrumentation redacts query string values
+  in `url.query` by default.
 - The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 
@@ -117,15 +119,16 @@ transaction under a database-wide lock, so concurrent deployers run one after an
 
 ### AQL limits
 
-`OpenEhr:Storage:SqlServer:Aql` sets `SqlServerAqlOptions` for the one `SqlServerAqlExecutor` of the host, setting by
-setting. An absent setting keeps its default; a bad value or an unknown key fails startup naming the key. Integers are
-invariant-culture digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a result limit is
-answered as not supported, never truncated.
+`OpenEhr:Storage:SqlServer:Aql` sets `SqlServerAqlOptions` setting by setting for the server instance's
+`SqlServerAqlExecutor`. Each server instance enforces these caps independently; they are not cluster-wide. An absent
+setting keeps its default; a bad value or an unknown key fails startup naming the key. Integers are invariant-culture
+digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a result limit is refused with 400
+(`The AQL query uses a construct, value or result size this server cannot execute.`), never truncated.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `MaxConcurrentQueries` | 16 | Concurrent AQL calls across all tenants (positive). |
-| `MaxConcurrentQueriesPerTenant` | 4 | Concurrent AQL calls of one tenant (positive). |
+| `MaxConcurrentQueries` | 16 | Concurrent AQL calls across all tenants on this server instance (positive). |
+| `MaxConcurrentQueriesPerTenant` | 4 | Concurrent AQL calls of one tenant on this server instance (positive). |
 | `AdmissionWaitTimeout` | `00:00:00.250` | How long a call waits for admission before it is answered busy (positive). |
 | `MaxContainmentNodes` | 48 | FROM nodes, Boolean groups included (positive). |
 | `MaxJoinUnits` | 128 | Estimated containment and path joins (positive). |
@@ -292,8 +295,9 @@ deployment decision, taken once the workload is isolated (below), not a default.
 - `false`: the `/query` routes are not mapped at all, so `GET`/`POST /query/aql` answer like any unmapped route (404
   for an authenticated caller, 401 without a token) and `OPTIONS /` does not list `/query`.
 - `true`: `GET` and `POST /query/aql` are mapped under both tenant bases, tenant-scoped like every other route (the
-  route-group guard tests cover them), and `OPTIONS /` lists `/query`. With the `InMemory` store every query is 501
-  (`This server's storage does not execute AQL queries.`).
+  route-group guard tests cover them), and `OPTIONS /` lists `/query`. With the `InMemory` store, every query that
+  parses and whose `ehr_id` resolves is 501 (`This server's storage does not execute AQL queries.`); a parse error is
+  400 and an unknown `ehr_id` is 404.
 
 `OpenEhr:Api:Aql` is read setting by setting, like `Application` and `Storage`: an unknown key, an unreadable value, a
 setting of the wrong shape or a non-empty value on `Aql` itself (`OpenEhr__Api__Aql=true`, which would otherwise be
@@ -336,15 +340,18 @@ ALTER RESOURCE GOVERNOR WITH (CLASSIFIER_FUNCTION = dbo.OpenEhrClassifier);
 ALTER RESOURCE GOVERNOR RECONFIGURE;
 ```
 
-- Resource Governor is available in SQL Server Enterprise and Developer editions and Azure SQL Managed Instance, not
-  in Azure SQL Database (use its service tier and elastic pool limits there).
+- Resource Governor is not available in every SQL Server edition; check the edition in use. Azure SQL Database has no
+  Resource Governor configuration; use elastic pool / service tier limits there.
 - `REQUEST_MAX_CPU_TIME_SEC` only raises an event by default; SQL Server aborts such requests only with trace flag
   2422 on. `OpenEhr:Storage:SqlServer:Aql:CommandTimeout` is the hard per-query stop either way.
-- The store's reads and writes use the same login and connection string as the executor, so the group caps them too;
-  size it so commits are not starved. A separate connection string (and login) for AQL, which would let queries have a
-  group of their own, is future work.
-- Keep `GROUP_MAX_REQUESTS` above `OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries`, so the executor's admission
-  (answered 503 at once) is what refuses excess queries, rather than SQL Server queueing them.
+- The store's reads and writes use the same login and connection string as the executor, so the group caps them too.
+  With N server instances sharing that login, SQL Server can see up to N ×
+  `OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries` concurrent AQL requests, plus store traffic; size the group so
+  commits are not starved. A separate connection string (and login) for AQL, which would let queries have a group of
+  their own, is future work.
+- Size `GROUP_MAX_REQUESTS` above (number of server instances ×
+  `OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries`) plus expected concurrent store requests. This lets the
+  executor's admission (answered 503 at once) refuse excess queries before SQL Server queues them.
 
 ### Query endpoints
 
