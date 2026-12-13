@@ -1,0 +1,334 @@
+"""Conformance report: reads Robot output.xml files and the named exceptions, writes the JSON and Markdown reports.
+
+Outcome rules: PASS -> pass (a named exception listing it is stale); FAIL -> named-exception when listed, else fail;
+SKIP -> skip when listed, else fail. Nothing is skipped silently.
+"""
+
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from robot.api import ExecutionResult
+
+from errors import ConformanceError
+from named_exceptions import NamedException, check_tests_exist
+
+SCHEMA_VERSION = "1.0"
+MAX_MESSAGE_LENGTH = 300
+_UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+_VERSION_UID = re.compile(rf"{_UUID}::[^\s:]+::\d+")
+_UUID_PATTERN = re.compile(_UUID)
+_CREDENTIALS = re.compile(r"\b(Bearer|Basic) .*")
+_BODY_START = re.compile(r"[{\[].*")
+_ELLIPSIS = "..."
+
+
+@dataclass(frozen=True)
+class CollectedTest:
+    id: str
+    name: str
+    file: str
+    tags: list[str]
+    status: str
+    message: str
+
+
+@dataclass(frozen=True)
+class ReportInput:
+    """Everything about a run that is not a test result."""
+
+    generated_at: str
+    cnf_repository: str
+    cnf_commit: str
+    vendor_path: str
+    profile: str
+    server_commit: str
+    storage: str
+    tenancy_mode: str
+    base_url_template: str
+    authentication: str
+    aql_enabled: bool
+    compatibility: dict[str, str]
+    python: str
+    robot_framework: str
+    adaptations: list[dict]
+    runner_checks: list[dict]
+    suites: list[tuple[str, str, list[CollectedTest]]] = field(default_factory=list)
+
+
+def sanitise_message(raw: str) -> str:
+    """First failure line with tokens, identifiers and any response body removed, at most 300 characters."""
+    line = next((candidate.strip() for candidate in raw.splitlines() if candidate.strip()), "")
+    line = _CREDENTIALS.sub(r"\1 <redacted>", line)
+    line = _VERSION_UID.sub("<version-uid>", line)
+    line = _UUID_PATTERN.sub("<uuid>", line)
+    line = _BODY_START.sub("<body omitted>", line)
+    line = " ".join(line.split())
+    if len(line) > MAX_MESSAGE_LENGTH:
+        line = line[: MAX_MESSAGE_LENGTH - len(_ELLIPSIS)] + _ELLIPSIS
+    return line
+
+
+def classify_outcome(robot_status: str, listed: bool) -> tuple[str, bool]:
+    """Return (outcome, stale). `listed` says whether a named exception lists the test."""
+    if robot_status == "PASS":
+        return "pass", listed
+    if robot_status == "FAIL":
+        return ("named-exception" if listed else "fail"), False
+    if robot_status == "SKIP":
+        return ("skip" if listed else "fail"), False
+    raise ConformanceError(f"Unexpected Robot test status {robot_status!r}; the run must execute every test.")
+
+
+def collect_tests(output_xml: Path, robot_root: Path, vendor_robot_path: str) -> list[CollectedTest]:
+    """Read one Robot output.xml: tests in execution order, ids relative to the staged robot tree."""
+    if not output_xml.is_file():
+        raise ConformanceError(f"Robot output not found: {output_xml}")
+    result = ExecutionResult(str(output_xml))
+    root = robot_root.resolve()
+    collected: list[CollectedTest] = []
+    _collect(result.suite, root, vendor_robot_path, collected)
+    return collected
+
+
+def assemble_report(
+    inp: ReportInput, exceptions: list[NamedException], suites_in_run: set[str] | None = None
+) -> dict:
+    """Build the report document. Raises ConformanceError for duplicate ids or exceptions naming unknown tests."""
+    all_tests = [test for _, _, tests in inp.suites for test in tests]
+    ids = [test.id for test in all_tests]
+    duplicates = sorted({test_id for test_id in ids if ids.count(test_id) > 1})
+    if duplicates:
+        raise ConformanceError(f"Duplicate test id: {duplicates[0]!r}.")
+    check_tests_exist(exceptions, set(ids), suites_in_run)
+
+    owner = {test_id: exception for exception in exceptions for test_id in exception.tests}
+    stale: dict[str, list[str]] = {}
+    suites = [_suite_entry(sid, title, tests, owner, stale) for sid, title, tests in inp.suites]
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "generatedAt": inp.generated_at,
+        "cnf": {
+            "repository": inp.cnf_repository,
+            "commit": inp.cnf_commit,
+            "vendorPath": inp.vendor_path,
+            "profile": inp.profile,
+        },
+        "server": {
+            "commit": inp.server_commit,
+            "storage": inp.storage,
+            "tenancyMode": inp.tenancy_mode,
+            "baseUrlTemplate": inp.base_url_template,
+            "authentication": inp.authentication,
+            "aqlEnabled": inp.aql_enabled,
+            "compatibility": dict(inp.compatibility),
+        },
+        "runner": {"python": inp.python, "robotFramework": inp.robot_framework, "adaptations": inp.adaptations},
+        "summary": _summarise([test for suite in suites for test in suite["tests"]]),
+        "suites": suites,
+        "namedExceptions": [_exception_entry(e, stale.get(e.id, [])) for e in exceptions],
+        "runnerChecks": inp.runner_checks,
+    }
+
+
+def serialise_json(report: dict) -> str:
+    return json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+
+
+def render_markdown(report: dict) -> str:
+    lines = [
+        "# openEHR CNF conformance report",
+        "",
+        "Generated by `test/conformance/run_cnf.py` from `docs/conformance-report.json`; "
+        "this file is generated and must not be edited by hand.",
+        "",
+        *_metadata_lines(report),
+        *_summary_lines(report),
+        *_runner_check_lines(report["runnerChecks"]),
+        *_adaptation_lines(report["runner"]["adaptations"]),
+        *_named_exception_lines(report["namedExceptions"]),
+    ]
+    for suite in report["suites"]:
+        lines += _suite_lines(suite)
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def write_reports(report: dict, json_path: Path, markdown_path: Path) -> None:
+    for path, text in ((json_path, serialise_json(report)), (markdown_path, render_markdown(report))):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _collect(suite, root: Path, vendor_robot_path: str, collected: list[CollectedTest]) -> None:
+    for test in suite.tests:
+        relative = _relative_source(test.parent, root)
+        collected.append(
+            CollectedTest(
+                id=f"{relative}::{test.name}",
+                name=test.name,
+                file=f"{vendor_robot_path}/{relative}",
+                tags=[str(tag) for tag in test.tags],
+                status=test.status,
+                message=_failure_message(test.message),
+            )
+        )
+    for child in suite.suites:
+        _collect(child, root, vendor_robot_path, collected)
+
+
+def _relative_source(suite, root: Path) -> str:
+    if suite.source is None:
+        raise ConformanceError(f"Suite {suite.longname!r} has no source file in the Robot output.")
+    try:
+        return Path(suite.source).resolve().relative_to(root).as_posix()
+    except ValueError as error:
+        raise ConformanceError(f"Suite source {suite.source} is outside the staged robot tree {root}.") from error
+
+
+def _failure_message(message: str) -> str:
+    """First line of a failure message; when it only introduces the cause (ends in ':') the next line is kept too.
+
+    Robot writes 'Suite setup failed:' or 'Several failures occurred:' on its own line, the cause on the next.
+    """
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    if len(lines) > 1 and lines[0].endswith(":"):
+        return f"{lines[0]} {lines[1]}"
+    return lines[0] if lines else ""
+
+
+def _suite_entry(
+    suite_id: str, title: str, tests: list[CollectedTest], owner: dict[str, NamedException], stale: dict[str, list[str]]
+) -> dict:
+    entries = []
+    for test in tests:
+        exception = owner.get(test.id)
+        outcome, is_stale = classify_outcome(test.status, exception is not None)
+        if is_stale and exception is not None:
+            stale.setdefault(exception.id, []).append(test.id)
+        entries.append(
+            {
+                "id": test.id,
+                "name": test.name,
+                "file": test.file,
+                "tags": test.tags,
+                "robotStatus": test.status,
+                "outcome": outcome,
+                "exceptionId": exception.id if exception is not None else None,
+                "message": "" if test.status == "PASS" else sanitise_message(test.message),
+            }
+        )
+    return {"id": suite_id, "title": title, "summary": _summarise(entries), "tests": entries}
+
+
+def _summarise(entries: list[dict]) -> dict:
+    counts = Counter(entry["outcome"] for entry in entries)
+    return {
+        "total": len(entries),
+        "passed": counts["pass"],
+        "failed": counts["fail"],
+        "namedExceptions": counts["named-exception"],
+        "skipped": counts["skip"],
+    }
+
+
+def _exception_entry(exception: NamedException, stale_tests: list[str]) -> dict:
+    entry = {
+        "id": exception.id,
+        "title": exception.title,
+        "category": exception.category,
+        "reason": exception.reason,
+        "reference": exception.reference,
+        "approval": exception.approval,
+        "tests": list(exception.tests),
+    }
+    if stale_tests:
+        entry["staleTests"] = stale_tests
+    return entry
+
+
+def _cell(text: object) -> str:
+    return str(text).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _table(header: list[str], rows: list[list[object]]) -> list[str]:
+    lines = ["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"]
+    lines += ["| " + " | ".join(_cell(value) for value in row) + " |" for row in rows]
+    return [*lines, ""]
+
+
+def _metadata_lines(report: dict) -> list[str]:
+    compatibility = report["server"]["compatibility"]
+    compat_text = ", ".join(f"`{key}={value}`" for key, value in compatibility.items()) or "none"
+    return [
+        f"- CNF commit: `{report['cnf']['commit']}` ({report['cnf']['repository']}, profile {report['cnf']['profile']})",
+        f"- Server commit: `{report['server']['commit']}`",
+        f"- Storage: {report['server']['storage']}",
+        f"- Compatibility settings: {compat_text}",
+        f"- Generated: {report['generatedAt']}",
+        "",
+    ]
+
+
+def _summary_lines(report: dict) -> list[str]:
+    rows = [[s["title"] + f" (`{s['id']}`)", *_summary_columns(s["summary"])] for s in report["suites"]]
+    rows.append(["**Total**", *_summary_columns(report["summary"])])
+    return ["## Summary", "", *_table(["Suite", "Total", "Pass", "Named exception", "Skip", "Fail"], rows)]
+
+
+def _summary_columns(summary: dict) -> list[int]:
+    return [summary["total"], summary["passed"], summary["namedExceptions"], summary["skipped"], summary["failed"]]
+
+
+def _runner_check_lines(checks: list[dict]) -> list[str]:
+    rows = [[check["id"], check["status"], check["detail"]] for check in checks]
+    return ["## Runner checks", "", *_table(["Check", "Status", "Detail"], rows)]
+
+
+def _adaptation_lines(adaptations: list[dict]) -> list[str]:
+    lines = ["## Runner adaptations", ""]
+    for adaptation in adaptations:
+        lines.append(f"- **{adaptation['id']}**: {adaptation['description']}")
+        if adaptation.get("evidence"):
+            lines.append(f"  - Evidence: {adaptation['evidence']}")
+        files = adaptation.get("files") or []
+        if files:
+            lines.append(f"  - Affected files ({len(files)}):")
+            lines += [f"    - `{file}`" for file in files]
+    return [*lines, ""]
+
+
+def _named_exception_lines(exceptions: list[dict]) -> list[str]:
+    lines = ["## Named exceptions", ""]
+    if not exceptions:
+        return [*lines, "None.", ""]
+    for exception in exceptions:
+        lines += [
+            f"### {exception['id']}: {exception['title']}",
+            "",
+            f"- Category: {exception['category']}",
+            f"- Approval: {exception['approval']}",
+            f"- Reason: {exception['reason']}",
+            f"- Reference: {exception['reference']}",
+            f"- Tests: {len(exception['tests'])}",
+        ]
+        lines += [f"  - `{test}`" for test in exception["tests"]]
+        stale = exception.get("staleTests") or []
+        if stale:
+            lines.append(f"- Stale (these tests now pass; remove them from the exception): {len(stale)}")
+            lines += [f"  - `{test}`" for test in stale]
+        lines.append("")
+    return lines
+
+
+def _suite_lines(suite: dict) -> list[str]:
+    rows = []
+    for test in suite["tests"]:
+        file_name = test["file"].rsplit("/", 1)[-1]
+        rows.append([file_name, test["name"], test["outcome"], test["exceptionId"] or "", test["message"]])
+    return [
+        f"## {suite['title']} (`{suite['id']}`)",
+        "",
+        *_table(["Test file", "Test name", "Outcome", "Exception", "Message"], rows),
+    ]

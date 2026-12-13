@@ -1,0 +1,89 @@
+"""Runner check that runs outside Robot: tenant zero is unreachable."""
+
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from runner_checks import check_tenant_zero_unreachable
+
+TEMPLATE = "/tenant/{tenantId}/openehr/v1"
+
+
+class StubServer:
+    def __init__(self, statuses: dict[str, int]):
+        """statuses maps the tenant path segment (e.g. '0', '1') to the status the stub answers with."""
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self):
+                owner.requests.append(f"{self.command} {self.path}")
+                tenant = self.path.split("/")[2]
+                self.send_response(statuses.get(tenant, 404))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_POST = do_OPTIONS = _answer
+
+            def log_message(self, *args):
+                pass
+
+        self.requests: list[str] = []
+        self._server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_port}"
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.fixture
+def stub():
+    servers = []
+
+    def make(statuses):
+        server = StubServer(statuses)
+        servers.append(server)
+        return server
+
+    yield make
+    for server in servers:
+        server.close()
+
+
+def test_given_tenant_zero_answering_404_and_tenant_one_200_when_checked_then_pass_with_each_request_listed(stub):
+    server = stub({"1": 200})
+
+    result = check_tenant_zero_unreachable(server.url, TEMPLATE)
+
+    assert result["id"] == "tenant-zero-unreachable"
+    assert result["status"] == "PASS"
+    assert "OPTIONS /tenant/0/openehr/v1/ -> 404" in result["detail"]
+    assert "POST /tenant/0/openehr/v1/ehr -> 404" in result["detail"]
+    assert "GET /tenant/00/openehr/v1/ehr/" in result["detail"]
+    assert "OPTIONS /tenant/1/openehr/v1/ -> 200" in result["detail"]
+
+
+def test_given_tenant_zero_answering_200_when_checked_then_fail(stub):
+    server = stub({"0": 200, "1": 200})
+
+    assert check_tenant_zero_unreachable(server.url, TEMPLATE)["status"] == "FAIL"
+
+
+def test_given_positive_control_not_200_when_checked_then_fail_not_pass(stub):
+    server = stub({})
+
+    result = check_tenant_zero_unreachable(server.url, TEMPLATE)
+
+    assert result["status"] == "FAIL"
+    assert "control" in result["detail"].lower()
+
+
+def test_given_unreachable_server_when_checked_then_fail_with_the_error_class(stub):
+    server = stub({})
+    server.close()
+
+    result = check_tenant_zero_unreachable(server.url, TEMPLATE)
+
+    assert result["status"] == "FAIL"

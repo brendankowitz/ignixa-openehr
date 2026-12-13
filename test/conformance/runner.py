@@ -1,0 +1,249 @@
+"""Orchestration of one conformance run: stage, build, start the server, check, run Robot per suite, report."""
+
+import argparse
+import json
+import os
+import platform
+import shutil
+import subprocess
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+from robot.version import get_version as robot_version
+
+from adaptations import build_adaptations, count_prerun_removals
+from conformance_config import RunnerConfig, apply_overrides, build_server_environment, load_config, parse_compat_overrides
+from errors import ConformanceError
+from layout_shim import ShimPlan, apply_layout_shim, plan_layout_shim
+from named_exceptions import NamedException, load_named_exceptions
+from report import ReportInput, assemble_report, collect_tests, write_reports
+from robot_runner import results_dir, run_suite
+from runner_checks import check_tenant_zero_unreachable
+from server import ServerProcess, build_web_project, locate_web_dll
+from staging import (
+    assign_tenants,
+    check_staged_path_lengths,
+    find_leaf_files,
+    new_run_id,
+    overlay_data,
+    stage_robot_tree,
+)
+from tenant_evidence import check_tenant_isolation, observe_request_tenants
+
+CONFORMANCE_DIR = Path(__file__).resolve().parent
+REPO_ROOT = CONFORMANCE_DIR.parent.parent
+RUN_METADATA = "run.json"
+EXIT_OK, EXIT_TEST_FAILURES = 0, 1
+_TOP_MESSAGES = 5
+
+
+def execute(args: argparse.Namespace) -> int:
+    """Run (or, with --report-only, re-report) and return the process exit code; ConformanceError means exit 2."""
+    config = _effective_config(args)
+    exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions)
+    if args.report_only:
+        stage = Path(args.report_only).resolve()
+        run = _read_run_metadata(stage)
+        suites_in_run = set(run["suitesRun"])
+    else:
+        suites_in_run = {suite.id for suite in _select_suites(config, args.suite)}
+        stage = _run(config, suites_in_run, args)
+        run = _read_run_metadata(stage)
+    report = _build_report(config, run, stage, exceptions, suites_in_run)
+    write_reports(report, REPO_ROOT / config.report_json, REPO_ROOT / config.report_markdown)
+    _print_summary(report, stage, REPO_ROOT / config.report_json)
+    if not args.report_only and not args.keep_work:
+        shutil.rmtree(stage / "robot")
+    failed = report["summary"]["failed"] > 0 or any(check["status"] != "PASS" for check in report["runnerChecks"])
+    return EXIT_TEST_FAILURES if failed else EXIT_OK
+
+
+def _effective_config(args: argparse.Namespace) -> RunnerConfig:
+    return apply_overrides(
+        load_config(Path(args.config)),
+        port=args.port, storage=args.storage, compatibility=parse_compat_overrides(args.compat),
+    )
+
+
+def _select_suites(config: RunnerConfig, requested: list[str] | None):
+    if not requested:
+        return list(config.suites)
+    known = {suite.id for suite in config.suites}
+    unknown = [suite_id for suite_id in requested if suite_id not in known]
+    if unknown:
+        raise ConformanceError(f"Unknown suite(s) {unknown}; configured suites: {sorted(known)}.")
+    return [suite for suite in config.suites if suite.id in requested]
+
+
+def _read_run_metadata(stage: Path) -> dict:
+    path = stage / RUN_METADATA
+    if not path.is_file():
+        raise ConformanceError(f"{path} not found: {stage} is not a completed run directory.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace) -> Path:
+    stage = CONFORMANCE_DIR / ".work" / new_run_id(datetime.now(timezone.utc))
+    if stage.exists():
+        raise ConformanceError(f"Run directory {stage} already exists; wait a second and retry.")
+    robot_root, shim_plan = _stage(config, stage, shim_enabled=not args.no_layout_shim)
+
+    tenants = assign_tenants(find_leaf_files(robot_root, [suite.id for suite in config.suites]))
+    server_url = f"http://127.0.0.1:{config.port}"
+    base_urls = {
+        file: server_url + config.base_path_template.replace("{tenantId}", str(tenant)) for file, tenant in tenants.items()
+    }
+    (stage / "tenants.json").write_text(json.dumps(base_urls, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _announce(f"Staged {stage} ({len(tenants)} leaf suite files, tenants 1..{len(tenants)})")
+
+    project = REPO_ROOT / config.web_project
+    if not args.no_build:
+        _announce(f"Building {project.name} ({args.configuration})")
+        build_web_project(project, args.configuration)
+    dll = locate_web_dll(project, args.configuration)
+    settings = build_server_environment(config, len(tenants), _sqlserver_connection(config, args.sqlserver_env))
+
+    checks: list[dict] = []
+    with ServerProcess(dll, settings, config.port, stage / "server.log") as server:
+        server.wait_until_ready(config.base_path_template.replace("{tenantId}", "1") + "/", config.ready_timeout_seconds)
+        _announce(f"Server ready on {server_url}")
+        checks.append(check_tenant_zero_unreachable(server_url, config.base_path_template))
+        environment = _robot_environment(config, stage, robot_root)
+        for suite in config.suites:
+            if suite.id in suites_in_run:
+                _announce(f"Running {suite.id}")
+                run_suite(CONFORMANCE_DIR, stage, suite.id, args.loglevel, environment)
+    _announce("Server stopped")
+
+    expected = {file: tenant for file, tenant in tenants.items() if file.split("/", 1)[0] in suites_in_run}
+    observed: dict[str, set[int]] = {}
+    for suite_id in suites_in_run:
+        observed.update(observe_request_tenants(results_dir(stage, suite_id) / "output.xml", robot_root))
+    checks.append(check_tenant_isolation(expected, observed))
+    metadata = {
+        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "serverCommit": _server_commit(),
+        "storage": config.storage,
+        "compatibility": config.compatibility,
+        "suitesRun": [suite.id for suite in config.suites if suite.id in suites_in_run],
+        "runnerChecks": checks,
+        "adaptations": build_adaptations(
+            config.cnf_repository, config.cnf_commit, shim_plan, len(tenants),
+            count_prerun_removals(_read_lines(stage / "prerun.log")),
+        ),
+    }
+    (stage / RUN_METADATA).write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    return stage
+
+
+def _stage(config: RunnerConfig, stage: Path, shim_enabled: bool) -> tuple[Path, ShimPlan | None]:
+    stage.parent.mkdir(parents=True, exist_ok=True)
+    stage.mkdir()
+    robot_root = stage_robot_tree(REPO_ROOT / config.vendor_root / "robot", stage)
+    overlay_roots = [REPO_ROOT / overlay for overlay in config.overlays]
+    _announce(f"Overlaid {overlay_data(overlay_roots, robot_root / '_resources' / 'test_data_sets')} test data files")
+    plan = None
+    if shim_enabled:
+        plan = plan_layout_shim(robot_root, [suite.id for suite in config.suites], config.layout_shim_allowed_suites)
+        apply_layout_shim(robot_root, plan)
+        for unresolved in plan.unresolved:
+            _announce(f"warning: import not shimmed: {unresolved.file}: {unresolved.resource} ({unresolved.reason})")
+    _announce(f"Longest staged path: {check_staged_path_lengths(stage)} characters")
+    return robot_root, plan
+
+
+def _robot_environment(config: RunnerConfig, stage: Path, robot_root: Path) -> dict[str, str]:
+    return {
+        "IGNIXA_CNF_STAGE": str(stage),
+        "IGNIXA_CNF_SYSTEM_ID": config.system_id,
+        "IGNIXA_CNF_TENANT_MAP": str(stage / "tenants.json"),
+        "IGNIXA_CNF_ROBOT_ROOT": str(robot_root),
+        "IGNIXA_CNF_PRERUN_LOG": str(stage / "prerun.log"),
+    }
+
+
+def _sqlserver_connection(config: RunnerConfig, variable_name: str) -> str | None:
+    if config.storage != "SqlServer":
+        return None
+    value = os.environ.get(variable_name)
+    if not value:
+        raise ConformanceError(f"Storage SqlServer needs a connection string in the environment variable {variable_name}.")
+    return value
+
+
+def _build_report(
+    config: RunnerConfig, run: dict, stage: Path, exceptions: list[NamedException], suites_in_run: set[str]
+) -> dict:
+    vendor_robot = f"{config.vendor_root}/robot"
+    suites = [
+        (suite.id, suite.title, collect_tests(results_dir(stage, suite.id) / "output.xml", stage / "robot", vendor_robot))
+        for suite in config.suites
+        if suite.id in suites_in_run
+    ]
+    inp = ReportInput(
+        generated_at=run["generatedAt"],
+        cnf_repository=config.cnf_repository,
+        cnf_commit=config.cnf_commit,
+        vendor_path=config.vendor_root,
+        profile=config.profile,
+        server_commit=run["serverCommit"],
+        storage=run["storage"],
+        tenancy_mode="MultiTenant",
+        base_url_template=config.base_path_template,
+        authentication="LocalDemo",
+        aql_enabled=False,
+        compatibility=run["compatibility"],
+        python=platform.python_version(),
+        robot_framework=robot_version(),
+        adaptations=run["adaptations"],
+        runner_checks=run["runnerChecks"],
+        suites=suites,
+    )
+    return assemble_report(inp, exceptions, suites_in_run)
+
+
+def _server_commit() -> str:
+    head = _git("rev-parse", "HEAD")
+    return head + ("-dirty" if _git("status", "--porcelain", "--untracked-files=no") else "")
+
+
+def _git(*arguments: str) -> str:
+    completed = subprocess.run(
+        ["git", "-c", "core.longpaths=true", *arguments], cwd=REPO_ROOT, capture_output=True, text=True, check=False
+    )
+    if completed.returncode != 0:
+        raise ConformanceError(f"git {' '.join(arguments)} failed: {completed.stderr.strip()}")
+    return completed.stdout.strip()
+
+
+def _read_lines(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+
+def _announce(message: str) -> None:
+    print(message, flush=True)
+
+
+def _print_summary(report: dict, stage: Path, json_path: Path) -> None:
+    _announce("")
+    for suite in report["suites"]:
+        _announce(f"{suite['id']}: {_counts(suite['summary'])}")
+        failing = Counter(test["message"] for test in suite["tests"] if test["outcome"] == "fail")
+        for message, count in failing.most_common(_TOP_MESSAGES):
+            _announce(f"    {count} x {message}")
+    _announce(f"TOTAL: {_counts(report['summary'])}")
+    for check in report["runnerChecks"]:
+        _announce(f"runner check {check['id']}: {check['status']}")
+    for exception in report["namedExceptions"]:
+        for test in exception.get("staleTests", []):
+            _announce(f"warning: {exception['id']} lists a test that now passes (stale): {test}")
+    _announce(f"Report: {json_path}")
+    _announce(f"Logs: {stage / 'results'}")
+
+
+def _counts(summary: dict) -> str:
+    return (
+        f"{summary['total']} tests, {summary['passed']} pass, {summary['namedExceptions']} named exception, "
+        f"{summary['skipped']} skip, {summary['failed']} fail"
+    )

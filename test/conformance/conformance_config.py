@@ -1,0 +1,203 @@
+"""Runner configuration (conformance.json), CLI overrides, and the environment the server under test is started with."""
+
+import json
+import re
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from errors import ConformanceError
+
+SCHEMA_VERSION = "1.0"
+STORAGE_PROVIDERS = ("InMemory", "SqlServer")
+TENANT_PLACEHOLDER = "{tenantId}"
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+# Settings the runner owns: a compatibility key must not override them.
+_RUNNER_OWNED_PREFIXES = ("Tenancy:", "Authentication:", "Storage:", "Application:DefaultSystemId")
+
+
+@dataclass(frozen=True)
+class SuiteConfig:
+    id: str
+    title: str
+
+
+@dataclass(frozen=True)
+class RunnerConfig:
+    cnf_repository: str
+    cnf_commit: str
+    profile: str
+    vendor_root: str
+    overlays: tuple[str, ...]
+    suites: tuple[SuiteConfig, ...]
+    layout_shim_allowed_suites: frozenset[str]
+    web_project: str
+    port: int
+    system_id: str
+    storage: str
+    compatibility: dict[str, str]
+    base_path_template: str
+    named_exceptions: str
+    ready_timeout_seconds: int
+    report_json: str
+    report_markdown: str
+
+
+def load_config(path: Path) -> RunnerConfig:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise ConformanceError(f"Cannot read configuration {path}: {error}") from error
+    except json.JSONDecodeError as error:
+        raise ConformanceError(f"{path} is not valid JSON: {error}") from error
+    if not isinstance(document, dict) or document.get("schemaVersion") != SCHEMA_VERSION:
+        raise ConformanceError(f"{path}: an object with schemaVersion {SCHEMA_VERSION!r} is required.")
+
+    suites = tuple(SuiteConfig(_text(s, "id"), _text(s, "title")) for s in _list(document, "suites"))
+    _check_suites(suites)
+    shim_allowed = frozenset(_list(_object(document, "layoutShim"), "allowedSuites"))
+    unknown = shim_allowed - {suite.id for suite in suites}
+    if unknown:
+        raise ConformanceError(f"layoutShim.allowedSuites names unknown suites: {sorted(unknown)}.")
+    report = _object(document, "report")
+    config = RunnerConfig(
+        cnf_repository=_text(document, "cnfRepository"),
+        cnf_commit=_text(document, "cnfCommit"),
+        profile=_text(document, "profile"),
+        vendor_root=_text(document, "vendorRoot"),
+        overlays=tuple(_list(document, "overlays")),
+        suites=suites,
+        layout_shim_allowed_suites=shim_allowed,
+        web_project=_text(document, "webProject"),
+        port=_integer(document, "port"),
+        system_id=_text(document, "systemId"),
+        storage=_text(document, "storage"),
+        compatibility=_string_map(_object(document, "compatibility"), "compatibility"),
+        base_path_template=_text(document, "basePathTemplate"),
+        named_exceptions=_text(document, "namedExceptions"),
+        ready_timeout_seconds=_integer(document, "readyTimeoutSeconds"),
+        report_json=_text(report, "json"),
+        report_markdown=_text(report, "markdown"),
+    )
+    _validate(config)
+    return config
+
+
+def parse_compat_overrides(items: list[str]) -> dict[str, str]:
+    """Parse repeated `--compat Key=Value` options; the key is a configuration path under `OpenEhr:`."""
+    parsed: dict[str, str] = {}
+    for item in items:
+        key, separator, value = item.partition("=")
+        if not separator or not key.strip():
+            raise ConformanceError(f"--compat expects Key=Value, got {item!r}.")
+        parsed[key.strip()] = value
+    return parsed
+
+
+def apply_overrides(
+    config: RunnerConfig,
+    port: int | None = None,
+    storage: str | None = None,
+    compatibility: dict[str, str] | None = None,
+) -> RunnerConfig:
+    """Return the config with CLI overrides applied; compatibility overrides are merged over the file's."""
+    merged = {**config.compatibility, **(compatibility or {})}
+    result = replace(
+        config,
+        port=config.port if port is None else port,
+        storage=config.storage if storage is None else storage,
+        compatibility=merged,
+    )
+    _validate(result)
+    return result
+
+
+def compatibility_env_name(key: str) -> str:
+    return "OpenEhr__" + key.replace(":", "__")
+
+
+def build_server_environment(
+    config: RunnerConfig, tenant_count: int, sqlserver_connection: str | None
+) -> dict[str, str]:
+    """Environment variables to add for the server process. Nothing is written to a file."""
+    env = {
+        "ASPNETCORE_ENVIRONMENT": "Development",  # LocalDemo authentication is allowed only in Development.
+        "ASPNETCORE_URLS": f"http://127.0.0.1:{config.port}",
+        "OpenEhr__Authentication__Mode": "LocalDemo",
+        "OpenEhr__Tenancy__Mode": "MultiTenant",
+        "OpenEhr__Application__DefaultSystemId": config.system_id,
+        "OpenEhr__Storage__Provider": config.storage,
+    }
+    for index in range(tenant_count):
+        env[f"OpenEhr__Tenancy__Tenants__{index}__TenantId"] = str(index + 1)
+    if config.storage == "SqlServer":
+        if not sqlserver_connection:
+            raise ConformanceError("Storage SqlServer needs a connection string in the environment variable named by --sqlserver-env.")
+        env["OpenEhr__Storage__SqlServer__ConnectionString"] = sqlserver_connection
+        env["OpenEhr__Storage__SqlServer__ApplySchemaOnStartup"] = "true"
+    for key, value in config.compatibility.items():
+        env[compatibility_env_name(key)] = value
+    return env
+
+
+def _validate(config: RunnerConfig) -> None:
+    if config.storage not in STORAGE_PROVIDERS:
+        raise ConformanceError(f"storage must be one of {STORAGE_PROVIDERS}, got {config.storage!r}.")
+    if not _COMMIT.match(config.cnf_commit):
+        raise ConformanceError("cnfCommit must be a 40-character lowercase hex commit id.")
+    if TENANT_PLACEHOLDER not in config.base_path_template:
+        raise ConformanceError(f"basePathTemplate must contain {TENANT_PLACEHOLDER}.")
+    if not 1 <= config.port <= 65535:
+        raise ConformanceError(f"port out of range: {config.port}.")
+    for key in config.compatibility:
+        _validate_compat_key(key)
+
+
+def _validate_compat_key(key: str) -> None:
+    if not key or key.startswith("OpenEhr:") or any(c.isspace() for c in key):
+        raise ConformanceError(f"Compatibility key {key!r} must be a configuration path under OpenEhr: without spaces.")
+    if "ConnectionString" in key:
+        raise ConformanceError(f"Compatibility key {key!r}: secrets are never taken from configuration or the command line.")
+    if key.startswith(_RUNNER_OWNED_PREFIXES):
+        raise ConformanceError(f"Compatibility key {key!r} would override a setting the runner owns.")
+
+
+def _check_suites(suites: tuple[SuiteConfig, ...]) -> None:
+    ids = [suite.id for suite in suites]
+    if not ids:
+        raise ConformanceError("At least one suite is required.")
+    if len(set(ids)) != len(ids):
+        raise ConformanceError("Duplicate suite ids in configuration.")
+
+
+def _object(source: dict, key: str) -> dict:
+    value = source.get(key)
+    if not isinstance(value, dict):
+        raise ConformanceError(f"Configuration key {key!r} must be an object.")
+    return value
+
+
+def _list(source: dict, key: str) -> list:
+    value = source.get(key)
+    if not isinstance(value, list):
+        raise ConformanceError(f"Configuration key {key!r} must be a list.")
+    return value
+
+
+def _text(source: dict, key: str) -> str:
+    value = source.get(key) if isinstance(source, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        raise ConformanceError(f"Configuration key {key!r} must be a non-empty string.")
+    return value
+
+
+def _integer(source: dict, key: str) -> int:
+    value = source.get(key)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ConformanceError(f"Configuration key {key!r} must be an integer.")
+    return value
+
+
+def _string_map(source: dict, name: str) -> dict[str, str]:
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in source.items()):
+        raise ConformanceError(f"Configuration '{name}' must map strings to strings.")
+    return dict(source)

@@ -1,0 +1,164 @@
+"""Runner configuration: loading, CLI overrides, and the server environment derived from it."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from conformance_config import (
+    RunnerConfig,
+    apply_overrides,
+    build_server_environment,
+    load_config,
+    parse_compat_overrides,
+)
+from errors import ConformanceError
+
+
+def config_document(**overrides) -> dict:
+    document = {
+        "schemaVersion": "1.0",
+        "cnfRepository": "https://github.com/openEHR/specifications-CNF",
+        "cnfCommit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
+        "profile": "CORE",
+        "vendorRoot": "vendor/openehr-cnf-robot",
+        "overlays": ["vendor/openehr-cnf-templates", "vendor/openehr-cnf-compositions"],
+        "suites": [
+            {"id": "I_DEFINITION_ADL14", "title": "Definition (ADL 1.4 templates)"},
+            {"id": "I_EHR_SERVICE", "title": "EHR"},
+        ],
+        "layoutShim": {"allowedSuites": ["I_DEFINITION_ADL14"]},
+        "webProject": "src/Application/Ignixa.OpenEhr.Web/Ignixa.OpenEhr.Web.csproj",
+        "port": 8090,
+        "systemId": "ignixa-openehr-cnf",
+        "storage": "InMemory",
+        "compatibility": {},
+        "basePathTemplate": "/tenant/{tenantId}/openehr/v1",
+        "namedExceptions": "test/conformance/named-exceptions.json",
+        "readyTimeoutSeconds": 120,
+        "report": {"json": "docs/conformance-report.json", "markdown": "docs/conformance-report.md"},
+    }
+    document.update(overrides)
+    return document
+
+
+def write(tmp_path: Path, document: dict) -> Path:
+    path = tmp_path / "conformance.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def load(tmp_path: Path, **overrides) -> RunnerConfig:
+    return load_config(write(tmp_path, config_document(**overrides)))
+
+
+def test_given_valid_config_when_loaded_then_values_are_available(tmp_path):
+    config = load(tmp_path)
+
+    assert config.port == 8090
+    assert [s.id for s in config.suites] == ["I_DEFINITION_ADL14", "I_EHR_SERVICE"]
+    assert config.layout_shim_allowed_suites == frozenset({"I_DEFINITION_ADL14"})
+    assert config.report_json == "docs/conformance-report.json"
+    assert config.compatibility == {}
+
+
+def test_given_missing_key_when_loaded_then_error_names_the_key(tmp_path):
+    document = config_document()
+    del document["port"]
+
+    with pytest.raises(ConformanceError, match="port"):
+        load_config(write(tmp_path, document))
+
+
+def test_given_unknown_storage_when_loaded_then_error(tmp_path):
+    with pytest.raises(ConformanceError, match="storage"):
+        load(tmp_path, storage="Postgres")
+
+
+def test_given_bad_commit_when_loaded_then_error(tmp_path):
+    with pytest.raises(ConformanceError, match="cnfCommit"):
+        load(tmp_path, cnfCommit="main")
+
+
+def test_given_duplicate_suite_ids_when_loaded_then_error(tmp_path):
+    with pytest.raises(ConformanceError, match="Duplicate suite"):
+        load(tmp_path, suites=[{"id": "A", "title": "a"}, {"id": "A", "title": "b"}])
+
+
+def test_given_shim_allowing_unknown_suite_when_loaded_then_error(tmp_path):
+    with pytest.raises(ConformanceError, match="layoutShim"):
+        load(tmp_path, layoutShim={"allowedSuites": ["NOT_A_SUITE"]})
+
+
+def test_given_tenant_zero_base_path_template_missing_placeholder_when_loaded_then_error(tmp_path):
+    with pytest.raises(ConformanceError, match="basePathTemplate"):
+        load(tmp_path, basePathTemplate="/openehr/v1")
+
+
+def test_given_compat_overrides_when_parsed_then_keys_and_values_are_split_on_first_equals():
+    parsed = parse_compat_overrides(["Api:Compatibility:EmbedEhrStatusInEhr=true", "Api:Compatibility:X=a=b"])
+
+    assert parsed == {"Api:Compatibility:EmbedEhrStatusInEhr": "true", "Api:Compatibility:X": "a=b"}
+
+
+def test_given_compat_override_without_equals_when_parsed_then_error():
+    with pytest.raises(ConformanceError, match="Key=Value"):
+        parse_compat_overrides(["nonsense"])
+
+
+def test_given_cli_overrides_when_applied_then_they_win_and_compat_is_merged(tmp_path):
+    base = load(tmp_path, compatibility={"Api:Compatibility:A": "1", "Api:Compatibility:B": "2"})
+
+    result = apply_overrides(base, port=9100, storage="SqlServer", compatibility={"Api:Compatibility:B": "3"})
+
+    assert result.port == 9100
+    assert result.storage == "SqlServer"
+    assert result.compatibility == {"Api:Compatibility:A": "1", "Api:Compatibility:B": "3"}
+
+
+def test_given_runner_owned_setting_as_compat_when_applied_then_error(tmp_path):
+    base = load(tmp_path)
+
+    with pytest.raises(ConformanceError, match="Tenancy:Mode"):
+        apply_overrides(base, compatibility={"Tenancy:Mode": "SingleTenant"})
+
+
+def test_given_connection_string_as_compat_when_applied_then_error(tmp_path):
+    base = load(tmp_path)
+
+    with pytest.raises(ConformanceError, match="ConnectionString"):
+        apply_overrides(base, compatibility={"Storage:SqlServer:ConnectionString": "x"})
+
+
+def test_given_in_memory_config_when_environment_built_then_runner_owned_settings_are_set(tmp_path):
+    config = load(tmp_path, compatibility={"Api:Compatibility:EmbedEhrStatusInEhr": "true"})
+
+    env = build_server_environment(config, tenant_count=3, sqlserver_connection=None)
+
+    assert env["ASPNETCORE_ENVIRONMENT"] == "Development"
+    assert env["ASPNETCORE_URLS"] == "http://127.0.0.1:8090"
+    assert env["OpenEhr__Authentication__Mode"] == "LocalDemo"
+    assert env["OpenEhr__Tenancy__Mode"] == "MultiTenant"
+    assert [env[f"OpenEhr__Tenancy__Tenants__{i}__TenantId"] for i in range(3)] == ["1", "2", "3"]
+    assert "OpenEhr__Tenancy__Tenants__3__TenantId" not in env
+    assert env["OpenEhr__Application__DefaultSystemId"] == "ignixa-openehr-cnf"
+    assert env["OpenEhr__Storage__Provider"] == "InMemory"
+    assert env["OpenEhr__Api__Compatibility__EmbedEhrStatusInEhr"] == "true"
+    assert not any("SqlServer" in key for key in env)
+
+
+def test_given_sqlserver_when_environment_built_then_connection_string_and_schema_flag_are_set(tmp_path):
+    config = apply_overrides(load(tmp_path), storage="SqlServer")
+
+    env = build_server_environment(config, tenant_count=1, sqlserver_connection="Server=(localdb)\\x;Database=d")
+
+    assert env["OpenEhr__Storage__Provider"] == "SqlServer"
+    assert env["OpenEhr__Storage__SqlServer__ConnectionString"] == "Server=(localdb)\\x;Database=d"
+    assert env["OpenEhr__Storage__SqlServer__ApplySchemaOnStartup"] == "true"
+
+
+def test_given_sqlserver_without_connection_string_when_environment_built_then_error(tmp_path):
+    config = apply_overrides(load(tmp_path), storage="SqlServer")
+
+    with pytest.raises(ConformanceError, match="SqlServer"):
+        build_server_environment(config, tenant_count=1, sqlserver_connection=None)

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0",
+  "cnfRepository": "https://github.com/openEHR/specifications-CNF",
+  "cnfCommit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
+  "profile": "CORE",
+  "vendorRoot": "vendor/openehr-cnf-robot",
+  "overlays": [
+    "vendor/openehr-cnf-templates",
+    "vendor/openehr-cnf-compositions"
+  ],
+  "suites": [
+    { "id": "I_DEFINITION_ADL14", "title": "Definition (ADL 1.4 templates)" },
+    { "id": "I_EHR_SERVICE", "title": "EHR" },
+    { "id": "I_EHR_STATUS", "title": "EHR_STATUS" },
+    { "id": "I_EHR_COMPOSITION", "title": "COMPOSITION" },
+    { "id": "I_EHR_CONTRIBUTION", "title": "CONTRIBUTION" }
+  ],
+  "layoutShim": { "allowedSuites": ["I_DEFINITION_ADL14"] },
+  "webProject": "src/Application/Ignixa.OpenEhr.Web/Ignixa.OpenEhr.Web.csproj",
+  "port": 8090,
+  "systemId": "ignixa-openehr-cnf",
+  "storage": "InMemory",
+  "compatibility": {},
+  "basePathTemplate": "/tenant/{tenantId}/openehr/v1",
+  "namedExceptions": "test/conformance/named-exceptions.json",
+  "readyTimeoutSeconds": 120,
+  "report": {
+    "json": "docs/conformance-report.json",
+    "markdown": "docs/conformance-report.md"
+  }
+}
