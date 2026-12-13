@@ -173,7 +173,9 @@ internal static class FhirSourceReader
         var bareType = rootType == "Bundle" ? null : rootType;
         var admission = new SourceAdmission(diagnostics, bareType, cancellationToken);
         var root = admission.AdmitRoot(json, bareType is null ? "Bundle" : SourcePath.BareEntry, bareType ?? "Bundle");
-        if (admission.Exceeded)
+        // A root admission refused (its identity, metadata or contained resources have no R4 JSON form, reported) is
+        // refused as a whole, a bare resource as much as a Bundle: nothing of it may be walked.
+        if (admission.Exceeded || root is null)
         {
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
@@ -181,23 +183,13 @@ internal static class FhirSourceReader
         FhirSource read;
         if (bareType is null)
         {
-            if (root is null)
-            {
-                return FhirSource.Empty(diagnostics, cancellationToken);
-            }
-
             read = new FhirSource(root, admission.Resources, diagnostics, null, cancellationToken, protection);
         }
         else
         {
-            JsonObject view = new() { ["resourceType"] = "Bundle", ["type"] = "collection" };
-            if (root is not null)
-            {
-                view["entry"] = new JsonArray(new JsonObject { ["resource"] = root.Json });
-            }
-
-            var bundle = new SourceResource(-1, "Bundle", view, "Bundle", root is null ? [] : [new SourceEntry(0, root, null, false, null, null, false)]);
-            root?.JoinParent(bundle, SourceResourceRole.Entry);
+            JsonObject view = new() { ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray(new JsonObject { ["resource"] = root.Json }) };
+            var bundle = new SourceResource(-1, "Bundle", view, "Bundle", [new SourceEntry(0, root, null, false, null, null, false)]);
+            root.JoinParent(bundle, SourceResourceRole.Entry);
             read = new FhirSource(bundle, admission.Resources, diagnostics, bareType, cancellationToken, protection);
         }
 

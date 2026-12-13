@@ -376,6 +376,23 @@ public class ToOpenEhrWalkTests
     }
 
     [Fact]
+    public void GivenABareResourceWhoseIdentityAdmissionRefuses_WhenABundleStartMappingNeedsNoRead_ThenNothingRunsAndOnlyCallerMetadataIsBuilt()
+    {
+        var repository = EngineHarness.Load(
+            EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, "Bundle", """
+                - name: "constant"
+                  unidirectional: "fhir->openehr"
+                  with: { openehr: "$composition/context/other_context[at0001]/items[at0002]", value: "written without a read" }
+                """),
+            EngineHarness.Context("start", ["start"], templateId: InboundTemplate.TemplateId));
+
+        var refused = InboundHarness.Run(repository, Template, """{"resourceType":"Observation","id":123,"status":"final","code":{"text":"x"}}""");
+
+        InboundHarness.Select(InboundHarness.Value(refused), InboundTemplate.Note).ShouldBeEmpty(InboundHarness.Describe(refused));
+        refused.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.InvalidValue);
+    }
+
+    [Fact]
     public void GivenALargeFragmentReadByManyMappings_WhenTheBudgetIsSpent_ThenConversionStopsAndNoLaterSiblingIsResolved()
     {
         // 300 reads of one CodeableConcept of 1,000 codings: each copy costs about 3,000 steps of the 250,000-step budget.
