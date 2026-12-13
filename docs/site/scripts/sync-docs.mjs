@@ -1,5 +1,5 @@
-// Mirrors docs/adr/** and docs/guides/** (the single source of truth) into the Starlight content
-// collection as generated, gitignored pages. See ../README.md.
+// Mirrors docs/adr/** and docs/guides/**, and the project READMEs in REFERENCE_READMES (the single sources of truth),
+// into the Starlight content collection as generated, gitignored pages. See ../README.md.
 import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,15 +11,41 @@ const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
 const RAW_URL = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
 const SITE_BASE = '/ignixa-openehr/';
 const SOURCE_DIRS = ['adr', 'guides'];
+const REFERENCE_DIR = 'reference';
+// Every folder under the content root that the sync owns: it clears and rewrites them on each run.
+const GENERATED_DIRS = [...SOURCE_DIRS, REFERENCE_DIR];
 const CONTENT_SUBPATH = ['src', 'content', 'docs'];
+
+/**
+ * The project READMEs published as reference pages, in the order the reference index lists them. Each README is the
+ * single source of its page; `route` is the page's fixed path under the site base and must be `reference/<name>`.
+ */
+export const REFERENCE_READMES = Object.freeze(
+  [
+    { source: 'src/Core/Ignixa.OpenEhr.Rm/README.md', route: 'reference/rm' },
+    { source: 'src/Core/Ignixa.OpenEhr.Serialization/README.md', route: 'reference/serialization' },
+    { source: 'src/Core/Ignixa.OpenEhr.Templates/README.md', route: 'reference/templates' },
+    { source: 'src/Core/Ignixa.OpenEhr.Paths/README.md', route: 'reference/paths' },
+    { source: 'src/Core/Ignixa.OpenEhr.Aql/README.md', route: 'reference/aql' },
+    { source: 'src/Core/Ignixa.OpenEhr.Client/README.md', route: 'reference/client' },
+    { source: 'src/Core/Ignixa.OpenEhr.Fhir.DataTypes/README.md', route: 'reference/fhir-data-types' },
+    { source: 'src/Application/Ignixa.OpenEhr.Api/README.md', route: 'reference/api' },
+    { source: 'src/Application/Ignixa.OpenEhr.Application/README.md', route: 'reference/application' },
+    { source: 'src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md', route: 'reference/sqlserver' },
+  ].map((reference) => Object.freeze(reference)),
+);
 
 const posixRelative = (from, to) => path.relative(from, to).split(path.sep).join('/');
 
-/** Site route for a synced source file, e.g. `docs/adr/Foo.md` -> `/ignixa-openehr/adr/foo/`. */
-export function routeFor(repoRelativePath) {
-  const withoutDocs = repoRelativePath.replace(/^docs\//, '').replace(/\.md$/i, '').toLowerCase();
-  const slug = withoutDocs.replace(/(^|\/)index$/, '');
+/** Site route of a generated page, from its path under the content root, e.g. `adr/Foo.md` -> `/ignixa-openehr/adr/foo/`. */
+function routeForOutput(output) {
+  const slug = output.replace(/\.md$/i, '').toLowerCase().replace(/(^|\/)index$/, '');
   return slug === '' ? SITE_BASE : `${SITE_BASE}${slug}/`;
+}
+
+/** Site route for a synced docs source, e.g. `docs/adr/Foo.md` -> `/ignixa-openehr/adr/foo/`. */
+export function routeFor(repoRelativePath) {
+  return routeForOutput(repoRelativePath.replace(/^docs\//, ''));
 }
 
 const decodePath = (rawPath, repoRelativePath) => {
@@ -38,7 +64,7 @@ const encodePath = (resolved) =>
     .map((segment) => encodeURIComponent(segment).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
     .join('/');
 
-function resolveTarget(target, { repoRelativePath, syncedPaths, exists, isDirectory }, isImage = false) {
+function resolveTarget(target, { repoRelativePath, routes, exists, isDirectory }, isImage = false) {
   // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone.
   if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target)) {
     return target;
@@ -53,8 +79,9 @@ function resolveTarget(target, { repoRelativePath, syncedPaths, exists, isDirect
   if (resolved === '..' || resolved.startsWith('../')) {
     throw new Error(`${repoRelativePath}: link "${target}" points outside the repository`);
   }
-  if (!isImage && syncedPaths.has(resolved)) {
-    return `${routeFor(resolved)}${suffix}`;
+  const route = isImage ? undefined : routes.get(resolved);
+  if (route !== undefined) {
+    return `${route}${suffix}`;
   }
   // GitHub URLs are not checked by the site's link validator, so a typo here would only surface as a 404.
   if (!exists(resolved)) {
@@ -234,9 +261,9 @@ function linkEdits(text, nodes, context) {
  * Only destinations are replaced, so the rest of the markdown is byte-identical.
  *
  * @param {string} source markdown text of the canonical file
- * @param {{ repoRelativePath: string, syncedPaths: ReadonlySet<string>, exists: (repoRelativePath: string) => boolean, isDirectory: (repoRelativePath: string) => boolean }} options
- *   `repoRelativePath` is the posix path from the repo root; `syncedPaths` holds the repo-relative paths of
- *   every file the sync publishes, so links between them can become site routes; `exists` reports whether a
+ * @param {{ repoRelativePath: string, routes: ReadonlyMap<string, string>, exists: (repoRelativePath: string) => boolean, isDirectory: (repoRelativePath: string) => boolean }} options
+ *   `repoRelativePath` is the posix path from the repo root; `routes` maps the repo-relative path of every file the
+ *   sync publishes to its site route, so links between them become site routes; `exists` reports whether a
  *   decoded posix repo-relative path (file or directory, no trailing slash) is tracked by git, and is asked about
  *   every other relative target; `isDirectory` reports whether such an existing path is a directory (`.` for the root).
  * @returns {string} the generated page
@@ -247,7 +274,7 @@ export function transformMarkdown(source, options) {
   return transformWithTitle(source, options).page;
 }
 
-function transformWithTitle(source, { repoRelativePath, syncedPaths, exists, isDirectory }) {
+function transformWithTitle(source, { repoRelativePath, routes, exists, isDirectory }) {
   const text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   if (/^---[ \t]*\n/.test(text)) {
     throw new Error(`${repoRelativePath}: canonical docs must not have frontmatter (the sync generates it); remove it from the source file`);
@@ -272,7 +299,7 @@ function transformWithTitle(source, { repoRelativePath, syncedPaths, exists, isD
     assertNoRelativeHtmlUrls(node.value, repoRelativePath);
   }
   const rewritable = nodes.filter((n) => REWRITTEN_TYPES.has(n.type));
-  const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, rewritable, { repoRelativePath, syncedPaths, exists, isDirectory })];
+  const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, rewritable, { repoRelativePath, routes, exists, isDirectory })];
   let body = text;
   for (const { span: [start, end], replacement } of edits.sort((a, b) => b.span[0] - a.span[0])) {
     body = body.slice(0, start) + replacement + body.slice(end);
@@ -282,6 +309,8 @@ function transformWithTitle(source, { repoRelativePath, syncedPaths, exists, isD
   return { title, page: `${frontmatter.join('\n')}\n\n${body.replace(/^\n+/, '')}` };
 }
 
+const linkText = (title) => title.replace(/[[\]]/g, '\\$&');
+
 /**
  * Generates `adr/index.md`.
  * @param {{ repoRelativePath: string, title: string }[]} adrs every synced ADR
@@ -289,7 +318,7 @@ function transformWithTitle(source, { repoRelativePath, syncedPaths, exists, isD
 export function buildAdrIndex(adrs) {
   const items = [...adrs]
     .sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath))
-    .map(({ repoRelativePath, title }) => `- [${title.replace(/[[\]]/g, '\\$&')}](${routeFor(repoRelativePath)})`);
+    .map(({ repoRelativePath, title }) => `- [${linkText(title)}](${routeFor(repoRelativePath)})`);
   return [
     '---',
     'title: "Architecture Decision Records"',
@@ -299,6 +328,24 @@ export function buildAdrIndex(adrs) {
     'Architecture decisions are recorded as ADRs in the repository under `docs/adr`. This site renders them from there, so the repository is the single source of truth.',
     '',
     ...items,
+    '',
+  ].join('\n');
+}
+
+/**
+ * Generates `reference/index.md`.
+ * @param {{ title: string, route: string }[]} pages every reference page, in the order to list them
+ */
+export function buildReferenceIndex(pages) {
+  return [
+    '---',
+    'title: "Project reference"',
+    'description: "Reference for each Ignixa openEHR project, rendered from its README."',
+    '---',
+    '',
+    "These pages are rendered from each project's README in the repository, so the README is the single source of truth.",
+    '',
+    ...pages.map(({ title, route }) => `- [${linkText(title)}](${route})`),
     '',
   ].join('\n');
 }
@@ -357,30 +404,72 @@ async function assertGeneratedDirIsNotLinked(siteRoot, dir) {
   }
 }
 
-/** Path (relative to `dist/`) of the page the build writes for a synced source, e.g. `adr/foo/index.html`. */
-export function distPageFor(repoRelativePath) {
-  return `${routeFor(repoRelativePath).slice(SITE_BASE.length)}index.html`;
+/** Path (relative to `dist/`) of the page the build writes for a site route, e.g. `/ignixa-openehr/adr/foo/` -> `adr/foo/index.html`. */
+export function distPageFor(route) {
+  return `${route.slice(SITE_BASE.length)}index.html`;
+}
+
+const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
+const REFERENCE_ROUTE = /^reference\/[a-z0-9][a-z0-9_-]*$/; // REFERENCE_DIR plus one CANONICAL_SEGMENT
+
+/** A README list entry must name a fixed, slug-safe route under reference/ and appear once. */
+function assertReferenceList(references) {
+  const seen = new Set();
+  for (const { source, route } of references) {
+    if (!REFERENCE_ROUTE.test(route)) {
+      throw new Error(`${source}: README route "${route}" is not allowed; it must be "${REFERENCE_DIR}/<name>" with <name> matching ${CANONICAL_SEGMENT}`);
+    }
+    if (seen.has(source)) {
+      throw new Error(`${source} is listed more than once in the README list; list each README once`);
+    }
+    seen.add(source);
+  }
+}
+
+/** A listed README that went missing would otherwise drop its reference page silently. */
+async function assertReadmeExists(repoRoot, { source, route }) {
+  let stats;
+  try {
+    stats = await stat(path.join(repoRoot, ...source.split('/')));
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new Error(`${source}: listed in the README list for ${route}, but it does not exist; restore it or remove it from REFERENCE_READMES in scripts/sync-docs.mjs`);
+    }
+    throw error;
+  }
+  if (!stats.isFile()) {
+    throw new Error(`${source}: listed in the README list for ${route}, but it is not a file`);
+  }
 }
 
 /**
- * Every markdown file the sync publishes (docs/adr/** and docs/guides/**), sorted by repo-relative path.
- * @returns {Promise<{ repoRelativePath: string, file: string }[]>} posix repo-relative path plus absolute file path
- * @throws {Error} naming the source root if docs/adr or docs/guides is missing or not a directory
+ * Every markdown file the sync publishes: docs/adr/** and docs/guides/** (kind `doc`), plus each listed README
+ * (kind `reference`), sorted by repo-relative path.
+ * @param {readonly { source: string, route: string }[]} [references] the README list; REFERENCE_READMES unless a test overrides it
+ * @returns {Promise<{ repoRelativePath: string, file: string, kind: 'doc' | 'reference', output: string, route: string }[]>}
+ *   posix repo-relative path, absolute file path, kind, generated path under the content root and site route
+ * @throws {Error} naming the source root if docs/adr or docs/guides is missing or not a directory, or naming the
+ *   README if the list is malformed or a listed README does not exist
  */
-export async function listSyncedSources(repoRoot) {
+export async function listSyncedSources(repoRoot, references = REFERENCE_READMES) {
+  assertReferenceList(references);
   for (const dir of SOURCE_DIRS) {
     await assertSourceRoot(repoRoot, dir);
   }
   const sources = [];
   for (const dir of SOURCE_DIRS) {
     for (const file of await listMarkdown(path.join(repoRoot, 'docs', dir))) {
-      sources.push({ repoRelativePath: posixRelative(repoRoot, file), file });
+      const repoRelativePath = posixRelative(repoRoot, file);
+      sources.push({ repoRelativePath, file, kind: 'doc', output: repoRelativePath.replace(/^docs\//, ''), route: routeFor(repoRelativePath) });
     }
+  }
+  for (const reference of references) {
+    await assertReadmeExists(repoRoot, reference);
+    const output = `${reference.route}.md`;
+    sources.push({ repoRelativePath: reference.source, file: path.join(repoRoot, ...reference.source.split('/')), kind: 'reference', output, route: routeForOutput(output) });
   }
   return sources.sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath));
 }
-
-const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
 
 /**
  * Fails closed on source names the site cannot route predictably. Astro slugifies each path segment
@@ -432,20 +521,25 @@ function listTrackedPaths(repoRoot) {
 }
 
 /**
- * Regenerates `<siteRoot>/src/content/docs/{adr,guides}` from `<repoRoot>/docs/{adr,guides}`.
- * Every source is transformed before anything is deleted, so a failing file leaves the previous output intact.
+ * Regenerates `<siteRoot>/src/content/docs/{adr,guides,reference}` from `<repoRoot>/docs/{adr,guides}` and the
+ * listed project READMEs. Every source is transformed before anything is deleted, so a failing file leaves the
+ * previous output intact.
+ * @param {{ repoRoot: string, siteRoot: string, references?: readonly { source: string, route: string }[] }} options
+ *   `references` is the README list; REFERENCE_READMES unless a test overrides it
  * @returns the synced files with their title and site route, sorted by repo-relative path
- * @throws {Error} if a source root is missing, a source name is not canonical, git cannot list the tracked files, or a
- *   generated directory, or any directory above it inside the site, is a link
+ * @throws {Error} if a source root or listed README is missing, a source name or README route is not canonical, two
+ *   pages share a route, git cannot list the tracked files, or a generated directory, or any directory above it
+ *   inside the site, is a link
  */
-export async function syncDocs({ repoRoot, siteRoot }) {
-  const sources = await listSyncedSources(repoRoot);
-  assertCanonicalSourceNames(sources);
+export async function syncDocs({ repoRoot, siteRoot, references = REFERENCE_READMES }) {
+  const sources = await listSyncedSources(repoRoot, references);
+  assertCanonicalSourceNames(sources.filter((s) => s.kind === 'doc'));
 
-  const GENERATED_ADR_INDEX = 'the generated ADR index page (adr/index.md)';
-  const owners = new Map([[routeFor('docs/adr/index.md'), GENERATED_ADR_INDEX]]);
-  for (const { repoRelativePath } of sources) {
-    const route = routeFor(repoRelativePath);
+  const owners = new Map([
+    [routeForOutput('adr/index.md'), 'the generated ADR index page (adr/index.md)'],
+    [routeForOutput(`${REFERENCE_DIR}/index.md`), `the generated reference index page (${REFERENCE_DIR}/index.md)`],
+  ]);
+  for (const { repoRelativePath, route } of sources) {
     const other = owners.get(route);
     if (other !== undefined) {
       throw new Error(`${repoRelativePath} and ${other} map to the same route ${route}; rename or remove one of them`);
@@ -453,25 +547,27 @@ export async function syncDocs({ repoRoot, siteRoot }) {
     owners.set(route, repoRelativePath);
   }
 
-  const syncedPaths = new Set(sources.map((s) => s.repoRelativePath));
+  const routes = new Map(sources.map((s) => [s.repoRelativePath, s.route]));
   const tracked = listTrackedPaths(repoRoot);
   const exists = (repoRelativePath) => tracked.files.has(repoRelativePath) || tracked.directories.has(repoRelativePath);
   const isDirectory = (repoRelativePath) => tracked.directories.has(repoRelativePath);
   const outputs = [];
   const synced = [];
-  for (const { repoRelativePath, file } of sources) {
-    const { page, title } = transformWithTitle(await readFile(file, 'utf8'), { repoRelativePath, syncedPaths, exists, isDirectory });
-    outputs.push({ relativeOutput: repoRelativePath.replace(/^docs\//, ''), page });
-    synced.push({ repoRelativePath, title, route: routeFor(repoRelativePath) });
+  for (const { repoRelativePath, file, output, route } of sources) {
+    const { page, title } = transformWithTitle(await readFile(file, 'utf8'), { repoRelativePath, routes, exists, isDirectory });
+    outputs.push({ relativeOutput: output, page });
+    synced.push({ repoRelativePath, title, route });
   }
   const adrs = synced.filter((s) => s.repoRelativePath.startsWith('docs/adr/'));
   outputs.push({ relativeOutput: 'adr/index.md', page: buildAdrIndex(adrs) });
+  const referencePages = references.map(({ source }) => synced.find((s) => s.repoRelativePath === source));
+  outputs.push({ relativeOutput: `${REFERENCE_DIR}/index.md`, page: buildReferenceIndex(referencePages) });
 
   const contentRoot = path.join(siteRoot, ...CONTENT_SUBPATH);
-  for (const dir of SOURCE_DIRS) {
+  for (const dir of GENERATED_DIRS) {
     await assertGeneratedDirIsNotLinked(siteRoot, dir);
   }
-  for (const dir of SOURCE_DIRS) {
+  for (const dir of GENERATED_DIRS) {
     await rm(path.join(contentRoot, dir), { recursive: true, force: true });
   }
   for (const { relativeOutput, page } of outputs) {
@@ -487,7 +583,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const repoRoot = path.resolve(siteRoot, '..', '..');
   try {
     const synced = await syncDocs({ repoRoot, siteRoot });
-    console.log(`sync-docs: wrote ${synced.length} page(s) plus the ADR index from docs/adr and docs/guides`);
+    console.log(`sync-docs: wrote ${synced.length} page(s) plus the ADR and reference indexes from docs/adr, docs/guides and ${REFERENCE_READMES.length} project READMEs`);
   } catch (error) {
     console.error(`sync-docs: ${error.message}`);
     process.exit(1);

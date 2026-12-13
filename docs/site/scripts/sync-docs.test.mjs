@@ -5,18 +5,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { buildAdrIndex, distPageFor, listSyncedSources, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
+import { buildAdrIndex, buildReferenceIndex, distPageFor, listSyncedSources, REFERENCE_READMES, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
-const synced = new Set([
-  'docs/adr/adr-1.md',
-  'docs/adr/adr-2.md',
-  'docs/guides/matrix.md',
-  'docs/guides/sub/index.md',
-]);
+const synced = new Map(
+  ['docs/adr/adr-1.md', 'docs/adr/adr-2.md', 'docs/guides/matrix.md', 'docs/guides/sub/index.md'].map((p) => [p, routeFor(p)]),
+);
 // Most tests are about rewriting, so every unsynced target exists, as a file, unless a test says otherwise.
 const transform = (source, repoRelativePath = 'docs/adr/adr-1.md') =>
-  transformMarkdown(source, { repoRelativePath, syncedPaths: synced, exists: () => true, isDirectory: () => false });
+  transformMarkdown(source, { repoRelativePath, routes: synced, exists: () => true, isDirectory: () => false });
 /**
  * Transforms `source` in a repository holding only the `existing` repo-relative files and the `directories` (plus
  * the synced docs).
@@ -24,7 +21,7 @@ const transform = (source, repoRelativePath = 'docs/adr/adr-1.md') =>
 const transformIn = (existing, source, repoRelativePath = 'docs/guides/g.md', directories = []) =>
   transformMarkdown(source, {
     repoRelativePath,
-    syncedPaths: synced,
+    routes: synced,
     exists: (p) => existing.includes(p) || directories.includes(p),
     isDirectory: (p) => directories.includes(p),
   });
@@ -51,23 +48,107 @@ describe('listSyncedSources', () => {
         await mkdir(path.dirname(file), { recursive: true });
         await writeFile(file, '# x\n');
       }
-      const sources = await listSyncedSources(repoRoot);
+      const sources = await listSyncedSources(repoRoot, []);
       assert.deepEqual(
         sources.map((s) => s.repoRelativePath),
         ['docs/adr/A.MD', 'docs/adr/b.md', 'docs/adr/deep/d.md', 'docs/guides/sub/g.md'],
       );
       assert.equal(sources[0].file, path.join(repoRoot, 'docs', 'adr', 'A.MD'));
+      assert.equal(sources[0].route, '/ignixa-openehr/adr/a/');
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
   });
+
+  it('adds each listed README with its fixed route, and fails naming a listed README that is missing', async () => {
+    const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-list-'));
+    const references = [
+      { source: 'src/B/README.md', route: 'reference/b' },
+      { source: 'src/A/README.md', route: 'reference/a' },
+    ];
+    try {
+      for (const rel of ['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']) {
+        await mkdir(path.dirname(path.join(repoRoot, rel)), { recursive: true });
+        await writeFile(path.join(repoRoot, rel), '# x\n');
+      }
+      await assert.rejects(
+        listSyncedSources(repoRoot, references),
+        (error) => error.message.includes('src/B/README.md') && error.message.includes('reference/b') && /does not exist/.test(error.message),
+      );
+      await mkdir(path.join(repoRoot, 'src', 'B'), { recursive: true });
+      await writeFile(path.join(repoRoot, 'src', 'B', 'README.md'), '# B\n');
+      const sources = await listSyncedSources(repoRoot, references);
+      assert.deepEqual(
+        sources.map(({ repoRelativePath, route }) => [repoRelativePath, route]),
+        [
+          ['docs/adr/x.md', '/ignixa-openehr/adr/x/'],
+          ['docs/guides/y.md', '/ignixa-openehr/guides/y/'],
+          ['src/A/README.md', '/ignixa-openehr/reference/a/'],
+          ['src/B/README.md', '/ignixa-openehr/reference/b/'],
+        ],
+      );
+      assert.equal(sources[3].file, path.join(repoRoot, 'src', 'B', 'README.md'));
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  for (const [label, references, pattern] of [
+    ['a route outside reference/', [{ source: 'src/A/README.md', route: 'guides/a' }], /src\/A\/README\.md.*"guides\/a".*reference\//s],
+    ['a non-canonical route name', [{ source: 'src/A/README.md', route: 'reference/A.b' }], /src\/A\/README\.md.*"reference\/A\.b"/s],
+    ['the same README listed twice', [{ source: 'src/A/README.md', route: 'reference/a' }, { source: 'src/A/README.md', route: 'reference/b' }], /src\/A\/README\.md.*more than once/s],
+  ]) {
+    it(`rejects ${label} in the README list`, async () => {
+      const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-list-'));
+      try {
+        for (const rel of ['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']) {
+          await mkdir(path.dirname(path.join(repoRoot, rel)), { recursive: true });
+          await writeFile(path.join(repoRoot, rel), '# x\n');
+        }
+        await assert.rejects(listSyncedSources(repoRoot, references), pattern);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+describe('REFERENCE_READMES', () => {
+  it('maps each project README to its fixed route under reference/, in index order', () => {
+    assert.deepEqual(REFERENCE_READMES, [
+      { source: 'src/Core/Ignixa.OpenEhr.Rm/README.md', route: 'reference/rm' },
+      { source: 'src/Core/Ignixa.OpenEhr.Serialization/README.md', route: 'reference/serialization' },
+      { source: 'src/Core/Ignixa.OpenEhr.Templates/README.md', route: 'reference/templates' },
+      { source: 'src/Core/Ignixa.OpenEhr.Paths/README.md', route: 'reference/paths' },
+      { source: 'src/Core/Ignixa.OpenEhr.Aql/README.md', route: 'reference/aql' },
+      { source: 'src/Core/Ignixa.OpenEhr.Client/README.md', route: 'reference/client' },
+      { source: 'src/Core/Ignixa.OpenEhr.Fhir.DataTypes/README.md', route: 'reference/fhir-data-types' },
+      { source: 'src/Application/Ignixa.OpenEhr.Api/README.md', route: 'reference/api' },
+      { source: 'src/Application/Ignixa.OpenEhr.Application/README.md', route: 'reference/application' },
+      { source: 'src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md', route: 'reference/sqlserver' },
+    ]);
+    assert.ok(Object.isFrozen(REFERENCE_READMES) && REFERENCE_READMES.every(Object.isFrozen));
+  });
+});
+
+describe('buildReferenceIndex', () => {
+  it('is titled "Project reference", says where the pages come from and links each page in list order', () => {
+    const out = buildReferenceIndex([
+      { title: 'Zed [z]', route: '/ignixa-openehr/reference/z/' },
+      { title: 'Alpha', route: '/ignixa-openehr/reference/a/' },
+    ]);
+    assert.match(out, /^---\ntitle: "Project reference"\n/);
+    assert.match(out, /rendered from each project's README/);
+    assert.ok(out.endsWith('- [Zed \\[z\\]](/ignixa-openehr/reference/z/)\n- [Alpha](/ignixa-openehr/reference/a/)\n'), out);
+  });
 });
 
 describe('distPageFor', () => {
-  it('maps a synced source to the page file the build writes', () => {
-    assert.equal(distPageFor('docs/adr/ADR-1-Name.md'), 'adr/adr-1-name/index.html');
-    assert.equal(distPageFor('docs/guides/sub/index.md'), 'guides/sub/index.html');
-    assert.equal(distPageFor('docs/guides/Matrix.md'), 'guides/matrix/index.html');
+  it('maps a site route to the page file the build writes', () => {
+    assert.equal(distPageFor(routeFor('docs/adr/ADR-1-Name.md')), 'adr/adr-1-name/index.html');
+    assert.equal(distPageFor(routeFor('docs/guides/sub/index.md')), 'guides/sub/index.html');
+    assert.equal(distPageFor(routeFor('docs/guides/Matrix.md')), 'guides/matrix/index.html');
+    assert.equal(distPageFor('/ignixa-openehr/reference/rm/'), 'reference/rm/index.html');
   });
 });
 
@@ -549,9 +630,20 @@ describe('transformMarkdown links', () => {
   it('percent-decodes a path to a synced file before matching it', () => {
     const out = transformMarkdown('# T\n\n[a](a%2Db.md)\n', {
       repoRelativePath: 'docs/adr/adr-1.md',
-      syncedPaths: new Set(['docs/adr/a-b.md']),
+      routes: new Map([['docs/adr/a-b.md', routeFor('docs/adr/a-b.md')]]),
     });
     assert.match(out, /\[a\]\(\/ignixa-openehr\/adr\/a-b\/\)/);
+  });
+
+  it('links a synced file to the route it was given, which need not follow its path', () => {
+    const routes = new Map([...synced, ['src/Core/X.Y/README.md', '/ignixa-openehr/reference/xy/']]);
+    const out = transformMarkdown('# T\n\n[x](../../src/Core/X.Y/README.md#usage) ![x](../../src/Core/X.Y/README.md)\n', {
+      repoRelativePath: 'docs/adr/adr-1.md',
+      routes,
+      exists: () => true,
+      isDirectory: () => false,
+    });
+    assert.ok(out.includes('[x](/ignixa-openehr/reference/xy/#usage) ![x](https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main/src/Core/X.Y/README.md)'), out);
   });
 
   it('keeps an encoded reserved character such as %23 encoded exactly once', () => {
@@ -590,7 +682,10 @@ describe('syncDocs', () => {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
-  /** A temporary git repository: the files are written, then `git add`ed, so every one of them is tracked. */
+  /**
+   * A temporary git repository with two ADRs, a guide and every listed project README: the files are written, then
+   * `git add`ed, so every one of them is tracked.
+   */
   const fixture = async () => {
     const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-'));
     await write(repoRoot, 'docs/adr/b.md', '# Second\n\n[a](a.md)\n');
@@ -598,6 +693,9 @@ describe('syncDocs', () => {
     await write(repoRoot, 'docs/guides/.gitkeep', '');
     await write(repoRoot, 'docs/guides/sub/g.md', '# Guide\n\n[adr](../../adr/a.md) [src](../../../src/x.cs)\n');
     await write(repoRoot, 'src/x.cs', '');
+    for (const { source } of REFERENCE_READMES) {
+      await write(repoRoot, source, `# ${path.posix.basename(path.posix.dirname(source))}\n\nAbout it.\n`);
+    }
     git(repoRoot, 'init', '-q');
     git(repoRoot, 'add', '-A');
     return repoRoot;
@@ -622,10 +720,124 @@ describe('syncDocs', () => {
       const index = await readFile(path.join(out, 'adr', 'index.md'), 'utf8');
       assert.match(index, /\[First\]\(\/ignixa-openehr\/adr\/a\/\)/);
       assert.ok(!index.includes('Guide'));
-      assert.equal(result.length, 3);
+      assert.equal(result.length, 3 + REFERENCE_READMES.length);
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
+  });
+
+  describe('project READMEs', () => {
+    const RM = 'src/Core/Ignixa.OpenEhr.Rm/README.md';
+
+    it('publishes each listed README at its route with its title and editUrl, plus the reference index, clearing stale output', async () => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      const out = path.join(siteRoot, 'src', 'content', 'docs', 'reference');
+      await write(out, 'stale.md', 'stale');
+      try {
+        const result = await syncDocs({ repoRoot, siteRoot });
+        assert.deepEqual(
+          (await readdir(out)).sort(),
+          [...REFERENCE_READMES.map(({ route }) => `${path.posix.basename(route)}.md`), 'index.md'].sort(),
+        );
+        const rm = await readFile(path.join(out, 'rm.md'), 'utf8');
+        assert.ok(rm.startsWith(`---\ntitle: "Ignixa.OpenEhr.Rm"\neditUrl: "${REPO}/edit/main/${RM}"\n---\n\nAbout it.\n`), rm);
+        assert.deepEqual(
+          result.find((s) => s.repoRelativePath === RM),
+          { repoRelativePath: RM, title: 'Ignixa.OpenEhr.Rm', route: '/ignixa-openehr/reference/rm/' },
+        );
+
+        const index = await readFile(path.join(out, 'index.md'), 'utf8');
+        assert.match(index, /^---\ntitle: "Project reference"\n/);
+        const links = parsedNodes(index, 'link').map((link) => link.url);
+        assert.deepEqual(links, REFERENCE_READMES.map(({ route }) => `/ignixa-openehr/${route}/`));
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('links READMEs to each other and to synced docs by site route, and to other repository paths on GitHub', async () => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      await write(repoRoot, RM, [
+        '# Rm',
+        '',
+        '[paths](../Ignixa.OpenEhr.Paths/README.md#api) [api](../../Application/Ignixa.OpenEhr.Api/README.md)',
+        '[adr](../../../docs/adr/a.md) [code](Rm.cs#L2) [dir](.) [logo](logo.png) ![logo](logo.png)',
+        '',
+      ].join('\n'));
+      await write(repoRoot, 'src/Core/Ignixa.OpenEhr.Rm/Rm.cs', '');
+      await write(repoRoot, 'src/Core/Ignixa.OpenEhr.Rm/logo.png', '');
+      await write(repoRoot, 'docs/guides/to-readme.md', '# To README\n\n[rm](../../src/Core/Ignixa.OpenEhr.Rm/README.md)\n');
+      git(repoRoot, 'add', '-A');
+      try {
+        await syncDocs({ repoRoot, siteRoot });
+        const content = path.join(siteRoot, 'src', 'content', 'docs');
+        const page = await readFile(path.join(content, 'reference', 'rm.md'), 'utf8');
+        const dir = 'src/Core/Ignixa.OpenEhr.Rm';
+        assert.ok(page.includes('[paths](/ignixa-openehr/reference/paths/#api) [api](/ignixa-openehr/reference/api/)'), page);
+        assert.ok(
+          page.includes(`[adr](/ignixa-openehr/adr/a/) [code](${REPO}/blob/main/${dir}/Rm.cs#L2) [dir](${REPO}/tree/main/${dir}) [logo](${REPO}/blob/main/${dir}/logo.png) ![logo](https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main/${dir}/logo.png)`),
+          page,
+        );
+        assert.match(await readFile(path.join(content, 'guides', 'to-readme.md'), 'utf8'), /\[rm\]\(\/ignixa-openehr\/reference\/rm\/\)/);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('fails naming a listed README that is missing, leaving the output intact', async () => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      await write(siteRoot, 'src/content/docs/reference/stale.md', 'stale');
+      await rm(path.join(repoRoot, 'src', 'DataLayer'), { recursive: true, force: true });
+      try {
+        await assert.rejects(
+          syncDocs({ repoRoot, siteRoot }),
+          (error) => error.message.includes('src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md') && /does not exist/.test(error.message),
+        );
+        assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/reference/stale.md'), 'utf8'), 'stale');
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('applies the fail-closed rules to READMEs, naming the README', async () => {
+      const repoRoot = await fixture();
+      try {
+        for (const [text, pattern] of [
+          ['---\ntitle: x\n---\n# Rm\n', /frontmatter/],
+          ['No heading.\n', /no H1/],
+          ['# Rm\n\n<img src="logo.png">\n', /raw HTML src="logo\.png"/],
+          ['# Rm\n\n[gone](Gone.cs)\n', /does not exist/],
+        ]) {
+          await write(repoRoot, RM, text);
+          await assert.rejects(
+            syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
+            (error) => error.message.startsWith(`${RM}: `) && pattern.test(error.message),
+          );
+        }
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('rejects a listed README whose route collides with the generated reference index, naming both', async () => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      const references = [...REFERENCE_READMES, { source: 'src/Extra/README.md', route: 'reference/index' }];
+      await write(repoRoot, 'src/Extra/README.md', '# Extra\n');
+      await write(siteRoot, 'src/content/docs/reference/stale.md', 'stale');
+      try {
+        await assert.rejects(
+          syncDocs({ repoRoot, siteRoot, references }),
+          (error) => error.message.includes('src/Extra/README.md') && error.message.includes('reference/index.md') && /same route \/ignixa-openehr\/reference\//.test(error.message),
+        );
+        assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/reference/stale.md'), 'utf8'), 'stale');
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
   });
 
   it('does not depend on the working directory', async () => {
@@ -849,6 +1061,20 @@ describe('syncDocs', () => {
         const contentRoot = path.join(repoRoot, 'docs', 'site', 'src', 'content', 'docs');
         await mkdir(contentRoot, { recursive: true });
         if (!(await tryLink(outside, path.join(contentRoot, 'guides'), t))) return;
+        await expectRefused(repoRoot, outside, /symbolic link|junction|reparse/i);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('when the generated reference dir is a junction', async (t) => {
+      const repoRoot = await fixture();
+      const outside = await victim();
+      try {
+        const contentRoot = path.join(repoRoot, 'docs', 'site', 'src', 'content', 'docs');
+        await mkdir(contentRoot, { recursive: true });
+        if (!(await tryLink(outside, path.join(contentRoot, 'reference'), t))) return;
         await expectRefused(repoRoot, outside, /symbolic link|junction|reparse/i);
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
