@@ -44,8 +44,12 @@ public sealed class StorageCompositionTests
         factory.Services.GetRequiredService<IEhrStore>().ShouldBeOfType<SqlServerOpenEhrStore>();
         factory.Services.GetRequiredService<IAqlExecutor>().ShouldBeOfType<SqlServerAqlExecutor>();
 
-        // One executor for the host: its admission limits are per instance, so a second instance would double them.
-        factory.Services.GetRequiredService<IAqlExecutor>().ShouldBeSameAs(factory.Services.GetRequiredService<IAqlExecutor>());
+        // One executor for the host: its admission limits are per instance, so an instance per request scope would
+        // multiply them. Two request scopes get the same instance.
+        using IServiceScope firstRequest = factory.Services.CreateScope();
+        using IServiceScope secondRequest = factory.Services.CreateScope();
+        firstRequest.ServiceProvider.GetRequiredService<IAqlExecutor>()
+            .ShouldBeSameAs(secondRequest.ServiceProvider.GetRequiredService<IAqlExecutor>());
     }
 
     [Fact]
