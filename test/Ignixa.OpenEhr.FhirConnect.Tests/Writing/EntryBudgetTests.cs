@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 using Xunit.Abstractions;
@@ -29,13 +28,7 @@ public class EntryBudgetTests(ITestOutputHelper output)
     [InlineData(true, 5)]
     public void GivenABudgetReachedInAMemberCallback_WhenAdmitting_ThenNoSiblingIssueFollowsTheError(bool inResponse, int slotsLeft)
     {
-        var graph = new BundleReferenceIntegrity(_session.Issues);
-        for (var i = 0; i < Budget - slotsLeft; i++)
-        {
-            graph.TryCharge(WriterSession.Origin).ShouldBeTrue();
-        }
-
-        var owner = graph.Register("Bundle", null, null);
+        var owner = OwnerWithRemainingSlots(slotsLeft);
         var nested = Nested(2, bad: i => i == 1);
         var deeper = Nested(1, bad: _ => false);
         if (inResponse)
@@ -101,23 +94,30 @@ public class EntryBudgetTests(ITestOutputHelper output)
 
         output.WriteLine($"bytes={bytes}");
         built.ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
-        _session.Issues.Select(i => i.Code).ShouldBe([FhirConnectIssueCodes.ResourceWithheld]);
+        var issue = _session.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.Severity, issue.FhirPath, issue.File, issue.Line, issue.Column)
+            .ShouldBe((FhirConnectIssueCodes.ResourceWithheld, FhirConnectIssueSeverity.Error, "Bundle.entry", "test.yml", 3, 5));
         bytes.ShouldBeLessThan(BytesBound);
     }
 
-    [Fact]
-    public void GivenANestedBundleWithMoreWrappersThanTheBudget_WhenBuilding_ThenTheBundleIsWithheldQuickly()
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public void GivenTwoWrapperSlots_WhenRegisteringMembers_ThenAdmissionStartsOnlyIfAllWrappersFit(int count, bool fits)
     {
-        var bundle = new FhirBundleBuilder(_session.Issues);
-        bundle.AddEntry(Nested(100_000, bad: _ => true), WriterSession.Origin);
-        var clock = Stopwatch.StartNew();
+        var owner = OwnerWithRemainingSlots(3); // One header, two wrappers.
+        var nested = Nested(count, bad: _ => true);
+        foreach (var wrapper in nested["entry"]!.AsArray())
+        {
+            wrapper!["fullUrl"] = 1; // One diagnostic per registration. Invalid meta gives one per admission.
+        }
 
-        var built = bundle.Build();
+        var keep = LocalReferenceIntegrity.CheckSupplied(nested, "Bundle", WriterSession.Origin, _session.Issues, owner);
 
-        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
-        built.ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
-        var withheld = _session.Issues.Where(i => i.Severity == FhirConnectIssueSeverity.Error).ShouldHaveSingleItem();
-        (withheld.Code, withheld.FhirPath, withheld.Line).ShouldBe((FhirConnectIssueCodes.ResourceWithheld, "Bundle.entry", 3));
+        keep.ShouldBe(fits);
+        _session.Issues.Select(i => i.FhirPath).ShouldBe(fits
+            ? ["Bundle.entry.fullUrl", "Bundle.entry.fullUrl", "Bundle.entry.resource.meta", "Bundle.entry.resource.meta"]
+            : ["Bundle.entry.fullUrl", "Bundle.entry.fullUrl", "Bundle.entry"]);
     }
 
     [Fact]
@@ -143,6 +143,17 @@ public class EntryBudgetTests(ITestOutputHelper output)
         members.Count.ShouldBe(Count / 2);
         members.Select(m => (string)m!["resource"]!["id"]!).ShouldBe(Enumerable.Range(0, Count).Where(i => i % 2 != 0).Select(i => "p" + i));
         _session.Issues.ShouldNotContain(i => i.Severity == FhirConnectIssueSeverity.Error);
+    }
+
+    private BundleReferenceIntegrity.Entry OwnerWithRemainingSlots(int remaining)
+    {
+        var graph = new BundleReferenceIntegrity(_session.Issues);
+        for (var i = 0; i < Budget - remaining; i++)
+        {
+            graph.TryCharge(WriterSession.Origin).ShouldBeTrue();
+        }
+
+        return graph.Register("Bundle", null, null);
     }
 
     // Wrappers holding Patients; a bad one has an invalid meta.versionId and is omitted at admission.
