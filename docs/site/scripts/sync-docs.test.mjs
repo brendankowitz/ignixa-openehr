@@ -456,8 +456,8 @@ describe('transformMarkdown frontmatter', () => {
     }
   });
 
-  // Only a pair GFM would strike through fails: an opening run of one or two tildes followed by something other than
-  // whitespace, then a later closing run of the same length preceded by something other than whitespace.
+  // Only tildes the GFM strikethrough parser pairs fail; flanking (punctuation included), escapes and character
+  // references follow GFM, as the site renderer does.
   it('accepts tildes GFM would not strike through, and double tildes inside inline code', () => {
     for (const [source, title] of [
       ['# Takes ~5 minutes\n', 'Takes ~5 minutes'],
@@ -467,6 +467,11 @@ describe('transformMarkdown frontmatter', () => {
       ['# From ~5 to ~10 minutes\n', 'From ~5 to ~10 minutes'],
       ['# a ~~b~ c\n', 'a ~~b~ c'],
       ['# The `~~` operator\n', 'The ~~ operator'],
+      // The runs fail punctuation-aware flanking: the opener is followed by `(` and preceded by a letter.
+      ['# a~(b)~c\n', 'a~(b)~c'],
+      // Escaped tildes and tildes written as character references are text, never delimiters.
+      ['# \\~old\\~\n', '~old~'],
+      ['# &#126;old&#126;\n', '~old~'],
     ]) {
       assert.equal(titleOf(transform(source)), title, source);
     }

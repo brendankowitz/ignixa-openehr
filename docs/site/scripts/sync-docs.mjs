@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fromHtml } from 'hast-util-from-html';
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough';
+import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough';
 
 const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
 const RAW_URL = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
@@ -162,40 +164,20 @@ function plainText(node) {
   return parts.join('').replace(/[\t\n\f\r ]+/g, ' ').trim();
 }
 
+const hasDelete = (node) => node.type === 'delete' || (node.children ?? []).some(hasDelete);
+
 /**
- * Whether GFM could read tildes in a heading as strikethrough: a run of one or two `~` with something other than
- * whitespace after it (it can open), then a later run of the same length with something other than whitespace before
- * it (it can close). Runs of three or more never strike through. This is a conservative reading of GFM's flanking
- * rules: it ignores punctuation, and reads the heading's text as one string, with every other leaf (inline code, HTML,
- * an image) as one non-space character, since strikethrough can span them but is not parsed inside code.
+ * Whether GFM strikes through any of the top-level heading that starts at `offset` in `text`. The whole document is
+ * parsed with the GFM strikethrough extension, as the heading's reference links depend on definitions elsewhere; it
+ * is used for this check only, since strikethrough changes no block structure. `singleTilde` is on (the extension's
+ * default, written out) because the site renderer strikes through `~text~` too, as GitHub does.
  */
-function strikesThrough(heading) {
-  const parts = [];
-  const visit = (n) => {
-    if (n.type === 'text') {
-      parts.push(n.value);
-    } else if (n.children === undefined) {
-      parts.push('x');
-    }
-    n.children?.forEach(visit);
-  };
-  heading.children.forEach(visit);
-  const text = parts.join('');
-  const isSpace = (char) => char === undefined || /\s/.test(char);
-  const openers = new Set();
-  for (const run of text.matchAll(/~+/g)) {
-    const length = run[0].length;
-    if (length > 2) {
-      continue;
-    }
-    if (openers.has(length) && !isSpace(text[run.index - 1])) {
-      return true;
-    }
-    if (!isSpace(text[run.index + length])) {
-      openers.add(length);
-    }
-  }
-  return false;
+function strikesThrough(text, offset) {
+  const gfm = fromMarkdown(text, {
+    extensions: [gfmStrikethrough({ singleTilde: true })],
+    mdastExtensions: [gfmStrikethroughFromMarkdown()],
+  });
+  return hasDelete(gfm.children.find((node) => node.position.start.offset === offset));
 }
 
 // hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects. `href` covers
@@ -426,8 +408,8 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
     throw new Error(`${repoRelativePath}: the H1 has no text (only HTML or images); the sync takes the page title from it, so give it text`);
   }
   // GFM strikethrough renders on the site and on GitHub, but the CommonMark parse leaves tildes in the text, so the
-  // title and the index labels would show them literally. Only tildes GFM could pair are refused (see strikesThrough).
-  if (strikesThrough(h1)) {
+  // title and the index labels would show them literally. Only tildes the GFM parser strikes through are refused.
+  if (strikesThrough(text, h1Start)) {
     throw new Error(`${repoRelativePath}: the H1 must not use GFM strikethrough (\`~text~\` or \`~~text~~\`), which the page title and the indexes would show as literal tildes; remove it from the heading`);
   }
 
