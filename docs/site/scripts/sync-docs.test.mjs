@@ -406,6 +406,25 @@ describe('transformMarkdown frontmatter', () => {
   it('throws naming the file when frontmatter already exists', () => {
     assert.throws(() => transform('---\ntitle: x\n---\n# T\n'), /docs\/adr\/adr-1\.md.*frontmatter/s);
   });
+
+  /** The frontmatter title, read back as the YAML loader sees it (a JSON string is a valid YAML double-quoted scalar). */
+  const titleOf = (page) => JSON.parse(page.match(/^---\ntitle: (.*)\n/)[1]);
+
+  it('takes the title from the heading text only, dropping inline HTML and Markdown syntax', () => {
+    const out = transform('# ADR <code>x</code> *y* `z` <img src="https://e.com/i.png"> [w](adr-2.md)\n\nBody\n');
+    assert.equal(titleOf(out), 'ADR x y z w');
+    assert.ok(!out.includes('<code>') && !out.includes('<img'), out);
+  });
+
+  it('quotes a title holding quotes, backslashes, brackets and asterisks so the YAML reads back the plain text', () => {
+    const out = transform('# A "q" \\\\ [b] * &amp; c\n');
+    assert.match(out, /^---\ntitle: "A \\"q\\" \\\\ \[b\] \* & c"\n/);
+    assert.equal(titleOf(out), 'A "q" \\ [b] * & c');
+  });
+
+  it('throws naming the file when the H1 has no text, only HTML', () => {
+    assert.throws(() => transform('# <img src="https://e.com/logo.png">\n\nBody\n'), /docs\/adr\/adr-1\.md: the H1 has no text/);
+  });
 });
 
 describe('transformMarkdown links', () => {
@@ -712,6 +731,11 @@ describe('transformMarkdown links', () => {
         assert.throws(() => transform('# T\n\n<img alt="<!--" src="missing.png">\n'), rejected('missing.png'));
       });
 
+      it('rejects a relative URL in raw HTML inside the H1, which the page drops but the indexes would not', () => {
+        assert.throws(() => transform('# ADR <img src="adr-rel.png">\n\nBody\n'), rejected('adr-rel.png'));
+        assert.throws(() => transform('# ADR <a href="adr-2.md">two</a>\n\nBody\n'), rejected('adr-2.md'));
+      });
+
       it('rejects a relative URL inside a template', () => {
         assert.throws(() => transform('# T\n\n<template><a href="t.md">x</a></template>\n'), rejected('t.md'));
       });
@@ -916,6 +940,15 @@ describe('buildAdrIndex', () => {
     const second = out.indexOf('[Second](/ignixa-openehr/adr/b/)');
     assert.ok(first > 0 && second > first);
   });
+
+  it('escapes Markdown in a title so the link text reads back as the same plain text, with no HTML', () => {
+    const title = 'Use [x] * 2 _y_ <b>z</b> `c` \\ &amp; ~~s~~';
+    const out = buildAdrIndex([{ repoRelativePath: 'docs/adr/a.md', title }]);
+    assert.ok(out.includes('- [Use \\[x\\] \\* 2 \\_y\\_ \\<b\\>z\\</b\\> \\`c\\` \\\\ \\&amp; \\~\\~s\\~\\~](/ignixa-openehr/adr/a/)\n'), out);
+    const [link] = parsedNodes(out, 'link');
+    assert.deepEqual(link.children.map((child) => [child.type, child.value]), [['text', title]]);
+    assert.deepEqual(parsedNodes(out, 'html'), []);
+  });
 });
 
 describe('syncDocs', () => {
@@ -958,6 +991,30 @@ describe('syncDocs', () => {
       assert.match(index, /\[First\]\(\/ignixa-openehr\/adr\/a\/\)/);
       assert.ok(!index.includes('Guide'));
       assert.equal(result.length, 3 + REFERENCE_READMES.length);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('labels the ADR and reference indexes with the plain, escaped heading text, keeping no raw HTML', async () => {
+    const repoRoot = await fixture();
+    const siteRoot = path.join(repoRoot, 'docs', 'site');
+    const RM = 'src/Core/Ignixa.OpenEhr.Rm/README.md';
+    await writeTracked(repoRoot, 'docs/adr/a.md', '# ADR <code>x</code> [1] * 2 <img src="https://e.com/adr.png">\n\nbody\n');
+    await writeTracked(repoRoot, RM, '# Rm <img src="//cdn.e.com/readme.png"> <b>[core]</b>\n\nAbout it.\n');
+    try {
+      await syncDocs({ repoRoot, siteRoot });
+      const out = path.join(siteRoot, 'src', 'content', 'docs');
+      for (const [index, label, plain] of [
+        ['adr/index.md', 'ADR x \\[1\\] \\* 2', 'ADR x [1] * 2'],
+        ['reference/index.md', 'Rm \\[core\\]', 'Rm [core]'],
+      ]) {
+        const page = await readFile(path.join(out, index), 'utf8');
+        assert.ok(page.includes(`- [${label}](`), page);
+        assert.ok(!/<(?:img|code|b)\b/.test(page), page);
+        assert.ok(parsedNodes(page, 'link').some((link) => link.children.length === 1 && link.children[0].value === plain), page);
+      }
+      assert.match(await readFile(path.join(out, 'adr', 'a.md'), 'utf8'), /^---\ntitle: "ADR x \[1\] \* 2"\n/);
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
@@ -1065,6 +1122,7 @@ describe('syncDocs', () => {
           ['---\ntitle: x\n---\n# Rm\n', /frontmatter/],
           ['No heading.\n', /no H1/],
           ['# Rm\n\n<img src="logo.png">\n', /raw HTML src="logo\.png"/],
+          ['# X <img src="readme-rel.png">\n\nAbout it.\n', /raw HTML src="readme-rel\.png"/],
           ['# Rm\n\n[gone](Gone.cs)\n', /does not exist/],
           ['# Rm\n\n[paths](../Ignixa.OpenEhr.Paths/README.md/)\n', /"\.\.\/Ignixa\.OpenEhr\.Paths\/README\.md\/".*trailing slash.*not a directory/],
         ]) {

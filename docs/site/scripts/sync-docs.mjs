@@ -127,7 +127,7 @@ const recordSpans = {
 const REWRITTEN_TYPES = new Set(['link', 'image', 'definition', 'linkReference', 'imageReference']);
 const COLLECTED_TYPES = new Set([...REWRITTEN_TYPES, 'html']);
 
-/** Every node the sync rewrites or checks in `node`'s subtree, in document order, leaving out the `skip` subtree. */
+/** Every node the sync rewrites or checks in `node`'s subtree, in document order, leaving out the `skip` subtree if given. */
 function collectNodes(node, skip, found = []) {
   if (node !== skip) {
     if (COLLECTED_TYPES.has(node.type)) {
@@ -138,6 +138,22 @@ function collectNodes(node, skip, found = []) {
     }
   }
   return found;
+}
+
+/**
+ * The plain text of a heading: its text and inline-code values in order (as mdast-util-to-string does, but with no
+ * raw HTML and no image alt text), with each run of ASCII whitespace collapsed to one space and the ends trimmed.
+ */
+function plainText(node) {
+  const parts = [];
+  const visit = (n) => {
+    if (n.type === 'text' || n.type === 'inlineCode') {
+      parts.push(n.value);
+    }
+    n.children?.forEach(visit);
+  };
+  visit(node);
+  return parts.join('').replace(/[\t\n\f\r ]+/g, ' ').trim();
 }
 
 // hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects. `href` covers
@@ -273,7 +289,8 @@ function linkEdits(text, nodes, context) {
  *   decoded posix repo-relative path (file or directory, no trailing slash) is tracked by git, and is asked about
  *   every other relative target; `isDirectory` reports whether such an existing path is a directory (`.` for the root).
  * @returns {string} the generated page
- * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading, or links
+ * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading or one with no text,
+ *   has raw HTML with a relative URL (the H1 included), or links
  *   outside the repository or to a path that does not exist, or has an image of a directory, or a target with a
  *   trailing slash that is not a directory
  */
@@ -299,13 +316,19 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
   const h1Start = h1.position.start.offset;
   const h1LineEnd = text.indexOf('\n', h1.position.end.offset);
   const h1End = h1LineEnd === -1 ? text.length : h1LineEnd + 1;
-  const title = text.slice(h1Start, h1End).slice(2).trim();
+  // The title is plain text: it is written to the frontmatter and to the indexes, where Markdown or HTML copied from
+  // the heading would render differently or escape the checks below.
+  const title = plainText(h1);
+  if (title === '') {
+    throw new Error(`${repoRelativePath}: the H1 has no text (only HTML or images); the sync takes the page title from it, so give it text`);
+  }
 
-  const nodes = collectNodes(tree, h1);
-  for (const node of nodes.filter((n) => n.type === 'html')) {
+  // Raw HTML is checked everywhere in the source, the H1 included although the page drops it, so the rule does not
+  // depend on where the sync happens to copy the HTML. Links in the H1 are not rewritten: nothing publishes them.
+  for (const node of collectNodes(tree).filter((n) => n.type === 'html')) {
     assertNoRelativeHtmlUrls(node.value, repoRelativePath);
   }
-  const rewritable = nodes.filter((n) => REWRITTEN_TYPES.has(n.type));
+  const rewritable = collectNodes(tree, h1).filter((n) => REWRITTEN_TYPES.has(n.type));
   const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, rewritable, { repoRelativePath, routes, exists, isDirectory })];
   let body = text;
   for (const { span: [start, end], replacement } of edits.sort((a, b) => b.span[0] - a.span[0])) {
@@ -316,7 +339,9 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
   return { title, page: `${frontmatter.join('\n')}\n\n${body.replace(/^\n+/, '')}` };
 }
 
-const linkText = (title) => title.replace(/[[\]]/g, '\\$&');
+// The plain-text title is escaped so link text shows it literally: brackets, emphasis, code, HTML and GFM
+// strikethrough delimiters, `&` (so no character reference re-forms) and the backslash itself.
+const linkText = (title) => title.replace(/[\\[\]*_<>`&~]/g, '\\$&');
 
 /**
  * Generates `adr/index.md`.
