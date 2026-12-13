@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
@@ -96,4 +97,8 @@ internal static class Contributions
             ["code_string"] = code,
         },
     };
+
+    /// <summary>The text of the vendored CNF <c>contributions/valid/minimal/{name}.contribution.json</c>, as copied to the test output.</summary>
+    public static string Cnf(string name) =>
+        Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cnf", "contributions", name + ".contribution.json")));
 }

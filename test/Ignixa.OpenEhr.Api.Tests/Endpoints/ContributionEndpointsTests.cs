@@ -461,8 +461,10 @@ public sealed class ContributionEndpointsTests
         }
     }
 
+    // contribution_create lists 201, 400, 404 and 409 but no 422, so content that is not acceptable is 400, still with
+    // the content message and each error prefixed with its version.
     [Fact]
-    public async Task GivenACompositionWhoseTemplateTheTenantHasNot_WhenPosted_Then422WithTheVersionLabel()
+    public async Task GivenACompositionWhoseTemplateTheTenantHasNot_WhenPosted_Then400WithTheContentMessageAndTheVersionLabel()
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
@@ -470,9 +472,29 @@ public sealed class ContributionEndpointsTests
 
         using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)]));
 
-        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(422);
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
         message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
         errors.ShouldBe(["versions[0]: /archetype_details/template_id: The composition's template is not known."]);
+        response.Headers.ETag.ShouldBeNull();
+        response.Headers.Location.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenACompositionThatBreaksAnRmRule_WhenPosted_Then400WithTheContentMessageAndNothingIsCommitted()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string composition = """{"_type":"COMPOSITION","archetype_node_id":"openEHR-EHR-COMPOSITION.minimal.v1"}""";
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([Contributions.Create(composition)], uid: ContributionUid));
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}");
+
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
+        errors.ShouldNotBeEmpty();
+        errors.ShouldAllBe(error => error.StartsWith("versions[0]: /", StringComparison.Ordinal));
+        read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -518,8 +540,8 @@ public sealed class ContributionEndpointsTests
         { """{"versions":[[]],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0])." },
         { """{"versions":[{"_type":"VERSION"}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/_type)." },
         { """{"versions":[{"extra":1}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/extra)." },
-        { """{"versions":[{"_type":"ORIGINAL_VERSION","uid":{"value":"x"}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid)." },
-        { """{"versions":[{"contribution":{}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/contribution)." },
+        { """{"versions":[{"_type":"ORIGINAL_VERSION","other_input_version_uids":[{"value":"x"}]}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/other_input_version_uids)." },
+        { """{"versions":[{"other_input_version_uids":[]}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/other_input_version_uids)." },
         { $$$"""{"versions":[{"data":{"_type":"COMPOSITION","name":"{{{Secret}}}"}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/data/name)." },
         { """{"versions":[{"data":{"name":{"value":"x"}}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/data)." },
         { """{"versions":[{"preceding_version_uid":{"value":7}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/preceding_version_uid/value)." },
@@ -544,6 +566,7 @@ public sealed class ContributionEndpointsTests
         { """{"versions":[],"audit":{"system_id":"\uD800"}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /audit/system_id)." },
         { """{"versions":[{"\uD800":1}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0])." },
         { """{"versions":[{"_type":"\uD800"}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/_type)." },
+        { """{"versions":[{"_type":"ORIGINAL_VERSIO\uD800","uid":{}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/_type)." },
         { """{"versions":[{"commit_audit":{"system_id":"\uDC00"}}],"audit":{}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/commit_audit/system_id)." },
         { """{"versions":[],"audit":{"\uDBFF\u0041":1}}""", "The request body is not canonical JSON for a CONTRIBUTION (at /audit)." },
     };
@@ -701,6 +724,177 @@ public sealed class ContributionEndpointsTests
         using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([version]));
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+    }
+
+    // The CNF fixture's ORIGINAL_VERSION carries a client contribution OBJECT_REF and uid; the server assigns both.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("return=minimal")]
+    [InlineData("return=identifier")]
+    [InlineData("return=representation")]
+    public async Task GivenTheCnfContributionWithAClientContributionAndUidOnItsVersion_WhenPosted_Then201WithTheServerAssignedOnes(string? prefer)
+    {
+        const string ClientContribution = "720ed9fa-4bba-4817-9173-4c05b00acf6a";
+        const string ClientVersionObject = "d11739a8-545d-4137-9bcd-9e5617252a0b";
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string body = Contributions.Cnf("minimal_evaluation");
+        body.ShouldContain(ClientContribution);
+        body.ShouldContain($"{ClientVersionObject}::EMR_APP::1");
+
+        using HttpResponseMessage response = prefer is null
+            ? await PostAsync(client, ehrId, body)
+            : await PostAsync(client, ehrId, body, Header("Prefer", prefer));
+
+        string created = await response.Content.ReadAsStringAsync();
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, created);
+        string contributionUid = response.ETagUid();
+        Guid.TryParseExact(contributionUid, "D", out _).ShouldBeTrue();
+        contributionUid.ShouldNotBe(ClientContribution);
+        response.Headers.Location.ShouldNotBeNull().OriginalString.ShouldBe($"{Base}/ehr/{ehrId}/contribution/{contributionUid}");
+        created.ShouldNotContain(ClientContribution);
+        created.ShouldNotContain(ClientVersionObject);
+
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{contributionUid}");
+        string stored = await read.Content.ReadAsStringAsync();
+        read.StatusCode.ShouldBe(HttpStatusCode.OK, stored);
+        created.ShouldBe(prefer switch
+        {
+            "return=identifier" => $$"""{"uid":"{{contributionUid}}"}""",
+            "return=representation" => stored,
+            _ => string.Empty,
+        });
+        using JsonDocument contribution = JsonDocument.Parse(stored);
+        string versionUid = contribution.RootElement.GetProperty("versions").EnumerateArray().ShouldHaveSingleItem()
+            .GetProperty("id").GetProperty("value").GetString()!;
+        versionUid.ShouldEndWith("::ignixa-openehr::1");
+        versionUid.ShouldNotStartWith(ClientVersionObject);
+
+        using HttpResponseMessage version = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_composition/{ObjectIdOf(versionUid)}/version/{versionUid}");
+        await ShouldBeVersionAsync(version, contributionUid, "249", "Dr. Yamamoto", description: null, "532");
+        using JsonDocument originalVersion = await version.ReadJsonAsync();
+        originalVersion.RootElement.GetProperty("uid").GetProperty("value").GetString().ShouldBe(versionUid);
+        (await version.Content.ReadAsStringAsync()).ShouldNotContain(ClientContribution);
+    }
+
+    // The two are read for their form only, then ignored: a well-formed value is accepted and none of it is kept.
+    [Theory]
+    [InlineData("uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"Zq7Secret::EMR_APP::1\"}")]
+    [InlineData("uid", "{\"value\":\"Zq7Secret::EMR_APP::2\"}")]
+    [InlineData("contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}")]
+    [InlineData("contribution", "{\"_type\":\"OBJECT_REF\",\"id\":{\"_type\":\"GENERIC_ID\",\"value\":\"Zq7Secret\",\"scheme\":\"local\"},\"namespace\":\"EHR::COMMON\",\"type\":\"CONTRIBUTION\"}")]
+    public async Task GivenAWellFormedClientUidOrContributionOnAnOriginalVersion_WhenPosted_Then201AndTheValueIsNotKept(string name, string value)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject version = Contributions.Create(Compositions.Evaluation);
+        version["_type"] = "ORIGINAL_VERSION";
+        version[name] = JsonNode.Parse(value);
+
+        using HttpResponseMessage response = await PostAsync(
+            client, ehrId, Contributions.Body([version], uid: ContributionUid), Header("Prefer", "return=representation"));
+
+        string created = await response.Content.ReadAsStringAsync();
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, created);
+        created.ShouldNotContain(Secret);
+        using JsonDocument document = JsonDocument.Parse(created);
+        string versionUid = document.RootElement.GetProperty("versions").EnumerateArray().ShouldHaveSingleItem()
+            .GetProperty("id").GetProperty("value").GetString()!;
+        using HttpResponseMessage stored = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_composition/{ObjectIdOf(versionUid)}/version/{versionUid}");
+        await ShouldBeVersionAsync(stored, ContributionUid, "249", Contributions.Committer, description: null, "532");
+        (await stored.Content.ReadAsStringAsync()).ShouldNotContain(Secret);
+    }
+
+    // Ignored is not unread: a value that is not a well-formed OBJECT_VERSION_ID or OBJECT_REF is refused, without the value.
+    // The value is spliced in as JSON text, so escapes such as a lone surrogate reach the server as written.
+    [Theory]
+    [InlineData("uid", "\"Zq7Secret\"", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid).")]
+    [InlineData("uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":7}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid/value).")]
+    [InlineData("uid", "{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid/_type).")]
+    [InlineData("uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"Zq7Secret\"}", "versions[0].uid is not a well-formed OBJECT_VERSION_ID.")]
+    [InlineData("uid", "{}", "versions[0].uid is not a well-formed OBJECT_VERSION_ID.")]
+    [InlineData("uid", "\"\\uD800\"", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid).")]
+    [InlineData("uid", "{\"value\":\"Zq7Secret\\uD800::EMR_APP::1\"}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/uid/value).")]
+    [InlineData("contribution", "5", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/contribution).")]
+    [InlineData("contribution", "{\"id\":{\"value\":\"Zq7Secret\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/contribution/id).")]
+    [InlineData("contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"},\"type\":\"CONTRIBUTION\"}", "versions[0].contribution is not a well-formed OBJECT_REF.")]
+    [InlineData("contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret!\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}", "versions[0].contribution is not a well-formed OBJECT_REF.")]
+    [InlineData("contribution", "{\"\\uD800\":[1,{\"x\":null}]}", "The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/contribution).")]
+    public async Task GivenAMalformedClientUidOrContributionOnAnOriginalVersion_WhenPosted_Then400NamingTheFieldButNotTheValue(
+        string name, string value, string error)
+    {
+        const string Placeholder = "VALUE_PLACEHOLDER";
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject version = Contributions.Create(Compositions.Evaluation);
+        version["_type"] = "ORIGINAL_VERSION";
+        version[name] = Placeholder;
+        string body = Contributions.Body([version]).Replace($"\"{Placeholder}\"", value, StringComparison.Ordinal);
+        body.ShouldContain(value);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        string text = await response.Content.ReadAsStringAsync();
+        await ShouldBeInvalidAsync(response, error);
+        text.ShouldNotContain(Secret);
+    }
+
+    // uid and contribution are ORIGINAL_VERSION attributes: under UPDATE_VERSION, or with no _type (the slot's
+    // UPDATE_VERSION), they are unknown, null included.
+    [Theory]
+    [InlineData("UPDATE_VERSION", "uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"Zq7Secret::EMR_APP::1\"}")]
+    [InlineData("UPDATE_VERSION", "uid", "null")]
+    [InlineData("UPDATE_VERSION", "contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}")]
+    [InlineData(null, "uid", "{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"Zq7Secret::EMR_APP::1\"}")]
+    [InlineData(null, "contribution", "{\"id\":{\"_type\":\"HIER_OBJECT_ID\",\"value\":\"Zq7Secret\"},\"namespace\":\"local\",\"type\":\"CONTRIBUTION\"}")]
+    public async Task GivenAClientUidOrContributionOnAVersionThatIsNotAnOriginalVersion_WhenPosted_Then400AsAnUnknownAttribute(
+        string? type, string name, string value)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject version = Contributions.Create(Compositions.Evaluation);
+        if (type is not null)
+        {
+            version["_type"] = type;
+        }
+
+        version[name] = JsonNode.Parse(value);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([version]));
+
+        string text = await response.Content.ReadAsStringAsync();
+        await ShouldBeInvalidAsync(response, $"The request body is not canonical JSON for a CONTRIBUTION (at /versions[0]/{name}).");
+        text.ShouldNotContain(Secret);
+    }
+
+    // The version's _type decides its attributes wherever it stands, so a uid before it is read as an ORIGINAL_VERSION's.
+    [Fact]
+    public async Task GivenAClientUidBeforeTheOriginalVersionType_WhenPosted_Then201()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        JsonObject version = new()
+        {
+            ["uid"] = new JsonObject { ["_type"] = "OBJECT_VERSION_ID", ["value"] = "Zq7Secret::EMR_APP::1" },
+            ["_type"] = "ORIGINAL_VERSION",
+        };
+        foreach ((string attribute, JsonNode? node) in Contributions.Create(Compositions.Evaluation).ToArray())
+        {
+            version[attribute] = node?.DeepClone();
+        }
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([version]), Header("Prefer", "return=representation"));
+
+        string created = await response.Content.ReadAsStringAsync();
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, created);
+        created.ShouldNotContain(Secret);
     }
 
     [Theory]

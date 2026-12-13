@@ -138,7 +138,8 @@ public sealed class OpenEhrProblemResultsTests
         result.ETag.ShouldBeNull();
     }
 
-    // POST /ehr, PUT /ehr/{ehr_id} (UnprocessableAsBadRequest) and PUT .../ehr_status (with IfMatchUpdate) list no 422.
+    // POST /ehr, PUT /ehr/{ehr_id}, POST .../contribution (UnprocessableAsBadRequest) and PUT .../ehr_status (with
+    // IfMatchUpdate) list no 422.
     [Theory]
     [InlineData(OpenEhrProblemContext.UnprocessableAsBadRequest)]
     [InlineData(OpenEhrProblemContext.IfMatchUpdate | OpenEhrProblemContext.UnprocessableAsBadRequest)]
