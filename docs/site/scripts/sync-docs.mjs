@@ -215,7 +215,8 @@ const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'o
 // A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; HTTP(S)
 // schemes need a non-empty authority because `https:manual.md` resolves against the page URL in a browser, and
 // `https:///x` or `https://\x` (a browser reads `\` as `/` there) names no host as written. The prefix test catches those
-// cheaply; `new URL` then rejects what still names no host (`https://@/x`, `https://:443/x`). A `ping` URL that is only a fragment is
+// cheaply; `new URL` then rejects what still names no host (`https://@/x`, `https://:443/x`). A protocol-relative URL is
+// checked as the https URL it becomes on both sites, so `///x` and `//user@host/` fail too. A `ping` URL that is only a fragment is
 // not portable: it pings the page's own path, which differs between GitHub and the site (urlProblem applies all of
 // this). It keeps links from breaking on the site; it is not a security filter, so any other scheme (`javascript:`, `file:`, `C:`) passes.
 const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
@@ -243,13 +244,15 @@ function urlProblem(url, attribute) {
   if (!PORTABLE_URL.test(url)) {
     return 'a relative URL, which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead';
   }
-  if (/^https?:/i.test(url) && !(/^https?:\/\/[^/?#\\\s]/i.test(url) && hasHost(url))) {
-    return 'an `http:` or `https:` URL with no host after the `//`, which does not name the same place on the site as on GitHub; write the full URL';
+  // A protocol-relative URL takes the page's scheme, https on GitHub and on the site, so its authority is checked as one.
+  const absolute = url.startsWith('//') ? `https:${url}` : url;
+  if (/^https?:/i.test(absolute) && !(/^https?:\/\/[^/?#\\\s]/i.test(absolute) && hasHost(absolute))) {
+    return 'an `http:`, `https:` or protocol-relative (`//`) URL with no host after the `//`, which does not name the same place on the site as on GitHub; write the full URL';
   }
   if (attribute === 'ping' && url.startsWith('#')) {
     return "a fragment-only URL, which pings the page's own path, which differs between GitHub and the site; write the full URL";
   }
-  if (hasUserinfo(url)) {
+  if (hasUserinfo(absolute)) {
     return 'a URL with userinfo (`@` before the host); docs must not embed credentials, so remove the userinfo';
   }
   return undefined;
@@ -307,7 +310,7 @@ function attributeUrls(attribute, value) {
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
  * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL urlProblem refuses:
  * one with no scheme that is neither protocol-relative nor a `#fragment`, one that starts with a Unicode space, an
- * `http:`/`https:` URL without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
+ * `http:`/`https:` or protocol-relative URL without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
  * The error names the file, the attribute and the reason, never the value, which can hold credentials or tokens.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.

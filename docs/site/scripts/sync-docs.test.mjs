@@ -700,7 +700,7 @@ describe('transformMarkdown links', () => {
 
     describe('raw HTML', () => {
       const RELATIVE = /has a relative URL, which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead$/;
-      const NO_HOST = /has an `http:` or `https:` URL with no host/;
+      const NO_HOST = /has an `http:`, `https:` or protocol-relative \(`\/\/`\) URL with no host/;
       const FRAGMENT_PING = /has a fragment-only URL, which pings the page's own path/;
       const UNICODE_SPACE = /has a URL that starts with a Unicode space/;
       const USERINFO = /has a URL with userinfo \(`@` before the host\); docs must not embed credentials/;
@@ -807,6 +807,43 @@ describe('transformMarkdown links', () => {
           assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, url, USERINFO));
         });
       }
+
+        // A protocol-relative URL resolves against the page's scheme (https on GitHub and on the site), so it gets the same
+        // authority checks as an https URL: a parsable, non-empty host and no userinfo.
+        for (const [attribute, html, url] of [
+          ['href', '<a href="//user@example.org/x">x</a>', '//user@example.org/x'],
+          ['href', '<a href="//user:pw@example.org/">x</a>', '//user:pw@example.org/'],
+          ['href', '<a href="//a&nbsp;b@example.org/x">x</a>', '//a\u00a0b@example.org/x'],
+          ['href', '<a href="//@example.org/x">x</a>', '//@example.org/x'],
+          ['src', '<img src="//u@e.com/i.png">', '//u@e.com/i.png'],
+          ['srcset', '<img srcset="//e.com/a.png 1x, //u@e.com/b.png 2x">', '//u@e.com/b.png'],
+          ['ping', '<a href="https://e.com/" ping="//e.com/p //u@e.com/q">x</a>', '//u@e.com/q'],
+        ]) {
+          it(`rejects a protocol-relative URL with userinfo in ${attribute} (${html})`, () => {
+            assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, url, USERINFO));
+          });
+        }
+
+        for (const [attribute, html, url] of [
+          ['href', '<a href="///x">x</a>', '///x'],
+          ['href', '<a href="//?q">x</a>', '//?q'],
+          ['href', '<a href="//#f">x</a>', '//#f'],
+          ['href', '<a href="//\\x">x</a>', '//\\x'],
+          ['href', '<a href="//@/x">x</a>', '//@/x'],
+          ['href', '<a href="//:443/x">x</a>', '//:443/x'],
+          ['srcset', '<img srcset="//e.com/a.png 1x, ///b.png 2x">', '///b.png'],
+        ]) {
+          it(`rejects a protocol-relative URL with an empty authority in ${attribute} (${html})`, () => {
+            assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, url, NO_HOST));
+          });
+        }
+
+        it('does not echo a protocol-relative credential, path, query or fragment in the diagnostic', () => {
+          assert.throws(
+            () => transform('# T\n\n<a href="//MARKERUSER:MARKERPW@example.org/MARKERPATH?q=MARKERQ#MARKERF">x</a>\n'),
+            (error) => USERINFO.test(error.message) && !/MARKER|example\.org/.test(error.message),
+          );
+        });
 
       // The diagnostic goes to the build log, so it must not repeat a credential or a query token from the value,
       // whatever the reason for the rejection.
