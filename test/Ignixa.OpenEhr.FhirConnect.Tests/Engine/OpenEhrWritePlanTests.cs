@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections;
 using System.Text;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Engine;
@@ -606,6 +607,55 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
+    public void GivenSharedCategoryMappings_WhenEqualValuesMerge_ThenEachSharedListIsComparedOnce()
+    {
+        static DvCodedText Category()
+        {
+            var purpose = Coded("purpose", "local", "p");
+            for (var i = 0; i < 10; i++)
+            {
+                var mapping = new TermMapping { Match = '=', Target = Code("local", "x"), Purpose = purpose };
+                purpose = Coded("category", "local", "c");
+                purpose.Mappings = new ReadBoundedMappings(mapping);
+            }
+
+            return purpose;
+        }
+
+        var fixture = new PlanFixture();
+        fixture.Stage(10, ("/category", Category())).ShouldBeTrue();
+        var admission = fixture.Plan.Work;
+
+        fixture.Stage(11, ("/category", Category())).ShouldBeTrue();
+
+        // The second admission costs the same as the first. Even memo hits cost a visit to each list edge.
+        (fixture.Plan.Work - 2 * admission).ShouldBeGreaterThanOrEqualTo(80);
+        fixture.Diagnostics.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenWorkRunsOutComparingValues_WhenAGroupIsStaged_ThenItRollsBackAndLatchesTheLimit()
+    {
+        var fixture = new PlanFixture();
+        var scope = Deep(fixture, 32);
+        const string start = "2024-01-03T04:05:06Z";
+        fixture.Stage(10, scope, ("/context/start_time", Time(start))).ShouldBeTrue();
+        var copy = new OpenEhrWrite(fixture.Target("/context/start_time"), Time(start));
+        var note = new OpenEhrWrite(fixture.Target(PlanTemplate.ContextNote), Text("uncommitted"));
+
+        // Admissions and producer credits fit. Comparing the distinct time objects must spend the remaining work.
+        fixture.Plan.Stage(Origin(11), scope, [note, .. Enumerable.Repeat(copy, 25_000)]).ShouldBeFalse();
+        fixture.Plan.Work.ShouldBe(OpenEhrWritePlan.MaxWork);
+        fixture.Stage(12, ("/composer", new PartyIdentified { Name = "Later" })).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 11, "/context/start_time")]);
+        var composition = fixture.Build();
+        composition.Context!.StartTime!.Value.ShouldBe(start);
+        Select(composition, PlanTemplate.ContextNote).ShouldBeEmpty();
+        composition.Composer.ShouldBeOfType<PartySelf>();
+    }
+
+    [Fact]
     public void GivenAmbiguousValue_WhenRefused_ThenScanningItsAlternativesWasCharged()
     {
         var fixture = new PlanFixture(PlanTemplate.BoundedTemplate);
@@ -641,18 +691,19 @@ public class OpenEhrWritePlanTests
         var start = new OpenEhrWrite(probe.Target("/context/start_time"), Time("2022-02-03T04:05:06Z"));
         probe.Plan.Stage(Origin(9), Deep(probe, 32), [start]).ShouldBeTrue();
         var cost = probe.Plan.Work;
-        var count = (int)(OpenEhrWritePlan.MaxWork / cost);
+        var count = (int)((OpenEhrWritePlan.MaxWork + 1) / (cost + 1));
+        var beforeCredits = count * cost + count - 1;
 
-        // The writes fit the budget; crediting the count - 1 merged ones does not.
+        // All admissions and count - 1 reference-identical pair checks fit; crediting those merges does not.
         count.ShouldBeLessThanOrEqualTo(OpenEhrWritePlan.MaxWrites);
-        (OpenEhrWritePlan.MaxWork - (count * cost)).ShouldBeLessThan(count - 1);
+        (OpenEhrWritePlan.MaxWork - beforeCredits).ShouldBeInRange(0, count - 2);
 
         var fixture = new PlanFixture();
         var write = new OpenEhrWrite(fixture.Target("/context/start_time"), Time("2022-02-03T04:05:06Z"));
         fixture.Plan.Stage(Origin(10), Deep(fixture, 32), [.. Enumerable.Repeat(write, count)]).ShouldBeFalse();
 
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, "/context/start_time")]);
-        fixture.Plan.Work.ShouldBeLessThanOrEqualTo(OpenEhrWritePlan.MaxWork);
+        fixture.Plan.Work.ShouldBe(beforeCredits);
         fixture.Build().Context!.StartTime!.Value.ShouldBe("2024-01-02T03:04:05Z");
     }
 
@@ -747,4 +798,16 @@ public class OpenEhrWritePlanTests
     private static void AssertValueFree(PlanFixture fixture) =>
         fixture.Diagnostics.Issues.ShouldAllBe(issue =>
             !issue.Message.Contains(Marker) && (issue.OpenEhrPath == null || !issue.OpenEhrPath.Contains(Marker)));
+
+    // Fail on the ninth indexed read, so a traversal that expands a shared subtree twice fails without a timeout.
+    private sealed class ReadBoundedMappings(TermMapping mapping) : List<TermMapping>(Enumerable.Repeat(mapping, 8)), IList
+    {
+        private int _reads;
+
+        object? IList.this[int index]
+        {
+            get => ++_reads <= Count ? this[index] : throw new InvalidOperationException("Shared mapping list compared more than once.");
+            set => throw new NotSupportedException();
+        }
+    }
 }

@@ -12,60 +12,109 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// compare member by member, lists element by element, other values by <see cref="object.Equals(object?)"/> (strings
 /// ordinally). Values of different CLR types, and graphs nested deeper than the RM serializers allow, are unequal.
 /// </summary>
-internal static class RmValueEquality
+internal sealed class RmValueEquality
 {
     private const int MaxDepth = 64;
 
-    public static bool Equal(object? left, object? right) => Equal(left, right, 0);
+    private static readonly IEqualityComparer<(object Left, object Right)> PairIdentity =
+        EqualityComparer<(object Left, object Right)>.Create(
+            (x, y) => ReferenceEquals(x.Left, y.Left) && ReferenceEquals(x.Right, y.Right),
+            pair => HashCode.Combine(ReferenceEqualityComparer.Instance.GetHashCode(pair.Left), ReferenceEqualityComparer.Instance.GetHashCode(pair.Right)));
 
-    private static bool Equal(object? left, object? right, int depth)
+    private readonly Dictionary<(object, object), int> _heights = new(PairIdentity);
+    private readonly Func<bool> _charge;
+
+    private RmValueEquality(Func<bool> charge) => _charge = charge;
+
+    // A failed charge stops comparison before inspecting that pair; the caller owns the latched work budget.
+    public static bool Equal(object left, object right, Func<bool> charge) =>
+        charge() && (ReferenceEquals(left, right) || new RmValueEquality(charge).Compare(left, right, 0) is not null);
+
+    // Height counts non-identical pairs: an identical reference needs no descent or depth check.
+    // Cache only completed comparisons (a cycle still hits MaxDepth), including their height so reaching a
+    // cached pair by a longer route cannot bypass the depth limit. Null means unequal or out of work.
+    private int? Compare(object? left, object? right, int depth)
     {
         if (ReferenceEquals(left, right))
         {
-            return true;
+            return -1;
         }
 
         if (left is null || right is null || left.GetType() != right.GetType() || depth > MaxDepth)
         {
-            return false;
+            return null;
         }
 
         if (left is string text)
         {
-            return string.Equals(text, (string)right, StringComparison.Ordinal);
+            return string.Equals(text, (string)right, StringComparison.Ordinal) ? 0 : null;
         }
 
+        if (_heights.TryGetValue((left, right), out var height))
+        {
+            return depth + height <= MaxDepth ? height : null;
+        }
+
+        height = 0;
         if (Rm.RmTypeRegistry.TryGetByClrType(left.GetType(), out var type) && !type.IsEnumeration)
         {
-            return type.Attributes.All(attribute => Equal(attribute.Get(left), attribute.Get(right), depth + 1));
+            foreach (var attribute in type.Attributes)
+            {
+                if (!_charge() || !MatchChild(attribute.Get(left), attribute.Get(right)))
+                {
+                    return null;
+                }
+            }
         }
-
-        if (left is IDictionary leftEntries)
+        else if (left is IDictionary leftEntries)
         {
             var rightEntries = (IDictionary)right;
-            return leftEntries.Count == rightEntries.Count
-                && leftEntries.Keys.Cast<object>().All(key => rightEntries.Contains(key) && Equal(leftEntries[key], rightEntries[key], depth + 1));
-        }
+            if (leftEntries.Count != rightEntries.Count)
+            {
+                return null;
+            }
 
-        if (left is IList leftItems)
+            foreach (var key in leftEntries.Keys)
+            {
+                if (!_charge() || !rightEntries.Contains(key) || !MatchChild(leftEntries[key], rightEntries[key]))
+                {
+                    return null;
+                }
+            }
+        }
+        else if (left is IList leftItems)
         {
             var rightItems = (IList)right;
             if (leftItems.Count != rightItems.Count)
             {
-                return false;
+                return null;
             }
 
             for (var i = 0; i < leftItems.Count; i++)
             {
-                if (!Equal(leftItems[i], rightItems[i], depth + 1))
+                if (!_charge() || !MatchChild(leftItems[i], rightItems[i]))
                 {
-                    return false;
+                    return null;
                 }
             }
-
-            return true;
+        }
+        else
+        {
+            return left.Equals(right) ? 0 : null;
         }
 
-        return left.Equals(right);
+        _heights.Add((left, right), height);
+        return height;
+
+        bool MatchChild(object? a, object? b)
+        {
+            if (Compare(a, b, depth + 1) is not { } childHeight)
+            {
+                return false;
+            }
+
+            height = Math.Max(height, 1 + childHeight);
+            return true;
+        }
     }
 }

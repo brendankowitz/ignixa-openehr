@@ -67,7 +67,8 @@ internal sealed class OpenEhrWritePlan
 
     /// <summary>
     /// The most planning steps one plan spends staging (value objects and populated members checked, route steps times
-    /// scope frames), and again, separately, settling mandatory members before construction.
+    /// scope frames, equality pairs visited and merged writes credited), and again, separately, settling mandatory
+    /// members before construction.
     /// </summary>
     public const int MaxWork = 1_048_576;
 
@@ -177,10 +178,10 @@ internal sealed class OpenEhrWritePlan
 
         var created = new List<Node>();
         var claims = new List<(Node Node, string Claim)>();
-        if (!Place(staged, created, claims, out var refusal, out var competing) || !Merge(staged, _managed, out refusal))
+        if (!Place(staged, created, claims, out var refusal, out var competing) || !Merge(staged, out refusal))
         {
             Rollback(created);
-            if (refusal.Code == FhirConnectIssueCodes.MappingLimit)
+            if (refusal.Code == FhirConnectIssueCodes.MappingLimit && !_workExhausted)
             {
                 Limit(ref _occurrenceLimitReported, origin, refusal.Write.Target, refusal.Message);
             }
@@ -204,7 +205,6 @@ internal sealed class OpenEhrWritePlan
         if (!Charge(staged.Count(write => write.Merged), out var exhausted))
         {
             Rollback(created);
-            _workExhausted = true;
             Refuse(origin, writes[0].Target, exhausted.Code, exhausted.Message);
             return false;
         }
@@ -501,6 +501,7 @@ internal sealed class OpenEhrWritePlan
     {
         if (units > MaxWork - _work)
         {
+            _workExhausted = true;
             failure = (FhirConnectIssueCodes.MappingLimit, WorkExhausted);
             return false;
         }
@@ -597,7 +598,7 @@ internal sealed class OpenEhrWritePlan
         return true;
     }
 
-    private static bool Merge(List<Staged> staged, Dictionary<ManagedContextField, Managed> managed, out Refusal refusal)
+    private bool Merge(List<Staged> staged, out Refusal refusal)
     {
         refusal = default;
 
@@ -607,7 +608,7 @@ internal sealed class OpenEhrWritePlan
         {
             var field = write.Write.Target.Managed;
             var destination = field is { } managedField ? ((object)managedField, string.Empty) : (write.Node!, write.Attribute!);
-            object? committed = field is { } committedField ? managed.GetValueOrDefault(committedField) : write.Node!.Terminals.GetValueOrDefault(write.Attribute!);
+            object? committed = field is { } committedField ? _managed.GetValueOrDefault(committedField) : write.Node!.Terminals.GetValueOrDefault(write.Attribute!);
             var existing = committed switch
             {
                 Terminal terminal => terminal.Value,
@@ -629,10 +630,11 @@ internal sealed class OpenEhrWritePlan
                 continue;
             }
 
-            if (!RmValueEquality.Equal(existing, write.Write.Value))
+            if (!RmValueEquality.Equal(existing, write.Write.Value, ChargePair))
             {
-                refusal = new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
-                    "a different value is already mapped to this openEHR singleton; the first value is kept");
+                refusal = _workExhausted ? new Refusal(write.Write, FhirConnectIssueCodes.MappingLimit, WorkExhausted)
+                    : new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
+                        "a different value is already mapped to this openEHR singleton; the first value is kept");
                 return false;
             }
 
@@ -641,6 +643,8 @@ internal sealed class OpenEhrWritePlan
         }
 
         return true;
+
+        bool ChargePair() => Charge(1, out _);
     }
 
     private void Refuse(SourceReadOrigin origin, OpenEhrTarget target, string code, string message) =>
