@@ -21,6 +21,26 @@ internal sealed class RecordingLoggerProvider : ILoggerProvider
 
     public ILogger CreateLogger(string categoryName) => new Logger(categoryName, this);
 
+    /// <summary>
+    /// Waits, up to <paramref name="timeout"/>, until at least <paramref name="count"/> entries match
+    /// <paramref name="predicate"/>, and returns how many do. The host can write an entry after the client already has its
+    /// response (the hosting "request finished" event is logged as the request context is disposed), so a test that counts
+    /// such entries waits for them instead of reading too early.
+    /// </summary>
+    public async Task<int> WaitForAsync(Func<RecordedLogEntry, bool> predicate, int count, TimeSpan timeout)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        long deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+        int matching = Entries.Count(predicate);
+        while (matching < count && Environment.TickCount64 < deadline)
+        {
+            await Task.Delay(10);
+            matching = Entries.Count(predicate);
+        }
+
+        return matching;
+    }
+
     public void Dispose()
     {
     }

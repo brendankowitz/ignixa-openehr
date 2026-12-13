@@ -130,6 +130,7 @@ internal static class EhrStatusEndpoints
     }
 
     // PUT with If-Match: 204 (minimal), or 200 with {"uid"} or the committed EHR_STATUS; a stale If-Match is 412.
+    // ehr_status_update lists 200, 204, 400, 404 and 412 but no 422, so an EHR_STATUS that is not acceptable is 400.
     private static async Task<IResult> UpdateEhrStatusAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
         HttpContext context,
@@ -141,32 +142,32 @@ internal static class EhrStatusEndpoints
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
         if (!ehrId.IsSuccess)
         {
-            return Problem(ehrId.Problem);
+            return UpdateProblem(ehrId.Problem);
         }
 
         OpenEhrResult<ObjectVersionId> precedingVersionUid = OpenEhrIfMatch.From(context.Request);
         if (!precedingVersionUid.IsSuccess)
         {
-            return Problem(precedingVersionUid.Problem);
+            return UpdateProblem(precedingVersionUid.Problem);
         }
 
         OpenEhrResult<AuditInput> audit = OpenEhrAuditHeaders.From(context.Request);
         if (!audit.IsSuccess)
         {
-            return Problem(audit.Problem);
+            return UpdateProblem(audit.Problem);
         }
 
         OpenEhrResult<EhrStatus> status = await OpenEhrJsonContent.ReadAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
         if (!status.IsSuccess)
         {
-            return Problem(status.Problem);
+            return UpdateProblem(status.Problem);
         }
 
         OpenEhrResult<VersionView> result = await mediator.SendAsync(
             new UpdateEhrStatusCommand(tenant.TenantId, ehrId.Value, precedingVersionUid.Value, status.Value, audit.Value), cancellationToken);
         if (!result.IsSuccess)
         {
-            return OpenEhrProblemResults.ToResult(result.Problem, OpenEhrProblemContext.IfMatchUpdate);
+            return UpdateProblem(result.Problem);
         }
 
         return VersionResults.Written(
@@ -219,4 +220,7 @@ internal static class EhrStatusEndpoints
     }
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
+
+    private static OpenEhrErrorResult UpdateProblem(OpenEhrProblem problem) =>
+        OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.IfMatchUpdate | OpenEhrProblemContext.UnprocessableAsBadRequest);
 }

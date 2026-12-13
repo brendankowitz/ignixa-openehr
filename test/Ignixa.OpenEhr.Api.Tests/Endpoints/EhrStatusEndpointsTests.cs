@@ -206,8 +206,12 @@ public sealed class EhrStatusEndpointsTests
         (await LatestStatusAsync(client, ehrId)).ShouldBe(first);
     }
 
-    [Fact]
-    public async Task GivenAnEhrStatusThatBreaksAnRmRule_WhenTheStatusIsUpdated_Then422()
+    // ehr_status_update lists 200, 204, 400, 404 and 412 (no 422), so content that breaks an RM rule is 400, still with
+    // the content message and errors (ehr-validation.openapi.yaml at 9d25ea78).
+    [Theory]
+    [MemberData(nameof(EhrStatuses.BreakingAnRmRule), MemberType = typeof(EhrStatuses))]
+    public async Task GivenAnEhrStatusThatBreaksAnRmRule_WhenTheStatusIsUpdated_Then400WithTheContentErrorsAndNoNewVersion(
+        string status, string[] expectedErrors)
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
@@ -215,18 +219,13 @@ public sealed class EhrStatusEndpointsTests
         string first = await LatestStatusAsync(client, ehrId);
 
         using HttpResponseMessage response = await client.SendJsonAsync(
-            HttpMethod.Put,
-            $"{Base}/ehr/{ehrId}/ehr_status",
-            """{"_type":"EHR_STATUS","subject":{"_type":"PARTY_SELF"},"is_queryable":true,"is_modifiable":true}""",
-            Header("If-Match", $"\"{first}\""));
+            HttpMethod.Put, $"{Base}/ehr/{ehrId}/ehr_status", status, Header("If-Match", $"\"{first}\""));
 
-        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(422);
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
         message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
-        errors.ShouldBe(
-        [
-            "/name: Mandatory attribute 'name' of EHR_STATUS is missing.",
-            "/archetype_node_id: Mandatory attribute 'archetype_node_id' of EHR_STATUS is missing.",
-        ]);
+        errors.ShouldBe(expectedErrors);
+        response.Headers.ETag.ShouldBeNull();
+        (await LatestStatusAsync(client, ehrId)).ShouldBe(first);
     }
 
     [Fact]

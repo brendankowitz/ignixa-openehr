@@ -58,18 +58,18 @@ internal static class EhrEndpoints
         OpenEhrResult<AuditInput> audit = OpenEhrAuditHeaders.From(context.Request);
         if (!audit.IsSuccess)
         {
-            return Problem(audit.Problem);
+            return CreateProblem(audit.Problem);
         }
 
         OpenEhrResult<EhrStatus>? status = await OpenEhrJsonContent.ReadOptionalAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
         if (status is { IsSuccess: false })
         {
-            return Problem(status.Problem);
+            return CreateProblem(status.Problem);
         }
 
         OpenEhrResult<EhrView> result = await mediator.SendAsync(new CreateEhrCommand(tenant.TenantId, status?.Value, audit.Value), cancellationToken);
 
-        return result.IsSuccess ? Created(context, result.Value, compatibility.Value) : Problem(result.Problem);
+        return result.IsSuccess ? Created(context, result.Value, compatibility.Value) : CreateProblem(result.Problem);
     }
 
     private static async Task<IResult> CreateEhrWithIdAsync(
@@ -84,25 +84,25 @@ internal static class EhrEndpoints
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
         if (!ehrId.IsSuccess)
         {
-            return Problem(ehrId.Problem);
+            return CreateProblem(ehrId.Problem);
         }
 
         OpenEhrResult<AuditInput> audit = OpenEhrAuditHeaders.From(context.Request);
         if (!audit.IsSuccess)
         {
-            return Problem(audit.Problem);
+            return CreateProblem(audit.Problem);
         }
 
         OpenEhrResult<EhrStatus>? status = await OpenEhrJsonContent.ReadOptionalAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
         if (status is { IsSuccess: false })
         {
-            return Problem(status.Problem);
+            return CreateProblem(status.Problem);
         }
 
         OpenEhrResult<EhrView> result = await mediator.SendAsync(
             new CreateEhrWithIdCommand(tenant.TenantId, ehrId.Value, status?.Value, audit.Value), cancellationToken);
 
-        return result.IsSuccess ? Created(context, result.Value, compatibility.Value) : Problem(result.Problem);
+        return result.IsSuccess ? Created(context, result.Value, compatibility.Value) : CreateProblem(result.Problem);
     }
 
     private static async Task<IResult> GetEhrAsync(
@@ -163,4 +163,8 @@ internal static class EhrEndpoints
     private static string? Single(StringValues values) => values.Count == 1 && !string.IsNullOrEmpty(values[0]) ? values[0] : null;
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
+
+    // ehr_create and ehr_create_with_id list 201, 400 and 409 but no 422, so an EHR_STATUS that is not acceptable is 400.
+    private static OpenEhrErrorResult CreateProblem(OpenEhrProblem problem) =>
+        OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.UnprocessableAsBadRequest);
 }
