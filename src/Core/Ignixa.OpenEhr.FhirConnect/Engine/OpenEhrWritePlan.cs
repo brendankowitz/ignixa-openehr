@@ -203,7 +203,7 @@ internal sealed class OpenEhrWritePlan
                 continue;
             }
 
-            var terminal = new Terminal(write.Node!, write.Attribute!, write.Write.Value, write.Hint, group);
+            var terminal = new Terminal(write.Node!, write.Attribute!, write.Selector!, write.Write.Value, write.Hint, group);
             write.Node!.Terminals[write.Attribute!] = terminal;
             group.Terminals.Add(terminal);
             for (var node = write.Node; node is not null; node = node.Parent)
@@ -388,7 +388,10 @@ internal sealed class OpenEhrWritePlan
                 : null;
         }
 
-        return new Staged(write, leaf, hint, leaf.LeafAttribute!.Name) { Keys = keys, Owners = owners };
+        // The leaf's own node-id predicate selects its template alternative; replay must send it too.
+        var attribute = leaf.LeafAttribute!.Name;
+        var selector = leaf.Path.Segments[^1].NodeId is { } nodeId ? $"{attribute}[{nodeId.Value}]" : attribute;
+        return new Staged(write, leaf, hint, attribute) { Keys = keys, Owners = owners, Selector = selector };
     }
 
     private bool Place(List<Staged> staged, List<Node> created, List<(Node Node, string Claim)> claims, out Refusal refusal, out Staged? competing)
@@ -680,7 +683,7 @@ internal sealed class OpenEhrWritePlan
                 structureHint = null;
             }
 
-            builder.SetValue(node.Handle, ArchetypePath.Parse(terminal.Attribute).Path!, terminal.Value, hint);
+            builder.SetValue(node.Handle, ArchetypePath.Parse(terminal.Selector).Path!, terminal.Value, hint);
         }
 
         var children = node.Children.Where(child => child.Live > 0).ToList();
@@ -810,11 +813,14 @@ internal sealed class OpenEhrWritePlan
     }
 
     /// <summary>One staged value at an RM attribute of an occurrence; it lives while any group producing it does.</summary>
-    private sealed class Terminal(Node node, string attribute, object value, string? hint, Group group)
+    private sealed class Terminal(Node node, string attribute, string selector, object value, string? hint, Group group)
     {
         public Node Node { get; } = node;
 
         public string Attribute { get; } = attribute;
+
+        /// <summary>The relative path replayed to the builder: the attribute with the node id that selected its template alternative, if any.</summary>
+        public string Selector { get; } = selector;
 
         public object Value { get; } = value;
 
@@ -856,6 +862,8 @@ internal sealed class OpenEhrWritePlan
         public string? Hint { get; } = hint;
 
         public string? Attribute { get; } = attribute;
+
+        public string? Selector { get; init; }
 
         public string?[] Keys { get; init; } = [];
 

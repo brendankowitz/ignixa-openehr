@@ -260,6 +260,25 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
+    public void GivenLeafSelectedByNodeId_WhenBuilt_ThenReplayKeepsTheSelector()
+    {
+        var fixture = new PlanFixture();
+        var first = fixture.Event(0);
+        var second = fixture.Event(1);
+        fixture.StageEvent(first);
+        fixture.StageEvent(second, "2024-01-02T05:00:00Z");
+
+        fixture.Stage(10, first, (PlanTemplate.Reading + "/value[at0090]", Text("not measured"))).ShouldBeTrue();
+        fixture.Stage(11, second, (PlanTemplate.Reading + "/value[at0090]", Quantity(120))).ShouldBeFalse();
+        fixture.Stage(12, second, (PlanTemplate.Reading, Text("bare"))).ShouldBeTrue();
+
+        var composition = fixture.Build();
+
+        Select(composition, PlanTemplate.Reading + "/value").Cast<DvText>().Select(text => text.Value).ShouldBe(["not measured", "bare"]);
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 11, PlanTemplate.Reading + "/value[at0090]")]);
+    }
+
+    [Fact]
     public void GivenEqualValueStillProducedByALiveGroup_WhenAnotherProducerIsOmitted_ThenTheValueIsKept()
     {
         var fixture = new PlanFixture();
