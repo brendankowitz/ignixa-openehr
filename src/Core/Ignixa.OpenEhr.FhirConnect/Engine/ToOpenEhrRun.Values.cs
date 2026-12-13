@@ -408,16 +408,23 @@ internal sealed partial class ToOpenEhrRun
     }
 
     /// <summary>
-    /// The converter's issue with a fixed category in place of its message (it may quote the source value) and its path
-    /// and ledger row kept only when they are built of names and indices; otherwise the FHIR type stands for the path.
+    /// The converter's issue with a fixed category in place of its message (it may quote the source value). Its nested
+    /// path and ledger row are kept by provenance, not syntax: only from the engine's own C-DT converter
+    /// (<see cref="DataTypeConverter"/>, whose paths are built of FHIR names and fixed members, and whose ledger rows are
+    /// constants), and then only when they are built of names and indices (it spells an unknown extension's URL into a
+    /// path). A caller-supplied converter's path and row are not shown: the FHIR type stands for the path.
     /// </summary>
-    private static ConversionIssue Redacted(ConversionIssue issue, string fhirType) => new(
-        SafeName().IsMatch(issue.Path) ? issue.Path : fhirType,
-        issue.Severity,
-        issue.LedgerRow is { } row && SafeRow().IsMatch(row) ? row : null,
-        issue.Severity == ConversionIssueSeverity.Fatal
-            ? "The value was not converted (data-type converter, fatal)."
-            : "Information at this field was not carried (data-type converter, warning).");
+    private ConversionIssue Redacted(ConversionIssue issue, string fhirType)
+    {
+        var trusted = _converter.GetType() == typeof(DataTypeConverter);
+        return new(
+            trusted && SafeName().IsMatch(issue.Path) ? issue.Path : fhirType,
+            issue.Severity,
+            trusted && issue.LedgerRow is { } row && SafeRow().IsMatch(row) ? row : null,
+            issue.Severity == ConversionIssueSeverity.Fatal
+                ? "The value was not converted (data-type converter, fatal)."
+                : "Information at this field was not carried (data-type converter, warning).");
+    }
 
     private static Paths.ArchetypePath? ArchetypePathOf(OpenEhrTarget target, string member) =>
         Paths.ArchetypePath.TryParse(target.Path.IsRoot ? "/" + member : target.Path.Text + "/" + member, out var path) ? path : null;

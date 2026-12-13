@@ -57,6 +57,7 @@ internal static class InboundHarness
             (issue.OpenEhrPath ?? string.Empty).ShouldNotContain(marker);
             (issue.DataTypeIssue?.Message ?? string.Empty).ShouldNotContain(marker);
             (issue.DataTypeIssue?.Path ?? string.Empty).ShouldNotContain(marker);
+            (issue.DataTypeIssue?.LedgerRow ?? string.Empty).ShouldNotContain(marker);
         }
     }
 

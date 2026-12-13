@@ -151,6 +151,22 @@ public class ToOpenEhrValueTests
     }
 
     [Fact]
+    public void GivenACallerSuppliedConverter_WhenItsIssueSpellsSourceText_ThenNeitherItsPathNorItsLedgerRowIsShown()
+    {
+        var converter = new InboundConverter(new ConversionIssue("PatientABC", ConversionIssueSeverity.Warning, "PatientABC", "PatientABC was not carried."));
+        var repository = ToOpenEhrWalkTests.Repository(ToOpenEhrWalkTests.PressureMappings);
+
+        var result = new FhirConnectEngine(repository, converter, [InboundTemplate.Template])
+            .ToOpenEhr(InboundHarness.Node(ToOpenEhrWalkTests.Pressure("o1", 120, 80)), InboundTemplate.TemplateId, InboundHarness.Context(InboundTemplate.TemplateId));
+
+        ToOpenEhrWalkTests.Magnitudes(InboundHarness.Value(result), InboundTemplate.Systolic).ShouldBe([120]);
+        var issue = result.Issues.First(issue => issue.Code == FhirConnectIssueCodes.DataType);
+        issue.DataTypeIssue.ShouldNotBeNull().Path.ShouldBe("Quantity");
+        issue.DataTypeIssue.LedgerRow.ShouldBeNull();
+        InboundHarness.ShouldNotDisclose(result, "PatientABC");
+    }
+
+    [Fact]
     public void GivenAMappedStartTime_WhenConverted_ThenTheMappedValueWinsOverTheCallers()
     {
         var result = RunLeaf("$resource.issued", "$composition/context/start_time", extra: ""","issued":"2024-03-05T08:00:00Z" """);
