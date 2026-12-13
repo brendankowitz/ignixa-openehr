@@ -253,6 +253,24 @@ public class SourceLimitTests
     }
 
     [Theory]
+    [InlineData("code/*'*/.where(", "comment")]
+    [InlineData("code//'\n.where(", "comment")]
+    [InlineData("code.`text`.where(", "delimited identifier")]
+    [InlineData("code.where(text = \"x\").where(", "delimited identifier")]
+    public void GivenAQuotingFormThePrecheckCannotFollow_WhenItHidesDeepNesting_ThenItIsRefusedBeforeParsing(string head, string reason)
+    {
+        // Past the comment or quote, parentheses nest 200 deep: never handed to the parser.
+        var expression = head + new string('(', 200) + "text = 'a'" + new string(')', 200) + ")";
+        var source = SourceFixture.Read("""{"resourceType":"Observation","status":"final"}""");
+
+        source.Compile(expression, SourceFixture.Origin).ShouldBeNull();
+
+        var issue = source.Issues.ShouldHaveSingleItem();
+        issue.Code.ShouldBe(FhirConnectIssueCodes.FhirPath);
+        issue.Message.ShouldContain(reason);
+    }
+
+    [Theory]
     [InlineData(10, true)]
     [InlineData(65, false)]
     [InlineData(2_000, false)]

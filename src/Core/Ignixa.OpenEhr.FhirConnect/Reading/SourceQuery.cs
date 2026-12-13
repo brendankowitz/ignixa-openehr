@@ -46,10 +46,11 @@ internal sealed class SourceQuery
     public static bool TryCompile(string text, [NotNullWhen(true)] out SourceQuery? query, [NotNullWhen(false)] out string? problem)
     {
         query = null;
-        if (text.Length > SourceLimits.MaxExpressionLength || !IsShallow(text))
+        problem = text.Length > SourceLimits.MaxExpressionLength
+            ? $"is longer than {SourceLimits.MaxExpressionLength} characters, or has more structure than {SourceLimits.MaxExpressionNodes} steps can need"
+            : Precheck(text);
+        if (problem is not null)
         {
-            // Checked before parsing: the parser recurses on nesting and on chained operators.
-            problem = $"is longer than {SourceLimits.MaxExpressionLength} characters, or has more structure than {SourceLimits.MaxExpressionNodes} steps can need";
             return false;
         }
 
@@ -136,9 +137,12 @@ internal sealed class SourceQuery
         _ => expression,
     };
 
-    // Outside string literals ('…', with \ escapes): parentheses nest at most MaxExpressionNodes deep, and there are at
-    // most four punctuation characters per allowed step (a dot, parentheses, an operator).
-    private static bool IsShallow(string text)
+    // Scans the text as the parser tokenizes it, before parsing (the parser recurses on nesting and on chained
+    // operators). Only single-quoted strings with \ escapes are text; a comment, a delimited identifier (`…`) or a double
+    // quote would make the scan and the parser disagree about what is text, so each is refused. Outside strings,
+    // parentheses nest at most MaxExpressionNodes deep, and there are at most four punctuation characters per allowed
+    // step (a dot, parentheses, an operator). Returns the problem, or null.
+    private static string? Precheck(string text)
     {
         int depth = 0, punctuation = 0;
         var quoted = false;
@@ -152,16 +156,26 @@ internal sealed class SourceQuery
                 continue;
             }
 
+            if (character == '/' && i + 1 < text.Length && text[i + 1] is '/' or '*')
+            {
+                return "has a comment, which the read dialect does not allow";
+            }
+
+            if (character is '`' or '"')
+            {
+                return "has a delimited identifier or a double quote, which the read dialect does not allow";
+            }
+
             quoted = character == '\'';
             depth += character == '(' ? 1 : character == ')' ? -1 : 0;
             punctuation += char.IsAsciiLetterOrDigit(character) || char.IsWhiteSpace(character) || character == '_' ? 0 : 1;
             if (depth > SourceLimits.MaxExpressionNodes || punctuation > 4 * SourceLimits.MaxExpressionNodes)
             {
-                return false;
+                return $"is longer than {SourceLimits.MaxExpressionLength} characters, or has more structure than {SourceLimits.MaxExpressionNodes} steps can need";
             }
         }
 
-        return true;
+        return quoted ? "has a string that is not closed" : null;
     }
 
     // FHIR Connect writes $resource and $fhirRoot, which FHIRPath has no syntax for; only a leading one is bound.
