@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using System.Globalization;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Reading;
@@ -380,6 +381,17 @@ internal sealed class OpenEhrWritePlan
                 return null;
             }
 
+            // A field of the composition's own context belongs to that context occurrence, so it is claimed like any
+            // singleton on a route; the caller's fallback values are not claims.
+            if (field is ManagedContextField.StartTime or ManagedContextField.Setting or ManagedContextField.HealthCareFacility
+                && ArchetypePath.TryParse("/context", out var contextPath)
+                && Lookup(contextPath).Target is { Kind: OpenEhrTargetKind.Occurrence } context)
+            {
+                _work += 1 + ((long)context.Steps.Length * (scope.Depth + 1));
+                var (contextKeys, contextOwners) = Keys(context.Steps, scope);
+                return new Staged(write, null, null, null) { Route = context.Steps, Keys = contextKeys, Owners = contextOwners };
+            }
+
             return new Staged(write, null, null, null);
         }
 
@@ -420,6 +432,17 @@ internal sealed class OpenEhrWritePlan
             return null;
         }
 
+        var (keys, owners) = Keys(route, scope);
+
+        // The leaf's own node-id predicate selects its template alternative; replay must send it too.
+        var attribute = leaf.LeafAttribute!.Name;
+        var selector = leaf.Path.Segments[^1].NodeId is { } nodeId ? $"{attribute}[{nodeId.Value}]" : attribute;
+        return new Staged(write, leaf, hint, attribute) { Route = route, Keys = keys, Owners = owners, Selector = selector };
+    }
+
+    // Each step's owner (see OpenEhrScope), and the occurrence key of each repeating step.
+    private static (string?[] Keys, OpenEhrScope[] Owners) Keys(ImmutableArray<OpenEhrTargetStep> route, OpenEhrScope scope)
+    {
         var owners = new OpenEhrScope[route.Length];
         var keys = new string?[route.Length];
         for (var i = 0; i < route.Length; i++)
@@ -430,20 +453,18 @@ internal sealed class OpenEhrWritePlan
                 : null;
         }
 
-        // The leaf's own node-id predicate selects its template alternative; replay must send it too.
-        var attribute = leaf.LeafAttribute!.Name;
-        var selector = leaf.Path.Segments[^1].NodeId is { } nodeId ? $"{attribute}[{nodeId.Value}]" : attribute;
-        return new Staged(write, leaf, hint, attribute) { Keys = keys, Owners = owners, Selector = selector };
+        return (keys, owners);
     }
 
     private bool Place(List<Staged> staged, List<Node> created, List<(Node Node, string Claim)> claims, out Refusal refusal, out Staged? competing)
     {
         refusal = default;
         competing = null;
-        foreach (var write in staged.Where(write => write.Leaf is not null))
+        // A managed context field walks (and claims) the context route too, but writes no value on it.
+        foreach (var write in staged.Where(write => write.Leaf is not null || !write.Route.IsEmpty))
         {
             var node = _root;
-            var route = write.Leaf!.Steps;
+            var route = write.Route;
             for (var i = 0; i < route.Length; i++)
             {
                 var owner = write.Owners[i];
@@ -484,7 +505,10 @@ internal sealed class OpenEhrWritePlan
                 node = child;
             }
 
-            write.Node = node;
+            if (write.Leaf is not null)
+            {
+                write.Node = node;
+            }
         }
 
         return true;
@@ -985,6 +1009,9 @@ internal sealed class OpenEhrWritePlan
         public string? Attribute { get; } = attribute;
 
         public string? Selector { get; init; }
+
+        /// <summary>The template nodes the write passes: a leaf's route, or the context route of a managed context field.</summary>
+        public ImmutableArray<OpenEhrTargetStep> Route { get; init; } = [];
 
         public string?[] Keys { get; init; } = [];
 
