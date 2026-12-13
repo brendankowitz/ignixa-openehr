@@ -12,8 +12,8 @@ The CORE test suites of the openEHR Conformance (CNF) Robot Framework test suite
 | Embedded notices | per-file Apache-2.0 headers and copyright lines, inventoried under "Embedded notices"; no Creative Commons or share-alike content was found |
 | Modifications | 1 file renamed (a newline in its upstream name); bytes unchanged. See "Modifications" |
 | Excluded | 1 upstream file (`status_report.robot`, hard-coded Slack token). See "Excluded files" |
-| Files | 581 upstream files (including `LICENSE` and `requirements.txt`) + `LICENSE-Apache-2.0.txt` + `SOURCE.md` + `.gitattributes` |
-| Size | 1,706,045 bytes of upstream files |
+| Files | 279 upstream files (including `LICENSE` and `requirements.txt`) + `LICENSE-Apache-2.0.txt` + `SOURCE.md` + `.gitattributes` |
+| Size | 1,459,813 bytes of upstream files |
 
 ## Redistribution terms
 
@@ -24,7 +24,7 @@ The CORE test suites of the openEHR Conformance (CNF) Robot Framework test suite
 
 ## Verification
 
-Every file was extracted with `git cat-file blob` from a clone of the pinned upstream commit (read from the object store, because one upstream path contains a newline and cannot exist on Windows). Its git blob id (SHA-1 of `blob <size>\0<bytes>`) and size were checked against `git ls-tree -r -l` at that commit before and after writing; all 581 files match. The table lists the upstream (SHA-1) blob id. This repository uses SHA-256 object ids, so `git hash-object` here will not reproduce them; recompute SHA-1 over `blob <size>\0<bytes>` instead, or compare against a checkout of the pinned upstream commit. Bytes are not modified: line endings are mixed (LF and CRLF), and `.gitattributes` here sets `-text` so Git on any platform stores them unchanged. The repository root `.gitignore` was checked with `git check-ignore --no-index -v` over every file here and ignores none of them, so this folder needs no `.gitignore` of its own.
+Every file was extracted with `git cat-file blob` from a clone of the pinned upstream commit (read from the object store, because one upstream path contains a newline and cannot exist on Windows). Its git blob id (SHA-1 of `blob <size>\0<bytes>`) and size were checked against `git ls-tree -r -l` at that commit before and after writing; all 279 files match. The table lists the upstream (SHA-1) blob id. This repository uses SHA-256 object ids, so `git hash-object` here will not reproduce them; recompute SHA-1 over `blob <size>\0<bytes>` instead, or compare against a checkout of the pinned upstream commit. Bytes are not modified: line endings are mixed (LF and CRLF), and `.gitattributes` here sets `-text` so Git on any platform stores them unchanged. The repository root `.gitignore` was checked with `git check-ignore --no-index -v` over every file here and ignores none of them, so this folder needs no `.gitignore` of its own.
 
 34 upstream files have mode `100755` (marked in the table); the executable bit is not preserved and is not meaningful for Robot sources and fixtures.
 
@@ -70,9 +70,18 @@ Outside the CORE scope of ADR 2612 acceptance criterion 6 (upstream file counts 
 
 `tests/README.md` is not needed. The `_resources/test_data_sets/` fixtures listed under "Composition with sibling folders" are held by the sibling folders.
 
+`_resources/test_data_sets/query/**` is also not vendored, except four files (302 upstream files left out; the `query/data_load/**` JSON fixtures held by `vendor/openehr-cnf-compositions` are unaffected). It is AQL query data used only by the `I_QUERY_SERVICE` suite, which is not vendored (outside CORE); it is left out to keep repository paths short (the longest paths under `query/` were 206 characters). The four kept files are used by the CORE `I_EHR_COMPOSITION/COMPOSITION_WITH_DIFFERENT_TIME_ZONES` suites through `_resources/keywords/aql_query_keywords.robot` lines 39 to 42:
+
+- `query/aql_queries_valid/get_time_from_ehr.json` (`${TIME QUERY DATA SET}`, line 39)
+- `query/expected_results/loaded_db/get_time_from_ehr_Berlin_time_zone.json` (`${Berlin Time Zone Expected DATA SET}`, line 40)
+- `query/expected_results/loaded_db/get_time_from_ehr_no_time_zone.json` (`${No Time Zone Expected DATA SET}`, line 41)
+- `query/expected_results/loaded_db/get_time_from_ehr_utc_time_zone.json` (`${UTC Time Zone Expected DATA SET}`, line 42)
+
+The suites `COMPOSITION_JSON_Berlin_time_zone.robot`, `COMPOSITION_JSON_no_time_zone.robot` and `COMPOSITION_JSON_utc.robot` call `Replace Uid With Actual` and `execute ad-hoc query and check result (loaded DB)` with those variables. No other CORE suite calls a keyword that reads `test_data_sets/query/`: `I_EHR_STATUS/get_versioned_ehr_status/C.6__C)_..._By_Time.robot` and `C.6__D)_..._By_Version.robot` import `aql_query_keywords.robot` but call none of its query keywords.
+
 ## Embedded notices
 
-All 581 upstream files were scanned (case-insensitively) for `copyright`, `(c)`, `licen[sc]e`, `creative commons`, `cc-by`, `share-alike`, `attribution`, `apache` and `author`. No Creative Commons, share-alike or attribution-style notice exists. Personal email addresses, if any, are deliberately not reproduced here.
+All 279 upstream files were scanned (case-insensitively) for `copyright`, `(c)`, `licen[sc]e`, `creative commons`, `cc-by`, `share-alike`, `attribution`, `apache` and `author`. No Creative Commons, share-alike or attribution-style notice exists. Personal email addresses, if any, are deliberately not reproduced here.
 
 | Code | Notice | Files |
 |---|---|---|
@@ -346,312 +355,10 @@ Paths are relative to this folder. Upstream path = `tests/platform/` + path unle
 | `robot/_resources/test_data_sets/flat_compositions/minimal_observation.en.v1.instance_flat_output_2.json` |  | `ce52ba43183ba456ac21beb61af3f65b7cd9d53b` | 1293 |  | none | none |
 | `robot/_resources/test_data_sets/flat_compositions/test_all_types.en.v1.instance_flat_output_1.json` |  | `83a3142ad695e043fa1c1f7ee5adfb56250b5d0d` | 4823 |  | none | none |
 | `robot/_resources/test_data_sets/flat_compositions/test_all_types.en.v1.instance_flat_output_2.json` |  | `ec9565c3d157bb7c4bd1de637ec6a8aa5289c8b1` | 4826 |  | none | none |
-| `robot/_resources/test_data_sets/query/README.md` |  | `b8ce20b53c24e2c5666fea911e7bed1180c09164` | 1223 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_invalid/A/202_get_ehr_by_id_empty_db.json` |  | `4cd9e1a6c4638f1f445032f5aabe0d9acab58822` | 102 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_invalid/A/203_get_ehr_by_id_empty_db.json` |  | `a7c46d9371d349ab94f7d3f36b2c34dbb5392645` | 112 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/100_get_ehrs.json` |  | `cdd3d7b44dacc88516488c5e07786ad45f4d72b1` | 46 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/101_get_ehrs.json` |  | `88e99fca3ac0684751f87a4551ed416dacbc4b88` | 87 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/102_get_ehrs.json` |  | `6127ca7566de6a99805b48b4580a4ede867c0f2c` | 53 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/103_get_ehrs.json` |  | `9610c3fa25b414f6fad944d352a79f3091f1a4a6` | 112 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/104_get_ehrs.json` |  | `c467ac934ffb939db48530c2b32cf4d82deae586` | 40 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/105_get_ehrs.json` |  | `e5d8d7c77ca37708bf3f6fa52d4fd4667d323d45` | 69 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/106_get_ehrs.json` |  | `135179c653ba7c6942ee91f59ed37f2075d4a5b6` | 83 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/107_get_ehrs_top_5.json` |  | `fc3a0666b771b5c804785f8e5b0ac434b2183610` | 104 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/108_get_ehrs_orderby_time-created.json` |  | `0bb5f96d499fda1137072aaa4b2fb4f804ffc46b` | 122 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/109_get_ehrs_within_timewindow.json` |  | `c1235d44bfa0d4f3a84de719f59fbafaf904afa8` | 74 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/110_get_ehrs_top_5_orderby.json` |  | `e8c743a01060321dcbacc4dfbfa1ea7d62310683` | 82 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/200_get_ehr_by_id.json` |  | `04bc573114aece0e53406bc26b71c21a216d8dc0` | 83 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/200_get_ehr_by_id_empty_db.json` |  | `13ba9b96bc379b9114841c0a5e985bf99d6140ca` | 100 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/201_get_ehr_by_id.json` |  | `135120d0d35c69e045afeb4e305fa045e989afdf` | 89 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/201_get_ehr_by_id_empty_db.json` |  | `8c82682b466f634e8ba8444922d7a3e6c8c49c59` | 106 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/202_get_ehr_by_id.json` |  | `4bd8b99adfa7b8ac79e8fd5327f48ea95ef62ab2` | 96 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/202_get_ehr_by_id_empty_db.json` |  | `cbbc27ed48f2fc4d64b3ba33a7f8d2ce2248fc7c` | 113 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/203_get_ehr_by_id.json` |  | `dd3291316b12cfe5421695478a38294175b1c9e9` | 95 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/203_get_ehr_by_id_empty_db.json` |  | `957553e9fa96cbb081aaa9aae2920c6c4820050d` | 123 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/300_get_ehrs_by_contains_any_composition.json` |  | `96dd50cff685edef94ba32eb879eea2f699c0288` | 69 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/400_get_ehrs_by_contains_composition_with_archetype.json` |  | `25f71adc412d67f9a62467d70d8d1137539f567a` | 113 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/401_get_ehrs_by_contains_composition_with_archetype.json` |  | `1d6422b4906b72438dde09dbd3eac5373576aa29` | 139 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/402_get_ehrs_by_contains_composition_with_archetype.json` |  | `de1976e5b9326d90a1ae69e5a78c4410d1fadcec` | 149 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/500_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `2cfd0d56a0619a67acab6208f76dcba222984758` | 134 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/501_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `7fb7951d1c53360988a974aac05f664f8d1101ff` | 133 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/502_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `b47de6f5a923b81da5080c2ad8a8031852cf9fca` | 134 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/503_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `fb0f233c974054957990f4c82e7fffa780793da5` | 129 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/600_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `c79ed83a099289b566d844707c221ed5d5dc4181` | 175 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/601_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `545993d5c67688eb78e0b09fe021e0a140511eaa` | 174 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/602_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `890a5fbc24f775087fb9044d7c4412dbf618e16e` | 176 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/A/603_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `01e3f9433573fafc2079c3705614f83db5a33353` | 170 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/100_get_compositions_from_all_ehrs.json` |  | `50b25ae70dba84772b42cad61907a5809875eae4` | 41 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/102_get_compositions_orderby_name.json` |  | `d401360e0322f51d7475c5f1a802fb94c780bf71` | 67 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/103_get_compositions_within_timewindow.json` |  | `bd4c0bd3bb2543ec88a9db7492ee6cf8a33d7b6e` | 69 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/104_get_compositions_top_5_ordered_by_starttime_asc.json` |  | `6cdbe8be29e82fcefca06384c6291ccf44973fb9` | 83 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/105_get_compositions_top_5_ordered_by_starttime_desc.json` |  | `9f32ce84f52dca64593bc77aeeaeb99c10c55382` | 84 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/106_get_compositions_top_5_ordered_by_starttimevalue_asc.json` |  | `e7cdb057db0d2fa29bc4561c948ce1d5882f1a02` | 89 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/200_get_compositions_from_ehr_by_id.json` |  | `064af8f7a77d90ca56a0fb4104ee8f2fce3bf821` | 93 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/200_get_compositions_from_ehr_by_id_empty_db.json` |  | `4d5ce37e05acb0d0b5984d610af25bb05da490c4` | 110 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/300_get_compositions_with_archetype_from_all_ehrs.json` |  | `aaebea226ea5cfd1aa4af3a4602572bd3b2eecf2` | 78 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/400_get_compositions_contains_section_with_archetype_from_all_ehrs.json` |  | `7d33093d3d033c0b13b6b608f390018488d2b9ed` | 100 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/500_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `99f60596afcc2c3e26a114851b08a5d304a8df71` | 77 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/501_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `f231ad1810d50294c2c1f5fb470841f591902088` | 76 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/502_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `e9040c24d20703f727ae9971b2620bae5c21614e` | 77 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/503_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `29a98bacef710c49d7eb443242858fdbb6935aac` | 72 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/600_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `8548d8ff91bf24d20260c36d09540a891b3b9f84` | 118 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/601_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `f1b6a27d5f3218a125fde90be76a0ab57974e391` | 117 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/602_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `fe76aa1cbde2cd744ec46aa5f6ed290d079ed4e0` | 119 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/603_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `520ecfffa66403af4e124d6901865c67365a8d10` | 113 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/700_get_compositions_by_contains_entry_with_archetype_and_condition_from_all_ehrs.json` |  | `84f8b41f62e151fac752b3779d9b67bc0ef3c3b2` | 211 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/701_get_compositions_by_contains_entry_with_archetype_and_condition_from_all_ehrs.json` |  | `976f81340c0c0bb120150759703a6d64982b9f11` | 219 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/702_get_compositions_by_contains_entry_with_archetype_and_condition_from_all_ehrs.json` |  | `4dc8ead9a7f130507123597b0a1dae20bfd176f0` | 260 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/800_get_composition_by_uid.json` |  | `ef6faf1f00e239afdfdd92c9797a3f359a0116fe` | 84 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/800_get_composition_by_uid_empty_db.json` |  | `96bc3db20566f9f72a475b8aebfd3b05664f2c3c` | 110 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/801_get_composition_by_uid.json` |  | `d9d9c69e350f95ca27374914fb35c3d50d5a2a19` | 129 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/801_get_composition_by_uid_empty_db.json` |  | `f69b752aa7e8bcabf1514e9cd30f2904f6103a80` | 155 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/802_get_composition_by_uid.json` |  | `254fa6f63571946a33e400768173e2ee5d59b3f2` | 90 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/802_get_composition_by_uid_empty_db.json` |  | `50afafa6fbeb3575af16119fa3ce16f594c5c543` | 116 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/803_get_composition_by_uid.json` |  | `99e73cb4ad8fe8ddc9eb116703998c42bff4e960` | 135 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/B/803_get_composition_by_uid_empty_db.json` |  | `d9f907f6beb4ad9de54f0c6c31698be760e63494` | 161 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/100_get_entries_empty_db.json` |  | `d9281b86311bc0db095a11de8c5100dedb6c7c69` | 135 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/100_get_entries_from_ehr_with_uid_contains_compositions_from_all_ehrs.json` |  | `e9a5384796982796596b2101937e5ce013f11e9f` | 118 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/101_get_entries_empty_db.json` |  | `eef7ffc5d9501fcdb6c36e0f956b9f91adae9229` | 143 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/101_get_entries_top_5.json` |  | `06b461fc82c76f56f02af1af36ef5aa7f17d5b85` | 126 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/102_get_entries_empty_db.json` |  | `8c38bd0abc10d85f5707eceef5792853a602f723` | 165 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/102_get_entries_orderby_name.json` |  | `430d6b9de70dcf2f8e6cff42678926c3c1f1d452` | 148 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/103_get_entries_empty_db.json` |  | `3f4802a3341c10c713c5c8e8e31adf1b14f6af86` | 163 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/103_get_entries_within_timewindow.json` |  | `d3bc10f651699a8841fd2c3106b95ac3841444f2` | 146 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/200_get_entries_empty_db.json` |  | `e99c9fbe955a22ad44e0e2ab659a6e293917345b` | 172 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/200_get_entries_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `e5e76fa41e9c5bed6da943fb1ad9f70c57912246` | 155 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/300_get_entries_empty_db.json` |  | `25446ee3f9433f35f00c5e5d52b13de6cb4c003b` | 178 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/300_get_entries_with_type_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `5211646769ad10b07e75835b1eb9477a683296a3` | 161 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/301_get_entries_empty_db.json` |  | `87c8ab4255b0baa6614a53b537b98be961333077` | 177 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/301_get_entries_with_type_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `865b84d3560fecdfc2137a9b7f766675260c456d` | 160 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/302_get_entries_empty_db.json` |  | `23b1621659c246efdab3c0b5aa038ef81319b969` | 178 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/302_get_entries_with_type_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `6494a594dc6d8fcba484cd97bf0f82787d0e45f1` | 161 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/303_get_entries_empty_db.json` |  | `b659761aa8e1c72c9977a015db7a3b6dd870e1a5` | 173 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/303_get_entries_with_type_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `336990f866b827dd329512c60fc76466efc447ad` | 156 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/400_get_entries_empty_db.json` |  | `ef488607207ae20f90f01545d40c2dd21a88664b` | 209 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/400_get_entries_with_archetype_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `276cb238578d17936b2b03c2175770744d7b6d80` | 192 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/500_get_entries_empty_db.json` |  | `5d3f2ef7e5efccf2eeda3d91bb27cd7badcf5806` | 304 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/C/500_get_entries_with_archetype_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs_condition.json` |  | `3263ff452a93c2338f643e0fdac3b9559a0932c8` | 287 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/200_select_data_values_from_all_ehrs_contains_composition.json` |  | `b681a71c12ca54ea83b7bb5570cef365ed612234` | 108 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/201_select_data_values_from_all_ehrs_contains_composition.json` |  | `5554fe323875a2937e56f557562ddcb45021ae20` | 90 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/300_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `42814252abd61989e47ffff58d1c9445c3ea3d5c` | 147 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/301_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `78f31eb3890716797eab21cb81c95e2132775a4e` | 129 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/302_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `adfdb595c4023d8a12ee60568ce6b568f03a9ce0` | 183 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/303_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `7e9ea7e009b494fc9e48f36c5133dbd12c754d9f` | 155 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/304_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `6a7e3fb07aa2a27010757f8edbb6ebc8887496da` | 173 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/306_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `dadc184a9fb01185338b046eb5a5e672bfc2e453` | 212 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/307_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `7940d772e634de3efd975089254f72e52298a2aa` | 194 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/308_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `1af26150d80844cc99a126743993906de5133e2b` | 246 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/309_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `5656988d98c4bac968955de304f69ad7dedbe16b` | 218 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/310_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `f57b3e024c4ca959a2c85617792150c992e071fb` | 236 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/311_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `5656988d98c4bac968955de304f69ad7dedbe16b` | 218 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/312_select_data_values_from_all_ehrs_contains_composition_with_archetype_top_5.json` |  | `e113408dea34e8eaefefe0be67832675b6cc644e` | 183 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/313_select_data_values_from_all_ehrs_contains_composition_with_archetype_top_5_orderby.json` |  | `ebda094a768af42df675c534631b050b59dd57f4` | 183 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/400_select_data_empty_db.json` |  | `7bf7fc09c007555639acd673fe4e74a063f240b4` | 198 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/400_select_data_values_from_all_compositions_in_ehr.json` |  | `8f5143c7847e63eb2d9a7284064d85f627564966` | 181 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/401_select_data_empty_db.json` |  | `2b1f619219a50e8826b010e78fc217bae536a229` | 204 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/401_select_data_values_from_all_compositions_in_ehr.json` |  | `ce535033d1a18ae7f61837958b47d7796b80ea2e` | 187 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/402_select_data_empty_db.json` |  | `01f7e9e117deca9d1cc1855aae799e3666048611` | 214 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/402_select_data_values_from_all_compositions_in_ehr.json` |  | `a496e12e18199e351118772ce900c178812b6457` | 197 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/403_select_data_empty_db.json` |  | `acc9d8bbe80a4bc750feff79f131789b44441f8a` | 180 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/403_select_data_values_from_all_compositions_in_ehr.json` |  | `7d6a3c7d5d4e614f59fc8707269c0833aa8f0200` | 163 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/404_select_data_empty_db.json` |  | `85de36854b516cc09e4cdeb48467bb9364e9b37f` | 186 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/404_select_data_values_from_all_compositions_in_ehr.json` |  | `6296d9a938427880b58d29ba684c7c6e1303d982` | 169 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/405_select_data_empty_db.json` |  | `4cb4538d788211fd7f7fefbfee9566c7036f1710` | 196 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/405_select_data_values_from_all_compositions_in_ehr.json` |  | `89d5304b6b75ad040ca65196e8b78c1a3fb545b1` | 179 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/500_select_data_empty_db.json` |  | `81fd0ae7d9097fdd14f2cf76eedce8c74d510b52` | 372 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/500_select_data_values_from_compositions_with_given_archetype_in_ehr.json` |  | `3859c837fbe360025eec3fc2725c5d96e2ad675f` | 355 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/501_select_data_empty_db.json` |  | `4553a54a21077966a050e4437cbe8ee8e6e4cf9a` | 342 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/501_select_data_values_from_compositions_with_given_archetype_in_ehr.json` |  | `2ed1e96190372ac3d8af2850f8780521b17445ec` | 325 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/502_select_data_empty_db.json` |  | `b8d607d963dfe5ef93b23ae98feb1c9ccbeea6f3` | 423 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/502_select_data_values_from_compositions_with_given_archetype_in_ehr.json` |  | `e6681b7ed40adbf78503d2ccfd58fe9be7d64ca6` | 406 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/503_select_data_empty_db.json` |  | `f65ce2c2046e703f5cea20015239dc50b7ad6ebc` | 393 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/503_select_data_values_from_compositions_with_given_archetype_in_ehr.json` |  | `166416ac762d989962b75f41a25f97c5af30643c` | 376 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/504_select_data_archetype_details.json` |  | `07618cd320e442c2f58736e822d530ceb854752e` | 120 |  | none | none |
-| `robot/_resources/test_data_sets/query/aql_queries_valid/D/504_select_data_empty_db.json` |  | `a16f78e18e159a236e6daf0a75dd84e36558972f` | 134 |  | none | none |
 | `robot/_resources/test_data_sets/query/aql_queries_valid/get_time_from_ehr.json` |  | `97f35be2252e041c914b85276d1fec9e775b7af0` | 282 |  | none | none |
-| `robot/_resources/test_data_sets/query/data_load/compositions/README.md` |  | `e6b1e15682bee9179f9dc23eefe2740598d6a3c5` | 583 |  | none | none |
-| `robot/_resources/test_data_sets/query/data_load/ehrs/README.md` |  | `930e15d5ebc7351d5247670e1e09922f28b287eb` | 259 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/100_get_ehrs.json` |  | `3fbf3a39fc9952b66bb672c875253e48df3612eb` | 288 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/101_get_ehrs.json` |  | `517aba5596565df7dd3220c9d93b3aa3842e123e` | 505 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/102_get_ehrs.json` |  | `360704278a68bfe3be9ce81a9a4eb6d1f8b03a07` | 303 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/103_get_ehrs.json` |  | `6fca8d9f8734640f4af572848f0b4a33ff0422d4` | 562 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/104_get_ehrs.json` |  | `0b80eb43bbb459bd3a13fe2b6aa2bbe081f410f8` | 270 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/105_get_ehrs.json` |  | `88fa81137dd9c60615ff40e53546152febee7f71` | 451 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/106_get_ehrs.json` |  | `b0418cb8881a0182503540c8b99e5c98212d5d31` | 540 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/107_get_ehrs_top_5.json` |  | `069ba7733e282342875a54ba8955d98aa5a5418e` | 473 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/108_get_ehrs_orderby_time-created.json` |  | `463adff14617970430cdf50bbab6ec21f8894d41` | 523 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/109_get_ehrs_within_timewindow.json` |  | `8ce6949d478b851d51fe3b8e96d5267d19d4ded1` | 344 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/110_get_ehrs_top_5_orderby.json` |  | `ff3549fe0014065e1c03839aa0c5f0d7e5764232` | 360 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/200_get_ehr_by_id_empty_db.json` |  | `d5b30f1998aab4472674da788cd17e55f4cb4ed4` | 396 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/201_get_ehr_by_id_empty_db.json` |  | `332979885dd3f5590d8b8be547e9b17b697b2402` | 410 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/202_get_ehr_by_id_empty_db.json` |  | `3df38f946f93437b6ed00cfd615ba344cf8f0d99` | 423 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/203_get_ehr_by_id_empty_db.json` |  | `fd488b07be79c1104c408de4bd559555329b3e16` | 443 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/300_get_ehrs_by_contains_any_composition.json` |  | `539f48320e31f789c7a1969cec171d32ac363dcc` | 334 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/400_get_ehrs_by_contains_composition_with_archetype.json` |  | `a344ed9f2fbcb9870e8e3e2e1c1c483afc7d4cb7` | 423 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/401_get_ehrs_by_contains_composition_with_archetype.json` |  | `382e79d15cc80cf68b9344a9f9633819163652c3` | 475 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/402_get_ehrs_by_contains_composition_with_archetype.json` |  | `9b42674a8eeeeac5785a1ccc8c9a7a5564087e8b` | 495 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/500_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `f7e9369aca05cb743fce3bc821184ba3156bdfee` | 465 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/501_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `6ebfbcf2e7fdab72c0310a3b11eb5b129b811b62` | 463 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/502_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `8a829330316eebfab13b9d383ed6c53951f598ce` | 465 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/503_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `057bde9e37a3c8ecf0dee17e7de168115a9187f5` | 455 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/600_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `5e374aa54168d4337a0cbbeeeb56bb5898d67ce3` | 547 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/601_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `5fed1edbd483801dea6b90699d168b4ce9d1dca3` | 545 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/602_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `e9cb5b9483e23bba962e5f69455141c69e003f14` | 549 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/A/603_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `bab5b27c95e13606203bc18d0fb58413c7f39f5d` | 537 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/100_get_compositions_from_all_ehrs.json` |  | `204d180bfa3aa8a00b5b6867ca86d6be38252cac` | 266 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/102_get_compositions_orderby_name.json` |  | `367f1933139727eae43c9c13652fd17dba141f2e` | 318 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/103_get_compositions_within_timewindow.json` |  | `9a62c82d2c8fe873087fffbaa5b6a0cac8c92373` | 322 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/106_get_compositions_top_5_orderby.json` |  | `b276b01cc7fa0d9e71ce9996e14b4b3b84b5c275` | 362 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/200_get_compositions_from_ehr_by_id_empty_db.json` |  | `543af72f6961e9c89d8c6f772a82075d542315ad` | 400 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/300_get_compositions_with_archetype_from_all_ehrs.json` |  | `46cc2359eb6eaf49d9d15e2f44b49ef7bfdd3006` | 340 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/400_get_compositions_contains_section_with_archetype_from_all_ehrs.json` |  | `4a640b6bd48a4bd94c7bebcff5a1a58cc52715ef` | 385 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/500_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `17794d0bc6bcc03ce90b6b9c2fe1a1d8466c7ae1` | 338 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/501_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `b50ccae410df43c6819a424176c656b36ef66f87` | 336 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/502_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `85aa41010b4f37800412f04d8f239ca9ba893232` | 338 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/503_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `42a44871fcb78bdce644b6c704d43d0b2575db73` | 328 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/600_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `8060bcf9d70e5a9ef4fbfc3ffc68466cf4b554c8` | 420 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/601_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `308655f8496a622e4e858c9361963cee668a2e8b` | 418 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/602_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `4b6ec6c62b010eac95ebbd16cc6b74a3ff645a17` | 422 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/603_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `38257090e7620390f100ab202beac44c3367ae37` | 410 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/700_get_compositions_by_contains_entry_with_archetype_and_condition_from_all_ehrs.json` |  | `fa01cd4b4975a5ae9c648f48a529c09bc5bafaab` | 606 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/701_get_compositions_by_contains_entry_with_archetype_and_condition_from_all_ehrs.json` |  | `cb5ce304cecb170458d533802c36bd4e60fc35d0` | 622 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/702_get_compositions_by_contains_entry_with_archetype_and_condition_from_all_ehrs.json` |  | `7cf0a80789f5657b5d82c566be836813e86a0195` | 599 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/800_get_composition_by_uid_empty_db.json` |  | `ca130eff6835f6723b67315c89cebebfae1450d7` | 400 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/801_get_composition_by_uid_empty_db.json` |  | `8df7ce8d03891d970810e49e6d5abb81d0d7a99b` | 346 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/802_get_composition_by_uid_empty_db.json` |  | `5981e7add8bd995296667ad5a9ba75d96c325116` | 412 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/B/803_get_composition_by_uid_empty_db.json` |  | `414bc616c04a37cc7cf9b09c0f5dd0e73fb6b761` | 358 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/100_get_entries_empty_db.json` |  | `2aadcb3e280f3c6b1a800b8a35b4afd292be3165` | 454 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/101_get_entries_empty_db.json` |  | `241f9ec1b294eeb9a1ee85c11f876911e561489c` | 470 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/102_get_entries_empty_db.json` |  | `f1e3673f8960437e6fec9c3386f46f0f641e23cf` | 514 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/103_get_entries_empty_db.json` |  | `faf4399df2d56f1ac9337b5efea7d57fcd426d24` | 510 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/200_get_entries_empty_db.json` |  | `d1891067495c564fbc1bc6f67cd91c45684d6ff7` | 528 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/300_get_entries_empty_db.json` |  | `3d82633556c6f8642c54b322dc012187048d2dc3` | 540 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/301_get_entries_empty_db.json` |  | `543baa10d0ac1af97dbcb0efb4e565bd8750c9de` | 538 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/302_get_entries_empty_db.json` |  | `d98535ab7c1f110f1858885258f556b4116d6a5c` | 540 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/303_get_entries_empty_db.json` |  | `d516b75d308ee983c42a1f6dfb2c7ff3e7f7d19e` | 530 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/400_get_entries_empty_db.json` |  | `515e650b24a50794aab6932e4b24b21337726bf3` | 602 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/C/500_get_entries_empty_db.json` |  | `a20e6d06bbb2302ab172456524cf2d6c4a32fd00` | 792 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/100_select_data_values_from_all_ehrs.json` |  | `6809ebd3d45b9e1d396b2ff2ccb795260f13a09b` | 505 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/101_select_data_values_from_all_ehrs.json` |  | `db6c861c38a7c56a4b043a6702085da95526a105` | 451 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/200_select_data_values_from_all_ehrs_contains_composition.json` |  | `de5ea980acb5154ac4973fb69cdf55be3d8b72c4` | 547 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/201_select_data_values_from_all_ehrs_contains_composition.json` |  | `73d7e3ed573900e88f42c7e086ce718e5389a34e` | 493 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/300_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `ce07791a662e1b776893f6bdb4d6af016493dc55` | 625 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/301_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `6f35a1b2fe6a999879b9417357fe747a32c36efe` | 571 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/302_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `76ed04ddc350c359fcfceb9adabfc47b6ddc98bb` | 697 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/303_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `b930847cabb9528de89cd6f51fc20b84f97f5bcc` | 623 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/304_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `583d10ea56a6b086914dabede84c342d223b12b5` | 677 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/306_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `24ea7fb9ee876024bd34abc7a1ae96694503f925` | 604 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/307_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `32d07bc2a51c4020d141747200b78193bf39f619` | 550 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/308_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `fbc8a599ab088f681b248d07675d0ccc315559cb` | 672 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/309_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `4b25b080eabe1d7cd620c08057be34d736470d82` | 600 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/310_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `ab9dd0ef70aac77834f814d4f03b9d3883f7598f` | 654 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/311_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `3c6ef138418e94e0c15648d11934de1ea198a32f` | 602 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/312_select_data_values_from_all_ehrs_contains_composition_with_archetype_top_5.json` |  | `4308957037747ffea933a76b4691d7049495099b` | 697 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/313_select_data_values_from_all_ehrs_contains_composition_with_archetype_top_5_orderby.json` |  | `afd97ebed2e665fc5e2450bcced4a2f502a9d686` | 697 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/400_select_data_empty_db.json` |  | `a67b6fc47721e88568d0930a2acc26c130756234` | 902 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/401_select_data_empty_db.json` |  | `5805a772e7721070a2b87ff10925d5580f9cf961` | 914 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/402_select_data_empty_db.json` |  | `6347621d8c7f690f19e70683dc5046b1a2c9d321` | 934 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/403_select_data_empty_db.json` |  | `d87c7cec0a0b3f25e6387dde466b024948daba91` | 848 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/404_select_data_empty_db.json` |  | `f796f48931905d0f18c3f39058cd496548797a0b` | 860 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/405_select_data_empty_db.json` |  | `044b887eecba1e5308396e9c4b54e0fefce33b46` | 880 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/500_select_data_empty_db.json` |  | `8a4addf16b48cffadc12db8225a3e5f3b823f2d2` | 1280 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/501_select_data_empty_db.json` |  | `de918ea4c859e20ccfca4f8b0f590059769c315d` | 1190 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/502_select_data_empty_db.json` |  | `d221496eb7f516066fb05d244335722e9c636c07` | 1218 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/503_select_data_empty_db.json` |  | `b1be747338c3fe3881b7a21f2b282eb06a11d618` | 1128 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/empty_db/D/504_select_data_empty_db.json` |  | `c07a954133c25599706aec51d80cbd0c654b4eef` | 467 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/100_get_ehrs.json` |  | `c900739f5331e60b2752cad5abcf2ca00ef7366f` | 698 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/101_get_ehrs.json` |  | `eed604e771350baebd7f948db15105af17ae6c6a` | 1587 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/102_get_ehrs.json` |  | `073e39d7ba05b1d0e5f19da50574ab96af246787` | 713 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/103_get_ehrs.json` |  | `a816c17494de8f1938a851130772f18745dfe400` | 1644 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/104_get_ehrs.json` |  | `51112910158ad7cc981cafb4dfc51043ca369348` | 1300 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/105_get_ehrs.json` |  | `fb9d620f653f8698b06b12986b31aa0d3c7fd990` | 3373 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/106_get_ehrs.json` |  | `429cd8e53026b133e27e0f743cfb7bb5528b3a3d` | 8773 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/107_get_ehrs_top_5.json` |  | `12843d2b828a44d32047427c75e088661b593f47` | 886 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/108_get_ehrs_orderby_time-created.json` |  | `5d50395203867cfa04928d1f70c931dd28429ed2` | 893 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/109_get_ehrs_within_timewindow.json` |  | `b05c14953ac37133ec599e69224182db77fbdfca` | 754 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/110_get_ehrs_top_5_orderby.json` |  | `dc5e018ae6278c57f5dcb76081834e95dbb9fe7b` | 564 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/200_get_ehr_by_id.json` |  | `49a0522b028a4a407e14bc2b04af8d10f7afa033` | 402 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/201_get_ehr_by_id.json` |  | `5716690298fd7a8c3e087c34bc20021db0dcd178` | 418 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/202_get_ehr_by_id.json` |  | `8469c4f666fa91fc7b85445af8f8d2a537fd7958` | 411 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/203_get_ehr_by_id.json` |  | `dff899b4cca60789e862bbc05723e7efd37d8364` | 427 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/300_get_ehrs_by_contains_any_composition.json` |  | `5b3521dff5a962ba944371c35f757df199c57a7a` | 744 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/400_get_ehrs_by_contains_composition_with_archetype.json` |  | `3ccc45d99c9b6dec9af8dde62976d8c170218a6a` | 833 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/401_get_ehrs_by_contains_composition_with_archetype.json` |  | `303dc5c27fa150e38e0a840dbd2b30f8214b0d92` | 885 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/402_get_ehrs_by_contains_composition_with_archetype.json` |  | `950842b5df0626708b78de904280e4029bdbe6e4` | 905 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/500_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `97266e3907f70057001d9c5c9650bfc944f6efba` | 875 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/501_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `d08b751769534616a5cd442beb44c48d09344edd` | 873 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/502_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `b731b4eeb97f1e8358304e2c747b4a9c7066a230` | 875 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/503_get_ehrs_by_contains_composition_contains_entry_of_type.json` |  | `335a8c44f05e32ec5f21ce430a9bfea822a859d1` | 865 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/600_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `e0afc3d7886b85fcad6ddb024de98252662b288d` | 957 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/601_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `965ae71e5fc1d22d9f56998031ecbd5299d55a80` | 955 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/602_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `34d9d5cd42f803fe7eb61aeaf1c5a8287cd9817f` | 959 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/A/603_get_ehrs_by_contains_composition_contains_entry_with_archetype.json` |  | `a5e63a8125a5d117277132de87329e0a14d5f2e9` | 947 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/100_get_compositions_from_all_ehrs.json` |  | `42183947c3ffe7301cb5378f2e19677414999377` | 322 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/102_get_compositions_orderby_name.json` |  | `399f7082d66941326707200d54b729a2a0ade815` | 374 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/103_get_compositions_within_timewindow.json` |  | `743a52efe0f5b4a34f7ecc7df68c0bc8faaa900d` | 378 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/104_get_compositions_top_5_ordered_by_starttime_asc.json` |  | `b368f7c7029534d5d611d94a3dbaf7c77c5668e4` | 404 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/105_get_compositions_top_5_ordered_by_starttime_desc.json` |  | `88ab33a8b9c835c9e49636f230c369d5fc4f3d2e` | 404 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/106_get_compositions_top_5_ordered_by_starttimevalue_asc.json` |  | `417d33c8f8be637c3a1dc7198c89c9dec9e9d04e` | 646 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/200_get_compositions_from_ehr_by_id.json` |  | `ad97fb7a0b38551c9ab9feaa80f32ea46db44284` | 429 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/300_get_compositions_with_archetype_from_all_ehrs.json` |  | `a26df79691beca51a7041fbbee66e36ffd4d76f2` | 393 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/400_get_compositions_contains_section_with_archetype_from_all_ehrs.json` |  | `7e2787f0d9e0223d08fb60a6437b16f65c75413f` | 439 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/500_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `995e63b37c04ede9ed43ec298b503fb38e651fee` | 390 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/501_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `aa9a6afdf3d494f88894978783747d207576dbf8` | 387 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/502_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `90f24b194274391638ea0f6ac12bcc27a2f452b6` | 390 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/503_get_compositions_by_contains_entry_of_type_from_all_ehrs.json` |  | `d583a657ae56217779b32a258cdbccda63c53812` | 375 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/600_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `b787a9cac8aecf0b0f2350e6b9b6478121b13066` | 486 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/601_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `7ff7f08b18472371d5987da9b2758f2caacd6506` | 483 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/602_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `def1d6367ace62a62e72477b448f80218f1c43f0` | 488 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/603_get_compositions_by_contains_entry_with_archetype_from_all_ehrs.json` |  | `17ee2e5160695d02b27b17bdf33d8b99975900da` | 471 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/700_get_compositions_by_contains_entry_with_archetype_and_condition_from_all_ehrs.json` |  | `d450d5a0481099f50ae13f52431ad1ff55e313bd` | 1246 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/701_get_compositions_by_contains_entry_with_archetype_and_condition_from_all_ehrs.json` |  | `e5ab05dc852009bf4a1279b454b04d83c1f73158` | 1262 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/702_get_compositions_by_contains_entry_with_archetype_and_condition_from_all_ehrs.json` |  | `1712c2e9237dc979727ac4c52b722a0725b05931` | 1239 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/800_get_composition_by_uid.json` |  | `696df74ed35743425ddac23cff31b2bded6a74a1` | 397 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/801_get_composition_by_uid.json` |  | `5b459cbf045730bcbfec4bf80f21447bb8ee6cf8` | 371 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/802_get_composition_by_uid.json` |  | `7faecc0472aaec04ee96b0ad3a7c986c2ea69303` | 409 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/B/803_get_composition_by_uid.json` |  | `2d8972558ee843f0df011650fcc35b7cf7b902a6` | 377 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/100_get_entries_from_ehr_with_uid_contains_compositions_from_all_ehrs.json` |  | `e247305ea24e21de1a625d08ddfa4b6f9f088ba8` | 153 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/101_get_entries_top_5.json` |  | `773d975bbc7f7bcde9b5cc71ee3931e6f9f98847` | 268 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/102_get_entries_orderby_name.json` |  | `430d6b9de70dcf2f8e6cff42678926c3c1f1d452` | 148 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/103_get_entries_within_timewindow.json` |  | `5842c6f6bb626120344640682469849c2e595bf8` | 288 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/200_get_entries_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `9da4718e18269c3159c5588bac644f8c89c4d307` | 145 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/300_get_entries_with_type_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `bbda96693ff4639a658c61f4321bd398cbf493eb` | 717 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/301_get_entries_with_type_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `25b80bd52a12af79513c815391655963eef471a4` | 711 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/302_get_entries_with_type_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `c0129d75becdb4cd3440242f0371ff0b3ecebb9c` | 717 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/303_get_entries_with_type_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `f013c11569e728e0e24e854e3422fc6e9262e11c` | 639 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/400_get_entries_with_archetype_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs.json` |  | `6f23365841254951665014c9703a657bb9ced58c` | 751 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/400_issue_on_ehrscape` |  | `c305eb4fe0d660dfbcdfe513579962b4276c6dcb` | 759 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/C/500_get_entries_with_archetype_from_ehr_with_uid_contains_compositions_with_archetype_from_all_ehrs_condition.json` |  | `a86c465acc52f4ab08dc70169d74523c69b9cdbf` | 803 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/200_select_data_values_from_all_ehrs_contains_composition.json` |  | `7f1ea0b772488ad6ca5607db041728e022f3f59a` | 1629 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/201_select_data_values_from_all_ehrs_contains_composition.json` |  | `fe15539a60363b7c3fe1f725483f0849cab6d787` | 3415 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/300_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `c880a7614f9dc7dfa6e8c212ed89f50a7ebaea8c` | 1707 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/301_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `8c64ddcfc1dd39b0897b00b2f080eb8dd13c93bc` | 3493 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/302_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `d46eabda730c4d37742e0efe9b0979741090aa86` | 1779 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/303_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `7a9c0daf34351aa2182426c61406d5af12bb45eb` | 3545 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/304_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `d1be61827b5456afa9d72d47a0dd1888459c7999` | 1759 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/306_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `ad4fa931fed7272333cdffca13e06540d3f2509b` | 1686 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/307_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `3f3f4480a335214409d89f24ad9fa3e46d7116a2` | 3472 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/308_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `a123cfe2b350aeb8b045f57c7af6efac61111270` | 1754 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/309_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `f1fc17b754bcbd7ff3a01c7609e89d943c9b98ad` | 3522 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/310_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `69796b0b7fc04cf5d151ca2c93b3baea78cd993e` | 1736 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/311_select_data_values_from_all_ehrs_contains_composition_with_archetype.json` |  | `f1fc17b754bcbd7ff3a01c7609e89d943c9b98ad` | 3522 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/312_select_data_values_from_all_ehrs_contains_composition_with_archetype_top_5.json` |  | `a288c903eb0b3b45e4bf81ae6eb29c4b319908e3` | 1236 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/313_select_data_values_from_all_ehrs_contains_composition_with_archetype_top_5_orderby.json` |  | `24ef1047fa4d86889ca1553e0f6fb5fbd63d1586` | 1236 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/400_select_data_values_from_all_compositions_in_ehr.json` |  | `bcebce4942609cc9346daf15ca115617075166ba` | 8298 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/401_select_data_values_from_all_compositions_in_ehr.json` |  | `a182feb23f768a0f6f903e636d2a35925d90f074` | 8310 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/402_select_data_values_from_all_compositions_in_ehr.json` |  | `8c59e858d3ed54d8427434d88288a7ddf340592f` | 8330 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/403_select_data_values_from_all_compositions_in_ehr.json` |  | `d30952c64f2a4f875f9159cd50df21612dcf6702` | 14199 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/404_select_data_values_from_all_compositions_in_ehr.json` |  | `a8eb3d46e7ab5c6ee22af5c59961388cd7c187d4` | 14211 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/405_select_data_values_from_all_compositions_in_ehr.json` |  | `6c5279055d90f10782a3cc6b91de5f981c5bc499` | 14231 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/500_select_data_values_from_compositions_with_given_archetype_in_ehr.json` |  | `bea624a0ad5a6a0324a0add349611ee8b50c8e3a` | 1903 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/501_select_data_values_from_compositions_with_given_archetype_in_ehr.json` |  | `5fde348702f713c6cdada0ec5ea8de2cb6e2ae3b` | 2993 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/502_select_data_values_from_compositions_with_given_archetype_in_ehr.json` |  | `093b30b3e1b9ded2d043c6343d85213e26b342ab` | 2257 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/503_select_data_values_from_compositions_with_given_archetype_in_ehr.json` |  | `3d8e4e5092d9c850638add9792f36144d1954575` | 2047 |  | none | none |
-| `robot/_resources/test_data_sets/query/expected_results/loaded_db/D/504_select_data_archetype_details.json` |  | `894eca485d6ff8acb8992d26fb5330f9594b0841` | 777 |  | none | none |
 | `robot/_resources/test_data_sets/query/expected_results/loaded_db/get_time_from_ehr_Berlin_time_zone.json` |  | `73e1b51fae153b277e778756d99a911630bfce3a` | 724 |  | none | none |
 | `robot/_resources/test_data_sets/query/expected_results/loaded_db/get_time_from_ehr_no_time_zone.json` |  | `c98c1efaafce144cad7d51ae6719877fb040966a` | 706 |  | none | none |
 | `robot/_resources/test_data_sets/query/expected_results/loaded_db/get_time_from_ehr_utc_time_zone.json` |  | `717aa5189e06cef6a34d14df8ab61ceb83c7c66e` | 709 |  | none | none |
-| `robot/_resources/test_data_sets/query/queries_working_file.js` |  | `28057471383c4a34b4a51994989087963ea4e284` | 12430 |  | none | none |
 | `robot/_resources/test_data_sets/validation/openEHR-EHR-ACTION.proportion.v1.adl` |  | `7cbcaf0191bf0cf2c3c5b7fc48b715f520598e7d` | 2816 |  | none | none |
 | `robot/_resources/test_data_sets/validation/openEHR-EHR-COMPOSITION.data_validation.v1.adl` |  | `956c019876b04a4746808a9d412e86b13c20c242` | 1347 |  | none | none |
 | `robot/_resources/test_data_sets/validation/openEHR-EHR-EVALUATION.text_and_coded_constraints.v1.adl` |  | `d4c80e666d8c57a38d0ddf51e5640006f86569ea` | 3116 |  | none | none |
