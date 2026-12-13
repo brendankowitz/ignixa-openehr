@@ -14,9 +14,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// <summary>A write plan over <see cref="PlanTemplate"/> with a fixed caller context and literal RM values.</summary>
 internal sealed class PlanFixture
 {
-    public PlanFixture()
+    public PlanFixture(Templates.OperationalTemplate? template = null)
     {
-        Plan = new OpenEhrWritePlan(PlanTemplate.Template, Diagnostics);
+        Plan = new OpenEhrWritePlan(template ?? PlanTemplate.Template, Diagnostics);
     }
 
     public SourceDiagnostics Diagnostics { get; } = new();

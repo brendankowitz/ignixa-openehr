@@ -192,6 +192,7 @@ internal sealed class OpenEhrWritePlan
                 else if (write.MergedInto is Managed managed && !managed.Producers.Contains(group))
                 {
                     managed.Producers.Add(group);
+                    group.Managed.Add(write.Write.Target.Managed!.Value);
                 }
 
                 continue;
@@ -200,6 +201,7 @@ internal sealed class OpenEhrWritePlan
             if (write.Write.Target.Managed is { } field)
             {
                 _managed[field] = new Managed(write.Write.Value, group);
+                group.Managed.Add(field);
                 continue;
             }
 
@@ -556,6 +558,18 @@ internal sealed class OpenEhrWritePlan
                 }
             }
         }
+
+        // A context member supplied only by this group's managed value is missing now: check the contexts again.
+        if (group.Managed.Contains(ManagedContextField.HealthCareFacility) && !IsLive(ManagedContextField.HealthCareFacility))
+        {
+            foreach (var context in _root.Descendants().Where(node => node.Live > 0 && node.Step!.Type.Logical.Conforms("EVENT_CONTEXT")))
+            {
+                if (queued.Add(context))
+                {
+                    queue.Enqueue(context);
+                }
+            }
+        }
     }
 
     // The first member the RM or the template requires of a live occurrence that no live write supplies, as a path.
@@ -602,9 +616,10 @@ internal sealed class OpenEhrWritePlan
                 return node.Path + "/" + name;
             }
 
-            if (declaration.IsMultiple
+            // In an RM collection every declared child must occur at least as often as its template lower bound.
+            if (type.FindAttribute(name)!.IsContainer
                 && declaration.Children.FirstOrDefault(child => child is not ArchetypeSlot && OpenEhrTarget.Lower(child.Occurrences) > 0
-                    && node.LiveCount(child) == 0) is { } required)
+                    && node.LiveCount(child) < OpenEhrTarget.Lower(child.Occurrences)) is { } required)
             {
                 return node.Path + "/" + name + (required is CArchetypeRoot root ? $"[{root.ArchetypeId}]" : required.NodeId is { } id ? $"[{id}]" : string.Empty);
             }
@@ -614,9 +629,16 @@ internal sealed class OpenEhrWritePlan
         return step.StructureHint is not null && !node.Terminals.Values.Any(terminal => terminal.Live && terminal.Hint is null) ? node.Path : null;
     }
 
+    // Members the builder supplies itself, or takes from the effective construction context: the caller's, as replaced
+    // by managed values that still have a live producer.
     private bool Supplied(RmTypeInfo type, string name, ConstructionContext caller) =>
         OpenEhrTarget.IsSetByConstruction(type, name)
-        || (type.Conforms("ENTRY") && name == "encoding" && caller.DefaultEncoding is not null);
+        || (type.Conforms("ENTRY") && name == "encoding" && caller.DefaultEncoding is not null)
+        || (type.Conforms("EVENT_CONTEXT") && name == "health_care_facility"
+            && (caller.HealthCareFacility is not null || IsLive(ManagedContextField.HealthCareFacility)));
+
+    private bool IsLive(ManagedContextField field) =>
+        _managed.TryGetValue(field, out var managed) && managed.Producers.Any(producer => !producer.Dropped);
 
     private ConstructionContext Effective(ConstructionContext caller)
     {
@@ -840,6 +862,9 @@ internal sealed class OpenEhrWritePlan
         public int Sequence { get; } = sequence;
 
         public List<Terminal> Terminals { get; } = [];
+
+        /// <summary>The construction-context fields this group produced a value for.</summary>
+        public List<ManagedContextField> Managed { get; } = [];
 
         public bool Dropped { get; set; }
     }

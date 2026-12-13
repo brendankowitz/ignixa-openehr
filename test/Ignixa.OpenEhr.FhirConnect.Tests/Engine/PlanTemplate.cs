@@ -47,9 +47,23 @@ internal static class PlanTemplate
     public const string AnalyteComment = Analyte + "/items[at0003]";
     public const string UnfilledSlot = Event + "/data[at0003]/items[at0006]";
 
+    /// <summary>The id of <see cref="BoundedTemplate"/>.</summary>
+    public const string BoundedTemplateId = "fhirconnect.plan_bounded.en.v1";
+    public const string BoundedNote = "/context/other_context[at0001]/items[at0002]";
+    public const string BoundedPairs = "/context/other_context[at0001]/items[at0004]";
+    public const string BoundedPair = BoundedPairs + "/items[at0005]";
+
     private static readonly Lazy<OperationalTemplate> Parsed = new(Parse);
+    private static readonly Lazy<OperationalTemplate> ParsedBounded = new(ParseBounded);
 
     public static OperationalTemplate Template => Parsed.Value;
+
+    /// <summary>
+    /// A second tiny OPT with lower bounds: its EVENT_CONTEXT requires <c>health_care_facility</c> (1..1), and its
+    /// other_context items hold a Note ELEMENT [at0002] 0..1 (DV_TEXT) and a Pairs CLUSTER [at0004] 0..1 whose items
+    /// need exactly two Pair ELEMENTs [at0005] 2..2 (DV_TEXT).
+    /// </summary>
+    public static OperationalTemplate BoundedTemplate => ParsedBounded.Value;
 
     private static OperationalTemplate Parse()
     {
@@ -105,6 +119,41 @@ internal static class PlanTemplate
         template.Issues.ShouldBeEmpty();
         return template;
     }
+
+    private static OperationalTemplate ParseBounded()
+    {
+        var xml = $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <template xmlns="http://schemas.openehr.org/v1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+              <language><terminology_id><value>ISO_639-1</value></terminology_id><code_string>en</code_string></language>
+              <template_id><value>{BoundedTemplateId}</value></template_id>
+              <concept>Plan bounds</concept>
+              <definition>
+                <rm_type_name>COMPOSITION</rm_type_name>{Occurrences(1, 1)}<node_id>at0000</node_id>
+                {Single("context",
+                    Complex("EVENT_CONTEXT", string.Empty, Occurrences(0, 1),
+                        Required("health_care_facility", Complex("PARTY_IDENTIFIED", string.Empty, Occurrences(1, 1))),
+                        Single("other_context",
+                            Complex("ITEM_TREE", "at0001", Occurrences(0, 1),
+                                Multiple("items", 0, null,
+                                    Complex("ELEMENT", "at0002", Occurrences(0, 1), Single("value", Leaf("DV_TEXT"))),
+                                    Complex("CLUSTER", "at0004", Occurrences(0, 1),
+                                        Multiple("items", 0, null,
+                                            Complex("ELEMENT", "at0005", Occurrences(2, 2), Single("value", Leaf("DV_TEXT"))))))))))}
+                <archetype_id><value>openEHR-EHR-COMPOSITION.plan_bounds.v1</value></archetype_id>
+                {Terms(("at0000", "Plan bounds"), ("at0001", "Extension"), ("at0002", "Note"), ("at0004", "Pairs"), ("at0005", "Pair"))}
+              </definition>
+            </template>
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        var template = OperationalTemplateParser.Parse(stream);
+        template.Issues.ShouldBeEmpty();
+        return template;
+    }
+
+    private static string Required(string name, params string[] children) =>
+        $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name>" +
+        $"{Bounds("existence", 1, 1)}{string.Concat(children)}</attributes>";
 
     private static string Single(string name, params string[] children) =>
         $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name>" +
