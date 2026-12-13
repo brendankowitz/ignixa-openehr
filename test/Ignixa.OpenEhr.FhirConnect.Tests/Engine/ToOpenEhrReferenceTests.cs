@@ -82,7 +82,7 @@ public class ToOpenEhrReferenceTests
         var result = RunReport(bundle);
 
         Analytes(InboundHarness.Value(result)).ShouldBe([("potassium", 4)]);
-        var issue = result.Issues.ShouldHaveSingleItem(InboundHarness.Describe(result));
+        var issue = InboundHarness.Mapped(result).ShouldHaveSingleItem(InboundHarness.Describe(result));
         issue.Code.ShouldBe(FhirConnectIssueCodes.UnresolvedReference);
         issue.FhirPath.ShouldBe("Bundle.entry[0].resource.result[0]");
         result.Fidelity.ShouldBe(Fidelity.Unmapped);

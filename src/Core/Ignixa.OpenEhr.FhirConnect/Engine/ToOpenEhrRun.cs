@@ -90,7 +90,13 @@ internal sealed partial class ToOpenEhrRun
 
         _cancellationToken.ThrowIfCancellationRequested();
         CompleteEvents();
-        return Diagnostics.HasFatal ? null : _plan.Build(caller, _cancellationToken);
+        if (Diagnostics.HasFatal)
+        {
+            return null;
+        }
+
+        ReportCoverage();
+        return _plan.Build(caller, _cancellationToken);
     }
 
     /// <summary>
@@ -129,6 +135,10 @@ internal sealed partial class ToOpenEhrRun
         {
             _cancellationToken.ThrowIfCancellationRequested();
             var start = starts[i];
+            if (Withheld(start.Element, origin))
+            {
+                continue;
+            }
             var scope = type == "Bundle" ? OpenEhrScope.Root : OpenEhrScope.Root.Enter(site, StartRead, i);
             var frame = new InboundFrame(context, model, archetype, archetype, start.Element, start.Element, ReferenceTrail.Empty.Enter(start), scope, NestedRootStart: false);
             _anchors[scope.Identity] = start.Element;

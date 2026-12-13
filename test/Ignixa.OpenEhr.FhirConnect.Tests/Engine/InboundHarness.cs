@@ -43,6 +43,10 @@ internal static class InboundHarness
 
     public static IReadOnlyList<object> Select(Composition composition, string path) => PlanFixture.Select(composition, path);
 
+    /// <summary>The issues other than coverage warnings (<c>unmapped-source</c>).</summary>
+    public static FhirConnectIssue[] Mapped(FhirConnectResult<Composition> result) =>
+        [.. result.Issues.Where(issue => issue.Code != FhirConnectIssueCodes.UnmappedSource)];
+
     /// <summary>Asserts that no issue carries <paramref name="marker"/> in its message or paths.</summary>
     public static void ShouldNotDisclose(FhirConnectResult<Composition> result, string marker)
     {

@@ -115,9 +115,13 @@ internal sealed partial class ToOpenEhrRun
         }
 
         List<SourceMatch> times = [.. matches.Where(match => match.Element.Element.InstanceType is "dateTime" or "instant")];
-        return times.Count == 1 && _source.ValueOf(times[0].Element) is { } value
-            && Convert(value, null, leaf, times[0].Element, occurrence.Origin with { OpenEhrPath = leaf.Path.Text }) is DvDateTime time
-            ? time : null;
+        if (times.Count != 1 || Withheld(times[0].Element, occurrence.Origin) || _source.ValueOf(times[0].Element) is not { } value)
+        {
+            return null;
+        }
+
+        Consume(times[0].Element);
+        return Convert(value, null, leaf, times[0].Element, occurrence.Origin with { OpenEhrPath = leaf.Path.Text }) as DvDateTime;
     }
 
     // The earliest time, when all are full date-times with an offset (or there is only one); null when they cannot be compared.

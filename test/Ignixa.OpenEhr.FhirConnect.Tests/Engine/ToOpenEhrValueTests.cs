@@ -37,7 +37,7 @@ public class ToOpenEhrValueTests
         var composition = InboundHarness.Value(result);
         ToOpenEhrWalkTests.Magnitudes(composition, InboundTemplate.Systolic).ShouldBeEmpty();
         ToOpenEhrWalkTests.Magnitudes(composition, InboundTemplate.Diastolic).ShouldBe([80]);
-        var issue = result.Issues.ShouldHaveSingleItem(InboundHarness.Describe(result));
+        var issue = InboundHarness.Mapped(result).ShouldHaveSingleItem(InboundHarness.Describe(result));
         issue.Code.ShouldBe(FhirConnectIssueCodes.DataType);
         issue.Severity.ShouldBe(FhirConnectIssueSeverity.Warning);
         issue.DataTypeIssue.ShouldNotBeNull().Severity.ShouldBe(ConversionIssueSeverity.Fatal);
@@ -57,8 +57,8 @@ public class ToOpenEhrValueTests
         var result = ToOpenEhrWalkTests.Run(ToOpenEhrWalkTests.PressureMappings, json);
 
         ToOpenEhrWalkTests.Magnitudes(InboundHarness.Value(result), InboundTemplate.Systolic).ShouldBe([120]);
-        result.Issues.ShouldNotBeEmpty();
-        result.Issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.DataType && issue.DataTypeIssue!.Severity == ConversionIssueSeverity.Warning);
+        InboundHarness.Mapped(result).ShouldNotBeEmpty();
+        InboundHarness.Mapped(result).ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.DataType && issue.DataTypeIssue!.Severity == ConversionIssueSeverity.Warning);
         result.Fidelity.ShouldBe(Fidelity.Lossy);
         InboundHarness.ShouldNotDisclose(result, "SECRET");
     }

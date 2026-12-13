@@ -60,6 +60,8 @@ internal sealed partial class ToOpenEhrRun
             return;
         }
 
+        // Handed to the converter: consumed, its losses reported by the conversion itself.
+        Consume(match.Element);
         if (Convert(value, hint, leaf, match.Element, origin) is { } converted)
         {
             Stage(origin, frame.Scope, new OpenEhrWrite(leaf, converted), frame.Resource);

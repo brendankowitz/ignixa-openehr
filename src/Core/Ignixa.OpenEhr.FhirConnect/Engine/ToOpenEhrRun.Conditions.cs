@@ -85,6 +85,17 @@ internal sealed partial class ToOpenEhrRun
             }
         }
 
+        if (values.Any(value => Withheld(value, at)))
+        {
+            return false;
+        }
+
+        if (condition.Operator is ConditionOperator.OneOf or ConditionOperator.NotOf)
+        {
+            // Compared text is evidence the conversion consumed; presence and type tests consume nothing.
+            values.ForEach(Consume);
+        }
+
         return condition.Operator switch
         {
             ConditionOperator.OneOf => values.Any(value => IsCriterion(value, condition)),

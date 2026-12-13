@@ -89,7 +89,7 @@ internal sealed partial class ToOpenEhrRun
                 return;
             }
 
-            if (!Holds(mapping.FhirCondition, match, frame, frame.FhirRoot, origin))
+            if (Withheld(match.Element, origin) || !Holds(mapping.FhirCondition, match, frame, frame.FhirRoot, origin))
             {
                 continue;
             }
@@ -201,6 +201,8 @@ internal sealed partial class ToOpenEhrRun
         }
         else
         {
+            // The Reference is consumed whether or not it resolves: a failure is reported as unresolved-reference.
+            Consume(match.Element);
             if (_source.Resolve(match.Element, reference.ResourceType, match.Trail, origin) is not { } resolved)
             {
                 return;
@@ -208,6 +210,11 @@ internal sealed partial class ToOpenEhrRun
 
             target = resolved;
             trail = match.Trail.Enter(resolved);
+        }
+
+        if (Withheld(target.Element, origin))
+        {
+            return;
         }
 
         ExecuteAll(reference.Mappings, inner with { FhirRoot = target.Element, Trail = trail });

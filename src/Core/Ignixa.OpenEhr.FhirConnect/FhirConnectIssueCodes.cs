@@ -76,7 +76,9 @@ public static class FhirConnectIssueCodes
 
     /// <summary>
     /// A security label could not be written or preserved, or a Bundle's identity claims could not be checked in full.
-    /// The resource (or the whole Bundle) cannot be emitted; fidelity is Unmapped.
+    /// The resource (or the whole Bundle) cannot be emitted; fidelity is Unmapped. FHIR → openEHR: a source resource (or
+    /// one it contains, or one it is part of) carries a security label, which a composition cannot carry, so none of its
+    /// content is converted.
     /// </summary>
     public const string ResourceWithheld = "resource-withheld";
 
@@ -137,4 +139,11 @@ public static class FhirConnectIssueCodes
     /// that needs it is; fidelity is Unmapped.
     /// </summary>
     public const string MappingLimit = "mapping-limit";
+
+    /// <summary>
+    /// FHIR → openEHR coverage: admitted source content that no mapping converted, read as evidence or followed (an
+    /// unmapped element, or a whole unused resource or entry, reported at the highest wholly unused node). The
+    /// conversion is Lossy; the number listed is capped, and one summary counts the rest.
+    /// </summary>
+    public const string UnmappedSource = "unmapped-source";
 }

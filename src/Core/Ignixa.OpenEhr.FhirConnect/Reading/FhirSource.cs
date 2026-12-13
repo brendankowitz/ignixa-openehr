@@ -281,7 +281,10 @@ internal sealed partial class FhirSource
     }
 
     /// <summary>Returns the diagnostic path of a source element: its view location with a bare resource named by its type.</summary>
-    internal string DiagnosticPath(SourceElement element) => SourcePath.ForDiagnostics(element.Element.Location, _bareType);
+    internal string DiagnosticPath(SourceElement element) => DiagnosticPath(element.Element.Location);
+
+    /// <summary>Returns the diagnostic path of a view location (built of schema names and indices).</summary>
+    internal string DiagnosticPath(string viewPath) => SourcePath.ForDiagnostics(viewPath, _bareType);
 
     private static string Message(ReferenceFailure failure) => failure switch
     {
