@@ -29,6 +29,8 @@ internal sealed partial class FhirSource
     private readonly string? _bareType;
     private readonly CancellationToken _cancellationToken;
     private readonly SourceWork _work;
+    private readonly Dictionary<(object? Scope, string? Base, string Text), ReferenceLookup> _lookups = [];
+    private bool _workSpentReported;
     private int _dereferences;
 
     internal FhirSource(SourceResource root, IReadOnlyList<SourceResource> resources, SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken)
@@ -207,6 +209,14 @@ internal sealed partial class FhirSource
         var element = EnclosingReference(reference.Element) ?? reference.Element;
         if (Literal(element) is var (text, declaredType))
         {
+            // Looking a literal up (hashing, normalizing, checking its type) is linear in its length, cached or not, so
+            // it is charged to the work budget first: one step per started KiB.
+            if (!_work.TrySpend(1 + (text.Length / 1024)))
+            {
+                ReportWorkSpent(DiagnosticPath(reference), origin);
+                return null;
+            }
+
             var lookup = Locate(reference.Owner, text);
             var target = lookup.Target;
             failure = target is null ? lookup.Failure
@@ -302,11 +312,27 @@ internal sealed partial class FhirSource
         {
             // The evaluator is a third-party component: whatever it throws for this input, the read fails closed. The
             // work meter stops it the same way, and is reported once.
-            var spent = _work.Spent;
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, spent ? FhirConnectIssueCodes.MappingLimit : FhirConnectIssueCodes.FhirPath,
-                spent ? $"the conversion's FHIRPath reads take more than {SourceLimits.MaxWork} steps, so this and later reads are not made" : EvaluationFailedMessage,
-                query.Text, Fidelity.Unmapped, origin);
+            if (_work.Spent)
+            {
+                ReportWorkSpent(query.Text, origin);
+            }
+            else
+            {
+                Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirPath, EvaluationFailedMessage, query.Text, Fidelity.Unmapped, origin);
+            }
+
             return null;
+        }
+    }
+
+    // Reports the first time the call's work budget stops a read or a resolution; later ones stop silently.
+    private void ReportWorkSpent(string? fhirPath, SourceReadOrigin origin)
+    {
+        if (!_workSpentReported)
+        {
+            _workSpentReported = true;
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
+                $"the conversion's FHIRPath reads and reference resolutions take more than {SourceLimits.MaxWork} steps, so this and later ones are not made", fhirPath, Fidelity.Unmapped, origin);
         }
     }
 
@@ -314,7 +340,20 @@ internal sealed partial class FhirSource
     // evaluator visits are charged by the SourceNode that gives them.
     private void Charge(NodeEvaluationEntry entry) => _work.Charge(1 + (entry.Results?.Count ?? 0));
 
+    // Where a literal leads from an origin, looked up once per namespace, REST base (or container, for #id) and literal.
     private ReferenceLookup Locate(SourceResource origin, string text)
+    {
+        // A local reference depends on the origin itself (a bare # is its container only from a contained resource).
+        var key = (text.StartsWith('#') ? (object?)origin : origin.Namespace, origin.ServiceBase, text);
+        if (!_lookups.TryGetValue(key, out var lookup))
+        {
+            _lookups[key] = lookup = Lookup(origin, text);
+        }
+
+        return lookup;
+    }
+
+    private static ReferenceLookup Lookup(SourceResource origin, string text)
     {
         if (text.StartsWith('#'))
         {

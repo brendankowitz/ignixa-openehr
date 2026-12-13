@@ -216,6 +216,39 @@ public class SourceLimitTests
         source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "Bundle.entry[32].resource.hasMember[0]")]);
     }
 
+    [Fact]
+    public void GivenAHugeUnmatchedLiteral_WhenResolvedRepeatedly_ThenEachResolutionIsChargedByItsLengthUntilTheWorkIsSpent()
+    {
+        // A 512 KiB urn:uuid literal that names no entry: each resolution costs 513 steps of the 250,000.
+        var json = SourceFixture.Parse("""{"resourceType":"Observation","status":"final","focus":[{"reference":"urn:uuid:""" + new string('a', 512 * 1024) + "\"}]}");
+        var source = SourceFixture.Read(json);
+        var focus = source.Select("focus", source.Entries[0].Element).ShouldHaveSingleItem();
+
+        var resolutions = 0;
+        while (resolutions < 1_000 && !source.Issues.Any(issue => issue.Code == FhirConnectIssueCodes.MappingLimit))
+        {
+            source.Resolve(focus, null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+            resolutions++;
+        }
+
+        resolutions.ShouldBeInRange(480, 488);
+        source.Resolve(focus, null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+        source.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.MappingLimit).ShouldBe(1);
+    }
+
+    [Fact]
+    public void GivenTheSameLiteralResolvedFromTwoOrigins_WhenOneIsContained_ThenABareHashIsLookedUpPerOrigin()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Observation","id":"o","status":"final","focus":[{"reference":"#"}],
+             "contained":[{"resourceType":"Observation","id":"c","status":"final","focus":[{"reference":"#"}]}]}
+            """);
+        var observation = source.Entries[0];
+
+        source.Resolve(source.Select("focus", observation.Element)[0], null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+        source.Resolve(source.Select("focus", observation.Contained[0].Element)[0], null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeSameAs(observation);
+    }
+
     [Theory]
     [InlineData(1_024, true)]
     [InlineData(1_025, false)]
