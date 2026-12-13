@@ -48,11 +48,11 @@ export function routeFor(repoRelativePath) {
   return routeForOutput(repoRelativePath.replace(/^docs\//, ''));
 }
 
-const decodePath = (rawPath, repoRelativePath) => {
+const decodePath = (rawPath, fail) => {
   try {
     return rawPath.split('/').map(decodeURIComponent).join('/');
   } catch {
-    throw new Error(`${repoRelativePath}: link path "${rawPath}" contains an invalid percent-escape`);
+    throw fail('has an invalid percent-escape in its path');
   }
 };
 
@@ -64,36 +64,45 @@ const encodePath = (resolved) =>
     .map((segment) => encodeURIComponent(segment).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
     .join('/');
 
-function resolveTarget(target, { repoRelativePath, routes, exists, isDirectory }, isImage = false) {
+/**
+ * The destination of a link, image or definition `node`, rewritten for the site.
+ * A failure names the file, the node's line:column and kind (`link`, `image` or `definition`) and a fixed reason; it
+ * never echoes the destination, whose query or fragment can hold a token and would be written to the public build log.
+ * Only when the reason needs it does it name the repository path the destination resolves to, which has neither.
+ */
+function resolveTarget(node, { repoRelativePath, routes, exists, isDirectory }, isImage = false) {
+  const target = node.url;
   // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone.
   if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target)) {
     return target;
   }
+  const { line, column } = node.position.start;
+  const fail = (reason) => new Error(`${repoRelativePath}:${line}:${column}: ${node.type} target ${reason}`);
   const suffixAt = target.search(/[#?]/);
   const rawPath = suffixAt === -1 ? target : target.slice(0, suffixAt);
   const suffix = suffixAt === -1 ? '' : target.slice(suffixAt);
   // A trailing slash (`dir/`) says the target is a directory: it is dropped so the path matches the tracked directory
   // `dir`, but a file or synced page written as `file/` is rejected, because GitHub and the site 404 on it.
-  const normalised = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, repoRelativePath)));
+  const normalised = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, fail)));
   const directoryIntent = normalised.endsWith('/');
   const resolved = directoryIntent ? normalised.slice(0, -1) : normalised;
   if (resolved === '..' || resolved.startsWith('../')) {
-    throw new Error(`${repoRelativePath}: link "${target}" points outside the repository`);
+    throw fail('points outside the repository');
   }
   const route = isImage ? undefined : routes.get(resolved);
   if (directoryIntent && (route !== undefined || (exists(resolved) && !isDirectory(resolved)))) {
-    throw new Error(`${repoRelativePath}: link "${target}" ends with a trailing slash, but "${resolved}" is a file, not a directory; remove the trailing slash`);
+    throw fail(`ends with a trailing slash, but "${resolved}" is a file, not a directory; remove the trailing slash`);
   }
   if (route !== undefined) {
     return `${route}${suffix}`;
   }
   // GitHub URLs are not checked by the site's link validator, so a typo here would only surface as a 404.
   if (!exists(resolved)) {
-    throw new Error(`${repoRelativePath}: link "${target}" resolves to "${resolved}", which does not exist in the repository; fix the path`);
+    throw fail(`resolves to "${resolved}", which does not exist in the repository; fix the path`);
   }
   if (isDirectory(resolved)) {
     if (isImage) {
-      throw new Error(`${repoRelativePath}: image "${target}" resolves to "${resolved}", which is a directory, not an image file; fix the path`);
+      throw fail(`resolves to "${resolved}", which is a directory, not an image file; fix the path`);
     }
     // GitHub shows a directory on its /tree/ page; the repository root is the tree of the default branch itself.
     return `${REPO_URL}/tree/main${resolved === '.' ? '' : `/${encodePath(resolved)}`}${suffix}`;
@@ -348,7 +357,7 @@ function linkEdits(text, nodes, context) {
   const edits = [];
   // An untouched destination keeps its original spelling, including angle brackets.
   const replaceDestination = (node, isImage) => {
-    const url = resolveTarget(node.url, context, isImage);
+    const url = resolveTarget(node, context, isImage);
     if (url !== node.url) {
       edits.push({ span: node.data.destination, replacement: formatDestination(url) });
     }
@@ -361,8 +370,8 @@ function linkEdits(text, nodes, context) {
       replaceDestination(node, use?.image === true && !use.link);
     } else if (node.type === 'imageReference' && use.link) {
       const definition = definitions.get(node.identifier);
-      const raw = resolveTarget(definition.url, context, true);
-      if (raw !== resolveTarget(definition.url, context, false)) {
+      const raw = resolveTarget(definition, context, true);
+      if (raw !== resolveTarget(definition, context, false)) {
         const { start, end } = node.position;
         const alt = text.slice(start.offset + 2, node.data.labelEnd - 1);
         edits.push({ span: [start.offset, end.offset], replacement: `![${alt}](${formatDestination(raw)}${formatTitle(definition.title)})` });

@@ -142,8 +142,18 @@ describe('findBadRepoLinks', () => {
     assert.deepEqual(bad(`${REPO}/blob/main/bad%zz.md`), ['its path has an invalid percent-escape']);
   });
 
-  it('returns the bad links with their URLs', () => {
-    const links = extractRepoLinks(`<a href="${REPO}/blob/main/README.md">ok</a><a href="${REPO}/blob/main/nope.md">bad</a>`);
-    assert.deepEqual(findBadRepoLinks(links, tracked), [{ url: `${REPO}/blob/main/nope.md`, reason: '"nope.md" is not a git-tracked file' }]);
+  // check-build prints these to the public build log, so a bad link is given by its kind and repository path, never its
+  // URL, whose query or fragment can hold a token.
+  it('returns each bad link by kind and reason, never its URL, query or fragment', () => {
+    const links = extractRepoLinks(
+      `<a href="${REPO}/blob/main/README.md">ok</a><a href="${REPO}/blob/main/nope.md?token=abc123#k=s3cret">bad</a>` +
+        `<img src="${RAW}/bad%zz.png?token=abc123">`,
+    );
+    const found = findBadRepoLinks(links, tracked);
+    assert.deepEqual(found, [
+      { kind: 'blob', reason: '"nope.md" is not a git-tracked file' },
+      { kind: 'raw', reason: 'its path has an invalid percent-escape' },
+    ]);
+    assert.ok(!JSON.stringify(found).includes('abc123') && !JSON.stringify(found).includes('s3cret'));
   });
 });

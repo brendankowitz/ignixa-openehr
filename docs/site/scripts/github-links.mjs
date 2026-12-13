@@ -86,19 +86,21 @@ export function extractRepoLinks(html) {
 
 /**
  * The links whose target is not on GitHub: a blob, raw or edit link must name a git-tracked file, and a tree link a
- * directory with tracked files under it. Matching is exact, case included, as on GitHub.
+ * directory with tracked files under it. Matching is exact, case included, as on GitHub. A bad link is given by its kind
+ * and a reason naming at most its repository path, never by its URL: the result is printed to the public build log, and a
+ * URL's query or fragment can hold a token.
  * @param {ReturnType<typeof extractRepoLinks>} links
  * @param {{ files: Set<string>, directories: Set<string> }} tracked the tracked paths, from listTrackedPaths
- * @returns {{ url: string, reason: string }[]}
+ * @returns {{ kind: 'blob' | 'tree' | 'edit' | 'raw', reason: string }[]}
  */
 export function findBadRepoLinks(links, tracked) {
-  return links.flatMap(({ url, kind, path }) => {
+  return links.flatMap(({ kind, path }) => {
     if (path === undefined) {
-      return [{ url, reason: 'its path has an invalid percent-escape' }];
+      return [{ kind, reason: 'its path has an invalid percent-escape' }];
     }
     if (kind === 'tree') {
-      return tracked.directories.has(path) ? [] : [{ url, reason: `"${path}" is not a directory with git-tracked files` }];
+      return tracked.directories.has(path) ? [] : [{ kind, reason: `"${path}" is not a directory with git-tracked files` }];
     }
-    return tracked.files.has(path) ? [] : [{ url, reason: `"${path}" is not a git-tracked file` }];
+    return tracked.files.has(path) ? [] : [{ kind, reason: `"${path}" is not a git-tracked file` }];
   });
 }
