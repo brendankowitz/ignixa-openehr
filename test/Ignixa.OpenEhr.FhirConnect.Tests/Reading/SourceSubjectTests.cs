@@ -158,6 +158,36 @@ public class SourceSubjectTests
     }
 
     [Fact]
+    public void GivenTwoObservationsEachContainingItsOwnPatientP_WhenTheirIdentifiersDiffer_ThenTheSubjectsConflict()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"#p"},
+                 "contained":[{"resourceType":"Patient","id":"p","identifier":[{"system":"http://mrn","value":"1"}]}]}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"#p"},
+                 "contained":[{"resourceType":"Patient","id":"p","identifier":[{"system":"http://mrn","value":"2"}]}]}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+    }
+
+    [Fact]
+    public void GivenTwoObservationsEachContainingItsOwnPatientP_WhenTheirIdentifiersAgree_ThenTheSourceIsRead()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"#p"},
+                 "contained":[{"resourceType":"Patient","id":"p","identifier":[{"system":"http://mrn","value":"1"}]}]}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"#p"},
+                 "contained":[{"resourceType":"Patient","id":"p","identifier":[{"system":"http://mrn","value":"1"}]}]}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(2);
+        source.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenASubjectLookupThatMisses_WhenTheSourceIsRead_ThenItIsChargedToTheCallsReferenceResolutions()
     {
         var source = SourceFixture.Read("""

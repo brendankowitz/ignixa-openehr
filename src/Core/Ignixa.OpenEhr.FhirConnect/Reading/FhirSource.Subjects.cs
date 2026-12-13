@@ -177,13 +177,28 @@ internal sealed partial class FhirSource
         if (TryDereference() && Locate(resource, text).Target is { } subject)
         {
             facts.Add("resource\n" + subject.Ordinal.ToString(CultureInfo.InvariantCulture));
-            if (subject.FullUrl is { } fullUrl)
+
+            // Only the aliases the target can be resolved by: a contained resource is known only as #id in its own
+            // container, an entry by its fullUrl and its Type/id (in its REST base, or without one), an embedded
+            // resource by nothing else.
+            if (subject.Container is { } container)
             {
-                facts.Add("uri\n" + ReferenceIdentity.Key(fullUrl));
+                if (subject.Id is { } containedId)
+                {
+                    facts.Add($"local\n{container.Ordinal}#{containedId}");
+                }
             }
-            else if (subject.Id is { } id)
+            else if (subject.IsEntry)
             {
-                facts.Add(subject.ServiceBase is { } subjectBase ? "uri\n" + ReferenceIdentity.Key($"{subjectBase}{subject.ResourceType}/{id}") : $"text\n{subject.ResourceType}/{id}");
+                if (subject.FullUrl is { } fullUrl)
+                {
+                    facts.Add("uri\n" + ReferenceIdentity.Key(fullUrl));
+                }
+
+                if (subject.Id is { } id)
+                {
+                    facts.Add(subject.ServiceBase is { } subjectBase ? "uri\n" + ReferenceIdentity.Key($"{subjectBase}{subject.ResourceType}/{id}") : $"text\n{subject.ResourceType}/{id}");
+                }
             }
 
             foreach (var identifier in subject.Json["identifier"] as JsonArray ?? [])
