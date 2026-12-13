@@ -40,7 +40,7 @@ internal sealed partial class FhirSource
         Diagnostics = diagnostics;
         Entries = root.Entries;
         _resources = [root, .. resources.Where(resource => !ReferenceEquals(resource, root))];
-        var element = new SourceNode(new ResourceJsonNode(_view, FhirVersion.R4).ToElement(R4Schema.Schema), _work);
+        var element = new SourceNode(new ResourceJsonNode(_view, FhirVersion.R4).ToElement(R4Schema.Schema), _work, ObjectAt);
         root.Attach(new SourceElement(element, root));
         Root = root.Element;
         foreach (var resource in _resources)
@@ -130,7 +130,10 @@ internal sealed partial class FhirSource
             List<SourceMatch> next = [];
             foreach (var (element, elementTrail) in current)
             {
-                if (Run(query, query.Segments[segment], element, context, origin) is not { } results)
+                // The last segment's results are matches: at most one past the cap is collected, so the cap is found
+                // without building every match.
+                var last = segment == query.Segments.Count - 1;
+                if (Run(query, query.Segments[segment], element, context, origin, last ? SourceLimits.MaxMatches - next.Count + 1 : int.MaxValue) is not { } results)
                 {
                     return null;
                 }
@@ -139,7 +142,7 @@ internal sealed partial class FhirSource
                 {
                     // A result of a Bundle-root read can be owned by any entry: its branch is inside that entry too.
                     var branch = elementTrail.Including(result.Owner);
-                    if (segment == query.Segments.Count - 1)
+                    if (last)
                     {
                         next.Add(new(result, branch));
                     }
@@ -283,7 +286,7 @@ internal sealed partial class FhirSource
     }
 
     // Runs one segment of a read on one input; null when the evaluator failed (reported).
-    private List<SourceElement>? Run(SourceQuery query, Ignixa.FhirPath.Expressions.Expression? segment, SourceElement input, EvaluationContext context, SourceReadOrigin origin)
+    private List<SourceElement>? Run(SourceQuery query, Ignixa.FhirPath.Expressions.Expression? segment, SourceElement input, EvaluationContext context, SourceReadOrigin origin, int limit)
     {
         if (segment is null)
         {
@@ -293,7 +296,7 @@ internal sealed partial class FhirSource
         try
         {
             return _work.Read(() => CultureNeutral.Run(() => _evaluator.Evaluate(input.Element, segment, context)
-                .Select(element => new SourceElement(element, OwnerOf(element) ?? input.Owner)).ToList()));
+                .Take(limit).Select(element => new SourceElement(element, OwnerOf(element) ?? input.Owner)).ToList()));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -376,6 +379,9 @@ internal sealed partial class FhirSource
 
     // The value at a location, and the _ sibling aligned with it. A primitive's metadata (its id and extensions) lives in
     // the sibling, so a step below a primitive continues in its sibling.
+    // The snapshot object holding the children of the element at a location: its value, or a primitive's _ sibling.
+    private JsonObject? ObjectAt(string? location) => Locate(location) is { } wire ? wire.Value as JsonObject ?? wire.Sibling : null;
+
     private (JsonNode? Value, JsonObject? Sibling)? Locate(string? location)
     {
         if (string.IsNullOrEmpty(location))

@@ -17,6 +17,9 @@ internal sealed class SourceWork(CancellationToken cancellationToken)
     private long _spent;
     private bool _reading;
 
+    /// <summary>Gets whether a read is running, so its work is charged.</summary>
+    public bool Reading => _reading;
+
     /// <summary>Gets whether the budget is spent, so no later read runs.</summary>
     public bool Spent => _spent > SourceLimits.MaxWork;
 

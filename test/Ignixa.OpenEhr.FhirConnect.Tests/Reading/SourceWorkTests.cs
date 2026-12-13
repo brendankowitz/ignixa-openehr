@@ -34,6 +34,48 @@ public class SourceWorkTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void GivenAWideElementReadFirstWhenLittleBudgetIsLeft_WhenItIsRefused_ThenItsChildrenWereNotMaterialized()
+    {
+        var source = SourceFixture.Read(GivenNames(60_000));
+        var patient = source.Entries[0].Element;
+        var cheap = source.Compile("name.text", SourceFixture.Origin).ShouldNotBeNull();
+        var scope = new SourceScope(patient, patient);
+
+        // Each read of name.text costs 6 steps (two nodes, one result, three requests for children and one child):
+        // 40,000 reads leave 10,000 steps, fewer than the 60,000 given names.
+        for (var read = 0; read < 40_000; read++)
+        {
+            source.Evaluate(cheap, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
+        }
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var given = source.TrySelect("name.given", patient);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        output.WriteLine($"bytes={bytes}");
+        given.ShouldBeNull();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "name.given")]);
+        bytes.ShouldBeLessThan(2L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void GivenAReadOfManyMoreThanTheMatchCap_WhenEvaluated_ThenOnlyOnePastTheCapIsCollected()
+    {
+        var source = SourceFixture.Read(GivenNames(60_000));
+        var patient = source.Entries[0].Element;
+        _ = source.TrySelect("name.given", patient); // Index the given names outside the measured read.
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var given = source.TrySelect("name.given", patient);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        output.WriteLine($"bytes={bytes}");
+        given.ShouldBeNull();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "name.given"), (FhirConnectIssueCodes.MappingLimit, "name.given")]);
+        bytes.ShouldBeLessThan(4L * 1024 * 1024);
+    }
+
+    [Fact]
     public void GivenABundleOfTenTwentyFourEntries_WhenRead_ThenEachEntryIsFoundWithoutRewrappingTheEntryList()
     {
         var json = SourceFixture.Parse(Bundle(1_024));

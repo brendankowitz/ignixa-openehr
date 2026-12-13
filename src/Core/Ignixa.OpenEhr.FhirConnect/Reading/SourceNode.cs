@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json.Nodes;
 using Ignixa.Abstractions;
 
 namespace Ignixa.OpenEhr.FhirConnect.Reading;
@@ -11,11 +12,16 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// An element of the source view as FHIRPath sees it: the typed R4 element (<c>ResourceJsonNode.ToElement</c>) with its
 /// children indexed once per name, so reading or locating an element never wraps its siblings again. Every call for
 /// children is charged to the conversion's <see cref="SourceWork"/> before the evaluator gets them: one step and one
-/// per child. That meters what the evaluator does without evaluating an expression node, such as comparing complex
-/// operands child by child.
+/// per child. The first call for a name is charged before the typed element enumerates or wraps anything, by the
+/// values its snapshot JSON holds under that name (an upper bound of the children), so a wide element is refused
+/// before it is materialized. That meters what the evaluator does without evaluating an expression node, such as
+/// comparing complex operands child by child.
 /// </summary>
 /// <remarks>Owned by one conversion; not thread-safe. The underlying JSON never changes, so the index stays valid.</remarks>
-internal sealed class SourceNode(IElement element, SourceWork work) : IElement
+/// <param name="element">The typed element.</param>
+/// <param name="work">The conversion's work meter.</param>
+/// <param name="objectAt">The snapshot object holding the children of the element at a location (its value or its <c>_</c> sibling).</param>
+internal sealed class SourceNode(IElement element, SourceWork work, Func<string?, JsonObject?> objectAt) : IElement
 {
     private readonly Dictionary<string, IReadOnlyList<IElement>> _children = new(StringComparer.Ordinal);
     private IReadOnlyList<IElement>? _all;
@@ -47,22 +53,51 @@ internal sealed class SourceNode(IElement element, SourceWork work) : IElement
 
     public IReadOnlyList<IElement> Children(string? name = null)
     {
-        IReadOnlyList<IElement>? children;
-        if (name is null)
+        var children = name is null ? _all : _children.GetValueOrDefault(name);
+        if (children is null)
         {
-            children = _all ??= Wrap(element.Children(null));
+            work.Charge(1 + (work.Reading ? Bound(name) : 0));
+            children = Wrap(element.Children(name));
+            if (name is null)
+            {
+                _all = children;
+            }
+            else
+            {
+                _children[name] = children;
+            }
         }
-        else if (!_children.TryGetValue(name, out children))
+        else
         {
-            _children[name] = children = Wrap(element.Children(name));
+            work.Charge(1 + children.Count);
         }
 
-        work.Charge(1 + children.Count);
         return children;
     }
 
     public T? Meta<T>()
         where T : class => element.Meta<T>();
 
-    private IReadOnlyList<IElement> Wrap(IReadOnlyList<IElement> children) => children.Count == 0 ? [] : [.. children.Select(child => new SourceNode(child, work))];
+    // How many values the snapshot holds under the name (a choice's typed names and the _ sibling included), or under
+    // every name: at least as many as the typed children. Counted without enumerating the typed element.
+    private long Bound(string? name)
+    {
+        if (objectAt(element.Location) is not { } json)
+        {
+            return 0;
+        }
+
+        long values = 0;
+        foreach (var (key, value) in json)
+        {
+            if (name is null || key.AsSpan(key.StartsWith('_') ? 1 : 0).StartsWith(name, StringComparison.Ordinal))
+            {
+                values += value is JsonArray items ? items.Count : 1;
+            }
+        }
+
+        return values;
+    }
+
+    private IReadOnlyList<IElement> Wrap(IReadOnlyList<IElement> children) => children.Count == 0 ? [] : [.. children.Select(child => new SourceNode(child, work, objectAt))];
 }
