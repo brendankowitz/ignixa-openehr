@@ -38,6 +38,10 @@ internal sealed partial class FhirSource
     // The protected resource the read in progress has looked inside, if any; the read then fails closed.
     private SourceResource? _tainted;
 
+    // The view paths of the protected resources (each with the resource whose label protects it), ordinally sorted, so
+    // the protected resources inside a fragment are found by prefix. Built on first use.
+    private (string[] Paths, SourceResource[] Protecting)? _protectedPaths;
+
     internal FhirSource(SourceResource root, IReadOnlyList<SourceResource> resources, SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken,
         SourceProtection? protection = null)
     {
@@ -336,11 +340,14 @@ internal sealed partial class FhirSource
     /// <summary>
     /// Returns the wire form of a source element for the data-type converters (C-DT@1): the exact JSON of the value (a
     /// choice's typed fragment, a primitive's JSON value) and, for a primitive, its aligned <c>_</c> sibling. Null when
-    /// the element is not source data or has no value (a primitive with only metadata). The JSON is a copy.
+    /// the element is not source data or has no value (a primitive with only metadata). The JSON is a copy. Null too when
+    /// the fragment or its sibling holds a protected resource (<see cref="Protection"/>): an unprotected wrapper such as a
+    /// Bundle entry is never copied with a protected resource inside it.
     /// </summary>
     public FhirValue? ValueOf(SourceElement element)
     {
-        if (Locate(element.Element.Location) is not { } wire || wire.Value is null || element.Element.InstanceType is not { Length: > 0 } type)
+        if (ProtectedWithin(element.Element.Location) is not null
+            || Locate(element.Element.Location) is not { } wire || wire.Value is null || element.Element.InstanceType is not { Length: > 0 } type)
         {
             return null;
         }
@@ -359,6 +366,14 @@ internal sealed partial class FhirSource
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
     internal FhirValue? ValueOf(SourceElement element, SourceReadOrigin origin)
     {
+        // Protection covers the whole fragment, checked before it is measured or copied: selecting an unprotected wrapper
+        // looks inside nothing, but its copy would carry every resource it holds.
+        if (ProtectedWithin(element.Element.Location) is { } protecting)
+        {
+            ReportWithheld(protecting, origin);
+            return null;
+        }
+
         if (Locate(element.Element.Location) is not { } wire || wire.Value is null)
         {
             return null;
@@ -386,6 +401,54 @@ internal sealed partial class FhirSource
 
     /// <summary>Gets whether the call's work budget is spent: nothing more is read or walked.</summary>
     internal bool WorkSpent => _work.Spent;
+
+    /// <summary>
+    /// Returns the resource whose label protects a resource inside the fragment at <paramref name="location"/> (the
+    /// element itself when it is a resource, any resource below it, or one below its primitive <c>_</c> sibling), or null.
+    /// The lookup is by prefix over the sorted protected paths, so it does not scan the fragment.
+    /// </summary>
+    private SourceResource? ProtectedWithin(string location)
+    {
+        if (Protection is null)
+        {
+            return null;
+        }
+
+        var (paths, protecting) = _protectedPaths ??= ProtectedPaths(Protection);
+        var last = location.LastIndexOf('.');
+        var sibling = last < 0 ? null : string.Concat(location.AsSpan(0, last + 1), "_", location.AsSpan(last + 1));
+        foreach (var prefix in (string?[])[location, location + ".", location + "[", sibling, sibling + ".", sibling + "["])
+        {
+            if (prefix is null)
+            {
+                continue;
+            }
+
+            var index = Array.BinarySearch(paths, prefix, StringComparer.Ordinal);
+            index = index < 0 ? ~index : index;
+            if (index < paths.Length && (prefix == location || prefix == sibling ? paths[index] == prefix : paths[index].StartsWith(prefix, StringComparison.Ordinal)))
+            {
+                return protecting[index];
+            }
+        }
+
+        return null;
+    }
+
+    private (string[] Paths, SourceResource[] Protecting) ProtectedPaths(SourceProtection protection)
+    {
+        List<(string Path, SourceResource Protecting)> found = [];
+        foreach (var resource in _resources)
+        {
+            if (protection.Protecting(resource) is { } protecting)
+            {
+                found.Add((resource.ViewPath, protecting));
+            }
+        }
+
+        found.Sort((left, right) => string.CompareOrdinal(left.Path, right.Path));
+        return ([.. found.Select(item => item.Path)], [.. found.Select(item => item.Protecting)]);
+    }
 
     // Charges the copy of a fragment (admission bounds it) as it is measured: one step per JSON value, plus one per
     // additional started KiB of each string. False, reported once, at the first step the budget cannot pay.

@@ -122,6 +122,27 @@ public class ToOpenEhrCoverageTests
     }
 
     [Fact]
+    public void GivenAnUnlabelledEntryWrapperHoldingALabelledResource_WhenItsValueIsConverted_ThenTheConverterNeverReceivesIt()
+    {
+        // The wrapper belongs to the unlabelled Bundle and selecting it looks inside nothing, but its copy would carry the
+        // labelled resource to the converter.
+        var converter = new InboundConverter();
+        var repository = EngineHarness.Load(
+            EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, "Bundle", """
+                - name: "wrapper"
+                  unidirectional: "fhir->openehr"
+                  with: { fhir: "$resource.entry.first()", openehr: "$composition/context/other_context[at0001]/items[at0002]" }
+                """),
+            EngineHarness.Context("start", ["start"], templateId: InboundTemplate.TemplateId));
+
+        var result = new FhirConnectEngine(repository, converter, [InboundTemplate.Template])
+            .ToOpenEhr(InboundHarness.Node(LabelledBundle), InboundTemplate.TemplateId, InboundHarness.Context(InboundTemplate.TemplateId));
+
+        converter.Calls.ShouldBe(0, InboundHarness.Describe(result));
+        ShouldBeWithheldWithoutTheNote(result);
+    }
+
+    [Fact]
     public void GivenAFilterOverALabelledEntry_WhenItSelectsTheUnlabelledEntryWrapper_ThenTheReadFailsClosedAndNoConstantIsWritten()
     {
         ShouldBeWithheldWithoutTheNote(RunBundle("""
