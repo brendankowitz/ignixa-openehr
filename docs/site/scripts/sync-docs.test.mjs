@@ -425,6 +425,8 @@ describe('transformMarkdown frontmatter', () => {
     assert.equal(titleOf(transform('# A<br>B\n')), 'A B');
     assert.equal(titleOf(transform('# A <BR/> B\n')), 'A B');
     assert.equal(titleOf(transform('# A<br class="x" />B\n')), 'A B');
+    // The tag is read by an HTML parser, so a `>` inside a quoted attribute value does not end it.
+    assert.equal(titleOf(transform('# A<br title=">">B\n')), 'A B');
     assert.equal(titleOf(transform('# A<bra>B\n')), 'AB');
   });
 

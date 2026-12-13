@@ -142,8 +142,9 @@ function collectNodes(node, skip, found = []) {
   return found;
 }
 
-// A `<br>` tag in any case, with an optional slash or attributes (`<br>`, `<BR/>`, `<br class="x" />`), not `<bra>`.
-const LINE_BREAK_TAG = /^<br(?:[\t\n\f\r /][^>]*)?>$/i;
+// Whether an inline HTML node is a `<br>` tag in any case, slash or attributes (`<br>`, `<BR/>`, `<br title=">">`), not
+// `<bra>`: an HTML parser reads the tag, so a `>` inside a quoted attribute value does not end it.
+const isLineBreak = (html) => fromHtml(html, { fragment: true }).children.some((n) => n.type === 'element' && n.tagName === 'br');
 
 /**
  * The plain text of a heading: its text and inline-code values in order (as mdast-util-to-string does, but with no
@@ -155,7 +156,7 @@ function plainText(node) {
   const visit = (n) => {
     if (n.type === 'text' || n.type === 'inlineCode') {
       parts.push(n.value);
-    } else if (n.type === 'html' && LINE_BREAK_TAG.test(n.value)) {
+    } else if (n.type === 'html' && isLineBreak(n.value)) {
       parts.push(' ');
     }
     n.children?.forEach(visit);
