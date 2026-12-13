@@ -171,9 +171,14 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   (`The request is not valid.`). A request with both is a request error: its `errors` combine the errors detected
   while planning the commit, request errors first and then content errors, within the
   [error-item limits](/ignixa-openehr/server/errors/#error-items) (the first 100 items and 64 KiB of their text), so
-  request errors can crowd out every content error. A version's errors are prefixed with its `versions[i]` and the
-  contribution audit's with `audit:`; the error for a nil contribution `uid` has no prefix. `signature` and non-empty
-  `attestations` are refused (400).
+  request errors can crowd out every content error. Only the errors found while planning are combined; planning reads
+  nothing from the store and does not include the template check. The template check runs only when planning found no
+  error, and the checks that need the store (such as a uid already used, a stale `preceding_version_uid`, an EHR that
+  is not modifiable or a deleted composition deleted again) only when the template check passes. The first of these
+  that fails is the answer, alone and with its own status (400 for template findings, 409 for a conflict), never merged
+  into a planning 400. A version's errors are prefixed with its `versions[i]` and the contribution audit's with
+  `audit:`; the error for a nil contribution `uid` has no prefix. `signature` and non-empty `attestations` are refused
+  (400).
 - **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
   `archetype_details.template_id` names, which the tenant must have provisioned. Any finding, `unsupported-constraint`
   included, is 422 on a COMPOSITION create or update and 400 in a contribution, and nothing is committed. Findings are
