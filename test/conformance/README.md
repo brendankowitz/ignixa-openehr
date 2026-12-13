@@ -29,9 +29,11 @@ builds the Web project, stages a run directory, starts the server, checks that t
 per top-level CORE suite, stops the server, checks tenant isolation, and writes `docs/conformance-report.json` and
 `docs/conformance-report.md`. The generated reports are not committed automatically.
 
-Exit code: `0` when no test has outcome `fail` and every runner check passed; `1` otherwise; `2` for runner or setup
+Exit code: `0` when no test has outcome `fail` and every runner check passed, in the primary run and every variant
+run; `1` otherwise; `2` for runner or setup
 errors (bootstrap, package install, filesystem or subprocess failures, server did not start, Robot data error, Robot
-results that do not cover exactly the staged tests, incomplete run evidence on `--report-only`, invalid configuration
+results that do not cover exactly the staged tests, incomplete run evidence on `--report-only`, `--variant` without
+`--report-only` or a variant of another server commit, invalid configuration
 or named exceptions, a `--loglevel` above INFO, staged path too long).
 
 | Option | Meaning |
@@ -47,6 +49,7 @@ or named exceptions, a `--loglevel` above INFO, staged path too long).
 | `--no-layout-shim` | Disable adaptation RA-4. |
 | `--keep-work` | Keep the staged `robot/` tree. By default it is deleted after the report is written; `results/` (logs, `output.xml`), `server.log` and `run.json` always stay. |
 | `--report-only <stage dir>` | Rebuild the report from an existing run directory without starting anything. Use it to iterate on named exceptions. |
+| `--variant <run dir>` | Only with `--report-only` (repeatable): add another completed run of the same server commit, for example SQL Server with AQL on, as a labelled variant run; see "Variant runs". |
 | `--loglevel <level>` | Robot log level (default `DEBUG`). Only `TRACE`, `DEBUG` or `INFO` (optionally `LEVEL:DEFAULT`) are accepted; anything above INFO (`WARN`, `ERROR`, `NONE`) stops the run with exit code 2, because vacuous-pass detection and the tenant evidence read messages Robot records only at INFO or lower. |
 | `--config <file>` | Alternative runner configuration (default `conformance.json`). |
 
@@ -221,6 +224,27 @@ the transitive dependencies those libraries (and pytest, for the runner's own te
   `--report-only` exits 2 with "run metadata predates schema 1.1; re-run the suite".
 - `.work/<run-id>/results/<suite>/log.html` (and `report.html`, `output.xml`): Robot's own logs, which are **not**
   sanitised and can contain request and response bodies. They stay under `.work/`, which is git-ignored.
+
+### Variant runs
+
+One report can carry the same server commit tested under other configurations:
+
+```powershell
+python test/conformance/run_cnf.py --report-only test/conformance/.work/<in-memory run> --variant test/conformance/.work/<sql server run>
+```
+
+- `--variant` is valid only with `--report-only` (otherwise exit 2) and can be repeated; the `--report-only` directory
+  is the primary run, which the report's existing keys describe as before.
+- Each variant directory is validated exactly like the primary one (run.json schema 1.1, recorded inventory against
+  its `output.xml`, runner checks) and classified with the same `named-exceptions.json`, before anything is written.
+  Its server commit must equal the primary's, ignoring a `-dirty` suffix; otherwise exit 2.
+- The JSON gets an additive top-level `variants` array (only when `--variant` is given; every other key and
+  `schemaVersion` `1.0` are unchanged). Each entry: `label` (`"<storage>, AQL <on|off>"`), `server` (same shape as the
+  top-level `server`), `summary` (same keys), `runnerChecks`, `identicalOutcomes`, and `differingTests` (`id`,
+  `primary`, `variant` outcome per test id that differs; `null` when the test is absent from that run).
+- The Markdown gets a "Variant runs" section per variant: its configuration, runner checks and summary, then
+  "Outcomes identical to the primary run." or the table of differing tests.
+- Exit code `1` also when any variant has a test with outcome `fail` or a runner check that did not pass.
 
 ## Named exceptions
 

@@ -341,6 +341,15 @@ def test_given_report_when_rendered_then_markdown_has_title_note_and_escaped_cel
     assert "\r" not in markdown
 
 
+@pytest.mark.parametrize(("aql", "text"), [(False, "- AQL: disabled"), (True, "- AQL: enabled")])
+def test_given_report_when_rendered_then_metadata_states_tenancy_base_url_authentication_and_aql(aql, text):
+    markdown = render_markdown(assemble_report(report_input(aql_enabled=aql), []))
+
+    assert "- Tenancy: MultiTenant, base URL template `/tenant/{tenantId}/openehr/v1`" in markdown
+    assert "- Authentication: LocalDemo" in markdown
+    assert text in markdown
+
+
 def test_given_named_exception_without_tests_when_rendered_then_it_applies_to_the_whole_run():
     exceptions = [named("NE-011", (), category="sut-configuration", title="Config deviation")]
     report = assemble_report(report_input(), exceptions)

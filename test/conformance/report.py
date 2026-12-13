@@ -233,6 +233,47 @@ def serialise_json(report: dict) -> str:
     return json.dumps(report, indent=2, ensure_ascii=False) + "\n"
 
 
+def variant_entry(primary: dict, variant: dict) -> dict:
+    """The `variants` entry for `variant`, a report of the same server build under another configuration (storage,
+    AQL), compared with `primary` per test id. A test present in only one run differs, with null on the other side.
+
+    Raises ConformanceError when the server commits differ (ignoring a `-dirty` suffix): outcomes of two builds are
+    not comparable.
+    """
+    if _clean_commit(primary) != _clean_commit(variant):
+        raise ConformanceError(
+            f"Variant server commit {variant['server']['commit']} differs from the primary run's "
+            f"{primary['server']['commit']}; a variant must test the same server commit."
+        )
+    primary_outcomes, variant_outcomes = _outcomes(primary), _outcomes(variant)
+    differing = [
+        {"id": test_id, "primary": primary_outcomes.get(test_id), "variant": variant_outcomes.get(test_id)}
+        for test_id in sorted(primary_outcomes.keys() | variant_outcomes.keys())
+        if primary_outcomes.get(test_id) != variant_outcomes.get(test_id)
+    ]
+    return {
+        "label": f"{variant['server']['storage']}, AQL {'on' if variant['server']['aqlEnabled'] else 'off'}",
+        "server": variant["server"],
+        "summary": variant["summary"],
+        "runnerChecks": variant["runnerChecks"],
+        "identicalOutcomes": not differing,
+        "differingTests": differing,
+    }
+
+
+def with_variants(report: dict, variants: list[dict]) -> dict:
+    """The report with an additive top-level `variants` array; unchanged when there are none."""
+    return {**report, "variants": variants} if variants else report
+
+
+def _clean_commit(report: dict) -> str:
+    return report["server"]["commit"].removesuffix("-dirty")
+
+
+def _outcomes(report: dict) -> dict[str, str]:
+    return {test["id"]: test["outcome"] for suite in report["suites"] for test in suite["tests"]}
+
+
 def render_markdown(report: dict) -> str:
     lines = [
         "# openEHR CNF conformance report",
@@ -243,6 +284,7 @@ def render_markdown(report: dict) -> str:
         *_metadata_lines(report),
         *_summary_lines(report),
         *_runner_check_lines(report["runnerChecks"]),
+        *_variant_lines(report.get("variants", [])),
         *_adaptation_lines(report["runner"]["adaptations"]),
         *_named_exception_lines(report["namedExceptions"]),
     ]
@@ -341,16 +383,24 @@ def _table(header: list[str], rows: list[list[object]]) -> list[str]:
 
 
 def _metadata_lines(report: dict) -> list[str]:
-    compatibility = report["server"]["compatibility"]
+    server = report["server"]
+    compatibility = server["compatibility"]
     compat_text = ", ".join(f"`{key}={value}`" for key, value in compatibility.items()) or "none"
     return [
         f"- CNF commit: `{report['cnf']['commit']}` ({report['cnf']['repository']}, profile {report['cnf']['profile']})",
-        f"- Server commit: `{report['server']['commit']}`",
-        f"- Storage: {report['server']['storage']}",
+        f"- Server commit: `{server['commit']}`",
+        f"- Storage: {server['storage']}",
+        f"- Tenancy: {server['tenancyMode']}, base URL template `{server['baseUrlTemplate']}`",
+        f"- Authentication: {server['authentication']}",
+        f"- AQL: {_aql_text(server)}",
         f"- Compatibility settings: {compat_text}",
         f"- Generated: {report['generatedAt']}",
         "",
     ]
+
+
+def _aql_text(server: dict) -> str:
+    return "enabled" if server["aqlEnabled"] else "disabled"
 
 
 def _summary_lines(report: dict) -> list[str]:
@@ -366,6 +416,34 @@ def _summary_columns(summary: dict) -> list[int]:
 def _runner_check_lines(checks: list[dict]) -> list[str]:
     rows = [[check["id"], check["status"], check["detail"]] for check in checks]
     return ["## Runner checks", "", *_table(["Check", "Status", "Detail"], rows)]
+
+
+def _variant_lines(variants: list[dict]) -> list[str]:
+    if not variants:
+        return []
+    lines = ["## Variant runs", "", "The same server commit, run again under another configuration.", ""]
+    for variant in variants:
+        server = variant["server"]
+        compat = ", ".join(f"`{key}={value}`" for key, value in server["compatibility"].items()) or "none"
+        checks = ", ".join(f"{check['id']} {check['status']}" for check in variant["runnerChecks"])
+        lines += [
+            f"### {variant['label']}",
+            "",
+            f"- Storage: {server['storage']}; AQL: {_aql_text(server)}; compatibility settings: {compat}",
+            f"- Runner checks: {checks}",
+            "",
+            *_table(["Total", "Pass", "Named exception", "Skip", "Fail"], [_summary_columns(variant["summary"])]),
+        ]
+        if variant["identicalOutcomes"]:
+            lines += ["Outcomes identical to the primary run.", ""]
+        else:
+            rows = [[f"`{test['id']}`", test["primary"] or "not run", test["variant"] or "not run"] for test in variant["differingTests"]]
+            lines += [
+                f"Outcomes differing from the primary run: {len(rows)}",
+                "",
+                *_table(["Test", "Primary", "Variant"], rows),
+            ]
+    return lines
 
 
 def _adaptation_lines(adaptations: list[dict]) -> list[str]:

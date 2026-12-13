@@ -17,7 +17,16 @@ from conformance_config import RunnerConfig, apply_overrides, build_server_envir
 from errors import ConformanceError
 from layout_shim import ShimPlan, apply_layout_shim, plan_layout_shim
 from named_exceptions import NamedException, exception_tests_not_run, load_named_exceptions
-from report import CollectedTest, ReportInput, assemble_report, collect_tests, count_withheld, write_reports
+from report import (
+    CollectedTest,
+    ReportInput,
+    assemble_report,
+    collect_tests,
+    count_withheld,
+    variant_entry,
+    with_variants,
+    write_reports,
+)
 from robot_runner import check_log_level, compare_test_ids, results_dir, run_suite
 from run_metadata import build_run_metadata, load_run_metadata, report_input_from_metadata, suite_ids
 from runner_checks import check_tenant_zero_unreachable, check_tenants_empty
@@ -42,8 +51,15 @@ _TOP_MESSAGES = 5
 
 
 def execute(args: argparse.Namespace) -> int:
-    """Run (or, with --report-only, re-report) and return the process exit code; ConformanceError means exit 2."""
+    """Run (or, with --report-only, re-report) and return the process exit code; ConformanceError means exit 2.
+
+    With --variant (only with --report-only), each variant run directory is validated like the primary one and
+    classified with the same named exceptions, all before any report is written; a failing outcome or runner check
+    in a variant also makes the exit code 1.
+    """
     check_log_level(args.loglevel)
+    if args.variant and not args.report_only:
+        raise ConformanceError("--variant is valid only together with --report-only <primary run directory>.")
     config = _effective_config(args)
     exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions)
     if args.report_only:
@@ -51,13 +67,25 @@ def execute(args: argparse.Namespace) -> int:
     else:
         stage = _run(config, set(_select_suites(config, args.suite)), args)
     metadata = load_run_metadata(stage / RUN_METADATA)
-    report = _build_report(config, metadata, stage, exceptions)
+    primary = _build_report(config, metadata, stage, exceptions)
+    variants = [variant_entry(primary, _variant_report(config, Path(path), exceptions)) for path in args.variant]
+    report = with_variants(primary, variants)
     write_reports(report, REPO_ROOT / config.report_json, REPO_ROOT / config.report_markdown)
     _print_summary(report, stage, REPO_ROOT / config.report_json, exceptions, set(suite_ids(metadata)))
     if not args.report_only and not args.keep_work:
         shutil.rmtree(stage / "robot")
-    failed = report["summary"]["failed"] > 0 or any(check["status"] != "PASS" for check in report["runnerChecks"])
+    failed = any(_failed(result) for result in (report, *variants))
     return EXIT_TEST_FAILURES if failed else EXIT_OK
+
+
+def _variant_report(config: RunnerConfig, path: Path, exceptions: list[NamedException]) -> dict:
+    stage = path.resolve()
+    return _build_report(config, load_run_metadata(stage / RUN_METADATA), stage, exceptions)
+
+
+def _failed(result: dict) -> bool:
+    """A report or variant entry fails when a test has outcome `fail` or a runner check did not pass."""
+    return result["summary"]["failed"] > 0 or any(check["status"] != "PASS" for check in result["runnerChecks"])
 
 
 def _effective_config(args: argparse.Namespace) -> RunnerConfig:
@@ -272,6 +300,14 @@ def _print_summary(
     for exception in report["namedExceptions"]:
         for test in exception.get("staleTests", []):
             _announce(f"warning: {exception['id']} lists a test that now passes (stale): {test}")
+    for variant in report.get("variants", []):
+        checks = ", ".join(f"{check['id']} {check['status']}" for check in variant["runnerChecks"])
+        comparison = (
+            "outcomes identical to the primary run"
+            if variant["identicalOutcomes"]
+            else f"{len(variant['differingTests'])} test outcome(s) differ from the primary run"
+        )
+        _announce(f"variant {variant['label']}: {_counts(variant['summary'])}; {checks}; {comparison}")
     _announce(f"Report: {json_path}")
     _announce(f"Logs: {stage / 'results'}")
 

@@ -38,6 +38,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--no-layout-shim", action="store_true", help="disable adaptation RA-4")
     parser.add_argument("--keep-work", action="store_true", help="keep the staged robot tree under .work/<run-id>")
     parser.add_argument("--report-only", metavar="STAGE_DIR", help="rebuild the report from an existing run directory")
+    parser.add_argument(
+        "--variant", action="append", default=[], metavar="RUN_DIR",
+        help="with --report-only: add this run directory as a labelled variant run (repeatable)",
+    )
     parser.add_argument("--loglevel", default="DEBUG", help="Robot log level (default DEBUG)")
     return parser.parse_args(argv)
 
