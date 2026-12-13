@@ -463,13 +463,13 @@ Each limit is charged before the work it bounds. The first value past it is refu
 | Source size | 4 MiB as written | `input-limit` error at `Resource`; nothing is read |
 | Nesting | 64 JSON containers, the root included | `input-limit` error at `Resource`; nothing is read |
 | JSON values visited | 65,536 (root, member values, array items) | `input-limit` error at the root; nothing is read |
-| Resources besides the root | 1,024 (entries of every Bundle, contained, embedded) | `input-limit` error at the holding element (`Bundle.entry`); nothing is read |
+| Entries and resources besides the root | 1,024: every `Bundle.entry` of every Bundle (charged before the entry is admitted, whether or not it has a resource, so a request-only entry counts too) and every contained or embedded resource; an entry's own resource takes its entry's slot | `input-limit` error at the holding element (`Bundle.entry`); nothing is read |
 | Contained resources of one resource | 256 | `input-limit` at `….contained`; that resource is not read |
 | Reference resolutions | 4,096 per call, misses included | one `mapping-limit`; no later reference resolves |
 | Active reference hops | 32 | `mapping-limit`; that reference is not followed |
 | Matches of one read | 1,024 | `mapping-limit`; that read selects nothing |
 | FHIRPath work | 250,000 steps per call: one per evaluated node plus one per result, and one per request for an element's children plus one per child, charged before the evaluator gets them (so a comparison of complex operands, which the evaluator makes child by child, is metered too) | one `mapping-limit`; no later read runs |
 | Mapping FHIR path | 4,096 characters, 64 steps, parentheses 64 deep | `fhir-path`; the read is not made |
-| Issues listed | 256, the last slot saying more were found (`input-limit`) | the fidelity still counts every issue |
+| Issues listed | 256: 254 issues, then one summary saying more were found (`input-limit`), and one slot kept for the first limit failure (`input-limit` or `mapping-limit`) found once the others are full, so a flood of earlier issues never hides it | the fidelity still counts every issue |
 
 New issue codes: `input-limit` and `mapping-limit`.

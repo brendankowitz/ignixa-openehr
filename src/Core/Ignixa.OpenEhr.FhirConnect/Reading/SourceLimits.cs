@@ -49,6 +49,9 @@ internal static class SourceLimits
     /// <summary>The most expression nodes, and the deepest parenthesis nesting, of a mapping FHIRPath read.</summary>
     public const int MaxExpressionNodes = 64;
 
-    /// <summary>The most issues one read lists; the last slot is reserved for saying that more were found.</summary>
+    /// <summary>
+    /// The most issues one read lists. Two slots are reserved: the summary saying that more were found, and the first
+    /// limit failure found once the others are full.
+    /// </summary>
     public const int MaxIssues = 256;
 }

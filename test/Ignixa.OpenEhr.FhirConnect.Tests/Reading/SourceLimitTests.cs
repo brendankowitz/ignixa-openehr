@@ -242,9 +242,9 @@ public class SourceLimitTests
     }
 
     [Theory]
+    [InlineData(253, 254)]
     [InlineData(254, 255)]
-    [InlineData(255, 256)]
-    [InlineData(300, 256)]
+    [InlineData(300, 255)]
     public void GivenMoreIssuesThanAreListed_WhenRead_ThenTheLastSlotSaysSoAndFidelityStillCountsThem(int unknown, int listed)
     {
         var json = new JsonObject { ["resourceType"] = "Patient" };
@@ -256,11 +256,54 @@ public class SourceLimitTests
         json["_active"] = 5; // A malformed element after the unknown members: counted Unmapped even when not listed.
         var source = SourceFixture.Read(json);
 
+        // 254 issues are listed, then the summary; the 256th slot is kept for a limit failure.
         source.Issues.Count.ShouldBe(listed);
-        source.Issues.Take(255).ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.InvalidValue);
-        source.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.InputLimit).ShouldBe(unknown + 1 > 255 ? 1 : 0);
+        source.Issues.Take(254).ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.InvalidValue);
+        source.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.InputLimit).ShouldBe(unknown + 1 > 254 ? 1 : 0);
         source.Fidelity.ShouldBe(Fidelity.Unmapped);
         source.Entries.ShouldHaveSingleItem();
+    }
+
+    [Theory]
+    [InlineData(1_024, true)]
+    [InlineData(1_025, false)]
+    public void GivenRequestOnlyEntriesAroundTenTwentyFour_WhenRead_ThenEachEntryTakesASlotAndOnlyMoreAreRejected(int entries, bool read)
+    {
+        var list = Enumerable.Range(0, entries).Select(_ => """{"request":{"method":"GET","url":"Patient/p"}}""");
+        var source = SourceFixture.Read("""{"resourceType":"Bundle","type":"batch","entry":[""" + string.Join(",", list) + "]}");
+
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
+        source.Select("entry").Count.ShouldBe(read ? entries : 0);
+    }
+
+    [Fact]
+    public void GivenEntriesOfNestedBundles_WhenCounted_ThenTheyShareTheOneLimit()
+    {
+        // 2 outer entries, each a Bundle of 511 request-only entries: 1,024 slots, then one more.
+        var inner = """{"resourceType":"Bundle","type":"batch","entry":[""" + string.Join(",", Enumerable.Repeat("""{"request":{"method":"GET","url":"Patient/p"}}""", 511)) + "]}";
+        var source = SourceFixture.Read("""{"resourceType":"Bundle","type":"collection","entry":[{"resource":""" + inner + "},{\"resource\":" + inner + "},{\"request\":{\"method\":\"GET\",\"url\":\"Patient/p\"}}]}");
+
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
+    }
+
+    [Fact]
+    public void GivenAFloodOfIssuesBeforeTheEntryLimit_WhenRead_ThenThePositionedLimitIssueIsStillListed()
+    {
+        var json = new JsonObject { ["resourceType"] = "Bundle", ["type"] = "batch" };
+        for (var i = 0; i < 255; i++)
+        {
+            json["x" + i] = i;
+        }
+
+        json["entry"] = new JsonArray([.. Enumerable.Range(0, 1_025).Select(_ => (JsonNode)new JsonObject { ["request"] = new JsonObject { ["method"] = "GET", ["url"] = "Patient/p" } })]);
+        var source = SourceFixture.Read(json);
+
+        source.Issues.Count.ShouldBe(256);
+        source.Issues.Take(254).ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.InvalidValue);
+        source.Codes()[254].ShouldBe((FhirConnectIssueCodes.InputLimit, null)); // The summary.
+        var limit = source.Issues[255];
+        (limit.Code, limit.FhirPath, limit.Severity).ShouldBe((FhirConnectIssueCodes.InputLimit, "Bundle.entry", FhirConnectIssueSeverity.Error));
+        source.Entries.ShouldBeEmpty();
     }
 
     private static string Given(int strings) =>

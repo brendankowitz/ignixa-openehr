@@ -10,8 +10,10 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// <summary>
 /// The issues of one source read, in the order they were found, and the worst fidelity they imply. Every message is a
 /// fixed text and every path is built from R4 schema names and numeric indices, so no supplied text reaches them. At
-/// most <see cref="SourceLimits.MaxIssues"/> are listed: the last slot says that more were found, and the fidelity
-/// still counts every issue, listed or not. A fatal issue is always listed.
+/// most <see cref="SourceLimits.MaxIssues"/> are listed: two slots are reserved, one for the summary saying that more
+/// were found and one for the first limit failure (<c>input-limit</c> or <c>mapping-limit</c>) found once the others
+/// are full, so a flood of earlier issues never hides why the source or a read was refused. The fidelity still counts
+/// every issue, listed or not. A fatal issue is always listed.
 /// </summary>
 /// <remarks>Owned by one conversion; not thread-safe.</remarks>
 internal sealed class SourceDiagnostics
@@ -20,6 +22,7 @@ internal sealed class SourceDiagnostics
 
     private readonly List<FhirConnectIssue> _issues = [];
     private bool _truncated;
+    private bool _limitReserveUsed;
 
     public IReadOnlyList<FhirConnectIssue> Issues => _issues;
 
@@ -34,16 +37,23 @@ internal sealed class SourceDiagnostics
         HasFatal |= severity == FhirConnectIssueSeverity.Fatal;
         fidelity = severity == FhirConnectIssueSeverity.Fatal ? Fidelity.Unmapped : fidelity;
         Fidelity = (Fidelity)Math.Max((int)Fidelity, (int)(fidelity == Fidelity.Lossless ? Fidelity.Lossy : fidelity));
-        if (_truncated && severity != FhirConnectIssueSeverity.Fatal)
+        var full = _truncated || _issues.Count >= SourceLimits.MaxIssues - 2;
+        if (full && severity != FhirConnectIssueSeverity.Fatal)
         {
-            return;
-        }
+            if (!_limitReserveUsed && code is FhirConnectIssueCodes.InputLimit or FhirConnectIssueCodes.MappingLimit)
+            {
+                _limitReserveUsed = true;
+            }
+            else
+            {
+                if (!_truncated)
+                {
+                    _truncated = true;
+                    _issues.Add(new FhirConnectIssue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InputLimit, TruncatedMessage, string.Empty, 0, 0, string.Empty));
+                }
 
-        if (_issues.Count == SourceLimits.MaxIssues - 1 && severity != FhirConnectIssueSeverity.Fatal)
-        {
-            _truncated = true;
-            _issues.Add(new FhirConnectIssue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InputLimit, TruncatedMessage, string.Empty, 0, 0, string.Empty));
-            return;
+                return;
+            }
         }
 
         _issues.Add(new FhirConnectIssue(

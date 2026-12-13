@@ -51,8 +51,8 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
     /// <summary>
     /// Admits the root of the source. Past <see cref="SourceLimits.MaxNodes"/> visited values or
-    /// <see cref="SourceLimits.MaxResources"/> resources besides the root, admission stops at once: an index of only
-    /// part of the source is never consulted, so nothing is read, and one <c>input-limit</c> error is reported.
+    /// <see cref="SourceLimits.MaxResources"/> entries and resources besides the root, admission stops at once: an index
+    /// of only part of the source is never consulted, so nothing is read, and one <c>input-limit</c> error is reported.
     /// </summary>
     public SourceResource? AdmitRoot(JsonObject json, string viewPath, string failurePath)
     {
@@ -81,9 +81,10 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
     /// <summary>
     /// Admits the resource <paramref name="input"/> found at <paramref name="viewPath"/>. Returns null when it is not read;
     /// the issue is then reported at <paramref name="failurePath"/> (the root of the source, whose type may be unknown,
-    /// is reported as <c>Resource</c>).
+    /// is reported as <c>Resource</c>). A resource besides the root takes a slot of <see cref="SourceLimits.MaxResources"/>,
+    /// unless its Bundle entry already took one (<paramref name="slotCharged"/>).
     /// </summary>
-    private SourceResource? AdmitResource(JsonNode? input, string viewPath, string failurePath, bool isRoot = false)
+    private SourceResource? AdmitResource(JsonNode? input, string viewPath, string failurePath, bool isRoot = false, bool slotCharged = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (Exceeded)
@@ -97,9 +98,8 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             return null;
         }
 
-        if (!isRoot && ++_resourceCount > SourceLimits.MaxResources)
+        if (!isRoot && !slotCharged && !ChargeSlot(viewPath))
         {
-            _limit ??= (ResourceSlot(viewPath), $"the source has more than {SourceLimits.MaxResources} resources besides its root, so none of it is read");
             return null;
         }
 
@@ -249,7 +249,11 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         {
             var itemPath = SourcePath.Child(path, element.Name, i);
             var parts = frame.Parts.Count;
-            if (!Charge() || items[i] is not JsonObject item || AdmitObject(item, childDefinition, itemPath, frame) is not { } admittedItem)
+
+            // Every entry takes a slot before it is admitted, whether or not it has a resource (a request-only entry too),
+            // in this Bundle and every Bundle nested in it.
+            if ((entries is not null && !ChargeSlot(itemPath)) || !Charge() || items[i] is not JsonObject item
+                || AdmitObject(item, childDefinition, itemPath, frame) is not { } admittedItem)
             {
                 return false;
             }
@@ -385,7 +389,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         {
             // A Bundle entry or an embedded resource (Parameters.parameter.resource): one that is not read is left out,
             // and its own issue says why.
-            if (AdmitResource(value, path, SourcePath.ForDiagnostics(path, bareType)) is { } single)
+            if (AdmitResource(value, path, SourcePath.ForDiagnostics(path, bareType), slotCharged: role == SourceResourceRole.Entry) is { } single)
             {
                 snapshot[key] = single.Json;
                 frame.Parts.Add((single, role));
@@ -444,6 +448,18 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         }
 
         return !Exceeded;
+    }
+
+    // Takes one of the resource slots (a Bundle entry, or a contained or embedded resource); false once they are spent.
+    private bool ChargeSlot(string viewPath)
+    {
+        if (++_resourceCount > SourceLimits.MaxResources)
+        {
+            _limit ??= (ResourceSlot(viewPath), $"the source has more than {SourceLimits.MaxResources} entries and resources besides its root, so none of it is read");
+            return false;
+        }
+
+        return true;
     }
 
     // The element holding the resource at a view path, without its index: Bundle.entry, Observation.contained.
