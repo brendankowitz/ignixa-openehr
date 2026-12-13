@@ -404,6 +404,7 @@ describe('summarizeReport flags, without failing,', () => {
       r.suites[1].summary.failed += 1;
       r.summary.passed -= 1;
       r.summary.failed += 1;
+      delete r.variants; // the variant's identical outcomes would no longer hold
     });
     assert.deepEqual(summarizeReport(report).problems, ['1 test failed without a named exception']);
   });
@@ -422,16 +423,92 @@ describe('summarizeReport flags, without failing,', () => {
   it('a variant with failed tests', () => {
     const report = mutated((r) => {
       const v = r.variants[0];
-      v.summary.passed -= 2;
+      const passing = r.suites[1].tests.find((t) => t.outcome === 'pass');
+      // One test passes in the primary run and fails here; one ran only here, and failed.
+      v.summary.total += 1;
+      v.summary.passed -= 1;
       v.summary.failed += 2;
       v.identicalOutcomes = false;
       v.differingTests = [
-        { id: 'a', primary: 'pass', variant: 'fail' },
-        { id: 'b', primary: null, variant: 'fail' },
+        { id: passing.id, primary: 'pass', variant: 'fail' },
+        { id: 'I_EHR_SERVICE/new/I_EHR_SERVICE.new.robot::Only in the variant', primary: null, variant: 'fail' },
       ];
     });
     const summary = summarizeReport(report);
     assert.deepEqual(summary.problems, [`variant "${report.variants[0].label}": 2 tests failed without a named exception`]);
     assert.deepEqual(summary.variants[0].differingTests, report.variants[0].differingTests);
+  });
+});
+
+describe('summarizeReport checks each variant against the primary run', () => {
+  const rejects = (mutate, pattern) => assert.throws(() => summarizeReport(mutated(mutate)), pattern);
+  const passingId = (r) => r.suites[1].tests.find((t) => t.outcome === 'pass').id;
+
+  it('rejects a variant that claims identical outcomes although its summary differs', () => {
+    rejects((r) => {
+      r.variants[0].summary.passed -= 1;
+      r.variants[0].summary.failed += 1;
+    }, /variants\[0\]\.summary\.passed is 136 but the primary outcomes with differingTests applied is 137/);
+  });
+
+  it('rejects a dirty server build, in the variant or the primary run', () => {
+    rejects((r) => (r.variants[0].server.commit += '-dirty'), /variants\[0\]: variant comparison requires clean server builds/);
+    rejects((r) => {
+      r.server.commit += '-dirty';
+      r.variants[0].server.commit += '-dirty';
+    }, /variants\[0\]: variant comparison requires clean server builds/);
+  });
+
+  it('rejects another server commit', () => {
+    rejects((r) => (r.variants[0].server.commit = 'f'.repeat(64)), /variants\[0\]\.server\.commit "f+" differs from the primary run's/);
+  });
+
+  it('rejects another CNF repository, commit or profile, but not another vendor path', () => {
+    for (const key of ['repository', 'commit', 'profile']) {
+      rejects((r) => (r.variants[0].cnf[key] += 'x'), new RegExp(`variants\\[0\\]\\.cnf\\.${key} .* differs from the primary run's`));
+    }
+    assert.doesNotThrow(() => summarizeReport(mutated((r) => (r.variants[0].cnf.vendorPath = 'vendor/elsewhere'))));
+  });
+
+  it('rejects a differing test listed twice, or whose outcomes do not differ', () => {
+    rejects((r) => {
+      const id = passingId(r);
+      Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id, primary: 'pass', variant: 'fail' }, { id, primary: 'pass', variant: 'fail' }] });
+    }, /duplicate variants\[0\]\.differingTests id/);
+    rejects((r) => {
+      Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: passingId(r), primary: 'pass', variant: 'pass' }] });
+    }, /variants\[0\]\.differingTests\[0\] has the same outcome "pass" in both runs/);
+  });
+
+  it("rejects a primary side that is not the primary run's outcome", () => {
+    rejects((r) => {
+      Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: passingId(r), primary: 'skip', variant: 'fail' }] });
+      r.variants[0].summary.passed -= 1;
+      r.variants[0].summary.failed += 1;
+    }, /variants\[0\]\.differingTests\[0\]\.primary is "skip" but the primary run's outcome is "pass"/);
+    rejects((r) => {
+      Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: passingId(r), primary: null, variant: 'fail' }] });
+    }, /variants\[0\]\.differingTests\[0\]\.primary is null but the primary run's outcome is "pass"/);
+    rejects((r) => {
+      Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: 'I_EHR_SERVICE/x.robot::Absent', primary: 'pass', variant: null }] });
+    }, /variants\[0\]\.differingTests\[0\]\.primary is "pass" but the primary run's outcome is null/);
+  });
+
+  it('rejects deltas that do not reproduce the variant summary', () => {
+    rejects((r) => {
+      Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: passingId(r), primary: 'pass', variant: 'fail' }] });
+    }, /variants\[0\]\.summary\.passed is 137 but the primary outcomes with differingTests applied is 136/);
+  });
+
+  it('accepts a variant in which a test did not run', () => {
+    const summary = summarizeReport(
+      mutated((r) => {
+        Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: passingId(r), primary: 'pass', variant: null }] });
+        r.variants[0].summary.total -= 1;
+        r.variants[0].summary.passed -= 1;
+      }),
+    );
+    assert.equal(summary.variants[0].differingTests[0].variant, null);
+    assert.deepEqual(summary.problems, []);
   });
 });

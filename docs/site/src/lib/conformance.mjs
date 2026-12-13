@@ -335,12 +335,33 @@ function readSuite(value, index) {
   return { id, title: requireString(value.title, `${where}.title`), summary, tests };
 }
 
-function readVariant(value, index, primaryConfiguration) {
+/** What makes two runs comparable (report.py, variant_entry): the CNF suite that ran, beside the clean server commit. */
+const CNF_IDENTITY = ['repository', 'commit', 'profile'];
+const DIRTY_SUFFIX = '-dirty';
+
+/**
+ * A variant run, checked against the primary run as the runner builds it: both server builds clean and the same commit,
+ * the same CNF repository, commit and profile, and `differingTests` a list of genuine, unique deltas whose `primary`
+ * side is the primary run's outcome (null when the test did not run there). The variant has no per-test list, so its
+ * summary must equal the primary run's outcomes with every delta applied.
+ */
+function readVariant(value, index, primary) {
   const where = `variants[${index}]`;
   requireObject(value, where);
   const label = requireString(value.label, `${where}.label`);
   const server = readServer(value.server, `${where}.server`);
   const cnf = readCnf(value.cnf, `${where}.cnf`);
+  if ([primary.server.commit, server.commit].some((commit) => commit.endsWith(DIRTY_SUFFIX))) {
+    fail(`${where}: variant comparison requires clean server builds (primary ${primary.server.commit}, variant ${server.commit})`);
+  }
+  if (server.commit !== primary.server.commit) {
+    fail(`${where}.server.commit ${show(server.commit)} differs from the primary run's ${show(primary.server.commit)}`);
+  }
+  for (const key of CNF_IDENTITY) {
+    if (cnf[key] !== primary.cnf[key]) {
+      fail(`${where}.cnf.${key} ${show(cnf[key])} differs from the primary run's ${show(primary.cnf[key])}`);
+    }
+  }
   const identicalOutcomes = requireBoolean(value.identicalOutcomes, `${where}.identicalOutcomes`);
   const differingTests = requireArray(value.differingTests, `${where}.differingTests`).map((test, i) => {
     const at = `${where}.differingTests[${i}]`;
@@ -351,10 +372,26 @@ function readVariant(value, index, primaryConfiguration) {
   if (identicalOutcomes !== (differingTests.length === 0)) {
     fail(`${where}.identicalOutcomes is ${identicalOutcomes} but differingTests lists ${differingTests.length} test(s)`);
   }
+  requireUnique(differingTests.map((test) => test.id), `${where}.differingTests id`);
+  const outcomes = new Map(primary.outcomes);
+  differingTests.forEach((test, i) => {
+    const at = `${where}.differingTests[${i}]`;
+    if (test.primary === test.variant) {
+      fail(`${at} has the same outcome ${show(test.primary)} in both runs`);
+    }
+    const primaryOutcome = primary.outcomes.get(test.id) ?? null;
+    if (test.primary !== primaryOutcome) {
+      fail(`${at}.primary is ${show(test.primary)} but the primary run's outcome is ${show(primaryOutcome)}`);
+    }
+    if (test.variant === null) outcomes.delete(test.id);
+    else outcomes.set(test.id, test.variant);
+  });
+  const summary = readSummary(value.summary, `${where}.summary`);
+  requireSameSummary(summary, countOutcomes([...outcomes.values()]), `${where}.summary`, 'primary outcomes with differingTests applied');
   return {
     label,
-    differences: configurationDifferences(primaryConfiguration, configurationRows(cnf, server)),
-    summary: readSummary(value.summary, `${where}.summary`),
+    differences: configurationDifferences(primary.configuration, configurationRows(cnf, server)),
+    summary,
     runnerChecks: readRunnerChecks(value.runnerChecks, `${where}.runnerChecks`),
     identicalOutcomes,
     differingTests,
@@ -376,7 +413,8 @@ const runProblems = ({ summary, runnerChecks }, prefix = '') => [
  * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome,
  *   category, approval, runner check or status, a summary that does not add up or does not match the tests, a
  *   duplicate suite, test or named exception id, a test id outside its suite, or named exceptions that disagree with
- *   the tests' outcomes and exceptionIds under the runner's rules (see checkNamedExceptions)
+ *   the tests' outcomes and exceptionIds under the runner's rules (see checkNamedExceptions), or a variant that is not
+ *   comparable with the primary run or whose outcomes do not follow from it (see readVariant)
  */
 export function summarizeReport(report) {
   requireObject(report, 'report');
@@ -403,7 +441,8 @@ export function summarizeReport(report) {
   const runnerChecks = readRunnerChecks(report.runnerChecks, 'runnerChecks');
 
   const configuration = configurationRows(cnf, server);
-  const variants = optional(report.variants, requireArray, 'variants')?.map((v, i) => readVariant(v, i, configuration)) ?? [];
+  const primary = { cnf, server, configuration, outcomes: new Map(suites.flatMap((s) => s.tests.map((t) => [t.id, t.outcome]))) };
+  const variants = optional(report.variants, requireArray, 'variants')?.map((v, i) => readVariant(v, i, primary)) ?? [];
 
   return {
     generatedAt,
