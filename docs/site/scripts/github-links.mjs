@@ -3,46 +3,79 @@
 // only surface as a 404 on GitHub.
 import { fromHtml } from 'hast-util-from-html';
 
-const REPO_LINK = /^https:\/\/github\.com\/brendankowitz\/ignixa-openehr\/(blob|tree|edit)\/main\/(.*)$/;
-const RAW_LINK = /^https:\/\/raw\.githubusercontent\.com\/brendankowitz\/ignixa-openehr\/main\/(.*)$/;
+const OWNER = 'brendankowitz';
+const REPOSITORY = 'ignixa-openehr';
+const BRANCH = 'main';
+/** The github.com routes that show or serve a file or directory of a branch: /{owner}/{repo}/{route}/main/{path}. */
+const GITHUB_ROUTES = ['blob', 'tree', 'edit', 'raw'];
 const URL_PROPERTIES = ['href', 'src'];
+// What a browser strips from a URL attribute before parsing it (HTML "ASCII whitespace").
+const ASCII_WHITESPACE_AROUND = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
 
-/** The repository path of a link's URL path: `#anchor` and `?query` stripped, percent-escapes decoded; undefined if an escape is invalid. */
-function repoPath(rawPath, kind) {
-  const suffixAt = rawPath.search(/[?#]/);
-  let encoded = suffixAt === -1 ? rawPath : rawPath.slice(0, suffixAt);
-  if (kind === 'tree') {
-    encoded = encoded.replace(/\/$/, '');
-  }
-  if (encoded === '' && kind === 'tree') {
+/** The repository path from the URL path segments after the branch, percent-escapes decoded; undefined if an escape is invalid. */
+function repoPath(segments, kind) {
+  const parts = kind === 'tree' && segments.at(-1) === '' ? segments.slice(0, -1) : segments;
+  if (parts.length === 0 && kind === 'tree') {
     return '.';
   }
   try {
-    return encoded.split('/').map(decodeURIComponent).join('/');
+    return parts.map(decodeURIComponent).join('/');
   } catch {
     return undefined;
   }
 }
 
 /**
- * Every distinct link to this repository's main branch in an `href` or `src` attribute of `html`: GitHub blob, tree and
- * edit pages, and raw.githubusercontent.com files. URLs in text are not links and are ignored.
+ * The link to this repository's main branch that an attribute value resolves to, as a browser reads it: entities are
+ * already decoded by the HTML parser, surrounding ASCII whitespace is trimmed, a protocol-relative URL resolves against
+ * https, and host, owner and repository compare case-insensitively (GitHub resolves them so). The branch and the path
+ * are case-sensitive. Undefined for anything else, including relative links.
+ */
+function parseRepoLink(value) {
+  const written = value.replace(ASCII_WHITESPACE_AROUND, '');
+  let url;
+  try {
+    url = new URL(written.startsWith('//') ? `https:${written}` : written);
+  } catch {
+    return undefined;
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.port !== '') {
+    return undefined;
+  }
+  const [, owner, repository, ...rest] = url.pathname.split('/');
+  if (owner?.toLowerCase() !== OWNER || repository?.toLowerCase() !== REPOSITORY) {
+    return undefined;
+  }
+  const host = url.hostname.toLowerCase();
+  let kind;
+  let segments;
+  if (host === 'github.com' && GITHUB_ROUTES.includes(rest[0]) && rest[1] === BRANCH) {
+    [kind, , ...segments] = rest;
+  } else if (host === 'raw.githubusercontent.com' && rest[0] === BRANCH) {
+    kind = 'raw';
+    segments = rest.slice(1);
+  } else {
+    return undefined;
+  }
+  return { key: url.href, link: { url: written, kind, path: repoPath(segments, kind) } };
+}
+
+/**
+ * Every distinct link to this repository's main branch in an `href` or `src` attribute of `html`: GitHub blob, tree,
+ * edit and raw pages, and raw.githubusercontent.com files. URLs in text are not links and are ignored.
  * @param {string} html a built page
  * @returns {{ url: string, kind: 'blob' | 'tree' | 'edit' | 'raw', path: string | undefined }[]} in document order;
- *   `path` is the repository path (`.` for the root), or undefined when the URL has an invalid percent-escape
+ *   `url` is the attribute value as written (trimmed), `path` the repository path (`.` for the root), or undefined
+ *   when the URL has an invalid percent-escape
  */
 export function extractRepoLinks(html) {
   const links = new Map();
   const visit = (node) => {
     for (const property of URL_PROPERTIES) {
-      const url = node.properties?.[property];
-      if (typeof url !== 'string' || links.has(url)) continue;
-      const repo = REPO_LINK.exec(url);
-      const raw = repo === null ? RAW_LINK.exec(url) : null;
-      if (repo !== null) {
-        links.set(url, { url, kind: repo[1], path: repoPath(repo[2], repo[1]) });
-      } else if (raw !== null) {
-        links.set(url, { url, kind: 'raw', path: repoPath(raw[1], 'raw') });
+      const value = node.properties?.[property];
+      const parsed = typeof value === 'string' ? parseRepoLink(value) : undefined;
+      if (parsed !== undefined && !links.has(parsed.key)) {
+        links.set(parsed.key, parsed.link);
       }
     }
     node.children?.forEach(visit);

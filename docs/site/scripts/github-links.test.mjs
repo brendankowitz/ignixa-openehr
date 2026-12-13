@@ -51,6 +51,55 @@ describe('extractRepoLinks', () => {
   it('keeps a link whose path has an invalid percent-escape, with no path, so the check reports it', () => {
     assert.deepEqual(extractRepoLinks(`<a href="${REPO}/blob/main/bad%zz.md">x</a>`), [{ url: `${REPO}/blob/main/bad%zz.md`, kind: 'blob', path: undefined }]);
   });
+
+  it('trims ASCII whitespace around the attribute value, including whitespace written as entities', () => {
+    assert.deepEqual(extractRepoLinks(`<a href="  ${REPO}/blob/main/README.md\n\t">x</a>`), [{ url: `${REPO}/blob/main/README.md`, kind: 'blob', path: 'README.md' }]);
+    assert.deepEqual(extractRepoLinks(`<a href="&#9;&#x20;${REPO}/blob/main/README.md&#10;">x</a>`), [{ url: `${REPO}/blob/main/README.md`, kind: 'blob', path: 'README.md' }]);
+  });
+
+  it('resolves protocol-relative links against https', () => {
+    const html = `<a href="//github.com/brendankowitz/ignixa-openehr/blob/main/README.md">a</a>
+      <img src="//raw.githubusercontent.com/brendankowitz/ignixa-openehr/main/docs/img.png">`;
+    assert.deepEqual(extractRepoLinks(html), [
+      { url: '//github.com/brendankowitz/ignixa-openehr/blob/main/README.md', kind: 'blob', path: 'README.md' },
+      { url: '//raw.githubusercontent.com/brendankowitz/ignixa-openehr/main/docs/img.png', kind: 'raw', path: 'docs/img.png' },
+    ]);
+  });
+
+  it("finds GitHub's /raw/main/ form", () => {
+    assert.deepEqual(extractRepoLinks(`<img src="${REPO}/raw/main/docs/img.png">`), [{ url: `${REPO}/raw/main/docs/img.png`, kind: 'raw', path: 'docs/img.png' }]);
+  });
+
+  it('compares the host, owner and repository case-insensitively, as GitHub resolves them, and accepts http', () => {
+    const html = `<a href="https://GitHub.COM/BrendanKowitz/Ignixa-OpenEHR/blob/main/README.md">a</a>
+      <img src="HTTPS://Raw.GitHubUserContent.com/brendankowitz/ignixa-openehr/main/docs/img.png">
+      <a href="http://github.com/brendankowitz/ignixa-openehr/tree/main/vendor">c</a>`;
+    assert.deepEqual(
+      extractRepoLinks(html).map(({ kind, path }) => ({ kind, path })),
+      [
+        { kind: 'blob', path: 'README.md' },
+        { kind: 'raw', path: 'docs/img.png' },
+        { kind: 'tree', path: 'vendor' },
+      ],
+    );
+  });
+
+  it('reads the path as a browser resolves it: dot segments removed, the root from a tree link without a slash', () => {
+    assert.deepEqual(
+      extractRepoLinks(`<a href="${REPO}/blob/main/docs/../README.md">a</a><a href="${REPO}/tree/main">b</a>`).map(({ kind, path }) => ({ kind, path })),
+      [
+        { kind: 'blob', path: 'README.md' },
+        { kind: 'tree', path: '.' },
+      ],
+    );
+  });
+
+  it('ignores relative links, other schemes and other ports', () => {
+    const html = `<a href="/ignixa-openehr/conformance/">a</a><a href="mailto:x@example.com">b</a>
+      <a href="ftp://github.com/brendankowitz/ignixa-openehr/blob/main/README.md">c</a>
+      <a href="https://github.com:8443/brendankowitz/ignixa-openehr/blob/main/README.md">d</a>`;
+    assert.deepEqual(extractRepoLinks(html), []);
+  });
 });
 
 describe('findBadRepoLinks', () => {
@@ -75,6 +124,12 @@ describe('findBadRepoLinks', () => {
 
   it('matches case exactly, as GitHub does', () => {
     assert.deepEqual(bad(`${REPO}/blob/main/vendor/openehr-bmm/source.md`), ['"vendor/openehr-bmm/source.md" is not a git-tracked file']);
+  });
+
+  it('checks the new link forms against the tracked paths, path case still exact', () => {
+    assert.deepEqual(bad(` //github.com/brendankowitz/ignixa-openehr/raw/main/docs/img.png `), []);
+    assert.deepEqual(bad(`https://GitHub.com/BrendanKowitz/Ignixa-OpenEHR/blob/main/readme.md`), ['"readme.md" is not a git-tracked file']);
+    assert.deepEqual(bad(`//raw.githubusercontent.com/brendankowitz/ignixa-openehr/main/docs/missing.png`), ['"docs/missing.png" is not a git-tracked file']);
   });
 
   it('rejects a blob, raw or edit link to a directory, and a tree link to a file', () => {
