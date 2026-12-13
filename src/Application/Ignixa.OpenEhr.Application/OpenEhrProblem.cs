@@ -32,8 +32,8 @@ namespace Ignixa.OpenEhr.Application;
 /// a contribution version whose change type is invalid is not examined further for its audit or content. A detected
 /// request error (a malformed uid or precondition, invalid audit input, a duplicate target in a contribution, a missing
 /// version, a contribution version create or update without content (an EHR create without an EHR_STATUS gets the
-/// default status instead), a supplied EHR_STATUS without its mandatory <c>subject</c> (reported alone, without the
-/// content's other errors), content of the wrong kind for the operation as the request itself shows
+/// default status instead), a supplied EHR_STATUS without its mandatory <c>subject</c> (its content is then not checked,
+/// so none of that status's content errors accompany it), content of the wrong kind for the operation as the request itself shows
 /// it) is <see cref="Invalid"/> (400), which lists the detected request errors first and then any detected content
 /// errors. (b) Otherwise a detected content error (a COMPOSITION or EHR_STATUS that breaks an RM rule, has no canonical
 /// JSON form or is not of a registered RM type, or an EHR_STATUS whose subject has an incomplete external_ref) is

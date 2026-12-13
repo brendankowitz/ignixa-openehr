@@ -7,8 +7,9 @@ Every handler returns an `OpenEhrResult<T>`; `OpenEhrProblem` documents the HTTP
 
 The RM makes `EHR_STATUS.subject` mandatory (1..1). A supplied EHR_STATUS without a `subject` is `Invalid` (400) with the
 fixed message `EHR_STATUS.subject is mandatory.` and nothing is committed: on `POST /ehr`, `PUT /ehr/{ehr_id}`,
-`PUT /ehr/{ehr_id}/ehr_status` and an EHR_STATUS version of a contribution (prefixed `versions[i]: `). The message is the
-only error reported for that status; its other errors appear once the subject is supplied. An absent body on
+`PUT /ehr/{ehr_id}/ehr_status` and an EHR_STATUS version of a contribution (prefixed `versions[i]: `). A missing subject
+skips the RM content validation of that status, so its RM violations appear only once the subject is supplied; other
+request checks (such as the supplied `uid`) still report alongside it. An absent body on
 `POST /ehr` or `PUT /ehr/{ehr_id}` still gets the default status (`EhrStatusRules.CreateDefault()`, a PARTY_SELF subject
 without an external reference). All EHR_STATUS writes share one validation path (`VersionPlan`), so the rule has one
 implementation.

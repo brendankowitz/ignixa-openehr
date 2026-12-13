@@ -251,8 +251,8 @@ internal sealed record VersionPlan(
 
     /// <summary>
     /// The one path every EHR_STATUS write is validated through (create, create with id, update, contribution version).
-    /// A status without a subject is a request error (the RM makes the subject mandatory), reported alone, before the
-    /// content is checked: nothing defaults it. The other EHR_STATUS rules and the RM validation report content errors.
+    /// A status without a subject is a request error (the RM makes the subject mandatory), reported before the content
+    /// is checked and instead of it: nothing defaults it. The other EHR_STATUS rules and the RM validation report content errors.
     /// </summary>
     private static EhrStatus? ValidatedStatusCopy(
         EhrStatus status, VersionOperation operation, List<string> errors, List<string> contentErrors)
