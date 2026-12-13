@@ -238,6 +238,10 @@ const isPortableUrl = (url, attribute) =>
   PORTABLE_URL.test(url) &&
   (!/^https?:/i.test(url) || (/^https?:\/\/[^/?#\\\s]/i.test(url) && hasHost(url))) &&
   !(attribute === 'ping' && url.startsWith('#'));
+// An `@` in the authority of an http(s) URL (before the first `/`, `?`, `#` or `\`, which a browser reads as `/`):
+// userinfo, even empty. Repository docs have no reason to embed credentials, and such a URL is phishing-shaped
+// (`https://a&nbsp;b@example.org/x` parses, the space percent-encoded), so it is refused although it is portable.
+const hasUserinfo = (url) => /^https?:\/\/[^/?#\\]*@/i.test(url);
 
 // HTML's "ASCII whitespace": a browser trims and splits URL attributes on these only. JavaScript's `\s` and `trim()`
 // also take Unicode spaces such as U+00A0, which a browser keeps, turning `&nbsp;https://...` into a relative URL.
@@ -291,7 +295,7 @@ function attributeUrls(attribute, value) {
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
  * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL that isPortableUrl
  * rejects: one with no scheme that is neither protocol-relative nor a `#fragment` (and a fragment-only `ping`), or an
- * `http:`/`https:` URL without a non-empty authority.
+ * `http:`/`https:` URL without a non-empty authority. Also fails on an `http:`/`https:` URL with userinfo (hasUserinfo).
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
  */
@@ -304,9 +308,14 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
           continue;
         }
         const value = trimAsciiWhitespace(raw);
-        const relative = attributeUrls(attribute, value).find((url) => !isPortableUrl(url, attribute));
+        const urls = attributeUrls(attribute, value);
+        const relative = urls.find((url) => !isPortableUrl(url, attribute));
         if (relative !== undefined) {
           throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
+        }
+        const withUserinfo = urls.find(hasUserinfo);
+        if (withUserinfo !== undefined) {
+          throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the URL "${withUserinfo}", which has userinfo (\`@\` before the host); docs must not embed credentials, so remove the userinfo`);
         }
       }
     }

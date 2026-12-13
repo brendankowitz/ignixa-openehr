@@ -783,8 +783,32 @@ describe('transformMarkdown links', () => {
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
-      it('accepts an https URL with userinfo and a host', () => {
-        const body = '<a href="https://user@example.org/x">x</a>\n';
+      // Repository docs have no reason to embed credentials, and a URL with userinfo is phishing-shaped: a browser
+      // percent-encodes even a non-ASCII space there (`https://a&nbsp;b@example.org/x`), so it would pass as portable.
+      // This reverses the earlier acceptance of `https://user@example.org/x`.
+      for (const [attribute, html, url] of [
+        ['href', '<a href="https://user@example.org/x">x</a>', 'https://user@example.org/x'],
+        ['href', '<a href="https://a&nbsp;b@example.org/x">x</a>', 'https://a\u00a0b@example.org/x'],
+        ['href', '<a href="HTTP://user:pw@example.org/">x</a>', 'HTTP://user:pw@example.org/'],
+        ['href', '<a href="https://@example.org/x">x</a>', 'https://@example.org/x'],
+        ['src', '<img src="https://u@e.com/i.png">', 'https://u@e.com/i.png'],
+        ['srcset', '<img srcset="https://e.com/a.png 1x, https://u@e.com/b.png 2x">', 'https://u@e.com/b.png'],
+        ['ping', '<a href="https://e.com/" ping="https://e.com/p https://u@e.com/q">x</a>', 'https://u@e.com/q'],
+      ]) {
+        it(`rejects an http(s) URL with userinfo in ${attribute} (${html})`, () => {
+          assert.throws(
+            () => transform(`# T\n\n${html}\n`),
+            (error) =>
+              error.message.startsWith('docs/adr/adr-1.md: ') &&
+              error.message.includes(`${attribute}="`) &&
+              error.message.includes(`"${url}"`) &&
+              /userinfo \(`@` before the host\)/.test(error.message),
+          );
+        });
+      }
+
+      it('accepts an @ after the host of an http(s) URL, and in a mailto: URL', () => {
+        const body = '<a href="https://example.org/@user?by=a@b#c@d">x</a> <a href="mailto:a@b.c">m</a>\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
