@@ -58,7 +58,8 @@ internal sealed class SourceQuery
             return false;
         }
 
-        if (!new IgnixaFhirPathParser(preserveTrivia: false).TryParse(body, out var parsed, out _) || parsed is null)
+        // The parser reads decimal literals with the current culture (see CultureNeutral).
+        if (CultureNeutral.Run(() => (new IgnixaFhirPathParser(preserveTrivia: false).TryParse(body, out var tree, out _), tree)) is not (true, { } parsed))
         {
             problem = "does not parse as FHIRPath";
             return false;

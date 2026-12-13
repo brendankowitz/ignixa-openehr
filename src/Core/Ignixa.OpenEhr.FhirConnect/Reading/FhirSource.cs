@@ -292,8 +292,8 @@ internal sealed partial class FhirSource
 
         try
         {
-            return _work.Read(() => _evaluator.Evaluate(input.Element, segment, context)
-                .Select(element => new SourceElement(element, OwnerOf(element) ?? input.Owner)).ToList());
+            return _work.Read(() => CultureNeutral.Run(() => _evaluator.Evaluate(input.Element, segment, context)
+                .Select(element => new SourceElement(element, OwnerOf(element) ?? input.Owner)).ToList()));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

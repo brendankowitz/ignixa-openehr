@@ -19,10 +19,23 @@ internal sealed class SourceNode(IElement element, SourceWork work) : IElement
 {
     private readonly Dictionary<string, IReadOnlyList<IElement>> _children = new(StringComparer.Ordinal);
     private IReadOnlyList<IElement>? _all;
+    private (object? Value, bool Read) _value;
 
     public string Name => element.Name;
 
-    public object? Value => element.Value;
+    /// <summary>Gets the typed value, read under the invariant culture whoever asks (see <see cref="CultureNeutral"/>).</summary>
+    public object? Value
+    {
+        get
+        {
+            if (!_value.Read)
+            {
+                _value = (CultureNeutral.Run(() => element.Value), true);
+            }
+
+            return _value.Value;
+        }
+    }
 
     public string InstanceType => element.InstanceType;
 

@@ -439,6 +439,8 @@ A mapping's FHIR path is compiled into a bounded read dialect:
 
 Anything else (indexers, other functions, other operators, environment variables, recursion such as `descendants()`, a `resolve()` inside a criterion) is refused with a positioned `fhir-path` issue, and the read is not made. Supplied values are never part of an expression.
 
+Reads do not depend on the process culture. The pinned Ignixa.FhirPath 0.6.108 parses decimal values, decimal literals and string-to-number comparisons with the current culture (under de-DE `1.5` would read as 15) and cannot be configured, so the reader runs the parser and the evaluator, and reads element values, under the invariant culture, restoring the caller's culture afterwards. This is a workaround; invariant parsing in Ignixa is an upstream need.
+
 ### References within the source
 
 A reference resolves only to a resource of the source; nothing is fetched or searched:
