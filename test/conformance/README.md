@@ -148,7 +148,7 @@ changing the JSON in place; version 0.5 returns a copy, so the request body stil
 | robotframework | 4.0.3 | 6.1.1 | 4.0.3 does not run on Python 3.12. |
 | tzlocal | 4.0.1 | 5.4.5 | 4.0.1 raises `ValueError: Timezone offset does not match system offset` when the machine's Windows registry `TimeZoneKeyName` disagrees with the effective zone (seen here: `0 != 46800`), which failed most tests that import it; 5.x only warns. |
 | psycopg2-binary | 2.8.6 | not installed | No wheel for Python 3.12. Only the database keywords use it, and with `CONTROL_MODE=NONE` they are not run. |
-| robotframework-jsonlibrary | 0.3.1 | 0.3.1 | none (sdist only, see below) |
+| robotframework-jsonlibrary | 0.3.1 | 0.3.1 | none (sdist only). Regression test: `tests/test_pinned_libraries.py` (0.5 copies instead of updating in place). |
 | robotframework-requests | 0.9.1 | 0.9.1 | none (sdist only) |
 | robotframework-databaselibrary | 1.2.4 | 1.2.4 | none |
 | RESTinstance | 1.1.0 | 1.1.0 | none (sdist only) |
@@ -156,6 +156,7 @@ changing the JSON in place; version 0.5 returns a copy, so the request body stil
 | deepdiff | 4.3.2 | 4.3.2 | none (sdist only) |
 | pyjwt | 1.7.1 | 1.7.1 | none |
 | setuptools | not pinned | 75.8.0 | Must stay below 81: RESTinstance's dependency `flex` imports `pkg_resources`, and the suites import `distutils.util`, which Python 3.12 only provides through setuptools' shim. |
+| jsonschema | not pinned (RESTinstance 1.1.0 predates it) | 3.2.0 (with pyrsistent 0.20.0) | RESTinstance 1.1.0 builds draft-04 style schemas where `items` is a list after a keyword addressed an element by index. jsonschema 4.x checks schemas against the 2020-12 metaschema and rejects that (`Array response body minItems=16 maxItems=16` failed with "... is not of type 'object', 'boolean'", although the server's list was right); 3.2.0 accepts it. Regression test: `tests/test_pinned_libraries.py`. |
 | python-benedict | not pinned | 0.41.0 | Imported by `composition_validation_lib.py`, which upstream does not declare. |
 
 Sdist only: `requirements.txt` carries `--no-binary` for RESTinstance, python-benedict, robotframework-jsonlibrary,
