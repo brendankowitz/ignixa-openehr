@@ -107,6 +107,23 @@ internal sealed class OpenEhrScope
         return Root;
     }
 
+    /// <summary>
+    /// Whether a frame of this scope already drives the node <paramref name="route"/> addresses or a node below it, so a
+    /// FHIR repetition that addresses it again re-enters an existing occurrence rather than driving a new one.
+    /// </summary>
+    internal bool Covers(IReadOnlyList<OpenEhrTargetStep> route)
+    {
+        for (var frame = this; frame.Driven is { } driven; frame = frame.Parent!)
+        {
+            if (driven.Steps.Length >= route.Count && Prefixes(route, driven.Steps))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>The ordinals of this frame chain, outermost first; repeats of one node are ordered by them.</summary>
     internal IReadOnlyList<int> Ordinals()
     {

@@ -196,42 +196,42 @@ internal static class PlanTemplate
         return template;
     }
 
-    private static string Required(string name, params string[] children) =>
+    internal static string Required(string name, params string[] children) =>
         $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name>" +
         $"{Bounds("existence", 1, 1)}{string.Concat(children)}</attributes>";
 
-    private static string Single(string name, params string[] children) =>
+    internal static string Single(string name, params string[] children) =>
         $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name>" +
         $"{Bounds("existence", 0, 1)}{string.Concat(children)}</attributes>";
 
-    private static string Multiple(string name, int lower, int? upper, params string[] children) =>
+    internal static string Multiple(string name, int lower, int? upper, params string[] children) =>
         $"<attributes xsi:type=\"C_MULTIPLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name>" +
         $"{Bounds("existence", 0, 1)}{string.Concat(children)}" +
         $"<cardinality><is_ordered>true</is_ordered><is_unique>false</is_unique>{Bounds("interval", lower, upper)}</cardinality></attributes>";
 
-    private static string Complex(string rmType, string nodeId, string occurrences, params string[] attributes) =>
+    internal static string Complex(string rmType, string nodeId, string occurrences, params string[] attributes) =>
         $"<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>{rmType}</rm_type_name>{occurrences}" +
         $"<node_id>{nodeId}</node_id>{string.Concat(attributes)}</children>";
 
-    private static string Root(string rmType, string archetypeId, string occurrences, string[] attributes, string terms) =>
+    internal static string Root(string rmType, string archetypeId, string occurrences, string[] attributes, string terms) =>
         $"<children xsi:type=\"C_ARCHETYPE_ROOT\"><rm_type_name>{rmType}</rm_type_name>{occurrences}" +
         $"<node_id>at0000</node_id>{string.Concat(attributes)}<archetype_id><value>{archetypeId}</value></archetype_id>{terms}</children>";
 
-    private static string Slot(string rmType, string nodeId) =>
+    internal static string Slot(string rmType, string nodeId) =>
         $"<children xsi:type=\"ARCHETYPE_SLOT\"><rm_type_name>{rmType}</rm_type_name>{Occurrences(0, null)}<node_id>{nodeId}</node_id></children>";
 
-    private static string Leaf(string rmType) => Complex(rmType, string.Empty, Occurrences(1, 1));
+    internal static string Leaf(string rmType) => Complex(rmType, string.Empty, Occurrences(1, 1));
 
-    private static string Quantity(string? units) =>
+    internal static string Quantity(string? units) =>
         $"<children xsi:type=\"C_DV_QUANTITY\"><rm_type_name>DV_QUANTITY</rm_type_name>{Occurrences(1, 1)}<node_id></node_id>" +
         (units is null ? string.Empty : $"<list><units>{units}</units></list>") + "</children>";
 
-    private static string Terms(params (string Code, string Text)[] terms) =>
+    internal static string Terms(params (string Code, string Text)[] terms) =>
         string.Concat(terms.Select(term => $"<term_definitions code=\"{term.Code}\"><items id=\"text\">{term.Text}</items></term_definitions>"));
 
-    private static string Occurrences(int lower, int? upper) => Bounds("occurrences", lower, upper);
+    internal static string Occurrences(int lower, int? upper) => Bounds("occurrences", lower, upper);
 
-    private static string Bounds(string element, int lower, int? upper) =>
+    internal static string Bounds(string element, int lower, int? upper) =>
         $"<{element}><lower_included>true</lower_included><upper_included>{(upper is null ? "false" : "true")}</upper_included>" +
         $"<lower_unbounded>false</lower_unbounded><upper_unbounded>{(upper is null ? "true" : "false")}</upper_unbounded>" +
         $"<lower>{lower}</lower>{(upper is null ? string.Empty : $"<upper>{upper}</upper>")}</{element}>";

@@ -16,18 +16,30 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// <summary>
 /// One FHIR → openEHR conversion: walks a context's start model over one admitted source (<see cref="FhirSource"/>),
 /// stages the converted values in an <see cref="OpenEhrWritePlan"/> and builds and validates one composition. This part
-/// checks the start model and builds; the other parts run mappings, conditions and values.
+/// selects the start resources and the start site, enters models (start and slots) with their preprocessor, and builds;
+/// the other parts run mappings, conditions, values and event times.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The walk is sequential and deterministic: mappings run in model order and FHIR matches in source order; no time,
 /// locale or identifier is invented. Every problem is a positioned, value-free issue of the source's diagnostics;
-/// nothing throws except programmer errors and cancellation.
+/// nothing throws except programmer errors and cancellation. Frames (<see cref="InboundFrame"/>) are immutable and passed
+/// down, so no mapping sees another's "current" occurrence.
+/// </para>
+/// <para>
+/// Each FHIR match that drives an openEHR repetition enters one <see cref="OpenEhrScope"/> frame: a start resource, a
+/// hierarchy occurrence, and a match of a mapping whose own target node repeats (see <c>Drive</c>). A match whose target
+/// is a singleton, or a node an enclosing frame already drives (or drives below), re-enters the existing occurrence.
 /// </para>
 /// <para>One instance per conversion; not thread-safe. It keeps no state once the call returns.</para>
 /// </remarks>
 internal sealed partial class ToOpenEhrRun
 {
+    private const string StartRead = "start";
+    private const int MaxTemplateNodes = 65_536;
+
+    private static readonly ArchetypePath CompositionRoot = ArchetypePath.Parse("/").Path!;
+
     private readonly FhirSource _source;
     private readonly OperationalTemplate _template;
     private readonly OpenEhrWritePlan _plan;
@@ -35,6 +47,12 @@ internal sealed partial class ToOpenEhrRun
     private readonly ConversionOptions _options;
     private readonly int _maxDepth;
     private readonly CancellationToken _cancellationToken;
+    private readonly HashSet<(ResolvedContext Context, EffectiveModel Model, string OpenEhr, string Source)> _enteredModels = [];
+    private readonly HashSet<(string File, int Line, int Column, string Problem)> _reportedOnce = [];
+
+    // The resource each start or hierarchy frame was entered for, by scope identity: the resource owning what it drives.
+    private readonly Dictionary<string, SourceElement> _anchors = new(StringComparer.Ordinal);
+    private int _depth;
 
     /// <param name="maxDepth">The deepest nesting of mapping frames (<see cref="FhirConnectLoadOptions.MaxDepth"/> of the load, at most 64).</param>
     public ToOpenEhrRun(FhirSource source, OperationalTemplate template, IDataTypeConverter converter, ConversionOptions options, int maxDepth, CancellationToken cancellationToken)
@@ -55,11 +73,23 @@ internal sealed partial class ToOpenEhrRun
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
     public Composition? Run(ResolvedContext context, ConstructionContext caller)
     {
-        if (StartType(context.Start) is null)
+        var model = context.Start;
+        if (StartType(model) is not { } type)
         {
             return null;
         }
 
+        if (model.Spec.Unidirectional == MappingDirection.OpenEhrToFhir)
+        {
+            ReportModel(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, model, "the start model maps openehr->fhir only, so no source is converted");
+        }
+        else
+        {
+            RunStart(context, model, type);
+        }
+
+        _cancellationToken.ThrowIfCancellationRequested();
+        CompleteEvents();
         return Diagnostics.HasFatal ? null : _plan.Build(caller, _cancellationToken);
     }
 
@@ -81,6 +111,201 @@ internal sealed partial class ToOpenEhrRun
         return null;
     }
 
-    private void ReportModel(FhirConnectIssueSeverity severity, string code, EffectiveModel model, string message) =>
-        Diagnostics.Add(severity, code, $"model '{model.Name}': {message}", null, Fidelity.Unmapped, new SourceReadOrigin(model.Name, model.Base.Location));
+    /// <summary>
+    /// Runs the start model once per start resource: the source Bundle (real, or the virtual one around a bare resource)
+    /// for a Bundle start, otherwise each read entry of the start type in wire order, each its own start frame driving the
+    /// start site, so separate reports get separate occurrences and share singletons only where their values agree.
+    /// </summary>
+    private void RunStart(ResolvedContext context, EffectiveModel model, string type)
+    {
+        var origin = ModelOrigin(model);
+        if (StartSite(model, origin) is not { } archetype || _plan.Resolve(archetype, origin) is not { } site)
+        {
+            return;
+        }
+
+        IReadOnlyList<SourceResource> starts = type == "Bundle" ? [_source.Root.Owner] : [.. _source.Entries.Where(entry => entry.ResourceType == type)];
+        for (var i = 0; i < starts.Count; i++)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            var start = starts[i];
+            var scope = type == "Bundle" ? OpenEhrScope.Root : OpenEhrScope.Root.Enter(site, StartRead, i);
+            var frame = new InboundFrame(context, model, archetype, archetype, start.Element, start.Element, ReferenceTrail.Empty.Enter(start), scope, NestedRootStart: false);
+            _anchors[scope.Identity] = start.Element;
+
+            // The start frame is registered like a slot entry, so a slot back to the start model here is refused.
+            var entry = (context, model, archetype.Text, start.Element.Element.Location);
+            _enteredModels.Add(entry);
+            try
+            {
+                RunModel(frame, origin);
+            }
+            finally
+            {
+                _enteredModels.Remove(entry);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The site of the start model's archetype in the template (its <c>spec.openEhrConfig.archetype</c>): the composition
+    /// itself, or the one filled archetype root with that id. None or several are reported and nothing is converted; a
+    /// first site is never guessed.
+    /// </summary>
+    private ArchetypePath? StartSite(EffectiveModel model, SourceReadOrigin origin)
+    {
+        var archetypeId = model.Spec.OpenEhrArchetype;
+        if (string.Equals(archetypeId, _template.Definition.ArchetypeId, StringComparison.Ordinal))
+        {
+            return CompositionRoot;
+        }
+
+        List<string> sites = [];
+        var visited = 0;
+        var complete = archetypeId is null || FindSites(_template.Definition, string.Empty, 0);
+        if (complete && sites.Count == 1 && ArchetypePath.TryParse(sites[0], out var site))
+        {
+            return site;
+        }
+
+        ReportModel(FhirConnectIssueSeverity.Warning, sites.Count > 1 ? FhirConnectIssueCodes.UnsupportedConstruct : FhirConnectIssueCodes.UnresolvedPath, model,
+            !complete ? $"the template is too large to search for the start model's archetype within {MaxTemplateNodes} nodes, so no source is converted"
+            : sites.Count == 0 ? "the template holds no node of the start model's archetype, so no source is converted"
+            : "the template holds several nodes of the start model's archetype and none is chosen, so no source is converted");
+        return null;
+
+        // Depth first, in document order; false when the search would pass its node or depth bound.
+        bool FindSites(CObject node, string path, int depth)
+        {
+            foreach (var attribute in node.Children)
+            {
+                foreach (var child in attribute.Children)
+                {
+                    if (++visited > MaxTemplateNodes || depth >= SourceLimits.MaxDepth)
+                    {
+                        return false;
+                    }
+
+                    if (child is ArchetypeSlot or ArchetypeInternalRef)
+                    {
+                        continue;
+                    }
+
+                    var id = child is CArchetypeRoot root ? root.ArchetypeId : child.NodeId;
+                    var childPath = $"{path}/{attribute.RmAttributeName}{(string.IsNullOrEmpty(id) ? string.Empty : $"[{id}]")}";
+                    if (child is CArchetypeRoot { ArchetypeId: var rootId } && rootId == archetypeId)
+                    {
+                        sites.Add(childPath);
+                    }
+
+                    if (!FindSites(child, childPath, depth + 1))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Runs a model entered at <paramref name="frame"/> (a start resource or a slot): its <c>preprocessor.fhirCondition</c>
+    /// filters the entered resource, and its hierarchy anchors one occurrence per hierarchy match before its mappings run.
+    /// </summary>
+    private void RunModel(InboundFrame frame, SourceReadOrigin origin)
+    {
+        var model = frame.Model;
+        if (model.Preprocessor?.FhirCondition is { } condition
+            && !Holds(condition, new SourceMatch(frame.FhirRoot, frame.Trail), frame, frame.FhirRoot, origin))
+        {
+            return;
+        }
+
+        foreach (var anchored in Anchors(frame, origin))
+        {
+            ExecuteAll(model.Mappings, anchored);
+        }
+    }
+
+    /// <summary>
+    /// The frames a model's <c>preprocessor.hierarchy</c> anchors: one per match of its FHIR path (default
+    /// <c>$resource</c>), each driving the deepest repeating node of its openEHR path that no enclosing frame drives yet
+    /// (one clinical event per source driving the split; inside a slot whose event is already driven, the existing one).
+    /// Resource splitting on the FHIR side is not an instruction to create more resources inbound. An openEHR-side split
+    /// is not supported and reported; the model then runs unanchored.
+    /// </summary>
+    private IReadOnlyList<InboundFrame> Anchors(InboundFrame frame, SourceReadOrigin origin)
+    {
+        if (frame.Model.Preprocessor?.Hierarchy is not { } hierarchy)
+        {
+            return [frame];
+        }
+
+        if (hierarchy.OpenEhr is not null)
+        {
+            ReportModelOnce(frame.Model, FhirConnectIssueCodes.UnsupportedConstruct, "an openEHR-side hierarchy split (split.openehr) is not supported; the model's mappings run without it");
+            return [frame];
+        }
+
+        if (hierarchy.With.OpenEhr is null || Compose(hierarchy.With.OpenEhr, frame, origin) is not { } path || _plan.Resolve(path, origin with { OpenEhrPath = path.Text }) is not { } target)
+        {
+            return [frame];
+        }
+
+        var fhirPath = hierarchy.With.Fhir ?? "$resource";
+        if (Read(fhirPath, frame, origin) is not { } matches)
+        {
+            return [];
+        }
+
+        if (matches.Count == 0)
+        {
+            return [frame];
+        }
+
+        var anchor = AnchorOf(target, frame.Scope, origin);
+        var read = ReadIdentity(origin, fhirPath, frame);
+        List<InboundFrame> frames = [];
+        for (var i = 0; i < matches.Count; i++)
+        {
+            var scope = anchor is null ? frame.Scope : frame.Scope.Enter(anchor, read, i);
+            _anchors.TryAdd(scope.Identity, frame.Resource);
+            frames.Add(frame with { FhirRoot = matches[i].Element, Trail = matches[i].Trail, Scope = scope });
+        }
+
+        return frames;
+    }
+
+    // The deepest repeating node on the target's route, unless an enclosing frame already drives it or a node below it.
+    private OpenEhrTarget? AnchorOf(OpenEhrTarget target, OpenEhrScope scope, SourceReadOrigin origin)
+    {
+        for (var i = target.Steps.Length - 1; i >= 0; i--)
+        {
+            if (target.Steps[i].Repeatable)
+            {
+                return scope.Covers([.. target.Steps.Take(i + 1)]) ? null : Prefix(target.Path, i + 1) is { } prefix ? _plan.Resolve(prefix, origin) : null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The first <paramref name="count"/> segments of an absolute path, as a path of their own.</summary>
+    private static ArchetypePath? Prefix(ArchetypePath path, int count) =>
+        count == 0 ? CompositionRoot
+        : ArchetypePath.TryParse("/" + string.Join("/", path.Segments.Take(count).Select(segment => path.Text.Substring(segment.Span.Start, segment.Span.Length))), out var prefix) ? prefix : null;
+
+    private static SourceReadOrigin ModelOrigin(EffectiveModel model) => new(model.Name, model.Base.Location);
+
+    private void ReportModel(FhirConnectIssueSeverity severity, string code, EffectiveModel model, string message, Fidelity fidelity = Fidelity.Unmapped) =>
+        Diagnostics.Add(severity, code, $"model '{model.Name}': {message}", null, fidelity, ModelOrigin(model));
+
+    private void ReportModelOnce(EffectiveModel model, string code, string message)
+    {
+        if (_reportedOnce.Add((model.Base.Location.File, model.Base.Location.Line, model.Base.Location.Column, message)))
+        {
+            ReportModel(FhirConnectIssueSeverity.Warning, code, model, message, Fidelity.Lossy);
+        }
+    }
 }

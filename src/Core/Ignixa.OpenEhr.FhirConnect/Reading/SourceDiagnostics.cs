@@ -39,8 +39,9 @@ internal sealed class SourceDiagnostics
 
     /// <summary>Records an issue. A fatal issue implies <see cref="Fidelity.Unmapped"/>.</summary>
     /// <param name="openEhrPath">The openEHR path the issue is about; defaults to the origin's.</param>
+    /// <param name="dataTypeIssue">For a <c>data-type</c> issue, the converter's issue, already redacted by the caller.</param>
     public void Add(FhirConnectIssueSeverity severity, string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin = null,
-        string? openEhrPath = null)
+        string? openEhrPath = null, ConversionIssue? dataTypeIssue = null)
     {
         HasFatal |= severity == FhirConnectIssueSeverity.Fatal;
         fidelity = severity == FhirConnectIssueSeverity.Fatal ? Fidelity.Unmapped : fidelity;
@@ -55,7 +56,8 @@ internal sealed class SourceDiagnostics
             string.Empty,
             FhirPath: fhirPath,
             OpenEhrPath: openEhrPath ?? origin?.OpenEhrPath,
-            MappingName: origin?.MappingName);
+            MappingName: origin?.MappingName,
+            DataTypeIssue: dataTypeIssue);
         var fatal = severity == FhirConnectIssueSeverity.Fatal;
         if (!_truncated && _issues.Count < SourceLimits.MaxIssues - 2)
         {

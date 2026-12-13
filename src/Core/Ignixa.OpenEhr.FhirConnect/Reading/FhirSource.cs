@@ -263,6 +263,23 @@ internal sealed partial class FhirSource
         return new FhirValue(type, FhirVersion.R4, wire.Value.DeepClone(), wire.Sibling?.DeepClone().AsObject());
     }
 
+    /// <summary>
+    /// Charges <paramref name="steps"/> of the engine walk's own navigation (a mapping occurrence it dispatches) to the
+    /// call's FHIRPath work budget, which bounds reads and navigation together. Once the budget is spent it returns false
+    /// and, the first time, reports the limit like a read that spent it.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
+    internal bool TrySpend(long steps, string? fhirPath, SourceReadOrigin origin)
+    {
+        if (!_work.Spent && _work.TrySpend(steps))
+        {
+            return true;
+        }
+
+        ReportWorkSpent(fhirPath, origin);
+        return false;
+    }
+
     /// <summary>Returns the diagnostic path of a source element: its view location with a bare resource named by its type.</summary>
     internal string DiagnosticPath(SourceElement element) => SourcePath.ForDiagnostics(element.Element.Location, _bareType);
 

@@ -1,0 +1,285 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.Rm;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.InboundTemplate;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>
+/// The FHIR → openEHR walk over <see cref="InboundTemplate"/>: start selection, scopes (one frame per driving FHIR
+/// occurrence), hierarchy anchors, <c>followedBy</c>, the event adapter, direction and the final gate.
+/// </summary>
+public class ToOpenEhrWalkTests
+{
+    private const string EventData = "$archetype/data[at0001]/events[at0002]/data[at0003]";
+
+    // Systolic and diastolic components, each selected by its own LOINC code; a comment per note.
+    internal const string PressureMappings = """
+        - name: "systolic"
+          with: { fhir: "$resource.component", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]" }
+          fhirCondition: { targetRoot: "$resource.component", targetAttribute: "code.coding.code", operator: "one of", criteria: "8480-6" }
+          followedBy:
+            mappings:
+              - name: "value"
+                with: { fhir: "value", openehr: "items[at0004]" }
+        - name: "diastolic"
+          with: { fhir: "$resource.component", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]" }
+          fhirCondition: { targetRoot: "$resource.component", targetAttribute: "code.coding.code", operator: "one of", criteria: "8462-4" }
+          followedBy:
+            mappings:
+              - name: "value"
+                with: { fhir: "value", openehr: "items[at0005]" }
+        - name: "comment"
+          with: { fhir: "$resource.note.author", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]" }
+        """;
+
+    internal static string Pressure(string id, double systolic, double diastolic, string time = "2024-03-01T10:00:00+01:00", string extra = "") =>
+        $$$"""
+        {"resourceType":"Observation","id":"{{{id}}}","status":"final","code":{"text":"bp"},"effectiveDateTime":"{{{time}}}",
+         "component":[
+           {"code":{"coding":[{"system":"http://loinc.org","code":"0000-0","display":"Other"}]},"valueQuantity":{"value":1,"code":"mm[Hg]"}},
+           {"code":{"coding":[{"system":"http://loinc.org","code":"8462-4","display":"Diastolic"}]},"valueQuantity":{"value":{{{diastolic}}},"code":"mm[Hg]"}},
+           {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6","display":"Systolic"}]},"valueQuantity":{"value":{{{systolic}}},"code":"mm[Hg]"}}]{{{extra}}}}
+        """;
+
+    internal static FhirConnectRepository Repository(string mappings, string resource = "Observation", string? preprocessor = null, params FhirConnectSource[] models) =>
+        InboundHarness.Repository(InboundTemplate.TemplateId, ObservationArchetype, resource, mappings, preprocessor, models);
+
+    internal static FhirConnectResult<Composition> Run(string mappings, string json, string resource = "Observation", string? preprocessor = null, params FhirConnectSource[] models) =>
+        InboundHarness.Run(Repository(mappings, resource, preprocessor, models), Template, json);
+
+    internal static double[] Magnitudes(Composition composition, string path) =>
+        [.. InboundHarness.Select(composition, path + "/value").Cast<DvQuantity>().Select(quantity => quantity.Magnitude)];
+
+    internal static string?[] Texts(Composition composition, string path) =>
+        [.. InboundHarness.Select(composition, path + "/value").Cast<DvText>().Select(text => text.Value)];
+
+    [Fact]
+    public void GivenAnObservationWithComponentsAndNotes_WhenConverted_ThenEachComponentFillsItsOwnElementOfOneEvent()
+    {
+        var result = Run(PressureMappings, Pressure("o1", 120, 80, extra: ""","note":[{"authorString":"first","text":"a"},{"authorString":"second","text":"b"}]"""));
+
+        var composition = InboundHarness.Value(result);
+        InboundHarness.Select(composition, InboundTemplate.Observation).ShouldHaveSingleItem();
+        InboundHarness.Select(composition, Event).ShouldHaveSingleItem();
+        InboundHarness.Select(composition, Event + "/time").ShouldHaveSingleItem().ShouldBeOfType<DvDateTime>().Value.ShouldBe("2024-03-01T10:00:00+01:00");
+        InboundHarness.Select(composition, History + "/origin").ShouldHaveSingleItem().ShouldBeOfType<DvDateTime>().Value.ShouldBe("2024-03-01T10:00:00+01:00");
+        Magnitudes(composition, Systolic).ShouldBe([120]);
+        Magnitudes(composition, Diastolic).ShouldBe([80]);
+        Texts(composition, Comment).ShouldBe(["first", "second"], InboundHarness.Describe(result));
+        result.Issues.ShouldNotContain(issue => issue.Severity == FhirConnectIssueSeverity.Fatal || issue.Code == FhirConnectIssueCodes.TemplateConstraint, InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenABundleOfTwoObservations_WhenConverted_ThenEachStartResourceGetsItsOwnObservationAndEvent()
+    {
+        var bundle = $$"""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{{Pressure("o1", 120, 80)}}},{"resource":{{Pressure("o2", 130, 85, "2024-03-02T10:00:00+01:00")}}}]}""";
+
+        var composition = InboundHarness.Value(Run(PressureMappings, bundle));
+
+        InboundHarness.Select(composition, InboundTemplate.Observation).Count.ShouldBe(2);
+        Magnitudes(composition, Systolic).ShouldBe([120, 130]);
+        Magnitudes(composition, Diastolic).ShouldBe([80, 85]);
+        InboundHarness.Select(composition, Event + "/time").Cast<DvDateTime>().Select(time => time.Value).ShouldBe(["2024-03-01T10:00:00+01:00", "2024-03-02T10:00:00+01:00"]);
+    }
+
+    [Fact]
+    public void GivenTwoMatchesAtASingleton_WhenConverted_ThenTheFirstIsKeptAndTheSecondIsAConflict()
+    {
+        var json = Pressure("o1", 120, 80).Replace("\"0000-0\"", "\"8480-6\"", StringComparison.Ordinal);
+
+        var result = Run(PressureMappings, json);
+
+        Magnitudes(InboundHarness.Value(result), Systolic).ShouldBe([1]);
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.OpenEhrConflict && issue.OpenEhrPath!.EndsWith("items[at0004]/value", StringComparison.Ordinal));
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenAHierarchyOverComponents_WhenConverted_ThenEachComponentAnchorsItsOwnEvent()
+    {
+        const string preprocessor = """
+            preprocessor:
+              hierarchy:
+                with: { fhir: "$resource.component", openehr: "$archetype/data[at0001]/events[at0002]" }
+            """;
+        const string mappings = """
+            - name: "value"
+              with: { fhir: "$fhirRoot.value", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]" }
+            """;
+
+        var composition = InboundHarness.Value(Run(mappings, Pressure("o1", 120, 80), preprocessor: preprocessor));
+
+        InboundHarness.Select(composition, Event).Count.ShouldBe(3);
+        Magnitudes(composition, Systolic).ShouldBe([1, 80, 120]);
+        InboundHarness.Select(composition, Event + "/time").Cast<DvDateTime>().Select(time => time.Value).Distinct().ShouldBe(["2024-03-01T10:00:00+01:00"]);
+    }
+
+    [Fact]
+    public void GivenASourceWithoutATimeForItsEvent_WhenConverted_ThenTheEventIsOmittedAndNoTimeIsInvented()
+    {
+        var json = Pressure("o1", 120, 80).Replace("\"effectiveDateTime\":\"2024-03-01T10:00:00+01:00\",", string.Empty, StringComparison.Ordinal);
+
+        var result = Run(PressureMappings, json);
+
+        InboundHarness.Select(InboundHarness.Value(result), Event).ShouldBeEmpty();
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.TemplateConstraint);
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenAnExplicitlyMappedEventTime_WhenConverted_ThenItWinsOverTheEffectiveTime()
+    {
+        var mappings = PressureMappings + """
+
+            - name: "time"
+              with: { fhir: "$resource.issued", openehr: "$archetype/data[at0001]/events[at0002]/time" }
+            """;
+
+        var composition = InboundHarness.Value(Run(mappings, Pressure("o1", 120, 80, extra: ""","issued":"2024-03-05T08:00:00Z" """)));
+
+        InboundHarness.Select(composition, Event + "/time").ShouldHaveSingleItem().ShouldBeOfType<DvDateTime>().Value.ShouldBe("2024-03-05T08:00:00Z");
+    }
+
+    [Fact]
+    public void GivenAnEffectivePeriodOnly_WhenConverted_ThenNoPointTimeIsGuessed()
+    {
+        var json = Pressure("o1", 120, 80).Replace("\"effectiveDateTime\":\"2024-03-01T10:00:00+01:00\"", "\"effectivePeriod\":{\"start\":\"2024-03-01T10:00:00+01:00\"}", StringComparison.Ordinal);
+
+        var result = Run(PressureMappings, json);
+
+        InboundHarness.Select(InboundHarness.Value(result), Event).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAMappingOnlyForTheOtherDirection_WhenConverted_ThenItIsSkippedAndAFhirToOpenEhrOneRuns()
+    {
+        const string mappings = """
+            - name: "outbound"
+              unidirectional: "openehr->fhir"
+              with: { fhir: "$resource.note.author", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]" }
+            - name: "inbound"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource.code.text", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]" }
+            """;
+
+        var composition = InboundHarness.Value(Run(mappings, Pressure("o1", 120, 80, extra: ""","note":[{"authorString":"outbound only","text":"c"}]""")));
+
+        Texts(composition, Comment).ShouldBe(["bp"]);
+    }
+
+    [Fact]
+    public void GivenAStartModelForTheOtherDirectionOnly_WhenConverted_ThenNoSourceIsConvertedAndOnlyMetadataIsBuilt()
+    {
+        var repository = EngineHarness.Load(
+            new FhirConnectSource("maps/start.yml",
+                $"grammar: FHIRConnect/v1.0.0\ntype: model\nmetadata:\n  name: start\n  version: 1.0.0\nspec:\n  system: FHIR\n  version: R4\n  unidirectional: openehr->fhir\n"
+                + $"  openEhrConfig:\n    archetype: {ObservationArchetype}\n  fhirConfig:\n    structureDefinition: http://hl7.org/fhir/StructureDefinition/Observation\n"
+                + "mappings:\n" + PressureMappings + "\n"),
+            EngineHarness.Context("start", ["start"], templateId: InboundTemplate.TemplateId));
+
+        var result = InboundHarness.Run(repository, Template, Pressure("o1", 120, 80));
+
+        InboundHarness.Select(InboundHarness.Value(result), InboundTemplate.Observation).ShouldBeEmpty();
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnsupportedConstruct && issue.Severity == FhirConnectIssueSeverity.Warning);
+    }
+
+    [Fact]
+    public void GivenATargetOutsideTheTemplate_WhenConverted_ThenItIsReportedOnceAndOtherValuesStillMap()
+    {
+        var mappings = PressureMappings + """
+
+            - name: "missing"
+              with: { fhir: "$resource.component.code.text", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0073]" }
+            """;
+
+        var result = Run(mappings, Pressure("o1", 120, 80));
+
+        Magnitudes(InboundHarness.Value(result), Systolic).ShouldBe([120]);
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.UnresolvedPath).ShouldHaveSingleItem().MappingName.ShouldBe("missing");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenAValueOutsideItsTemplateDomainBesideGoodValues_WhenConverted_ThenTheCandidateIsFatalAndNoCompositionIsReturned()
+    {
+        var json = Pressure("o1", 120, 80).Replace("\"value\":80,\"code\":\"mm[Hg]\"", "\"value\":80,\"code\":\"kg\"", StringComparison.Ordinal);
+
+        var result = Run(PressureMappings, json);
+
+        result.Value.ShouldBeNull();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        result.Issues.ShouldContain(issue => issue.Severity == FhirConnectIssueSeverity.Fatal && issue.Code == FhirConnectIssueCodes.TemplateConstraint);
+    }
+
+    [Fact]
+    public void GivenAnIntervalEventTarget_WhenConverted_ThenItIsReportedBeforeStagingAndThePointEventStillMaps()
+    {
+        var mappings = PressureMappings + """
+
+            - name: "interval"
+              with: { fhir: "$resource.code.text", openehr: "$archetype/data[at0001]/events[at0009]/data[at0003]/items[at0004]" }
+            """;
+
+        var result = Run(mappings, Pressure("o1", 120, 80));
+
+        var composition = InboundHarness.Value(result);
+        InboundHarness.Select(composition, Interval).ShouldBeEmpty();
+        Magnitudes(composition, Systolic).ShouldBe([120]);
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnsupportedConstruct && issue.MappingName == "interval");
+    }
+
+    [Fact]
+    public void GivenSlotsNestedPastMaxDepth_WhenConverted_ThenTheFirstFramePastItIsSkippedOnce()
+    {
+        // Each level re-enters the analyte model one extension deeper: a new source occurrence, so it is not a cycle.
+        var repository = FhirConnectRepository.Load(
+            [
+                EngineHarness.MapModel("start", ObservationArchetype, "Observation", """
+                    - name: "enter"
+                      with: { fhir: "$resource", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.inbound_analyte.v1]" }
+                      slotArchetype: "rec"
+                    """),
+                EngineHarness.MapModel("rec", AnalyteArchetype, "Observation", """
+                    - name: "deeper"
+                      with: { fhir: "$fhirRoot.extension", openehr: "$archetype" }
+                      slotArchetype: "rec"
+                    """),
+                EngineHarness.Context("start", ["start", "rec"], templateId: InboundTemplate.TemplateId),
+            ],
+            new FhirConnectLoadOptions { MaxDepth = 8 });
+        repository.HasFatal.ShouldBeFalse(string.Join("\n", repository.Issues));
+        var nested = """{"url":"http://example.org/leaf","valueString":"x"}""";
+        for (var i = 0; i < 12; i++)
+        {
+            nested = $$"""{"url":"http://example.org/level","extension":[{{nested}}]}""";
+        }
+
+        var result = InboundHarness.Run(repository.Repository, Template, $$"""{"resourceType":"Observation","status":"final","code":{"text":"bp"},"extension":[{{nested}}]}""");
+
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.MappingSkipped).ShouldHaveSingleItem().Message.ShouldContain("MaxDepth (8)");
+        InboundHarness.Value(result);
+    }
+
+    [Fact]
+    public void GivenMoreDispatchesThanTheCallsWorkBudget_WhenConverted_ThenTheWalkStopsWithOneMappingLimit()
+    {
+        static string Children(int count) => string.Concat(Enumerable.Range(0, count).Select(i => $"      - name: \"c{i}\"\n        with: {{ openehr: \"$openehrRoot\" }}\n        type: \"NONE\"\n"));
+        static FhirConnectResult<Composition> RunWith(int children)
+        {
+            var mappings = $"- name: \"each\"\n  with: {{ fhir: \"$resource.component\", openehr: \"{EventData}\" }}\n  type: \"NONE\"\n  followedBy:\n    mappings:\n" + Children(children);
+            var components = string.Join(",", Enumerable.Repeat("""{"code":{"text":"x"}}""", 1_024));
+            return Run(mappings, $$"""{"resourceType":"Observation","status":"final","code":{"text":"bp"},"component":[{{components}}]}""");
+        }
+
+        RunWith(200).Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.MappingLimit);
+        var limited = RunWith(260);
+
+        limited.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.MappingLimit).ShouldHaveSingleItem();
+        limited.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+}
