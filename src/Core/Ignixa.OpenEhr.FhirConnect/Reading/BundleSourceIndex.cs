@@ -59,7 +59,7 @@ internal sealed partial class BundleSourceIndex
                 if (!BundleFullUrl.IsValid(fullUrl) || BundleFullUrl.NamesAnotherResource(fullUrl, relative))
                 {
                     target = false;
-                    if (resource is not null)
+                    if (resource is not null && !entry.FullUrlUnreadable)
                     {
                         diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InvalidValue, InvalidFullUrlMessage,
                             SourcePath.ForDiagnostics(SourcePath.Child(SourcePath.Parent(resource.ViewPath), "fullUrl"), bareType), Fidelity.Unmapped);

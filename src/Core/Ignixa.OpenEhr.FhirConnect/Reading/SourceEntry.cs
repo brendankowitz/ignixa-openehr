@@ -8,8 +8,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// <summary>One <c>Bundle.entry</c> as its namespace sees it: what it claims to be, and whether its resource was read.</summary>
 /// <param name="Index">The entry's index in the Bundle.</param>
 /// <param name="Resource">The entry's resource, when it was read.</param>
-/// <param name="FullUrl">The fullUrl as supplied, when it is a string the reader admitted (still to be validated as a fullUrl).</param>
-/// <param name="FullUrlUnreadable">Whether a fullUrl was supplied that the reader did not admit, so the entry's identity is unknown.</param>
+/// <param name="FullUrl">The fullUrl as supplied when it is a string (still to be validated as a fullUrl): the admitted one, or the text of one whose element was not read.</param>
+/// <param name="FullUrlUnreadable">Whether a fullUrl element was supplied that the reader did not admit, so the entry is never a reference target (its recovered text, if any, still claims the URL).</param>
 /// <param name="ClaimedType">For a resource that was not read: its resourceType text, when it has one.</param>
 /// <param name="ClaimedId">For a resource that was not read: its id text, when it has one.</param>
 /// <param name="IdentityUnknown">Whether the entry has a resource whose type or id cannot be read at all, so it could be anything.</param>

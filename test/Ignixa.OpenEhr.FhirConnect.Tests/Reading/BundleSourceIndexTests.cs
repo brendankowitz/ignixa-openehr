@@ -406,6 +406,24 @@ public class BundleSourceIndexTests
     }
 
     [Fact]
+    public void GivenAnEntryWhoseFullUrlElementIsMalformed_WhenItsUrlIsReferenced_ThenItStillClaimsTheUrlAndNoOtherEntryAnswers()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"https://a.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p"}},
+              {"fullUrl":"https://a.example/fhir/Patient/p","_fullUrl":5,"resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","status":"final","focus":[{"reference":"https://a.example/fhir/Patient/p"}]}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(3);
+        Resolve(source, source.Entries[2], "focus").ShouldBeNull();
+        source.Codes().ShouldBe([
+            (FhirConnectIssueCodes.InvalidValue, "Bundle.entry[1].fullUrl"),
+            (FhirConnectIssueCodes.UnresolvedReference, "Bundle.entry[2].resource.focus[0]"),
+        ]);
+    }
+
+    [Fact]
     public void GivenAnEntryThatWasNotRead_WhenItsIdentityIsReferenced_ThenNoOtherEntryStandsInForIt()
     {
         var source = SourceFixture.Read("""
