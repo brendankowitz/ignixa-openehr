@@ -9,6 +9,11 @@ import pytest
 import run_cnf
 
 
+def test_given_the_enable_aql_option_when_arguments_are_parsed_then_it_is_set_and_off_by_default():
+    assert run_cnf.parse_args(["--enable-aql"]).enable_aql is True
+    assert run_cnf.parse_args([]).enable_aql is False
+
+
 def test_given_matching_hash_file_when_checked_then_requirements_are_up_to_date(tmp_path):
     requirements = tmp_path / "requirements.txt"
     requirements.write_text("a==1\n", encoding="utf-8")

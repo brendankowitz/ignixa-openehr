@@ -88,7 +88,7 @@ class _RequestObserver(ResultVisitor):
 
     def visit_test(self, test) -> None:
         current = self._files[-1] if self._files else None
-        if current is not None and test.passed:
+        if current is not None and test.passed and not test.message:  # a pass with a message is vacuous
             self.passing.add(current)
         super().visit_test(test)
 

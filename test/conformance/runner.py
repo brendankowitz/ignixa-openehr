@@ -63,6 +63,7 @@ def _effective_config(args: argparse.Namespace) -> RunnerConfig:
     return apply_overrides(
         load_config(Path(args.config)),
         port=args.port, storage=args.storage, compatibility=parse_compat_overrides(args.compat),
+        aql_enabled=True if args.enable_aql else None,
     )
 
 
@@ -150,7 +151,7 @@ def _run_input(
         tenancy_mode="MultiTenant",
         base_url_template=config.base_path_template,
         authentication="LocalDemo",
-        aql_enabled=False,
+        aql_enabled=config.aql_enabled,
         compatibility=dict(config.compatibility),
         python=platform.python_version(),
         robot_framework=robot_version(),

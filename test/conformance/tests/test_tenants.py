@@ -148,6 +148,19 @@ def test_given_passing_and_failing_leaves_when_observed_then_only_passing_ones_a
     assert observation.passing == {"S/ok.robot"}
 
 
+def test_given_a_pass_through_pass_execution_when_observed_then_it_does_not_count_as_a_passing_leaf(tmp_path):
+    # A vacuous pass (Robot status PASS with a message) is not a conformance pass, so it cannot demand requests.
+    robot_root = tmp_path / "robot"
+    write(robot_root / "S" / "na.robot", "*** Test Cases ***\nT\n    Pass Execution    NOT APPLICABLE FOR ADL 1.4\n")
+    output = tmp_path / "o.xml"
+    robot_run(str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
+
+    observation = observe_requests(output, robot_root)
+
+    assert observation.leaves == {"S/na.robot"}
+    assert observation.passing == frozenset()
+
+
 REQUESTS_LIBRARY_LINE = "GET Request : url=http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr/x \n path_url=/tenant/{n}/openehr/v1/ehr/x"
 REST_OUTPUT_JSON = (
     '{{"request": {{"method": "POST", "url": "http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr", "body": null}}, '

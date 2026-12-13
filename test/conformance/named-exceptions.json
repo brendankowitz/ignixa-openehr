@@ -1,4 +1,167 @@
 {
   "schemaVersion": "1.0",
-  "exceptions": []
+  "exceptions": [
+    {
+      "id": "NE-001",
+      "title": "Upstream Fail placeholders",
+      "category": "upstream-not-ready",
+      "reason": "Upstream marks these tests not-ready and TODO; each test body is only `Fail    Placeholder - no impact on CI!` (specifications-CNF 239dfb4), so they never exercise a server.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "approved",
+      "tests": [
+        "I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot::Delete OPT",
+        "I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_latest_version.robot::Delete Last Version Of OPT",
+        "I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_non_existing.robot::Delete Non Existing OPT",
+        "I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_specific_version.robot::Delete Specified Version Of OPT",
+        "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot::Check has EHR with existing EHR by subject_id",
+        "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_ehr_id.robot::Check has EHR with non existing EHR by ehr_id",
+        "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot::Check has EHR with non-existing EHR by subject_id"
+      ]
+    },
+    {
+      "id": "NE-002",
+      "title": "Upstream not-ready tests for open upstream bug 295",
+      "category": "upstream-not-ready",
+      "reason": "Upstream tags these tests `not-ready`, `bug` and `295` (an open upstream issue about invalid subject variants), marking them as not ready for conformance use.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-025 - Create new EHR (POST /ehr invalid subject variants)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-031 - Create new EHR providing an ehr_id (PUT /ehr/ehr_id invalid variants)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-050 - Create new EHR providing an ehr_id (invalid ehr_status)"
+      ]
+    },
+    {
+      "id": "NE-003",
+      "title": "Canonical XML",
+      "category": "out-of-scope",
+      "reason": "Each request sends Accept and/or Content-Type application/xml (one reuses the XML session from `upload OPT`, so its GET accepts only application/xml). The server supports canonical JSON only and answers 406/415 as documented.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-003 - Create new EHR (XML, Prefer header: minimal)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-005 - Create new EHR (XML, Prefer header: representation)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-035 - Create new EHR providing an ehr_id (XML, Prefer header: minimal)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-037 - Create new EHR providing an ehr_id (XML, Prefer header: representation)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-same_ehr_twice.robot::Create Same EHR Twice (XML)",
+        "I_EHR_STATUS/get_ehr_status/I_EHR_STATUS.get_ehr_status-get_by_ehr_id.robot::Get Status Of Existing EHR (XML)",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event_bad_ehr.robot::Alternative flow 6 create new event COMPOSITION EHR doesnt exist CANONICAL_XML",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event_bad_ehr.robot::Alternative flow 6 create new persistent COMPOSITION EHR doesnt exist CANONICAL_XML",
+        "I_EHR_COMPOSITION/get_composition/I_EHR_COMPOSITION.get_composition_at_time-bad_ehr.robot::Alternative flow 3 get COMPOSITION at time, on non-existent EHR"
+      ]
+    },
+    {
+      "id": "NE-004",
+      "title": "204 No Content expected for EHR create",
+      "category": "upstream-defect",
+      "reason": "The tests expect 204 No Content for POST /ehr and PUT /ehr/{ehr_id} without Prefer or with return=minimal (EHRbase's legacy behaviour). ITS-REST 1.1 defines only 201 (with 400 and 409) for ehr_create and ehr_create_with_id; the server answers 201.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::002 - POST /ehr (no accept header, content-type=xml)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::003 - POST /ehr (no content header)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::004 - POST /ehr (no accept/content-type headers)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::005 - POST /ehr (no headers)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-001 - Create new EHR (without Prefer header)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-001a - Create new EHR (without Prefer and Accept header)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-002 - Create new EHR (Prefer header: minimal)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-033 - Create new EHR providing an ehr_id (without Prefer header)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-034 - Create new EHR providing an ehr_id (Prefer header: minimal)"
+      ]
+    },
+    {
+      "id": "NE-005",
+      "title": "Booleans sent as JSON strings",
+      "category": "upstream-defect",
+      "reason": "The data-driven template passes is_modifiable and is_queryable as JSON strings (\"true\"), not booleans. Canonical JSON and the ITS-REST 1.1 EhrStatus schema type them as boolean; the server answers 400 (not canonical JSON at /is_modifiable).",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::001 - Create EHR (Valid Data Sets)"
+      ]
+    },
+    {
+      "id": "NE-006",
+      "title": "Missing root _type expected to be rejected",
+      "category": "upstream-defect",
+      "reason": "The tests expect 400 when the EHR_STATUS body omits its root `_type`. ITS-REST 1.1 does not require `_type` in the EhrStatus request schema, and ADR 2612 decision 2 reads a missing `_type` as the static type; the server accepts it (201).",
+      "reference": "docs/adr/adr-2612-ignixa-openehr-architecture.md",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-007 - Create new EHR (invalid ehr_status)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-039 - Create new EHR providing an ehr_id (invalid ehr_status)"
+      ]
+    },
+    {
+      "id": "NE-007",
+      "title": "If-Match carries an ehr_id",
+      "category": "upstream-defect",
+      "reason": "Keyword `update ehr_status of fake EHR (with body)` sends `If-Match: <ehr_id>` (a bare UUID); ITS-REST requires the preceding version uid. The server validates If-Match before looking up the EHR (the documented order of checks) and answers 400; the tests expect 404.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#ehr-endpoints",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_STATUS/clear_ehr_modifiable/I_EHR_STATUS.clear_ehr_modifiable-bad_ehr.robot::Clear EHR modifiable of non existent EHR (with body)",
+        "I_EHR_STATUS/clear_ehr_queryable/I_EHR_STATUS.clear_ehr_queryable-bad_ehr.robot::Clear EHR queryable of non existent EHR (with body)",
+        "I_EHR_STATUS/set_ehr_modifiable/I_EHR_STATUS.set_ehr_modifiable-bad_ehr.robot::Set EHR queryable of non existing EHR",
+        "I_EHR_STATUS/set_ehr_queryable/I_EHR_STATUS.set_ehr_queryable-bad_ehr.robot::Set EHR queryable of non existing EHR"
+      ]
+    },
+    {
+      "id": "NE-008",
+      "title": "Malformed ehr_id answers 400",
+      "category": "spec-deviation",
+      "reason": "A malformed ehr_id is 400, also on reads whose spec lists only 200 and 404, as the Api README documents; the test expects 404.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_STATUS/get_versioned_ehr_status/C.6__A)_Get_Versioned_EHR_STATUS.robot::4. Get Versioned Status Of Invalid EHR_ID (JSON)"
+      ]
+    },
+    {
+      "id": "NE-009",
+      "title": "Test reads an unset ${response}",
+      "category": "upstream-defect",
+      "reason": "The test reads ${response.status} straight after keyword `create fake EHR`, which never sets ${response}; Robot fails resolving the variable before any server call is checked.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_STATUS/get_versioned_ehr_status/C.6__C)_Get_Versioned_EHR_STATUS_By_Time.robot::7c. Get Versioned Status Of Non-Existent EHR by Time With Parameter Check (JSON)"
+      ]
+    },
+    {
+      "id": "NE-010",
+      "title": "Template re-upload within one suite file",
+      "category": "sut-configuration",
+      "reason": "Within one suite file the same template id is uploaded a second time; the server answers 409, which ITS-REST permits (template overwrite is not supported; EHRbase's test SUT ran with allow-template-overwrite). Each is a POST /definition/template/adl1.4 409 in the Robot log and is the test's only failure.",
+      "reference": "test/conformance/README.md",
+      "approval": "approved",
+      "tests": [
+        "I_DEFINITION_ADL14/validate_opt/I_DEFINITION_ADL14.validate_opt-valid_opt.robot::Removed Optional Elements",
+        "I_EHR_COMPOSITION/has_composition/I_EHR_COMPOSITION.has_composition.robot::Main flow has existing COMPOSITION and works without accept header",
+        "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid_composition.robot::Main flow: successfully commit CONTRIBUTION with single valid VERSION<COMPOSITION> withtout accept header"
+      ]
+    },
+    {
+      "id": "NE-011",
+      "title": "EHR_STATUS embedded in the EHR resource (compatibility setting)",
+      "category": "sut-configuration",
+      "reason": "The CNF keyword `create new EHR` reads `ehr_status uid value`, EHRbase's representation. ITS-REST 1.1 writes ehr_status as an OBJECT_REF. The runner enables OpenEhr:Api:Compatibility:EmbedEhrStatusInEhr=true (default false, interoperability testing only), a documented deviation, so the suites exercise the server; recorded under server.compatibility.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": []
+    },
+    {
+      "id": "NE-012",
+      "title": "Upstream ADL 1.4 placeholders that pass without exercising the server",
+      "category": "upstream-not-ready",
+      "reason": "Each test is a template call to a keyword that runs `Pass Execution    NOT APPLICABLE FOR ADL 1.4    not-ready` (template_opt1.4_keywords.robot, `retrieve versioned OPT` and its siblings), so Robot reports PASS with the message \"NOT APPLICABLE FOR ADL 1.4\" and sends no request. The suite files are tagged `future` and say \"THIS IS NOT APPLICABLE FOR ADL 1.4 ... SKIPPING IMPLEMENTATION FOR NOW\" (versioning is not supported in ADL 1.4). A pass through Pass Execution is reported as a skip, not a conformance pass.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "proposed",
+      "tests": [
+        "I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_latest_version.robot::Retrieve Versioned OPT",
+        "I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_specific_version.robot::Retrieve Versioned OPT",
+        "I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt_twice_no_conflict.robot::All Types"
+      ]
+    }
+  ]
 }

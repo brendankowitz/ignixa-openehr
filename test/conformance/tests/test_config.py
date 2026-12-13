@@ -209,6 +209,30 @@ def test_given_safe_compat_key_when_applied_then_it_is_accepted(tmp_path):
     assert result.compatibility == {"Api:Compatibility:EmbedEhrStatusInEhr": "true"}
 
 
+def test_given_default_config_when_environment_built_then_aql_is_not_enabled(tmp_path):
+    env = build_server_environment(load(tmp_path), tenant_ids=[1], sqlserver_connection=None)
+
+    assert "OpenEhr__Api__Aql__Enabled" not in env
+    assert load(tmp_path).aql_enabled is False
+
+
+def test_given_aql_override_when_environment_built_then_the_aql_endpoints_are_enabled(tmp_path):
+    config = apply_overrides(load(tmp_path), aql_enabled=True)
+
+    env = build_server_environment(config, tenant_ids=[1], sqlserver_connection=None)
+
+    assert config.aql_enabled is True
+    assert env["OpenEhr__Api__Aql__Enabled"] == "true"
+
+
+def test_given_the_shipped_configuration_when_loaded_then_it_enables_the_embed_ehr_status_compatibility_setting():
+    shipped = load_config(Path(__file__).resolve().parent.parent / "conformance.json")
+
+    assert shipped.compatibility == {"Api:Compatibility:EmbedEhrStatusInEhr": "true"}
+    env = build_server_environment(shipped, tenant_ids=[1], sqlserver_connection=None)
+    assert env["OpenEhr__Api__Compatibility__EmbedEhrStatusInEhr"] == "true"
+
+
 def test_given_in_memory_config_when_environment_built_then_runner_owned_settings_are_set(tmp_path):
     config = load(tmp_path, compatibility={"Api:Compatibility:EmbedEhrStatusInEhr": "true"})
 

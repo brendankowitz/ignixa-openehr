@@ -51,6 +51,16 @@ def test_given_metadata_when_the_report_is_built_then_it_needs_nothing_but_metad
     assert report["generatedAt"] == "2026-12-14T00:00:00Z"
 
 
+def test_given_aql_enabled_run_when_metadata_is_round_tripped_then_the_report_shows_aql_enabled(tmp_path):
+    original = report_input(aql_enabled=True)
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(build_run_metadata(original, 1, 1)), encoding="utf-8")
+
+    restored = report_input_from_metadata(load_run_metadata(path), original.suites)
+
+    assert assemble_report(restored, [])["server"]["aqlEnabled"] is True
+
+
 def test_given_metadata_when_built_then_tenant_range_is_recorded():
     meta = build_run_metadata(full_input(), first_tenant_id=7001, tenant_count=3)
 

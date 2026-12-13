@@ -12,6 +12,7 @@ from report import (
     assemble_report,
     classify_outcome,
     collect_tests,
+    is_vacuous_pass,
     render_markdown,
     serialise_json,
 )
@@ -35,6 +36,24 @@ def test_given_failing_test_listed_in_exception_when_classified_then_named_excep
 
 def test_given_failing_test_not_listed_when_classified_then_fail():
     assert classify_outcome("FAIL", listed=False) == ("fail", False)
+
+
+def test_given_vacuous_pass_listed_in_exception_when_classified_then_skip_and_not_stale():
+    assert classify_outcome("PASS", listed=True, vacuous=True) == ("skip", False)
+
+
+def test_given_vacuous_pass_not_listed_when_classified_then_fail_never_a_conformance_pass():
+    assert classify_outcome("PASS", listed=False, vacuous=True) == ("fail", False)
+
+
+@pytest.mark.parametrize(("status", "message", "expected"), [
+    ("PASS", "", False),
+    ("PASS", "NOT APPLICABLE FOR ADL 1.4", True),
+    ("FAIL", "boom", False),
+    ("SKIP", "why", False),
+])
+def test_given_status_and_message_when_checked_then_only_a_pass_with_a_message_is_vacuous(status, message, expected):
+    assert is_vacuous_pass(status, message) is expected
 
 
 def test_given_skipped_test_listed_in_exception_when_classified_then_skip():
@@ -136,13 +155,36 @@ def test_given_duplicate_test_ids_when_assembled_then_error():
 def test_given_failure_message_when_assembled_then_message_is_sanitised_and_empty_for_pass():
     tests = [
         collected("I_EHR_SERVICE/a.robot::Fails", "FAIL", 'Got 400: {"secret": 1}'),
-        collected("I_EHR_SERVICE/a.robot::Passes", "PASS", "ignored"),
+        collected("I_EHR_SERVICE/a.robot::Passes", "PASS"),
     ]
 
     report = assemble_report(report_input(suites=[("I_EHR_SERVICE", "EHR", tests)]), [])
 
     messages = [t["message"] for t in report["suites"][0]["tests"]]
     assert messages == [WITHHELD_MESSAGE, ""]
+
+
+def test_given_vacuous_pass_listed_when_assembled_then_it_is_a_skip_with_its_pass_message_and_the_exception_id():
+    tests = [collected("I_DEF/a.robot::NA", "PASS", "NOT APPLICABLE FOR ADL 1.4"), collected("I_DEF/a.robot::Real", "PASS")]
+    exceptions = [named("NE-012", ("I_DEF/a.robot::NA",), category="upstream-not-ready")]
+
+    report = assemble_report(report_input(suites=[("I_DEF", "Def", tests)]), exceptions)
+
+    by_name = {t["name"]: t for t in report["suites"][0]["tests"]}
+    assert (by_name["NA"]["robotStatus"], by_name["NA"]["outcome"], by_name["NA"]["exceptionId"]) == ("PASS", "skip", "NE-012")
+    assert by_name["NA"]["message"] == "NOT APPLICABLE FOR ADL 1.4"
+    assert (by_name["Real"]["outcome"], by_name["Real"]["message"]) == ("pass", "")
+    assert report["summary"] == {"total": 2, "passed": 1, "failed": 0, "namedExceptions": 0, "skipped": 1}
+    assert "staleTests" not in report["namedExceptions"][0]
+
+
+def test_given_vacuous_pass_not_listed_when_assembled_then_it_is_a_failure():
+    tests = [collected("I_DEF/a.robot::NA", "PASS", "NOT APPLICABLE FOR ADL 1.4")]
+
+    report = assemble_report(report_input(suites=[("I_DEF", "Def", tests)]), [])
+
+    assert report["suites"][0]["tests"][0]["outcome"] == "fail"
+    assert report["summary"]["failed"] == 1
 
 
 def test_given_recognised_failure_message_when_assembled_then_it_is_published():
@@ -205,6 +247,16 @@ def test_given_report_when_rendered_then_markdown_has_title_note_and_escaped_cel
     assert "A \\| B" in markdown
     assert markdown.endswith("\n")
     assert "\r" not in markdown
+
+
+def test_given_named_exception_without_tests_when_rendered_then_it_applies_to_the_whole_run():
+    exceptions = [named("NE-011", (), category="sut-configuration", title="Config deviation")]
+    report = assemble_report(report_input(), exceptions)
+
+    markdown = render_markdown(report)
+
+    assert "applies to the whole run" in markdown
+    assert "Tests: 0" not in markdown
 
 
 def test_given_named_exception_when_rendered_then_it_lists_its_tests_and_metadata():

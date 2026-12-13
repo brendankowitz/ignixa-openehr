@@ -20,7 +20,7 @@
   "port": 8090,
   "systemId": "ignixa-openehr-cnf",
   "storage": "InMemory",
-  "compatibility": {},
+  "compatibility": { "Api:Compatibility:EmbedEhrStatusInEhr": "true" },
   "basePathTemplate": "/tenant/{tenantId}/openehr/v1",
   "namedExceptions": "test/conformance/named-exceptions.json",
   "readyTimeoutSeconds": 120,

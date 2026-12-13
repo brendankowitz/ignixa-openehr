@@ -40,6 +40,7 @@ configuration or named exceptions, staged path too long).
 | `--storage InMemory\|SqlServer` | Storage provider (default `InMemory`), see "SQL Server". |
 | `--sqlserver-env <VAR>` | Environment variable that holds the SQL Server connection string (default `IGNIXA_OPENEHR_CNF_SQLSERVER`). |
 | `--compat Key=Value` | Compatibility setting under `OpenEhr:` (repeatable), see "Compatibility settings". |
+| `--enable-aql` | Enable the server's AQL endpoints (`OpenEhr:Api:Aql:Enabled=true`); recorded in the report as `server.aqlEnabled`. |
 | `--configuration Debug\|Release` | `dotnet build` configuration (default `Release`). |
 | `--no-build` | Skip `dotnet build` (the DLL must already exist). |
 | `--no-layout-shim` | Disable adaptation RA-4. |
@@ -210,23 +211,33 @@ A failing test that is expected, with a reason, is listed in `named-exceptions.j
 - `tests` are exact test ids (no wildcards). Validation fails the run (exit 2) on duplicate ids, an unknown category or
   approval, an empty reason or reference, a test listed in two exceptions, or a test id whose suite is not a configured
   suite. In a full run every id must also exist in the run. With `--suite`, ids of configured suites that did not run
-  are skipped (the run prints how many).
+  are skipped (the run prints how many). `tests` may be empty only for category `sut-configuration`, an exception that
+  applies to the whole run (the Markdown report says so); NE-011 is one.
 - A listed test that fails is reported as `named-exception`; one that is skipped is `skip`; one that passes is reported
   as **stale** (`staleTests` on the exception, plus a warning) and counts as a pass: remove it from the exception. A
   failing or skipped test that is not listed is a `fail`; nothing is ever skipped silently.
+- A test that passes through Robot's `Pass Execution` (Robot status PASS with a message) is **not** a conformance pass:
+  it is reported with outcome `skip` when a named exception lists it (never stale) and `fail` otherwise, and it does not
+  count toward "a leaf with a passing test must make requests" in `tenant-isolation`. NE-012 lists the three
+  "NOT APPLICABLE FOR ADL 1.4" placeholders.
 - Iterate with `python test/conformance/run_cnf.py --report-only test/conformance/.work/<run-id>`.
 
 ## Compatibility settings
 
 Opt-in server settings that bring behaviour closer to what the suites expect are supplied generically: either a
-`compatibility` object in `conformance.json` (keys are configuration paths under `OpenEhr:`, shipped empty) or
-`--compat Key=Value` (repeatable, wins over the file). Each becomes the environment variable
+`compatibility` object in `conformance.json` (keys are configuration paths under `OpenEhr:`) or
+`--compat Key=Value` (repeatable, wins over the file). The shipped file enables
+`Api:Compatibility:EmbedEhrStatusInEhr` (the CNF keywords read EHRbase's embedded `ehr_status`; the setting is for
+interoperability testing only and recorded as NE-011). Each becomes the environment variable
 `OpenEhr__<key with ':' replaced by '__'>`, and every one in effect is recorded in the report under
 `server.compatibility`. Example:
 
 ```powershell
 python test/conformance/run_cnf.py --compat Api:Compatibility:EmbedEhrStatusInEhr=true
 ```
+
+`--enable-aql` sets `OpenEhr__Api__Aql__Enabled=true` and the report's `server.aqlEnabled` (also kept in `run.json`);
+the default run leaves AQL off.
 
 Keys are `:`-separated names (letters, digits, single underscores) relative to `OpenEhr:` and are compared
 case-insensitively, as the configuration system does. A key is refused when it uses another separator or `__`, repeats

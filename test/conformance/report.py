@@ -41,6 +41,7 @@ _SAFE_SHAPES = tuple(
         r"Suite setup failed:",
         r"Suite teardown failed:",
         r"Placeholder - no impact on CI!",
+        r"NOT APPLICABLE FOR ADL 1\.4",
         r"No keyword with name '[^']{1,120}' found\.",
         r"Resolving variable '\$\{[A-Za-z0-9_. ]+\}' failed: Variable '\$\{[A-Za-z0-9_ ]+\}' not found\.",
     )
@@ -131,9 +132,20 @@ def _cut_body(line: str) -> str:
     return line
 
 
-def classify_outcome(robot_status: str, listed: bool) -> tuple[str, bool]:
-    """Return (outcome, stale). `listed` says whether a named exception lists the test."""
+def is_vacuous_pass(robot_status: str, message: str) -> bool:
+    """A test that passed through Robot's `Pass Execution` (status PASS with a message) is not a conformance pass."""
+    return robot_status == "PASS" and bool(message.strip())
+
+
+def classify_outcome(robot_status: str, listed: bool, vacuous: bool = False) -> tuple[str, bool]:
+    """Return (outcome, stale). `listed` says whether a named exception lists the test.
+
+    A vacuous pass is reported like a skip: it needs a named exception or it counts as a failure, and a listed one
+    is never stale (it did not truly pass).
+    """
     if robot_status == "PASS":
+        if vacuous:
+            return ("skip" if listed else "fail"), False
         return "pass", listed
     if robot_status == "FAIL":
         return ("named-exception" if listed else "fail"), False
@@ -265,7 +277,8 @@ def _suite_entry(
     entries = []
     for test in tests:
         exception = owner.get(test.id)
-        outcome, is_stale = classify_outcome(test.status, exception is not None)
+        vacuous = is_vacuous_pass(test.status, test.message)
+        outcome, is_stale = classify_outcome(test.status, exception is not None, vacuous)
         if is_stale and exception is not None:
             stale.setdefault(exception.id, []).append(test.id)
         entries.append(
@@ -277,7 +290,7 @@ def _suite_entry(
                 "robotStatus": test.status,
                 "outcome": outcome,
                 "exceptionId": exception.id if exception is not None else None,
-                "message": "" if test.status == "PASS" else publishable_message(test.message),
+                "message": "" if test.status == "PASS" and not vacuous else publishable_message(test.message),
             }
         )
     return {"id": suite_id, "title": title, "summary": _summarise(entries), "tests": entries}
@@ -372,7 +385,7 @@ def _named_exception_lines(exceptions: list[dict]) -> list[str]:
             f"- Approval: {exception['approval']}",
             f"- Reason: {exception['reason']}",
             f"- Reference: {exception['reference']}",
-            f"- Tests: {len(exception['tests'])}",
+            f"- Tests: {len(exception['tests'])}" if exception["tests"] else "- Tests: applies to the whole run",
         ]
         lines += [f"  - `{test}`" for test in exception["tests"]]
         stale = exception.get("staleTests") or []

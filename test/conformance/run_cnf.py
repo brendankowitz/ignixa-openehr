@@ -32,6 +32,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="environment variable holding the SQL Server connection string (never passed on the command line)",
     )
     parser.add_argument("--compat", action="append", default=[], metavar="KEY=VALUE", help="compatibility setting under OpenEhr: (repeatable)")
+    parser.add_argument("--enable-aql", action="store_true", help="enable the server's AQL endpoints (OpenEhr:Api:Aql:Enabled)")
     parser.add_argument("--configuration", default="Release", choices=("Debug", "Release"), help="dotnet build configuration")
     parser.add_argument("--no-build", action="store_true", help="skip dotnet build")
     parser.add_argument("--no-layout-shim", action="store_true", help="disable adaptation RA-4")

@@ -78,6 +78,18 @@ def test_given_same_test_in_two_exceptions_when_loaded_then_error_names_the_test
         load_named_exceptions(path)
 
 
+def test_given_empty_tests_for_sut_configuration_when_loaded_then_it_is_accepted(tmp_path):
+    loaded = load_named_exceptions(write(tmp_path, [entry(category="sut-configuration", tests=[])]))
+
+    assert loaded[0].tests == ()
+
+
+@pytest.mark.parametrize("category", ["spec-deviation", "out-of-scope", "upstream-defect", "upstream-not-ready"])
+def test_given_empty_tests_for_another_category_when_loaded_then_error(tmp_path, category):
+    with pytest.raises(ConformanceError, match="tests"):
+        load_named_exceptions(write(tmp_path, [entry(category=category, tests=[])]))
+
+
 def test_given_wildcard_test_id_when_loaded_then_error_is_raised(tmp_path):
     with pytest.raises(ConformanceError, match="wildcard"):
         load_named_exceptions(write(tmp_path, [entry(tests=["I_EHR_SERVICE/*::A test"])]))

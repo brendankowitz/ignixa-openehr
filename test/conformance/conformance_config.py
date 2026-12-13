@@ -42,6 +42,7 @@ class RunnerConfig:
     ready_timeout_seconds: int
     report_json: str
     report_markdown: str
+    aql_enabled: bool = False
 
 
 def load_config(path: Path) -> RunnerConfig:
@@ -100,6 +101,7 @@ def apply_overrides(
     port: int | None = None,
     storage: str | None = None,
     compatibility: dict[str, str] | None = None,
+    aql_enabled: bool | None = None,
 ) -> RunnerConfig:
     """Return the config with CLI overrides applied; compatibility overrides are merged over the file's."""
     merged = {**config.compatibility, **(compatibility or {})}
@@ -108,6 +110,7 @@ def apply_overrides(
         port=config.port if port is None else port,
         storage=config.storage if storage is None else storage,
         compatibility=merged,
+        aql_enabled=config.aql_enabled if aql_enabled is None else aql_enabled,
     )
     _validate(result)
     return result
@@ -131,6 +134,8 @@ def build_server_environment(
     }
     for index, tenant_id in enumerate(tenant_ids):
         env[f"OpenEhr__Tenancy__Tenants__{index}__TenantId"] = str(tenant_id)
+    if config.aql_enabled:
+        env["OpenEhr__Api__Aql__Enabled"] = "true"
     if config.storage == "SqlServer":
         if not sqlserver_connection:
             raise ConformanceError("Storage SqlServer needs a connection string in the environment variable named by --sqlserver-env.")

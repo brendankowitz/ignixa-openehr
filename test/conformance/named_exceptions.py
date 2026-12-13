@@ -104,7 +104,7 @@ def _parse_entry(entry: object, index: int) -> NamedException:
         reason=_required_text(entry, "reason", label),
         reference=_required_text(entry, "reference", label),
         approval=approval,
-        tests=_parse_tests(entry.get("tests"), label),
+        tests=_parse_tests(entry.get("tests"), label, allow_empty=category == "sut-configuration"),
     )
 
 
@@ -115,9 +115,13 @@ def _required_text(entry: dict, key: str, label: str) -> str:
     return value
 
 
-def _parse_tests(value: object, label: str) -> tuple[str, ...]:
+def _parse_tests(value: object, label: str, allow_empty: bool) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
         raise ConformanceError(f"Named exception {label}: 'tests' must be a list of test id strings.")
+    if not value and not allow_empty:
+        raise ConformanceError(
+            f"Named exception {label}: 'tests' must not be empty (only a sut-configuration exception may apply to the whole run)."
+        )
     for test_id in value:
         if any(wildcard in test_id for wildcard in _WILDCARDS):
             raise ConformanceError(f"Named exception {label}: wildcard in test id {test_id!r}; list exact ids.")
