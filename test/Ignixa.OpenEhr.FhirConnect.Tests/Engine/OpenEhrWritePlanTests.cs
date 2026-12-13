@@ -594,6 +594,45 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
+    public void GivenOneGroupOf32768IdenticalContextWritesInA32FrameScope_WhenStaged_ThenItIsRefusedWithinTheWorkBudget()
+    {
+        var fixture = new PlanFixture();
+        var scope = Deep(fixture, 32);
+        var start = new OpenEhrWrite(fixture.Target("/context/start_time"), Time("2022-02-03T04:05:06Z"));
+
+        fixture.Plan.Stage(Origin(10), scope, [.. Enumerable.Repeat(start, OpenEhrWritePlan.MaxWrites)]).ShouldBeFalse();
+        fixture.Plan.Stage(Origin(11), OpenEhrScope.Root, [new OpenEhrWrite(fixture.Target(PlanTemplate.ContextNote), Text("later"))]).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, "/context/start_time")]);
+        fixture.Plan.Work.ShouldBeLessThanOrEqualTo(OpenEhrWritePlan.MaxWork);
+        var composition = fixture.Build();
+        composition.Context!.StartTime!.Value.ShouldBe("2024-01-02T03:04:05Z");
+        Select(composition, PlanTemplate.ContextNote).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenGroupWhoseMergeCreditsAloneExceedTheWorkBudget_WhenStaged_ThenNothingOfItCommits()
+    {
+        var probe = new PlanFixture();
+        var start = new OpenEhrWrite(probe.Target("/context/start_time"), Time("2022-02-03T04:05:06Z"));
+        probe.Plan.Stage(Origin(9), Deep(probe, 32), [start]).ShouldBeTrue();
+        var cost = probe.Plan.Work;
+        var count = (int)(OpenEhrWritePlan.MaxWork / cost);
+
+        // The writes fit the budget; crediting the count - 1 merged ones does not.
+        count.ShouldBeLessThanOrEqualTo(OpenEhrWritePlan.MaxWrites);
+        (OpenEhrWritePlan.MaxWork - (count * cost)).ShouldBeLessThan(count - 1);
+
+        var fixture = new PlanFixture();
+        var write = new OpenEhrWrite(fixture.Target("/context/start_time"), Time("2022-02-03T04:05:06Z"));
+        fixture.Plan.Stage(Origin(10), Deep(fixture, 32), [.. Enumerable.Repeat(write, count)]).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, "/context/start_time")]);
+        fixture.Plan.Work.ShouldBeLessThanOrEqualTo(OpenEhrWritePlan.MaxWork);
+        fixture.Build().Context!.StartTime!.Value.ShouldBe("2024-01-02T03:04:05Z");
+    }
+
+    [Fact]
     public void GivenIssueListFull_WhenTheBuildFailsFatally_ThenTheFirstFatalIsListedWithinTheCap()
     {
         var fixture = new PlanFixture();
@@ -635,6 +674,18 @@ public class OpenEhrWritePlanTests
         // observation, history, event and its tree are four occurrences; each analyte adds a cluster and an element.
         accepted.ShouldBe((OpenEhrWritePlan.MaxOccurrences - 4) / 2);
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, PlanTemplate.AnalyteName)]);
+    }
+
+    private static OpenEhrScope Deep(PlanFixture fixture, int frames)
+    {
+        var root = fixture.Target("/");
+        var scope = OpenEhrScope.Root;
+        for (var i = 0; i < frames; i++)
+        {
+            scope = scope.Enter(root, "report", i);
+        }
+
+        return scope;
     }
 
     private static string[] Names(Composition composition, string eventPath) =>

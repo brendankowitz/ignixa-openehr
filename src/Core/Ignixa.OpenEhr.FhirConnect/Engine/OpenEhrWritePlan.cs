@@ -90,6 +90,8 @@ internal sealed class OpenEhrWritePlan
     private bool _workExhausted;
     private bool _occurrenceLimitReported;
     private long _work;
+    private const string WorkExhausted = "the conversion spends more planning work than allowed on openEHR writes; this and later writes are not mapped";
+
     private long _buildWork;
 
     /// <summary>The planning steps staging has spent so far (see <see cref="MaxWork"/>).</summary>
@@ -198,6 +200,15 @@ internal sealed class OpenEhrWritePlan
             return false;
         }
 
+        // Every charge of the group is settled before anything commits: crediting merged producers is the last one.
+        if (!Charge(staged.Count(write => write.Merged), out var exhausted))
+        {
+            Rollback(created);
+            _workExhausted = true;
+            Refuse(origin, writes[0].Target, exhausted.Code, exhausted.Message);
+            return false;
+        }
+
         _occurrences += created.Count;
         if (competing is null)
         {
@@ -217,7 +228,6 @@ internal sealed class OpenEhrWritePlan
             // A merged write is one more producer of the value already staged: the value stays while any producer does.
             if (write.Merged)
             {
-                _work++;
                 if (write.MergedInto is Terminal existing && credited.Add(existing))
                 {
                     existing.Producers.Add(group);
@@ -405,6 +415,13 @@ internal sealed class OpenEhrWritePlan
                 return null;
             }
 
+            // The value is walked (and RM-validated) only once its size is paid for.
+            var size = OpenEhrValueAdmission.Measure(write.Value, MaxWork - _work);
+            if (!Charge(size, out failure))
+            {
+                return null;
+            }
+
             if (RmValidator.Validate(write.Value).Count != 0)
             {
                 failure = (FhirConnectIssueCodes.TemplateConstraint, "the value breaks an RM rule of its type");
@@ -419,13 +436,18 @@ internal sealed class OpenEhrWritePlan
                 if (ArchetypePath.TryParse("/context", out var contextPath)
                     && Lookup(contextPath).Target is { Kind: OpenEhrTargetKind.Occurrence } context)
                 {
-                    _work += 1 + ((long)context.Steps.Length * (scope.Depth + 1));
+                    if (!Charge(1 + ((long)context.Steps.Length * (scope.Depth + 1)), out failure))
+                    {
+                        return null;
+                    }
+
                     var (contextKeys, contextOwners) = Keys(context.Steps, scope);
                     return new Staged(write, null, null, null) { Route = context.Steps, Keys = contextKeys, Owners = contextOwners };
                 }
 
-                _work += 1 + scope.Depth;
-                return new Staged(write, null, null, null) { RmContextOwner = scope.OwnerOfRoot() };
+                return Charge(1 + scope.Depth, out failure)
+                    ? new Staged(write, null, null, null) { RmContextOwner = scope.OwnerOfRoot() }
+                    : null;
             }
 
             return new Staged(write, null, null, null);
@@ -458,13 +480,12 @@ internal sealed class OpenEhrWritePlan
             return null;
         }
 
+        _work += work;
         var route = leaf.Steps;
 
         // Finding each step's owner walks the scope's frames; building its key copies the owner's identity.
-        _work += work + 1 + ((long)route.Length * (scope.Depth + 1));
-        if (_work > MaxWork)
+        if (!Charge(1 + ((long)route.Length * (scope.Depth + 1)), out failure))
         {
-            failure = (FhirConnectIssueCodes.MappingLimit, "the conversion spends more planning work than allowed on openEHR values; this and later writes are not mapped");
             return null;
         }
 
@@ -474,6 +495,20 @@ internal sealed class OpenEhrWritePlan
         var attribute = leaf.LeafAttribute!.Name;
         var selector = leaf.Path.Segments[^1].NodeId is { } nodeId ? $"{attribute}[{nodeId.Value}]" : attribute;
         return new Staged(write, leaf, hint, attribute) { Route = route, Keys = keys, Owners = owners, Selector = selector };
+    }
+
+    // Charges planning work before it is done; past MaxWork nothing is charged and the write is refused with mapping-limit.
+    private bool Charge(long units, out (string Code, string Message) failure)
+    {
+        if (units > MaxWork - _work)
+        {
+            failure = (FhirConnectIssueCodes.MappingLimit, WorkExhausted);
+            return false;
+        }
+
+        _work += units;
+        failure = default;
+        return true;
     }
 
     // Each step's owner (see OpenEhrScope), and the occurrence key of each repeating step.

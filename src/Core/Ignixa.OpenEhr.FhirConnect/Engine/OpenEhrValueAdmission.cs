@@ -107,6 +107,58 @@ internal sealed class OpenEhrValueAdmission
         return RmValidator.Validate(value).Count == 0 ? null : (FhirConnectIssueCodes.TemplateConstraint, "the value breaks an RM rule of its type");
     }
 
+    /// <summary>
+    /// Counts, within <paramref name="budget"/>, the objects and populated members of an RM value that has no template
+    /// constraint (a construction-context value), so a later full walk of it (RM validation) is paid for first.
+    /// </summary>
+    /// <returns>The steps counted; more than <paramref name="budget"/> when the walk stopped at the budget.</returns>
+    public static long Measure(object value, long budget)
+    {
+        var work = 0L;
+        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var pending = new Stack<object>();
+        pending.Push(value);
+        while (pending.TryPop(out var current) && work <= budget)
+        {
+            work++;
+            if (!RmTypeRegistry.TryGetByClrType(current.GetType(), out var type) || type.IsEnumeration || !visited.Add(current))
+            {
+                continue;
+            }
+
+            foreach (var attribute in type.Attributes)
+            {
+                if (attribute.Get(current) is not { } member)
+                {
+                    continue;
+                }
+
+                work++;
+                if (member is IEnumerable items and not string)
+                {
+                    foreach (var item in items)
+                    {
+                        if (++work > budget)
+                        {
+                            return work;
+                        }
+
+                        if (item is not null)
+                        {
+                            pending.Push(item);
+                        }
+                    }
+                }
+                else
+                {
+                    pending.Push(member);
+                }
+            }
+        }
+
+        return work;
+    }
+
     // A scalar the builder writes into an RM primitive attribute (mirrors the builder's scalar-slot rule).
     private static bool IsScalarType(RmAttributeInfo attribute, CObject? node, string type) =>
         ((string.Equals(PrimitiveStorageName(type), attribute.RmTypeName, StringComparison.Ordinal)
