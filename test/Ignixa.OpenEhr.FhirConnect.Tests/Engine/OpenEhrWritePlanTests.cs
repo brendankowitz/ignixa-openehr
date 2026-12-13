@@ -527,6 +527,36 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
+    public void GivenManyEqualWrites_WhenStaged_ThenEveryLaterOneCostsTheSamePlanningWork()
+    {
+        var fixture = new PlanFixture();
+        var write = new OpenEhrWrite(fixture.Target(PlanTemplate.ContextNote), Text("same"));
+        fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [write]).ShouldBeTrue();
+        var costs = new HashSet<long>();
+        for (var i = 0; i < 2_000; i++)
+        {
+            var before = fixture.Plan.Work;
+            fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [write]).ShouldBeTrue();
+            costs.Add(fixture.Plan.Work - before);
+        }
+
+        // Merging into a value with 2,000 producers costs what merging into one with a single producer does.
+        costs.ShouldHaveSingleItem().ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public void GivenAmbiguousValue_WhenRefused_ThenScanningItsAlternativesWasCharged()
+    {
+        var fixture = new PlanFixture(PlanTemplate.BoundedTemplate);
+        var before = fixture.Plan.Work;
+
+        fixture.Stage(10, (PlanTemplate.BoundedTwin, Text("either"))).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.AmbiguousType, 10, PlanTemplate.BoundedTwin)]);
+        (fixture.Plan.Work - before).ShouldBeGreaterThanOrEqualTo(4);
+    }
+
+    [Fact]
     public void GivenIssueListFull_WhenTheBuildFailsFatally_ThenTheFirstFatalIsListedWithinTheCap()
     {
         var fixture = new PlanFixture();

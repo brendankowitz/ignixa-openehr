@@ -38,7 +38,10 @@ internal sealed class OpenEhrValueAdmission
     }
 
     /// <summary>Checks <paramref name="value"/> for the leaf <paramref name="leaf"/>.</summary>
-    /// <param name="budget">The planning steps the check may spend: one per value object and one per populated member.</param>
+    /// <param name="budget">
+    /// The planning steps the check may spend: two per template alternative of the leaf, charged before they are scanned,
+    /// then one per value object and one per populated member.
+    /// </param>
     /// <param name="hint">The RM type hint the builder needs to choose the leaf's alternative; null when it needs none.</param>
     /// <param name="work">The steps spent; past <paramref name="budget"/> the check stops at once.</param>
     /// <returns>
@@ -48,7 +51,14 @@ internal sealed class OpenEhrValueAdmission
     public static (string Code, string Message)? Check(OpenEhrTarget leaf, object value, long budget, out string? hint, out long work)
     {
         hint = null;
-        work = 0;
+
+        // Charged before the alternatives are scanned: once to resolve them, and once more to match a hint.
+        work = 2L * Math.Max(1, leaf.LeafCandidates.Length);
+        if (work > budget)
+        {
+            return (FhirConnectIssueCodes.MappingLimit, Exhausted);
+        }
+
         var logical = leaf.LeafAttribute!;
         var storage = leaf.OwnerType!.Storage.FindAttribute(logical.Name)!;
         Choice[] options = leaf.LeafCandidates.IsEmpty
@@ -86,12 +96,12 @@ internal sealed class OpenEhrValueAdmission
                 : (FhirConnectIssueCodes.TemplateConstraint, "the value is not of the type the target holds");
         }
 
-        var admission = new OpenEhrValueAdmission(budget);
+        var admission = new OpenEhrValueAdmission(budget - work);
         var finding = admission.Shape(value, selected, choice.Node);
-        work = admission._work;
+        work += admission._work;
         if (finding is not null)
         {
-            return (admission._work > budget ? FhirConnectIssueCodes.MappingLimit : FhirConnectIssueCodes.TemplateConstraint, finding);
+            return (admission._work > admission._budget ? FhirConnectIssueCodes.MappingLimit : FhirConnectIssueCodes.TemplateConstraint, finding);
         }
 
         return RmValidator.Validate(value).Count == 0 ? null : (FhirConnectIssueCodes.TemplateConstraint, "the value breaks an RM rule of its type");

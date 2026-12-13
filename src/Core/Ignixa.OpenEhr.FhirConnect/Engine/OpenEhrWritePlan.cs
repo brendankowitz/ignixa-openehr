@@ -88,6 +88,9 @@ internal sealed class OpenEhrWritePlan
     private bool _occurrenceLimitReported;
     private long _work;
     private long _buildWork;
+
+    /// <summary>The planning steps staging has spent so far (see <see cref="MaxWork"/>).</summary>
+    internal long Work => _work;
     private bool _built;
 
     public OpenEhrWritePlan(OperationalTemplate template, SourceDiagnostics diagnostics)
@@ -203,18 +206,22 @@ internal sealed class OpenEhrWritePlan
 
         var group = new Group(origin, _groups.Count);
         _groups.Add(group);
+
+        // Values this group already counts as a producer of: two merged writes of one group to one value credit it once.
+        var credited = new HashSet<object>(ReferenceEqualityComparer.Instance);
         foreach (var write in staged)
         {
             // A merged write is one more producer of the value already staged: the value stays while any producer does.
             if (write.Merged)
             {
-                if (write.MergedInto is Terminal existing && !existing.Producers.Contains(group))
+                _work++;
+                if (write.MergedInto is Terminal existing && credited.Add(existing))
                 {
                     existing.Producers.Add(group);
                     existing.LiveProducers++;
                     group.Terminals.Add(existing);
                 }
-                else if (write.MergedInto is Managed managed && !managed.Producers.Contains(group))
+                else if (write.MergedInto is Managed managed && credited.Add(managed))
                 {
                     managed.Producers.Add(group);
                     managed.LiveProducers++;

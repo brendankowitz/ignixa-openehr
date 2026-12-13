@@ -536,7 +536,7 @@ The composition is then built and checked. A builder rejection, a broken RM rule
 | --- | --- | --- |
 | Writes staged | 32,768 per call, merged and refused ones included | one `mapping-limit`; that and every later group is refused, however small |
 | Occurrences created | 8,192 per call (template nodes below the composition), charged before each is allocated | one `mapping-limit`; that and later groups needing another occurrence are refused |
-| Planning work while staging | 1,048,576 steps per call: one per value object and populated member checked, plus route steps times scope frames | one `mapping-limit`; that and every later group is refused |
+| Planning work while staging | 1,048,576 steps per call: two per template alternative of a leaf (charged before they are scanned), one per value object and populated member checked, route steps times scope frames, and one per merged write | one `mapping-limit`; that and every later group is refused |
 | Planning work while settling | 1,048,576 steps, separately: occurrences checked and omitted, and live counts updated | a fatal `mapping-limit`; no composition |
 
 The plan's issues share the source reader's list of 256 and its fidelity. The first fatal issue is always listed within that cap: when the list is full it takes the place of the last ordinary issue, which the summary then counts; later fatal issues are counted by the summary only.
