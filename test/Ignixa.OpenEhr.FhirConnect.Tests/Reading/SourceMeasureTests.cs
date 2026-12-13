@@ -39,6 +39,49 @@ public class SourceMeasureTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void GivenAHugePropertyNameInAParsedObject_WhenRead_ThenItIsRefusedWithoutDecodingTheName()
+    {
+        // 32 Mi characters of name in an object the caller parsed and has not expanded.
+        var json = SourceFixture.Parse("""{"resourceType":"Patient","name":[{" """.TrimEnd() + new string('n', 32 * 1024 * 1024) + "\":1}]}");
+        _ = SourceFixture.Read("""{"resourceType":"Patient"}""");
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var source = SourceFixture.Read(json);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        output.WriteLine($"bytes={bytes}");
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
+        bytes.ShouldBeLessThan(8L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void GivenAWideParsedArray_WhenRead_ThenItIsRefusedWithoutMaterializingItsItems()
+    {
+        // 1.5 Mi items of "a", 4 bytes each with the comma: 6 MiB as written.
+        var json = SourceFixture.Parse("""{"resourceType":"Patient","name":[{"given":[""" + string.Join(",", Enumerable.Repeat("\"a\"", 1536 * 1024)) + "]}]}");
+        _ = SourceFixture.Read("""{"resourceType":"Patient"}""");
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var source = SourceFixture.Read(json);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        output.WriteLine($"bytes={bytes}");
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
+        bytes.ShouldBeLessThan(8L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void GivenAnOversizedValueInAnObjectWithDuplicateNames_WhenRead_ThenItCountsAndTheSourceIsRefused()
+    {
+        var json = SourceFixture.Parse("""{"resourceType":"Patient","active":true,"x":{"a":1,"a":" """.TrimEnd() + new string('v', 5 * 1024 * 1024) + "\"}}");
+
+        var source = SourceFixture.Read(json);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Resource")]);
+    }
+
+    [Fact]
     public void GivenEveryBasicMultilingualPlaneCharacter_WhenMeasured_ThenTheCountIsWhatTheDefaultWriterEmits()
     {
         var builder = new StringBuilder();
