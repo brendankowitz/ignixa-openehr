@@ -32,7 +32,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// every new occurrence fits its template and RM counts, and it does not contradict a value already staged at the same
 /// singleton or managed field (identical values merge; otherwise the first is kept). A projectable value is admitted
 /// without the optional members its constraint does not declare (DECISION p11-value-projection); each dropped member
-/// is reported (<c>undeclared-member</c>, Lossy) only once its group is staged. A refused group stages nothing and
+/// is reported (<c>undeclared-member</c>, Lossy) only if its group survives settlement and the composition is returned
+/// (see <see cref="Build"/>). A refused group stages nothing and
 /// is reported once, positioned at its mapping and value-free, with fidelity Unmapped. Repeating template nodes are
 /// keyed by the source occurrence that owns them, so distinct source occurrences never alias; singletons are never
 /// keyed, and a singleton filled by one source occurrence refuses a competing one unless it only repeats values already
@@ -251,13 +252,11 @@ internal sealed class OpenEhrWritePlan
             }
         }
 
-        // A projection's drops are reported only now that its group is staged; a refused group reports only its refusal.
+        // A projection's drops wait for the build: settlement may still omit this group, and a value that is not in the
+        // returned composition kept nothing of itself.
         foreach (var write in staged)
         {
-            foreach (var path in write.Dropped)
-            {
-                _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, write.Write.FhirPath, Fidelity.Lossy, origin, path);
-            }
+            group.ProjectionDrops.AddRange(write.Dropped.Select(path => (write.Write.FhirPath, path)));
         }
 
         return true;
@@ -321,7 +320,21 @@ internal sealed class OpenEhrWritePlan
             Fatal($"the composition does not conform to its template ({finding.Code})", finding.Path);
         }
 
-        return findings.Count == 0 ? composition : null;
+        if (findings.Count != 0)
+        {
+            return null;
+        }
+
+        // Only now is every surviving group's value in the result: report what their projections dropped.
+        foreach (var group in _groups.Where(group => !group.Dropped))
+        {
+            foreach (var (fhirPath, openEhrPath) in group.ProjectionDrops)
+            {
+                _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, fhirPath, Fidelity.Lossy, group.Origin, openEhrPath);
+            }
+        }
+
+        return composition;
     }
 
     // Whether one occurrence could satisfy more than one of the attribute's alternatives: an anonymous alternative (no
@@ -1114,6 +1127,12 @@ internal sealed class OpenEhrWritePlan
         public List<Terminal> Terminals { get; } = [];
 
         public bool Dropped { get; set; }
+
+        /// <summary>
+        /// The members its writes' projections dropped (each write's FHIR path and the member's openEHR path), reported
+        /// only if the group survives settlement and the composition is returned.
+        /// </summary>
+        public List<(string? FhirPath, string OpenEhrPath)> ProjectionDrops { get; } = [];
     }
 
     private sealed class Staged(OpenEhrWrite write, string attribute)
@@ -1126,7 +1145,7 @@ internal sealed class OpenEhrWritePlan
 
         public string? Selector { get; init; }
 
-        /// <summary>The openEHR paths of the members a projection dropped from the value, reported once the group is staged.</summary>
+        /// <summary>The openEHR paths of the members a projection dropped from the value; its group holds them until the build.</summary>
         public string[] Dropped { get; init; } = [];
 
         /// <summary>For a managed context field when the template declares no context node: the owner of the RM context.</summary>

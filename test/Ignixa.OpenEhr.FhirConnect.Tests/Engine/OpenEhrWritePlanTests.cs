@@ -128,16 +128,42 @@ public class OpenEhrWritePlanTests
     [Fact]
     public void GivenEventWithoutTime_WhenBuilt_ThenItsWritesAreOmittedBeforeConstruction()
     {
+        // Both readings are projected (an undeclared unit system is dropped); only the surviving one may say so. The
+        // pruned group reports its omission alone, never that the rest of its value was kept.
         var fixture = new PlanFixture();
         fixture.StageEvent(fixture.Event(0));
-        fixture.Stage(10, fixture.Event(0), (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
-        fixture.Stage(11, fixture.Event(1), (PlanTemplate.Reading, Quantity(80))).ShouldBeTrue();
+        fixture.Plan.Stage(Origin(10), fixture.Event(0), [ProjectableReading(fixture, 120)]).ShouldBeTrue();
+        fixture.Plan.Stage(Origin(11), fixture.Event(1), [ProjectableReading(fixture, 80)]).ShouldBeTrue();
 
         var composition = fixture.Build();
 
         Select(composition, PlanTemplate.Event).ShouldHaveSingleItem();
         Select(composition, PlanTemplate.Reading + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvQuantity>().Magnitude.ShouldBe(120);
-        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 11, PlanTemplate.Event + "/time")]);
+        fixture.Issues().ShouldBe(
+        [
+            (FhirConnectIssueCodes.TemplateConstraint, 11, PlanTemplate.Event + "/time"),
+            (FhirConnectIssueCodes.UndeclaredMember, 10, PlanTemplate.Reading + "/value/units_system"),
+        ]);
+        fixture.Diagnostics.Issues[0].Severity.ShouldBe(FhirConnectIssueSeverity.Warning);
+        fixture.Diagnostics.Fidelity.ShouldBe(Fidelity.Unmapped);
+
+        static OpenEhrWrite ProjectableReading(PlanFixture fixture, double magnitude) =>
+            new(fixture.Target(PlanTemplate.Reading), new DvQuantity { Magnitude = magnitude, Units = "mm[Hg]", UnitsSystem = "http://unitsofmeasure.org" }) { Projectable = true };
+    }
+
+    [Fact]
+    public void GivenAProjectedValue_WhenTheBuildFailsFatally_ThenNoDropIsReported()
+    {
+        // No composition is returned, so no value kept "the rest" of itself.
+        var fixture = new PlanFixture();
+        fixture.StageEvent(fixture.Event(0));
+        fixture.Plan.Stage(Origin(10), fixture.Event(0),
+            [new OpenEhrWrite(fixture.Target(PlanTemplate.Reading), new DvQuantity { Magnitude = 1, Units = "mm[Hg]", UnitsSystem = "http://unitsofmeasure.org" }) { Projectable = true }])
+            .ShouldBeTrue();
+
+        fixture.Plan.Build(Context() with { Composer = null }, CancellationToken.None).ShouldBeNull();
+
+        fixture.Diagnostics.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.UndeclaredMember);
     }
 
     [Fact]

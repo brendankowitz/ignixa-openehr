@@ -115,8 +115,11 @@ public class OpenEhrProjectionPolicyTests
         var fixture = new PlanFixture(ProjectionTemplate.Template);
         var identifier = new DvIdentifier { Id = "123", Issuer = "SECRET-issuer", Type = "MR", Assigner = "SECRET-assigner" };
 
-        Stage(fixture, ProjectionTemplate.Identifier + "/value", identifier).ShouldBeTrue();
+        Stage(fixture, ProjectionTemplate.Identifier + "/value", identifier, StageEvent(fixture)).ShouldBeTrue();
+        fixture.Diagnostics.Issues.ShouldBeEmpty();
 
+        Select(fixture.Build(Context() with { TemplateId = ProjectionTemplate.TemplateId }), ProjectionTemplate.Identifier + "/value")
+            .ShouldHaveSingleItem().ShouldBeOfType<DvIdentifier>().Id.ShouldBe("123");
         fixture.Diagnostics.Issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.UndeclaredMember && issue.Severity == FhirConnectIssueSeverity.Warning);
         fixture.Diagnostics.Issues.Select(issue => issue.OpenEhrPath).ShouldBe(
             [ProjectionTemplate.Identifier + "/value/issuer", ProjectionTemplate.Identifier + "/value/type", ProjectionTemplate.Identifier + "/value/assigner"], ignoreOrder: true);
@@ -129,9 +132,12 @@ public class OpenEhrProjectionPolicyTests
     {
         // Reading admits a units-only DV_QUANTITY or an attribute-less DV_TEXT; the value's type selects one.
         var fixture = new PlanFixture();
+        var scope = fixture.Event(0);
+        fixture.StageEvent(scope);
 
-        Stage(fixture, PlanTemplate.Reading + "/value", new DvQuantity { Magnitude = 5, Units = "mm[Hg]", MagnitudeStatus = "<" }).ShouldBeFalse();
-        Stage(fixture, PlanTemplate.Reading + "/value", new DvText { Value = "five", Formatting = "text/markdown" }, line: 11).ShouldBeTrue();
+        Stage(fixture, PlanTemplate.Reading + "/value", new DvQuantity { Magnitude = 5, Units = "mm[Hg]", MagnitudeStatus = "<" }, scope).ShouldBeFalse();
+        Stage(fixture, PlanTemplate.Reading + "/value", new DvText { Value = "five", Formatting = "text/markdown" }, scope, line: 11).ShouldBeTrue();
+        fixture.Build();
 
         fixture.Issues().ShouldBe(
         [

@@ -117,8 +117,9 @@ public static class FhirConnectIssueCodes
     /// does not declare and the composition builder would refuse (for example a <c>DV_QUANTITY</c>'s
     /// <c>units_system</c> or <c>units_display_name</c>, a <c>DV_TEXT</c>'s <c>formatting</c>, a
     /// <c>DV_CODED_TEXT</c>'s <c>mappings</c>). The member is dropped before staging and the rest of the value is kept;
-    /// one issue per dropped member, at its openEHR path, reported once the value is staged; fidelity Lossy (DECISION
-    /// p11-value-projection). A member whose loss would change what the value asserts (a comparator, a normal range, an
+    /// one issue per dropped member, at its openEHR path, reported only when the value is in the returned composition;
+    /// fidelity Lossy (DECISION p11-value-projection). A member whose loss would change what the value asserts (a
+    /// comparator, a normal range, an
     /// accuracy, an interval bound, multimedia content, a text's language) is never dropped: the value is refused with
     /// <see cref="TemplateConstraint"/> at that member instead.
     /// </summary>

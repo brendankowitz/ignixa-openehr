@@ -26,14 +26,16 @@ public class OpenEhrPlanProjectionTests
         var converted = new DvQuantity { Magnitude = 120, Units = "mm[Hg]", UnitsSystem = "http://unitsofmeasure.org" };
 
         fixture.Plan.Stage(Origin(10), scope, [Projectable(fixture, PlanTemplate.Reading + "/value", converted, "Observation.valueQuantity")]).ShouldBeTrue();
+        fixture.Diagnostics.Issues.ShouldBeEmpty();
 
+        var built = Select(fixture.Build(), PlanTemplate.Reading + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvQuantity>();
+
+        (built.Magnitude, built.Units, built.UnitsSystem).ShouldBe((120d, "mm[Hg]", (string?)null));
         converted.UnitsSystem.ShouldBe("http://unitsofmeasure.org");
         var issue = fixture.Diagnostics.Issues.ShouldHaveSingleItem();
         (issue.Code, issue.Severity, issue.Line, issue.MappingName, issue.FhirPath, issue.OpenEhrPath).ShouldBe(
             (FhirConnectIssueCodes.UndeclaredMember, FhirConnectIssueSeverity.Warning, 10, "mapping", "Observation.valueQuantity", PlanTemplate.Reading + "/value/units_system"));
         fixture.Diagnostics.Fidelity.ShouldBe(Fidelity.Lossy);
-        var built = Select(fixture.Build(), PlanTemplate.Reading + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvQuantity>();
-        (built.Magnitude, built.Units, built.UnitsSystem).ShouldBe((120d, "mm[Hg]", (string?)null));
     }
 
     [Fact]
