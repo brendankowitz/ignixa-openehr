@@ -266,6 +266,17 @@ public class ToOpenEhrWalkTests
     }
 
     [Fact]
+    public void GivenAStartArchetypeTheTemplateDoesNotHold_WhenConverted_ThenNoSourceIsConvertedAndNoSiteIsGuessed()
+    {
+        var repository = InboundHarness.Repository(InboundTemplate.TemplateId, "openEHR-EHR-OBSERVATION.elsewhere.v1", "Observation", PressureMappings);
+
+        var result = InboundHarness.Run(repository, Template, Pressure("o1", 120, 80));
+
+        InboundHarness.Select(InboundHarness.Value(result), InboundTemplate.Observation).ShouldBeEmpty();
+        InboundHarness.Mapped(result).ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.UnresolvedPath);
+    }
+
+    [Fact]
     public void GivenMoreDispatchesThanTheCallsWorkBudget_WhenConverted_ThenTheWalkStopsWithOneMappingLimit()
     {
         static string Children(int count) => string.Concat(Enumerable.Range(0, count).Select(i => $"      - name: \"c{i}\"\n        with: {{ openehr: \"$openehrRoot\" }}\n        type: \"NONE\"\n"));

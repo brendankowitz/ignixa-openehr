@@ -25,6 +25,26 @@ public class ToOpenEhrSmokeTests
         """;
 
     [Fact]
+    public void GivenTheVendoredKdsAggregateBundle_WhenConverted_ThenItsMixedSubjectsAreRejectedPositionedAndValueFree()
+    {
+        // DECISION p11-kds-aggregate (F104): the aggregate pair is a named exception to parity; its rejection is pinned.
+        var template = EngineFixtures.Template(EngineFixtures.KdsOpt);
+        var context = PlanFixture.Context() with { TemplateId = template.TemplateId };
+        var bytes = File.ReadAllBytes(RepoRoot.Combine("vendor/openfhir-fixtures/kds/laborbericht/toOpenEHR/input/KDS_Laborbericht_bundle.json"));
+
+        var result = new FhirConnectEngine(EngineFixtures.KdsRepository, null, [template])
+            .ToOpenEhr(bytes, Abstractions.FhirVersion.R4, template.TemplateId, context);
+
+        var rejection = result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.InvalidValue && issue.FhirPath == "Bundle.entry").ShouldHaveSingleItem(InboundHarness.Describe(result));
+        rejection.Severity.ShouldBe(FhirConnectIssueSeverity.Error);
+        rejection.Message.ShouldBe("the resources of the source name more than one subject, so none of them is read");
+        result.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.DataType || issue.Code == FhirConnectIssueCodes.UnmappedSource);
+        (result.Value is null).ShouldBe(result.Issues.Any(issue => issue.Severity == FhirConnectIssueSeverity.Fatal));
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        (result.Value?.Content ?? []).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenTheVendoredBloodPressureMappings_WhenABareObservationIsConverted_ThenTheWalkCompletesWithinTheResultRule()
     {
         var template = EngineFixtures.Template(EngineFixtures.BloodPressureOpt);

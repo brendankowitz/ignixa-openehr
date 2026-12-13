@@ -36,7 +36,6 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 internal sealed partial class ToOpenEhrRun
 {
     private const string StartRead = "start";
-    private const int MaxTemplateNodes = 65_536;
 
     private static readonly ArchetypePath CompositionRoot = ArchetypePath.Parse("/").Path!;
 
@@ -170,32 +169,31 @@ internal sealed partial class ToOpenEhrRun
             return CompositionRoot;
         }
 
+        // The template is the caller's, already parsed within the template parser's own bounds, so the search is linear
+        // in what the caller holds; it charges nothing to the source's budgets.
         List<string> sites = [];
-        var visited = 0;
-        var complete = archetypeId is null || FindSites(_template.Definition, string.Empty, 0);
-        if (complete && sites.Count == 1 && ArchetypePath.TryParse(sites[0], out var site))
+        if (archetypeId is not null)
+        {
+            FindSites(_template.Definition, string.Empty);
+        }
+
+        if (sites.Count == 1 && ArchetypePath.TryParse(sites[0], out var site))
         {
             return site;
         }
 
         ReportModel(FhirConnectIssueSeverity.Warning, sites.Count > 1 ? FhirConnectIssueCodes.UnsupportedConstruct : FhirConnectIssueCodes.UnresolvedPath, model,
-            !complete ? $"the template is too large to search for the start model's archetype within {MaxTemplateNodes} nodes, so no source is converted"
-            : sites.Count == 0 ? "the template holds no node of the start model's archetype, so no source is converted"
+            sites.Count == 0 ? "the template holds no node of the start model's archetype, so no source is converted"
             : "the template holds several nodes of the start model's archetype and none is chosen, so no source is converted");
         return null;
 
-        // Depth first, in document order; false when the search would pass its node or depth bound.
-        bool FindSites(CObject node, string path, int depth)
+        // Depth first, in document order.
+        void FindSites(CObject node, string path)
         {
             foreach (var attribute in node.Children)
             {
                 foreach (var child in attribute.Children)
                 {
-                    if (++visited > MaxTemplateNodes || depth >= SourceLimits.MaxDepth)
-                    {
-                        return false;
-                    }
-
                     if (child is ArchetypeSlot or ArchetypeInternalRef)
                     {
                         continue;
@@ -208,14 +206,9 @@ internal sealed partial class ToOpenEhrRun
                         sites.Add(childPath);
                     }
 
-                    if (!FindSites(child, childPath, depth + 1))
-                    {
-                        return false;
-                    }
+                    FindSites(child, childPath);
                 }
             }
-
-            return true;
         }
     }
 
