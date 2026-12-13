@@ -53,8 +53,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// created (charged before each is allocated) and <see cref="MaxWork"/> planning steps spent per plan. The first group
 /// past a limit is refused with one <c>mapping-limit</c> issue for it; a spent write or work budget then refuses every
 /// later group silently, and a spent occurrence budget every later group that needs another occurrence. Settling
-/// before construction has its own <see cref="MaxWork"/>; spending it is a fatal <c>mapping-limit</c>. Owned by one conversion; not thread-safe; it holds staged values by
-/// reference until <see cref="Build"/> copies them.
+/// before construction has its own <see cref="MaxWork"/>; spending it is a fatal <c>mapping-limit</c>. Caller values
+/// spend the remaining value-admission budget before copying; failure there is fatal too. Owned by one conversion;
+/// not thread-safe; it holds staged values by reference until <see cref="Build"/> copies them.
 /// </para>
 /// </remarks>
 internal sealed class OpenEhrWritePlan
@@ -66,9 +67,9 @@ internal sealed class OpenEhrWritePlan
     public const int MaxWrites = 32_768;
 
     /// <summary>
-    /// The most planning steps one plan spends staging (value objects and populated members checked, route steps times
-    /// scope frames, equality pairs visited, text admitted or compared, and merged writes credited), and again, separately, settling mandatory
-    /// members before construction.
+    /// The most planning steps one plan spends staging and admitting caller values (expanded value objects, populated
+    /// members, route steps times scope frames, equality pairs, text and merge credits), and again, separately,
+    /// settling mandatory members before construction.
     /// </summary>
     public const int MaxWork = 1_048_576;
 
@@ -95,7 +96,7 @@ internal sealed class OpenEhrWritePlan
 
     private long _buildWork;
 
-    /// <summary>The planning steps staging has spent so far (see <see cref="MaxWork"/>).</summary>
+    /// <summary>The planning steps spent on staging and caller values (see <see cref="MaxWork"/>).</summary>
     internal long Work => _work;
     private bool _built;
 
@@ -164,11 +165,6 @@ internal sealed class OpenEhrWritePlan
         {
             if (Admit(write, scope, out var failure) is not { } admitted)
             {
-                if (failure.Code == FhirConnectIssueCodes.MappingLimit)
-                {
-                    _workExhausted = true;
-                }
-
                 Refuse(origin, write.Target, failure.Code, failure.Message);
                 return false;
             }
@@ -406,10 +402,10 @@ internal sealed class OpenEhrWritePlan
                 return null;
             }
 
-            // The value is walked (and RM-validated) only once its size is paid for.
-            var size = OpenEhrValueAdmission.Measure(write.Value, MaxWork - _work);
-            if (!Charge(size, out failure))
+            // Pay for the expanded tree before RM validation, which only visits distinct objects.
+            if (OpenEhrValueAdmission.Measure(write.Value, Charge) is { } finding)
             {
+                failure = finding;
                 return null;
             }
 
@@ -463,13 +459,7 @@ internal sealed class OpenEhrWritePlan
             leaf = resolved;
         }
 
-        var refusal = OpenEhrValueAdmission.Check(leaf, write.Value, MaxWork - _work, out var hint, out var work);
-        if (!Charge(work, out failure))
-        {
-            return null;
-        }
-
-        if (refusal is { } refused)
+        if (OpenEhrValueAdmission.Check(leaf, write.Value, Charge, out var hint) is { } refused)
         {
             failure = refused;
             return null;
@@ -494,15 +484,20 @@ internal sealed class OpenEhrWritePlan
     // Charges planning work before it is done; past MaxWork nothing is charged and the write is refused with mapping-limit.
     private bool Charge(long units, out (string Code, string Message) failure)
     {
+        var fits = Charge(units);
+        failure = fits ? default : (FhirConnectIssueCodes.MappingLimit, WorkExhausted);
+        return fits;
+    }
+
+    private bool Charge(long units)
+    {
         if (units > MaxWork - _work)
         {
             _workExhausted = true;
-            failure = (FhirConnectIssueCodes.MappingLimit, WorkExhausted);
             return false;
         }
 
         _work += units;
-        failure = default;
         return true;
     }
 
@@ -808,18 +803,18 @@ internal sealed class OpenEhrWritePlan
 
     private bool CheckContext(ConstructionContext context)
     {
-        (object? Value, string Path)[] required =
+        (object? Value, string Path, ManagedContextField? Field)[] required =
         [
-            (context.Composer, "/composer"),
-            (context.Subject, "/subject"),
-            (context.Language, "/language"),
-            (context.Territory, "/territory"),
-            (context.Category, "/category"),
-            (context.StartTime, "/context/start_time"),
-            (context.Setting, "/context/setting"),
+            (context.Composer, "/composer", ManagedContextField.Composer),
+            (context.Subject, "/subject", null),
+            (context.Language, "/language", ManagedContextField.Language),
+            (context.Territory, "/territory", ManagedContextField.Territory),
+            (context.Category, "/category", ManagedContextField.Category),
+            (context.StartTime, "/context/start_time", ManagedContextField.StartTime),
+            (context.Setting, "/context/setting", ManagedContextField.Setting),
         ];
         var complete = true;
-        foreach (var (_, path) in required.Where(field => field.Value is null))
+        foreach (var (_, path, _) in required.Where(field => field.Value is null))
         {
             complete = false;
             Fatal("the construction context lacks a required field, and no mapping supplies it", path);
@@ -831,7 +826,55 @@ internal sealed class OpenEhrWritePlan
             Fatal("the construction context names a different template", "/archetype_details/template_id");
         }
 
-        return complete;
+        if (!complete)
+        {
+            return false;
+        }
+
+        foreach (var (value, path, field) in required)
+        {
+            if (!MeasureContext(value, path, field))
+            {
+                return false;
+            }
+        }
+
+        if (!MeasureContext(context.HealthCareFacility, "/context/health_care_facility", ManagedContextField.HealthCareFacility)
+            || !MeasureContext(context.DefaultEncoding, "/encoding"))
+        {
+            return false;
+        }
+
+        // The builder copies these defaults into each ENTRY. Pay for those output edges too, before allocating
+        // the copies, not just for the single input reference in ConstructionContext.
+        foreach (var entry in _root.Descendants().Where(node => node.Live > 0 && node.Step!.Type.Logical.Conforms("ENTRY")))
+        {
+            if (!MeasureContext(context.Subject, "/subject") || !MeasureContext(context.Language, "/language")
+                || (entry.LiveCount("encoding") == 0 && !MeasureContext(context.DefaultEncoding, "/encoding")))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool MeasureContext(object? value, string path, ManagedContextField? field = null)
+    {
+        // A live mapped value already paid for its first use at Stage. If its group was dropped, the caller's
+        // fallback has not been admitted. Additional uses in entries always pay again.
+        if (field is { } mapped && _managed.TryGetValue(mapped, out var terminal) && terminal.Live)
+        {
+            return true;
+        }
+
+        if (value is not null && OpenEhrValueAdmission.Measure(value, Charge) is { } finding)
+        {
+            Fatal(finding.Message, path, finding.Code);
+            return false;
+        }
+
+        return true;
     }
 
     private void Emit(CompositionBuilder builder, Node node)

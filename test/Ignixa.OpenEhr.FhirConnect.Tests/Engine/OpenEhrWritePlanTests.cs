@@ -630,8 +630,10 @@ public class OpenEhrWritePlanTests
         fixture.Stage(11, (PlanTemplate.BoundedNote, Text("small"))).ShouldBeFalse();
 
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, PlanTemplate.BoundedNote)]);
-        var composition = fixture.Build(Context() with { TemplateId = PlanTemplate.BoundedTemplateId, HealthCareFacility = new PartyIdentified { Name = "Lab" } });
-        Select(composition, PlanTemplate.BoundedNote).ShouldBeEmpty();
+        var caller = Context() with { TemplateId = PlanTemplate.BoundedTemplateId, HealthCareFacility = new PartyIdentified { Name = "Lab" } };
+        fixture.Plan.Build(caller, CancellationToken.None).ShouldBeNull();
+        fixture.Diagnostics.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Fatal);
+        fixture.Diagnostics.Issues[^1].Code.ShouldBe(FhirConnectIssueCodes.MappingLimit);
     }
 
     [Fact]
@@ -653,30 +655,75 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
-    public void GivenSharedCategoryMappings_WhenEqualValuesMerge_ThenEachSharedListIsComparedOnce()
+    public void GivenSharedCategoryMappings_WhenComparedForMerge_ThenEachSharedListIsComparedOnce()
     {
-        static DvCodedText Category()
+        // Isolate equality's distinct-pair bound from admission's deliberately different expanded-tree bound.
+        var units = 0;
+        RmValueEquality.Equal(SharedCategory(10, boundedReads: true), SharedCategory(10, boundedReads: true), charge =>
         {
-            var purpose = Coded("purpose", "local", "p");
-            for (var i = 0; i < 10; i++)
-            {
-                var mapping = new TermMapping { Match = '=', Target = Code("local", "x"), Purpose = purpose };
-                purpose = Coded("category", "local", "c");
-                purpose.Mappings = new ReadBoundedMappings(mapping);
-            }
+            units += charge;
+            return units <= OpenEhrWritePlan.MaxWork;
+        }).ShouldBeTrue();
+        units.ShouldBeGreaterThanOrEqualTo(80);
+    }
 
-            return purpose;
-        }
+    [Fact]
+    public void GivenSmallSharedCategory_WhenStagedAndBuilt_ThenSharingIsAdmitted()
+    {
+        var fixture = new PlanFixture(PlanTemplate.BareTemplate);
+        fixture.Stage(10, ("/category", SharedCategory(2))).ShouldBeTrue();
+        fixture.Stage(11, ("/category", SharedCategory(2))).ShouldBeTrue();
 
-        var fixture = new PlanFixture();
-        fixture.Stage(10, ("/category", Category())).ShouldBeTrue();
-        var admission = fixture.Plan.Work;
-
-        fixture.Stage(11, ("/category", Category())).ShouldBeTrue();
-
-        // The second admission costs the same as the first. Even memo hits cost a visit to each list edge.
-        (fixture.Plan.Work - 2 * admission).ShouldBeGreaterThanOrEqualTo(80);
+        fixture.Build(Context() with { TemplateId = PlanTemplate.BareTemplateId }).Category!.Mappings!.Count.ShouldBe(8);
         fixture.Diagnostics.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAmplifiedCategory_WhenStaged_ThenTheExpandedVisitsSpendAndLatchTheBudget()
+    {
+        var fixture = new PlanFixture(PlanTemplate.BareTemplate);
+
+        fixture.Stage(17, ("/composer", new PartyIdentified { Name = Marker }), ("/category", SharedCategory(10))).ShouldBeFalse();
+        fixture.Plan.Work.ShouldBe(OpenEhrWritePlan.MaxWork);
+        fixture.Stage(18, ("/composer", new PartySelf())).ShouldBeFalse();
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 17, "/category")]);
+        AssertValueFree(fixture);
+    }
+
+    [Theory]
+    [InlineData(true, FhirConnectIssueCodes.TemplateConstraint)]
+    [InlineData(false, FhirConnectIssueCodes.MappingLimit)]
+    public void GivenCyclicOrTooDeepCategory_WhenStaged_ThenTheGroupRollsBackWithoutLatching(bool cycle, string code)
+    {
+        var fixture = new PlanFixture(PlanTemplate.BareTemplate);
+        var category = cycle ? CyclicCategory() : SharedCategory(65, shared: false);
+
+        fixture.Stage(17, ("/composer", new PartyIdentified { Name = Marker }), ("/category", category)).ShouldBeFalse();
+        fixture.Stage(18, ("/category", Coded("accepted", "local", "ok"))).ShouldBeTrue();
+
+        var composition = fixture.Build(Context() with { TemplateId = PlanTemplate.BareTemplateId });
+        composition.Category!.Value.ShouldBe("accepted");
+        composition.Composer.ShouldBeOfType<PartySelf>();
+        fixture.Issues().ShouldBe([(code, 17, "/category")]);
+        AssertValueFree(fixture);
+    }
+
+    [Theory]
+    [InlineData(true, FhirConnectIssueCodes.TemplateConstraint)]
+    [InlineData(false, FhirConnectIssueCodes.MappingLimit)]
+    public void GivenCyclicOrAmplifiedCallerCategory_WhenBuilt_ThenNoCompositionIsReturned(bool cycle, string code)
+    {
+        var fixture = new PlanFixture(PlanTemplate.BareTemplate);
+        var caller = Context() with { TemplateId = PlanTemplate.BareTemplateId, Category = cycle ? CyclicCategory() : SharedCategory(10) };
+
+        // Assert on presence, not the value: a diagnostic must not format an unbounded graph even on failure.
+        (fixture.Plan.Build(caller, CancellationToken.None) is null).ShouldBeTrue();
+
+        var issue = fixture.Diagnostics.Issues.ShouldHaveSingleItem();
+        issue.Severity.ShouldBe(FhirConnectIssueSeverity.Fatal);
+        issue.Code.ShouldBe(code);
+        issue.OpenEhrPath.ShouldBe("/category");
+        AssertValueFree(fixture);
     }
 
     [Fact]
@@ -687,18 +734,16 @@ public class OpenEhrWritePlanTests
         const string start = "2024-01-03T04:05:06Z";
         fixture.Stage(10, scope, ("/context/start_time", Time(start))).ShouldBeTrue();
         var copy = new OpenEhrWrite(fixture.Target("/context/start_time"), Time(start));
-        var note = new OpenEhrWrite(fixture.Target(PlanTemplate.ContextNote), Text("uncommitted"));
+        var composer = new OpenEhrWrite(fixture.Target("/composer"), new PartyIdentified { Name = "uncommitted" });
 
         // Admissions and producer credits fit. Comparing the distinct time objects must spend the remaining work.
-        fixture.Plan.Stage(Origin(11), scope, [note, .. Enumerable.Repeat(copy, 25_000)]).ShouldBeFalse();
+        fixture.Plan.Stage(Origin(11), scope, [composer, .. Enumerable.Repeat(copy, 25_000)]).ShouldBeFalse();
         fixture.Plan.Work.ShouldBe(OpenEhrWritePlan.MaxWork);
         fixture.Stage(12, ("/composer", new PartyIdentified { Name = "Later" })).ShouldBeFalse();
 
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 11, "/context/start_time")]);
-        var composition = fixture.Build();
-        composition.Context!.StartTime!.Value.ShouldBe(start);
-        Select(composition, PlanTemplate.ContextNote).ShouldBeEmpty();
-        composition.Composer.ShouldBeOfType<PartySelf>();
+        // Even with no credits left to admit caller values, the missing required field proves group rollback.
+        AssertMissingAfterRollback(fixture, Context() with { Composer = null }, "/composer");
     }
 
     [Theory]
@@ -753,9 +798,7 @@ public class OpenEhrWritePlanTests
 
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, "/context/start_time")]);
         fixture.Plan.Work.ShouldBeLessThanOrEqualTo(OpenEhrWritePlan.MaxWork);
-        var composition = fixture.Build();
-        composition.Context!.StartTime!.Value.ShouldBe("2024-01-02T03:04:05Z");
-        Select(composition, PlanTemplate.ContextNote).ShouldBeEmpty();
+        AssertMissingAfterRollback(fixture, Context() with { StartTime = null }, "/context/start_time");
     }
 
     [Fact]
@@ -765,7 +808,8 @@ public class OpenEhrWritePlanTests
         var start = new OpenEhrWrite(probe.Target("/context/start_time"), Time("2022-02-03T04:05:06Z"));
         probe.Plan.Stage(Origin(9), Deep(probe, 32), [start]).ShouldBeTrue();
         var cost = probe.Plan.Work;
-        var count = (int)((OpenEhrWritePlan.MaxWork + 1) / (cost + 1));
+        // Leave enough credits for the small caller context at Build, but not for the group's merge credits.
+        var count = (int)((OpenEhrWritePlan.MaxWork + 1) / (cost + 1)) - 3;
         var beforeCredits = count * cost + count - 1;
 
         // All admissions and count - 1 reference-identical pair checks fit; crediting those merges does not.
@@ -857,6 +901,26 @@ public class OpenEhrWritePlanTests
         return Templates.OperationalTemplateParser.Parse(stream);
     }
 
+    private static DvCodedText SharedCategory(int levels, bool shared = true, bool boundedReads = false)
+    {
+        var purpose = Coded("purpose", "local", "p");
+        for (var i = 0; i < levels; i++)
+        {
+            var mapping = new TermMapping { Match = '=', Target = Code("local", "x"), Purpose = purpose };
+            purpose = Coded("category", "local", "c");
+            purpose.Mappings = shared ? new ReadBoundedMappings(mapping, boundedReads ? 8 : OpenEhrWritePlan.MaxWork) : [mapping];
+        }
+
+        return purpose;
+    }
+
+    private static DvCodedText CyclicCategory()
+    {
+        var category = Coded(Marker, "local", "c");
+        category.Mappings = [new TermMapping { Match = '=', Target = Code("local", "x"), Purpose = category }];
+        return category;
+    }
+
     private static OpenEhrScope Deep(PlanFixture fixture, int frames)
     {
         var root = fixture.Target("/");
@@ -877,14 +941,22 @@ public class OpenEhrWritePlanTests
         fixture.Diagnostics.Issues.ShouldAllBe(issue =>
             !issue.Message.Contains(Marker) && (issue.OpenEhrPath == null || !issue.OpenEhrPath.Contains(Marker)));
 
-    // Fail on the ninth indexed read, so a traversal that expands a shared subtree twice fails without a timeout.
-    private sealed class ReadBoundedMappings(TermMapping mapping) : List<TermMapping>(Enumerable.Repeat(mapping, 8)), IList
+    private static void AssertMissingAfterRollback(PlanFixture fixture, ConstructionContext caller, string path)
+    {
+        fixture.Plan.Build(caller, CancellationToken.None).ShouldBeNull();
+        var missing = fixture.Diagnostics.Issues.Where(issue => issue.Severity == FhirConnectIssueSeverity.Fatal).ShouldHaveSingleItem();
+        missing.Code.ShouldBe(FhirConnectIssueCodes.TemplateConstraint);
+        missing.OpenEhrPath.ShouldBe(path);
+    }
+
+    // Stop a broken traversal without waiting for a timeout: equality can read this list once, admission at most its work budget.
+    private sealed class ReadBoundedMappings(TermMapping mapping, int maxReads) : List<TermMapping>(Enumerable.Repeat(mapping, 8)), IList
     {
         private int _reads;
 
         object? IList.this[int index]
         {
-            get => ++_reads <= Count ? this[index] : throw new InvalidOperationException("Shared mapping list compared more than once.");
+            get => ++_reads <= maxReads ? this[index] : throw new InvalidOperationException("Shared mapping list exceeded its read bound.");
             set => throw new NotSupportedException();
         }
     }

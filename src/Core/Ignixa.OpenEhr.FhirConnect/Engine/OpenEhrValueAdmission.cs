@@ -24,39 +24,34 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// </remarks>
 internal sealed class OpenEhrValueAdmission
 {
-    private const string NotAdmitted = "the value has a populated member that the template does not admit at this target";
-    private const string Exhausted = "the conversion spends more planning work than allowed on openEHR values; this and later writes are not mapped";
+    private const int MaxDepth = 128;
+    private static readonly (string Code, string Message) NotAdmitted = Constraint("the value has a populated member that the template does not admit at this target");
+    private static readonly (string Code, string Message) Exhausted = (FhirConnectIssueCodes.MappingLimit, "the conversion spends more planning work than allowed on openEHR values");
 
     private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, RmTypeInfo> _storageTypes = new(ReferenceEqualityComparer.Instance);
-    private readonly long _budget;
-    private long _work;
+    private readonly Func<long, bool> _charge;
 
-    private OpenEhrValueAdmission(long budget)
+    private OpenEhrValueAdmission(Func<long, bool> charge)
     {
-        _budget = budget;
+        _charge = charge;
     }
 
     /// <summary>Checks <paramref name="value"/> for the leaf <paramref name="leaf"/>.</summary>
-    /// <param name="budget">
-    /// The planning steps the check may spend: two per template alternative of the leaf, charged before they are scanned,
-    /// then one per value object and one per populated member, plus each additional started KiB of string payload.
-    /// </param>
+    /// <param name="charge">Reserves work from the plan before visiting alternatives, values, members or text.</param>
     /// <param name="hint">The RM type hint the builder needs to choose the leaf's alternative; null when it needs none.</param>
-    /// <param name="work">The steps spent; past <paramref name="budget"/> the check stops at once.</param>
     /// <returns>
     /// Null when the builder takes the value; otherwise an issue code and a fixed, value-free message. The code is
-    /// <see cref="FhirConnectIssueCodes.MappingLimit"/> when the budget ran out before the value was checked.
+    /// <see cref="FhirConnectIssueCodes.MappingLimit"/> when the work or nesting limit prevented the check.
     /// </returns>
-    public static (string Code, string Message)? Check(OpenEhrTarget leaf, object value, long budget, out string? hint, out long work)
+    public static (string Code, string Message)? Check(OpenEhrTarget leaf, object value, Func<long, bool> charge, out string? hint)
     {
         hint = null;
 
         // Charged before the alternatives are scanned: once to resolve them, and once more to match a hint.
-        work = 2L * Math.Max(1, leaf.LeafCandidates.Length);
-        if (work > budget)
+        if (!charge(2L * Math.Max(1, leaf.LeafCandidates.Length)))
         {
-            return (FhirConnectIssueCodes.MappingLimit, Exhausted);
+            return Exhausted;
         }
 
         var logical = leaf.LeafAttribute!;
@@ -91,9 +86,9 @@ internal sealed class OpenEhrValueAdmission
 
         if (choice.Type is not { } selected)
         {
-            if (value is string text && (work += PlanTextWork.AdditionalUnits(text)) > budget)
+            if (value is string text && !charge(PlanTextWork.AdditionalUnits(text)))
             {
-                return (FhirConnectIssueCodes.MappingLimit, Exhausted);
+                return Exhausted;
             }
 
             return logical.ElementClrType != typeof(object) && logical.ElementClrType.IsInstanceOfType(value) && storage.ElementClrType.IsInstanceOfType(value)
@@ -101,73 +96,100 @@ internal sealed class OpenEhrValueAdmission
                 : (FhirConnectIssueCodes.TemplateConstraint, "the value is not of the type the target holds");
         }
 
-        var admission = new OpenEhrValueAdmission(budget - work);
-        var finding = admission.Shape(value, selected, choice.Node);
-        work += admission._work;
-        if (finding is not null)
+        if (new OpenEhrValueAdmission(charge).Shape(value, selected, choice.Node) is { } finding)
         {
-            return (admission._work > admission._budget ? FhirConnectIssueCodes.MappingLimit : FhirConnectIssueCodes.TemplateConstraint, finding);
+            return finding;
         }
 
         return RmValidator.Validate(value).Count == 0 ? null : (FhirConnectIssueCodes.TemplateConstraint, "the value breaks an RM rule of its type");
     }
 
     /// <summary>
-    /// Counts, within <paramref name="budget"/>, the objects, populated members and text of an RM value that has no template
-    /// constraint (a construction-context value), so a later full walk of it (RM validation) is paid for first.
+    /// Pays for a construction-context value as the tree a consumer sees: siblings can share a value, but each use
+    /// costs a full visit. Only a reference on the current ancestry is a cycle.
     /// </summary>
-    /// <returns>The steps counted; more than <paramref name="budget"/> when the walk stopped at the budget.</returns>
-    public static long Measure(object value, long budget)
+    public static (string Code, string Message)? Measure(object value, Func<long, bool> charge) =>
+        new OpenEhrValueAdmission(charge).Visit(value);
+
+    private static (string Code, string Message) Constraint(string message) => (FhirConnectIssueCodes.TemplateConstraint, message);
+
+    private (string Code, string Message)? Enter(object value)
     {
-        var work = 0L;
-        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
-        var pending = new Stack<object>();
-        pending.Push(value);
-        while (pending.TryPop(out var current) && work <= budget)
+        if (!_ancestors.Add(value))
         {
-            work++;
-            if (current is string text)
+            return Constraint("the openEHR value is cyclic");
+        }
+
+        return _ancestors.Count > MaxDepth ? (FhirConnectIssueCodes.MappingLimit, "the openEHR value exceeds the supported nesting depth") : null;
+    }
+
+    private (string Code, string Message)? Visit(object? value)
+    {
+        if (!_charge(1))
+        {
+            return Exhausted;
+        }
+
+        if (value is string text)
+        {
+            return _charge(PlanTextWork.AdditionalUnits(text)) ? null : Exhausted;
+        }
+
+        if (value is null || !RmTypeRegistry.TryGetByClrType(value.GetType(), out var type) || type.IsEnumeration)
+        {
+            return null;
+        }
+
+        if (Enter(value) is { } refused)
+        {
+            return refused;
+        }
+
+        foreach (var attribute in type.Attributes)
+        {
+            if (attribute.Get(value) is not { } member)
             {
-                work += PlanTextWork.AdditionalUnits(text);
                 continue;
             }
 
-            if (!RmTypeRegistry.TryGetByClrType(current.GetType(), out var type) || type.IsEnumeration || !visited.Add(current))
+            if (!_charge(1))
             {
-                continue;
+                return Exhausted;
             }
 
-            foreach (var attribute in type.Attributes)
+            if (member is IList list)
             {
-                if (attribute.Get(current) is not { } member)
+                for (var i = 0; i < list.Count; i++)
                 {
-                    continue;
-                }
-
-                work++;
-                if (member is IEnumerable items and not string)
-                {
-                    foreach (var item in items)
+                    if (!_charge(1))
                     {
-                        if (++work > budget)
-                        {
-                            return work;
-                        }
+                        return Exhausted;
+                    }
 
-                        if (item is not null)
-                        {
-                            pending.Push(item);
-                        }
+                    if (Visit(list[i]) is { } failure)
+                    {
+                        return failure;
                     }
                 }
-                else
+            }
+            else if (member is IDictionary dictionary)
+            {
+                foreach (DictionaryEntry entry in dictionary)
                 {
-                    pending.Push(member);
+                    if ((Visit(entry.Key) ?? Visit(entry.Value)) is { } failure)
+                    {
+                        return failure;
+                    }
                 }
+            }
+            else if (Visit(member) is { } failure)
+            {
+                return failure;
             }
         }
 
-        return work;
+        _ancestors.Remove(value);
+        return null;
     }
 
     // A scalar the builder writes into an RM primitive attribute (mirrors the builder's scalar-slot rule).
@@ -229,16 +251,16 @@ internal sealed class OpenEhrValueAdmission
             : declarations.Any(declaration => OpenEhrTarget.Upper(declaration.Existence) > 0 && declaration.Children.Count == 0)
                 && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _));
 
-    private string? Shape(object value, RmValueTypeResolution selected, CObject? constraint)
+    private (string Code, string Message)? Shape(object value, RmValueTypeResolution selected, CObject? constraint)
     {
-        if (++_work > _budget)
+        if (!_charge(1))
         {
             return Exhausted;
         }
 
         if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var source) || (source != selected.Logical && source != selected.Storage))
         {
-            return "the value is not of the RM type that the template selects at this target";
+            return Constraint("the value is not of the RM type that the template selects at this target");
         }
 
         if (selected.Logical.IsEnumeration)
@@ -246,14 +268,14 @@ internal sealed class OpenEhrValueAdmission
             return null;
         }
 
-        if (_ancestors.Count == 128 || !_ancestors.Add(value))
+        if (Enter(value) is { } failure)
         {
-            return "the value is cyclic or nested too deeply";
+            return failure;
         }
 
         if (!_storageTypes.TryAdd(value, selected.Storage) && _storageTypes[value] != selected.Storage)
         {
-            return "a part of the value is shared between members of incompatible types";
+            return Constraint("a part of the value is shared between members of incompatible types");
         }
 
         foreach (var attribute in source.Attributes)
@@ -263,7 +285,7 @@ internal sealed class OpenEhrValueAdmission
                 continue;
             }
 
-            if (++_work > _budget)
+            if (!_charge(1))
             {
                 return Exhausted;
             }
@@ -283,7 +305,7 @@ internal sealed class OpenEhrValueAdmission
         return null;
     }
 
-    private string? Attribute(object member, RmTypeInfo owner, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? constraint)
+    private (string Code, string Message)? Attribute(object member, RmTypeInfo owner, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? constraint)
     {
         var declarations = Declarations(constraint, attribute.Name);
         var candidates = declarations
@@ -293,12 +315,12 @@ internal sealed class OpenEhrValueAdmission
             .ToArray();
         if (candidates.Any(candidate => candidate is ArchetypeInternalRef))
         {
-            return "the template constrains a populated member of the value through an internal reference, which is not followed";
+            return Constraint("the template constrains a populated member of the value through an internal reference, which is not followed");
         }
 
         if (candidates.Length > 1)
         {
-            return "a populated member of the value has several template alternatives";
+            return Constraint("a populated member of the value has several template alternatives");
         }
 
         var candidate = candidates.SingleOrDefault();
@@ -323,19 +345,19 @@ internal sealed class OpenEhrValueAdmission
             .Max(declaration => declaration.Cardinality is { } cardinality ? OpenEhrTarget.Upper(cardinality.Interval) : int.MaxValue);
         if (list.Count > Math.Min(capacity, templateCapacity))
         {
-            return "a populated list of the value has more members than the template allows";
+            return Constraint("a populated list of the value has more members than the template allows");
         }
 
-        foreach (var item in list)
+        for (var i = 0; i < list.Count; i++)
         {
-            if (++_work > _budget)
+            if (!_charge(1))
             {
                 return Exhausted;
             }
 
-            if (item is null)
+            if (list[i] is not { } item)
             {
-                return "a list of the value has a null member";
+                return Constraint("a list of the value has a null member");
             }
 
             if (Member(item, attribute, storage, candidate) is { } finding)
@@ -347,9 +369,9 @@ internal sealed class OpenEhrValueAdmission
         return null;
     }
 
-    private string? Member(object member, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? candidate)
+    private (string Code, string Message)? Member(object member, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? candidate)
     {
-        if (member is string text && (_work += PlanTextWork.AdditionalUnits(text)) > _budget)
+        if (member is string text && !_charge(PlanTextWork.AdditionalUnits(text)))
         {
             return Exhausted;
         }
@@ -364,7 +386,7 @@ internal sealed class OpenEhrValueAdmission
 
         return IsScalarType(attribute, candidate, typeName) && attribute.ElementClrType.IsInstanceOfType(member) && storage.ElementClrType.IsInstanceOfType(member)
             ? null
-            : "a populated member of the value is not of the type that the template selects";
+            : Constraint("a populated member of the value is not of the type that the template selects");
     }
 
     private sealed record Choice(CObject? Node, RmValueTypeResolution? Type, bool IsUsable);
