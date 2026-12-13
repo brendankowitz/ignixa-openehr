@@ -37,7 +37,10 @@ internal static class SourceLimits
     /// <summary>The most matches one read may select.</summary>
     public const int MaxMatches = 1_024;
 
-    /// <summary>The FHIRPath work of a call: every evaluated expression node costs one step plus one per result.</summary>
+    /// <summary>
+    /// The FHIRPath work of a call: every evaluated expression node costs one step plus one per result, and every request
+    /// the evaluator makes for an element's children one step plus one per child (see <see cref="SourceWork"/>).
+    /// </summary>
     public const int MaxWork = 250_000;
 
     /// <summary>The longest mapping FHIRPath read, in characters.</summary>

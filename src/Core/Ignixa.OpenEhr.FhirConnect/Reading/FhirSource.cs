@@ -29,18 +29,19 @@ internal sealed partial class FhirSource
     private readonly JsonObject _view;
     private readonly string? _bareType;
     private readonly CancellationToken _cancellationToken;
+    private readonly SourceWork _work;
     private int _dereferences;
-    private long _work;
 
     internal FhirSource(SourceResource root, IReadOnlyList<SourceResource> resources, SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken)
     {
         _view = root.Json;
         _bareType = bareType;
         _cancellationToken = cancellationToken;
+        _work = new SourceWork(cancellationToken);
         Diagnostics = diagnostics;
         Entries = root.Entries;
         _resources = [root, .. resources.Where(resource => !ReferenceEquals(resource, root))];
-        var element = new ResourceJsonNode(_view, FhirVersion.R4).ToElement(R4Schema.Schema);
+        var element = new SourceNode(new ResourceJsonNode(_view, FhirVersion.R4).ToElement(R4Schema.Schema), _work);
         root.Attach(new SourceElement(element, root));
         Root = root.Element;
         foreach (var resource in _resources)
@@ -112,7 +113,7 @@ internal sealed partial class FhirSource
     public IReadOnlyList<SourceElement>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        if (_work > SourceLimits.MaxWork)
+        if (_work.Spent)
         {
             return null;
         }
@@ -320,13 +321,14 @@ internal sealed partial class FhirSource
 
         try
         {
-            return [.. _evaluator.Evaluate(input.Element, segment, context).Select(element => new SourceElement(element, OwnerOf(element) ?? input.Owner))];
+            return _work.Read(() => _evaluator.Evaluate(input.Element, segment, context)
+                .Select(element => new SourceElement(element, OwnerOf(element) ?? input.Owner)).ToList());
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             // The evaluator is a third-party component: whatever it throws for this input, the read fails closed. The
             // work meter stops it the same way, and is reported once.
-            var spent = _work > SourceLimits.MaxWork;
+            var spent = _work.Spent;
             Diagnostics.Add(FhirConnectIssueSeverity.Warning, spent ? FhirConnectIssueCodes.MappingLimit : FhirConnectIssueCodes.FhirPath,
                 spent ? $"the conversion's FHIRPath reads take more than {SourceLimits.MaxWork} steps, so this and later reads are not made" : EvaluationFailedMessage,
                 query.Text, Fidelity.Unmapped, origin);
@@ -334,16 +336,9 @@ internal sealed partial class FhirSource
         }
     }
 
-    // Meters FHIRPath work as it happens: one step per evaluated node and one per result it produced.
-    private void Charge(NodeEvaluationEntry entry)
-    {
-        _cancellationToken.ThrowIfCancellationRequested();
-        _work += 1 + (entry.Results?.Count ?? 0);
-        if (_work > SourceLimits.MaxWork)
-        {
-            throw new InvalidOperationException("The FHIRPath work budget is spent.");
-        }
-    }
+    // Meters FHIRPath work as it happens: one step per evaluated node and one per result it produced. The children the
+    // evaluator visits are charged by the SourceNode that gives them.
+    private void Charge(NodeEvaluationEntry entry) => _work.Charge(1 + (entry.Results?.Count ?? 0));
 
     private ReferenceLookup Locate(SourceResource origin, string text)
     {

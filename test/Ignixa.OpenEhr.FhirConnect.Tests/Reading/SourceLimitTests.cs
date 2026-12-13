@@ -184,12 +184,13 @@ public class SourceLimitTests
     [Fact]
     public void GivenReadsSpendingTheWorkBudget_WhenItIsExactlySpent_ThenTheNextReadIsRefusedOnceAndLaterReadsSilently()
     {
-        // One read of "id" evaluates one node with one result: 2 steps, so 125,000 reads spend exactly 250,000.
+        // One read of "id" evaluates one node with one result (2 steps) and visits the Patient's one id child (2 steps:
+        // the visit and the child), so 62,500 reads spend exactly 250,000.
         var source = SourceFixture.Read("""{"resourceType":"Patient","id":"p"}""");
         var patient = source.Entries[0].Element;
         var query = source.Compile("id", SourceFixture.Origin).ShouldNotBeNull();
         var scope = new SourceScope(patient, patient);
-        for (var read = 1; read <= 125_000; read++)
+        for (var read = 1; read <= 62_500; read++)
         {
             source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
         }

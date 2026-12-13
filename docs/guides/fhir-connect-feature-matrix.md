@@ -468,7 +468,7 @@ Each limit is charged before the work it bounds. The first value past it is refu
 | Reference resolutions | 4,096 per call, misses included | one `mapping-limit`; no later reference resolves |
 | Active reference hops | 32 | `mapping-limit`; that reference is not followed |
 | Matches of one read | 1,024 | `mapping-limit`; that read selects nothing |
-| FHIRPath work | 250,000 steps per call (one per evaluated node plus one per result) | one `mapping-limit`; no later read runs |
+| FHIRPath work | 250,000 steps per call: one per evaluated node plus one per result, and one per request for an element's children plus one per child, charged before the evaluator gets them (so a comparison of complex operands, which the evaluator makes child by child, is metered too) | one `mapping-limit`; no later read runs |
 | Mapping FHIR path | 4,096 characters, 64 steps, parentheses 64 deep | `fhir-path`; the read is not made |
 | Issues listed | 256, the last slot saying more were found (`input-limit`) | the fidelity still counts every issue |
 
