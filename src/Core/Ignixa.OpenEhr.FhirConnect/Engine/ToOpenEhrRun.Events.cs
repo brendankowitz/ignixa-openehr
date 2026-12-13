@@ -26,6 +26,7 @@ internal sealed partial class ToOpenEhrRun
     private readonly List<EventOccurrence> _eventOrder = [];
     private readonly Dictionary<string, HistoryOccurrence> _histories = new(StringComparer.Ordinal);
     private readonly List<HistoryOccurrence> _historyOrder = [];
+    private readonly Dictionary<Templates.CObject, int> _nodeIds = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Records the point events (and their histories) a staged write passes, and an explicit time or origin it gives.</summary>
     private void NoteEvents(OpenEhrWrite write, OpenEhrScope scope, SourceElement resource, SourceReadOrigin origin)
@@ -208,17 +209,22 @@ internal sealed partial class ToOpenEhrRun
         return history;
     }
 
-    // Identifies the occurrence a route reaches at step index: its template path and the owners of its repeating steps
-    // (singletons are shared by their parent), as the plan keys them.
-    private static string OccurrenceKey(OpenEhrTarget target, int index, OpenEhrScope scope)
+    // Identifies the occurrence a route reaches at step index as the write plan does: each step's template node (by
+    // reference, not by how the path spells it) and, for a repeating step, the identity of its owner frame (singletons
+    // are shared by their parent).
+    private string OccurrenceKey(OpenEhrTarget target, int index, OpenEhrScope scope)
     {
-        var path = target.Path;
         var key = new System.Text.StringBuilder();
         for (var i = 0; i <= index; i++)
         {
-            var segment = path.Segments[i];
-            key.Append('/').Append(path.Text, segment.Span.Start, segment.Span.Length);
-            if (target.Steps[i].Repeatable)
+            var step = target.Steps[i];
+            if (!_nodeIds.TryGetValue(step.Constraint, out var id))
+            {
+                _nodeIds[step.Constraint] = id = _nodeIds.Count;
+            }
+
+            key.Append('/').Append(id.ToString(CultureInfo.InvariantCulture));
+            if (step.Repeatable)
             {
                 var owner = scope.Owner(target.Steps, i).Identity;
                 key.Append('#').Append(owner.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(owner);

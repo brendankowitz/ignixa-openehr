@@ -170,6 +170,35 @@ public class ToOpenEhrWalkTests
     }
 
     [Fact]
+    public void GivenTwoSpellingsOfOneHistory_WhenItsOriginIsDerived_ThenItIsTheEarliestTimeAcrossBothSpellings()
+    {
+        static string EventMapping(string name, string history, string component) => $$"""
+            - name: "{{name}}"
+              with: { fhir: "$resource.component.where(code.text = '{{component}}')", openehr: "$archetype/{{history}}/events[at0002]" }
+              type: "NONE"
+              followedBy:
+                mappings:
+                  - name: "time"
+                    with: { fhir: "value", openehr: "time" }
+                  - name: "text"
+                    with: { fhir: "code.text", openehr: "data[at0003]/items[at0007]" }
+            """;
+        Ignixa.OpenEhr.Paths.ArchetypePath.Parse(InboundTemplate.Observation + "/data[ at0001 ]").Path.ShouldNotBeNull();
+        var mappings = EventMapping("later", "data[at0001]", "a") + "\n" + EventMapping("earlier", "data[ at0001 ]", "b");
+        const string json = """
+            {"resourceType":"Observation","status":"final","code":{"text":"bp"},"component":[
+              {"code":{"text":"a"},"valueDateTime":"2024-03-02T10:00:00Z"},{"code":{"text":"b"},"valueDateTime":"2024-03-01T10:00:00Z"}]}
+            """;
+
+        var result = Run(mappings, json);
+
+        var composition = InboundHarness.Value(result);
+        Texts(composition, Comment).ShouldBe(["a", "b"]);
+        InboundHarness.Select(composition, History + "/origin").ShouldHaveSingleItem().ShouldBeOfType<DvDateTime>().Value.ShouldBe("2024-03-01T10:00:00Z");
+        result.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.OpenEhrConflict);
+    }
+
+    [Fact]
     public void GivenAnExplicitlyMappedEventTime_WhenConverted_ThenItWinsOverTheEffectiveTime()
     {
         var mappings = PressureMappings + """
