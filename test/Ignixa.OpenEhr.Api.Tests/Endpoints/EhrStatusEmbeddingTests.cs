@@ -111,6 +111,9 @@ public sealed class EhrStatusEmbeddingTests
         ehr.GetProperty("system_id").GetProperty("value").GetString().ShouldBe("ignixa-openehr");
         ehr.GetProperty("ehr_id").GetProperty("value").GetString().ShouldBe(ehrId);
         ehr.GetProperty("time_created").GetProperty("value").GetString().ShouldBe(Created);
+        string timeCreated = ehr.GetProperty("time_created").GetRawText();
+        timeCreated.ShouldContain("+00:00");
+        timeCreated.ShouldNotContain("\\u002B00:00");
         JsonElement embedded = ehr.GetProperty("ehr_status");
         embedded.GetRawText().ShouldBe(await status.Content.ReadAsStringAsync());
         embedded.GetProperty("_type").GetString().ShouldBe("EHR_STATUS");
