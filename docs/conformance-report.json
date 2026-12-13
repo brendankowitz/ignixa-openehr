@@ -4204,6 +4204,12 @@
           "Api:Compatibility:EmbedEhrStatusInEhr": "true"
         }
       },
+      "cnf": {
+        "repository": "https://github.com/openEHR/specifications-CNF",
+        "commit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
+        "vendorPath": "vendor/openehr-cnf-robot",
+        "profile": "CORE"
+      },
       "summary": {
         "total": 265,
         "passed": 137,
