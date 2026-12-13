@@ -11,15 +11,17 @@ example `OpenEhr__Storage__Provider=SqlServer`. The [Api reference](/ignixa-open
 validation rules of every key.
 
 ```json
-"OpenEhr": {
-  "Storage": { "Provider": "InMemory" },
-  "Application": { "DefaultSystemId": "ignixa-openehr", "TenantSystemIds": { "2": "tenant-two.example" } },
-  "Api": {
-    "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500, "MaxJsonBodyBytes": 10485760,
-    "Aql": { "Enabled": false }
-  },
-  "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
-  "Authentication": { "Mode": "JwtBearer", "Authority": null, "Audience": null, "TenantClaim": "tenant_id" }
+{
+  "OpenEhr": {
+    "Storage": { "Provider": "InMemory" },
+    "Application": { "DefaultSystemId": "ignixa-openehr", "TenantSystemIds": { "2": "tenant-two.example" } },
+    "Api": {
+      "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500, "MaxJsonBodyBytes": 10485760,
+      "Aql": { "Enabled": false }
+    },
+    "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
+    "Authentication": { "Mode": "JwtBearer", "Authority": null, "Audience": null, "TenantClaim": "tenant_id" }
+  }
 }
 ```
 

@@ -106,7 +106,9 @@ A `C_CODE_REFERENCE` is a `CCodePhrase` whose `ReferenceSetUri` is set. The pars
 Any other text (a value-set URL with a `|` version or extra query parameters included) leaves `Reference` `null`, and
 every code that reaches the constraint is `unsupported-constraint`.
 
-For a recognized reference the validator checks, in order, stopping at the first failure:
+For a recognized reference, a value-set reference with no membership provider under `RequireProvider` (the default
+`ValueSetMembershipPolicy`, below) is `unsupported-constraint` at once, before any of the checks that follow. Otherwise
+the validator checks, in order, stopping at the first failure:
 
 1. the ordinary code-phrase checks (non-empty `terminology_id` and `code_string`, and any terminology or code list on the
    constraint);
@@ -122,7 +124,7 @@ fails closed instead:
 
 | `ValueSetMembershipPolicy` | Value-set reference without a provider |
 | --- | --- |
-| `RequireProvider` (default) | `unsupported-constraint`; membership cannot be shown. |
+| `RequireProvider` (default) | `unsupported-constraint`, before step 1; membership cannot be shown. |
 | `LexicalOnly` | Steps 1 to 3 only. This does not establish membership; use it only where terminology and syntax checks are enough, such as during conversion. |
 
 A configured provider is used under either policy. It must be deterministic, pinned to a local snapshot, must not use

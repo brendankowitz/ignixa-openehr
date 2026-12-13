@@ -176,14 +176,14 @@ The storage provider decides whether a query runs:
 | Provider | Outcome |
 | --- | --- |
 | `SqlServer` | `SqlServerAqlExecutor` compiles the query to SQL and runs it. |
-| `InMemory` | Every query that parses, and whose `ehr_id` (if given) exists, is 501 `This server's storage does not execute AQL queries.` A query that does not parse is still 400, and an unknown `ehr_id` 404. |
+| `InMemory` | Executes no query. Only after the query parses and, if `ehr_id` is given, passes the `ehr_id` checks below is the answer 501 `This server's storage does not execute AQL queries.` Before that, a query that does not parse is still 400, an `ehr_id` given for a query it does not apply to is 400, and an unknown `ehr_id` is 404. |
 
 ### Requests
 
 | Endpoint | Request |
 | --- | --- |
-| `GET /query/aql?q=...[&offset=][&fetch=][&ehr_id=][&{name}={value}...]` | `q` is required and not empty. `offset` and `fetch` are non-negative 32-bit integers of at most ten ASCII digits. Every other key is a query parameter whose value is the string given, so a GET parameter compared with a number or Boolean matches no rows. Each key at most once; keys compare case-insensitively. |
-| `POST /query/aql` (`application/json`) | `{"q": "...", "offset": n, "fetch": n, "query_parameters": {"name": value, ...}}`, the spec's `AdhocQueryExecute`. Only these attributes, each at most once; `null` is absent. Parameter values are strings, numbers, Booleans or `null`. Prefer POST for long queries and typed parameters. |
+| `GET /query/aql?q=...[&offset=][&fetch=][&ehr_id=][&{name}={value}...]` | `q` is required and not empty. `offset` and `fetch` are non-negative 32-bit integers of at most ten ASCII digits. Every other key is a query parameter whose value is the string given, so a GET parameter compared with a number or Boolean matches no rows. Each key at most once. Keys are matched case-insensitively for that rule and for the reserved names `q`, `offset`, `fetch` and `ehr_id`, so `x` and `X` together are a duplicate. Binding is case-sensitive: a key binds only the AQL parameter of exactly that name, so `?Name=` does not bind `$name`. |
+| `POST /query/aql` (`application/json`) | `{"q": "...", "offset": n, "fetch": n, "query_parameters": {"name": value, ...}}`, the spec's `AdhocQueryExecute`. Only these attributes, each at most once; `null` is absent. Parameter values are strings, numbers, Booleans or `null`; parameter names compare, and bind, case-sensitively. Prefer POST for long queries and typed parameters. |
 
 - **`ehr_id`.** Both endpoints take an EHR id as the `ehr_id` query parameter or the `openehr-ehr-id` header, at most
   once between them, as a canonical hyphenated UUID. It applies only to a query whose FROM starts with an `EHR` that
@@ -233,7 +233,7 @@ The Api bounds each request before it reaches the Application. Over a bound is 4
 | --- | --- | --- | --- |
 | `MaxQueryLength` | 16384 | 1 to 1,048,576 | Characters of `q`. |
 | `MaxQueryParameters` | 64 | 0 to 1,024 | Query parameters one request binds. A `GET` query string may have at most this many keys plus four (`q`, `offset`, `fetch`, `ehr_id`). |
-| `MaxQueryParameterValueLength` | 4096 | 1 to 1,048,576 | Characters of one string parameter value. |
+| `MaxQueryParameterValueLength` | 4096 | 1 to 1,048,576 | Characters of one decoded string parameter value, and of the raw JSON text of one `POST` number value. |
 
 A `GET` query string is parsed by ASP.NET Core before these checks, so what bounds it first is Kestrel's request-line
 limit (`Kestrel:Limits:MaxRequestLineSize`, 8 KiB by default). A `POST` body is bounded by `OpenEhr:Api:MaxJsonBodyBytes`.
@@ -252,7 +252,7 @@ enforces them independently; they are not cluster-wide.
 | `MaxPredicateTerms` | 64 | Predicate terms, Boolean nodes and `MATCHES` values included. |
 | `MaxRows` | 1000 | Rows one execution returns. |
 | `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads. |
-| `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds. |
+| `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds. The admission wait, compilation and opening the connection come before the command, so it is not an end-to-end deadline. |
 
 A shape budget or a result cap that is exceeded answers 400 (the query is not executable); a query the command timeout
 stops is answered with the generic 500, not the spec's 408.
@@ -263,11 +263,13 @@ The executor's limits bound what one query asks for, not what SQL Server spends 
 each other share one SQL Server, also put the server's login in a Resource Governor workload group (CPU, memory grant,
 `MAX_DOP`, `GROUP_MAX_REQUESTS`), and keep the executor's limits:
 
-- `CommandTimeout` is the hard per-query stop. `REQUEST_MAX_CPU_TIME_SEC` only raises an event unless trace flag 2422 is
-  on.
-- The store's reads and writes use the same login, so the group caps them too. Size `GROUP_MAX_REQUESTS` above
-  (server instances × `MaxConcurrentQueries`) plus the expected concurrent store requests, so that the executor's
-  admission (503 at once) refuses excess queries before SQL Server queues them, and commits are not starved.
+- `CommandTimeout` stops a running SQL command, but it is a command timeout, not an end-to-end deadline (see the
+  table above). `REQUEST_MAX_CPU_TIME_SEC` only raises an event unless trace flag 2422 is on.
+- The store's reads and writes use the same login, so the group caps them too. As guidance, size `GROUP_MAX_REQUESTS`
+  above (server instances × `MaxConcurrentQueries`) plus the expected concurrent store requests. The executor then
+  refuses excess queries itself, answering 503 when a query is not admitted within `AdmissionWaitTimeout`, before SQL
+  Server queues them, which leaves room in the group for store requests. This sizing reduces contention; it does not
+  guarantee that commits never wait.
 - Resource Governor is not in every SQL Server edition, and Azure SQL Database has no Resource Governor configuration;
   use elastic pool or service tier limits there.
 
@@ -315,4 +317,4 @@ gives the reasons.
 | Tags and directory | `openehr-item-tag` and `openehr-version-item-tag` are ignored; `/tags` and `/directory` are not mapped. |
 | Contributions | `signature` and non-empty `attestations` are 400. ORIGINAL_VERSION-only attributes (`uid`, `contribution`, `other_input_version_uids`) are 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
 | Deleted versions | A deleted ORIGINAL_VERSION omits `data`, which the spec's schema lists as required. |
-| AQL | `ehr_id` is not a `POST` body attribute (use the query parameter or the `openehr-ehr-id` header). `GET` parameter values are strings, `q`, `offset`, `fetch` and `ehr_id` cannot be parameter names, and keys compare case-insensitively. The query `200` has no `ETag`. A query stopped by the command timeout is 500, not 408. |
+| AQL | `ehr_id` is not a `POST` body attribute (use the query parameter or the `openehr-ehr-id` header). `GET` parameter values are strings, and `q`, `offset`, `fetch` and `ehr_id` cannot be parameter names. `GET` keys are checked for duplicates and reserved names case-insensitively, but a key binds only the AQL parameter whose name matches it exactly, case included. The query `200` has no `ETag`. A query stopped by the command timeout is 500, not 408. |

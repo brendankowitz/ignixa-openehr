@@ -122,6 +122,9 @@ The FHIR → openEHR direction is not implemented. ADR 2612 (decision 9) specifi
 source with the `Ignixa.Specification` R4 schemas, `fhirCondition` filters it, and the
 [composition builder](/ignixa-openehr/core-sdk/paths/#building-compositions) writes the composition.
 :::
-**v0.1 coverage.** One R4 vertical slice, blood pressure (`Observation` to `OBSERVATION.blood_pressure.v2`), plus one
-lab-result case (KDS Laborbericht) for repetition and slots. The ported mapping sets for both slices are vendored; the
+
+**v0.1 coverage.** One R4 vertical slice, blood pressure, in the implemented direction: a blood-pressure composition
+(`OBSERVATION.blood_pressure.v2`) to FHIR R4 `Observation`s. A second case, a lab result (KDS Laborbericht), covers
+repetition and slots. The `Observation` to openEHR direction of the slice is planned with the FHIR → openEHR engine. The ported
+mapping sets for both slices are vendored; the
 feature matrix lists them, and the openEHR → FHIR parity test runs on openFHIR's own KDS Laborbericht mappings.
