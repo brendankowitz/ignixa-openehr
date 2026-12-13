@@ -14,17 +14,20 @@ from robot_runner import check_log_level
 from runner_checks import TENANT_ZERO_CHECK_ID
 from tenant_evidence import TENANT_ISOLATION_CHECK_ID
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"  # 1.1: each suite records its exact test inventory
 _SECTIONS = ("generatedAt", "cnf", "server", "runner", "tenants", "suites", "runnerChecks")
-_PREDATES_SCHEMA = "run metadata predates schema 1; re-run the suite."
+_PREDATES_SCHEMA = f"run metadata predates schema {SCHEMA_VERSION}; re-run the suite."
 # Every run records exactly one result for each of these checks; a report without them is not evidence.
 REQUIRED_RUNNER_CHECKS = (TENANT_ZERO_CHECK_ID, TENANT_ISOLATION_CHECK_ID)
 _CHECK_STATUSES = ("PASS", "FAIL")
 
 
-def build_run_metadata(inp: ReportInput, first_tenant_id: int, tenant_count: int, robot_log_level: str) -> dict:
+def build_run_metadata(
+    inp: ReportInput, first_tenant_id: int, tenant_count: int, robot_log_level: str, inventories: dict[str, list[str]]
+) -> dict:
     """The persisted form of a run's ReportInput (test results are not included: they live in output.xml), plus the
-    Robot log level the results were recorded at (run metadata only; not part of the public report)."""
+    Robot log level the results were recorded at and each suite's verified test inventory (sorted test ids), which
+    --report-only compares output.xml with. Both are run metadata only; the public report is unchanged."""
     return {
         "schemaVersion": SCHEMA_VERSION,
         "generatedAt": inp.generated_at,
@@ -46,7 +49,9 @@ def build_run_metadata(inp: ReportInput, first_tenant_id: int, tenant_count: int
         },
         "runner": {"python": inp.python, "robotFramework": inp.robot_framework, "adaptations": inp.adaptations},
         "tenants": {"firstId": first_tenant_id, "count": tenant_count},
-        "suites": [{"id": suite_id, "title": title} for suite_id, title, _ in inp.suites],
+        "suites": [
+            {"id": suite_id, "title": title, "tests": sorted(inventories[suite_id])} for suite_id, title, _ in inp.suites
+        ],
         "runnerChecks": inp.runner_checks,
     }
 
@@ -83,6 +88,12 @@ def _check_suites(path: Path, suites: object) -> None:
     repeated = sorted(suite_id for suite_id, count in Counter(s["id"] for s in suites).items() if count > 1)
     if repeated:
         raise ConformanceError(f"{path}: suite {repeated[0]!r} is listed more than once.")
+    for suite in suites:
+        tests = suite.get("tests")
+        if not (isinstance(tests, list) and tests and all(isinstance(t, str) and t for t in tests)):
+            raise ConformanceError(f"{path}: suite {suite['id']!r} has no valid test inventory (a non-empty list of test ids).")
+        if len(set(tests)) != len(tests):
+            raise ConformanceError(f"{path}: the test inventory of suite {suite['id']!r} repeats a test id.")
 
 
 def _check_runner_checks(path: Path, checks: object) -> None:

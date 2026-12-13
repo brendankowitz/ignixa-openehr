@@ -136,8 +136,9 @@ The runner's own requests (readiness, `tenant-zero-unreachable`, the SQL Server 
 empty `ProxyHandler`, so no proxy from the environment or the Windows registry is ever used for them.
 
 After each suite the runner also checks that Robot's results hold exactly the staged tests: every test of the staged
-leaf files, parsed with `robot.api.TestSuiteBuilder` after the runner's pre-run modifiers. A missing test (for example
-one filtered out by Robot options) or an extra one stops the run with exit code 2.
+leaf files, parsed with `robot.api.TestSuiteBuilder` after the runner's pre-run modifiers (RA-2's in its no-logging
+mode, so the removal count is not doubled). A missing test (for example one filtered out by Robot options) or an extra
+one stops the run with exit code 2. The verified inventory is recorded in `run.json` for `--report-only`.
 
 ### Server environment
 
@@ -207,15 +208,17 @@ the transitive dependencies those libraries (and pytest, for the runner's own te
   Robot log.` and the run prints how many were withheld. A kept message still has tokens (`Bearer`/`Basic ...`,
   `Authorization: ...`, `token=...`) redacted and UUIDs and version uids replaced by `<uuid>` and `<version-uid>`. Add
   a shape only if it can carry no body, id or token, and a known message only if its names are fixed upstream text.
-- `.work/<run-id>/run.json` holds everything else the report needs (server commit, storage, compatibility, tenant
-  range, adaptations including the RA-4 files, runner checks, Python and Robot versions) and the effective Robot log
-  level (`robotLogLevel`, run metadata only; the public report schema is unchanged). `--report-only` rebuilds the
-  report from it and the Robot results; only `named-exceptions.json` (and the report paths) are read live. Before
-  writing anything it refuses (exit 2) incomplete evidence: a log level above INFO, an empty or repeated suite list, a
-  recorded suite without an `output.xml` holding test results, or runner checks other than exactly one
-  `tenant-zero-unreachable` and one `tenant-isolation` result with status PASS or FAIL. A run directory written before
-  `schemaVersion` or `robotLogLevel` existed is not migrated: `--report-only` exits 2 with "run metadata predates
-  schema 1; re-run the suite".
+- `.work/<run-id>/run.json` (schema 1.1) holds everything else the report needs (server commit, storage,
+  compatibility, tenant range, adaptations including the RA-4 files, runner checks, Python and Robot versions), the
+  effective Robot log level (`robotLogLevel`) and, per suite, the exact test inventory verified after the suite ran
+  (`suites[].tests`, sorted test ids); both are run metadata only, the public report schema is unchanged.
+  `--report-only` rebuilds the report from it and the Robot results, also after `robot/` was deleted; only
+  `named-exceptions.json` (and the report paths) are read live. Before writing anything it refuses (exit 2) incomplete
+  evidence: a log level above INFO, an empty or repeated suite list, a suite without a valid inventory, a recorded
+  suite whose `output.xml` is missing or whose test ids differ in any way from its recorded inventory (a test deleted
+  from or added to the XML), or runner checks other than exactly one `tenant-zero-unreachable` and one
+  `tenant-isolation` result with status PASS or FAIL. A run directory written by an older runner is not migrated:
+  `--report-only` exits 2 with "run metadata predates schema 1.1; re-run the suite".
 - `.work/<run-id>/results/<suite>/log.html` (and `report.html`, `output.xml`): Robot's own logs, which are **not**
   sanitised and can contain request and response bodies. They stay under `.work/`, which is git-ignored.
 

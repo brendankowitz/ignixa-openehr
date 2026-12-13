@@ -98,6 +98,24 @@ def test_given_a_staged_suite_when_its_inventory_is_read_then_every_test_of_ever
     assert sorted(ids) == ["S/a.robot::First", "S/a.robot::Second", "S/sub/b.robot::Only"]
 
 
+def test_given_an_inherited_prerun_log_when_the_inventory_is_read_then_nothing_is_logged(staged, tmp_path, monkeypatch):
+    # The inventory pass applies StripSutControl in the runner's own process; it must not add removals to the log the
+    # run's Robot writes (the RA-2 count would double).
+    stage, _ = staged
+    write(
+        stage / "robot" / "S" / "c.robot",
+        "*** Settings ***\nSuite Setup    startup SUT\n\n*** Keywords ***\nstartup SUT\n    No Operation\n\n"
+        "*** Test Cases ***\nT\n    Log    c\n",
+    )
+    tenants = json.loads((stage / "tenants.json").read_text(encoding="utf-8"))
+    write(stage / "tenants.json", json.dumps({**tenants, "S/c.robot": "http://127.0.0.1:1/tenant/3/openehr/v1"}))
+    log = tmp_path / "inherited-prerun.log"
+    monkeypatch.setenv("IGNIXA_CNF_PRERUN_LOG", str(log))
+
+    assert "S/c.robot::T" in staged_test_ids(stage / "robot", "S", stage / "tenants.json")
+    assert not log.exists()
+
+
 def run_robot(stage: Path, output: Path, **options) -> Path:
     robot_run(str(stage / "robot" / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None, **options)
     return output
@@ -132,4 +150,6 @@ def test_given_robot_options_in_the_parent_environment_when_a_suite_runs_then_th
     stage, environment = staged
     monkeypatch.setenv("ROBOT_OPTIONS", "--exclude first")
 
-    assert run_suite(CONFORMANCE_DIR, stage, "S", "DEBUG", environment) == 0
+    inventory = run_suite(CONFORMANCE_DIR, stage, "S", "DEBUG", environment)
+
+    assert inventory == ["S/a.robot::First", "S/a.robot::Second", "S/sub/b.robot::Only"]  # verified, sorted

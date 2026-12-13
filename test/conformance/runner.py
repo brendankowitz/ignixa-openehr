@@ -18,7 +18,7 @@ from errors import ConformanceError
 from layout_shim import ShimPlan, apply_layout_shim, plan_layout_shim
 from named_exceptions import NamedException, exception_tests_not_run, load_named_exceptions
 from report import CollectedTest, ReportInput, assemble_report, collect_tests, count_withheld, write_reports
-from robot_runner import check_log_level, results_dir, run_suite
+from robot_runner import check_log_level, compare_test_ids, results_dir, run_suite
 from run_metadata import build_run_metadata, load_run_metadata, report_input_from_metadata, suite_ids
 from runner_checks import check_tenant_zero_unreachable, check_tenants_empty
 from server import ServerProcess, build_web_project, locate_web_dll
@@ -113,10 +113,11 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
             _announce(f"Tenant range {first_id}..{first_id + len(tenants) - 1} is empty")
         checks.append(check_tenant_zero_unreachable(server_url, config.base_path_template, first_id))
         environment = _robot_environment(config, stage, robot_root)
+        inventories: dict[str, list[str]] = {}
         for suite in config.suites:
             if suite.id in suites_in_run:
                 _announce(f"Running {suite.id}")
-                run_suite(CONFORMANCE_DIR, stage, suite.id, args.loglevel, environment)
+                inventories[suite.id] = run_suite(CONFORMANCE_DIR, stage, suite.id, args.loglevel, environment)
     _announce("Server stopped")
 
     expected = {file: tenant for file, tenant in tenants.items() if file.split("/", 1)[0] in suites_in_run}
@@ -129,7 +130,8 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
     checks.append(check_tenant_isolation(expected, observation))
     inp = _run_input(config, shim_plan, checks, suites_in_run, len(tenants), first_id, _read_lines(stage / "prerun.log"))
     (stage / RUN_METADATA).write_text(
-        json.dumps(build_run_metadata(inp, first_id, len(tenants), args.loglevel), indent=2) + "\n", encoding="utf-8"
+        json.dumps(build_run_metadata(inp, first_id, len(tenants), args.loglevel, inventories), indent=2) + "\n",
+        encoding="utf-8",
     )
     return stage
 
@@ -208,7 +210,9 @@ def _sqlserver_connection(config: RunnerConfig, variable_name: str) -> str | Non
 def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions: list[NamedException]) -> dict:
     """The report from run.json and the Robot results. Only named exceptions and the suite list come from now.
 
-    Every recorded suite must have an output.xml with test results; anything less is not evidence (exit 2).
+    Every recorded suite must have an output.xml whose test ids are exactly the inventory recorded in run.json at run
+    time (so it works after robot/ is deleted); anything else is not evidence (exit 2), checked before any report is
+    written.
     """
     vendor_robot = f"{metadata['cnf']['vendorPath']}/robot"
     suites: list[tuple[str, str, list[CollectedTest]]] = []
@@ -217,6 +221,7 @@ def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions:
         tests = collect_tests(output, stage / "robot", vendor_robot)
         if not tests:
             raise ConformanceError(f"{output} has no test results for suite {suite['id']}; the run is incomplete.")
+        compare_test_ids(suite["id"], suite["tests"], [test.id for test in tests], "the inventory recorded in run.json")
         suites.append((suite["id"], suite["title"], tests))
     return assemble_report(
         report_input_from_metadata(metadata, suites),

@@ -16,11 +16,17 @@ _SUT_CONTROL_KEYWORDS = frozenset({"startupsut", "shutdownsut"})
 
 
 class StripSutControl(SuiteVisitor):
+    def __init__(self, record: bool = True) -> None:
+        """`record=False` is the no-logging mode for a second application outside the run (the runner's inventory
+        check), which must not add to the run's removal count. Robot instantiates the modifier with the default."""
+        self._record_removals = record
+
     def start_suite(self, suite):
         for kind in ("setup", "teardown"):
             keyword = getattr(suite, kind)
             if keyword.name and normalize(keyword.name, ignore="_") in _SUT_CONTROL_KEYWORDS:
-                self._record(suite, kind, keyword.name)
+                if self._record_removals:
+                    self._record(suite, kind, keyword.name)
                 keyword.config(name=None)
 
     @staticmethod

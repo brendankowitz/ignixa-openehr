@@ -73,29 +73,33 @@ def robot_child_environment(environment: Mapping[str, str], inherited: Mapping[s
 
 
 def staged_test_ids(robot_root: Path, suite_id: str, tenant_map: Path) -> list[str]:
-    """Every test the staged suite defines, as Robot sees it after the runner's pre-run modifiers.
+    """Every test the staged suite defines, sorted, as Robot sees it after the runner's pre-run modifiers.
 
-    StripSutControl records removals only when IGNIXA_CNF_PRERUN_LOG is set, which the runner passes to the child
-    Robot alone, so this second application logs nothing.
+    StripSutControl runs in its no-logging mode here: this second application must not add to the run's removal log.
     """
     suite = TestSuiteBuilder().build(str(robot_root / suite_id))
-    suite.visit(StripSutControl())
+    suite.visit(StripSutControl(record=False))
     suite.visit(AssignTenants(robot_root, tenant_map))
-    return test_ids(suite, robot_root)
+    return sorted(test_ids(suite, robot_root))
 
 
 def check_result_inventory(expected: list[str], output_xml: Path, robot_root: Path, suite_id: str) -> None:
     """The results must hold exactly the staged tests: nothing filtered out, nothing extra."""
-    actual = test_ids(load_execution_result(output_xml).suite, robot_root)
+    compare_test_ids(suite_id, expected, test_ids(load_execution_result(output_xml).suite, robot_root), "the staged tests")
+
+
+def compare_test_ids(suite_id: str, expected: list[str], actual: list[str], expected_source: str) -> None:
+    """Raise ConformanceError naming missing and unexpected test ids unless both lists hold the same ids."""
     missing = sorted((Counter(expected) - Counter(actual)).elements())
     unexpected = sorted((Counter(actual) - Counter(expected)).elements())
     if missing or unexpected:
         parts = [f"{label} {len(ids)}: {', '.join(ids[:_LISTED_IDS])}" for label, ids in (("missing", missing), ("unexpected", unexpected)) if ids]
-        raise ConformanceError(f"Robot results for suite {suite_id} do not match the staged tests; {'; '.join(parts)}.")
+        raise ConformanceError(f"Robot results for suite {suite_id} do not match {expected_source}; {'; '.join(parts)}.")
 
 
-def run_suite(conformance_dir: Path, stage: Path, suite_id: str, loglevel: str, environment: dict[str, str]) -> int:
-    """Run one suite directory; console output goes to <results>/console.txt. Returns Robot's exit code.
+def run_suite(conformance_dir: Path, stage: Path, suite_id: str, loglevel: str, environment: dict[str, str]) -> list[str]:
+    """Run one suite directory; console output goes to <results>/console.txt. Returns the suite's verified test
+    inventory (sorted test ids), which the run records in run.json.
 
     Raises ConformanceError for Robot's own errors (invalid data or command line, stopped, internal error), a failed
     pre-run modifier, or results that do not cover exactly the staged tests.
@@ -117,4 +121,4 @@ def run_suite(conformance_dir: Path, stage: Path, suite_id: str, loglevel: str, 
     robot_root = Path(environment["IGNIXA_CNF_ROBOT_ROOT"])
     expected = staged_test_ids(robot_root, suite_id, Path(environment["IGNIXA_CNF_TENANT_MAP"]))
     check_result_inventory(expected, output_dir / "output.xml", robot_root, suite_id)
-    return completed.returncode
+    return expected
