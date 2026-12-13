@@ -13,27 +13,34 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// The reference namespace of one Bundle's entries (a nested Bundle has its own). It knows each entry by what it
 /// claims, with the writer's identity rules so both directions agree on what a fullUrl means:
 /// <list type="bullet">
-/// <item>A fullUrl, by its <see cref="ReferenceIdentity.Key"/> (the <see cref="UriIdentity"/> canonical form, a
-/// <c>urn:uuid</c> GUID in lower case), when it is valid by <see cref="BundleFullUrl.IsValid"/> and a RESTful one names
-/// the entry's own type and id. Otherwise it is reported, and the entry is read but is never a reference target.</item>
-/// <item>The entry's <c>Type/id</c> when it has no REST base (no fullUrl, or a URN).</item>
+/// <item>A fullUrl, exactly as written and by its <see cref="ReferenceIdentity.Key(string)"/> (the
+/// <see cref="UriIdentity"/> canonical form, a <c>urn:uuid</c> GUID in lower case), when it is valid by
+/// <see cref="BundleFullUrl.IsValid"/> and its HTTP(S) path does not name another resource
+/// (<see cref="BundleFullUrl.NamesAnotherResource"/>, the writer's admission rule). Otherwise it is reported, and the
+/// entry is read but is never a reference target.</item>
+/// <item>The entry's <c>Type/id</c> when it has no REST base (no fullUrl, a URN, or a query or fragment).</item>
 /// </list>
-/// An entry whose resource was not read keeps its claims, so a reference meant for it is unresolved rather than
-/// answered by another entry; one whose type or id cannot be read could be anything, so nothing in the namespace
-/// resolves. Two entries with one canonical identity (and version) are ambiguous, whichever spelling is referenced.
+/// As in the writer, a fullUrl spelled exactly as the reference (first as written, then without a terminal history
+/// suffix) decides it before any spelling that merely normalizes to it. An entry whose resource was not read keeps its
+/// claims, so a reference meant for it is unresolved rather than answered by another entry; one whose type or id cannot
+/// be read could be anything, so nothing in the namespace resolves. Unlike the writer, where the first spelling wins,
+/// two read entries with one canonical identity and one version are ambiguous, whichever spelling is referenced.
 /// </summary>
 internal sealed partial class BundleSourceIndex
 {
     private const string InvalidFullUrlMessage = "the fullUrl is not a valid, version-independent absolute URI naming the entry's resource, so the entry is never a reference target";
 
+    private readonly Dictionary<string, List<Claim>> _exact = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Claim>> _byIdentity = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Claim>> _withoutBase = new(StringComparer.Ordinal);
+    private readonly HashSet<(string Key, string? Version)> _duplicates = [];
     private bool _identityUnknown;
 
     /// <summary>Indexes the entries of <paramref name="bundle"/> and sets each readable entry's REST base.</summary>
     public static BundleSourceIndex Build(SourceResource bundle, SourceDiagnostics diagnostics, string? bareType)
     {
         var index = new BundleSourceIndex();
+        HashSet<(string Key, string? Version)> read = [];
         foreach (var entry in bundle.EntryRecords)
         {
             if (entry.IdentityUnknown)
@@ -48,8 +55,8 @@ internal sealed partial class BundleSourceIndex
             string? serviceBase = null;
             if (entry.FullUrl is { } fullUrl)
             {
-                var rest = RestParts(fullUrl);
-                if (!BundleFullUrl.IsValid(fullUrl) || (rest is { } parts && parts.Relative != $"{type}/{id}"))
+                var relative = type is not null && id is not null ? $"{type}/{id}" : null;
+                if (!BundleFullUrl.IsValid(fullUrl) || BundleFullUrl.NamesAnotherResource(fullUrl, relative))
                 {
                     target = false;
                     if (resource is not null)
@@ -60,15 +67,22 @@ internal sealed partial class BundleSourceIndex
                 }
                 else
                 {
-                    serviceBase = rest?.Base;
+                    serviceBase = RestParts(fullUrl)?.Base;
                 }
 
-                index.Add(index._byIdentity, ReferenceIdentity.Key(fullUrl), new Claim(target ? resource : null, resource?.VersionId));
+                var key = ReferenceIdentity.Key(fullUrl);
+                var claim = new Claim(target ? resource : null, resource?.VersionId, key);
+                Add(index._exact, fullUrl, claim);
+                Add(index._byIdentity, key, claim);
+                if (claim.Resource is not null && !read.Add((key, claim.VersionId)))
+                {
+                    index._duplicates.Add((key, claim.VersionId));
+                }
             }
 
             if (type is not null && id is not null && serviceBase is null)
             {
-                index.Add(index._withoutBase, $"{type}/{id}", new Claim(target ? resource : null, resource?.VersionId));
+                Add(index._withoutBase, $"{type}/{id}", new Claim(target ? resource : null, resource?.VersionId, null));
             }
 
             if (resource is not null && target)
@@ -83,8 +97,10 @@ internal sealed partial class BundleSourceIndex
 
     /// <summary>
     /// Finds the entry a non-local reference names, from an origin with REST base <paramref name="originBase"/>: an absolute
-    /// reference by its canonical identity, or within the origin's own base by its <c>Type/id</c>; a relative
-    /// <c>Type/id</c> in the origin's base, then among entries without a base. A version-specific reference must match
+    /// reference by a fullUrl spelled exactly as it (as written, then without a terminal history suffix), else by its
+    /// canonical identity, or within the origin's own base by its <c>Type/id</c>; a relative <c>Type/id</c> in the
+    /// origin's base, then among entries without a base. The version a history suffix names is read once from the
+    /// canonical spelling (an escaped <c>%5Fhistory</c> included); a version-specific reference must match
     /// <c>meta.versionId</c>.
     /// </summary>
     public ReferenceLookup Find(string text, string? originBase)
@@ -94,20 +110,20 @@ internal sealed partial class BundleSourceIndex
             return ReferenceLookup.Fail(ReferenceFailure.IdentityUnknown);
         }
 
-        var versionless = ReferenceIdentity.WithoutHistory(text, out var version);
+        var key = ReferenceIdentity.Key(text, out var version);
         List<Claim>? candidates;
-        if (UriIdentity.HasScheme(versionless))
+        if (UriIdentity.HasScheme(text))
         {
-            candidates = _byIdentity.GetValueOrDefault(ReferenceIdentity.Key(versionless));
-            if (candidates is null && originBase is not null && RestParts(versionless) is { } rest && rest.Base == originBase)
+            candidates = _exact.GetValueOrDefault(text) ?? _exact.GetValueOrDefault(ReferenceIdentity.WithoutHistory(text)) ?? _byIdentity.GetValueOrDefault(key);
+            if (candidates is null && originBase is not null && RestParts(key) is { } rest && rest.Base == originBase)
             {
                 candidates = _withoutBase.GetValueOrDefault(rest.Relative);
             }
         }
-        else if (RelativeType(versionless) is not null)
+        else if (RelativeType(key) is not null)
         {
-            candidates = originBase is null ? null : _byIdentity.GetValueOrDefault(ReferenceIdentity.Key(originBase + versionless));
-            candidates ??= _withoutBase.GetValueOrDefault(versionless);
+            candidates = originBase is null ? null : _byIdentity.GetValueOrDefault(ReferenceIdentity.Key(originBase + key));
+            candidates ??= _withoutBase.GetValueOrDefault(key);
         }
         else
         {
@@ -124,7 +140,8 @@ internal sealed partial class BundleSourceIndex
         return matching switch
         {
             [] => ReferenceLookup.Fail(ReferenceFailure.WrongVersion),
-            [{ Resource: { } resource }] => ReferenceLookup.Hit(resource),
+            [{ Resource: { } resource } claim] when claim.Key is null || !_duplicates.Contains((claim.Key, claim.VersionId)) => ReferenceLookup.Hit(resource),
+            [{ Resource: not null }] => ReferenceLookup.Fail(ReferenceFailure.Ambiguous),
             [_] => ReferenceLookup.Fail(ReferenceFailure.NotRead),
             _ => ReferenceLookup.Fail(ReferenceFailure.Ambiguous),
         };
@@ -138,7 +155,7 @@ internal sealed partial class BundleSourceIndex
     public static (string Base, string Relative)? RestParts(string text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var uri) ? BundleFullUrl.RestParts(uri) : null;
 
-    private void Add(Dictionary<string, List<Claim>> claims, string key, Claim claim)
+    private static void Add(Dictionary<string, List<Claim>> claims, string key, Claim claim)
     {
         if (!claims.TryGetValue(key, out var list))
         {
@@ -151,6 +168,7 @@ internal sealed partial class BundleSourceIndex
     [GeneratedRegex(@"\A(?<type>[A-Z][A-Za-z]+)/[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex RelativePattern();
 
-    // What one entry claims: its resource, or null for an entry that is not a target (not read, or an invalid fullUrl).
-    private sealed record Claim(SourceResource? Resource, string? VersionId);
+    // What one entry claims: its resource, or null for an entry that is not a target (not read, or an invalid fullUrl),
+    // and the canonical identity of its fullUrl (null for a Type/id claim).
+    private sealed record Claim(SourceResource? Resource, string? VersionId, string? Key);
 }

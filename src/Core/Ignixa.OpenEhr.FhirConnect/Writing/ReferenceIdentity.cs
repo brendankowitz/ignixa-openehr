@@ -15,11 +15,17 @@ internal static class ReferenceIdentity
     private const string History = "/_history/";
 
     /// <summary>Returns the version-independent canonical identity <paramref name="text"/> names, used only to compare identities.</summary>
-    public static string Key(string text)
+    public static string Key(string text) => Key(text, out _);
+
+    /// <summary>
+    /// Returns the version-independent canonical identity <paramref name="text"/> names, and the version its history
+    /// suffix names in the canonical spelling (so an escaped <c>%5Fhistory</c> suffix keeps its version); null when none.
+    /// </summary>
+    public static string Key(string text, out string? version)
     {
         // Remove the version before folding: a GUID followed by a history suffix is not a GUID.
         const string Uuid = "urn:uuid:";
-        var versionless = WithoutHistory(UriIdentity.Canonical(text));
+        var versionless = WithoutHistory(UriIdentity.Canonical(text), out version);
         if (versionless.StartsWith(Uuid, StringComparison.Ordinal) && Guid.TryParseExact(versionless.AsSpan(Uuid.Length), "D", out var guid))
         {
             return Uuid + guid.ToString("D");

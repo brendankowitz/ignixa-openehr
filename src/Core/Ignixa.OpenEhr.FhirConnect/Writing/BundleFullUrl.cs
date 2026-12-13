@@ -118,6 +118,14 @@ internal sealed partial class BundleFullUrl
     public static (string Base, string Relative)? RestParts(Uri? uri) =>
         uri is null || uri.OriginalString.AsSpan().ContainsAny('?', '#') ? null : RestPathParts(uri);
 
+    /// <summary>
+    /// Returns whether the HTTP(S) path of <paramref name="claim"/> names a resource other than <paramref name="relative"/>
+    /// (the entry's <c>Type/id</c>, or null when it has none), even behind a query or fragment. The writer and the FHIR
+    /// source reader both refuse such a fullUrl.
+    /// </summary>
+    public static bool NamesAnotherResource(string claim, string? relative) =>
+        Uri.TryCreate(claim, UriKind.Absolute, out var uri) && RestPathParts(uri) is { } rest && rest.Relative != relative;
+
     // The REST base and Type/id that an HTTP(S) path names, whatever follows it. Admission refuses a fullUrl
     // whose path names another resource, even when a query or fragment denies it a REST identity.
     public static (string Base, string Relative)? RestPathParts(Uri? uri)

@@ -312,7 +312,7 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
                 return null;
             }
 
-            if (_claimedPath is { } rest && rest.Relative != _relative)
+            if (BundleFullUrl.NamesAnotherResource(candidate, _relative))
             {
                 return "the RESTful fullUrl does not name the entry's resource type and id, so the entry gets no fullUrl";
             }

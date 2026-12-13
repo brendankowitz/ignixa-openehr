@@ -294,6 +294,48 @@ public class BundleSourceIndexTests
     }
 
     [Fact]
+    public void GivenTwoVersionsUnderDifferentSpellingsOfOneFullUrl_WhenReferenced_ThenTheExactSpellingDecidesFirst()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"https://a.example/Patient/p","resource":{"resourceType":"Patient","id":"p","meta":{"versionId":"1"}}},
+              {"fullUrl":"HTTPS://A.EXAMPLE/Patient/p","resource":{"resourceType":"Patient","id":"p","meta":{"versionId":"2"}}},
+              {"resource":{"resourceType":"Observation","status":"final","focus":[
+                {"reference":"https://a.example/Patient/p"},{"reference":"HTTPS://A.EXAMPLE/Patient/p"},
+                {"reference":"https://a.example/Patient/p/_history/1"},{"reference":"Https://a.example/Patient/p"},
+                {"reference":"https://a.example/Patient/p/_history/2"}]}}]}
+            """);
+        var observation = source.Entries[2];
+
+        Resolve(source, observation, "focus", 0).ShouldBeSameAs(source.Entries[0]);
+        Resolve(source, observation, "focus", 1).ShouldBeSameAs(source.Entries[1]);
+        Resolve(source, observation, "focus", 2).ShouldBeSameAs(source.Entries[0]);
+        source.Issues.ShouldBeEmpty();
+
+        Resolve(source, observation, "focus", 3).ShouldBeNull(); // Only equivalent to both: which version is meant is unknown.
+        Resolve(source, observation, "focus", 4).ShouldBeNull(); // The exact versionless spelling decides, and it is version 1.
+        source.Codes().ShouldBe([
+            (FhirConnectIssueCodes.UnresolvedReference, "Bundle.entry[2].resource.focus[3]"),
+            (FhirConnectIssueCodes.UnresolvedReference, "Bundle.entry[2].resource.focus[4]"),
+        ]);
+    }
+
+    [Theory]
+    [InlineData("https://a.example/Patient/p/%5Fhistory/1", true)]
+    [InlineData("https://a.example/Patient/p/%5fhistory/9", false)]
+    [InlineData("https://a.example/Patient/p/_history/%39", false)]
+    public void GivenAnEscapedHistorySuffix_WhenResolved_ThenItsVersionIsStillChecked(string reference, bool resolves)
+    {
+        var source = SourceFixture.Read($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"https://a.example/Patient/p","resource":{"resourceType":"Patient","id":"p","meta":{"versionId":"1"}}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"{{{{reference}}}}"}}}]}
+            """);
+
+        (Resolve(source, source.Entries[1], "subject") is not null).ShouldBe(resolves);
+    }
+
+    [Fact]
     public void GivenAnEntryThatWasNotRead_WhenItsIdentityIsReferenced_ThenNoOtherEntryStandsInForIt()
     {
         var source = SourceFixture.Read("""
@@ -314,6 +356,7 @@ public class BundleSourceIndexTests
     [Theory]
     [InlineData("https://a.example/fhir/Patient/p/_history/1")]
     [InlineData("https://a.example/fhir/Patient/other")]
+    [InlineData("https://a.example/fhir/Patient/other?x=1")]
     [InlineData("not a uri")]
     public void GivenAnEntryWithAnInvalidFullUrl_WhenRead_ThenItIsReadButNeverAReferenceTarget(string fullUrl)
     {
