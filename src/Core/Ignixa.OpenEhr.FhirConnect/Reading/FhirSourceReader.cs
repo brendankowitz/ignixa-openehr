@@ -45,7 +45,7 @@ internal static class FhirSourceReader
     /// source parsed and read as <see cref="Read(ResourceJsonNode, CancellationToken)"/> reads it. Never throws for any
     /// content.
     /// </summary>
-    /// <param name="utf8Json">One JSON value; only whitespace may follow it.</param>
+    /// <param name="utf8Json">One JSON value; only whitespace may follow it. Keep the memory unchanged until the read returns.</param>
     /// <param name="fhirVersion">The release the caller asserts; only <see cref="FhirVersion.R4"/> is read.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
@@ -100,7 +100,7 @@ internal static class FhirSourceReader
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
-        return Read(new ResourceJsonNode(json, FhirVersion.R4), cancellationToken);
+        return AdmitMeasured(json, diagnostics, cancellationToken);
     }
 
     // Reports a measure past a cap, or that cannot be established (positioned at Resource); false when it fits.
@@ -154,6 +154,13 @@ internal static class FhirSourceReader
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
+        return AdmitMeasured(json, diagnostics, cancellationToken);
+    }
+
+    // Both ingresses reach admission with the size, depth and value count already established.
+    private static FhirSource AdmitMeasured(JsonObject json, SourceDiagnostics diagnostics, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         if (SourceAdmission.ResourceTypeOf(json) is not { } rootType)
         {
             diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InvalidValue, SourceAdmission.NotAResourceMessage, SourcePath.Unknown, Fidelity.Unmapped);

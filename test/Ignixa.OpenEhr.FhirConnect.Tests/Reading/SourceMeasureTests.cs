@@ -42,6 +42,34 @@ public class SourceMeasureTests(ITestOutputHelper output)
     }
 
     [Theory]
+    [InlineData("raw", 0)]
+    [InlineData("raw", 1)]
+    [InlineData("element", 0)]
+    [InlineData("element", 1)]
+    [InlineData("node", 0)]
+    [InlineData("node", 1)]
+    [InlineData("node", 0, 64)] // Requires a second writer block, not just its initial scratch space.
+    public void GivenADuplicateMemberAtTheSizeBoundary_WhenRead_ThenCommittedBytesDecideAdmission(string ingress, int extra, int members = 2)
+    {
+        const string Prefix = "{\"resourceType\":\"Patient\",\"name\":[{\"text\":\"";
+        var suffix = "\"}],\"maritalStatus\":{" + string.Join(',', Enumerable.Repeat("\"a\":1", members)) + "}}";
+        var json = Prefix + new string('p', (4 * 1024 * 1024) + extra - Prefix.Length - suffix.Length) + suffix;
+        var utf8 = Encoding.UTF8.GetBytes(json);
+        using var document = ingress == "element" ? JsonDocument.Parse(utf8) : null;
+        var source = ingress switch
+        {
+            "raw" => FhirSourceReader.Read(utf8, FhirVersion.R4, CancellationToken.None),
+            "element" => FhirSourceReader.Read(document!.RootElement, FhirVersion.R4, CancellationToken.None),
+            _ => SourceFixture.Read(json),
+        };
+
+        source.Codes().ShouldBe(extra == 0
+            ? [(FhirConnectIssueCodes.InvalidValue, "Patient.maritalStatus")]
+            : [(FhirConnectIssueCodes.InputLimit, "Resource")]);
+        source.Entries.Count.ShouldBe(extra == 0 ? 1 : 0);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void GivenAHugeStringThatEscapesSixFold_WhenRead_ThenItIsRefusedWithoutAnInputSizedAllocation(bool parsed)

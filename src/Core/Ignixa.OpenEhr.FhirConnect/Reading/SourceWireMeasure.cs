@@ -225,7 +225,7 @@ internal static class SourceWireMeasure
             catch (ArgumentException) when (members == 0)
             {
                 // Duplicate names in parsed text: the object cannot be expanded. Its parsed form is written to a
-                // buffer that refuses to grow past the bytes left, and read back.
+                // buffer that caps committed bytes, and read back.
                 Bytes--; // The brace is counted again when read back.
                 _values--; // So is the object itself.
                 return Unexpandable(obj, depth);
@@ -381,10 +381,11 @@ internal static class SourceWireMeasure
         }
     }
 
-    // A buffer that keeps what is written and refuses to grow past its limit, when the writer asks for room (so
-    // disposing the writer cannot throw). It never allocates more than the limit plus one request.
+    // The writer requests contiguous scratch space; only Advance says how much JSON it emitted.
     private sealed class BoundedBuffer(long limit) : IBufferWriter<byte>
     {
+        // Utf8JsonWriter asks for at least 256 bytes initially, then 4 KiB when growing.
+        private const int WriterBlock = 4096;
         private byte[] _buffer = new byte[256];
         private int _written;
 
@@ -392,7 +393,15 @@ internal static class SourceWireMeasure
 
         public ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
 
-        public void Advance(int count) => _written += count;
+        public void Advance(int count)
+        {
+            if (count > limit - _written)
+            {
+                throw TooLarge();
+            }
+
+            _written += count;
+        }
 
         public Memory<byte> GetMemory(int sizeHint = 0) => Room(sizeHint);
 
@@ -400,20 +409,25 @@ internal static class SourceWireMeasure
 
         private Memory<byte> Room(int sizeHint)
         {
-            // A request is at most six times the text it encodes (escaping), so one whose minimal size no longer fits is refused.
+            // Bound scratch separately: allow the writer's block and worst-case sixfold escaping of the remaining text.
             var needed = Math.Max(sizeHint, 1);
-            if (_written + (needed / 6) > limit)
+            if (needed > WriterBlock + (6 * (limit - _written)))
             {
-                Exceeded = true;
-                throw new InvalidOperationException("The measured JSON exceeds its size limit.");
+                throw TooLarge();
             }
 
             if (_buffer.Length - _written < needed)
             {
-                System.Array.Resize(ref _buffer, Math.Max(_buffer.Length * 2, _written + needed));
+                System.Array.Resize(ref _buffer, Math.Max(Math.Min(_buffer.Length * 2, SourceLimits.MaxSourceBytes), _written + needed));
             }
 
             return _buffer.AsMemory(_written);
+        }
+
+        private InvalidOperationException TooLarge()
+        {
+            Exceeded = true;
+            return new InvalidOperationException("The measured JSON exceeds its size limit.");
         }
     }
 }
