@@ -30,7 +30,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// every new occurrence fits its template and RM counts, and it does not contradict a value already staged at the same
 /// singleton or managed field (identical values merge; otherwise the first is kept). A refused group stages nothing and
 /// is reported once, positioned at its mapping and value-free, with fidelity Unmapped. Repeating template nodes are
-/// keyed by the scope's ordinals; singletons are never keyed. <see cref="Build"/> then omits, again before
+/// keyed by the source occurrence that owns them, so distinct source occurrences never alias; singletons are never
+/// keyed, and a singleton filled by one source occurrence refuses a competing one unless it only repeats values already
+/// there (<see cref="OpenEhrScope"/>). <see cref="Build"/> then omits, again before
 /// construction, every group whose occurrence lacks a mandatory RM member or a template-required member (an event
 /// without its time, a history without its origin), repeating until nothing more is missing.
 /// </para>
@@ -142,10 +144,19 @@ internal sealed class OpenEhrWritePlan
         }
 
         var created = new List<Node>();
-        if (!Place(staged, created, out var refusal) || !Merge(staged, out refusal))
+        var claims = new List<(Node Node, string Claim)>();
+        if (!Place(staged, created, claims, out var refusal, out var competing) || !Merge(staged, out refusal))
         {
             Rollback(created);
             Refuse(origin, refusal.Write.Target, refusal.Code, refusal.Message);
+            return false;
+        }
+
+        if (competing is not null && staged.Any(write => !write.Merged))
+        {
+            Rollback(created);
+            Refuse(origin, competing.Write.Target, FhirConnectIssueCodes.OpenEhrConflict,
+                "another FHIR source occurrence already fills this openEHR singleton, and no aggregation rule merges them");
             return false;
         }
 
@@ -158,6 +169,14 @@ internal sealed class OpenEhrWritePlan
         }
 
         _occurrences += created.Count;
+        if (competing is null)
+        {
+            foreach (var (node, claim) in claims)
+            {
+                node.Claim = claim.Length > node.Claim!.Length ? claim : node.Claim;
+            }
+        }
+
         var group = new Group(origin, _groups.Count);
         _groups.Add(group);
         foreach (var write in staged.Where(write => !write.Merged))
@@ -235,11 +254,6 @@ internal sealed class OpenEhrWritePlan
 
         return findings.Count == 0 ? composition : null;
     }
-
-    private static string Key(OpenEhrTargetStep step, List<int> ordinals) =>
-        ordinals.Count == 0
-            ? step.Discriminator.ToString(CultureInfo.InvariantCulture)
-            : string.Create(CultureInfo.InvariantCulture, $"{step.Discriminator}:{string.Join('.', ordinals)}");
 
     private static int CompareOrdinals(IReadOnlyList<int> left, IReadOnlyList<int> right)
     {
@@ -338,26 +352,30 @@ internal sealed class OpenEhrWritePlan
         }
 
         var route = leaf.Steps;
+        var owners = new OpenEhrScope[route.Length];
         var keys = new string?[route.Length];
-        var ordinals = new List<int>[route.Length];
         for (var i = 0; i < route.Length; i++)
         {
-            ordinals[i] = route[i].Repeatable ? scope.OrdinalsAt(route, i) : [];
-            keys[i] = route[i].Repeatable ? Key(route[i], ordinals[i]) : null;
+            owners[i] = scope.Owner(route, i);
+            keys[i] = route[i].Repeatable
+                ? string.Create(CultureInfo.InvariantCulture, $"{route[i].Discriminator}|{owners[i].Identity}")
+                : null;
         }
 
-        return new Staged(write, leaf, hint, leaf.LeafAttribute!.Name) { Keys = keys, Ordinals = ordinals };
+        return new Staged(write, leaf, hint, leaf.LeafAttribute!.Name) { Keys = keys, Owners = owners };
     }
 
-    private bool Place(List<Staged> staged, List<Node> created, out Refusal refusal)
+    private bool Place(List<Staged> staged, List<Node> created, List<(Node Node, string Claim)> claims, out Refusal refusal, out Staged? competing)
     {
         refusal = default;
+        competing = null;
         foreach (var write in staged.Where(write => write.Leaf is not null))
         {
             var node = _root;
             var route = write.Leaf!.Steps;
             for (var i = 0; i < route.Length; i++)
             {
+                var owner = write.Owners[i];
                 if (node.Find(route[i], write.Keys[i]) is not { } child)
                 {
                     if (!HasRoom(node, route[i]))
@@ -366,9 +384,22 @@ internal sealed class OpenEhrWritePlan
                         return false;
                     }
 
-                    child = new Node(node, route[i], write.Keys[i], write.Ordinals[i], ++_sequence);
+                    child = new Node(node, route[i], write.Keys[i], owner.Ordinals(), ++_sequence) { Claim = owner.Identity };
                     node.Add(child);
                     created.Add(child);
+                }
+                else if (!route[i].Repeatable && !child.Claim!.StartsWith(owner.Identity, StringComparison.Ordinal))
+                {
+                    // A singleton another source occurrence fills: a descendant of its owner refines the claim; a
+                    // competing occurrence may only repeat values that are already there.
+                    if (owner.Identity.StartsWith(child.Claim, StringComparison.Ordinal))
+                    {
+                        claims.Add((child, owner.Identity));
+                    }
+                    else
+                    {
+                        competing ??= write;
+                    }
                 }
 
                 node = child;
@@ -666,7 +697,7 @@ internal sealed class OpenEhrWritePlan
 
         public string? Key { get; }
 
-        /// <summary>The source ordinals of a repeating node's key; they order its repeats.</summary>
+        /// <summary>The ordinals of the node's owner, outermost first; they order repeats of one template node.</summary>
         public IReadOnlyList<int> Ordinals { get; }
 
         public int Sequence { get; }
@@ -685,6 +716,12 @@ internal sealed class OpenEhrWritePlan
         public int Live { get; set; }
 
         public OccurrenceHandle? Handle { get; set; }
+
+        /// <summary>
+        /// The identity of the source occurrence that fills a singleton: its first owner, refined by later owners that
+        /// descend from it (see <see cref="OpenEhrScope"/>).
+        /// </summary>
+        public string? Claim { get; set; }
 
         public Node? Find(OpenEhrTargetStep step, string? key) => _byKey.GetValueOrDefault((step.Constraint, key));
 
@@ -778,7 +815,8 @@ internal sealed class OpenEhrWritePlan
 
         public string?[] Keys { get; init; } = [];
 
-        public List<int>[] Ordinals { get; init; } = [];
+        /// <summary>The owner of each step of the route (see <see cref="OpenEhrScope"/>).</summary>
+        public OpenEhrScope[] Owners { get; init; } = [];
 
         public Node? Node { get; set; }
 
