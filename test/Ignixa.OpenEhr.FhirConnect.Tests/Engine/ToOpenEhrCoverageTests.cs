@@ -99,6 +99,77 @@ public class ToOpenEhrCoverageTests
         Uncovered(result).ShouldNotContain(path => path.StartsWith("Bundle.entry[1]", StringComparison.Ordinal));
     }
 
+    private const string LabelledBundle = """
+        {"resourceType":"Bundle","type":"collection","entry":[
+          {"fullUrl":"http://example.org/fhir/Observation/a","resource":{"resourceType":"Observation","id":"a","meta":{"security":[{"code":"R"}]},"status":"final",
+            "code":{"text":"SECRET-text"},"hasMember":[{"reference":"Observation/b"}]}},
+          {"fullUrl":"http://example.org/fhir/Observation/b","resource":{"resourceType":"Observation","id":"b","status":"amended","code":{"text":"b-text"}}}]}
+        """;
+
+    private static FhirConnectResult<Composition> RunBundle(string mappings) =>
+        InboundHarness.Run(
+            EngineHarness.Load(
+                EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, "Bundle", mappings),
+                EngineHarness.Context("start", ["start"], templateId: InboundTemplate.TemplateId)),
+            InboundTemplate.Template,
+            LabelledBundle);
+
+    private static void ShouldBeWithheldWithoutTheNote(FhirConnectResult<Composition> result)
+    {
+        InboundHarness.Select(InboundHarness.Value(result), InboundTemplate.Note).ShouldBeEmpty(InboundHarness.Describe(result));
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldHaveSingleItem().FhirPath.ShouldBe("Bundle.entry[0].resource");
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+    }
+
+    [Fact]
+    public void GivenAFilterOverALabelledEntry_WhenItSelectsTheUnlabelledEntryWrapper_ThenTheReadFailsClosedAndNoConstantIsWritten()
+    {
+        ShouldBeWithheldWithoutTheNote(RunBundle("""
+            - name: "finalExists"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource.entry.where(resource.status = 'final')", openehr: "$composition/context/other_context[at0001]/items[at0002]", value: "a final entry exists" }
+            """));
+    }
+
+    [Fact]
+    public void GivenAReferenceALabelledResourceHolds_WhenAReadResolvesItToAnUnlabelledTarget_ThenTheReadFailsClosed()
+    {
+        ShouldBeWithheldWithoutTheNote(RunBundle("""
+            - name: "member"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource.entry.resource.hasMember.resolve().code.text", openehr: "$composition/context/other_context[at0001]/items[at0002]" }
+            """));
+    }
+
+    [Fact]
+    public void GivenAConditionThatFiltersOverALabelledEntry_WhenEvaluated_ThenItFailsClosedAndNoConstantIsWritten()
+    {
+        ShouldBeWithheldWithoutTheNote(RunBundle("""
+            - name: "finalExists"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource", openehr: "$composition/context/other_context[at0001]/items[at0002]", value: "a final entry exists" }
+              fhirCondition: { targetRoot: "$resource", targetAttribute: "entry.where(resource.status = 'final')", operator: "not empty" }
+            """));
+    }
+
+    [Fact]
+    public void GivenPerEntryReadsOverALabelledAndAnUnlabelledEntry_WhenConverted_ThenOnlyTheUnlabelledEntryIsConverted()
+    {
+        var result = RunBundle("""
+            - name: "entries"
+              with: { fhir: "$resource.entry", openehr: "$composition/context/other_context[at0001]" }
+              type: "NONE"
+              followedBy:
+                mappings:
+                  - name: "text"
+                    with: { fhir: "resource.code.text", openehr: "items[at0003]" }
+            """);
+
+        ToOpenEhrWalkTests.Texts(InboundHarness.Value(result), InboundTemplate.Remark).ShouldBe(["b-text"]);
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldHaveSingleItem().FhirPath.ShouldBe("Bundle.entry[0].resource");
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+    }
+
     [Fact]
     public void GivenALabelOnAContainedResource_WhenConverted_ThenItsContainerIsWithheld()
     {

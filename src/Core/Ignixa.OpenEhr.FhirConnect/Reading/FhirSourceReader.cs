@@ -49,8 +49,9 @@ internal static class FhirSourceReader
     /// <param name="fhirVersion">The release the caller asserts; only <see cref="FhirVersion.R4"/> is read.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public static FhirSource Read(ReadOnlyMemory<byte> utf8Json, FhirVersion? fhirVersion, CancellationToken cancellationToken) =>
-        ReadUtf8(utf8Json.Span, fhirVersion, cancellationToken);
+    /// <param name="protection">The label policy reads enforce (see <see cref="SourceProtection"/>); null reads labelled resources like any other.</param>
+    public static FhirSource Read(ReadOnlyMemory<byte> utf8Json, FhirVersion? fhirVersion, CancellationToken cancellationToken, SourceProtection? protection = null) =>
+        ReadUtf8(utf8Json.Span, fhirVersion, protection, cancellationToken);
 
     /// <summary>
     /// Reads a source supplied as a <see cref="JsonElement"/>: its raw UTF-8 is measured and read as
@@ -58,17 +59,18 @@ internal static class FhirSourceReader
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="json"/> is the default (undefined) element.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public static FhirSource Read(JsonElement json, FhirVersion? fhirVersion, CancellationToken cancellationToken)
+    /// <param name="protection">The label policy reads enforce; null reads labelled resources like any other.</param>
+    public static FhirSource Read(JsonElement json, FhirVersion? fhirVersion, CancellationToken cancellationToken, SourceProtection? protection = null)
     {
         if (json.ValueKind == JsonValueKind.Undefined)
         {
             throw new ArgumentException("The JSON element has no value.", nameof(json));
         }
 
-        return ReadUtf8(JsonMarshal.GetRawUtf8Value(json), fhirVersion, cancellationToken);
+        return ReadUtf8(JsonMarshal.GetRawUtf8Value(json), fhirVersion, protection, cancellationToken);
     }
 
-    private static FhirSource ReadUtf8(ReadOnlySpan<byte> utf8, FhirVersion? fhirVersion, CancellationToken cancellationToken)
+    private static FhirSource ReadUtf8(ReadOnlySpan<byte> utf8, FhirVersion? fhirVersion, SourceProtection? protection, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var diagnostics = new SourceDiagnostics();
@@ -100,7 +102,7 @@ internal static class FhirSourceReader
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
-        return AdmitMeasured(json, diagnostics, cancellationToken);
+        return AdmitMeasured(json, diagnostics, protection, cancellationToken);
     }
 
     // Reports a measure past a cap, or that cannot be established (positioned at Resource); false when it fits.
@@ -132,7 +134,8 @@ internal static class FhirSourceReader
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public static FhirSource Read(ResourceJsonNode source, CancellationToken cancellationToken)
+    /// <param name="protection">The label policy reads enforce; null reads labelled resources like any other.</param>
+    public static FhirSource Read(ResourceJsonNode source, CancellationToken cancellationToken, SourceProtection? protection = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         cancellationToken.ThrowIfCancellationRequested();
@@ -154,11 +157,11 @@ internal static class FhirSourceReader
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
-        return AdmitMeasured(json, diagnostics, cancellationToken);
+        return AdmitMeasured(json, diagnostics, protection, cancellationToken);
     }
 
     // Both ingresses reach admission with the size, depth and value count already established.
-    private static FhirSource AdmitMeasured(JsonObject json, SourceDiagnostics diagnostics, CancellationToken cancellationToken)
+    private static FhirSource AdmitMeasured(JsonObject json, SourceDiagnostics diagnostics, SourceProtection? protection, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (SourceAdmission.ResourceTypeOf(json) is not { } rootType)
@@ -183,7 +186,7 @@ internal static class FhirSourceReader
                 return FhirSource.Empty(diagnostics, cancellationToken);
             }
 
-            read = new FhirSource(root, admission.Resources, diagnostics, null, cancellationToken);
+            read = new FhirSource(root, admission.Resources, diagnostics, null, cancellationToken, protection);
         }
         else
         {
@@ -195,7 +198,7 @@ internal static class FhirSourceReader
 
             var bundle = new SourceResource(-1, "Bundle", view, "Bundle", root is null ? [] : [new SourceEntry(0, root, null, false, null, null, false)]);
             root?.JoinParent(bundle, SourceResourceRole.Entry);
-            read = new FhirSource(bundle, admission.Resources, diagnostics, bareType, cancellationToken);
+            read = new FhirSource(bundle, admission.Resources, diagnostics, bareType, cancellationToken, protection);
         }
 
         switch (read.CheckSubjects())

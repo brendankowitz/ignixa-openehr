@@ -21,6 +21,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 internal sealed partial class FhirSource
 {
     private const string EvaluationFailedMessage = "the FHIRPath read could not be evaluated, so nothing is read";
+    private const string WithheldMessage = "a resource the read reaches carries a security label, which a composition cannot carry, so none of its content is converted";
 
     private readonly FhirPathEvaluator _evaluator = new();
     private readonly Dictionary<string, SourceResource> _byViewPath = new(StringComparer.Ordinal);
@@ -30,11 +31,17 @@ internal sealed partial class FhirSource
     private readonly CancellationToken _cancellationToken;
     private readonly SourceWork _work;
     private readonly Dictionary<(object? Scope, string? Base, string Text), ReferenceLookup> _lookups = [];
+    private readonly HashSet<SourceResource> _withheld = new(ReferenceEqualityComparer.Instance);
     private bool _workSpentReported;
     private int _dereferences;
 
-    internal FhirSource(SourceResource root, IReadOnlyList<SourceResource> resources, SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken)
+    // The protected resource the read in progress has looked inside, if any; the read then fails closed.
+    private SourceResource? _tainted;
+
+    internal FhirSource(SourceResource root, IReadOnlyList<SourceResource> resources, SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken,
+        SourceProtection? protection = null)
     {
+        Protection = protection;
         _view = root.Json;
         _bareType = bareType;
         _cancellationToken = cancellationToken;
@@ -42,7 +49,7 @@ internal sealed partial class FhirSource
         Diagnostics = diagnostics;
         Entries = root.Entries;
         _resources = [root, .. resources.Where(resource => !ReferenceEquals(resource, root))];
-        var element = new SourceNode(new ResourceJsonNode(_view, FhirVersion.R4).ToElement(R4Schema.Schema), _work, ObjectAt);
+        var element = new SourceNode(new ResourceJsonNode(_view, FhirVersion.R4).ToElement(R4Schema.Schema), this, null, root);
         root.Attach(new SourceElement(element, root));
         Root = root.Element;
         foreach (var resource in _resources)
@@ -84,6 +91,18 @@ internal sealed partial class FhirSource
     public bool IsRefused { get; private init; }
 
     internal SourceDiagnostics Diagnostics { get; }
+
+    /// <summary>
+    /// Gets the label policy (<see cref="SourceProtection"/>): no read looks inside a protected resource or follows a
+    /// reference one holds. Null for a reader-level source, which reads labelled resources like any other.
+    /// </summary>
+    internal SourceProtection? Protection { get; }
+
+    /// <summary>Gets the protected resources reported as withheld, in the order they were found.</summary>
+    internal IReadOnlyCollection<SourceResource> WithheldResources => _withheld;
+
+    /// <summary>Gets the call's work meter.</summary>
+    internal SourceWork Work => _work;
 
     /// <summary>Returns a refused source with nothing to read: an empty virtual Bundle, whose reads all select nothing.</summary>
     internal static FhirSource Empty(SourceDiagnostics diagnostics, CancellationToken cancellationToken)
@@ -137,6 +156,7 @@ internal sealed partial class FhirSource
             return null;
         }
 
+        _tainted = null;
         var (resourceVariable, fhirRootVariable) = SourceQuery.VariableNames;
         var context = new FhirEvaluationContext()
             .WithEnvironmentVariable(resourceVariable, scope.Resource.Element)
@@ -157,6 +177,11 @@ internal sealed partial class FhirSource
                     return null;
                 }
 
+                if (_tainted is { } tainted)
+                {
+                    return Refuse(tainted, origin);
+                }
+
                 if (!last && results.Count > SourceLimits.MaxMatches)
                 {
                     return OverCap(query, origin);
@@ -169,6 +194,11 @@ internal sealed partial class FhirSource
                     if (last)
                     {
                         next.Add(new(result, branch));
+                    }
+                    else if (Protection?.Protecting(result.Owner) is { } protecting)
+                    {
+                        // Following a reference a protected resource holds would carry its content out of it.
+                        return Refuse(protecting, origin);
                     }
                     else if (Resolve(result, null, branch, origin) is { } target)
                     {
@@ -194,6 +224,41 @@ internal sealed partial class FhirSource
         }
 
         return current;
+    }
+
+    /// <summary>
+    /// Reports <paramref name="resource"/>, protected by a security label, as withheld the first time (positioned at the
+    /// resource, value-free): none of its content is converted.
+    /// </summary>
+    internal void ReportWithheld(SourceResource resource, SourceReadOrigin origin)
+    {
+        if (_withheld.Add(resource))
+        {
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.ResourceWithheld, WithheldMessage, DiagnosticPath(resource.ViewPath), Fidelity.Unmapped, origin);
+        }
+    }
+
+    /// <summary>The resource whose root is at <paramref name="location"/>, or null.</summary>
+    internal SourceResource? ResourceAt(string? location) => location is not null && _byViewPath.TryGetValue(location, out var resource) ? resource : null;
+
+    /// <summary>
+    /// Records that the read in progress looks inside <paramref name="node"/>; a look inside a protected resource taints
+    /// the read, which then fails closed. Navigation outside a read is the reader's own and is not recorded.
+    /// </summary>
+    internal void Inspect(SourceNode node)
+    {
+        if (_work.Reading && _tainted is null && Protection?.Protecting(node.Owner) is { } protecting)
+        {
+            _tainted = protecting;
+        }
+    }
+
+    // A read that looked inside a protected resource, or would follow a reference one holds, selects nothing.
+    private List<SourceMatch>? Refuse(SourceResource protecting, SourceReadOrigin origin)
+    {
+        _tainted = null;
+        ReportWithheld(protecting, origin);
+        return null;
     }
 
     private List<SourceMatch>? OverCap(SourceQuery query, SourceReadOrigin origin)
@@ -474,7 +539,7 @@ internal sealed partial class FhirSource
     // The value at a location, and the _ sibling aligned with it. A primitive's metadata (its id and extensions) lives in
     // the sibling, so a step below a primitive continues in its sibling.
     // The snapshot object holding the children of the element at a location: its value, or a primitive's _ sibling.
-    private JsonObject? ObjectAt(string? location) => Locate(location) is { } wire ? wire.Value as JsonObject ?? wire.Sibling : null;
+    internal JsonObject? ObjectAt(string? location) => Locate(location) is { } wire ? wire.Value as JsonObject ?? wire.Sibling : null;
 
     private (JsonNode? Value, JsonObject? Sibling)? Locate(string? location)
     {

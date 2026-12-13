@@ -18,11 +18,17 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// before it is materialized. That meters what the evaluator does without evaluating an expression node, such as
 /// comparing complex operands child by child.
 /// </summary>
-/// <remarks>Owned by one conversion; not thread-safe. The underlying JSON never changes, so the index stays valid.</remarks>
+/// <remarks>
+/// Every look inside the element during a read (its children, its value, its type) is reported to the source, which
+/// fails the read closed when the element belongs to a resource protected by a security label
+/// (<see cref="SourceProtection"/>), so protected content never influences a read's outcome through navigation or a
+/// filter. Owned by one conversion; not thread-safe. The underlying JSON never changes, so the index stays valid.
+/// </remarks>
 /// <param name="element">The typed element.</param>
-/// <param name="work">The conversion's work meter.</param>
-/// <param name="objectAt">The snapshot object holding the children of the element at a location (its value or its <c>_</c> sibling).</param>
-internal sealed class SourceNode(IElement element, SourceWork work, Func<string?, JsonObject?> objectAt) : IElement
+/// <param name="source">The source the element is read from: its work meter, snapshot and resources.</param>
+/// <param name="parent">The element's parent node; null for the root.</param>
+/// <param name="owner">The resource the element belongs to, when known; otherwise it is found on first use.</param>
+internal sealed class SourceNode(IElement element, FhirSource source, SourceNode? parent, SourceResource? owner = null) : IElement
 {
     private const int CharsPerKiB = 1024 / sizeof(char);
     private readonly Dictionary<string, IReadOnlyList<IElement>> _children = new(StringComparer.Ordinal);
@@ -30,6 +36,10 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
     private JsonObject? _json;
     private bool _jsonLocated;
     private (object? Value, bool Read) _value;
+    private SourceResource? _owner = owner;
+
+    /// <summary>Gets the innermost resource the element belongs to (a resource root belongs to itself).</summary>
+    internal SourceResource? Owner => _owner ??= source.ResourceAt(element.Location) ?? parent?.Owner;
 
     public string Name => element.Name;
 
@@ -38,6 +48,7 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
     {
         get
         {
+            source.Inspect(this);
             if (!_value.Read)
             {
                 _value = (CultureNeutral.Run(() => element.Value), true);
@@ -47,14 +58,21 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
             // even on a cache hit: charge each additional started KiB before the evaluator receives the operand.
             if (_value.Value is string { Length: > CharsPerKiB } text)
             {
-                work.Charge((text.Length - 1) / CharsPerKiB);
+                source.Work.Charge((text.Length - 1) / CharsPerKiB);
             }
 
             return _value.Value;
         }
     }
 
-    public string InstanceType => element.InstanceType;
+    public string InstanceType
+    {
+        get
+        {
+            source.Inspect(this);
+            return element.InstanceType;
+        }
+    }
 
     public string Location => element.Location;
 
@@ -64,11 +82,12 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
 
     public IReadOnlyList<IElement> Children(string? name = null)
     {
+        source.Inspect(this);
         var children = name is null ? _all : _children.GetValueOrDefault(name);
         if (children is null)
         {
             var (values, wireName) = Snapshot(name);
-            work.Charge(1 + values);
+            source.Work.Charge(1 + values);
 
             // Asking Ignixa for a logical choice name would enumerate every sibling, even for a present choice.
             children = name is null || wireName is not null ? Wrap(element.Children(wireName)) : [];
@@ -83,7 +102,7 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
         }
         else
         {
-            work.Charge(1 + children.Count);
+            source.Work.Charge(1 + children.Count);
         }
 
         return children;
@@ -99,7 +118,7 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
     {
         if (!_jsonLocated)
         {
-            _json = objectAt(element.Location);
+            _json = source.ObjectAt(element.Location);
             _jsonLocated = true;
         }
 
@@ -114,7 +133,7 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
         {
             var wire = key.StartsWith('_') ? key[1..] : key;
             if (name is null || wire == name || (wire.StartsWith(name, StringComparison.Ordinal)
-                && R4Schema.ElementForJsonKey(InstanceType, wire)?.Element is { IsChoice: true } choice && choice.Name == name))
+                && R4Schema.ElementForJsonKey(element.InstanceType, wire)?.Element is { IsChoice: true } choice && choice.Name == name))
             {
                 values += value is JsonArray items ? items.Count : 1;
                 wireName = name is null ? null : wire;
@@ -124,5 +143,5 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
         return (values, wireName);
     }
 
-    private IReadOnlyList<IElement> Wrap(IReadOnlyList<IElement> children) => children.Count == 0 ? [] : [.. children.Select(child => new SourceNode(child, work, objectAt))];
+    private IReadOnlyList<IElement> Wrap(IReadOnlyList<IElement> children) => children.Count == 0 ? [] : [.. children.Select(child => new SourceNode(child, source, this))];
 }
