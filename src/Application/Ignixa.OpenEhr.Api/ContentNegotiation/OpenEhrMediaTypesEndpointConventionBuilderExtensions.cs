@@ -18,4 +18,16 @@ public static class OpenEhrMediaTypesEndpointConventionBuilderExtensions
 
         return builder.WithMetadata(new OpenEhrMediaTypesMetadata(consumes, produces));
     }
+
+    /// <summary>
+    /// Declares the media types the endpoint consumes and that its success answer has no representation, so
+    /// <c>Accept</c> is not checked (see <see cref="OpenEhrMediaTypesMetadata.WithoutRepresentation"/>).
+    /// </summary>
+    public static TBuilder WithOpenEhrNoRepresentation<TBuilder>(this TBuilder builder, IReadOnlyList<string> consumes)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+
+        return builder.WithMetadata(OpenEhrMediaTypesMetadata.WithoutRepresentation(consumes));
+    }
 }

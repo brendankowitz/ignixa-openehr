@@ -6,6 +6,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Paths;
 
@@ -41,7 +42,7 @@ internal sealed class ArchetypePathParser
     {
         if (text.Length > ArchetypePath.MaxLength)
         {
-            return Failure(new ArchetypePathIssue(
+            return Failure(Issue(
                 ArchetypePathIssueKind.LimitExceeded,
                 $"A path can be at most {ArchetypePath.MaxLength} characters long.",
                 new ArchetypePathSpan(ArchetypePath.MaxLength, text.Length - ArchetypePath.MaxLength)));
@@ -49,7 +50,7 @@ internal sealed class ArchetypePathParser
 
         if (text.Length == 0)
         {
-            return Failure(new ArchetypePathIssue(ArchetypePathIssueKind.Syntax, "A path cannot be empty.", new ArchetypePathSpan(0, 0)));
+            return Failure(Issue(ArchetypePathIssueKind.Syntax, "A path cannot be empty.", new ArchetypePathSpan(0, 0)));
         }
 
         var parser = new ArchetypePathParser(text);
@@ -304,12 +305,12 @@ internal sealed class ArchetypePathParser
 
         if (text.Equals("or", StringComparison.OrdinalIgnoreCase) || text.Equals("not", StringComparison.OrdinalIgnoreCase))
         {
-            return Fail<ArchetypePathPredicate>(ArchetypePathIssueKind.Unsupported, $"'{text}' is not supported; predicates combine only with 'and'.", word);
+            return Fail<ArchetypePathPredicate>(ArchetypePathIssueKind.Unsupported, $"'{_text.AsMemory(word.Start, word.Length)}' is not supported; predicates combine only with 'and'.", word);
         }
 
         return Fail<ArchetypePathPredicate>(
             ArchetypePathIssueKind.Syntax,
-            $"'{text}' is not a node id, an archetype id, name/value='...' or a position.",
+            $"'{_text.AsMemory(word.Start, word.Length)}' is not a node id, an archetype id, name/value='...' or a position.",
             word);
     }
 
@@ -325,7 +326,7 @@ internal sealed class ArchetypePathParser
 
         if (op.Length != 1 || _text[op.Start] != '=')
         {
-            return Fail<NameValuePredicate>(ArchetypePathIssueKind.Unsupported, $"'{_text.AsSpan(op.Start, op.Length)}' is not supported; name/value supports only '='.", op);
+            return Fail<NameValuePredicate>(ArchetypePathIssueKind.Unsupported, $"'{_text.AsMemory(op.Start, op.Length)}' is not supported; name/value supports only '='.", op);
         }
 
         _offset = op.End;
@@ -366,7 +367,7 @@ internal sealed class ArchetypePathParser
                 var escaped = _text[_offset + 1];
                 if (escaped is not ('\'' or '"' or '\\'))
                 {
-                    _issue = new ArchetypePathIssue(
+                    _issue = Issue(
                         ArchetypePathIssueKind.Syntax,
                         $"Unsupported escape '\\{escaped}'; only \\', \\\" and \\\\ are allowed.",
                         new ArchetypePathSpan(_offset, 2));
@@ -382,7 +383,7 @@ internal sealed class ArchetypePathParser
             _offset++;
         }
 
-        _issue = new ArchetypePathIssue(ArchetypePathIssueKind.Syntax, "Unterminated quoted string.", new ArchetypePathSpan(start, _text.Length - start));
+        _issue = Issue(ArchetypePathIssueKind.Syntax, "Unterminated quoted string.", new ArchetypePathSpan(start, _text.Length - start));
         return null;
     }
 
@@ -401,7 +402,7 @@ internal sealed class ArchetypePathParser
 
             if (conflict is not null)
             {
-                return Fail(ArchetypePathIssueKind.Conflict, conflict, predicate.Span);
+                return Fail(ArchetypePathIssueKind.Conflict, DiagnosticText.FromProse(conflict), predicate.Span);
             }
         }
 
@@ -456,16 +457,19 @@ internal sealed class ArchetypePathParser
         return true;
     }
 
-    private bool Fail(ArchetypePathIssueKind kind, string message, ArchetypePathSpan span)
+    private static ArchetypePathIssue Issue(ArchetypePathIssueKind kind, DiagnosticText message, ArchetypePathSpan span) =>
+        new(kind, DiagnosticBudget.Single(message), span);
+
+    private bool Fail(ArchetypePathIssueKind kind, DiagnosticText message, ArchetypePathSpan span)
     {
-        _issue = new ArchetypePathIssue(kind, message, span);
+        _issue = Issue(kind, message, span);
         return false;
     }
 
-    private T? Fail<T>(ArchetypePathIssueKind kind, string message, ArchetypePathSpan span)
+    private T? Fail<T>(ArchetypePathIssueKind kind, DiagnosticText message, ArchetypePathSpan span)
         where T : class
     {
-        _issue = new ArchetypePathIssue(kind, message, span);
+        _issue = Issue(kind, message, span);
         return null;
     }
 

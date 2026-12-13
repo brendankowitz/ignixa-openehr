@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="NSubstitute" />
+    <PackageReference Include="Autofac" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Application\Ignixa.OpenEhr.Application\Ignixa.OpenEhr.Application.csproj" />
+    <ProjectReference Include="..\..\src\DataLayer\Ignixa.OpenEhr.DataLayer.InMemory\Ignixa.OpenEhr.DataLayer.InMemory.csproj" />
+    <ProjectReference Include="..\Ignixa.OpenEhr.DataLayer.TestSupport\Ignixa.OpenEhr.DataLayer.TestSupport.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Shouldly" />
+  </ItemGroup>
+
+  <!-- The vendored openEHR CNF templates and their canonical JSON compositions, copied under cnf/ in the test output. -->
+  <ItemGroup>
+    <None Include="../../vendor/openehr-cnf-templates/**/*.opt" LinkBase="cnf/templates" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openehr-cnf-compositions/compositions/CANONICAL_JSON/*.json" LinkBase="cnf/compositions" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openehr-cnf-compositions/query/data_load/compositions/*.composition.json" LinkBase="cnf/query-compositions" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

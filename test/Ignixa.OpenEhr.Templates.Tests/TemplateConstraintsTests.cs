@@ -22,6 +22,34 @@ public class TemplateConstraintsTests
     private const string DefaultText = "<default_value xsi:type=\"DV_TEXT\"><value>none</value></default_value>";
 
     [Fact]
+    public void GivenMoreThan1024OverrideWarnings_WhenParsing_ThenTheDiagnosticCeilingIsPositioned()
+    {
+        var xml = Constraints(string.Concat(Enumerable.Repeat(Override(Header("DV_TEXT", "at0003")), 1025)));
+
+        var issue = Fixtures.ParseXmlFails(xml);
+
+        issue.Reason.ShouldBe("The template exceeds the parser warning limit.");
+        (issue.LineNumber, issue.LinePosition).ShouldBe(
+            ElementPosition(xml, xml.LastIndexOf("<children", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void GivenDefinitionWarningsAtTheLimit_WhenParsingAnOverrideWarning_ThenTheSameCeilingApplies()
+    {
+        var definition = string.Concat(Enumerable.Repeat(ComplexObject("ELEMENT", "at0005"), 1024));
+        Fixtures.ParseXml(Template(definitionContent: definition)).Issues.Count.ShouldBe(1024);
+        var xml = Template(definitionContent: definition,
+            afterDefinition: "<constraints><attributes><rm_attribute_name>value</rm_attribute_name>" +
+                Override(Header("DV_TEXT", "at0003")) + "<differential_path>/value</differential_path></attributes></constraints>");
+
+        var issue = Fixtures.ParseXmlFails(xml);
+
+        issue.Reason.ShouldBe("The template exceeds the parser warning limit.");
+        (issue.LineNumber, issue.LinePosition).ShouldBe(
+            ElementPosition(xml, xml.LastIndexOf("<children", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void GivenSchemaShapedOverrideWithDefault_WhenParsing_ThenTheDefaultIsKeptWithoutIssues()
     {
         var template = Fixtures.ParseXml(Constraints(Override(Header("DV_TEXT", "at0003") + DefaultText)));

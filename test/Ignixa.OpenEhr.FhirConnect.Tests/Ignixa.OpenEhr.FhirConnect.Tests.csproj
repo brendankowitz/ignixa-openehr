@@ -17,6 +17,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.FhirConnect\Ignixa.OpenEhr.FhirConnect.csproj" />
+    <!-- Engine acceptance: canonical compositions (Serialization) validated against their OPTs (Templates). -->
+    <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />
+    <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Templates\Ignixa.OpenEhr.Templates.csproj" />
   </ItemGroup>
 
   <ItemGroup>

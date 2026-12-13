@@ -1,0 +1,423 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Microsoft.Data.SqlClient;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
+
+/// <summary>
+/// Pins the deployed storage schema: tenant scoping, exact string identity, the latest-version
+/// index, contribution order and the Node tree constraints.
+/// </summary>
+[Trait("Category", "Integration")]
+public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
+{
+    private const int ConstraintViolation = 547;
+    private const int UniqueIndexViolation = 2601;
+    private const int UniqueConstraintViolation = 2627;
+
+    private static readonly string[] StorageTables =
+    [
+        "Contribution",
+        "Ehr",
+        "IngestionAssociation",
+        "IngestionCheckpoint",
+        "IngestionReceipt",
+        "Node",
+        "ObjectVersion",
+        "SubjectLink",
+        "Template",
+        "VersionedObject",
+    ];
+
+    [SqlServerFact]
+    public async Task GivenDeployedSchema_WhenInspectingIndexes_ThenEveryStorageIndexLeadsWithTenantId()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        IReadOnlyList<string> tablesWithTenantPrimaryKey = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT t.name
+            FROM sys.tables AS t
+            JOIN sys.indexes AS i ON i.object_id = t.object_id AND i.is_primary_key = 1
+            JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal = 1
+            WHERE COL_NAME(ic.object_id, ic.column_id) = N'TenantId'
+            ORDER BY t.name;
+            """);
+        IReadOnlyList<string> indexesLeadingWithOtherColumns = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT CONCAT(t.name, N'.', i.name)
+            FROM sys.tables AS t
+            JOIN sys.indexes AS i ON i.object_id = t.object_id AND i.index_id > 0
+            JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal = 1
+            WHERE t.name <> N'SchemaVersion' AND COL_NAME(ic.object_id, ic.column_id) <> N'TenantId'
+            ORDER BY 1;
+            """);
+
+        tablesWithTenantPrimaryKey.ShouldBe(StorageTables);
+        indexesLeadingWithOtherColumns.ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenDeployedSchema_WhenInspectingForeignKeys_ThenEachJoinsTenantIdToTenantId()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        IReadOnlyList<string> tenantScopedForeignKeys = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT CONCAT(OBJECT_NAME(fk.parent_object_id), N'->', OBJECT_NAME(fk.referenced_object_id))
+            FROM sys.foreign_keys AS fk
+            WHERE EXISTS (
+                SELECT 1
+                FROM sys.foreign_key_columns AS fkc
+                WHERE fkc.constraint_object_id = fk.object_id
+                    AND COL_NAME(fkc.parent_object_id, fkc.parent_column_id) = N'TenantId'
+                    AND COL_NAME(fkc.referenced_object_id, fkc.referenced_column_id) = N'TenantId')
+            ORDER BY 1;
+            """);
+
+        tenantScopedForeignKeys.ShouldBe(
+        [
+            "Contribution->Ehr",
+            "IngestionAssociation->VersionedObject",
+            "IngestionReceipt->Contribution",
+            "Node->Node",
+            "Node->ObjectVersion",
+            "ObjectVersion->Contribution",
+            "ObjectVersion->VersionedObject",
+            "SubjectLink->Ehr",
+            "VersionedObject->Ehr",
+        ]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenDeployedSchema_WhenInspectingChecks_ThenEveryStorageTableRequiresAPositiveTenantId()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        IReadOnlyList<string> tablesWithCheck = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT t.name
+            FROM sys.tables AS t
+            WHERE EXISTS (
+                SELECT 1 FROM sys.check_constraints AS cc
+                WHERE cc.parent_object_id = t.object_id AND cc.definition = N'([TenantId]>(0))')
+            ORDER BY t.name;
+            """);
+
+        tablesWithCheck.ShouldBe(StorageTables);
+    }
+
+    [SqlServerFact]
+    public async Task GivenDeployedSchema_WhenInspectingCharacterColumns_ThenEveryOneIsBinaryCollated()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        IReadOnlyList<string> characterColumns = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT CONCAT(OBJECT_NAME(c.object_id), N'.', c.name, N' ', c.collation_name)
+            FROM sys.columns AS c
+            JOIN sys.tables AS t ON t.object_id = c.object_id
+            WHERE c.collation_name IS NOT NULL
+            ORDER BY 1;
+            """);
+
+        characterColumns.ShouldBe(
+        [
+            "Contribution.AuditJson Latin1_General_100_BIN2",
+            "Ehr.SystemId Latin1_General_100_BIN2",
+            "IngestionAssociation.LogicalId Latin1_General_100_BIN2",
+            "IngestionAssociation.ResourceType Latin1_General_100_BIN2",
+            "IngestionAssociation.SourceEndpoint Latin1_General_100_BIN2",
+            "IngestionCheckpoint.SourceEndpoint Latin1_General_100_BIN2",
+            "IngestionReceipt.LastError Latin1_General_100_BIN2",
+            "IngestionReceipt.LogicalId Latin1_General_100_BIN2",
+            "IngestionReceipt.ResourceType Latin1_General_100_BIN2",
+            "IngestionReceipt.SourceEndpoint Latin1_General_100_BIN2",
+            "IngestionReceipt.VersionId Latin1_General_100_BIN2",
+            "Node.AncestorPath Latin1_General_100_BIN2",
+            "Node.ArchetypeNodeId Latin1_General_100_BIN2",
+            "Node.ArchetypePath Latin1_General_100_BIN2",
+            "Node.JsonFragment Latin1_General_100_BIN2",
+            "Node.RmType Latin1_General_100_BIN2",
+            "ObjectVersion.AuditJson Latin1_General_100_BIN2",
+            "ObjectVersion.DataJson Latin1_General_100_BIN2",
+            "ObjectVersion.LifecycleState Latin1_General_100_BIN2",
+            "ObjectVersion.PrecedingVersionUid Latin1_General_100_BIN2",
+            "ObjectVersion.VersionUid Latin1_General_100_BIN2",
+            "SchemaVersion.Name Latin1_General_100_BIN2",
+            "SubjectLink.SubjectId Latin1_General_100_BIN2",
+            "SubjectLink.SubjectNamespace Latin1_General_100_BIN2",
+            "Template.ArchetypeId Latin1_General_100_BIN2",
+            "Template.Concept Latin1_General_100_BIN2",
+            "Template.OptXml Latin1_General_100_BIN2",
+            "Template.TemplateId Latin1_General_100_BIN2",
+        ]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenDeployedSchema_WhenInspectingTemporalColumns_ThenEveryOneIsDateTime2WithFullPrecision()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        IReadOnlyList<string> temporalColumns = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT CONCAT(OBJECT_NAME(c.object_id), N'.', c.name, N' ', TYPE_NAME(c.user_type_id), N'(', c.scale, N')')
+            FROM sys.columns AS c
+            JOIN sys.tables AS t ON t.object_id = c.object_id
+            WHERE TYPE_NAME(c.user_type_id) IN (N'date', N'time', N'datetime', N'smalldatetime', N'datetime2', N'datetimeoffset')
+            ORDER BY 1;
+            """);
+
+        temporalColumns.ShouldBe(
+        [
+            "Contribution.TimeCommitted datetime2(7)",
+            "Ehr.TimeCreated datetime2(7)",
+            "IngestionCheckpoint.CheckpointTime datetime2(7)",
+            "ObjectVersion.TimeCommitted datetime2(7)",
+            "SchemaVersion.AppliedAtUtc datetime2(7)",
+            "Template.CreatedTimestamp datetime2(7)",
+            "VersionedObject.TimeCreated datetime2(7)",
+        ]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenTenantIdZero_WhenInsertingATemplate_ThenTheTenantCheckRejectsIt()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        SqlException ex = await Should.ThrowAsync<SqlException>(() => InsertTemplateAsync(database, 0, "vitals"));
+
+        ex.Number.ShouldBe(ConstraintViolation);
+        ex.Message.ShouldContain("CK_Template_TenantId");
+    }
+
+    [SqlServerFact]
+    public async Task GivenEhrInAnotherTenant_WhenInsertingAnObjectForIt_ThenTheForeignKeyRejectsIt()
+    {
+        string database = await DeployedDatabaseAsync();
+        var ehrId = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 1, ehrId);
+
+        SqlException ex = await Should.ThrowAsync<SqlException>(
+            () => StorageRows.InsertVersionedObjectAsync(database, 2, ehrId, Guid.NewGuid()));
+
+        ex.Number.ShouldBe(ConstraintViolation);
+        ex.Message.ShouldContain("FK_VersionedObject_Ehr");
+    }
+
+    [SqlServerFact]
+    public async Task GivenObjectUidUsedInOneEhr_WhenTheSameTenantUsesItInAnotherEhr_ThenItIsRejected()
+    {
+        string database = await DeployedDatabaseAsync();
+        var firstEhr = Guid.NewGuid();
+        var secondEhr = Guid.NewGuid();
+        var objectUid = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 1, firstEhr);
+        await StorageRows.InsertEhrAsync(database, 1, secondEhr);
+        await StorageRows.InsertVersionedObjectAsync(database, 1, firstEhr, objectUid);
+
+        SqlException ex = await Should.ThrowAsync<SqlException>(
+            () => StorageRows.InsertVersionedObjectAsync(database, 1, secondEhr, objectUid));
+
+        ex.Number.ShouldBe(UniqueConstraintViolation);
+        ex.Message.ShouldContain("UQ_VersionedObject_ObjectUid");
+    }
+
+    [SqlServerFact]
+    public async Task GivenObjectUidUsedInOneTenant_WhenAnotherTenantUsesIt_ThenItIsAccepted()
+    {
+        string database = await DeployedDatabaseAsync();
+        var ehrId = Guid.NewGuid();
+        var objectUid = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 1, ehrId);
+        await StorageRows.InsertEhrAsync(database, 2, ehrId);
+        await StorageRows.InsertVersionedObjectAsync(database, 1, ehrId, objectUid);
+
+        await StorageRows.InsertVersionedObjectAsync(database, 2, ehrId, objectUid);
+
+        (await TestSql.ScalarAsync<int>(
+            database,
+            "SELECT COUNT(*) FROM dbo.VersionedObject WHERE ObjectUid = @objectUid;",
+            ("@objectUid", objectUid))).ShouldBe(2);
+    }
+
+    [SqlServerFact]
+    public async Task GivenLatestVersionExists_WhenInsertingAnotherLatestVersionOfTheSameObject_ThenTheFilteredIndexRejectsIt()
+    {
+        string database = await DeployedDatabaseAsync();
+        var ehrId = Guid.NewGuid();
+        var objectUid = Guid.NewGuid();
+        await StorageRows.InsertFirstVersionAsync(database, 1, ehrId, objectUid);
+        var contributionUid = Guid.NewGuid();
+        await StorageRows.InsertContributionAsync(database, 1, ehrId, contributionUid);
+
+        SqlException ex = await Should.ThrowAsync<SqlException>(
+            () => StorageRows.InsertObjectVersionAsync(database, 1, ehrId, objectUid, 2, contributionUid, 0, isLatest: true));
+
+        ex.Number.ShouldBe(UniqueIndexViolation);
+        ex.Message.ShouldContain("UX_ObjectVersion_Latest");
+    }
+
+    [SqlServerFact]
+    public async Task GivenEarlierVersionIsNotLatest_WhenInsertingTheNextLatestVersion_ThenItIsAccepted()
+    {
+        string database = await DeployedDatabaseAsync();
+        var ehrId = Guid.NewGuid();
+        var objectUid = Guid.NewGuid();
+        var contributionUid = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 1, ehrId);
+        await StorageRows.InsertVersionedObjectAsync(database, 1, ehrId, objectUid);
+        await StorageRows.InsertContributionAsync(database, 1, ehrId, contributionUid);
+        await StorageRows.InsertObjectVersionAsync(database, 1, ehrId, objectUid, 1, contributionUid, 0, isLatest: false);
+
+        await StorageRows.InsertObjectVersionAsync(database, 1, ehrId, objectUid, 2, contributionUid, 1, isLatest: true);
+
+        (await TestSql.StringsAsync(
+            database,
+            "SELECT CONCAT(TrunkVersion, N':', IsLatest) FROM dbo.ObjectVersion WHERE ObjectUid = @objectUid ORDER BY TrunkVersion;",
+            ("@objectUid", objectUid))).ShouldBe(["1:0", "2:1"]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenContributionOrdinalInUse_WhenAnotherVersionTakesTheSameOrdinal_ThenItIsRejected()
+    {
+        string database = await DeployedDatabaseAsync();
+        var ehrId = Guid.NewGuid();
+        var firstObject = Guid.NewGuid();
+        var secondObject = Guid.NewGuid();
+        var contributionUid = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 1, ehrId);
+        await StorageRows.InsertVersionedObjectAsync(database, 1, ehrId, firstObject);
+        await StorageRows.InsertVersionedObjectAsync(database, 1, ehrId, secondObject);
+        await StorageRows.InsertContributionAsync(database, 1, ehrId, contributionUid);
+        await StorageRows.InsertObjectVersionAsync(database, 1, ehrId, firstObject, 1, contributionUid, 0, isLatest: true);
+
+        SqlException ex = await Should.ThrowAsync<SqlException>(
+            () => StorageRows.InsertObjectVersionAsync(database, 1, ehrId, secondObject, 1, contributionUid, 0, isLatest: true));
+
+        ex.Number.ShouldBe(UniqueConstraintViolation);
+        ex.Message.ShouldContain("UQ_ObjectVersion_ContributionOrdinal");
+    }
+
+    [SqlServerFact]
+    public async Task GivenTemplateIdsDifferingOnlyByTrailingSpaceOrCase_WhenLookingUpEachExactly_ThenOnlyItsOwnRowMatches()
+    {
+        string database = await DeployedDatabaseAsync();
+        string[] templateIds = ["vitals", "vitals ", "Vitals"];
+        foreach (string templateId in templateIds)
+        {
+            await InsertTemplateAsync(database, 1, templateId);
+        }
+
+        foreach (string templateId in templateIds)
+        {
+            IReadOnlyList<string> matches = await TestSql.StringsAsync(
+                database,
+                """
+                SELECT CONCAT(N'[', TemplateId, N']')
+                FROM dbo.Template
+                WHERE TenantId = @tenantId
+                    AND TemplateIdHash = HASHBYTES('SHA2_256', @templateId)
+                    AND TemplateId = @templateId
+                    AND DATALENGTH(TemplateId) = DATALENGTH(@templateId);
+                """,
+                ("@tenantId", 1),
+                ("@templateId", templateId));
+
+            matches.ShouldBe([$"[{templateId}]"]);
+        }
+    }
+
+    [SqlServerFact]
+    public async Task GivenPreOrderTreeWithNearestParents_WhenInsertingNodes_ThenEveryNodeIsStored()
+    {
+        string database = await DeployedDatabaseAsync();
+        var ehrId = Guid.NewGuid();
+        var objectUid = Guid.NewGuid();
+        await StorageRows.InsertFirstVersionAsync(database, 1, ehrId, objectUid);
+
+        await StorageRows.InsertNodeAsync(database, 1, ehrId, objectUid, 0, null, "/0/");
+        await StorageRows.InsertNodeAsync(database, 1, ehrId, objectUid, 1, 0, "/0/1/");
+        await StorageRows.InsertNodeAsync(database, 1, ehrId, objectUid, 2, 1, "/0/1/2/");
+        await StorageRows.InsertNodeAsync(database, 1, ehrId, objectUid, 3, 0, "/0/3/");
+
+        (await TestSql.StringsAsync(
+            database,
+            "SELECT CONCAT(Ordinal, N'<', ParentOrdinal) FROM dbo.Node WHERE ObjectUid = @objectUid ORDER BY Ordinal;",
+            ("@objectUid", objectUid))).ShouldBe(["0<", "1<0", "2<1", "3<0"]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenRootOrdinal_WhenInsertingItWithAParent_ThenTheParentCheckRejectsIt()
+    {
+        string database = await DeployedDatabaseAsync();
+        var ehrId = Guid.NewGuid();
+        var objectUid = Guid.NewGuid();
+        await StorageRows.InsertFirstVersionAsync(database, 1, ehrId, objectUid);
+
+        SqlException ex = await Should.ThrowAsync<SqlException>(
+            () => StorageRows.InsertNodeAsync(database, 1, ehrId, objectUid, 0, 0, "/0/"));
+
+        ex.Number.ShouldBe(ConstraintViolation);
+        ex.Message.ShouldContain("CK_Node_Parent");
+    }
+
+    [SqlServerTheory]
+    [InlineData(2, null, "CK_Node_Parent")]
+    [InlineData(2, 2, "CK_Node_Parent")]
+    [InlineData(2, 3, "CK_Node_Parent")]
+    [InlineData(3, 2, "FK_Node_Parent")]
+    public async Task GivenRootAndChild_WhenInsertingANodeWithAnInvalidParent_ThenItIsRejected(int ordinal, int? parentOrdinal, string constraint)
+    {
+        string database = await DeployedDatabaseAsync();
+        var ehrId = Guid.NewGuid();
+        var objectUid = Guid.NewGuid();
+        await StorageRows.InsertFirstVersionAsync(database, 1, ehrId, objectUid);
+        await StorageRows.InsertNodeAsync(database, 1, ehrId, objectUid, 0, null, "/0/");
+        await StorageRows.InsertNodeAsync(database, 1, ehrId, objectUid, 1, 0, "/0/1/");
+
+        SqlException ex = await Should.ThrowAsync<SqlException>(
+            () => StorageRows.InsertNodeAsync(database, 1, ehrId, objectUid, ordinal, parentOrdinal, "/0/x/"));
+
+        ex.Number.ShouldBe(ConstraintViolation);
+        ex.Message.ShouldContain(constraint);
+    }
+
+    [SqlServerFact]
+    public async Task GivenNoStoredVersion_WhenInsertingANode_ThenTheVersionForeignKeyRejectsIt()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        SqlException ex = await Should.ThrowAsync<SqlException>(
+            () => StorageRows.InsertNodeAsync(database, 1, Guid.NewGuid(), Guid.NewGuid(), 0, null, "/0/"));
+
+        ex.Number.ShouldBe(ConstraintViolation);
+        ex.Message.ShouldContain("FK_Node_ObjectVersion");
+    }
+
+    private static Task InsertTemplateAsync(string database, int tenantId, string templateId) =>
+        TestSql.ExecuteAsync(
+            database,
+            """
+            INSERT INTO dbo.Template (TenantId, TemplateId, OptXml, Concept, ArchetypeId, CreatedTimestamp)
+            VALUES (@tenantId, @templateId, N'<template/>', NULL, NULL, SYSUTCDATETIME());
+            """,
+            ("@tenantId", tenantId),
+            ("@templateId", templateId));
+
+    private async Task<string> DeployedDatabaseAsync()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+        return database;
+    }
+}

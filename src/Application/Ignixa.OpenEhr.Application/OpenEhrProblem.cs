@@ -1,0 +1,420 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Application;
+
+/// <summary>
+/// Why a request failed (C-API@1). The Api maps each case to an HTTP status, plus headers and the
+/// <c>{message, code, errors[]}</c> body. The hierarchy is closed: only the nested records derive from it. Messages name
+/// the field and the rule that failed, never a value the client submitted.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The status depends on the endpoint as well as the case, because the same store outcome means different things to a
+/// request with an <c>If-Match</c> precondition and to one without. Endpoints are relative to the tenant's openEHR base.
+/// Each row lists every case its handler can return on a consistent store; a case not listed for an endpoint cannot occur
+/// there. Every write of an EHR, EHR_STATUS, composition or contribution can also meet a collision of a server-generated
+/// uid (EHR id, versioned object uid, contribution uid) with an existing one, which is <see cref="AlreadyExists"/>: 409
+/// like the collisions the rows name. Only the AQL endpoints return <see cref="NotSupported"/> and
+/// <see cref="ServiceUnavailable"/>. The <c>versioned_composition</c> routes always carry the versioned object uid, so
+/// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
+/// </para>
+/// <para>
+/// A write is answered in phases, and the first phase that fails decides the answer. (a) Planning: a contribution and
+/// the composition routes read nothing from the store while planning; the EHR_STATUS route reads its EHR before planning
+/// and uses the stored status uid to check the content uid, so that lookup always happens and can turn a 422 into a 400.
+/// A failed plan skips the template check in (b2) and the post-plan checks in (c). Planning reports the errors it detects, not
+/// necessarily every error in the input: an empty contribution is rejected before its audit and uids are examined, and
+/// a contribution version whose change type is invalid is not examined further for its audit or content. A detected
+/// request error (a malformed uid or precondition, invalid audit input, a duplicate target in a contribution, a missing
+/// version, a contribution version create or update without content (an EHR create without an EHR_STATUS gets the
+/// default status instead), content of the wrong kind for the operation as the request itself shows
+/// it) is <see cref="Invalid"/> (400), which lists the detected request errors first and then any detected content
+/// errors. (b) Otherwise a detected content error (a COMPOSITION or EHR_STATUS that breaks an RM rule, has no canonical
+/// JSON form or is not of a registered RM type, or an EHR_STATUS whose subject has an incomplete external_ref) is
+/// <see cref="Unprocessable"/> (422), listing the content errors alone. (b2) Then, for a plan without errors, the
+/// template check: each COMPOSITION that a create or update writes, directly or as a contribution version (not an
+/// EHR_STATUS, not a delete), is validated against the operational template its <c>archetype_details.template_id</c>
+/// names, as provisioned in the tenant, and as it will be stored: with the version uid the commit assigns (version 1 of a
+/// new object, or the version after the preceding one), whatever uid the content carried. So the composition routes and
+/// contributions read the template store after
+/// planning, and before anything else in the store. No template id, a template the tenant has not provisioned, or any
+/// finding of the template validator (an <c>unsupported-constraint</c> included, and the parser's warnings about the
+/// template itself) is <see cref="Unprocessable"/> (422), listing the findings version by version in request order (a
+/// contribution prefixes each with its <c>versions[i]</c>) until the check stops at a terminal finding, after which no
+/// later version's template is read or validated. The validator's work is bounded per COMPOSITION
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition"/>) and per command, a direct
+/// <c>POST</c> or <c>PUT</c> or a whole contribution sharing one budget
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>): the validator reports a fixed
+/// <c>unsupported-constraint</c> work-limit finding when a work charge is denied, replacing any other finding for that
+/// COMPOSITION, so the command is 422 and nothing is committed; that finding is terminal. Once the command's budget is
+/// spent, a later COMPOSITION may instead fail before any work charge (it has no template, names an unknown template,
+/// or its template's findings reach the diagnostic limit first) and return those findings, and the check goes on.
+/// Findings beyond the validator's diagnostic text limit for one COMPOSITION are not listed; a <c>diagnostic-limit</c>
+/// finding at <c>/</c> says so. The findings of the whole command are bounded too, in number
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingsPerCommand"/>) and in characters, version labels
+/// included (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxFindingCharactersPerCommand"/>): the finding that
+/// would exceed either is replaced by one fixed, unlabelled finding at <c>/</c>, which is terminal. So are the distinct
+/// template ids the command looks up, each once whether or not the tenant has it
+/// (<see cref="OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand"/>): a COMPOSITION naming one more
+/// is not checked, its template is not read, and one fixed, unlabelled finding at <c>/</c> ends the check. One
+/// exception: an
+/// update, a direct <c>PUT</c> or a contribution update
+/// version, whose preceding version is numbered <c>int.MaxValue</c> is not template-checked, since no version can follow it
+/// and the update can never commit (its version uid does not exist). It is answered from the store alone, as in (c): even
+/// a COMPOSITION that names no template, or breaks its template, gets <see cref="NotFound"/> when the target is missing,
+/// <see cref="VersionConflict"/> when the preceding version is stale (it is an update; <see cref="NotLatest"/> is for
+/// deletes only), or <see cref="Invalid"/>
+/// when it is the latest, and never 422 for the template. (c) Only a plan without errors whose COMPOSITIONs conform to
+/// their templates (the exception aside) reaches the other checks that need the store, each returned alone: for a contribution, a contribution uid
+/// already used (<see cref="AlreadyExists"/>); then the EHR not found, then the EHR not modifiable when a composition is
+/// written; then, version by version in request order, the preceding version's object missing, the stored kind of that
+/// object differing from the content's (<see cref="Invalid"/>, or <see cref="NotFound"/> on a route that names the
+/// kind), for an EHR_STATUS update whose EHR the pre-planning lookup did not find (it was created since) the content
+/// uid not naming the status now stored (<see cref="Invalid"/>), the preceding version not being the latest, the
+/// latest being a deletion that is deleted again (<see cref="Invalid"/>), and the latest being the last version number
+/// (<c>int.MaxValue</c>), which no version can follow (<see cref="Invalid"/>); and finally the store's own atomic repeat of
+/// these checks and its uniqueness checks (a uid or subject already used). For a contribution that carries its own
+/// uid, any failure after the first uid check is checked again: if a concurrent commit has used that uid since, the
+/// answer is <see cref="AlreadyExists"/> instead, so a replay is never told its versions conflict. So a request error
+/// that only the store can detect (a stored predecessor of another kind,
+/// a delete of a tombstone) is never reported next to a content error: when planning detected no request error, that
+/// request is 422 with the content errors alone. When planning did detect one (an invalid contribution audit, say), the
+/// answer is 400 and the checks after planning are skipped. Likewise a template finding is never displaced by a check in
+/// (c): a COMPOSITION that does not conform to its template is 422 even when, say, the EHR does not exist or the
+/// contribution uid is already used, except for an update whose preceding version is numbered <c>int.MaxValue</c>
+/// (see (b2)), which is not template-checked.
+/// </para>
+/// <para>
+/// On the versioned-object routes, <c>/version</c> selects by time or defaults to the latest;
+/// <c>/version/{version_uid}</c> selects by uid alone. Parsing <c>version_at_time</c> is the Api layer's responsibility:
+/// the handlers receive a nullable <see cref="DateTimeOffset"/>, so malformed time text cannot produce a handler error.
+/// </para>
+/// <list type="table">
+/// <listheader><term>Endpoint</term><description>Case: status (headers)</description></listheader>
+/// <item>
+/// <term><c>POST /ehr</c></term>
+/// <description>
+/// <see cref="Invalid"/> (invalid audit input): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule):
+/// 422. <see cref="AlreadyExists"/> (the subject already has an EHR): 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>PUT /ehr/{ehr_id}</c></term>
+/// <description>
+/// <see cref="Invalid"/> (the nil UUID as EHR id, or invalid audit input): 400; a nil EHR id is answered on its own,
+/// before the EHR_STATUS and audit are planned, so their errors are not listed with it. <see cref="Unprocessable"/> (the
+/// EHR_STATUS breaks an RM rule): 422. <see cref="AlreadyExists"/> (the EHR id is taken, or the subject already has an EHR): 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}</c></term>
+/// <description><see cref="EhrNotFound"/>: 404.</description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr?subject_id=...&amp;subject_namespace=...</c></term>
+/// <description><see cref="NotFound"/> (no EHR for the subject): 404.</description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/ehr_status[?version_at_time=...]</c>, <c>GET /ehr/{ehr_id}/ehr_status/{version_uid}</c></term>
+/// <description>
+/// <see cref="Invalid"/> (a malformed version uid, or one together with <c>version_at_time</c>): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (no version with the uid, or none at the time): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>PUT /ehr/{ehr_id}/ehr_status</c> (<c>If-Match</c>)</term>
+/// <description>
+/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid audit input, or a content uid that does not
+/// name the EHR's EHR_STATUS: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
+/// extensions included, or the preceding version is the last version number (<c>int.MaxValue</c>), which no version can
+/// follow): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422.
+/// <see cref="EhrNotFound"/>: 404. <see cref="VersionConflict"/> (stale
+/// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid. <see cref="AlreadyExists"/> (another EHR has the subject):
+/// 409. Allowed when the EHR is not modifiable, so never <see cref="NotModifiable"/>.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>POST /ehr/{ehr_id}/composition</c></term>
+/// <description>
+/// <see cref="Invalid"/> (invalid audit input): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule,
+/// or does not conform to its template: it names none, the tenant has not provisioned it, or the template validator
+/// reports a finding): 422. <see cref="EhrNotFound"/>: 404.
+/// <see cref="NotModifiable"/>: 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>PUT /ehr/{ehr_id}/composition/{versioned_object_uid}</c> (<c>If-Match</c>)</term>
+/// <description>
+/// <see cref="Invalid"/> (a malformed <c>If-Match</c> version uid, invalid audit input, or a content uid that does not
+/// name the versioned object: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
+/// extensions included, or the preceding version is the last version number (<c>int.MaxValue</c>), which no version can
+/// follow): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule, or does not conform to
+/// its template as for <c>POST</c>): 422. The template is not checked when the <c>If-Match</c> version is numbered
+/// <c>int.MaxValue</c>: such a request gets the store-dependent answer even if the COMPOSITION would fail its template
+/// (<see cref="NotFound"/> when the composition is missing, <see cref="VersionConflict"/> when stale, <see cref="Invalid"/>
+/// when it is the latest), never 422 for the template.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
+/// composition with the uid): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> (stale
+/// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}</c></term>
+/// <description>
+/// <see cref="Invalid"/> (a malformed version uid, invalid audit input, the latest version is already a deletion, or the
+/// preceding version is the last version number (<c>int.MaxValue</c>), which no version can follow):
+/// 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the uid's object): 404.
+/// <see cref="NotModifiable"/>: 409. <see cref="NotLatest"/> (the uid is not the latest version, even when the latest is
+/// a deletion): 409, <c>ETag</c> = latest version uid.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>POST /ehr/{ehr_id}/contribution</c> (no <c>If-Match</c>)</term>
+/// <description>
+/// <see cref="Invalid"/> (planning-time request errors: an empty contribution, an invalid audit, version or contribution
+/// uid, a create or update with no content (a delete's content is ignored), a duplicate target, content of the wrong
+/// kind for the operation as the request shows it): 400, listing the detected request errors of the audit and the
+/// versions first and then any detected content errors. <see cref="Unprocessable"/> (no detected request error, only
+/// content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, has no canonical JSON form, is not of a
+/// registered RM type, or an EHR_STATUS has an incomplete subject external_ref; or, checked only when there is none of
+/// those, a version's COMPOSITION does not conform to its template, the versions being checked in request order until
+/// a terminal finding (a work-limit finding, the command's finding or template limits; see (b2) above) and each except
+/// an update whose preceding version is numbered <c>int.MaxValue</c>, which can never commit and is answered from the
+/// store instead; each error prefixed with its <c>versions[i]</c>, but a fixed finding at <c>/</c> about the command's
+/// limits): 422. Only a plan without errors whose COMPOSITIONs conform reaches the store-dependent
+/// cases, each returned alone:
+/// <see cref="AlreadyExists"/> (the contribution uid is already used): 409. <see cref="EhrNotFound"/>: 404.
+/// <see cref="NotModifiable"/>: 409. Then per version in request order: <see cref="NotFound"/> (a preceding version's
+/// object is not in the EHR): 404; <see cref="Invalid"/> (the stored object is of another kind than the version's
+/// content, which for a delete is the implied COMPOSITION, so a delete of an EHR_STATUS): 400; <see cref="VersionConflict"/>
+/// or <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the latest, checked before any
+/// tombstone): 409, not 412, since the request carries no precondition header; <see cref="Invalid"/> (a delete naming the
+/// latest version, which is already a deletion): 400. These Invalid answers never list content errors. Also
+/// <see cref="Invalid"/> (a version's preceding version is the latest and is the last version number
+/// (<c>int.MaxValue</c>), which no version can follow): 400. Last, the store's atomic checks:
+/// <see cref="AlreadyExists"/> (the contribution uid, or a created versioned object's uid, is already used, or another EHR
+/// has the subject): 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/composition/{uid_based_id}[?version_at_time=...]</c></term>
+/// <description>
+/// <see cref="Invalid"/> (a malformed <c>uid_based_id</c>, or a version uid together with <c>version_at_time</c>): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (including a <c>uuid::extension</c> HIER_OBJECT_ID, which
+/// this server never mints): 404. A deleted version is not a problem: it is answered 204
+/// with no body (see <see cref="Versioning.VersionView.IsDeleted"/>).
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/contribution/{contribution_uid}</c></term>
+/// <description><see cref="EhrNotFound"/>: 404. <see cref="NotFound"/>: 404.</description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}</c></term>
+/// <description>
+/// 200 with the VERSIONED_COMPOSITION, also when its latest version is a deletion. <see cref="EhrNotFound"/>: 404.
+/// <see cref="NotFound"/> (the EHR has no composition with the uid): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/revision_history</c></term>
+/// <description>
+/// 200 with the REVISION_HISTORY: every version, a deletion included, with its commit audit. <see cref="EhrNotFound"/>:
+/// 404. <see cref="NotFound"/> (the EHR has no composition with the uid): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version[?version_at_time=...]</c></term>
+/// <description>
+/// 200 with the latest VERSION or the VERSION current at the requested time, including a deleted VERSION (lifecycle
+/// state 523 and its commit audit). <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition
+/// with the object uid, or the composition had no version at the requested time): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version/{version_uid}</c></term>
+/// <description>
+/// 200 with the specified VERSION, including a deleted VERSION. <see cref="Invalid"/> (malformed version uid): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the object uid, or that
+/// composition has no such version, including a version uid belonging to another object or EHR): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_ehr_status</c></term>
+/// <description>
+/// 200 with the VERSIONED_EHR_STATUS. <see cref="EhrNotFound"/>: 404. Every EHR has its EHR_STATUS, so never
+/// <see cref="NotFound"/>.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_ehr_status/revision_history</c></term>
+/// <description>
+/// 200 with the REVISION_HISTORY: every version with its commit audit. <see cref="EhrNotFound"/>: 404. Never
+/// <see cref="NotFound"/>, as above.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=...]</c></term>
+/// <description>
+/// 200 with the latest VERSION or the VERSION current at the requested time. Every EHR has an EHR_STATUS and it cannot
+/// be deleted. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (only when the status had no version at the
+/// requested time): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/versioned_ehr_status/version/{version_uid}</c></term>
+/// <description>
+/// 200 with the specified EHR_STATUS VERSION. <see cref="Invalid"/> (malformed version uid): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR's status has no such version, including a version
+/// uid belonging to another object or EHR): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>POST /definition/template/adl1.4</c></term>
+/// <description>
+/// The handler answers success with the template's metadata (<c>TemplateView</c>), which is what the Api renders from,
+/// not the response body: the Api answers 201 and, as the <c>Prefer</c> header asks, an empty body
+/// (<c>return=minimal</c>, the default), the template id (<c>return=identifier</c>, a JSON object with its
+/// <c>template_id</c>) or the OPT XML (<c>return=representation</c>; the stored text, which is the uploaded text).
+/// <see cref="Invalid"/> (not a syntactically valid OPT 1.4 document, named by line and position alone, since the
+/// parser's reason quotes the document; text with an unpaired surrogate; a template id that fails the path-segment
+/// policy of the get route below (contains <c>/</c> or <c>\</c>, is <c>.</c> or
+/// <c>..</c>, or contains a control character; refused with a fixed message that does not quote it; or one longer than
+/// <see cref="OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes"/> UTF-8 bytes, also a fixed message, so no template is
+/// stored that the get route's segment bound refuses); or a blank concept): 400. A
+/// template the parser reads with warnings is accepted, and every composition commit against it is then 422.
+/// <see cref="AlreadyExists"/>
+/// (the tenant has a template with the template id): 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /definition/template/adl1.4</c></term>
+/// <description>200 with the tenant's templates ordered by template id (ordinal). No problem case.</description>
+/// </item>
+/// <item>
+/// <term><c>GET /definition/template/adl1.4/{template_id}</c></term>
+/// <description>
+/// 200 with the OPT XML as uploaded. The stored text keeps its own XML declaration (and any BOM), which can name an
+/// encoding other than the one the Api writes; the Api must therefore serve the bytes encoded in the declared encoding
+/// (or rewrite the declaration consistently), with a matching <c>charset</c>, so the declaration never contradicts the
+/// bytes. The same holds for <c>return=representation</c> on the upload. <see cref="NotFound"/> (the tenant has no
+/// template with the id, compared
+/// ordinally): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /query/aql?q=...</c>, <c>POST /query/aql</c> (<c>q</c>, <c>query_parameters</c>, <c>offset</c>,
+/// <c>fetch</c>, <c>ehr_id</c>)</term>
+/// <description>
+/// 200 with the RESULT_SET (<c>AqlResultSet</c>). <see cref="Invalid"/>: 400, with one fixed sentence that never quotes
+/// the query, its parameters or the store's reason, for a negative <c>offset</c> or <c>fetch</c>; a query that is not
+/// valid AQL (named by the line and column of its first issue alone); an <c>ehr_id</c> given for a query whose FROM does
+/// not start with an EHR, or names an EHR id of its own; or a construct, value or result size the store cannot execute.
+/// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
+/// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
+/// refused to admit the query now; retry later): 503.
+/// </description>
+/// </item>
+/// </list>
+/// </remarks>
+public abstract record OpenEhrProblem
+{
+    private OpenEhrProblem()
+    {
+    }
+
+    /// <summary>The EHR does not exist in the tenant. HTTP 404 on every endpoint.</summary>
+    public sealed record EhrNotFound(Guid EhrId) : OpenEhrProblem;
+
+    /// <summary>
+    /// A composition, version, contribution, versioned object, subject's EHR or template does not exist. HTTP 404 on every
+    /// endpoint.
+    /// </summary>
+    public sealed record NotFound(string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// The EHR id is taken, the subject already has an EHR, the contribution uid is already used in the tenant, the
+    /// versioned object exists, or the tenant already has a template with the template id. HTTP 409 on every endpoint.
+    /// </summary>
+    public sealed record AlreadyExists(string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// An update's preceding version is not the latest. <paramref name="LatestVersionUid"/> is the latest version. On a
+    /// direct update with <c>If-Match</c> (<c>PUT .../composition/{versioned_object_uid}</c>,
+    /// <c>PUT .../ehr_status</c>): HTTP 412 with the <c>ETag</c> set to <paramref name="LatestVersionUid"/>. On a
+    /// contribution POST, which has no <c>If-Match</c>: HTTP 409.
+    /// </summary>
+    public sealed record VersionConflict(ObjectVersionId LatestVersionUid, string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// A delete's preceding version is not the latest (also when the latest is itself a deletion).
+    /// <paramref name="LatestVersionUid"/> is the latest version. On <c>DELETE .../composition/{preceding_version_uid}</c>:
+    /// HTTP 409 with the <c>ETag</c> set to <paramref name="LatestVersionUid"/>. On a contribution POST: HTTP 409.
+    /// </summary>
+    public sealed record NotLatest(ObjectVersionId LatestVersionUid, string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// The EHR's EHR_STATUS has <c>is_modifiable</c> false, so its compositions cannot change (its EHR_STATUS still can).
+    /// HTTP 409 on every endpoint that writes a composition.
+    /// </summary>
+    public sealed record NotModifiable(Guid EhrId) : OpenEhrProblem;
+
+    /// <summary>
+    /// The request is malformed or contradicts itself (for example a change type that contradicts the operation,
+    /// content of the wrong kind, or a delete of a composition whose latest version is already a deletion). HTTP 400 on
+    /// every endpoint; <paramref name="Errors"/> become the body's <c>errors</c>.
+    /// </summary>
+    /// <remarks>
+    /// Invalid is for the request around the content: malformed or contradictory parameters and preconditions (uids,
+    /// <c>If-Match</c>, a version uid with <c>version_at_time</c>), the audit inputs (change type, lifecycle state,
+    /// committer, description, the contribution audit, even when they break an RM rule), a content uid that does not name
+    /// the target, a missing contribution version, a contribution create or update without content, or content of the
+    /// wrong kind for the operation. Content that is the right kind but is not acceptable (see
+    /// <see cref="Unprocessable"/>) is not Invalid. When planning detects both kinds of error, Invalid wins and lists the
+    /// detected ones: the request errors first, then the content errors (a contribution keeps each error's
+    /// <c>versions[i]</c> prefix). Planning does not examine everything: an empty contribution returns before its audit and
+    /// uids, and a version with an invalid change type skips its remaining audit and content validation. Only errors
+    /// detected while planning combine this way. A request error that needs the store (a contribution version whose stored
+    /// predecessor is of another kind than its content, a delete of a composition whose latest version is already a
+    /// deletion) is found only for a plan without errors, and then alone: when planning detected no request error, next to
+    /// a content error the answer is <see cref="Unprocessable"/> and the checks after planning are skipped.
+    /// </remarks>
+    public sealed record Invalid(IReadOnlyList<string> Errors) : OpenEhrProblem;
+
+    /// <summary>
+    /// The request is well formed, but its content (a COMPOSITION or EHR_STATUS body) is not acceptable openEHR: it
+    /// decoded, but breaks an RM rule (a missing mandatory attribute or a violated invariant, see
+    /// <see cref="RmValidator.Validate"/>), names its EHR_STATUS subject with an incomplete external reference, is not of a
+    /// registered RM type, or has no canonical JSON form; or a COMPOSITION does not conform to its operational template (it
+    /// names no template, the tenant has not provisioned the one it names, or the template validator reports a finding,
+    /// an unsupported constraint included). HTTP 422 on every endpoint that takes content;
+    /// <paramref name="Errors"/> become the body's <c>errors</c>, by path and rule, never the value: a template finding
+    /// reads <c>{path}: {message} ({code})</c>, its message a fixed sentence chosen by its code (never the validator's
+    /// text, which can quote the uploaded OPT), its path rendered from RM vocabulary alone (every predicate dropped, and
+    /// the list position that follows one; it stops at the first attribute name outside the RM vocabulary, and a
+    /// template-level finding is reported at <c>/</c>), and the
+    /// template id the content names is not repeated. In a contribution each
+    /// error is prefixed with its <c>versions[i]</c>, except a fixed finding at <c>/</c> about the command's own limits
+    /// (its findings' number and characters, its distinct templates), which ends the template check. Request errors found while planning take precedence (see
+    /// <see cref="Invalid"/>); the template check runs only for a plan without errors, and the checks that need the
+    /// store's versions only after it, so content errors are never displaced by them.
+    /// </summary>
+    public sealed record Unprocessable(IReadOnlyList<string> Errors) : OpenEhrProblem;
+
+    /// <summary>
+    /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all. HTTP
+    /// 501 on every endpoint.
+    /// </summary>
+    public sealed record NotSupported(string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// The server cannot serve the request now for a transient reason, such as the AQL endpoints when the store refuses
+    /// to admit another query; the same request may succeed later. HTTP 503 on every endpoint.
+    /// </summary>
+    public sealed record ServiceUnavailable(string Message) : OpenEhrProblem;
+}

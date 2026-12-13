@@ -11,10 +11,20 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Api.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Medino" />
     <PackageReference Include="Medino.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <PackageReference Include="Autofac" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ignixa.OpenEhr.Application\Ignixa.OpenEhr.Application.csproj" />
+    <ProjectReference Include="..\Ignixa.OpenEhr.Domain\Ignixa.OpenEhr.Domain.csproj" />
+    <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />
   </ItemGroup>
 
 </Project>

@@ -19,7 +19,8 @@ IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(compo
 ```
 
 Call this after construction or deserialization. It does not construct, serialize or change the
-composition, and it does not call terminology services. Keep the mutable RM graph unchanged until
+composition, and it does not call terminology services (a host can supply a pinned code-set membership
+port; see [Code references](#code-references-c_code_reference)). Keep the mutable RM graph unchanged until
 the call returns. The composition builder still checks construction and does not run template
 validation. Use `RmValidator.CheckMandatory` separately for general RM invariants.
 
@@ -29,6 +30,74 @@ possible and uses 1-based positions within the same-id siblings for repeated ids
 whole collection for members without an id. Collection-level
 issues use the attribute path. Parse warnings are findings at `/`, with the original warning code
 and OPT line and column; an incomplete OPT cannot pass silently.
+
+### Diagnostic text limits (Templates and Paths)
+
+Each parse, validation or composition build has a **256 Ki UTF-16 code-unit allowance** for
+diagnostic text. An input field (attribute, node id, quoted value, type, target, etc.) contributes
+at most 128 code units, including `...` when clipped. A cut does not split a surrogate pair.
+Path segments are measured separately: a long path made up of ordinary short fields is not
+clipped to 128. Excerpts do not change the stored OPT, parsed path text, predicate values or spans.
+
+The producer measures the path, code, message and optional warning node id before rendering any
+of them. A propagated parser warning is charged in full, with its position prefix, to the receiving
+operation. The validator reserves text when a finding reaches the result, not when it tries an
+alternative. Each match keeps structured findings for the current candidate and, until one
+matches, the closest failure so far. Candidate and attribute visits and collection traversal
+spend work units, bounding the number of speculative findings. Nested failures stay structured
+until adopted; discarded alternatives spend no text. Each `Finalize()` starts with a snapshot of
+staging findings **and their debits**; planning, copying and mandatory checks share the remainder. Diagnostics
+are not refunded on deduplication. Mandatory checks use registry metadata during the build rather
+than collecting an unbounded RM issue list and clipping it afterwards.
+
+160 code units of the allowance are reserved for termination (including the parse exception's
+position prefix). On the first finding that will not fit, validation returns a final
+`diagnostic-limit` at `/`; build returns a final issue at `/` and no composition. The fixed message
+is `The diagnostic text limit was exceeded.` The OPT parser instead throws with that reason at
+the triggering XML node. Parse errors account for both `Reason` and its copy in `Message`, and any
+retained inner message. XML reader error text is opaque and treated as one field; this contract
+does not govern the framework's own allocation of an exception before the parser catches it.
+
+Each validation allows 100,000 work units by default, shared across constraint attributes,
+collection traversal, alternative match attempts, occurrence assignment (setup, graph
+allocation, and searches), structural uniqueness, slot assertions, quantity rows, and scans of
+caller-supplied exact-membership lists. Text work adds one unit per 64 UTF-16 code units (rounded up)
+for text lookups, comparisons and lexical checks, including node and archetype metadata, quantity units,
+temporal values and structural uniqueness. Parsed lists avoid a scan: string and code lookups pay for the
+submitted text once; sorted ordinal rows pay for both symbol fields at the binary-search comparison
+ceiling. Caller-supplied lists pay text work per comparison in addition to the per-entry charge.
+Before each regex match, the validator charges one unit plus one per 64 UTF-16 code units of input
+(rounded up), for both primitive values and slot assertions. This bounds aggregate match work in
+the same work units as traversal; it is not a deadline and does not account for the matcher-specific
+constant factor.
+
+Import prepares temporal component masks, range bounds and their fractional precision, whole-string
+and slot matchers, exact-membership indexes, and internal reference path segments under the parser's
+admission limits. Validation does not reparse those masks, bounds, matchers, or paths. Separately,
+RM conformance uses prepared type metadata, and RM attribute lookup uses canonical registry names.
+Units, terminology identifiers, and literal exceptions use ordinal comparisons bounded by the metered submitted text.
+Assumed values are retained in the model but are not consulted by validation. Traversal still pays for
+the template declarations it visits, and diagnostic excerpts remain bounded separately.
+
+Reference preflight and on-demand resolution use the same limit:
+one unit per declaration visited in preflight, reference followed, target path step, and
+candidate attribute or child inspected. The existing debit of one unit per target path character is
+retained even though the lexical path is parsed only at import. Internal lookup uses document-local
+attribute and node ID keys, not ordinal comparisons of the original path text against candidates.
+Attribute descent uses the selected declaration directly; by-name descent uses an immutable
+attribute index and inspects only declarations for that name. Alternatives under those
+declarations still require scanning.
+Override the limit using
+`TemplateValidationOptions.MaxWorkUnits`. If the limit is exceeded, validation stops and returns
+one `unsupported-constraint` finding instead of partial findings. This replacement can use the
+entire text allowance, including the terminal reserve, because earlier findings have not been
+rendered. It reports the affected path, or `/` if that path would put the replacement over the
+allowance. The options overload also accepts a cancellation token; cancellation propagates as
+`OperationCanceledException`.
+For a batch, pass the same `TemplateValidationWorkBudget` to each sequential validation. That
+budget adds a cumulative limit without removing the per-composition limit.
+Use `TemplateValidationIssue.LimitReason` to distinguish work-budget exhaustion and diagnostic
+truncation from ordinary validation findings without comparing display messages.
 
 - Validation covers archetype-root identity and metadata, RM type conformance, existence,
   cardinality size and occurrences. An attribute not mentioned in the OPT remains unrestricted;
@@ -47,13 +116,33 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
   specific include list but does not override it; a specific exclusion still denies a match,
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
-- String patterns must be valid standalone .NET regexes. The validator caches the compiled whole-string
-  matcher for the lifetime of each constraint, with a 100 ms match timeout. Only `ACTIVITY.action_archetype_id`
+- String patterns must be valid standalone .NET regexes and supported by the nonbacktracking engine,
+  which matches in linear time in the input length for a fixed pattern. Constructs the engine cannot
+  handle, such as backreferences or lookarounds, report `unsupported-constraint`. OPT import prepares the
+  whole-string matcher (or an unsupported outcome) once per constraint. For a caller-supplied constraint,
+  concurrent first checks share one compilation. The outcome is kept only as long as the constraint is reachable.
+  Matching uses the input-length debit above rather than a wall-clock timeout, so machine load does
+  not turn a match into an unsupported result. Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
-  Temporal checks use the RM ISO
-  8601 profile, including component patterns and timezone validity. Temporal ranges compare partial
-  values from the beginning of their stated precision and normalize explicit offsets. If only one
+  List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on
+  both the primitive and archetype-slot paths. Every parsed exact-membership list (`C_STRING`, `C_INTEGER`,
+  `C_REAL`, `C_CODE_PHRASE` code lists and `C_DV_ORDINAL` rows) is read-only, keeps document order,
+  duplicates and empty entries, and is indexed once at parse time, so each checked value costs one lookup
+  rather than a scan of the entries: a hash lookup for strings and code lists, and a binary search over
+  a private sorted copy for integers, reals and ordinal rows (at most floor(log2 n) + 1 comparisons;
+  the list a caller sees is never reordered). Reals use `double.Equals` (`-0.0` equals `0.0`, `NaN` is
+  rejected earlier); an ordinal matches only when value, terminology and code all equal a row. A list that a
+  caller constructs keeps its supplied list and is scanned as supplied, one work unit per entry examined.
+  Quantity rows are ranges and are scanned, one unit per row examined, and each slot assertion evaluated costs
+  one unit. The duplicate-temporal-finding scan costs one unit per finding the branch already holds.
+  Temporal checks use the RM ISO 8601 profile, including component patterns and timezone validity.
+  OPT loading prepares both bounds of each date, date-time, time and duration range once, under
+  the existing XML admission limits, while retaining the original lexical bounds. Validation
+  reports `unsupported-constraint` only if it reaches a bound that the RM parser could not interpret.
+  Manually constructed constraints still accept lexical bounds and interpret them during validation.
+  Temporal ranges compare partial values from the beginning of their stated precision and normalize
+  explicit offsets. If only one
   operand has an offset, the comparison reports `unsupported-constraint`: a date-time without a time
   component has no offset, and the validator does not assume UTC or a local zone for it. This applies
   whether the value or the bound is partial. Time and date-time constraints accept second `60`,
@@ -63,14 +152,72 @@ and OPT line and column; an incomplete OPT cannot pass silently.
   `unsupported-constraint` rather than assuming a date or wrapping the clock. A leap second
   belongs to its containing minute. Duration ranges use nominal openEHR magnitudes.
 - Unsupported applicable forms produce `unsupported-constraint`, including external constraint or
-  terminology-set references, negated attributes, unsupported assertion expressions, constrained
+  terminology-set references in a form the validator does not recognize (see
+  [Code references](#code-references-c_code_reference)), negated attributes, unsupported assertion expressions, constrained
   keyed containers, and uniqueness comparisons that cannot be completed. Unique collections compare
   RM attributes structurally, including nested ordered lists and maps by ordinal string key regardless
   of insertion order. Numbers use exact, same-type CLR value equality, with no tolerance or coercion.
   Compatible interval storage closures compare by their actual bounds and flags when a bound is present.
   Uniqueness comparison is local to the collection: it stops at depth 128, at 100,000 comparison work
-  units, or when separate cycles prevent establishing equality. Outside a uniqueness check, unrelated
+  units, or when separate cycles prevent establishing equality. Each comparison (including every prior
+  member it is compared against, each nested object, RM attribute and list element) and each map entry
+  also spends one walk work unit at the collection path, so it counts against `MaxWorkUnits`, a shared
+  `TemplateValidationWorkBudget` and cancellation; the local 100,000 limit and its finding are
+  unchanged and take precedence: a map's entry count is debited to the shared budget only after the
+  local limit has admitted it. Outside a uniqueness check, unrelated
   RM fields are not visited; cycles or excessive depth in constrained data are reported.
+
+### Code references (`C_CODE_REFERENCE`)
+
+A `C_CODE_REFERENCE` is a `CCodePhrase` whose `ReferenceSetUri` is set. The OPT loader prepares the
+text once into `CCodePhrase.Reference` (a `CodeReference` with `Text`, `Name` and `IsValueSet`); validation
+does not reparse it. Two shapes are recognized, and the name must be
+non-empty with no whitespace, control character, `?`, `&`, `#` or `|`:
+
+| Reference text | `Name` | `IsValueSet` |
+|---|---|---|
+| `terminology:{id}` (CNF: `terminology:SNOMED-CT`) | `{id}` | `false` |
+| `ValueSet/$expand?url={canonical}` (KDS) | `{canonical}` | `true` |
+
+Any other text (including a value-set URL with a version `|` or extra query parameters) cannot be interpreted:
+`Reference` is `null` and every code reaching the constraint gets `unsupported-constraint`, with or without a host.
+Nothing is guessed from it.
+
+**No-provider policy.** By default (`ValueSetMembershipPolicy.RequireProvider`), an applicable value-set
+reference without a membership provider reports `unsupported-constraint`. Callers that deliberately
+need terminology and syntax checks only (for example, during conversion) can set
+`TemplateValidationOptions.ValueSetMembershipPolicy` to `ValueSetMembershipPolicy.LexicalOnly`.
+That check does not establish set membership. A configured provider is used under either policy;
+`terminology:{id}` references are unaffected by this policy.
+
+For a supported reference and an `RM` `CODE_PHRASE`, the checks run in this order and stop at the first failure:
+
+1. Existing code-phrase checks: non-empty `terminology_id` and `code_string`, plus any explicit
+   `TerminologyId` or code list on the constraint (`code-phrase`).
+2. Terminology: the instance `terminology_id` must equal `Name` ordinally. For a value-set reference the verbatim
+   `Text` (`ValueSet/$expand?url=...`) is also accepted, because the KDS goldens store that full string; the
+   canonical URL alone is accepted too. Otherwise `code-phrase`, "terminology does not match".
+3. Code syntax: `code_string` must follow the repository's FHIR code convention (the same rule as the FHIR
+   converter): non-empty, no leading, trailing or repeated spaces, single U+0020 as the only whitespace, and no
+   control characters. Otherwise `code-phrase`, "not a well-formed code".
+4. Membership: if a host provider is configured, it must affirm membership.
+
+A value of any other RM type is reported as an incompatible specialized constraint, as for other specialized constraints.
+
+**Host membership port.** Set the init-only `TemplateValidationOptions.CodeReferenceMembership` to an
+`ICodeReferenceMembership`. `Contains(CodeReference reference, string terminologyId, string codeString)`
+returns `CodeMembership.Member` (passes), `NotMember` (`code-phrase`, "not a member of the code reference
+set") or `Unknown` (`unsupported-constraint`, "membership could not be determined"). Unknown and any
+undefined value fail closed. The host is called only after the terminology and syntax checks pass, once per
+checked code. Implementations must be deterministic, pinned by the host to a fixed local snapshot, must not
+use the network, and must bound their own work. Host exceptions propagate to the caller.
+
+**Budget.** The terminology comparison and the code syntax scan are debited before they run (one unit per 64
+characters of the text read). Before a host call the validator debits `1 +` units of the reference text, the
+terminology id and the code string, because the host reads all three; a budget one unit short means the host is
+not called and a single work-limit finding is reported. The reference is parsed at OPT load, not per instance.
+
+Diagnostic messages are generic and contain no instance or reference values; use `Path` to locate the node.
 
 ### CNF evidence
 
@@ -107,11 +254,11 @@ stores the exact escaped pattern (`openEHR-EHR-ACTION\.minimal\.v1`). The corres
 archetype id also passes by regex match; an unrelated id fails at that attribute.
 
 The `all_types` query fixture against `Test_all_types.opt` accepts the count, quantity, and date-time
-interval bounds and the action's `ISM_TRANSITION`. The unchanged pair has two findings: an external
-SNOMED-CT reference set on the observation's `at0006` code and the instruction description's
-`at0003` date (`2021-10-18` includes a day prohibited by `yyyy-??-XX`). Correcting the date in
-memory leaves only the unsupported terminology check. `all_types_v2` against `Test_all_types_v2.opt`
-has exactly the same two findings, with the unsupported code at the `v2` observation path.
+interval bounds and the action's `ISM_TRANSITION`. The `terminology:SNOMED-CT` reference on the observation's
+`at0006` code holds (the instance uses terminology `SNOMED-CT`), so the unchanged pair has one finding: the instruction
+description's `at0003` date (`2021-10-18` includes a day prohibited by `yyyy-??-XX`). Correcting the date in
+memory leaves no findings. `all_types_v2` against `Test_all_types_v2.opt`
+has exactly the same single date finding.
 No vendored fixtures are changed.
 
 The two `__invalid_wrong_structure` files in the canonical directory are malformed JSON and cannot
@@ -204,9 +351,24 @@ The template-level `constraints` section (ITS-XML `T_CONSTRAINT`) is kept in
   `FindByPath` path.
 - `RmAttributeName`: the RM attribute the default is for, such as `value`.
 - `RmTypeName`: the default value's `xsi:type`, such as `DV_PROPORTION`.
-- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on);
+- `Xml`: the `default_value` element as self-contained XML (ancestor namespace declarations copied on,
+  nearest ancestor first; the parser resolves prefixes, including `xsi:type`, from a namespace index built in
+  a single pass over the document. Each element keeps only its own declarations and a pointer to the nearest
+  ancestor scope that declares any, so the index uses memory proportional to the elements plus the
+  declarations, copies no inherited declarations, and a prefix lookup probes one dictionary per declaring
+  ancestor);
   the parser does not materialize it as an RM value. Line breaks are written as character references
   where needed, so text containing a carriage return (written in the OPT as `&#xD;`) reads back exactly.
+
+The parser allows at most 128 in-scope namespace declarations per retained default (distinct
+prefixes, with the nearest declaration of a prefix winning, and one element declaring more than 128
+is over the limit too) and at most 4 Mi characters of serialized default XML in total (or the document character limit, if lower).
+Declarations are read from the scope chain only, nearest first and in attribute order within an element,
+and reading stops as soon as more than 128 distinct ones are in scope.
+Exceeding either limit raises a positioned parse exception. The parser retains up to 1,024
+warnings across both the definition and the override section. Text from the OPT in warning
+messages and warning node IDs follows the diagnostic text limits above. A warning beyond the
+count limit raises a positioned parse exception.
 
 Each `children` element there is a `T_COMPLEX_OBJECT` override. Its `xsi:type` may be omitted or name
 `T_COMPLEX_OBJECT` (in an openEHR namespace); any other type, including the base `C_COMPLEX_OBJECT`, is
@@ -233,9 +395,15 @@ Syntax errors throw `OperationalTemplateParseException` with a `Reason` and a 1-
 rejects:
 
 - a root other than `template` in the `http://schemas.openehr.org/v1` or `/v2` namespace
+- an XML element nested more than `OperationalTemplateParser.MaxElementDepth` (512) levels deep
+  (the root is level 1), anywhere in the document,
+  including skipped metadata. The streaming reader rejects the first start element past the bound
+  before adding it to the XML tree or interpreting template syntax. The CNF corpus reaches 26.
 - unknown elements, and stray text
 - a repeated single-valued element. It never picks the first.
 - missing required elements, and empty identifiers
+- surrounding whitespace in `template_id/value`, including inside the definition and nested archetype
+  roots. Archetype and terminology identifiers still have surrounding whitespace trimmed.
 - unknown or non-openEHR `xsi:type`s, and malformed `xsi:type` QNames (an empty prefix or local name,
   or more than one colon)
 - constraint objects or assertion expressions nested more than 64 levels deep (counted separately), and

@@ -1,0 +1,122 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer;
+
+/// <summary>
+/// The RM types a path can have reached after some steps, used to type a path before it runs.
+/// </summary>
+/// <remarks>
+/// A step whose declared type is a family (an abstract ITEM_STRUCTURE or DATA_VALUE) can reach any concrete member of
+/// it, so the value is the set of those members. An attribute is accepted when at least one of them has it, which keeps
+/// polymorphic projection such as <c>value/magnitude</c> working, and refused with a named reason when none does,
+/// instead of becoming a column that is always NULL. A primitive (String, Real, ...) has no attributes. <c>Any</c> is
+/// the one declared type that says nothing, so it is open: nothing is known and nothing is refused. A declared generic
+/// closure keeps its arguments, so DV_INTERVAL&lt;DV_DATE_TIME&gt; has DV_DATE_TIME bounds and not those of any interval.
+/// </remarks>
+internal sealed class AqlRmPathType
+{
+    private const int NamedTypes = 3;
+    private static readonly ConcurrentDictionary<string, ImmutableArray<RmTypeInfo>> Concrete = new(StringComparer.Ordinal);
+
+    private readonly ImmutableArray<RmTypeInfo> _types;
+
+    private AqlRmPathType(ImmutableArray<RmTypeInfo> types, bool isOpen)
+    {
+        _types = types;
+        IsOpen = isOpen;
+    }
+
+    private static AqlRmPathType Terminal { get; } = new([], isOpen: false);
+
+    private static AqlRmPathType Open { get; } = new([], isOpen: true);
+
+    /// <summary>True when nothing is known about the value, so nothing about it is refused.</summary>
+    public bool IsOpen { get; }
+
+    /// <summary>True when the value can be a LOCATABLE, that is, a node with its own row.</summary>
+    public bool HasLocatable => _types.Any(t => t.Conforms("LOCATABLE"));
+
+    /// <summary>The type of a containment variable: exactly its class expression's type.</summary>
+    public static AqlRmPathType Of(RmTypeInfo declared) => new([declared], isOpen: false);
+
+    /// <summary>
+    /// The type after reading <paramref name="attribute"/>, whether it is a container, and whether it can multiply rows.
+    /// </summary>
+    /// <param name="attribute">The attribute name.</param>
+    /// <param name="predicated">Whether the step carries an archetype node id predicate, which needs a locatable.</param>
+    /// <exception cref="AqlNotSupportedException">No type this path can have reached has the attribute.</exception>
+    public (AqlRmPathType Next, bool Multiple, bool MayMultiply) Advance(string attribute, bool predicated)
+    {
+        if (IsOpen)
+        {
+            return (Open, false, true);
+        }
+
+        if (_types.IsEmpty)
+        {
+            throw new AqlNotSupportedException($"'{attribute}' is not an attribute: the step before it is a primitive value, which has no attributes.");
+        }
+
+        RmAttributeInfo[] owned = [.. _types.Select(t => t.FindAttribute(attribute)).OfType<RmAttributeInfo>()];
+        if (owned.Length == 0)
+        {
+            throw new AqlNotSupportedException($"'{attribute}' is not an attribute of {Describe(_types)} or of any concrete type that can take their place.");
+        }
+
+        bool multiple = owned.Any(a => a.IsContainer);
+        bool mayMultiply = owned.Any(a => a.IsContainer && a.CardinalityUpper is null or > 1);
+        ImmutableArray<RmTypeInfo>.Builder reached = ImmutableArray.CreateBuilder<RmTypeInfo>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (RmAttributeInfo owner in owned)
+        {
+            // The declared name keeps its generic arguments: DV_INTERVAL<DV_DATE_TIME> is that closure, whose bounds are
+            // DV_DATE_TIME, and not every DV_INTERVAL.
+            string declared = owner.RmTypeName;
+            if (declared == "Any")
+            {
+                return (Open, multiple, mayMultiply);
+            }
+
+            if (!RmTypeRegistry.TryGet(declared, out RmTypeInfo? info))
+            {
+                continue;
+            }
+
+            foreach (RmTypeInfo type in ConcreteTypes(info))
+            {
+                if (seen.Add(type.RmName))
+                {
+                    reached.Add(type);
+                }
+            }
+        }
+
+        if (!predicated)
+        {
+            return (reached.Count == 0 ? Terminal : new AqlRmPathType(reached.ToImmutable(), isOpen: false), multiple, mayMultiply);
+        }
+
+        ImmutableArray<RmTypeInfo> locatable = [.. reached.Where(t => t.Conforms("LOCATABLE"))];
+        return locatable.IsEmpty
+            ? throw new AqlNotSupportedException($"'{attribute}' is of type {(reached.Count == 0 ? "a primitive" : Describe(reached))}, which has no archetype node id to put a predicate on.")
+            : (new AqlRmPathType(locatable, isOpen: false), multiple, mayMultiply);
+    }
+
+    private static string Describe(IReadOnlyList<RmTypeInfo> types) =>
+        types.Count <= NamedTypes
+            ? string.Join(", ", types.Select(t => t.RmName))
+            : $"{string.Join(", ", types.Take(NamedTypes).Select(t => t.RmName))} and {types.Count - NamedTypes} other types";
+
+    /// <summary>Every concrete type that can stand where <paramref name="declared"/> is declared, itself included.</summary>
+    private static ImmutableArray<RmTypeInfo> ConcreteTypes(RmTypeInfo declared) =>
+        Concrete.GetOrAdd(
+            declared.RmName,
+            _ => [.. RmTypeRegistry.All.Where(t => !t.IsAbstract && (t.RmName == declared.RmName || t.Conforms(declared.RmName)))]);
+}

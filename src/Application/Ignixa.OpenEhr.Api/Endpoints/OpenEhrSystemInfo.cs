@@ -11,16 +11,22 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// <summary>The system information document returned by <c>OPTIONS /</c> (ITS-REST "Capability / system information").</summary>
 public sealed record OpenEhrSystemInfo
 {
-    // Later tasks add "/ehr", "/definition" and "/query" here as they map those groups. It lists only
-    // endpoints that exist: a path must not be advertised before it is implemented.
-    private static readonly string[] ImplementedEndpoints = [];
+    // The route groups MapOpenEhrApi maps, and nothing else: a path must not be advertised unless it is mapped.
+    private static readonly OpenEhrSystemInfo WithoutQuery = new(["/definition", "/ehr"]);
+    private static readonly OpenEhrSystemInfo WithQuery = new(["/definition", "/ehr", "/query"]);
 
-    private OpenEhrSystemInfo()
+    private readonly string[] _endpoints;
+
+    private OpenEhrSystemInfo(string[] endpoints)
     {
+        _endpoints = endpoints;
     }
 
-    /// <summary>Gets the system information for this build.</summary>
-    public static OpenEhrSystemInfo Current { get; } = new();
+    /// <summary>
+    /// Gets the system information for this build, listing <c>/query</c> only when the AQL endpoints are mapped
+    /// (<see cref="Configuration.OpenEhrAqlOptions.Enabled"/>).
+    /// </summary>
+    public static OpenEhrSystemInfo For(bool aqlEnabled) => aqlEnabled ? WithQuery : WithoutQuery;
 
     /// <summary>Gets the solution name.</summary>
     [JsonPropertyName("solution")]
@@ -44,7 +50,7 @@ public sealed record OpenEhrSystemInfo
 
     /// <summary>Gets the endpoint groups implemented.</summary>
     [JsonPropertyName("endpoints")]
-    public IReadOnlyList<string> Endpoints => ImplementedEndpoints;
+    public IReadOnlyList<string> Endpoints => _endpoints;
 
     private static string ReadSolutionVersion()
     {

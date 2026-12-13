@@ -3,7 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Concurrent;
 using System.Text.Json;
+using Ignixa.OpenEhr.Api.Endpoints;
 
 namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
 
@@ -30,7 +32,22 @@ public sealed class SystemInfoEndpointTests
         root.GetProperty("vendor").GetString().ShouldBe("Ignixa");
         root.GetProperty("restapi_specs_version").GetString().ShouldBe("1.1.0");
         root.GetProperty("conformance_profile").GetString().ShouldBe("CORE");
-        root.GetProperty("endpoints").GetArrayLength().ShouldBe(0);
+        root.GetProperty("endpoints").EnumerateArray().Select(endpoint => endpoint.GetString()).ShouldBe(["/definition", "/ehr"]);
+    }
+
+    [Theory]
+    [InlineData("/tenant/1/openehr/v1")]
+    [InlineData("/openehr/v1")]
+    public async Task GivenAnOptionsRequest_WhenAnswered_ThenTheEndpointSentTheSystemInfoQuery(string path)
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendOptionsAsync(path);
+
+        response.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
+        requests.ShouldHaveSingleItem().ShouldBeOfType<GetSystemInfoQuery>();
     }
 
     [Theory]

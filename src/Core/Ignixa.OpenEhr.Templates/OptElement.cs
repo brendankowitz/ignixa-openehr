@@ -51,11 +51,8 @@ internal sealed class OptElement
 
     public XElement Element { get; }
 
-    public static OperationalTemplateParseException Error(XObject at, string reason, Exception? inner = null)
-    {
-        var info = (IXmlLineInfo)at;
-        return new OperationalTemplateParseException(reason, info.LineNumber, info.LinePosition, inner);
-    }
+    public static OperationalTemplateParseException Error(XObject at, DiagnosticText reason, Exception? inner = null) =>
+        ParserDiagnostics.Error(at, reason, inner);
 
     public static string Name(XElement element) => element.Name.LocalName;
 
@@ -78,10 +75,11 @@ internal sealed class OptElement
     // an out-of-range literal such as 1e400 rounds to, are rejected.
     public static double ToDouble(XElement element)
     {
-        var value = Convert(element, "real", static s => XmlConvert.ToDouble(s));
+        var text = Text(element);
+        var value = Convert(element, "real", static s => XmlConvert.ToDouble(s), text);
         return double.IsFinite(value)
             ? value
-            : throw Error(element, $"non-finite real value '{element.Value}' in '{Name(element)}'");
+            : throw Error(element, $"non-finite real value '{text}' in '{Name(element)}'");
     }
 
     public static bool ToBoolean(XElement element) =>
@@ -106,16 +104,16 @@ internal sealed class OptElement
 
     public string RequiredAttribute(string name) => RequiredAttribute(Element, name);
 
-    private static T Convert<T>(XElement element, string kind, Func<string, T> convert)
+    private static T Convert<T>(XElement element, string kind, Func<string, T> convert, string? text = null)
     {
-        var text = Text(element);
+        text ??= Text(element);
         try
         {
             return convert(text);
         }
         catch (Exception e) when (e is FormatException or OverflowException)
         {
-            throw Error(element, $"invalid {kind} value '{text}' in '{Name(element)}'", e);
+            throw Error(element, $"invalid {kind} value '{text}' in '{Name(element)}'", text.Length <= DiagnosticField.Limit ? e : null);
         }
     }
 }

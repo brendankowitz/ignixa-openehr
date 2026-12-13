@@ -42,6 +42,12 @@ public sealed class FhirConnectRepository
     /// <summary>Gets every fully resolved context, root and sub, by <c>metadata.name</c>.</summary>
     public IReadOnlyDictionary<string, ResolvedContext> Contexts { get; }
 
+    /// <summary>
+    /// Gets the <see cref="FhirConnectLoadOptions.MaxDepth"/> of the load, which also caps how deep the engine nests
+    /// mapping frames: slots can re-enter models, so data nesting, not the files, bounds that walk.
+    /// </summary>
+    internal int MaxDepth { get; init; } = new FhirConnectLoadOptions().MaxDepth;
+
     /// <summary>Loads FHIR Connect files from memory. Every file is read on its own, then contexts are resolved.</summary>
     /// <remarks>One load reads its files sequentially. Loads may run on several threads; schema evaluation is serialized between them.</remarks>
     /// <param name="sources">The files, in the order their issues are reported.</param>
@@ -134,7 +140,10 @@ public sealed class FhirConnectRepository
         var repository = new FhirConnectRepository(
             documents.Where(d => d.Kind == FhirConnectDocumentKind.Model).ToImmutableSortedDictionary(d => d.Metadata.Name, d => d, StringComparer.Ordinal),
             documents.Where(d => d.Kind == FhirConnectDocumentKind.Extension).ToImmutableSortedDictionary(d => d.Metadata.Name, d => d, StringComparer.Ordinal),
-            contexts);
+            contexts)
+        {
+            MaxDepth = limits.MaxDepth,
+        };
         return new FhirConnectLoadResult(repository, [.. issues]);
     }
 }

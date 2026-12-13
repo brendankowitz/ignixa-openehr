@@ -15,7 +15,7 @@ public sealed class CompositionBuilder
     private readonly ConstructionContext _context;
     private readonly HashSet<OccurrenceHandle> _handles = [];
     private readonly List<ConstructionRequest> _requests = [];
-    private readonly List<BuildIssue> _issues = [];
+    private readonly BuildDiagnostics _issues = new(new DiagnosticBudget());
 
     public CompositionBuilder(OperationalTemplate template, ConstructionContext context)
     {
@@ -46,14 +46,13 @@ public sealed class CompositionBuilder
     {
         ArgumentNullException.ThrowIfNull(handle);
         ArgumentNullException.ThrowIfNull(relativePath);
-        var path = relativePath.IsAbsolute ? relativePath.Text : Join(handle.Path.Text, relativePath.Text);
         if (!_handles.Contains(handle))
         {
-            _issues.Add(new BuildIssue(path, "The occurrence handle belongs to another builder."));
+            _issues.Add(ConstructionRequest.Location(handle.Path, relativePath), "The occurrence handle belongs to another builder.");
         }
         else if (relativePath.IsAbsolute || relativePath.Segments.Any(s => s.IsParent))
         {
-            _issues.Add(new BuildIssue(path, "A write must be relative and cannot contain a parent step."));
+            _issues.Add(ConstructionRequest.Location(handle.Path, relativePath), "A write must be relative and cannot contain a parent step.");
         }
         else
         {
@@ -62,7 +61,5 @@ public sealed class CompositionBuilder
     }
 
     /// <summary>Resolves the staged paths, constructs a fresh graph, and returns it only if validation succeeds.</summary>
-    public BuildResult Finalize() => new CompositionPlan(_template, _context, _issues).Build(_requests);
-
-    internal static string Join(string owner, string relative) => owner == "/" ? "/" + relative : owner + "/" + relative;
+    public BuildResult Finalize() => new CompositionPlan(_template, _context, _issues.Snapshot()).Build(_requests);
 }

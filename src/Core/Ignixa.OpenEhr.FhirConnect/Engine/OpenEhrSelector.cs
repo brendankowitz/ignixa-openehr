@@ -1,0 +1,120 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Runtime.CompilerServices;
+using Ignixa.OpenEhr.Paths;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.FhirConnect.Engine;
+
+/// <summary>
+/// Evaluates relative archetype paths step by step over <see cref="PathReader"/>, keeping only bound occurrences
+/// (<see cref="OccurrenceBindings"/>). A step naming an attribute an ELEMENT lacks but its value has
+/// (<c>items[at0005]/defining_code/code_string</c>) reads the ELEMENT's value, as FHIR Connect conditions spell value
+/// attributes under the element (openFHIR core HelpersCreator.java:640-680 at 554a83b5).
+/// </summary>
+/// <remarks>Owned by one conversion; caches the single-step paths of each path it evaluates. Not thread-safe.</remarks>
+internal sealed class OpenEhrSelector
+{
+    private static readonly ArchetypePath ValueStep = ArchetypePath.Parse("value").Path!;
+
+    /// <summary>The unresolved "attribute" <see cref="Select"/> reports for a path whose <c>..</c> step has no known parent where the data ends.</summary>
+    public const string UnvalidatedStep = "..";
+
+    /// <summary>Says what is wrong with a path, from the unresolved attribute <see cref="Select"/> reported, for an issue message.</summary>
+    public static string Describe(string unresolved) => unresolved == UnvalidatedStep
+        ? "has a '..' step whose parent RM type is not known where the data ends, so the rest of it cannot be validated"
+        : $"names the RM attribute '{unresolved}', which no RM type it can reach there has";
+
+    private readonly ConditionalWeakTable<ArchetypePath, ArchetypePath[]> _steps = new();
+
+    /// <summary>
+    /// Selects what <paramref name="relative"/> names below <paramref name="from"/> (<paramref name="from"/> itself when
+    /// null). <paramref name="unresolvedAttribute"/> names the attribute of the first step none of the nodes reached has,
+    /// which makes an empty result a mapping error rather than absent data.
+    /// </summary>
+    public IReadOnlyList<RmSelection> Select(RmSelection from, ArchetypePath? relative, OccurrenceBindings bindings, out string? unresolvedAttribute)
+    {
+        unresolvedAttribute = null;
+        if (relative is null)
+        {
+            return [from];
+        }
+
+        List<RmSelection> current = [from];
+        var steps = _steps.GetValue(relative, Split);
+        for (var index = 0; index < steps.Length; index++)
+        {
+            var segment = relative.Segments[index];
+            var next = new List<RmSelection>();
+            var seenParents = segment.IsParent ? new HashSet<string>(StringComparer.Ordinal) : null;
+            foreach (var selection in current)
+            {
+                foreach (var child in Step(selection, steps[index], segment))
+                {
+                    // A parent was already selected on the way down. Only descent chooses a container item.
+                    if (seenParents is not null ? seenParents.Add(child.Path.Text) : bindings.Allows(child, segment.NodeId?.Value))
+                    {
+                        next.Add(child);
+                    }
+                }
+            }
+
+            if (next.Count == 0)
+            {
+                WalkTypes(current, relative.Segments, index, out unresolvedAttribute);
+                return [];
+            }
+
+            current = next;
+        }
+
+        return current;
+    }
+
+    private static IReadOnlyList<RmSelection> Step(RmSelection selection, ArchetypePath step, ArchetypePathSegment segment)
+    {
+        var children = PathReader.Select(selection, step);
+        if (children.Count > 0 || segment.Attribute is not { } attribute || selection.Node is not Element { Value: { } value } element
+            || OwnsAttribute(element, attribute) || !OwnsAttribute(value, attribute))
+        {
+            return children;
+        }
+
+        return PathReader.Select(PathReader.Select(selection, ValueStep)[0], step);
+    }
+
+    private static bool OwnsAttribute(object node, string attribute) =>
+        RmTypeRegistry.TryGetByClrType(node.GetType(), out var info) && info.FindAttribute(attribute) is not null;
+
+    /// <summary>
+    /// Classifies the source by its declared terminal RM type, not by the presence of an event in this composition.
+    /// Without an OPT, at-codes do not narrow the possible types.
+    /// </summary>
+    public static bool IsEventPath(RmSelection anchor, ArchetypePath? path) =>
+        WalkTypes([anchor], path?.Segments ?? [], 0, out _).Any(position => position.DeclaresEvent);
+
+    /// <summary>Follows RM declarations from the given occurrences. Reports the first step no possible type can take.</summary>
+    private static List<TypePosition> WalkTypes(IReadOnlyList<RmSelection> current, IReadOnlyList<ArchetypePathSegment> segments, int from, out string? unresolved)
+    {
+        unresolved = null;
+        var positions = current.Select(TypePosition.At).ToList();
+        for (var index = from; index < segments.Count; index++)
+        {
+            var name = segments[index].Attribute;
+            positions = name is null ? [.. positions.SelectMany(position => position.Parents).Distinct()] : TypePosition.Descend(positions, name);
+            if (positions.Count == 0)
+            {
+                unresolved = name ?? UnvalidatedStep;
+                break;
+            }
+        }
+
+        return positions;
+    }
+
+    private static ArchetypePath[] Split(ArchetypePath path) =>
+        [.. path.Segments.Select(segment => ArchetypePath.Parse(path.Text.Substring(segment.Span.Start, segment.Span.Length)).Path!)];
+}

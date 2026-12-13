@@ -25,6 +25,7 @@ public sealed class CCodePhrase : CObject
         CodeList = codeList;
         AssumedValue = assumedValue;
         ReferenceSetUri = referenceSetUri;
+        Reference = referenceSetUri is null ? null : CodeReference.Parse(referenceSetUri);
     }
 
     /// <summary>Gets the terminology the codes come from, or <see langword="null"/> when unconstrained.</summary>
@@ -38,4 +39,10 @@ public sealed class CCodePhrase : CObject
 
     /// <summary>Gets the reference set URI of a <c>C_CODE_REFERENCE</c>, or <see langword="null"/>.</summary>
     public string? ReferenceSetUri { get; }
+
+    /// <summary>
+    /// Gets <see cref="ReferenceSetUri"/> prepared at parse time, or <see langword="null"/> when this is not a
+    /// <c>C_CODE_REFERENCE</c> or its URI has no recognized form (validation then fails closed).
+    /// </summary>
+    public CodeReference? Reference { get; }
 }

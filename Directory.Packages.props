@@ -57,5 +57,7 @@
          resolved System.Security.Cryptography.Pkcs 9.0.11 transitively, which carries NU1902/NU1903 advisories;
          10.0.13 is the patched version. -->
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
+    <!-- Pin the transitive dependency to the patched release for GHSA-jhxf-6qff-p2jg. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Ignixa.OpenEhr.Domain</RootNamespace>
+    <!--
+      CA1008: the enums here (VersionedObjectKind, VersionOperation, ReceiptState) are persisted discriminators that start at 1 on
+      purpose, so an uninitialised (default, 0) value is never a valid member and cannot be mistaken for one by a store.
+    -->
+    <NoWarn>$(NoWarn);CA1008</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
+    <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Aql\Ignixa.OpenEhr.Aql.csproj" />
+  </ItemGroup>
+
+</Project>

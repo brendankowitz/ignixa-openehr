@@ -19,6 +19,7 @@ public class CompositionBuilderTests
     private const string PinnedEvent = PinnedObservation + History + "/events[at0006]";
     private const string OriginalEvent = OriginalObservation + History + "/events[at0002]";
     private const string Systolic = "data[at0003]/items[at0004]";
+    private const string NullFlavourPath = Systolic + "/null_flavour";
     private const string Diastolic = "data[at0003]/items[at0005]";
     private const string Position = "state[at0007]/items[at0008]/value";
     private const string MinimalInstructionPath = "/content[openEHR-EHR-INSTRUCTION.minimal.v1]";
@@ -516,6 +517,200 @@ public class CompositionBuilderTests
     }
 
     [Theory]
+    [InlineData("253", "unknown")]
+    [InlineData("271", "no information")]
+    [InlineData("272", "masked")]
+    [InlineData("273", "not applicable")]
+    public void GivenUndeclaredNullFlavour_WhenWrittenAlone_ThenTheTypedFlavourIsMaterialized(string code, string rubric)
+    {
+        var builder = OriginalReading(out var reading);
+        builder.SetValue(reading, Parse(NullFlavourPath), Coded(code, rubric));
+
+        var element = PathReader.Select(Successful(builder), Parse($"{OriginalEvent}/{Systolic}")).ShouldHaveSingleItem()
+            .Node.ShouldBeOfType<Element>();
+
+        element.Value.ShouldBeNull();
+        var flavour = element.NullFlavour.ShouldNotBeNull();
+        flavour.DefiningCode.ShouldNotBeNull().CodeString.ShouldBe(code);
+        flavour.DefiningCode.TerminologyId!.Value.ShouldBe("openehr");
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void GivenNullFlavourAndValue_WhenBothAreWritten_ThenTheConflictIsPositionedInEitherOrder(bool nullFlavourFirst, bool wholeValue)
+    {
+        var builder = OriginalReading(out var reading);
+        if (nullFlavourFirst)
+        {
+            builder.SetValue(reading, Parse(NullFlavourPath), Coded("253", "unknown"));
+        }
+
+        WriteSystolic(builder, reading, wholeValue);
+        if (!nullFlavourFirst)
+        {
+            builder.SetValue(reading, Parse(NullFlavourPath), Coded("253", "unknown"));
+        }
+
+        var result = builder.Finalize();
+
+        result.Composition.ShouldBeNull();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        issue.Path.ShouldBe($"{OriginalEvent}/{Systolic}/null_flavour");
+        issue.Message.ShouldContain($"{OriginalEvent}/{Systolic}/value");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenDeclaredNullFlavour_WhenWritten_ThenTheDeclarationIsHonouredAndStillExcludesValue(bool withValue)
+    {
+        var template = ModifyOriginal((document, ns) => SystolicElement(document, ns)
+            .Add(Member(ns, "null_flavour", 1, ConstraintObject(ns, "C_COMPLEX_OBJECT", "DV_CODED_TEXT"))));
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse(NullFlavourPath), Coded("272", "masked"));
+        if (withValue)
+        {
+            WriteSystolic(builder, reading, wholeValue: true);
+            FailsAt(builder, $"{OriginalEvent}/{Systolic}/null_flavour");
+        }
+        else
+        {
+            PathReader.Select(Successful(builder), Parse($"{OriginalEvent}/{NullFlavourPath}")).ShouldHaveSingleItem()
+                .Node.ShouldBeOfType<DvCodedText>();
+        }
+    }
+
+    [Fact]
+    public void GivenDeclaredNullFlavourWithForbiddenCode_WhenWritingACode_ThenTheDeclaredConstraintStillApplies()
+    {
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var flavour = ConstraintObject(ns, "C_COMPLEX_OBJECT", "DV_CODED_TEXT");
+            flavour.Add(Member(ns, "defining_code", upper: 0));
+            SystolicElement(document, ns).Add(Member(ns, "null_flavour", 1, flavour));
+        });
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse(NullFlavourPath), Coded("253", "unknown"));
+
+        FailsAt(builder, $"{OriginalEvent}/{NullFlavourPath}/defining_code");
+    }
+
+    [Theory]
+    [InlineData("openehr", "999", "defining_code/code_string")]
+    [InlineData("local", "253", "defining_code/terminology_id/value")]
+    public void GivenDeclaredUnconstrainedNullFlavour_WhenWritingANonMember_ThenTheNullFlavoursAreStillEnforced(
+        string terminology, string code, string member)
+    {
+        var template = ModifyOriginal((document, ns) => SystolicElement(document, ns)
+            .Add(Member(ns, "null_flavour", 1, ConstraintObject(ns, "C_COMPLEX_OBJECT", "DV_CODED_TEXT"))));
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse(NullFlavourPath), new DvCodedText { Value = "flavour", DefiningCode = Code(terminology, code) });
+
+        var result = builder.Finalize();
+
+        result.Composition.ShouldBeNull();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        issue.Path.ShouldBe($"{OriginalEvent}/{NullFlavourPath}/{member}");
+        issue.Message.ShouldNotContain(code);
+    }
+
+    [Fact]
+    public void GivenDeclaredNullFlavourCodeComponents_WhenWritingANonMember_ThenTheNullFlavoursAreStillEnforced()
+    {
+        var template = ModifyOriginal((document, ns) =>
+        {
+            var flavour = ConstraintObject(ns, "C_COMPLEX_OBJECT", "DV_CODED_TEXT");
+            var code = ConstraintObject(ns, "C_COMPLEX_OBJECT", "CODE_PHRASE");
+            code.Add(Member(ns, "terminology_id", 1, ConstraintObject(ns, "C_COMPLEX_OBJECT", "TERMINOLOGY_ID")));
+            flavour.Add(Member(ns, "defining_code", 1, code));
+            SystolicElement(document, ns).Add(Member(ns, "null_flavour", 1, flavour));
+        });
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse(NullFlavourPath + "/value"), "flavour");
+        builder.SetValue(reading, Parse(NullFlavourPath + "/defining_code/terminology_id/value"), "openehr");
+        builder.SetValue(reading, Parse(NullFlavourPath + "/defining_code/code_string"), "999");
+
+        FailsAt(builder, $"{OriginalEvent}/{NullFlavourPath}/defining_code/code_string");
+    }
+
+    [Fact]
+    public void GivenProhibitedNullFlavour_WhenWritten_ThenTheProhibitionIsReported()
+    {
+        var template = ModifyOriginal((document, ns) => SystolicElement(document, ns).Add(Member(ns, "null_flavour", upper: 0)));
+        var builder = OriginalReading(out var reading, template);
+        builder.SetValue(reading, Parse(NullFlavourPath), Coded("253", "unknown"));
+
+        var result = builder.Finalize();
+
+        result.Composition.ShouldBeNull();
+        var issue = result.Issues.ShouldHaveSingleItem();
+        issue.Path.ShouldBe($"{OriginalEvent}/{NullFlavourPath}");
+        issue.Message.ShouldContain("prohibits");
+    }
+
+    [Theory]
+    [InlineData("local", "253", "defining_code/terminology_id/value")]
+    [InlineData("openehr", "999", "defining_code/code_string")]
+    [InlineData("openehr", "", "defining_code/code_string")]
+    [InlineData("openehr", "254", "defining_code/code_string")]
+    [InlineData(null, null, "defining_code")]
+    public void GivenNullFlavourOutsideTheOpenEhrNullFlavours_WhenWritten_ThenTheOffendingMemberIsReported(
+        string? terminology, string? code, string member)
+    {
+        var builder = OriginalReading(out var reading);
+        var flavour = new DvCodedText { Value = "flavour" };
+        if (terminology is not null)
+        {
+            flavour.DefiningCode = Code(terminology, code!);
+        }
+
+        builder.SetValue(reading, Parse(NullFlavourPath), flavour);
+
+        FailsAt(builder, $"{OriginalEvent}/{NullFlavourPath}/{member}");
+    }
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("component")]
+    [InlineData("preferred_term")]
+    public void GivenUndeclaredNullFlavour_WhenWrittenOutsideAWholeCodedFlavour_ThenItIsRefused(string form)
+    {
+        var builder = OriginalReading(out var reading);
+        switch (form)
+        {
+            case "text":
+                builder.SetValue(reading, Parse(NullFlavourPath), new DvText { Value = "unknown" });
+                break;
+            case "component":
+                builder.SetValue(reading, Parse(NullFlavourPath + "/defining_code/code_string"), "253");
+                break;
+            default:
+                var flavour = Coded("253", "unknown");
+                flavour.DefiningCode!.PreferredTerm = "unknown";
+                builder.SetValue(reading, Parse(NullFlavourPath), flavour);
+                break;
+        }
+
+        var result = builder.Finalize();
+
+        result.Composition.ShouldBeNull();
+        result.Issues.ShouldNotBeEmpty();
+        result.Issues.ShouldAllBe(issue => issue.Path.StartsWith($"{OriginalEvent}/{NullFlavourPath}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GivenUndeclaredNullFlavour_WhenWritingOtherOptionalMembers_ThenTheyAreStillRefused()
+    {
+        var builder = OriginalReading(out var reading);
+        builder.SetValue(reading, Parse($"{Systolic}/null_reason"), new DvText { Value = "not measured" });
+
+        FailsAt(builder, $"{OriginalEvent}/{Systolic}/null_reason");
+    }
+
+    [Theory]
     [InlineData("logical")]
     [InlineData("storage")]
     [InlineData("nested")]
@@ -977,6 +1172,31 @@ public class CompositionBuilderTests
     }
 
     [Fact]
+    public void GivenAContextFacility_WhenFinalizing_ThenEachCompositionGetsItsOwnCopy()
+    {
+        var facility = new PartyIdentified
+        {
+            Name = "Central Laboratory",
+            Identifiers = [new DvIdentifier { Id = "LAB-7" }],
+        };
+        var builder = new CompositionBuilder(Original, Context(Original) with { HealthCareFacility = facility });
+        SetOrigin(builder, OriginalObservation);
+        var reading = builder.Bind(Parse(OriginalEvent));
+        builder.SetValue(reading, Parse("time"), Time("2026-01-01T09:01:00Z"));
+        builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+
+        var first = Successful(builder).Context!.HealthCareFacility.ShouldNotBeNull();
+        first.Name.ShouldBe("Central Laboratory");
+        var identifier = first.Identifiers.ShouldNotBeNull().ShouldHaveSingleItem();
+        identifier.Id.ShouldBe("LAB-7");
+        identifier.Id = "changed";
+
+        facility.Identifiers.ShouldNotBeNull().ShouldHaveSingleItem().Id.ShouldBe("LAB-7");
+        Successful(builder).Context!.HealthCareFacility.ShouldNotBeNull()
+            .Identifiers.ShouldNotBeNull().ShouldHaveSingleItem().Id.ShouldBe("LAB-7");
+    }
+
+    [Fact]
     public void GivenPinnedBloodPressureWithoutPrecision_WhenValidatingBuilderResult_ThenBothQuantitiesPass()
     {
         var builder = PinnedReading(out var reading);
@@ -1223,6 +1443,21 @@ public class CompositionBuilderTests
     };
 
     private static ArchetypePath Parse(string path) => ArchetypePath.Parse(path).Path.ShouldNotBeNull();
+
+    private static void WriteSystolic(CompositionBuilder builder, OccurrenceHandle reading, bool wholeValue)
+    {
+        if (wholeValue)
+        {
+            builder.SetValue(reading, Parse($"{Systolic}/value"), Quantity(120));
+            return;
+        }
+
+        builder.SetValue(reading, Parse($"{Systolic}/value/magnitude"), 120d);
+        builder.SetValue(reading, Parse($"{Systolic}/value/units"), "mm[Hg]");
+    }
+
+    private static XElement SystolicElement(XDocument document, XNamespace ns) =>
+        document.Descendants(ns + "children").Single(node => (string?)node.Element(ns + "node_id") == "at0004");
 
     private static DvQuantity Quantity(double magnitude) => new() { Magnitude = magnitude, Units = "mm[Hg]" };
 

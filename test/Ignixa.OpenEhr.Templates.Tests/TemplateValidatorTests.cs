@@ -28,6 +28,25 @@ public class TemplateValidatorTests
         Validate(composition, template).ShouldContain(("/category/defining_code", "code-phrase"));
     }
 
+    [Theory]
+    [InlineData("nested/nested.opt", "nested.en.v1__full", true)]
+    [InlineData("validation/composition_evaluation_test.opt", "composition_evaluation_test__full", true)]
+    [InlineData("validation/clinical_content_validation.opt", "clinical_content_validation__full", false)]
+    public void GivenAParsedCnfOpt_WhenValidatingForTheFirstTime_ThenNoOptTextIsReprocessed(
+        string opt, string fixture, bool valid)
+    {
+        var template = Fixtures.Parse("valid_templates/" + opt);
+        var composition = CnfComposition(fixture);
+        var reads = new List<string>();
+
+        var findings = TemplateValidator.ValidateCore(composition, template, new(), null, CancellationToken.None,
+            observeOptText: reads.Add);
+
+        findings.All(issue => issue.LimitReason == TemplateValidationLimitReason.None).ShouldBeTrue();
+        (findings.Count == 0).ShouldBe(valid);
+        reads.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenCnfCompositionForUnknownTemplate_WhenValidating_ThenTemplateIdentityIsReported()
     {
@@ -105,6 +124,158 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenValidOverlappingAlternatives_WhenTheSharedMatchBudgetIsExhausted_ThenValidationStops()
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("both|first"), Branch("both"))));
+        var composition = Root();
+        composition.Content = [NamedSection("both"), NamedSection("first")];
+        TemplateValidator.Validate(composition, template).ShouldBeEmpty();
+
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = 43 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content[at0001][1]/name/value");
+        issue.Code.ShouldBe("unsupported-constraint");
+        issue.Message.ShouldBe("The template validation work budget was exceeded.");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenANestedRejection_WhenAnotherCandidateMatches_ThenNoDiagnosticTextIsNeeded(bool validFirst)
+    {
+        var rejected = ComplexObject("SECTION", "at0001", Attribute("name",
+            ComplexObject("DV_TEXT", "", Attribute("unknown", ""))));
+        var valid = ComplexObject("SECTION", "at0001");
+        var template = Fixtures.ParseXml(Template(validFirst ? Content(valid, rejected) : Content(rejected, valid)));
+        var composition = Root();
+        composition.Content = [NamedSection("one")];
+
+        var findings = TemplateValidator.ValidateCore(composition, template, new(), null, CancellationToken.None,
+            new DiagnosticBudget(DiagnosticBudget.Reserve));
+
+        findings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenFailedCandidates_WhenOnlyTheClosestFits_ThenItsFindingIsReported()
+    {
+        var first = ComplexObject("SECTION", "at0001", Attribute("first", "") + Attribute("second", ""));
+        var second = ComplexObject("SECTION", "at0001", Attribute("third", ""));
+        var template = Fixtures.ParseXml(Template(Content(first, second)));
+        var composition = Root();
+        composition.Content = [NamedSection("one")];
+        var expected = new TemplateValidationIssue("/content[at0001]/third", "unknown-attribute", "No such RM attribute exists on SECTION.");
+        int cost = expected.Path.Length + expected.Code.Length + expected.Message.Length;
+
+        var findings = TemplateValidator.ValidateCore(composition, template, new(), null, CancellationToken.None,
+            new DiagnosticBudget(DiagnosticBudget.Reserve + cost));
+
+        findings.ShouldBe([expected]);
+    }
+
+    [Fact]
+    public void GivenAPriorWarning_WhenWorkRunsOut_ThenOnlyThePositionedWorkFindingIsReported()
+    {
+        var template = Fixtures.ParseXml(Template(StrayElement("at0001") + Attribute("content", "")));
+        var warning = template.Issues.Single();
+        int cost = 1 + warning.Code.Length + $"OPT {warning.LineNumber}:{warning.LinePosition}: {warning.Message}".Length;
+
+        var findings = TemplateValidator.ValidateCore(Root(), template, new() { MaxWorkUnits = 1 }, null, CancellationToken.None,
+            new DiagnosticBudget(DiagnosticBudget.Reserve + cost));
+
+        var expected = new TemplateValidationIssue("/content", "unsupported-constraint", "The template validation work budget was exceeded.");
+        var issue = findings.ShouldHaveSingleItem();
+        issue.LimitReason.ShouldBe(TemplateValidationLimitReason.WorkBudgetExceeded);
+        issue.ShouldBe(expected);
+        issue.GetHashCode().ShouldBe(expected.GetHashCode());
+    }
+
+    [Theory]
+    [InlineData(88, true)]
+    [InlineData(89, false)]
+    public void GivenOnlyTheTerminalReserve_WhenTheWorkFindingIsAtItsBoundary_ThenTheWorkCodeIsPreserved(int nameLength, bool positioned)
+    {
+        string name = new('a', nameLength);
+        var template = Fixtures.ParseXml(Template(Attribute(name, "")));
+
+        var findings = TemplateValidator.ValidateCore(Root(), template, new() { MaxWorkUnits = 1 }, null, CancellationToken.None,
+            new DiagnosticBudget(DiagnosticBudget.Reserve));
+
+        findings.ShouldHaveSingleItem().LimitReason.ShouldBe(TemplateValidationLimitReason.WorkBudgetExceeded);
+        findings.ShouldBe([new TemplateValidationIssue(positioned ? "/" + name : "/", "unsupported-constraint",
+            "The template validation work budget was exceeded.")]);
+    }
+
+    [Fact]
+    public void GivenMatchingCollectionMembers_WhenOccurrenceAssignmentExhaustsTheBudget_ThenValidationStops()
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("both|first"), Branch("both"))));
+        var composition = Root();
+        composition.Content = [NamedSection("both"), NamedSection("first")];
+        TemplateValidator.Validate(composition, template).ShouldBeEmpty();
+
+        int need = WorkProbe.SmallestSufficientBudget(composition, template);
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = need - 1 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content");
+        issue.Code.ShouldBe("unsupported-constraint");
+    }
+
+    [Fact]
+    public void GivenAttributesWithoutAlternatives_WhenTheirVisitsExceedTheBudget_ThenValidationStops()
+    {
+        var template = Fixtures.ParseXml(Template(Attribute("name", "") + Attribute("content", "")));
+
+        int need = WorkProbe.SmallestSufficientBudget(Root(), template);
+        var issue = TemplateValidator.Validate(Root(), template, new() { MaxWorkUnits = need - 1 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content");
+        issue.Code.ShouldBe("unsupported-constraint");
+    }
+
+    [Fact]
+    public void GivenACollectionWithoutAlternatives_WhenItsSetupExceedsTheBudget_ThenValidationStops()
+    {
+        var template = Fixtures.ParseXml(Template(Attribute("content", "")));
+        var composition = Root();
+        composition.Content = [NamedSection("one"), NamedSection("two")];
+
+        int need = WorkProbe.SmallestSufficientBudget(composition, template);
+        var issue = TemplateValidator.Validate(composition, template, new() { MaxWorkUnits = need - 1 }).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content");
+        issue.Code.ShouldBe("unsupported-constraint");
+    }
+
+    [Fact]
+    public void GivenCanceledValidation_WhenValidating_ThenTheCancellationPropagates()
+    {
+        var template = Fixtures.ParseXml(Template());
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+
+        Should.Throw<OperationCanceledException>(() => TemplateValidator.Validate(Root(), template, new(), source.Token))
+            .CancellationToken.ShouldBe(source.Token);
+    }
+
+    [Fact]
+    public void GivenAWorkBudgetSharedByTwoValidations_WhenTheirCombinedWorkExceedsIt_ThenTheSecondStops()
+    {
+        var template = Fixtures.ParseXml(Template(Attribute("name", "") + Attribute("content", "")));
+        int need = WorkProbe.SmallestSufficientBudget(Root(), template);
+        var options = new TemplateValidationOptions { MaxWorkUnits = need };
+        var sharedBudget = new TemplateValidationWorkBudget(2 * need - 1);
+
+        TemplateValidator.Validate(sharedBudget, Root(), template, options).ShouldBeEmpty();
+        var issue = TemplateValidator.Validate(sharedBudget, Root(), template, options).ShouldHaveSingleItem();
+
+        issue.Path.ShouldBe("/content");
+        issue.Code.ShouldBe("unsupported-constraint");
+        issue.LimitReason.ShouldBe(TemplateValidationLimitReason.WorkBudgetExceeded);
+        TemplateValidator.Validate(Root(), template, options).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenPresentEmptyCollection_WhenBelowCardinality_ThenItIsNotTreatedAsAbsent()
     {
         var template = Fixtures.ParseXml(Template(Content(Branch("first"))));
@@ -162,7 +333,7 @@ public class TemplateValidatorTests
             ArchetypeDetails = new Archetyped { ArchetypeId = new ArchetypeId { Value = id }, RmVersion = "1.1.0" },
         }];
 
-        var issues = Validate(composition, template);
+        var issues = ValidateWithoutOptText(composition, template);
         if (issue is null)
         {
             issues.ShouldBeEmpty();
@@ -211,9 +382,35 @@ public class TemplateValidatorTests
         var useSite = new Section { ArchetypeNodeId = "at0002", Name = new DvText { Value = "allowed" } };
         composition.Content = [useSite];
 
-        Validate(composition, template).ShouldBeEmpty();
+        ValidateWithoutOptText(composition, template).ShouldBeEmpty();
         useSite.Name.Value = "not allowed";
-        Validate(composition, template).ShouldBe([("/content[at0002]/name/value", "primitive")]);
+        ValidateWithoutOptText(composition, template).ShouldBe([("/content[at0002]/name/value", "primitive")]);
+    }
+
+    [Theory]
+    [InlineData("UNKNOWN_SECTION", null)]
+    [InlineData("UNKNOWN_SECTIOM", "internal-reference")]
+    public void GivenAnUnregisteredReferenceType_WhenCheckingItsTarget_ThenOnlyTheExactTypeNameMatches(
+        string referenceType, string? issueCode)
+    {
+        var reference = $"""
+            <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>{referenceType}</rm_type_name>
+            {Occurrences("0", "1")}<node_id>at0002</node_id><target_path>/content[ at0001 ]</target_path></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(ComplexObject("UNKNOWN_SECTION", "at0001"), reference)));
+        var composition = Root();
+        composition.Content = null;
+
+        var findings = TemplateValidator.Validate(composition, template);
+
+        if (issueCode is null)
+        {
+            findings.ShouldBeEmpty();
+        }
+        else
+        {
+            findings.ShouldHaveSingleItem().Code.ShouldBe(issueCode);
+        }
     }
 
     [Fact]
@@ -230,6 +427,65 @@ public class TemplateValidatorTests
 
         composition.Content = [NamedSection("one")];
         Validate(composition, template).ShouldBe([("/content[at0002]", "internal-reference")]);
+    }
+
+    [Fact]
+    public void GivenAReferenceInAbsentContent_WhenLookupExceedsTheSharedBudget_ThenPreflightStops()
+    {
+        var reference = $"""
+            <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>SECTION</rm_type_name>
+            {Occurrences("0", "1")}<node_id>at0002</node_id><target_path>/content[at0001]</target_path></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(ComplexObject("SECTION", "at0001"), reference)));
+        var composition = Root();
+        TemplateValidator.Validate(composition, template).ShouldBeEmpty();
+
+        var issue = TemplateValidator.Validate(new TemplateValidationWorkBudget(6), composition, template, new()).ShouldHaveSingleItem();
+
+        (issue.Path, issue.Code).ShouldBe(("/content[at0002]", "unsupported-constraint"));
+    }
+
+    [Fact]
+    public void GivenSelectedAttributeWithReference_WhenDescending_ThenTargetLookupUsesTheCallerBudget()
+    {
+        var reference = $"""
+            <children xsi:type="ARCHETYPE_INTERNAL_REF"><rm_type_name>SECTION</rm_type_name>
+            {Occurrences("0", "1")}<node_id>at0002</node_id><target_path>/content[at0001]</target_path></children>
+            """;
+        var template = Fixtures.ParseXml(Template(Content(ComplexObject("SECTION", "at0001"), reference)));
+        var debits = new List<long>();
+        var reads = new List<string>();
+
+        var descent = TemplateConstraintResolver.Children(
+            TemplateNode.Root(template), template.Definition.Children.Single(), debits.Add, reads.Add);
+
+        descent.Issue.ShouldBeNull();
+        descent.Nodes.Count.ShouldBe(2);
+        debits.ShouldContain(16L);
+        reads.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenASelectedAttribute_WhenUnrelatedDeclarationsAreAdded_ThenDescentHasTheSameCost()
+    {
+        var selected = Content(ComplexObject("SECTION", "at0001"));
+        var unrelated = string.Concat(Enumerable.Repeat(Attribute("context", ""), 8));
+
+        var narrow = Descend(selected);
+        var wide = Descend(unrelated + selected);
+
+        narrow.ShouldBeGreaterThan(0);
+        wide.ShouldBe(narrow);
+
+        static long Descend(string definition)
+        {
+            var template = Fixtures.ParseXml(Template(definition));
+            var attribute = template.Definition.Children.Single(a => a.RmAttributeName == "content");
+            long work = 0;
+            var descent = TemplateConstraintResolver.Children(TemplateNode.Root(template), attribute, units => work += units);
+            descent.Nodes.ShouldHaveSingleItem().NodeId.ShouldBe("at0001");
+            return work;
+        }
     }
 
     [Fact]
@@ -474,4 +730,13 @@ public class TemplateValidatorTests
 
     private static IEnumerable<(string Path, string Code)> Validate(Composition composition, OperationalTemplate template) =>
         TemplateValidator.Validate(composition, template).Select(issue => (issue.Path, issue.Code));
+
+    private static IEnumerable<(string Path, string Code)> ValidateWithoutOptText(Composition composition, OperationalTemplate template)
+    {
+        var reads = new List<string>();
+        var findings = TemplateValidator.ValidateCore(composition, template, new(), null, CancellationToken.None,
+            observeOptText: reads.Add);
+        reads.ShouldBeEmpty();
+        return findings.Select(issue => (issue.Path, issue.Code));
+    }
 }

@@ -26,6 +26,21 @@ public class TemplateConstraintResolverTests
     private static readonly CObject SecondObservation = Child(Child(Scoped.Definition, "content", 0), "items", 1);
 
     [Fact]
+    public void GivenSeparateDeclarationsOfOneAttribute_WhenBuilderLooksThemUpTwice_ThenItReusesThemInOrder()
+    {
+        var template = Parse(
+            Attribute("content", Object("SECTION", "at0001")),
+            Attribute("context", Object("EVENT_CONTEXT", "at0003")),
+            Attribute("content", Object("SECTION", "at0002")));
+        var root = TemplateNode.Root(template);
+
+        var declarations = CompositionPlan.Declarations(root, "content");
+        CompositionPlan.Declarations(root, "content").ShouldBeSameAs(declarations);
+        declarations.Select(a => a.Children.Single().NodeId).ShouldBe(["at0001", "at0002"]);
+        TemplateConstraintResolver.Children(root, "content", null).Nodes.Select(n => n.NodeId).ShouldBe(["at0001", "at0002"]);
+    }
+
+    [Fact]
     public void GivenAnonymousRefInTheSecondInstanceOfAnArchetype_WhenDescendingToIt_ThenTheTargetComesFromThatInstance()
     {
         var node = Descend(SecondInstance(), ("data", "at0001"), ("events", "at0006"), ("data", "at0003")).Nodes.ShouldHaveSingleItem();

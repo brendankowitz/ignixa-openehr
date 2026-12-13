@@ -1,0 +1,29 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.FhirConnect.Writing;
+
+/// <summary>Why a path could not be resolved: a <see cref="FhirConnectIssueCodes"/> value and a message.</summary>
+internal readonly record struct WriteFailure(string Code, string Message)
+{
+    public static WriteFailure Path(string message) => new(FhirConnectIssueCodes.FhirPath, message);
+
+    public static WriteFailure Schema(string message) => new(FhirConnectIssueCodes.FhirSchema, message);
+
+    public static WriteFailure Conflict(string message) => new(FhirConnectIssueCodes.FhirConflict, message);
+
+    public static WriteFailure InvalidValue(string message) => new(FhirConnectIssueCodes.InvalidValue, message);
+
+    public static WriteFailure ResourceWithheld => new(FhirConnectIssueCodes.ResourceWithheld, "security label could not be written; resource withheld");
+
+    public static WriteFailure OmittedReference => new(FhirConnectIssueCodes.UnresolvedReference, "local Reference has no unambiguous emitted target; the entire Reference was omitted");
+
+    /// <summary>Gets the reason every xhtml (Narrative.div) write is refused in v0.1.</summary>
+    public static string NarrativeUnsupportedMessage => "narrative (xhtml) is not supported in v0.1, so it is not written";
+
+    /// <summary>Returns the issue positioned at <paramref name="origin"/>, its message prefixed with the origin's label and attributed to its mapping and openEHR path.</summary>
+    public FhirConnectIssue ToIssue(FhirConnectIssueSeverity severity, FhirWriteOrigin origin, string fhirPath) =>
+        new(severity, Code, $"{origin.Label}: {Message}", origin.Location.File, origin.Location.Line, origin.Location.Column, string.Empty, FhirPath: fhirPath, OpenEhrPath: origin.OpenEhrPath, MappingName: origin.MappingName);
+}

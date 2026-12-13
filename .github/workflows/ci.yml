@@ -4,6 +4,9 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -32,8 +35,8 @@ jobs:
       - name: Build (warnings are errors)
         run: dotnet build All.slnx --configuration Release --no-restore -warnaserror
 
-      # Integration and E2E suites need external infrastructure (SQL Server, containers) and run in
-      # their own jobs once those suites exist.
+      # Integration tests run in the sqlserver-integration job; E2E suites need a full running stack
+      # and run in their own job once those suites exist.
       - name: Unit tests (exclude Integration and E2E)
         run: >
           dotnet test All.slnx --configuration Release --no-build
@@ -48,3 +51,11 @@ jobs:
           path: '**/test-results.trx'
           if-no-files-found: ignore
           retention-days: 30
+
+  # SQL Server integration tests: reusable workflow, skipped with a notice (no service container) until
+  # the test project exists. Needs no secrets.
+  sqlserver-integration:
+    name: SQL Server Integration
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sqlserver-integration.yml

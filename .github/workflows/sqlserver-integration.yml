@@ -1,0 +1,81 @@
+name: SQL Server Integration
+
+# Reusable workflow, called by ci.yml (push to main) and pr-build.yml (pull requests to main).
+# Needs no secrets. The SQL Server service container is only provisioned when the test project exists.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: Check SQL Server test project
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      project-exists: ${{ steps.check.outputs.exists }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Check test project exists
+        id: check
+        shell: bash
+        env:
+          TEST_PROJECT: test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj
+        run: |
+          if [ -f "$TEST_PROJECT" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping SQL Server integration tests because $TEST_PROJECT does not exist yet."
+          fi
+
+  sqlserver-integration:
+    name: SQL Server Integration Tests
+    needs: guard
+    if: ${{ needs.guard.outputs.project-exists == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_PID: Developer
+          # Intentionally public, ephemeral test-fixture password for a throwaway container that is
+          # only reachable from this runner (published on loopback only). It is not a real credential.
+          # Keep it identical to the Password in the connection string of the test step below.
+          MSSQL_SA_PASSWORD: Ignixa_Fixture_Pwd_1!
+        ports:
+          - '127.0.0.1:1433:1433'
+        # $MSSQL_SA_PASSWORD is expanded by the shell inside the container, not by the runner.
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P $MSSQL_SA_PASSWORD -Q 'SELECT 1' -b"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-start-period 20s
+          --health-retries 12
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: SQL Server integration tests
+        env:
+          IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION: Server=127.0.0.1,1433;Database=master;User ID=sa;Password=Ignixa_Fixture_Pwd_1!;Encrypt=True;TrustServerCertificate=True
+        run: >
+          dotnet test test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj
+          --configuration Release --filter Category=Integration

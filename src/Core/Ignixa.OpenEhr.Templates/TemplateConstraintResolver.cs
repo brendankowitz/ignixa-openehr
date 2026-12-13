@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics.CodeAnalysis;
-using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Templates;
 
@@ -38,7 +37,7 @@ internal static class TemplateConstraintResolver
     public const int MaxHops = 32;
 
     // Preserve the target-path limit from the original Paths resolver, not a limit on FindByPath.
-    private const int MaxTargetPathLength = 4096;
+    internal const int MaxTargetPathLength = 4096;
 
     /// <summary>
     /// The children of <paramref name="parent"/>'s effective constraint under <paramref name="attribute"/>,
@@ -49,13 +48,15 @@ internal static class TemplateConstraintResolver
     /// An attribute the constraint does not mention has no children.
     /// </summary>
     public static TemplateDescent Children(TemplateNode parent, string attribute, string? nodeId) =>
-        Children(parent, attribute, nodeId, resolution: null, reentered: null);
+        Children(parent, parent.Effective.FindAttributes(attribute), nodeId, resolution: null, reentered: null);
 
-    public static TemplateDescent Children(TemplateNode parent, CAttribute attribute) =>
-        Children(parent, attribute.RmAttributeName, nodeId: null, resolution: null, reentered: null, attribute);
+    public static TemplateDescent Children(
+        TemplateNode parent, CAttribute attribute, Action<long> spendWork, Action<string>? observeOptText = null) =>
+        Children(parent, [attribute], nodeId: null, resolution: null, reentered: null, spendWork, observeOptText);
 
-    internal static TemplateReferenceIssue? CheckReference(ArchetypeInternalRef reference, CArchetypeRoot scope) =>
-        TryResolve(reference, scope, new Resolution(), out _, out var issue) ? null : issue;
+    internal static TemplateReferenceIssue? CheckReference(
+        ArchetypeInternalRef reference, CArchetypeRoot scope, Action<long> spendWork, Action<string>? observeOptText = null) =>
+        TryResolve(reference, scope, new Resolution(spendWork, observeOptText), out _, out var issue) ? null : issue;
 
     /// <param name="resolution">
     /// The reference resolution this step belongs to, which keeps the step inside the archetype instance;
@@ -68,28 +69,27 @@ internal static class TemplateConstraintResolver
     /// </param>
     private static TemplateDescent Children(
         TemplateNode parent,
-        string attribute,
+        IReadOnlyList<CAttribute> constraints,
         string? nodeId,
         Resolution? resolution,
         List<ArchetypeInternalRef>? reentered,
-        CAttribute? selected = null)
+        Action<long>? spendWork = null,
+        Action<string>? observeOptText = null)
     {
+        spendWork ??= resolution?.SpendWork;
         var nodes = new List<TemplateNode>();
-        foreach (var constraint in parent.Effective.Children)
+        foreach (var constraint in constraints)
         {
-            if (selected is null ? constraint.RmAttributeName != attribute : !ReferenceEquals(constraint, selected))
-            {
-                continue;
-            }
-
+            spendWork?.Invoke(1);
             foreach (var child in constraint.Children)
             {
+                spendWork?.Invoke(1);
                 TemplateNode node;
                 if (child is ArchetypeInternalRef reference)
                 {
                     if (nodeId is not null
-                        && (resolution is null ? reference.NodeId : ProspectiveNodeId(reference)) is { } prospectiveId
-                        && !string.Equals(prospectiveId, nodeId, StringComparison.Ordinal))
+                        && (resolution is null ? reference.NodeId : ProspectiveNodeId(reference, resolution)) is { } prospectiveId
+                        && !MatchesKey(prospectiveId, nodeId, resolution))
                     {
                         continue;
                     }
@@ -101,7 +101,7 @@ internal static class TemplateConstraintResolver
                         continue;
                     }
 
-                    if (!TryResolve(reference, parent.Archetype, resolution ?? new Resolution(), out var resolved, out var issue))
+                    if (!TryResolve(reference, parent.Archetype, resolution ?? new Resolution(spendWork, observeOptText), out var resolved, out var issue))
                     {
                         return TemplateDescent.Failure(issue);
                     }
@@ -117,7 +117,7 @@ internal static class TemplateConstraintResolver
                     node = TemplateNode.Direct(child, parent.Archetype);
                 }
 
-                if (nodeId is null || string.Equals(node.NodeId, nodeId, StringComparison.Ordinal))
+                if (nodeId is null || MatchesKey(node.NodeId, nodeId, resolution))
                 {
                     nodes.Add(node);
                 }
@@ -135,6 +135,7 @@ internal static class TemplateConstraintResolver
         [NotNullWhen(false)] out TemplateReferenceIssue? issue)
     {
         node = null;
+        resolution.SpendWork?.Invoke(1);
         resolution.Active.Add((reference, scope));
         try
         {
@@ -144,7 +145,7 @@ internal static class TemplateConstraintResolver
                 return false;
             }
 
-            if (!TryParseTargetPath(reference, out var path))
+            if (!TryGetTargetPath(reference, resolution, out var path))
             {
                 issue = Issue(TemplateReferenceIssueKind.InvalidTargetPath, reference, scope,
                     $"the target must be an absolute path of attribute and node-id steps up to {MaxTargetPathLength} characters");
@@ -154,8 +155,9 @@ internal static class TemplateConstraintResolver
             var target = TemplateNode.Direct(scope, scope);
             foreach (var (name, predicate, end) in path)
             {
+                resolution.SpendWork?.Invoke(1);
                 var reentered = new List<ArchetypeInternalRef>();
-                var descent = Children(target, name, predicate, resolution, reentered);
+                var descent = Children(target, target.Effective.FindAttributesByKey(name), predicate, resolution, reentered);
                 if (descent.Issue is not null)
                 {
                     issue = descent.Issue;
@@ -165,7 +167,7 @@ internal static class TemplateConstraintResolver
                 var candidates = descent.Nodes.Count + reentered.Count;
                 if (candidates != 1)
                 {
-                    var prefix = reference.TargetPath[..end];
+                    var prefix = reference.TargetPath.AsMemory(0, end);
                     issue = candidates == 0
                         ? Issue(TemplateReferenceIssueKind.MissingTarget, reference, scope, $"no constraint is at '{prefix}'")
                         : Issue(TemplateReferenceIssueKind.AmbiguousTarget, reference, scope, $"{candidates} constraints are at '{prefix}'");
@@ -181,7 +183,7 @@ internal static class TemplateConstraintResolver
                 target = descent.Nodes[0];
             }
 
-            if (!Conforms(target.Effective.RmTypeName, reference.RmTypeName))
+            if (!Conforms(target.Effective, reference))
             {
                 issue = Issue(TemplateReferenceIssueKind.IncompatibleTarget, reference, scope, $"the target is a {target.Effective.RmTypeName}");
                 return false;
@@ -197,14 +199,18 @@ internal static class TemplateConstraintResolver
         }
     }
 
-    // The id the reference has once resolved (TemplateNode.Reference); null when that depends on the target.
-    private static string? ProspectiveNodeId(ArchetypeInternalRef reference) =>
-        reference.NodeId
-        ?? (TryParseTargetPath(reference, out var path) && path.Count != 0 ? path[^1].Predicate : null);
+    private static bool MatchesKey(string? candidate, string key, Resolution? resolution) =>
+        resolution is null ? string.Equals(candidate, key, StringComparison.Ordinal) : ReferenceEquals(candidate, key);
 
-    private static bool TryParseTargetPath(
+    // The id the reference has once resolved (TemplateNode.Reference); null when that depends on the target.
+    private static string? ProspectiveNodeId(ArchetypeInternalRef reference, Resolution resolution) =>
+        reference.NodeId
+        ?? (TryGetTargetPath(reference, resolution, out var path) && path.Count != 0 ? path[^1].Predicate : null);
+
+    private static bool TryGetTargetPath(
         ArchetypeInternalRef reference,
-        [NotNullWhen(true)] out List<(string Name, string? Predicate, int End)>? path)
+        Resolution resolution,
+        [NotNullWhen(true)] out IReadOnlyList<(string Name, string? Predicate, int End)>? path)
     {
         if (reference.TargetPath.Length > MaxTargetPathLength)
         {
@@ -212,39 +218,51 @@ internal static class TemplateConstraintResolver
             return false;
         }
 
+        // Preserve the established validation budget for this lookup, including malformed short paths.
+        resolution.SpendWork?.Invoke(reference.TargetPath.Length);
+        path = reference.TargetSegments;
+        return path is not null;
+    }
+
+    internal static IReadOnlyList<(string Name, string? Predicate, int End)>? PrepareTargetPath(
+        string targetPath, Action<string>? observeOptText = null)
+    {
+        if (targetPath.Length > MaxTargetPathLength)
+        {
+            return null;
+        }
+
         try
         {
-            path = OperationalTemplate.Segments(reference.TargetPath, reference: true);
-            return true;
+            observeOptText?.Invoke(targetPath);
+            return OperationalTemplate.Segments(targetPath, reference: true);
         }
         catch (Exception exception) when (exception is FormatException or ArgumentException)
         {
-            path = null;
-            return false;
+            return null;
         }
     }
 
     // Generic arguments conform covariantly (DV_INTERVAL<DV_QUANTITY> for DV_INTERVAL<DV_ORDERED>). A type the
-    // registry does not know (the template parser does not check RM names) conforms only to itself.
-    private static bool Conforms(string targetType, string referenceType) =>
-        RmTypeRegistry.TryGet(targetType, out var info)
-            ? RmTypeConformance.ConformsTo(info, referenceType)
-            : string.Equals(targetType, referenceType, StringComparison.Ordinal);
+    // registry does not know conforms only to the same spelling. The parser shares equal names within an OPT.
+    private static bool Conforms(CObject target, ArchetypeInternalRef reference) =>
+        target.ValidationType.Registered is { } info
+            ? reference.ValidationType.Accepts(info)
+            : ReferenceEquals(target.RmTypeName, reference.RmTypeName);
 
-    private static TemplateReferenceIssue Issue(TemplateReferenceIssueKind kind, ArchetypeInternalRef reference, CArchetypeRoot scope, string detail) =>
-        new(
-            kind,
-            reference,
-            $"ARCHETYPE_INTERNAL_REF {reference.RmTypeName} {reference.NodeId ?? "without node id"} to " +
-            (reference.TargetPath.Length <= MaxTargetPathLength ? $"'{reference.TargetPath}' " : "(overlong target path) ") +
-            $"in {scope.ArchetypeId}: {detail}.");
+    private static TemplateReferenceIssue Issue(TemplateReferenceIssueKind kind, ArchetypeInternalRef reference, CArchetypeRoot scope, DiagnosticText detail) =>
+        new(kind, reference, scope, detail);
 
     /// <summary>
     /// One top-level reference resolution: how many references it has followed, and the references still being
     /// resolved, keyed by archetype instance so that re-entry is judged per instance.
     /// </summary>
-    private sealed class Resolution
+    private sealed class Resolution(Action<long>? spendWork, Action<string>? observeOptText)
     {
+        public Action<long>? SpendWork { get; } = spendWork;
+
+        public Action<string>? ObserveOptText { get; } = observeOptText;
+
         public HashSet<(ArchetypeInternalRef Reference, CArchetypeRoot Scope)> Active { get; } = [];
 
         public int Hops { get; set; }

@@ -1,0 +1,43 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Data;
+using Microsoft.Data.SqlClient;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer;
+
+/// <summary>
+/// Typed parameters matching the storage column types, so SQL Server never infers a type from a value: text is
+/// <c>nvarchar(max)</c> (the key strings are unbounded and hashed as written) and instants are UTC <c>datetime2(7)</c>.
+/// </summary>
+internal static class SqlParameters
+{
+    /// <summary>An <c>nvarchar(max)</c> parameter; null is bound as SQL NULL.</summary>
+    public static SqlParameter NVarCharMax(string name, string? value) =>
+        new(name, SqlDbType.NVarChar, -1) { Value = (object?)value ?? DBNull.Value };
+
+    /// <summary>
+    /// A <c>datetime2(7)</c> parameter holding the UTC instant of <paramref name="value"/>. The tick precision equals
+    /// <see cref="DateTimeOffset"/>'s, so the instant round-trips exactly; the original offset is not kept.
+    /// </summary>
+    public static SqlParameter DateTime2Utc(string name, DateTimeOffset value) =>
+        new(name, SqlDbType.DateTime2) { Scale = 7, Value = value.UtcDateTime };
+
+    /// <summary>A <c>uniqueidentifier</c> parameter.</summary>
+    public static SqlParameter UniqueIdentifier(string name, Guid value) =>
+        new(name, SqlDbType.UniqueIdentifier) { Value = value };
+
+    /// <summary>An <c>int</c> parameter.</summary>
+    public static SqlParameter Int(string name, int value) =>
+        new(name, SqlDbType.Int) { Value = value };
+
+    /// <summary>A <c>bigint</c> parameter.</summary>
+    public static SqlParameter BigInt(string name, long value) =>
+        new(name, SqlDbType.BigInt) { Value = value };
+
+    /// <summary>A <c>tinyint</c> parameter.</summary>
+    public static SqlParameter TinyInt(string name, byte value) =>
+        new(name, SqlDbType.TinyInt) { Value = value };
+}

@@ -3,7 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
+using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Templates;
 
@@ -13,9 +15,14 @@ namespace Ignixa.OpenEhr.Templates;
 [SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "Mirrors the AOM 1.4 class C_ATTRIBUTE.")]
 public sealed class CAttribute
 {
+    private static readonly FrozenDictionary<string, string> KnownNames = RmTypeRegistry.All
+        .SelectMany(type => type.Attributes).Select(attribute => attribute.Name).Distinct(StringComparer.Ordinal)
+        .ToFrozenDictionary(name => name, StringComparer.Ordinal);
+
     internal CAttribute(string rmAttributeName, Interval<int> existence, Cardinality? cardinality, bool? matchNegated, IReadOnlyList<CObject> children)
     {
         RmAttributeName = rmAttributeName;
+        ValidationName = KnownNames.GetValueOrDefault(rmAttributeName);
         Existence = existence;
         Cardinality = cardinality;
         MatchNegated = matchNegated;
@@ -24,6 +31,8 @@ public sealed class CAttribute
 
     /// <summary>Gets the RM attribute name, such as <c>items</c> or <c>value</c>.</summary>
     public string RmAttributeName { get; }
+
+    internal string? ValidationName { get; }
 
     /// <summary>Gets whether the attribute must be present (0..0, 0..1 or 1..1).</summary>
     public Interval<int> Existence { get; }
