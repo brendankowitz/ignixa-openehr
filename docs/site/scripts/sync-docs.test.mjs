@@ -186,14 +186,14 @@ describe('listSyncedSources', () => {
     ['a listed README', 'src/L/README.md', [{ source: 'src/L/README.md', route: 'reference/l' }]],
     ['a doc', 'docs/guides/sub/g.md', []],
   ]) {
-    it(`rejects ${label} that git tracks but that resolves outside the repository through a link`, async (t) => {
+    it(`rejects ${label} that git tracks but that resolves outside the repository through a linked directory`, async (t) => {
       const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', rel]);
       const outside = await linkOutside(repoRoot, rel, t);
       try {
         if (outside !== undefined) {
           await assert.rejects(
             listSyncedSources(repoRoot, references),
-            (error) => error.message.startsWith(`${rel}: `) && /outside the repository/.test(error.message),
+            (error) => error.message.startsWith(`${rel}: `) && error.message.includes(`"${path.posix.dirname(rel)}"`) && /symbolic link or junction/.test(error.message),
           );
         }
       } finally {
@@ -204,6 +204,42 @@ describe('listSyncedSources', () => {
       }
     });
   }
+
+  // Git records docs/guides/sub/x.md, but the working tree reaches it through a junction to an untracked directory
+  // inside the checkout, so following the link would publish untracked content that stays inside the repository.
+  it('rejects a tracked doc whose ancestor directory is a junction to an untracked directory inside the repository', async (t) => {
+    const rel = 'docs/guides/sub/x.md';
+    const repoRoot = await trackedRepo(['docs/adr/a.md', 'docs/guides/y.md', rel]);
+    try {
+      await write(repoRoot, 'drafts/sub/x.md', '# Untracked draft\n');
+      await rm(path.join(repoRoot, 'docs', 'guides', 'sub'), { recursive: true, force: true });
+      if (await tryLink(path.join(repoRoot, 'drafts', 'sub'), path.join(repoRoot, 'docs', 'guides', 'sub'), t)) {
+        assert.ok(execFileSync('git', ['-C', repoRoot, 'ls-files', '--', rel], { encoding: 'utf8' }).includes(rel), 'git still lists the source');
+        await assert.rejects(
+          listSyncedSources(repoRoot, []),
+          (error) => error.message.startsWith(`${rel}: `) && error.message.includes('"docs/guides/sub"') && /symbolic link or junction/.test(error.message),
+        );
+      }
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  // Only the components below the repository root are checked, so a checkout reached through a link still syncs.
+  it('accepts a repository root that is itself reached through a junction', async (t) => {
+    const repoRoot = await trackedRepo(['docs/adr/a.md', 'docs/guides/y.md']);
+    const parent = await mkdtemp(path.join(tmpdir(), 'sync-docs-root-link-'));
+    const linkedRoot = path.join(parent, 'repo');
+    try {
+      if (await tryLink(repoRoot, linkedRoot, t)) {
+        const sources = await listSyncedSources(linkedRoot, []);
+        assert.deepEqual(sources.map((s) => s.file), [path.join(linkedRoot, 'docs', 'adr', 'a.md'), path.join(linkedRoot, 'docs', 'guides', 'y.md')]);
+      }
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
 
   // A tracked symlink to an untracked draft would publish locally and fail in a clean checkout, so the source itself
   // must not be a link, even when its target is a file inside the repository.

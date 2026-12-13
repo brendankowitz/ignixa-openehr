@@ -437,31 +437,32 @@ function assertReferenceList(references) {
 }
 
 /**
- * The absolute path of the tracked source `repoRelativePath`, once it is known to be a regular file in the working tree
- * (not itself a symlink, which could publish an untracked target) that, links above it resolved, lies inside the
- * repository: a junction above it could otherwise publish a file from outside the checkout.
- * @param {string} realRepoRoot the real path of the repository root
+ * The absolute path of the tracked source `repoRelativePath`, once it is known to be a regular file reached from the
+ * repository root without following any link. Git looks the source up by its path, so a symlink or junction at any
+ * component (the file or a directory above it) could publish content git does not track, inside or outside the
+ * checkout. The repository root itself may be a link; only the components below it are checked.
  * @param {string} role what the source is, for messages, e.g. `listed in the README list for reference/rm`
  */
-async function workingTreeFile(repoRoot, realRepoRoot, repoRelativePath, role) {
-  const file = path.join(repoRoot, ...repoRelativePath.split('/'));
-  let real;
-  try {
-    if ((await lstat(file)).isSymbolicLink()) {
-      throw new Error(`${repoRelativePath}: ${role}, but it is a symbolic link; a link could publish a file git does not track, so replace it with the real file`);
+async function workingTreeFile(repoRoot, repoRelativePath, role) {
+  const components = repoRelativePath.split('/');
+  let file = repoRoot;
+  let stats;
+  for (const [index, component] of components.entries()) {
+    file = path.join(file, component);
+    try {
+      stats = await lstat(file);
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        throw new Error(`${repoRelativePath}: ${role}, but it does not exist in the working tree, although git tracks it; restore it, or remove it with git rm`);
+      }
+      throw error;
     }
-    real = await realpath(file);
-  } catch (error) {
-    if (error.code === 'ENOENT') {
-      throw new Error(`${repoRelativePath}: ${role}, but it does not exist in the working tree, although git tracks it; restore it, or remove it with git rm`);
+    if (stats.isSymbolicLink()) {
+      const linked = components.slice(0, index + 1).join('/');
+      throw new Error(`${repoRelativePath}: ${role}, but its path component "${linked}" is a symbolic link or junction; a link could publish files git does not track, so replace "${linked}" with the real ${index === components.length - 1 ? 'file' : 'directory'}`);
     }
-    throw error;
   }
-  const fromRoot = path.relative(realRepoRoot, real);
-  if (fromRoot.split(path.sep)[0] === '..' || path.isAbsolute(fromRoot)) {
-    throw new Error(`${repoRelativePath}: ${role}, but it resolves to "${real}", outside the repository "${realRepoRoot}"; the sync publishes only files inside the checkout`);
-  }
-  if (!(await stat(real)).isFile()) {
+  if (!stats.isFile()) {
     throw new Error(`${repoRelativePath}: ${role}, but it is not a file`);
   }
   return file;
@@ -476,8 +477,9 @@ async function workingTreeFile(repoRoot, realRepoRoot, repoRelativePath, role) {
  *   posix repo-relative path, absolute file path, kind, generated path under the content root and site route
  * @throws {Error} naming the source root if docs/adr or docs/guides is missing, not a directory or has no tracked
  *   file; naming the README if the list is malformed or a listed README is not tracked by git (exact case); naming
- *   the source if a tracked source is missing from the working tree or resolves outside the repository; or if git
- *   cannot list the tracked files
+ *   the source if a tracked source is missing from the working tree or is not a file; naming the source and the
+ *   linked component if any component of its path below the repository root is a symbolic link or junction; or if
+ *   git cannot list the tracked files
  */
 export async function listSyncedSources(repoRoot, references = REFERENCE_READMES) {
   return collectSources(repoRoot, references, listTrackedPaths(repoRoot));
@@ -489,11 +491,10 @@ async function collectSources(repoRoot, references, tracked) {
   for (const dir of SOURCE_DIRS) {
     await assertSourceRoot(repoRoot, dir, tracked);
   }
-  const realRepoRoot = await realpath(repoRoot);
   const sources = [];
   const docs = [...tracked.files].filter((file) => /\.md$/i.test(file) && SOURCE_DIRS.some((dir) => file.startsWith(`docs/${dir}/`)));
   for (const repoRelativePath of docs) {
-    const file = await workingTreeFile(repoRoot, realRepoRoot, repoRelativePath, 'a synced doc');
+    const file = await workingTreeFile(repoRoot, repoRelativePath, 'a synced doc');
     sources.push({ repoRelativePath, file, kind: 'doc', output: repoRelativePath.replace(/^docs\//, ''), route: routeFor(repoRelativePath) });
   }
   for (const { source, route } of references) {
@@ -501,7 +502,7 @@ async function collectSources(repoRoot, references, tracked) {
     if (!tracked.files.has(source)) {
       throw new Error(`${source}: ${role}, but it is not tracked by git (paths match exactly, case included); fix the path, git add the README or remove it from REFERENCE_READMES in scripts/sync-docs.mjs`);
     }
-    const file = await workingTreeFile(repoRoot, realRepoRoot, source, role);
+    const file = await workingTreeFile(repoRoot, source, role);
     const output = `${route}.md`;
     sources.push({ repoRelativePath: source, file, kind: 'reference', output, route: routeForOutput(output) });
   }
@@ -566,7 +567,7 @@ function listTrackedPaths(repoRoot) {
  *   `references` is the README list; REFERENCE_READMES unless a test overrides it
  * @returns the synced files with their title and site route, sorted by repo-relative path
  * @throws {Error} if a source root or listed README is missing, a source root has no tracked file, a listed README is
- *   not tracked by git or its path is not canonical, a tracked source resolves outside the repository, a source name
+ *   not tracked by git or its path is not canonical, a tracked source is reached through a link, a source name
  *   or README route is not canonical, two pages share a route, git cannot list the tracked files, or a generated
  *   directory, or any directory above it inside the site, is a link
  */
