@@ -127,6 +127,36 @@ public class SourceSubjectTests
         ]);
     }
 
+    [Theory]
+    [InlineData("""{"reference":"Patient/q"}""")]
+    [InlineData("""{"reference":"Patient/q/_history/1"}""")]
+    public void GivenASubjectThatResolvesThroughAUuidFullUrl_WhenAnotherNamesAnIdentityNotInTheBundle_ThenTheLiteralsStillConflict(string otherSubject)
+    {
+        var source = SourceFixture.Read($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"urn:uuid:0d4d2f3a-1b2c-4d5e-8f90-a1b2c3d4e5f6","resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p"}}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{{{{otherSubject}}}}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+    }
+
+    [Fact]
+    public void GivenTwoSpellingsOfOneResolvedSubject_WhenOneIsItsUuidFullUrl_ThenTheyAgree()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"urn:uuid:0d4d2f3a-1b2c-4d5e-8f90-a1b2c3d4e5f6","resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p"}}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"URN:UUID:0D4D2F3A-1B2C-4D5E-8F90-A1B2C3D4E5F6"}}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(3);
+        source.Issues.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenASubjectLookupThatMisses_WhenTheSourceIsRead_ThenItIsChargedToTheCallsReferenceResolutions()
     {

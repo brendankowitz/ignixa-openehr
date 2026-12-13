@@ -15,11 +15,11 @@ internal sealed partial class FhirSource
 {
     /// <summary>
     /// Returns whether the resources of the source positively name more than one subject. Each <c>subject</c> or
-    /// <c>patient</c> Reference is known by facts: the resource it resolves to and that resource's identity and
-    /// identifiers; else the canonical identity it names (a relative one in the origin's REST base, or its text without
-    /// one); an identifier, also from a conditional <c>Patient?identifier=system|value</c>. Two subjects conflict when
-    /// they share no fact but have a fact of the same kind (the same identifier system): that proves two people.
-    /// Subjects with nothing comparable are not a proven conflict.
+    /// <c>patient</c> Reference is known by facts: the canonical identity its literal names (a relative one in the
+    /// origin's REST base, or its text without one), whether or not it resolves; the resource it resolves to and that
+    /// resource's identity and identifiers; an identifier, also from a conditional <c>Patient?identifier=system|value</c>.
+    /// Two subjects conflict when they share no fact but have a fact of the same kind (the same identifier system):
+    /// that proves two people. Subjects with nothing comparable are not a proven conflict.
     /// </summary>
     /// <remarks>
     /// Each lookup of a subject, a miss included, is a reference resolution of the call
@@ -158,6 +158,22 @@ internal sealed partial class FhirSource
         }
 
         var text = literal.GetValue<string>();
+
+        // The identity the literal names is a fact whether or not it resolves: a lookup that finds a target adds what
+        // the target is known by, and never hides a literal that another subject's literal contradicts.
+        var versionless = ReferenceIdentity.WithoutHistory(text);
+        if (ConditionalIdentifier().Match(text) is { Success: true } conditional)
+        {
+            facts.Add($"identifier:{Uri.UnescapeDataString(conditional.Groups["system"].Value)}\n{Uri.UnescapeDataString(conditional.Groups["value"].Value)}");
+        }
+        else
+        {
+            facts.Add(text.StartsWith('#') ? $"local\n{(resource.Container ?? resource).Ordinal}{text}"
+                : UriIdentity.HasScheme(versionless) ? "uri\n" + ReferenceIdentity.Key(versionless)
+                : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase ? "uri\n" + ReferenceIdentity.Key(serviceBase + versionless)
+                : "text\n" + versionless);
+        }
+
         if (TryDereference() && Locate(resource, text).Target is { } subject)
         {
             facts.Add("resource\n" + subject.Ordinal.ToString(CultureInfo.InvariantCulture));
@@ -174,21 +190,6 @@ internal sealed partial class FhirSource
             {
                 AddIdentifier(facts, identifier);
             }
-
-            return facts;
-        }
-
-        var versionless = ReferenceIdentity.WithoutHistory(text);
-        if (ConditionalIdentifier().Match(text) is { Success: true } conditional)
-        {
-            facts.Add($"identifier:{Uri.UnescapeDataString(conditional.Groups["system"].Value)}\n{Uri.UnescapeDataString(conditional.Groups["value"].Value)}");
-        }
-        else
-        {
-            facts.Add(text.StartsWith('#') ? $"local\n{(resource.Container ?? resource).Ordinal}{text}"
-                : UriIdentity.HasScheme(versionless) ? "uri\n" + ReferenceIdentity.Key(versionless)
-                : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase ? "uri\n" + ReferenceIdentity.Key(serviceBase + versionless)
-                : "text\n" + versionless);
         }
 
         return facts;
