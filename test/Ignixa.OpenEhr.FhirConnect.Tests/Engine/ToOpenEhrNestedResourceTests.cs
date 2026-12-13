@@ -15,6 +15,41 @@ public class ToOpenEhrNestedResourceTests
     private const string ObservationBundle = """{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Observation","status":"final","note":[{"text":"private note"}]}}]}""";
 
     [Theory]
+    [InlineData("contained.notte", false)]
+    [InlineData("contained.ofType(Observation).issued", true)]
+    [InlineData("issued", true)]
+    [InlineData("interpretation.coding", true)]
+    public void GivenAnEmptyMemberInAConditionRoot_WhenCheckingItsSuffix_ThenOnlyVerifiedAbsenceWrites(string suffix, bool written)
+    {
+        var result = RunBundle($$"""
+            - name: "test"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource", openehr: "{{Result}}", value: "absent" }
+              fhirCondition: { targetRoot: "$resource.entry.resource.ofType(Observation).{{suffix}}", operator: "empty" }
+            """, ObservationBundle);
+
+        Check(result, written ? "absent" : null, InboundTemplate.Note, schemaIssue: !written);
+    }
+
+    [Theory]
+    [InlineData("contained.notte", false)]
+    [InlineData("contained.ofType(Observation).issued", true)]
+    public void GivenAnEmptyMemberInAManualSelector_WhenCheckingItsSuffix_ThenOnlyVerifiedAbsenceWrites(string suffix, bool written)
+    {
+        var result = RunBundle($$"""
+            - name: "test"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource.entry.resource.ofType(Observation).{{suffix}}", openehr: "{{Result}}" }
+              manual:
+                - name: "none"
+                  openehr: [{ path: "$openehrRoot", value: "absent" }]
+                  fhirCondition: { targetRoot: "$resource", targetAttribute: "identifier", operator: "empty" }
+            """, ObservationBundle);
+
+        Check(result, written ? "absent" : null, InboundTemplate.Note, schemaIssue: !written);
+    }
+
+    [Theory]
     [InlineData("notte", false)]
     [InlineData("issued", true)]
     public void GivenAGroupedResourceInACondition_WhenTestingEmptiness_ThenOnlyKnownAbsenceWrites(string member, bool written)

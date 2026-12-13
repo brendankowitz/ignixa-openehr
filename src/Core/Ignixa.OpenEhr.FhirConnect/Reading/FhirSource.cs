@@ -270,7 +270,7 @@ internal sealed partial class FhirSource
         if (_tainted is null && _unknownMembers.Add((query, step, origin)))
         {
             Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirSchema,
-                "the FHIRPath read names a member that its FHIR R4 type does not have, so the read does not establish absence", query.Text, Fidelity.Unmapped, origin);
+                "the FHIRPath member cannot be verified against its input's FHIR R4 type", query.Text, Fidelity.Unmapped, origin);
         }
     }
 

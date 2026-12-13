@@ -109,6 +109,7 @@ public class ToOpenEhrConditionTests
     [InlineData("$resource", "statuz", "not of")]
     [InlineData("$resource.statuz", null, "empty")]
     [InlineData("$resource.interpretation", "codingz.code", "empty")]
+    [InlineData("$resource.hasMember.resolve()", "statuz", "empty")]
     [InlineData("$resource.component", "code.codingz.code", "not of", Components)]
     [InlineData("$resource", "component.where(codez.text = 'x')", "empty")]
     public void GivenAConditionNamingAMemberItsR4TypeDoesNotHave_WhenConverted_ThenItFailsClosedWithAPositionedValueFreeIssue(string root, string? attribute, string op, string fhir = "$resource.code.text")
@@ -155,10 +156,9 @@ public class ToOpenEhrConditionTests
     [InlineData("$resource", "issued")]
     [InlineData("$resource.interpretation", "coding.code")]
     [InlineData("$resource.component", "value.ofType(Quantity).comparator", Components)]
-    [InlineData("$resource.hasMember.resolve()", "statuz")]
+    [InlineData("$resource.hasMember.resolve().ofType(Observation)", "status")]
     public void GivenAConditionOnAKnownOptionalMemberThatIsAbsent_WhenConverted_ThenEmptyHoldsWithoutAnIssue(string root, string attribute, string fhir = "$resource.code.text")
     {
-        // Past a resolve() the resource type is known only from the data, so a member there is not checked statically.
         var result = RunComment($$"""{ targetRoot: "{{root}}", targetAttribute: "{{attribute}}", operator: "empty" }""", fhir: fhir);
 
         Comments(result).ShouldBe(fhir == Components ? ["Other", "Diastolic", "Systolic"] : ["bp"], InboundHarness.Describe(result));

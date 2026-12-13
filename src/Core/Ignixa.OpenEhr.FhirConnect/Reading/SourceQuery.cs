@@ -91,8 +91,8 @@ internal sealed class SourceQuery
 
     /// <summary>
     /// Checks an expression that has no actual focus, using the declared types of the absent elements and the
-    /// variables. Reports each member that none of its possible input types defines. A missing resource has no
-    /// concrete type, so navigation below it cannot be checked until a cast establishes one.
+    /// variables. A member without a verifiable declaration is reported, including navigation below an absent
+    /// resource of unknown concrete type.
     /// </summary>
     public void CheckAbsent(string? resource, string? fhirRoot, IReadOnlyList<string>? focus, Action<Expression> unknown)
     {
@@ -236,8 +236,8 @@ internal sealed class SourceQuery
     }
 
     // Infers the R4 definitions each step of a lowered read can select (a type name, or a backbone path such as
-    // Observation.component) and records a step naming a member none of them has. Null is "not known": nothing below it
-    // is checked.
+    // Observation.component). Null means there is no type information; an empty set means a preceding member
+    // was already reported, so its suffix does not cause a cascade of issues.
     private sealed class SchemaWalk(string? resource, string? fhirRoot, Action<Expression> unknown)
     {
         public IReadOnlyList<string>? Walk(Expression? expression, IReadOnlyList<string>? input)
@@ -285,11 +285,12 @@ internal sealed class SourceQuery
         private static IReadOnlyList<string>? One(string? definition) => definition is null ? null : [definition];
     }
 
-    internal static IReadOnlyList<string>? Children(IReadOnlyList<string>? definitions, string name, Action unknown)
+    internal static IReadOnlyList<string> Children(IReadOnlyList<string>? definitions, string name, Action unknown)
     {
         if (definitions is null || definitions.Any(type => type is "Resource" or "DomainResource"))
         {
-            return null;
+            unknown();
+            return [];
         }
 
         HashSet<string> selected = new(StringComparer.Ordinal);
@@ -298,16 +299,13 @@ internal sealed class SourceQuery
             selected.UnionWith(ChildTypes(definition, name));
         }
 
-        if (selected.Count == 0)
+        if (definitions.Count != 0 && selected.Count == 0)
         {
             unknown();
         }
 
-        return Concrete(selected);
+        return [.. selected];
     }
-
-    internal static IReadOnlyList<string>? Concrete(HashSet<string> selected) =>
-        selected.Count == 0 || selected.Contains("Resource") || selected.Contains("DomainResource") ? null : [.. selected];
 
     internal static IReadOnlyList<string> ChildTypes(string definition, string name) =>
         R4Schema.Element(definition, name) is { } field ? [.. field.Types.Select(type => R4Schema.ChildDefinitionPath(definition, field, type))]

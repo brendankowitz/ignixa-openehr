@@ -105,7 +105,7 @@ internal sealed class MemberNavigation(FhirSource source, SourceQuery query, Sou
 
         // These are declarations, not the types of candidates for a later first()/where(). In particular an
         // empty resource-valued member has no concrete type. A present item is always checked on its own type.
-        return SourceQuery.Concrete(selected);
+        return [.. selected];
     }
 
     private void Report(Expression step)
