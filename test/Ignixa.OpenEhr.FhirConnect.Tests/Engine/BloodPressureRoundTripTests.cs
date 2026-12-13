@@ -313,8 +313,7 @@ public class BloodPressureRoundTripTests
         // Not coerced: no systolic element at all (no zero, no unit-only quantity), and none comes back.
         Clinical(composition).ShouldBe(ExpectedClinical.Where(line => !line.StartsWith("item at0004 ", StringComparison.Ordinal)).ToArray());
         ValidationIssues(composition).ShouldBeEmpty();
-        Items(roundTripped, "component").Where(component => Text(component, "code", "coding", "code") == SystolicCode).ShouldAllBe(component => component["valueQuantity"] == null);
-        Facts(roundTripped).ShouldContain("component 8462-4 85 mm[Hg]");
+        ShouldBeTheDiastolicOnlyOutput(roundTripped);
     }
 
     [Theory]
@@ -335,8 +334,41 @@ public class BloodPressureRoundTripTests
 
         Clinical(composition).ShouldBe(ExpectedClinical.Where(line => !line.StartsWith("item at0004 ", StringComparison.Ordinal)).ToArray());
         ValidationIssues(composition).ShouldBeEmpty();
-        Facts(roundTripped).ShouldNotContain(fact => fact.Contains(" 125 ", StringComparison.Ordinal));
-        Facts(roundTripped).ShouldContain("component 8462-4 85 mm[Hg]");
+        ShouldBeTheDiastolicOnlyOutput(roundTripped);
+    }
+
+    [Fact]
+    public void GivenTheDiastolicOnlyOutputWithAStrayOrMissingComponent_WhenChecked_ThenTheExactShapeCheckFails()
+    {
+        const string UnitOnly = """
+            {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6"}]},"valueQuantity":{"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}
+            """;
+        var (_, _, roundTripped) = RoundTrip(Observation(UnitOnly, Diastolic));
+        ShouldBeTheDiastolicOnlyOutput(roundTripped);
+
+        // A systolic value of another type: no valueQuantity, so a check of valueQuantity alone passes.
+        var strayType = roundTripped.DeepClone().AsObject();
+        strayType["component"]![0]!["valueString"] = "125";
+        Items(strayType, "component").Where(component => Text(component, "code", "coding", "code") == SystolicCode).ShouldAllBe(component => component["valueQuantity"] == null);
+
+        // The value on an uncoded component: no recognised fact holds 125, so a check of the facts alone passes.
+        var strayComponent = roundTripped.DeepClone().AsObject();
+        strayComponent["component"]!.AsArray().Add(JsonNode.Parse("""{"code":{"text":"Systolic"},"valueQuantity":{"value":125,"system":"http://unitsofmeasure.org","code":"mm[Hg]"}}"""));
+        Facts(strayComponent).ShouldNotContain(fact => fact.Contains(" 125 ", StringComparison.Ordinal));
+
+        // No systolic component at all: a check over systolic components holds vacuously.
+        var missing = roundTripped.DeepClone().AsObject();
+        missing["component"]!.AsArray().RemoveAt(0);
+        Items(missing, "component").Where(component => Text(component, "code", "coding", "code") == SystolicCode).ShouldAllBe(component => component["valueQuantity"] == null);
+
+        // A diastolic quantity that lost its unit code.
+        var brokenDiastolic = roundTripped.DeepClone().AsObject();
+        brokenDiastolic["component"]![1]!["valueQuantity"]!.AsObject().Remove("code");
+
+        foreach (var broken in new[] { strayType, strayComponent, missing, brokenDiastolic })
+        {
+            Should.Throw<ShouldAssertException>(() => ShouldBeTheDiastolicOnlyOutput(broken));
+        }
     }
 
     /// <summary>The composition assertions of the round trip; the red cases require them to fail on a broken variant.</summary>
@@ -363,6 +395,23 @@ public class BloodPressureRoundTripTests
     // A component's coding codes, joined; empty when it has no coding.
     private static string ComponentCodes(JsonObject component) =>
         string.Join('+', Items(component["code"], "coding").Select(coding => coding["code"]?.GetValue<string>() ?? "(no code)"));
+
+    /// <summary>
+    /// The exact output when only the diastolic value reached the composition: ToFhir still writes the systolic
+    /// component, because its scope is the ITEM_TREE and its code is a constant (<c>loincCodeManual</c>), but with no
+    /// <c>value[x]</c>; the diastolic quantity is intact; and there is nothing else, no extra component and no other
+    /// Observation member. Objects are compared by member, not member order.
+    /// </summary>
+    private static void ShouldBeTheDiastolicOnlyOutput(JsonObject observation)
+    {
+        observation.Select(member => member.Key).ShouldBe(["resourceType", "code", "performer", "component"], ignoreOrder: true);
+        var components = Items(observation, "component");
+        components.Count.ShouldBe(2, observation.ToJsonString());
+        components[0].Select(member => member.Key).ShouldNotContain(key => key.StartsWith("value", StringComparison.Ordinal));
+        JsonNode.DeepEquals(components[0], JsonNode.Parse("""{"code":{"coding":[{"code":"8480-6"}]}}""")).ShouldBeTrue(components[0].ToJsonString());
+        JsonNode.DeepEquals(components[1], JsonNode.Parse("""{"valueQuantity":{"code":"mm[Hg]","system":"http://unitsofmeasure.org","value":85},"code":{"coding":[{"code":"8462-4"}]}}"""))
+            .ShouldBeTrue(components[1].ToJsonString());
+    }
 
     /// <summary>
     /// The round-trip facts of an Observation, sorted: its <c>code.text</c>, and per systolic or diastolic component its
