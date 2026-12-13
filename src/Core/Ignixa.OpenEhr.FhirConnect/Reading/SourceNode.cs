@@ -24,6 +24,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// <param name="objectAt">The snapshot object holding the children of the element at a location (its value or its <c>_</c> sibling).</param>
 internal sealed class SourceNode(IElement element, SourceWork work, Func<string?, JsonObject?> objectAt) : IElement
 {
+    private const int CharsPerKiB = 1024 / sizeof(char);
     private readonly Dictionary<string, IReadOnlyList<IElement>> _children = new(StringComparer.Ordinal);
     private IReadOnlyList<IElement>? _all;
     private JsonObject? _json;
@@ -40,6 +41,13 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
             if (!_value.Read)
             {
                 _value = (CultureNeutral.Run(() => element.Value), true);
+            }
+
+            // Fetching the node already pays for a short scalar. Comparing or slicing a longer string is linear
+            // even on a cache hit: charge each additional started KiB before the evaluator receives the operand.
+            if (_value.Value is string { Length: > CharsPerKiB } text)
+            {
+                work.Charge((text.Length - 1) / CharsPerKiB);
             }
 
             return _value.Value;

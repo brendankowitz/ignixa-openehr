@@ -16,6 +16,48 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Reading;
 /// </summary>
 public class SourceWorkTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(64 * 1024, false)]
+    public void GivenCachedStringsOnARepeatedTarget_WhenCompared_ThenTheirLengthCountsOnEveryVisit(int length, bool fits)
+    {
+        var text = new string('x', length);
+        var source = SourceFixture.Read($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","id":"target","component":[{"code":{"text":"{{{{text}}}}"},"valueString":"{{{{text}}}}"}]}},
+              {"resource":{"resourceType":"Observation","id":"origin","focus":[
+                {"reference":"Observation/target"},{"reference":"Observation/target"},
+                {"reference":"Observation/target"},{"reference":"Observation/target"}]}}]}
+            """);
+        var target = source.Entries[0].Element;
+        var origin = source.Entries[1].Element;
+        source.Select("component.value", target).Values().ShouldBe([text]);
+        source.Select("component.code.text", target).Values().ShouldBe([text]);
+
+        // Leave about 320 steps: the four short comparisons fit, the same visits to the cached long strings do not.
+        var id = source.Compile("id", SourceFixture.Origin).ShouldNotBeNull();
+        var scope = new SourceScope(origin, origin);
+        for (var read = 0; read < 62_420; read++)
+        {
+            source.Evaluate(id, origin, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
+        }
+
+        const string Expression = "focus.resolve().component.where(value = code.text)";
+        var matches = source.TrySelect(Expression, origin);
+        if (fits)
+        {
+            matches.ShouldNotBeNull().Count.ShouldBe(4);
+            source.Issues.ShouldBeEmpty();
+        }
+        else
+        {
+            matches.ShouldBeNull();
+            source.TrySelect("id", origin).ShouldBeNull();
+            source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, Expression)]);
+            source.Fidelity.ShouldBe(Fidelity.Unmapped);
+        }
+    }
+
     [Fact]
     public void GivenAnEqualityOfLargeComplexOperands_WhenEvaluatedRepeatedly_ThenTheComparisonIsChargedToTheWorkBudget()
     {

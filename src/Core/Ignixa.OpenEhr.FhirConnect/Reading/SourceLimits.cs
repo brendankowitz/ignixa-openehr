@@ -42,7 +42,8 @@ internal static class SourceLimits
 
     /// <summary>
     /// The FHIRPath work of a call: every evaluated expression node costs one step plus one per result, and every request
-    /// the evaluator makes for an element's children one step plus one per child (see <see cref="SourceWork"/>).
+    /// the evaluator makes for an element's children one step plus one per child. A string operand costs one more
+    /// step per additional started KiB of UTF-16 on every access (see <see cref="SourceNode"/>).
     /// </summary>
     public const int MaxWork = 250_000;
 

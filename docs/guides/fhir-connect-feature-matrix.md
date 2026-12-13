@@ -447,6 +447,8 @@ Reads do not depend on the process culture. The pinned Ignixa.FhirPath 0.6.108 p
 
 A named choice read asks the typed element for its admitted wire key (`valueString`, for example). It does not enumerate unrelated repetitions to discover the choice type.
 
+Every time the evaluator takes a string value, including a cached one, it pays one extra work step for each started KiB of UTF-16 beyond the first. The ordinary node charge covers short operands. If a comparison exceeds the work budget, the whole read fails with a `mapping-limit` at the mapping expression; it returns no partial matches.
+
 ### References within the source
 
 A reference resolves only to a resource of the source; nothing is fetched or searched:
