@@ -182,6 +182,19 @@ public sealed class AqlQueryRequestTests
         allocated.ShouldBeLessThan(64 * 1024);
     }
 
+    // About 1 MB of escapes decoding to some 175,000 characters as a top-level attribute name: a name longer than every
+    // attribute's is refused as unknown without building the 350 KB string.
+    [Fact]
+    public void GivenAMegabyteOfEscapesAsAnAttributeName_WhenRead_ThenItIsAnUnknownAttributeThatIsNotMaterialised()
+    {
+        byte[] body = Bytes("{\"", Repeat("\\u0071", 1024 * 1024 / 6), "\":\"x\"}");
+
+        long allocated = AllocatedReading(body, new OpenEhrAqlOptions(), out OpenEhrResult<AqlQueryRequest> result);
+
+        Errors(result).ShouldBe(["The request body has an attribute other than q, offset, fetch and query_parameters."]);
+        allocated.ShouldBeLessThan(64 * 1024);
+    }
+
     // The bytes allocated by the second of two reads of the body: the first warms up the JIT and the shared array pool
     // the reader unescapes into.
     private static long AllocatedReading(byte[] body, OpenEhrAqlOptions options, out OpenEhrResult<AqlQueryRequest> result)
