@@ -167,9 +167,9 @@ internal sealed class OpenEhrWritePlan
         var staged = new List<Staged>(writes.Count);
         foreach (var write in writes)
         {
-            if (Admit(write, scope, out var failure) is not { } admitted)
+            if (Admit(write, scope, out var failure, out var failureAt) is not { } admitted)
             {
-                Refuse(origin, write.Target, failure.Code, failure.Message);
+                Refuse(origin, failureAt ?? write.Target.Path.Text, failure.Code, failure.Message);
                 return false;
             }
 
@@ -403,9 +403,11 @@ internal sealed class OpenEhrWritePlan
         return resolution;
     }
 
-    private Staged? Admit(OpenEhrWrite write, OpenEhrScope scope, out (string Code, string Message) failure)
+    // failureAt: the openEHR path a refusal is about when it is a member of the value rather than the target itself.
+    private Staged? Admit(OpenEhrWrite write, OpenEhrScope scope, out (string Code, string Message) failure, out string? failureAt)
     {
         failure = default;
+        failureAt = null;
         var target = write.Target;
         if (target.Managed is { } field)
         {
@@ -473,9 +475,10 @@ internal sealed class OpenEhrWritePlan
         }
 
         var dropped = write.Projectable ? new List<string>() : null;
-        if (OpenEhrValueAdmission.Check(leaf, write.Value, Charge, dropped, out var hint, out var admitted) is { } refused)
+        if (OpenEhrValueAdmission.Check(leaf, write.Value, Charge, dropped, out var hint, out var admitted, out var refusedAt) is { } refused)
         {
             failure = refused;
+            failureAt = refusedAt is null ? null : leaf.Path.Text + "/" + refusedAt;
             return null;
         }
 
@@ -644,8 +647,10 @@ internal sealed class OpenEhrWritePlan
         bool ChargeComparison(int units) => Charge(units, out _);
     }
 
-    private void Refuse(SourceReadOrigin origin, OpenEhrTarget target, string code, string message) =>
-        _diagnostics.Add(FhirConnectIssueSeverity.Warning, code, message, null, Fidelity.Unmapped, origin, target.Path.Text);
+    private void Refuse(SourceReadOrigin origin, OpenEhrTarget target, string code, string message) => Refuse(origin, target.Path.Text, code, message);
+
+    private void Refuse(SourceReadOrigin origin, string openEhrPath, string code, string message) =>
+        _diagnostics.Add(FhirConnectIssueSeverity.Warning, code, message, null, Fidelity.Unmapped, origin, openEhrPath);
 
     private void Limit(ref bool reported, SourceReadOrigin origin, OpenEhrTarget target, string message)
     {

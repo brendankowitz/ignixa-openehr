@@ -29,6 +29,8 @@ internal sealed partial class OpenEhrValueAdmission
 {
     private const int MaxDepth = 128;
     private static readonly (string Code, string Message) NotAdmitted = Constraint("the value has a populated member that the template does not admit at this target");
+    private static readonly (string Code, string Message) AssertionChanged =
+        Constraint("the template does not declare this member of the value, and dropping it would change what the value asserts, so the value is not mapped");
     private static readonly (string Code, string Message) Exhausted = (FhirConnectIssueCodes.MappingLimit, "the conversion spends more planning work than allowed on openEHR values");
 
     private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
@@ -41,6 +43,9 @@ internal sealed partial class OpenEhrValueAdmission
         _charge = charge;
         _dropped = dropped;
     }
+
+    // The member path, relative to the leaf, of a projection's refusal (a member it may not drop); null otherwise.
+    private string? RefusedAt { get; set; }
 
     /// <summary>Checks <paramref name="value"/> for the leaf <paramref name="leaf"/>, projecting it when asked.</summary>
     /// <param name="charge">Reserves work from the plan before visiting alternatives, values, members, list items, text or copies.</param>
@@ -56,13 +61,19 @@ internal sealed partial class OpenEhrValueAdmission
     /// The value to stage: <paramref name="value"/> itself unless a member was dropped, then a copy that shares every
     /// unchanged part (the given objects are never modified).
     /// </param>
+    /// <param name="refusedAt">
+    /// For a projection refused because it would drop a member that changes what the value asserts (see
+    /// <c>ChangesAssertion</c>), that member's path relative to the leaf; otherwise null (the refusal is about the value).
+    /// </param>
     /// <returns>
     /// Null when the builder takes the (projected) value; otherwise an issue code and a fixed, value-free message. The
     /// code is <see cref="FhirConnectIssueCodes.MappingLimit"/> when the work or nesting limit prevented the check.
     /// </returns>
-    public static (string Code, string Message)? Check(OpenEhrTarget leaf, object value, Func<long, bool> charge, List<string>? dropped, out string? hint, out object admitted)
+    public static (string Code, string Message)? Check(
+        OpenEhrTarget leaf, object value, Func<long, bool> charge, List<string>? dropped, out string? hint, out object admitted, out string? refusedAt)
     {
         admitted = value;
+        refusedAt = null;
         if (Select(leaf, value, charge, out var choice, out hint) is { } refused)
         {
             return refused;
@@ -82,8 +93,10 @@ internal sealed partial class OpenEhrValueAdmission
                 : (FhirConnectIssueCodes.TemplateConstraint, "the value is not of the type the target holds");
         }
 
-        if (new OpenEhrValueAdmission(charge, dropped).Shape(value, selected, choice.Node, dropped is null ? null : string.Empty, out admitted) is { } finding)
+        var admission = new OpenEhrValueAdmission(charge, dropped);
+        if (admission.Shape(value, selected, choice.Node, dropped is null ? null : string.Empty, out admitted) is { } finding)
         {
+            refusedAt = admission.RefusedAt;
             return finding;
         }
 
@@ -335,6 +348,12 @@ internal sealed partial class OpenEhrValueAdmission
             object? kept;
             if (memberPath is not null && IsUndeclaredOptional(selected.Logical, logical, constraint, declarations))
             {
+                if (ChangesAssertion(selected.Logical, logical.Name))
+                {
+                    RefusedAt = memberPath;
+                    return AssertionChanged;
+                }
+
                 Drop(memberPath);
                 kept = null;
             }

@@ -25,6 +25,20 @@ internal sealed partial class OpenEhrValueAdmission
     private static bool IsUndeclaredOptional(RmTypeInfo owner, RmAttributeInfo attribute, CObject? constraint, List<CAttribute> declarations) =>
         declarations.Count == 0 && !attribute.IsMandatory && !AllowsTerminalWithoutChild(owner, attribute, constraint, declarations);
 
+    /// <summary>
+    /// Whether dropping a supplied member would change what the value asserts rather than only make it less specific
+    /// (coordinator ruling on review finding C1): a qualifier of an ordered or quantified value (a comparator, a normal
+    /// status or range, other reference ranges, an accuracy), a bound of an interval, or the content, location, character
+    /// set or integrity check of multimedia. Such a value is refused, not projected. Every other undeclared optional
+    /// member (for example a precision, an identifier's issuer, type or assigner, a unit system or display, a preferred
+    /// term, a text's formatting, or a member of a term mapping) is dropped: the template's author chose not to store it.
+    /// </summary>
+    private static bool ChangesAssertion(RmTypeInfo owner, string name) =>
+        (owner.Conforms("DV_ORDERED") && name is "normal_status" or "normal_range" or "other_reference_ranges")
+        || (owner.Conforms("DV_QUANTIFIED") && name is "magnitude_status" or "accuracy" or "accuracy_is_percent")
+        || (owner.Conforms("DV_INTERVAL") && name is "lower" or "upper")
+        || (owner.Conforms("DV_MULTIMEDIA") && name is "data" or "uri" or "charset" or "integrity_check" or "integrity_check_algorithm");
+
     // A shallow copy of the value with its changed members replaced (a dropped member by null).
     private static object Copy(RmTypeInfo type, object value, Dictionary<RmAttributeInfo, object?> changed)
     {

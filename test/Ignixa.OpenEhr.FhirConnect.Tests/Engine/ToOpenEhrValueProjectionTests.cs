@@ -214,6 +214,22 @@ public class ToOpenEhrValueProjectionTests
     }
 
     [Fact]
+    public void GivenAComparatorTheTemplateDoesNotDeclare_WhenConverted_ThenTheValueIsRefusedAtTheComparatorAndNothingOfItIsReported()
+    {
+        // "<5" is not "5": dropping the comparator would change what the value asserts (coordinator ruling on C1).
+        var json = Observation.Replace("\"valueQuantity\":{\"value\":125,", "\"valueQuantity\":{\"value\":125,\"comparator\":\"<\",", StringComparison.Ordinal);
+
+        var result = InboundHarness.Run(Repository(), Template, json);
+
+        InboundHarness.Select(InboundHarness.Value(result), Listed + "/value").ShouldBeEmpty();
+        var refusal = Issues(result, "listed").ShouldHaveSingleItem(InboundHarness.Describe(result));
+        (refusal.Code, refusal.Severity, refusal.OpenEhrPath).ShouldBe((FhirConnectIssueCodes.TemplateConstraint, FhirConnectIssueSeverity.Warning, Listed + "/value/magnitude_status"));
+        refusal.Message.ShouldBe("the template does not declare this member of the value, and dropping it would change what the value asserts, so the value is not mapped");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+    }
+
+    [Fact]
     public void GivenAnUndeclaredMandatoryContainer_WhenProjected_ThenItIsNotDroppedAndTheValueIsStillRefused()
     {
         // DV_PARAGRAPH.items is mandatory, and the builder refuses it undeclared; dropping it would only hide the gap.
