@@ -12,6 +12,59 @@ public class ToOpenEhrNestedResourceTests
     private const string Contained = ""","contained":[{"resourceType":"Observation","id":"child","status":"final","note":[{"text":"private note"}]}],"hasMember":[{"reference":"#child"}]""";
     private const string EventData = "$archetype/data[at0001]/events[at0002]/data[at0003]";
     private const string Result = "$composition/context/other_context[at0001]/items[at0002]";
+    private const string ObservationBundle = """{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Observation","status":"final","note":[{"text":"private note"}]}}]}""";
+
+    [Theory]
+    [InlineData("notte", false)]
+    [InlineData("issued", true)]
+    public void GivenAGroupedResourceInACondition_WhenTestingEmptiness_ThenOnlyKnownAbsenceWrites(string member, bool written)
+    {
+        var result = RunBundle($$"""
+            - name: "test"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource", openehr: "{{Result}}", value: "absent" }
+              fhirCondition: { targetRoot: "$resource.entry.where((resource).{{member}}.exists())", operator: "empty" }
+            """, ObservationBundle);
+
+        Check(result, written ? "absent" : null, InboundTemplate.Note, schemaIssue: !written);
+    }
+
+    [Theory]
+    [InlineData("notte", false)]
+    [InlineData("issued", true)]
+    public void GivenAGroupedResourceInASelector_WhenAnIndependentManualItemTestsEmpty_ThenOnlyKnownAbsenceWrites(string member, bool written)
+    {
+        var result = RunBundle($$"""
+            - name: "test"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource.entry.where((resource).{{member}}.exists())", openehr: "{{Result}}" }
+              manual:
+                - name: "none"
+                  openehr: [{ path: "$openehrRoot", value: "absent" }]
+                  fhirCondition: { targetRoot: "$resource", targetAttribute: "identifier", operator: "empty" }
+            """, ObservationBundle);
+
+        Check(result, written ? "absent" : null, InboundTemplate.Note, schemaIssue: !written);
+    }
+
+    [Theory]
+    [InlineData("where(id.exists()).first()", null, true)]
+    [InlineData("where(id.exists()).ofType(Observation).first()", "selected", false)]
+    [InlineData("where(id = 'o').first()", "selected", false)]
+    public void GivenMixedResourcesWithIds_WhenFilteringBeforeFirst_ThenOnlyTheSelectedResourcesCodeIsRead(string selection, string? text, bool schemaIssue)
+    {
+        var result = RunBundle($$"""
+            - name: "test"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource.entry.resource.{{selection}}.code.text", openehr: "{{Result}}" }
+            """, """
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","id":"o","code":{"text":"selected"}}}]}
+            """);
+
+        Check(result, text, InboundTemplate.Note, schemaIssue);
+    }
 
     [Theory]
     [InlineData("contained.notte", false)]
@@ -105,15 +158,31 @@ public class ToOpenEhrNestedResourceTests
     [Theory]
     [InlineData("entry.resource.notte.empty()")]
     [InlineData("entry.where(resource.notte.empty())")]
-    public void GivenAnInlineMemberMiss_WhenASelectorComputesEmptiness_ThenNoBooleanOrWrapperAuthorizesAWrite(string selector)
+    public void GivenAnInlineMemberMiss_WhenASelectorComputesEmptiness_ThenItsNormalMatchesStillDispatchWithAnIssue(string selector)
     {
         var result = RunBundle($$"""
             - name: "test"
               unidirectional: "fhir->openehr"
-              with: { fhir: "$resource.{{selector}}", openehr: "{{Result}}", value: "absent" }
+              with: { fhir: "$resource.{{selector}}", openehr: "{{Result}}", value: "matched" }
             """, """{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Observation","status":"final"}},{"resource":{"resourceType":"Patient"}}]}""");
 
-        Check(result, null, InboundTemplate.Note, schemaIssue: true);
+        // empty() returns a boolean and where() returns the matching entries. Neither is a zero-match absence action.
+        Check(result, "matched", InboundTemplate.Note, schemaIssue: true);
+    }
+
+    [Theory]
+    [InlineData("codingz", false)]
+    [InlineData("coding", true)]
+    public void GivenAnAbsentMemberOfAnInlineResource_WhenTestingAnAttribute_ThenItsDeclarationDistinguishesAbsenceFromAnUnknownStep(string attribute, bool written)
+    {
+        var result = RunBundle($$"""
+            - name: "test"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource", openehr: "{{Result}}", value: "absent" }
+              fhirCondition: { targetRoot: "$resource.entry.resource.interpretation", targetAttribute: "{{attribute}}", operator: "empty" }
+            """, ObservationBundle);
+
+        Check(result, written ? "absent" : null, InboundTemplate.Note, schemaIssue: !written);
     }
 
     private static FhirConnectResult<Composition> RunBundle(string mappings, string json) =>

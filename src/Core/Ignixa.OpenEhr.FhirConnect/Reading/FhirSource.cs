@@ -26,10 +26,6 @@ internal sealed partial class FhirSource
 
     private readonly FhirPathEvaluator _evaluator = new();
     private readonly Dictionary<string, SourceResource> _byViewPath = new(StringComparer.Ordinal);
-    // Admission located every resource root. Its element name identifies possible resource-valued steps; the
-    // view-path lookup in the read distinguishes actual resource roots from ordinary elements with the same name.
-    private readonly HashSet<string> _resourceMembers = new(StringComparer.Ordinal);
-    private readonly Dictionary<SourceQuery, IReadOnlyList<Expression?>> _boundSegments = [];
     private readonly List<SourceResource> _resources;
     private readonly JsonObject _view;
     private readonly string? _bareType;
@@ -47,9 +43,8 @@ internal sealed partial class FhirSource
     // the protected resources inside a fragment are found by prefix. Built on first use.
     private (string[] Paths, SourceResource[] Protecting)? _protectedPaths;
 
-    // Cache by expression suffix and input type, but diagnose only once at the asking mapping.
-    private readonly Dictionary<(SourceQuery Query, Expression? End, Expression? Boundary, string? Resource, string? FhirRoot, string? Input), bool> _schemaChecks = [];
-    private readonly HashSet<(SourceQuery Query, SourceReadOrigin Origin)> _unknownMembers = [];
+    private readonly Dictionary<(string Definition, string Member), IReadOnlyList<string>> _childTypes = [];
+    private readonly HashSet<(SourceQuery Query, Expression Step, SourceReadOrigin Origin)> _unknownMembers = [];
 
     internal FhirSource(SourceResource root, IReadOnlyList<SourceResource> resources, SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken,
         SourceProtection? protection = null)
@@ -70,7 +65,6 @@ internal sealed partial class FhirSource
             if (!ReferenceEquals(resource, root))
             {
                 resource.Attach(new SourceElement(ElementAt(element, resource.ViewPath)!, resource)); // Admission put it there.
-                _resourceMembers.Add(resource.Element.Element.Name);
             }
 
             _byViewPath[resource.ViewPath] = resource;
@@ -157,13 +151,18 @@ internal sealed partial class FhirSource
 
     /// <summary>
     /// Evaluates <paramref name="query"/> as <see cref="Evaluate(SourceQuery, SourceElement, SourceScope, ReferenceTrail, SourceReadOrigin)"/>
-    /// does, and says whether the matches are complete: a failed resolution or an unknown member on a resolved or
-    /// inline resource is not proof of absence, even when no matches remain.
+    /// does, and says whether the matches are complete: a failed resolution or undefined member is not proof of
+    /// absence, even when no matches remain.
     /// </summary>
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
-    public IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin, out bool complete)
+    public IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin, out bool complete) =>
+        Evaluate(query, focus, scope, trail, origin, out complete, out _);
+
+    internal IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin,
+        out bool complete, out IReadOnlyList<string>? absentTypes)
     {
         complete = true;
+        absentTypes = null;
         _cancellationToken.ThrowIfCancellationRequested();
         if (_work.Spent)
         {
@@ -172,37 +171,26 @@ internal sealed partial class FhirSource
 
         _tainted = null;
 
-        // A member the focus's R4 type does not have selects nothing whatever the data: the read is reported and is not
-        // proof of absence (it still runs, selecting what it can).
-        if (!KnowsMembers(query, query.Segments[0], DefinitionOf(focus), origin, resource: DefinitionOf(scope.Resource), fhirRoot: DefinitionOf(scope.FhirRoot)))
-        {
-            if (_work.Spent)
-            {
-                return null;
-            }
-
-            complete = false;
-        }
-
-        if (!_boundSegments.TryGetValue(query, out var segments))
-        {
-            if (!TrySpend(query.NodeCount, query.Text, origin))
-            {
-                return null;
-            }
-
-            _boundSegments[query] = segments = [.. query.Segments.Select(segment => ResourceNavigation.Bind(segment, _resourceMembers))];
-        }
-
-        var navigation = new ResourceNavigation((end, boundary, item) => AllowsNested(query, end, boundary, item, origin));
+        var navigation = new MemberNavigation(this, query, origin);
         var (resourceVariable, fhirRootVariable) = SourceQuery.VariableNames;
-        var context = navigation.CreateContext()
+        var context = new EvaluationContext()
             .WithEnvironmentVariable(resourceVariable, scope.Resource.Element)
             .WithEnvironmentVariable(fhirRootVariable, scope.FhirRoot.Element)
-            .WithNodeEvaluationHandler(Charge);
+            .WithNodeEvaluationHandler(navigation.Observe);
         List<SourceMatch> current = [new(focus, trail.Including(focus.Owner))];
         for (var segment = 0; segment < query.Segments.Count; segment++)
         {
+            var expression = query.Segments[segment];
+            if (current.Count == 0 && expression is not null)
+            {
+                if (!TrySpend(query.NodeCount, query.Text, origin))
+                {
+                    return null;
+                }
+
+                navigation.CheckUnreached(expression);
+            }
+
             List<SourceMatch> next = [];
             foreach (var (element, elementTrail) in current)
             {
@@ -210,7 +198,7 @@ internal sealed partial class FhirSource
                 // without building every match. An earlier segment's results are references to follow: more than the
                 // cap of them is over the read's fan-out, refused before any is followed.
                 var last = segment == query.Segments.Count - 1;
-                if (Run(query, segments[segment], element, context, origin, last ? SourceLimits.MaxMatches - next.Count + 1 : SourceLimits.MaxMatches + 1) is not { } results)
+                if (Run(query, expression, element, context, origin, last ? SourceLimits.MaxMatches - next.Count + 1 : SourceLimits.MaxMatches + 1) is not { } results)
                 {
                     return null;
                 }
@@ -240,20 +228,7 @@ internal sealed partial class FhirSource
                     }
                     else if (Resolve(result, null, branch, origin) is { } target)
                     {
-                        // The steps after a resolve() are checked against the resolved resource's actual type before
-                        // they run on it: a member it does not have makes the read incomplete and skips that branch.
-                        if (KnowsMembers(query, query.Segments[segment + 1], target.ResourceType, origin))
-                        {
-                            next.Add(new(target.Element, branch.Enter(target)));
-                        }
-                        else if (_work.Spent)
-                        {
-                            return null;
-                        }
-                        else
-                        {
-                            complete = false;
-                        }
+                        next.Add(new(target.Element, branch.Enter(target)));
                     }
                     else if (_work.Spent)
                     {
@@ -275,52 +250,28 @@ internal sealed partial class FhirSource
         }
 
         complete &= navigation.Complete;
+        absentTypes = current.Count == 0 ? navigation.AbsentTypes : null;
         return _work.Spent ? null : current;
     }
 
-    private bool AllowsNested(SourceQuery query, Expression end, Expression boundary, IElement item, SourceReadOrigin origin)
+    internal IReadOnlyList<string> ChildTypes(string definition, string member)
     {
-        _work.Charge(1);
-        if (ResourceAt(item.Location) is not { } nested)
+        if (!_childTypes.TryGetValue((definition, member), out var types))
         {
-            return true; // The same name can occur on ordinary elements as well as resource boundaries.
+            _work.Charge(1);
+            _childTypes[(definition, member)] = types = SourceQuery.ChildTypes(definition, member);
         }
 
-        if (Protection?.Protecting(nested) is { } protecting)
-        {
-            _tainted ??= protecting;
-            return false;
-        }
-
-        return KnowsMembers(query, end, nested.ResourceType, origin, boundary);
+        return types;
     }
 
-    // Both an inline resource and a resolved reference supply the concrete type for the same suffix check.
-    private bool KnowsMembers(SourceQuery query, Expression? end, string? input, SourceReadOrigin origin, Expression? boundary = null, string? resource = null, string? fhirRoot = null)
+    internal void ReportUnknownMember(SourceQuery query, Expression step, SourceReadOrigin origin)
     {
-        if (end is null)
-        {
-            return true; // A terminal resolve() has no suffix to check.
-        }
-
-        var key = (query, end, boundary, resource, fhirRoot, input);
-        if (!_schemaChecks.TryGetValue(key, out var known))
-        {
-            if (!TrySpend(query.NodeCount, query.Text, origin))
-            {
-                return false;
-            }
-
-            _schemaChecks[key] = known = SourceQuery.KnowsMembers(end, boundary, resource, fhirRoot, input is null ? null : [input], out _);
-        }
-
-        if (!known && _unknownMembers.Add((query, origin)))
+        if (_tainted is null && _unknownMembers.Add((query, step, origin)))
         {
             Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirSchema,
-                "the FHIRPath read names a member that its FHIR R4 type does not have, so it selects nothing there and does not show absence", query.Text, Fidelity.Unmapped, origin);
+                "the FHIRPath read names a member that its FHIR R4 type does not have, so the read does not establish absence", query.Text, Fidelity.Unmapped, origin);
         }
-
-        return known;
     }
 
     /// <summary>
@@ -614,12 +565,16 @@ internal sealed partial class FhirSource
 
     /// <summary>
     /// Returns the R4 definition of a source element (its resource type, a type name, or a backbone path such as
-    /// <c>Observation.component</c>), from its location in its resource; null when it cannot be told from the location.
+    /// <c>Observation.component</c>), from its location in its resource. For a computed element use its instance type.
     /// </summary>
-    internal string? DefinitionOf(SourceElement element)
+    internal static string DefinitionOf(IElement element)
     {
-        var owner = element.Owner;
-        var location = element.Element.Location;
+        if (element is not SourceNode { Owner: { } owner })
+        {
+            return element.InstanceType;
+        }
+
+        var location = element.Location;
         if (location == owner.ViewPath)
         {
             return owner.ResourceType;
@@ -627,7 +582,7 @@ internal sealed partial class FhirSource
 
         if (!location.StartsWith(owner.ViewPath + ".", StringComparison.Ordinal))
         {
-            return null;
+            return element.InstanceType;
         }
 
         var definition = owner.ResourceType;
@@ -635,7 +590,7 @@ internal sealed partial class FhirSource
         {
             if (R4Schema.ElementForJsonKey(definition, name) is not var (field, type))
             {
-                return null;
+                return element.InstanceType;
             }
 
             definition = R4Schema.ChildDefinitionPath(definition, field, type);
@@ -734,10 +689,6 @@ internal sealed partial class FhirSource
                 $"the conversion's FHIRPath reads and reference resolutions take more than {SourceLimits.MaxWork} steps, so this and later ones are not made", fhirPath, Fidelity.Unmapped, origin);
         }
     }
-
-    // Meters FHIRPath work as it happens: one step per evaluated node and one per result it produced. The children the
-    // evaluator visits are charged by the SourceNode that gives them.
-    private void Charge(NodeEvaluationEntry entry) => _work.Charge(1 + (entry.Results?.Count ?? 0));
 
     // Where a literal leads from an origin, looked up once per namespace, REST base (or container, for #id) and literal.
     private ReferenceLookup Locate(SourceResource origin, string text)

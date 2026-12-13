@@ -61,6 +61,7 @@ public class ToOpenEhrSmokeTests
         // The point event survives with both pressures and the Observation's time; the at1042 state constants are
         // reported as an unconstructible INTERVAL_EVENT before staging.
         var composition = InboundHarness.Value(result);
+        result.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.FhirSchema || issue.Code == FhirConnectIssueCodes.FhirPath, InboundHarness.Describe(result));
         result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnsupportedConstruct && issue.OpenEhrPath!.Contains("events[at1042]", StringComparison.Ordinal));
         result.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.TemplateConstraint || issue.Code == FhirConnectIssueCodes.DataType, InboundHarness.Describe(result));
         Magnitudes(composition, "items[at0004]").ShouldBe([125]);

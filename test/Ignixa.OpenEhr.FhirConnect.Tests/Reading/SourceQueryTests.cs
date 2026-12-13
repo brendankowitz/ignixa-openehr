@@ -23,6 +23,36 @@ public class SourceQueryTests
            {"code":{"coding":[{"code":"8462-4"}]},"valueQuantity":{"value":80}}]}
         """;
 
+    [Fact]
+    public void GivenTwoUnknownStepsInAPredicate_WhenEvaluatedOnSeveralEntries_ThenTheReadKeepsItsMatchesAndReportsEachStepOnce()
+    {
+        var source = SourceFixture.Read("""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Observation"}},{"resource":{"resourceType":"Patient"}}]}""");
+        var root = source.Root;
+        var query = source.Compile("entry.where((resource).notte.exists() or (resource).notte.empty())", SourceFixture.Origin).ShouldNotBeNull();
+
+        var matches = source.Evaluate(query, root, new SourceScope(root, root), ReferenceTrail.Empty, SourceFixture.Origin, out var complete);
+
+        matches.ShouldNotBeNull().Select(match => match.Element.Element.Location).ShouldBe(["Bundle.entry[0]", "Bundle.entry[1]"]);
+        complete.ShouldBeFalse();
+        source.Issues.Select(issue => (issue.Code, issue.Line)).ShouldBe([(FhirConnectIssueCodes.FhirSchema, 3), (FhirConnectIssueCodes.FhirSchema, 3)]);
+    }
+
+    [Theory]
+    [InlineData("unit", false)]
+    [InlineData("id", true)]
+    public void GivenAStringValuedChoice_WhenReadingAMember_ThenItsOwnTypeDeterminesWhetherAbsenceIsKnown(string member, bool known)
+    {
+        // unit belongs to another allowed choice type (Quantity), not to the selected string. id is common Element metadata.
+        var source = SourceFixture.Read("""{"resourceType":"Observation","valueString":"private"}""");
+        var focus = source.Entries[0].Element;
+        var query = source.Compile($"value.{member}", SourceFixture.Origin).ShouldNotBeNull();
+
+        source.Evaluate(query, focus, new SourceScope(focus, focus), ReferenceTrail.Empty, SourceFixture.Origin, out var complete).ShouldNotBeNull().ShouldBeEmpty();
+
+        complete.ShouldBe(known);
+        source.Codes().ShouldBe(known ? [] : [(FhirConnectIssueCodes.FhirSchema, query.Text)]);
+    }
+
     [Theory]
     [InlineData("value.as(Quantity).value")]
     [InlineData("value.as(QuantityType).value")]
@@ -108,6 +138,8 @@ public class SourceQueryTests
     [InlineData("$openEhrRoot.status")]
     [InlineData("$this.status")]
     [InlineData("code.memberOf('http://x')")]
+    [InlineData("entry.select((resource).notte)")]
+    [InlineData("entry.exists((resource).notte)")]
     [InlineData("value.as(NotAType)")]
     [InlineData("value.as(Observation.component)")]
     [InlineData("code.where(resolve().exists())")]

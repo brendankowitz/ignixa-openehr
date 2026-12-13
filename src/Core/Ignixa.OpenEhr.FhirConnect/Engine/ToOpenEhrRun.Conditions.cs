@@ -28,8 +28,8 @@ internal sealed partial class ToOpenEhrRun
     /// <item><c>empty</c> / <c>not empty</c>: the absence or presence of elements;</item>
     /// <item><c>type</c>: the actual R4 type of an element, with HAPI aliases (<c>DateTimeType</c>).</item>
     /// </list>
-    /// No condition is true. Every expression of the condition is compiled and its members checked against the R4 schema
-    /// first, whatever the data, so an invalid <c>targetAttribute</c> or a member its type does not have (a misspelling,
+    /// No condition is true. Every expression of the condition is compiled first. Member checks use the actual focus,
+    /// or its declaration where the root is absent, so an invalid <c>targetAttribute</c> or an unknown member (a misspelling,
     /// <c>fhir-schema</c>) fails closed even when the root is absent; a known optional member that is absent is absence. A <c>targetRoot</c> that selects nothing in a
     /// complete read is absent data: <c>empty</c> and <c>not of</c> hold, the others do not. Roots that are all off the
     /// match's line, a path that cannot be read, and a read that skipped a <c>resolve()</c> branch (an unresolved
@@ -45,37 +45,41 @@ internal sealed partial class ToOpenEhrRun
         var at = origin with { Location = condition.Location };
         var scope = new SourceScope(frame.Resource, fhirRoot);
         var rootQuery = Compile(condition.TargetRoot, at);
-        List<SourceQuery?> attributeQueries = [.. condition.TargetAttributes.Select(attribute => Compile(attribute, at))];
-        if (rootQuery is null || attributeQueries.Any(query => query is null))
+        List<SourceQuery> attributeQueries = [.. condition.TargetAttributes.Select(attribute => Compile(attribute, at)).OfType<SourceQuery>()];
+        if (rootQuery is null || attributeQueries.Count != condition.TargetAttributes.Count)
         {
             return false;
         }
 
-        // Every member is checked against the R4 schema before anything is read: a misspelled one selects nothing, which
-        // empty and not of would take for absence, so it fails closed whatever the data.
-        if (!_source.TrySpend(rootQuery.NodeCount + attributeQueries.Sum(query => (long)query!.NodeCount), rootQuery.Text, at))
-        {
-            return false;
-        }
-
-        var resourceDefinition = _source.DefinitionOf(frame.Resource);
-        var fhirRootDefinition = _source.DefinitionOf(fhirRoot);
-        IReadOnlyList<string>? focus = fhirRootDefinition is null ? null : [fhirRootDefinition];
-        if (!rootQuery.TryCheckSchema(resourceDefinition, fhirRootDefinition, focus, out var rootDefinitions)
-            || attributeQueries.FirstOrDefault(query => !query!.TryCheckSchema(resourceDefinition, fhirRootDefinition, rootDefinitions, out _)) is not null)
-        {
-            ReportUnknownMember(at);
-            return false;
-        }
-
-        if (_source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at, out var complete) is not { } roots || !complete)
+        if (_source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at, out var complete, out var absentTypes) is not { } roots || !complete)
         {
             return false;
         }
 
         if (roots.Count == 0)
         {
-            return condition.Operator is ConditionOperator.Empty or ConditionOperator.NotOf;
+            // An absent root supplies no actual focus for its attributes. Validate them against the root's
+            // declaration rather than mistaking a statically invalid attribute for absent data.
+            if (attributeQueries.Count > 0)
+            {
+                if (!_source.TrySpend(attributeQueries.Sum(query => (long)query.NodeCount), rootQuery.Text, at))
+                {
+                    return false;
+                }
+
+                var resource = FhirSource.DefinitionOf(frame.Resource.Element);
+                var root = FhirSource.DefinitionOf(fhirRoot.Element);
+                foreach (var query in attributeQueries)
+                {
+                    query.CheckAbsent(resource, root, absentTypes, step =>
+                    {
+                        complete = false;
+                        _source.ReportUnknownMember(query, step, at);
+                    });
+                }
+            }
+
+            return complete && condition.Operator is ConditionOperator.Empty or ConditionOperator.NotOf;
         }
 
         var location = match.Element.Element.Location;
@@ -98,7 +102,7 @@ internal sealed partial class ToOpenEhrRun
             {
                 // A root whose type only its data tells (past a resolve()) is checked by the read itself against the
                 // root's actual type: a member it does not have makes the read incomplete.
-                if (_source.Evaluate(query!, root.Element, scope, root.Trail, at, out var attributeComplete) is not { } found || !attributeComplete)
+                if (_source.Evaluate(query, root.Element, scope, root.Trail, at, out var attributeComplete) is not { } found || !attributeComplete)
                 {
                     return false;
                 }
@@ -127,9 +131,6 @@ internal sealed partial class ToOpenEhrRun
             _ => values.Any(value => condition.Criteria.Any(criterion => R4Schema.MatchType([value.Element.InstanceType], criterion) is not null)),
         };
     }
-
-    private void ReportUnknownMember(SourceReadOrigin at) =>
-        ReportOnce(at, FhirConnectIssueCodes.FhirSchema, "the condition reads a member that its FHIR R4 type does not have, so the condition does not hold", null, Fidelity.Unmapped);
 
     // Whether any value's wire text is one of the criteria (ordinal); a complex element has no text and is never one, and
     // is decided without a copy. Null when the work budget is spent before an answer: the read stops there and the

@@ -34,13 +34,8 @@ public class SourceWorkTests(ITestOutputHelper output)
         source.Select("component.value", target).Values().ShouldBe([text]);
         source.Select("component.code.text", target).Values().ShouldBe([text]);
 
-        // Leave about 320 steps: the four short comparisons fit, the same visits to the cached long strings do not.
-        var id = source.Compile("id", SourceFixture.Origin).ShouldNotBeNull();
-        var scope = new SourceScope(origin, origin);
-        for (var read = 0; read < 62_420; read++)
-        {
-            source.Evaluate(id, origin, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
-        }
+        // The four short comparisons fit in the remaining budget; the same visits to the cached long strings do not.
+        source.Work.TrySpend(SourceLimits.MaxWork - 320).ShouldBeTrue();
 
         const string Expression = "focus.resolve().component.where(value = code.text)";
         var matches = source.TrySelect(Expression, origin);
@@ -80,15 +75,7 @@ public class SourceWorkTests(ITestOutputHelper output)
     {
         var source = SourceFixture.Read(GivenNames(60_000));
         var patient = source.Entries[0].Element;
-        var cheap = source.Compile("name.text", SourceFixture.Origin).ShouldNotBeNull();
-        var scope = new SourceScope(patient, patient);
-
-        // Each read of name.text costs 6 steps (two nodes, one result, three requests for children and one child):
-        // 40,000 reads leave 10,000 steps, fewer than the 60,000 given names.
-        for (var read = 0; read < 40_000; read++)
-        {
-            source.Evaluate(cheap, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
-        }
+        source.Work.TrySpend(SourceLimits.MaxWork - 10_000).ShouldBeTrue();
 
         var start = GC.GetAllocatedBytesForCurrentThread();
         var given = source.TrySelect("name.given", patient);

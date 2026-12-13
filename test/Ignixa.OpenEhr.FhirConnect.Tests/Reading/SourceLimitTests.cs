@@ -327,8 +327,8 @@ public class SourceLimitTests
               {"resource":{"resourceType":"Observation","focus":[{"reference":"Patient/p"},{"reference":"Patient/p"}]}}]}
             """);
         var observation = source.Entries[1].Element;
-        // Two nodes each for the initial schema check and binding, six steps to select focus, one to resolve it.
-        source.Work.TrySpend(SourceLimits.MaxWork - 11).ShouldBeTrue();
+        // Six steps to select focus, two for its first member check, one for the first resolution.
+        source.Work.TrySpend(SourceLimits.MaxWork - 9).ShouldBeTrue();
 
         source.TrySelect("focus.resolve()", observation).ShouldBeNull();
         source.TrySelect("id", observation).ShouldBeNull();
@@ -336,12 +336,11 @@ public class SourceLimitTests
     }
 
     [Theory]
-    [InlineData(9, false)]
-    [InlineData(10, true)]
+    [InlineData(10, false)]
+    [InlineData(11, true)]
     public void GivenReadsSpendingTheWorkBudget_WhenItIsExactlySpent_ThenTheNextReadIsRefusedOnceAndLaterReadsSilently(int remaining, bool bothFit)
     {
-        // One step each to bind and schema-check "id" on the first read; four per read for the node, result, visit
-        // and child. Ten steps pay for a cold read and a cached one; nine do not.
+        // Each read pays for the visit, child, node, result and member check. The cold schema lookup costs one more.
         var source = SourceFixture.Read("""{"resourceType":"Patient","id":"p"}""");
         var patient = source.Entries[0].Element;
         var query = source.Compile("id", SourceFixture.Origin).ShouldNotBeNull();
@@ -361,9 +360,9 @@ public class SourceLimitTests
     public void GivenInsufficientWorkForAnInlineSuffix_WhenReadingIt_ThenTheLimitIsReportedBeforeTheSchemaMiss()
     {
         var source = SourceFixture.Read("""{"resourceType":"Observation","contained":[{"resourceType":"Observation","id":"c"}]}""");
-        // Four steps to check and bind the two-node expression, two to get the child, one to visit the boundary.
-        // Its two-step concrete schema check cannot start.
-        source.Work.TrySpend(SourceLimits.MaxWork - 8).ShouldBeTrue();
+        // Six steps select and check contained; two visit and evaluate notte. The ninth inspects its input,
+        // leaving nothing for the uncached lookup on the concrete Observation.
+        source.Work.TrySpend(SourceLimits.MaxWork - 9).ShouldBeTrue();
 
         source.TrySelect("contained.notte", source.Entries[0].Element).ShouldBeNull();
 

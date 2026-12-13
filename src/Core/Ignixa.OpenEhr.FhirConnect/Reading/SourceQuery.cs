@@ -33,7 +33,7 @@ internal sealed class SourceQuery
     /// <summary>Gets the expression as the mapping wrote it.</summary>
     public string Text { get; }
 
-    /// <summary>Gets the bound on nodes visited when binding or schema-checking this read.</summary>
+    /// <summary>Gets the bound on nodes visited when schema-checking an absent input.</summary>
     internal int NodeCount { get; }
 
     /// <summary>
@@ -90,40 +90,20 @@ internal sealed class SourceQuery
     }
 
     /// <summary>
-    /// Checks every navigation step of the read against the R4 schema, from the definitions of <c>$resource</c>
-    /// (<paramref name="resource"/>), <c>$fhirRoot</c> (<paramref name="fhirRoot"/>) and the focus: false when a step names
-    /// a member that none of the possible types of its input has, which would select nothing whatever the data. A step
-    /// whose input type is not known statically (after a <c>resolve()</c> without a cast, below an element holding whole
-    /// resources, after a function that does not select elements) is not checked. <paramref name="selected"/> is the
-    /// definitions the read selects, or null when they are not known.
+    /// Checks an expression that has no actual focus, using the declared types of the absent elements and the
+    /// variables. Reports each member that none of its possible input types defines. A missing resource has no
+    /// concrete type, so navigation below it cannot be checked until a cast establishes one.
     /// </summary>
-    public bool TryCheckSchema(string? resource, string? fhirRoot, IReadOnlyList<string>? focus, out IReadOnlyList<string>? selected)
+    public void CheckAbsent(string? resource, string? fhirRoot, IReadOnlyList<string>? focus, Action<Expression> unknown)
     {
-        selected = focus;
         for (var i = 0; i < Segments.Count; i++)
         {
-            // A segment after a resolve() starts at the resolved resource, whose type only the data knows (the source
-            // checks it against each resolved resource before running it, see KnowsMembers).
-            if (!KnowsMembers(Segments[i], null, resource, fhirRoot, i == 0 ? focus : null, out selected))
-            {
-                selected = null;
-                return false;
-            }
+            Infer(Segments[i], resource, fhirRoot, i == 0 ? focus : null, unknown);
         }
-
-        return true;
     }
 
-    /// <summary>
-    /// Checks the navigation up to <paramref name="expression"/> from its input definitions. At a resource boundary
-    /// <paramref name="boundary"/>, its concrete definition replaces the prefix which selected it.
-    /// </summary>
-    internal static bool KnowsMembers(Expression? expression, Expression? boundary, string? resource, string? fhirRoot, IReadOnlyList<string>? input, out IReadOnlyList<string>? selected)
-    {
-        var walk = new SchemaWalk(resource, fhirRoot, boundary);
-        selected = walk.Walk(expression, input, null, inWhere: false);
-        return !walk.Unknown;
-    }
+    internal static IReadOnlyList<string>? Infer(Expression? expression, string? resource, string? fhirRoot, IReadOnlyList<string>? input, Action<Expression> unknown) =>
+        new SchemaWalk(resource, fhirRoot, unknown).Walk(expression, input);
 
     // Whether a step of the segment's own path (not a where criterion) is a function over the whole focus collection.
     private static bool AggregatesAfterResolve(Expression? segment)
@@ -160,14 +140,14 @@ internal sealed class SourceQuery
         }
     }
 
-    internal static Expression? Focus(Expression expression) => expression switch
+    private static Expression? Focus(Expression expression) => expression switch
     {
         FunctionCallExpression call => call.Focus,
         PropertyAccessExpression property => property.Focus,
         _ => null,
     };
 
-    internal static Expression Rebuild(Expression expression, Expression focus) => expression switch
+    private static Expression Rebuild(Expression expression, Expression focus) => expression switch
     {
         _ when ReferenceEquals(Focus(expression), focus) => expression,
         ChildExpression child => new ChildExpression(focus, child.ChildName, child.Location),
@@ -258,49 +238,38 @@ internal sealed class SourceQuery
     // Infers the R4 definitions each step of a lowered read can select (a type name, or a backbone path such as
     // Observation.component) and records a step naming a member none of them has. Null is "not known": nothing below it
     // is checked.
-    private sealed class SchemaWalk(string? resource, string? fhirRoot, Expression? boundary)
+    private sealed class SchemaWalk(string? resource, string? fhirRoot, Action<Expression> unknown)
     {
-        public bool Unknown { get; private set; }
-
-        public IReadOnlyList<string>? Walk(Expression? expression, IReadOnlyList<string>? input, IReadOnlyList<string>? self, bool inWhere)
+        public IReadOnlyList<string>? Walk(Expression? expression, IReadOnlyList<string>? input)
         {
-            if (boundary is not null && ReferenceEquals(expression, boundary))
-            {
-                return input;
-            }
-
-            var implicitFocus = inWhere ? self : input;
             switch (expression)
             {
                 case null:
-                    return implicitFocus;
+                case ScopeExpression:
+                    return input;
                 case VariableRefExpression { Name: ResourceVariable }:
                     return One(resource);
                 case VariableRefExpression { Name: FhirRootVariable }:
                     return One(fhirRoot);
-                case ScopeExpression { ScopeName: "that" }:
-                    return input;
-                case ScopeExpression { ScopeName: "this" }:
-                    return self;
                 case ChildExpression child:
-                    return Step(Walk(child.Focus, input, self, inWhere), child.ChildName);
+                    return Children(Walk(child.Focus, input), child.ChildName, () => unknown(child));
                 case PropertyAccessExpression property:
-                    return Step(property.Focus is null ? implicitFocus : Walk(property.Focus, input, self, inWhere), property.PropertyName);
+                    return Children(Walk(property.Focus, input), property.PropertyName, () => unknown(property));
                 case BinaryExpression binary:
-                    Walk(binary.Left, input, self, inWhere);
-                    Walk(binary.Right, input, self, inWhere);
+                    Walk(binary.Left, input);
+                    Walk(binary.Right, input);
                     return null;
                 case ParenthesizedExpression parenthesized:
-                    return Walk(parenthesized.InnerExpression, input, self, inWhere);
+                    return Walk(parenthesized.InnerExpression, input);
                 case FunctionCallExpression call:
-                    var focus = call.Focus is null ? implicitFocus : Walk(call.Focus, input, self, inWhere);
+                    var focus = Walk(call.Focus, input);
                     switch (call.FunctionName)
                     {
                         case "ofType" or "as" when call.Arguments is [IdentifierExpression { Name: var type }]:
                             // A cast to a resource base type does not establish a concrete type for its children.
                             return type is "Resource" or "DomainResource" ? focus : [type];
                         case "where" when call.Arguments.Count == 1:
-                            Walk(call.Arguments[0], input, focus, inWhere: true);
+                            Walk(call.Arguments[0], focus);
                             return focus;
                         case "first":
                             return focus;
@@ -314,42 +283,35 @@ internal sealed class SourceQuery
         }
 
         private static IReadOnlyList<string>? One(string? definition) => definition is null ? null : [definition];
-
-        // The definitions a member selects from each possible input definition: by its name (a choice by its logical
-        // name gives each of its types) or its wire name (valueQuantity). Unknown when no input has it.
-        private IReadOnlyList<string>? Step(IReadOnlyList<string>? definitions, string name)
-        {
-            if (definitions is null || definitions.Any(definition => !R4Schema.Elements(definition).Any()))
-            {
-                return null;
-            }
-
-            List<string> selected = [];
-            var known = false;
-            foreach (var definition in definitions)
-            {
-                if (R4Schema.Element(definition, name) is { } element)
-                {
-                    known = true;
-                    selected.AddRange(element.Types.Select(type => R4Schema.ChildDefinitionPath(definition, element, type)));
-                }
-                else if (R4Schema.ElementForJsonKey(definition, name) is var (field, type))
-                {
-                    known = true;
-                    selected.Add(R4Schema.ChildDefinitionPath(definition, field, type));
-                }
-            }
-
-            if (!known)
-            {
-                Unknown = true;
-                return null;
-            }
-
-            // An element holding whole resources (Bundle.entry.resource, contained) is typed only by its data.
-            return selected.Any(definition => definition is "Resource" or "DomainResource") ? null : [.. selected.Distinct(StringComparer.Ordinal)];
-        }
     }
+
+    internal static IReadOnlyList<string>? Children(IReadOnlyList<string>? definitions, string name, Action unknown)
+    {
+        if (definitions is null || definitions.Any(type => type is "Resource" or "DomainResource"))
+        {
+            return null;
+        }
+
+        HashSet<string> selected = new(StringComparer.Ordinal);
+        foreach (var definition in definitions)
+        {
+            selected.UnionWith(ChildTypes(definition, name));
+        }
+
+        if (selected.Count == 0)
+        {
+            unknown();
+        }
+
+        return Concrete(selected);
+    }
+
+    internal static IReadOnlyList<string>? Concrete(HashSet<string> selected) =>
+        selected.Count == 0 || selected.Contains("Resource") || selected.Contains("DomainResource") ? null : [.. selected];
+
+    internal static IReadOnlyList<string> ChildTypes(string definition, string name) =>
+        R4Schema.Element(definition, name) is { } field ? [.. field.Types.Select(type => R4Schema.ChildDefinitionPath(definition, field, type))]
+        : R4Schema.ElementForJsonKey(definition, name) is var (wire, type) ? [R4Schema.ChildDefinitionPath(definition, wire, type)] : [];
 
     // Checks the dialect and rebuilds the expression with normalized cast types. Expressions are immutable, so an
     // unchanged subtree is reused.
