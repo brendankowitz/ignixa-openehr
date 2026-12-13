@@ -1,7 +1,7 @@
 // Mirrors docs/adr/** and docs/guides/**, and the project READMEs in REFERENCE_READMES (the single sources of truth),
 // into the Starlight content collection as generated, gitignored pages. See ../README.md.
 import { execFileSync } from 'node:child_process';
-import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fromHtml } from 'hast-util-from-html';
@@ -34,8 +34,6 @@ export const REFERENCE_READMES = Object.freeze(
     { source: 'src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md', route: 'reference/sqlserver' },
   ].map((reference) => Object.freeze(reference)),
 );
-
-const posixRelative = (from, to) => path.relative(from, to).split(path.sep).join('/');
 
 /** Site route of a generated page, from its path under the content root, e.g. `adr/Foo.md` -> `/ignixa-openehr/adr/foo/`. */
 function routeForOutput(output) {
@@ -359,15 +357,8 @@ export function buildReferenceIndex(pages) {
   ].join('\n');
 }
 
-async function listMarkdown(directory) {
-  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile() && /\.md$/i.test(entry.name))
-    .map((entry) => path.join(entry.parentPath, entry.name));
-}
-
 /** A missing or misplaced source root would otherwise publish a site with that whole section silently gone. */
-async function assertSourceRoot(repoRoot, dir) {
+async function assertSourceRoot(repoRoot, dir, tracked) {
   const root = `docs/${dir}`;
   let stats;
   try {
@@ -380,6 +371,9 @@ async function assertSourceRoot(repoRoot, dir) {
   }
   if (!stats.isDirectory()) {
     throw new Error(`source root ${root} is not a directory under ${repoRoot}; the sync publishes docs/adr and docs/guides and needs both`);
+  }
+  if (!tracked.directories.has(root)) {
+    throw new Error(`source root ${root} has no git-tracked files under ${repoRoot}; the sync publishes only tracked files, so git add them`);
   }
 }
 
@@ -420,11 +414,18 @@ export function distPageFor(route) {
 
 const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
 const REFERENCE_ROUTE = /^reference\/[a-z0-9][a-z0-9_-]*$/; // REFERENCE_DIR plus one CANONICAL_SEGMENT
+const README_SOURCE = /^src\/[^/\\]+(?:\/[^/\\]+)*\/README\.md$/;
 
-/** A README list entry must name a fixed, slug-safe route under reference/ and appear once. */
+/**
+ * A README list entry must be a canonical repo-relative POSIX path to a README under src/ (it is used verbatim as the
+ * route map key and in the edit URL), name a fixed, slug-safe route under reference/, and appear once.
+ */
 function assertReferenceList(references) {
   const seen = new Set();
   for (const { source, route } of references) {
+    if (!README_SOURCE.test(source) || source.split('/').some((segment) => segment === '.' || segment === '..')) {
+      throw new Error(`${source}: README path is not a canonical repository path; it must be repo-relative, use "/" separators, have no "." or ".." segments and match ${README_SOURCE}`);
+    }
     if (!REFERENCE_ROUTE.test(route)) {
       throw new Error(`${source}: README route "${route}" is not allowed; it must be "${REFERENCE_DIR}/<name>" with <name> matching ${CANONICAL_SEGMENT}`);
     }
@@ -435,47 +436,71 @@ function assertReferenceList(references) {
   }
 }
 
-/** A listed README that went missing would otherwise drop its reference page silently. */
-async function assertReadmeExists(repoRoot, { source, route }) {
-  let stats;
+/**
+ * The absolute path of the tracked source `repoRelativePath`, once it is known to be a file in the working tree that,
+ * links resolved, lies inside the repository: a tracked symlink or a junction above it could otherwise publish a file
+ * from outside the checkout.
+ * @param {string} realRepoRoot the real path of the repository root
+ * @param {string} role what the source is, for messages, e.g. `listed in the README list for reference/rm`
+ */
+async function workingTreeFile(repoRoot, realRepoRoot, repoRelativePath, role) {
+  const file = path.join(repoRoot, ...repoRelativePath.split('/'));
+  let real;
   try {
-    stats = await stat(path.join(repoRoot, ...source.split('/')));
+    real = await realpath(file);
   } catch (error) {
     if (error.code === 'ENOENT') {
-      throw new Error(`${source}: listed in the README list for ${route}, but it does not exist; restore it or remove it from REFERENCE_READMES in scripts/sync-docs.mjs`);
+      throw new Error(`${repoRelativePath}: ${role}, but it does not exist in the working tree, although git tracks it; restore it, or remove it with git rm`);
     }
     throw error;
   }
-  if (!stats.isFile()) {
-    throw new Error(`${source}: listed in the README list for ${route}, but it is not a file`);
+  const fromRoot = path.relative(realRepoRoot, real);
+  if (fromRoot.split(path.sep)[0] === '..' || path.isAbsolute(fromRoot)) {
+    throw new Error(`${repoRelativePath}: ${role}, but it resolves to "${real}", outside the repository "${realRepoRoot}"; the sync publishes only files inside the checkout`);
   }
+  if (!(await stat(real)).isFile()) {
+    throw new Error(`${repoRelativePath}: ${role}, but it is not a file`);
+  }
+  return file;
 }
 
 /**
- * Every markdown file the sync publishes: docs/adr/** and docs/guides/** (kind `doc`), plus each listed README
- * (kind `reference`), sorted by repo-relative path.
+ * Every markdown file the sync publishes: the git-tracked `*.md` files under docs/adr and docs/guides (kind `doc`),
+ * plus each listed README (kind `reference`), sorted by repo-relative path. Untracked and gitignored files are not
+ * published, because they have no GitHub URL and are absent from a clean checkout.
  * @param {readonly { source: string, route: string }[]} [references] the README list; REFERENCE_READMES unless a test overrides it
  * @returns {Promise<{ repoRelativePath: string, file: string, kind: 'doc' | 'reference', output: string, route: string }[]>}
  *   posix repo-relative path, absolute file path, kind, generated path under the content root and site route
- * @throws {Error} naming the source root if docs/adr or docs/guides is missing or not a directory, or naming the
- *   README if the list is malformed or a listed README does not exist
+ * @throws {Error} naming the source root if docs/adr or docs/guides is missing, not a directory or has no tracked
+ *   file; naming the README if the list is malformed or a listed README is not tracked by git (exact case); naming
+ *   the source if a tracked source is missing from the working tree or resolves outside the repository; or if git
+ *   cannot list the tracked files
  */
 export async function listSyncedSources(repoRoot, references = REFERENCE_READMES) {
+  return collectSources(repoRoot, references, listTrackedPaths(repoRoot));
+}
+
+/** listSyncedSources, given the tracked paths, so syncDocs can share one `git ls-files` with its link checks. */
+async function collectSources(repoRoot, references, tracked) {
   assertReferenceList(references);
   for (const dir of SOURCE_DIRS) {
-    await assertSourceRoot(repoRoot, dir);
+    await assertSourceRoot(repoRoot, dir, tracked);
   }
+  const realRepoRoot = await realpath(repoRoot);
   const sources = [];
-  for (const dir of SOURCE_DIRS) {
-    for (const file of await listMarkdown(path.join(repoRoot, 'docs', dir))) {
-      const repoRelativePath = posixRelative(repoRoot, file);
-      sources.push({ repoRelativePath, file, kind: 'doc', output: repoRelativePath.replace(/^docs\//, ''), route: routeFor(repoRelativePath) });
-    }
+  const docs = [...tracked.files].filter((file) => /\.md$/i.test(file) && SOURCE_DIRS.some((dir) => file.startsWith(`docs/${dir}/`)));
+  for (const repoRelativePath of docs) {
+    const file = await workingTreeFile(repoRoot, realRepoRoot, repoRelativePath, 'a synced doc');
+    sources.push({ repoRelativePath, file, kind: 'doc', output: repoRelativePath.replace(/^docs\//, ''), route: routeFor(repoRelativePath) });
   }
-  for (const reference of references) {
-    await assertReadmeExists(repoRoot, reference);
-    const output = `${reference.route}.md`;
-    sources.push({ repoRelativePath: reference.source, file: path.join(repoRoot, ...reference.source.split('/')), kind: 'reference', output, route: routeForOutput(output) });
+  for (const { source, route } of references) {
+    const role = `listed in the README list for ${route}`;
+    if (!tracked.files.has(source)) {
+      throw new Error(`${source}: ${role}, but it is not tracked by git (paths match exactly, case included); fix the path, git add the README or remove it from REFERENCE_READMES in scripts/sync-docs.mjs`);
+    }
+    const file = await workingTreeFile(repoRoot, realRepoRoot, source, role);
+    const output = `${route}.md`;
+    sources.push({ repoRelativePath: source, file, kind: 'reference', output, route: routeForOutput(output) });
   }
   return sources.sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath));
 }
@@ -499,8 +524,9 @@ function assertCanonicalSourceNames(sources) {
 
 /**
  * The repository paths git tracks, posix and relative to `repoRoot`: every tracked file, and every directory with a
- * tracked file under it (the root `.` included). Link targets are checked against these, not the file system, because
- * a path that exists only locally (build output, node_modules, an untracked settings file) has no GitHub URL.
+ * tracked file under it (the root `.` included). Sources are enumerated from, and link targets checked against, these,
+ * not the file system, because a path that exists only locally (build output, node_modules, an untracked settings
+ * file or draft) has no GitHub URL. Lookups are exact, case included, as on GitHub.
  * @throws {Error} if git cannot run or `repoRoot` is not in a git work tree; there is deliberately no file-system fallback
  */
 function listTrackedPaths(repoRoot) {
@@ -536,12 +562,14 @@ function listTrackedPaths(repoRoot) {
  * @param {{ repoRoot: string, siteRoot: string, references?: readonly { source: string, route: string }[] }} options
  *   `references` is the README list; REFERENCE_READMES unless a test overrides it
  * @returns the synced files with their title and site route, sorted by repo-relative path
- * @throws {Error} if a source root or listed README is missing, a source name or README route is not canonical, two
- *   pages share a route, git cannot list the tracked files, or a generated directory, or any directory above it
- *   inside the site, is a link
+ * @throws {Error} if a source root or listed README is missing, a source root has no tracked file, a listed README is
+ *   not tracked by git or its path is not canonical, a tracked source resolves outside the repository, a source name
+ *   or README route is not canonical, two pages share a route, git cannot list the tracked files, or a generated
+ *   directory, or any directory above it inside the site, is a link
  */
 export async function syncDocs({ repoRoot, siteRoot, references = REFERENCE_READMES }) {
-  const sources = await listSyncedSources(repoRoot, references);
+  const tracked = listTrackedPaths(repoRoot);
+  const sources = await collectSources(repoRoot, references, tracked);
   assertCanonicalSourceNames(sources.filter((s) => s.kind === 'doc'));
 
   const owners = new Map([
@@ -557,7 +585,6 @@ export async function syncDocs({ repoRoot, siteRoot, references = REFERENCE_READ
   }
 
   const routes = new Map(sources.map((s) => [s.repoRelativePath, s.route]));
-  const tracked = listTrackedPaths(repoRoot);
   const exists = (repoRelativePath) => tracked.files.has(repoRelativePath) || tracked.directories.has(repoRelativePath);
   const isDirectory = (repoRelativePath) => tracked.directories.has(repoRelativePath);
   const outputs = [];

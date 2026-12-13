@@ -39,15 +39,68 @@ const parsedNodes = (markdown, type) => {
   return found;
 };
 
+const write = async (root, rel, text) => {
+  const file = path.join(root, rel);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, text);
+};
+
+const git = (root, ...args) =>
+  execFileSync('git', ['-c', 'user.name=Sync Docs Test', '-c', 'user.email=sync-docs@example.invalid', '-c', 'init.defaultBranch=main', '-C', root, ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+/** Writes `rel` and stages it: the sync publishes, and accepts links to, git-tracked files only. */
+const writeTracked = async (root, rel, text) => {
+  await write(root, rel, text);
+  git(root, 'add', '--', rel);
+};
+
+/** A temporary git repository in which each of `rels` is a tracked `# x` file. */
+const trackedRepo = async (rels) => {
+  const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-list-'));
+  git(repoRoot, 'init', '-q');
+  for (const rel of rels) {
+    await writeTracked(repoRoot, rel, '# x\n');
+  }
+  return repoRoot;
+};
+
+// A 'junction' needs no elevation on Windows. Skip visibly only when the OS refuses to create it.
+const tryLink = async (target, linkPath, t) => {
+  try {
+    await symlink(target, linkPath, 'junction');
+    return true;
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(error.code)) {
+      t.skip(`SKIPPED: cannot create a symlink/junction here (${error.code})`);
+      return false;
+    }
+    throw error;
+  }
+};
+
+/**
+ * Replaces the directory of the tracked file `rel` with a link to a new directory outside the repository that holds a
+ * file of the same name: git still lists `rel`, but the path now resolves outside the checkout. Returns the outside
+ * directory, or undefined (the test skipped) if the OS refuses the link.
+ */
+const linkOutside = async (repoRoot, rel, t) => {
+  const outside = await mkdtemp(path.join(tmpdir(), 'sync-docs-outside-'));
+  await write(outside, path.posix.basename(rel), '# Outside\n');
+  const dir = path.join(repoRoot, path.posix.dirname(rel));
+  await rm(dir, { recursive: true, force: true });
+  if (await tryLink(outside, dir, t)) {
+    return outside;
+  }
+  await rm(outside, { recursive: true, force: true });
+  return undefined;
+};
+
 describe('listSyncedSources', () => {
-  it('enumerates every markdown file under docs/adr and docs/guides, sorted, and nothing else', async () => {
-    const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-list-'));
+  it('enumerates every git-tracked markdown file under docs/adr and docs/guides, sorted, and nothing else', async () => {
+    const repoRoot = await trackedRepo(['docs/adr/b.md', 'docs/adr/A.MD', 'docs/guides/sub/g.md', 'docs/guides/note.txt', 'docs/other/x.md', 'docs/adr/deep/d.md']);
     try {
-      for (const rel of ['docs/adr/b.md', 'docs/adr/A.MD', 'docs/guides/sub/g.md', 'docs/guides/note.txt', 'docs/other/x.md', 'docs/adr/deep/d.md']) {
-        const file = path.join(repoRoot, rel);
-        await mkdir(path.dirname(file), { recursive: true });
-        await writeFile(file, '# x\n');
-      }
       const sources = await listSyncedSources(repoRoot, []);
       assert.deepEqual(
         sources.map((s) => s.repoRelativePath),
@@ -60,23 +113,34 @@ describe('listSyncedSources', () => {
     }
   });
 
-  it('adds each listed README with its fixed route, and fails naming a listed README that is missing', async () => {
-    const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-list-'));
+  // Untracked and gitignored files have no GitHub URL and would not be in a clean checkout, so they are not published.
+  it('skips markdown under docs/adr and docs/guides that git does not track, untracked or ignored', async () => {
+    const repoRoot = await trackedRepo(['docs/adr/a.md', 'docs/guides/g.md']);
+    try {
+      await writeTracked(repoRoot, '.gitignore', 'docs/guides/ignored.md\n');
+      for (const rel of ['docs/guides/local.md', 'docs/adr/draft/d.md', 'docs/guides/ignored.md']) {
+        await write(repoRoot, rel, '# Local\n');
+      }
+      const sources = await listSyncedSources(repoRoot, []);
+      assert.deepEqual(sources.map((s) => s.repoRelativePath), ['docs/adr/a.md', 'docs/guides/g.md']);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('adds each listed README with its fixed route, and fails naming a listed README git does not track', async () => {
+    const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']);
     const references = [
       { source: 'src/B/README.md', route: 'reference/b' },
       { source: 'src/A/README.md', route: 'reference/a' },
     ];
     try {
-      for (const rel of ['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']) {
-        await mkdir(path.dirname(path.join(repoRoot, rel)), { recursive: true });
-        await writeFile(path.join(repoRoot, rel), '# x\n');
-      }
+      await write(repoRoot, 'src/B/README.md', '# B\n'); // on disk, but not tracked
       await assert.rejects(
         listSyncedSources(repoRoot, references),
-        (error) => error.message.includes('src/B/README.md') && error.message.includes('reference/b') && /does not exist/.test(error.message),
+        (error) => error.message.includes('src/B/README.md') && error.message.includes('reference/b') && /not tracked by git/.test(error.message),
       );
-      await mkdir(path.join(repoRoot, 'src', 'B'), { recursive: true });
-      await writeFile(path.join(repoRoot, 'src', 'B', 'README.md'), '# B\n');
+      git(repoRoot, 'add', '--', 'src/B/README.md');
       const sources = await listSyncedSources(repoRoot, references);
       assert.deepEqual(
         sources.map(({ repoRelativePath, route }) => [repoRelativePath, route]),
@@ -93,19 +157,88 @@ describe('listSyncedSources', () => {
     }
   });
 
+  it('matches a listed README against the tracked path exactly, case included, whatever the file system', async () => {
+    const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']);
+    try {
+      await assert.rejects(
+        listSyncedSources(repoRoot, [{ source: 'src/a/README.md', route: 'reference/a' }]),
+        (error) => error.message.includes('src/a/README.md') && /not tracked by git/.test(error.message),
+      );
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('fails naming a listed README that git tracks but the working tree lacks', async () => {
+    const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']);
+    try {
+      await rm(path.join(repoRoot, 'src', 'A'), { recursive: true, force: true });
+      await assert.rejects(
+        listSyncedSources(repoRoot, [{ source: 'src/A/README.md', route: 'reference/a' }]),
+        (error) => error.message.includes('src/A/README.md') && /does not exist/.test(error.message),
+      );
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  for (const [label, rel, references] of [
+    ['a listed README', 'src/L/README.md', [{ source: 'src/L/README.md', route: 'reference/l' }]],
+    ['a doc', 'docs/guides/sub/g.md', []],
+  ]) {
+    it(`rejects ${label} that git tracks but that resolves outside the repository through a link`, async (t) => {
+      const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', rel]);
+      const outside = await linkOutside(repoRoot, rel, t);
+      try {
+        if (outside !== undefined) {
+          await assert.rejects(
+            listSyncedSources(repoRoot, references),
+            (error) => error.message.startsWith(`${rel}: `) && /outside the repository/.test(error.message),
+          );
+        }
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+        if (outside !== undefined) {
+          await rm(outside, { recursive: true, force: true });
+        }
+      }
+    });
+  }
+
   for (const [label, references, pattern] of [
     ['a route outside reference/', [{ source: 'src/A/README.md', route: 'guides/a' }], /src\/A\/README\.md.*"guides\/a".*reference\//s],
     ['a non-canonical route name', [{ source: 'src/A/README.md', route: 'reference/A.b' }], /src\/A\/README\.md.*"reference\/A\.b"/s],
     ['the same README listed twice', [{ source: 'src/A/README.md', route: 'reference/a' }, { source: 'src/A/README.md', route: 'reference/b' }], /src\/A\/README\.md.*more than once/s],
   ]) {
     it(`rejects ${label} in the README list`, async () => {
-      const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-list-'));
+      const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']);
       try {
-        for (const rel of ['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']) {
-          await mkdir(path.dirname(path.join(repoRoot, rel)), { recursive: true });
-          await writeFile(path.join(repoRoot, rel), '# x\n');
-        }
         await assert.rejects(listSyncedSources(repoRoot, references), pattern);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  // The path is used verbatim as the route map key and in the edit URL, so it must be the one canonical spelling.
+  for (const [label, source] of [
+    ['a ".." segment', 'src/B/../A/README.md'],
+    ['a "." segment', 'src/./A/README.md'],
+    ['a leading "./"', './src/A/README.md'],
+    ['a leading "/"', '/src/A/README.md'],
+    ['backslashes', 'src\\A\\README.md'],
+    ['an empty segment', 'src//A/README.md'],
+    ['a path outside src/', 'docs/A/README.md'],
+    ['src/README.md itself', 'src/README.md'],
+    ['a file not named exactly README.md', 'src/A/readme.md'],
+  ]) {
+    it(`rejects a README path with ${label} (${source}) in the README list`, async () => {
+      const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']);
+      try {
+        await assert.rejects(
+          listSyncedSources(repoRoot, [{ source, route: 'reference/a' }]),
+          (error) => error.message.startsWith(`${source}: `) && /not a canonical repository path/.test(error.message),
+        );
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
       }
@@ -718,17 +851,6 @@ describe('buildAdrIndex', () => {
 });
 
 describe('syncDocs', () => {
-  const write = async (root, rel, text) => {
-    const file = path.join(root, rel);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, text);
-  };
-
-  const git = (root, ...args) =>
-    execFileSync('git', ['-c', 'user.name=Sync Docs Test', '-c', 'user.email=sync-docs@example.invalid', '-c', 'init.defaultBranch=main', '-C', root, ...args], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-
   /**
    * A temporary git repository with two ADRs, a guide and every listed project README: the files are written, then
    * `git add`ed, so every one of them is tracked.
@@ -768,6 +890,25 @@ describe('syncDocs', () => {
       assert.match(index, /\[First\]\(\/ignixa-openehr\/adr\/a\/\)/);
       assert.ok(!index.includes('Guide'));
       assert.equal(result.length, 3 + REFERENCE_READMES.length);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('does not publish a markdown file under docs/guides that git does not track, and fails a link to one', async () => {
+    const repoRoot = await fixture();
+    const siteRoot = path.join(repoRoot, 'docs', 'site');
+    await write(repoRoot, 'docs/guides/local.md', '# Local draft\n');
+    try {
+      const result = await syncDocs({ repoRoot, siteRoot });
+      assert.ok(!result.some((s) => s.repoRelativePath === 'docs/guides/local.md'));
+      assert.deepEqual(await readdir(path.join(siteRoot, 'src', 'content', 'docs', 'guides')), ['sub']);
+
+      await writeTracked(repoRoot, 'docs/guides/to-local.md', '# To local\n\n[l](local.md)\n');
+      await assert.rejects(
+        syncDocs({ repoRoot, siteRoot }),
+        (error) => error.message.includes('docs/guides/to-local.md') && error.message.includes('"local.md"') && /does not exist/.test(error.message),
+      );
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
@@ -874,7 +1015,7 @@ describe('syncDocs', () => {
       const repoRoot = await fixture();
       const siteRoot = path.join(repoRoot, 'docs', 'site');
       const references = [...REFERENCE_READMES, { source: 'src/Extra/README.md', route: 'reference/index' }];
-      await write(repoRoot, 'src/Extra/README.md', '# Extra\n');
+      await writeTracked(repoRoot, 'src/Extra/README.md', '# Extra\n');
       await write(siteRoot, 'src/content/docs/reference/stale.md', 'stale');
       try {
         await assert.rejects(
@@ -906,7 +1047,7 @@ describe('syncDocs', () => {
     const repoRoot = await fixture();
     const siteRoot = path.join(repoRoot, 'docs', 'site');
     await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
-    await write(repoRoot, 'docs/guides/typo.md', '# Typo\n\n[m](../../src/y.cs)\n');
+    await writeTracked(repoRoot, 'docs/guides/typo.md', '# Typo\n\n[m](../../src/y.cs)\n');
     try {
       await assert.rejects(syncDocs({ repoRoot, siteRoot }), /docs\/guides\/typo\.md.*\.\.\/\.\.\/src\/y\.cs.*does not exist/s);
       assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/adr/stale.md'), 'utf8'), 'stale');
@@ -917,7 +1058,7 @@ describe('syncDocs', () => {
 
   describe('link targets must be tracked by git, not merely present on disk', () => {
     const syncWithLink = async (repoRoot, destination) => {
-      await write(repoRoot, 'docs/guides/links.md', `# Links\n\n[t](${destination})\n`);
+      await writeTracked(repoRoot, 'docs/guides/links.md', `# Links\n\n[t](${destination})\n`);
       return syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') });
     };
     const notTracked = (destination) => (error) =>
@@ -971,7 +1112,7 @@ describe('syncDocs', () => {
 
     it('fails naming the source and destination for an image of a tracked directory', async () => {
       const repoRoot = await fixture();
-      await write(repoRoot, 'docs/guides/pics.md', '# Pics\n\n![all](../../src)\n');
+      await writeTracked(repoRoot, 'docs/guides/pics.md', '# Pics\n\n![all](../../src)\n');
       try {
         await assert.rejects(
           syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
@@ -1023,9 +1164,19 @@ describe('syncDocs', () => {
     });
   }
 
+  it('fails naming docs/guides when git tracks nothing under it, although it exists on disk', async () => {
+    const repoRoot = await fixture();
+    git(repoRoot, 'rm', '-r', '-q', '--cached', '--', 'docs/guides');
+    try {
+      await assert.rejects(syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }), /source root docs\/guides has no git-tracked files/);
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
   it('fails and names the offending file when a source has no H1', async () => {
     const repoRoot = await fixture();
-    await write(repoRoot, 'docs/adr/bad.md', 'no heading\n');
+    await writeTracked(repoRoot, 'docs/adr/bad.md', 'no heading\n');
     try {
       await assert.rejects(
         syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
@@ -1037,20 +1188,6 @@ describe('syncDocs', () => {
   });
 
   describe('refuses linked generated paths', () => {
-    // A 'junction' needs no elevation on Windows. Skip visibly only when the OS refuses to create it.
-    const tryLink = async (target, linkPath, t) => {
-      try {
-        await symlink(target, linkPath, 'junction');
-        return true;
-      } catch (error) {
-        if (['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(error.code)) {
-          t.skip(`SKIPPED: cannot create a symlink/junction here (${error.code})`);
-          return false;
-        }
-        throw error;
-      }
-    };
-
     const victim = async () => {
       const outside = await mkdtemp(path.join(tmpdir(), 'sync-docs-outside-'));
       await write(outside, 'precious.txt', 'keep me');
@@ -1133,7 +1270,7 @@ describe('syncDocs', () => {
 
   it('rejects a source docs/adr/index.md that would collide with the generated index', async () => {
     const repoRoot = await fixture();
-    await write(repoRoot, 'docs/adr/index.md', '# Idx\n');
+    await writeTracked(repoRoot, 'docs/adr/index.md', '# Idx\n');
     try {
       await assert.rejects(
         syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
@@ -1147,7 +1284,7 @@ describe('syncDocs', () => {
   describe('canonical source names', () => {
     const expectRejected = async (rels, pattern) => {
       const repoRoot = await fixture();
-      for (const rel of rels) await write(repoRoot, rel, '# X\n');
+      for (const rel of rels) await writeTracked(repoRoot, rel, '# X\n');
       try {
         await assert.rejects(syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }), pattern);
       } finally {
@@ -1171,7 +1308,7 @@ describe('syncDocs', () => {
 
     it('accepts lower-case digits, hyphens and underscores', async () => {
       const repoRoot = await fixture();
-      await write(repoRoot, 'docs/guides/v12_notes-x.md', '# X\n');
+      await writeTracked(repoRoot, 'docs/guides/v12_notes-x.md', '# X\n');
       try {
         const result = await syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') });
         assert.ok(result.some((s) => s.repoRelativePath === 'docs/guides/v12_notes-x.md'));
@@ -1186,7 +1323,7 @@ describe('syncDocs', () => {
       const repoRoot = await fixture();
       const siteRoot = path.join(repoRoot, 'docs', 'site');
       await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
-      for (const rel of rels) await write(repoRoot, rel, '# X\n');
+      for (const rel of rels) await writeTracked(repoRoot, rel, '# X\n');
       try {
         await assert.rejects(
           syncDocs({ repoRoot, siteRoot }),
