@@ -94,7 +94,13 @@ internal sealed partial class ToOpenEhrRun
                 continue;
             }
 
-            var inner = frame with { OpenEhrRoot = path, FhirRoot = match.Element, Trail = match.Trail, Scope = Drive(mapping, target, frame.Scope, read, i, origin) };
+            var scope = Drive(mapping, target, frame.Scope, read, i, origin);
+            if (!ReferenceEquals(scope, frame.Scope))
+            {
+                _frameSources[scope.Identity] = SourceOf(match.Element);
+            }
+
+            var inner = frame with { OpenEhrRoot = path, FhirRoot = match.Element, Trail = match.Trail, Scope = scope };
             Dispatch(mapping, target, match, inner, origin);
             ExecuteAll(mapping.FollowedBy, inner);
         }
@@ -345,6 +351,30 @@ internal sealed partial class ToOpenEhrRun
 
     // Whether the element is a resource itself (an entry's or a contained resource), not an element of one.
     private static bool IsResource(SourceElement element) => element.Owner.ViewPath == element.Element.Location;
+
+    /// <summary>
+    /// The source resource an element denotes: a resource itself, the resource of a <c>Bundle.entry</c> (an entry
+    /// wrapper stands for the one resource it holds), otherwise the resource that owns the element.
+    /// </summary>
+    private static SourceElement SourceOf(SourceElement element)
+    {
+        if (IsResource(element))
+        {
+            return element;
+        }
+
+        var owner = element.Owner;
+        var location = element.Element.Location;
+        var prefix = owner.ViewPath + ".entry[";
+        if (owner.ResourceType == "Bundle" && location.StartsWith(prefix, StringComparison.Ordinal) && location.EndsWith(']')
+            && int.TryParse(location.AsSpan(prefix.Length, location.Length - prefix.Length - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+            && owner.EntryRecords.FirstOrDefault(entry => entry.Index == index)?.Resource is { } resource)
+        {
+            return resource.Element;
+        }
+
+        return owner.Element;
+    }
 
     private void Report(SourceReadOrigin origin, string code, string message, SourceElement? at, Fidelity fidelity) =>
         Diagnostics.Add(FhirConnectIssueSeverity.Warning, code, message, at is null ? null : _source.DiagnosticPath(at), fidelity, origin);

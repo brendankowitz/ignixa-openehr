@@ -14,7 +14,10 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// <summary>
 /// The event adapter: the RM requires an event's <c>time</c> and its history's <c>origin</c>, which templates do not
 /// constrain and mappings often do not map. An event time comes from an explicit mapping, else from the
-/// <c>effective[x]</c> (<c>dateTime</c> or <c>instant</c>) of the resource whose mapping first wrote into the event; a
+/// <c>effective[x]</c> (<c>dateTime</c> or <c>instant</c>) of the event's owner, chosen once: the source resource of
+/// the frame driving the event (a start resource, a hierarchy match, a mapping's match; a Bundle entry stands for its
+/// resource), else the source resource of the first value written into it. Another resource never stands in when the
+/// owner has no time, and <c>$resource</c> is not the owner unless it is that source. A
 /// history's origin from an explicit mapping, else the earliest of its events' times, with its lexical offset kept. No
 /// clock, no caller start time, no period-to-point guess: an event left without a time, or a history whose events' times
 /// cannot be compared (a partial time or one without an offset among several), stays incomplete, and the plan omits what
@@ -29,7 +32,7 @@ internal sealed partial class ToOpenEhrRun
     private readonly Dictionary<Templates.CObject, int> _nodeIds = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Records the point events (and their histories) a staged write passes, and an explicit time or origin it gives.</summary>
-    private void NoteEvents(OpenEhrWrite write, OpenEhrScope scope, SourceElement resource, SourceReadOrigin origin)
+    private void NoteEvents(OpenEhrWrite write, OpenEhrScope scope, SourceElement source, SourceReadOrigin origin)
     {
         var target = write.Target;
         var steps = target.Steps;
@@ -44,7 +47,10 @@ internal sealed partial class ToOpenEhrRun
             var key = OccurrenceKey(target, i, scope);
             if (!_events.TryGetValue(key, out var occurrence))
             {
-                occurrence = new EventOccurrence(Prefix(target.Path, i + 1)!, scope, _anchors.GetValueOrDefault(scope.Owner(steps, i).Identity), resource, origin);
+                // The event's owner is chosen once: the source resource of the frame driving it, else that of the first
+                // value written into it. Another resource never stands in when the owner has no time.
+                var owner = _frameSources.GetValueOrDefault(scope.Owner(steps, i).Identity) ?? source;
+                occurrence = new EventOccurrence(Prefix(target.Path, i + 1)!, scope, owner, origin);
                 _events.Add(key, occurrence);
                 _eventOrder.Add(occurrence);
                 history.Events.Add(occurrence);
@@ -74,7 +80,7 @@ internal sealed partial class ToOpenEhrRun
             if (ArchetypePath.TryParse(occurrence.Path.Text + "/time", out var path) && _plan.Resolve(path, origin with { OpenEhrPath = path.Text }) is { } leaf
                 && EffectiveTime(occurrence, leaf) is { } time)
             {
-                Stage(origin, occurrence.Scope, new OpenEhrWrite(leaf, time), occurrence.Resource);
+                Stage(origin, occurrence.Scope, new OpenEhrWrite(leaf, time), occurrence.Owner);
             }
         }
 
@@ -96,19 +102,15 @@ internal sealed partial class ToOpenEhrRun
 
             if (_plan.Resolve(path, origin) is { } leaf)
             {
-                Stage(origin, history.Scope, new OpenEhrWrite(leaf, new DvDateTime { Value = earliest.Value }), history.Events[0].Resource);
+                Stage(origin, history.Scope, new OpenEhrWrite(leaf, new DvDateTime { Value = earliest.Value }), history.Events[0].Owner);
             }
         }
     }
 
-    // The single effective[x] date-time or instant of the resource owning the event, converted (C-DT@1): the resource of
-    // the start or hierarchy frame driving it, else the resource whose mapping first wrote into it.
-    private DvDateTime? EffectiveTime(EventOccurrence occurrence, OpenEhrTarget leaf) =>
-        (occurrence.Anchor is { } anchor ? EffectiveTime(occurrence, leaf, anchor) : null)
-        ?? (occurrence.Anchor?.Element.Location == occurrence.Resource.Element.Location ? null : EffectiveTime(occurrence, leaf, occurrence.Resource));
-
-    private DvDateTime? EffectiveTime(EventOccurrence occurrence, OpenEhrTarget leaf, SourceElement resource)
+    // The single effective[x] date-time or instant of the resource owning the event, converted (C-DT@1).
+    private DvDateTime? EffectiveTime(EventOccurrence occurrence, OpenEhrTarget leaf)
     {
+        var resource = occurrence.Owner;
         if (Compile("effective", occurrence.Origin) is not { } query
             || _source.Evaluate(query, resource, new SourceScope(resource, resource), ReferenceTrail.Empty, occurrence.Origin) is not { } matches)
         {
@@ -234,16 +236,14 @@ internal sealed partial class ToOpenEhrRun
         return key.ToString();
     }
 
-    private sealed class EventOccurrence(ArchetypePath path, OpenEhrScope scope, SourceElement? anchor, SourceElement resource, SourceReadOrigin origin)
+    private sealed class EventOccurrence(ArchetypePath path, OpenEhrScope scope, SourceElement owner, SourceReadOrigin origin)
     {
         public ArchetypePath Path { get; } = path;
 
         public OpenEhrScope Scope { get; } = scope;
 
-        /// <summary>The resource of the start or hierarchy frame that drives the event, when one does.</summary>
-        public SourceElement? Anchor { get; } = anchor;
-
-        public SourceElement Resource { get; } = resource;
+        /// <summary>The source resource whose effective time is the event's time when no mapping gives one.</summary>
+        public SourceElement Owner { get; } = owner;
 
         public SourceReadOrigin Origin { get; } = origin;
 

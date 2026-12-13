@@ -200,6 +200,42 @@ public class ToOpenEhrReferenceTests
         InboundHarness.ShouldNotDisclose(result, "2024-03");
     }
 
+    [Fact]
+    public void GivenABundleStartDrivingEventsFromObservationsWithoutASlot_WhenConverted_ThenEachEventTakesItsObservationsTime()
+    {
+        var repository = EngineHarness.Load(
+            EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, "Bundle", """
+                - name: "observations"
+                  with: { fhir: "$resource.entry.resource.ofType(Observation)", openehr: "$composition/content[openEHR-EHR-OBSERVATION.inbound_test.v1]/data[at0001]/events[at0002]" }
+                  type: "NONE"
+                  followedBy:
+                    mappings:
+                      - name: "systolic"
+                        with: { fhir: "component.where(code.coding.code = '8480-6').value", openehr: "data[at0003]/items[at0004]" }
+                """),
+            EngineHarness.Context("start", ["start"], templateId: InboundTemplate.TemplateId));
+        var bundle = $$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{{{ToOpenEhrWalkTests.Pressure("o1", 120, 80)}}}},{"resource":{{{ToOpenEhrWalkTests.Pressure("o2", 130, 85, "2024-03-02T10:00:00+01:00")}}}}]}
+            """;
+
+        var composition = InboundHarness.Value(InboundHarness.Run(repository, InboundTemplate.Template, bundle));
+
+        ToOpenEhrWalkTests.Magnitudes(composition, InboundTemplate.Systolic).ShouldBe([120, 130]);
+        InboundHarness.Select(composition, InboundTemplate.Event + "/time").Cast<DvDateTime>().Select(time => time.Value).ShouldBe(["2024-03-01T10:00:00+01:00", "2024-03-02T10:00:00+01:00"]);
+    }
+
+    [Fact]
+    public void GivenAReportWithoutATimeWhoseResultsHaveOne_WhenConverted_ThenNoResultsTimeStandsInForTheReports()
+    {
+        var bundle = Report("""{"reference":"Observation/a"}""", Analyte("a", "sodium", 140)).Replace("\"effectiveDateTime\":\"2024-04-01T08:00:00Z\",", string.Empty, StringComparison.Ordinal);
+
+        var result = RunReport(bundle);
+
+        InboundHarness.Select(InboundHarness.Value(result), InboundTemplate.Event).ShouldBeEmpty();
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.TemplateConstraint);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

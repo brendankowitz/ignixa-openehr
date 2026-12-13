@@ -65,7 +65,7 @@ internal sealed partial class ToOpenEhrRun
         Consume(match.Element);
         if (Convert(value, hint, leaf, match.Element, origin) is { } converted)
         {
-            Stage(origin, frame.Scope, new OpenEhrWrite(leaf, converted), frame.Resource);
+            Stage(origin, frame.Scope, new OpenEhrWrite(leaf, converted), SourceOf(match.Element));
         }
     }
 
@@ -232,7 +232,8 @@ internal sealed partial class ToOpenEhrRun
     /// Stages one write under <paramref name="scope"/>. A route through an <c>INTERVAL_EVENT</c> is reported as not
     /// constructible before staging: it needs a width, a math function and period semantics that no FHIR value supplies.
     /// </summary>
-    private bool Stage(SourceReadOrigin origin, OpenEhrScope scope, OpenEhrWrite write, SourceElement resource)
+    /// <param name="source">The source resource of the value written (see <c>SourceOf</c>); it owns an event it creates when no frame does.</param>
+    private bool Stage(SourceReadOrigin origin, OpenEhrScope scope, OpenEhrWrite write, SourceElement source)
     {
         if (write.Target.Steps.Any(step => step.Type.Logical.Conforms("INTERVAL_EVENT")))
         {
@@ -246,7 +247,7 @@ internal sealed partial class ToOpenEhrRun
             return false;
         }
 
-        NoteEvents(write, scope, resource, origin);
+        NoteEvents(write, scope, source, origin);
         return true;
     }
 
@@ -297,7 +298,7 @@ internal sealed partial class ToOpenEhrRun
 
             if (ManualValue(item, at) is { } value)
             {
-                Stage(at, inner.Scope, new OpenEhrWrite(leaf, value), inner.Resource);
+                Stage(at, inner.Scope, new OpenEhrWrite(leaf, value), SourceOf(match.Element));
             }
         }
     }
@@ -403,7 +404,7 @@ internal sealed partial class ToOpenEhrRun
         };
         if (Convert(new FhirValue(fhirType, FhirVersion.R4, JsonValue.Create(constant), null), mapping.Type, leaf, match.Element, origin) is { } converted)
         {
-            Stage(origin, frame.Scope, new OpenEhrWrite(leaf, converted), frame.Resource);
+            Stage(origin, frame.Scope, new OpenEhrWrite(leaf, converted), SourceOf(match.Element));
         }
     }
 

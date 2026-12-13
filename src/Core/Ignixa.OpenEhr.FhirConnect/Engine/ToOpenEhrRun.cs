@@ -49,8 +49,9 @@ internal sealed partial class ToOpenEhrRun
     private readonly HashSet<(ResolvedContext Context, EffectiveModel Model, string OpenEhr, string Source)> _enteredModels = [];
     private readonly HashSet<(string File, int Line, int Column, string Problem)> _reportedOnce = [];
 
-    // The resource each start or hierarchy frame was entered for, by scope identity: the resource owning what it drives.
-    private readonly Dictionary<string, SourceElement> _anchors = new(StringComparer.Ordinal);
+    // The source resource of every frame entered (start, hierarchy, mapping), by scope identity: the resource whose
+    // occurrence drives what the frame owns, as opposed to $resource, the resource generating the model.
+    private readonly Dictionary<string, SourceElement> _frameSources = new(StringComparer.Ordinal);
     private int _depth;
 
     /// <param name="maxDepth">The deepest nesting of mapping frames (<see cref="FhirConnectLoadOptions.MaxDepth"/> of the load, at most 64).</param>
@@ -142,7 +143,7 @@ internal sealed partial class ToOpenEhrRun
             }
             var scope = type == "Bundle" ? OpenEhrScope.Root : OpenEhrScope.Root.Enter(site, StartRead, i);
             var frame = new InboundFrame(context, model, archetype, archetype, start.Element, start.Element, ReferenceTrail.Empty.Enter(start), scope, NestedRootStart: false);
-            _anchors[scope.Identity] = start.Element;
+            _frameSources[scope.Identity] = start.Element;
 
             // The start frame is registered like a slot entry, so a slot back to the start model here is refused.
             var entry = (context, model, archetype.Text, start.Element.Element.Location);
@@ -271,7 +272,10 @@ internal sealed partial class ToOpenEhrRun
         for (var i = 0; i < matches.Count; i++)
         {
             var scope = anchor is null ? frame.Scope : frame.Scope.Enter(anchor, read, i);
-            _anchors.TryAdd(scope.Identity, frame.Resource);
+            if (anchor is not null)
+            {
+                _frameSources[scope.Identity] = SourceOf(matches[i].Element);
+            }
             frames.Add(frame with { FhirRoot = matches[i].Element, Trail = matches[i].Trail, Scope = scope });
         }
 
