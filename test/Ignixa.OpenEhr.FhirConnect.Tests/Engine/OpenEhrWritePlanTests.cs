@@ -527,6 +527,26 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
+    public void GivenIssueListFull_WhenTheBuildFailsFatally_ThenTheFirstFatalIsListedWithinTheCap()
+    {
+        var fixture = new PlanFixture();
+        var taken = fixture.Target(PlanTemplate.Taken);
+        for (var i = 0; i < 254; i++)
+        {
+            fixture.Plan.Stage(Origin(10), fixture.Event(0), [new OpenEhrWrite(taken, Text(Marker))]).ShouldBeFalse();
+        }
+
+        fixture.Plan.Build(Context() with { Composer = null, StartTime = null, Setting = null }, CancellationToken.None).ShouldBeNull();
+
+        var issues = fixture.Diagnostics.Issues;
+        issues.Count.ShouldBeLessThanOrEqualTo(256);
+        issues.Where(issue => issue.Severity == FhirConnectIssueSeverity.Fatal).ShouldHaveSingleItem().OpenEhrPath.ShouldBe("/composer");
+        issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.InputLimit);
+        fixture.Diagnostics.HasFatal.ShouldBeTrue();
+        fixture.Diagnostics.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
     public void GivenOccurrenceBudgetSpent_WhenStaged_ThenTheGroupThatWouldExceedItIsRefused()
     {
         var fixture = new PlanFixture();
