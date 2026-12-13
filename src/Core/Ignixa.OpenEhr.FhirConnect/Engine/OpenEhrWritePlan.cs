@@ -311,6 +311,24 @@ internal sealed class OpenEhrWritePlan
         return findings.Count == 0 ? composition : null;
     }
 
+    // Whether one occurrence could satisfy more than one of the attribute's alternatives: an anonymous alternative (no
+    // node id) or two alternatives with the same node or archetype id. Exact per-alternative counts are then not the
+    // validator's assignment, so the planner does not prune on them.
+    private static bool CanOverlap(CAttribute declaration)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var child in declaration.Children.Where(child => child is not ArchetypeSlot))
+        {
+            var id = child is CArchetypeRoot root ? root.ArchetypeId : child.NodeId;
+            if (string.IsNullOrEmpty(id) || !ids.Add(id))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // The RM invariant of ELEMENT (Is_null_valid): it has a null flavour exactly when it has no value.
     private static string? Exclusive(Node node, string attribute) =>
         node.Step?.Type.Logical.Conforms("ELEMENT") != true ? null
@@ -713,8 +731,10 @@ internal sealed class OpenEhrWritePlan
                 return node.Path + "/" + name;
             }
 
-            // In an RM collection every declared child must occur at least as often as its template lower bound.
-            if (type.FindAttribute(name)!.IsContainer
+            // In an RM collection every declared child must occur at least as often as its template lower bound. Count
+            // only alternatives that cannot match one another's occurrences; with an anonymous or repeated node id the
+            // validator may assign an occurrence to another alternative, so it decides (still fail closed).
+            if (type.FindAttribute(name)!.IsContainer && !CanOverlap(declaration)
                 && declaration.Children.FirstOrDefault(child => child is not ArchetypeSlot && OpenEhrTarget.Lower(child.Occurrences) > 0
                     && node.LiveCount(child) < OpenEhrTarget.Lower(child.Occurrences)) is { } required)
             {

@@ -53,6 +53,8 @@ internal static class PlanTemplate
     public const string BoundedPairs = "/context/other_context[at0001]/items[at0004]";
     public const string BoundedPair = BoundedPairs + "/items[at0005]";
     public const string BoundedTwin = "/context/other_context[at0001]/items[at0006]";
+    public const string BoundedChoice = "/context/other_context[at0001]/items[at0007]";
+    public const string BoundedOption = BoundedChoice + "/items[at0008]";
 
     private static readonly Lazy<OperationalTemplate> Parsed = new(Parse);
     private static readonly Lazy<OperationalTemplate> ParsedBounded = new(ParseBounded);
@@ -63,7 +65,9 @@ internal static class PlanTemplate
     /// A second tiny OPT with lower bounds: its EVENT_CONTEXT requires <c>health_care_facility</c> (1..1), and its
     /// other_context items hold a Note ELEMENT [at0002] 0..1 (DV_TEXT, which may carry term mappings) and a Pairs CLUSTER [at0004] 0..1 whose items
     /// need exactly two Pair ELEMENTs [at0005] 2..2 (DV_TEXT). A Twin ELEMENT [at0006] 0..1 has two indistinguishable
-    /// DV_TEXT alternatives, so a DV_TEXT for it is ambiguous.
+    /// DV_TEXT alternatives, so a DV_TEXT for it is ambiguous. A Choice CLUSTER [at0007] 0..1 constrains its items list
+    /// with a single attribute: an Option ELEMENT [at0008] 0..1 and an anonymous ELEMENT 1..1, both DV_TEXT, so one
+    /// Option is also a valid assignment for the anonymous constraint.
     /// </summary>
     public static OperationalTemplate BoundedTemplate => ParsedBounded.Value;
 
@@ -142,11 +146,15 @@ internal static class PlanTemplate
                                         Single("value", Complex("DV_TEXT", string.Empty, Occurrences(1, 1),
                                             Multiple("mappings", 0, null, Complex("TERM_MAPPING", string.Empty, Occurrences(0, null)))))),
                                     Complex("ELEMENT", "at0006", Occurrences(0, 1), Single("value", Leaf("DV_TEXT"), Leaf("DV_TEXT"))),
+                                    Complex("CLUSTER", "at0007", Occurrences(0, 1),
+                                        Single("items",
+                                            Complex("ELEMENT", "at0008", Occurrences(0, 1), Single("value", Leaf("DV_TEXT"))),
+                                            Complex("ELEMENT", string.Empty, Occurrences(1, 1), Single("value", Leaf("DV_TEXT"))))),
                                     Complex("CLUSTER", "at0004", Occurrences(0, 1),
                                         Multiple("items", 0, null,
                                             Complex("ELEMENT", "at0005", Occurrences(2, 2), Single("value", Leaf("DV_TEXT"))))))))))}
                 <archetype_id><value>openEHR-EHR-COMPOSITION.plan_bounds.v1</value></archetype_id>
-                {Terms(("at0000", "Plan bounds"), ("at0001", "Extension"), ("at0002", "Note"), ("at0004", "Pairs"), ("at0005", "Pair"), ("at0006", "Twin"))}
+                {Terms(("at0000", "Plan bounds"), ("at0001", "Extension"), ("at0002", "Note"), ("at0004", "Pairs"), ("at0005", "Pair"), ("at0006", "Twin"), ("at0007", "Choice"), ("at0008", "Option"))}
               </definition>
             </template>
             """;

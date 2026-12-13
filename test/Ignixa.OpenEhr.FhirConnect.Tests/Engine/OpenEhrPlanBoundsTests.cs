@@ -95,5 +95,17 @@ public class OpenEhrPlanBoundsTests
         fixture.Diagnostics.HasFatal.ShouldBeTrue();
     }
 
+    [Fact]
+    public void GivenOverlappingAlternativesUnderOneAttribute_WhenOneWriteCanSatisfyBoth_ThenItIsNotPruned()
+    {
+        var fixture = new PlanFixture(PlanTemplate.BoundedTemplate);
+        fixture.Stage(10, (PlanTemplate.BoundedOption, Text("chosen"))).ShouldBeTrue();
+
+        var composition = fixture.Build(Bounded() with { HealthCareFacility = Facility });
+
+        Select(composition, PlanTemplate.BoundedOption + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvText>().Value.ShouldBe("chosen");
+        fixture.Diagnostics.Issues.ShouldBeEmpty();
+    }
+
     private static ConstructionContext Bounded() => Context() with { TemplateId = PlanTemplate.BoundedTemplateId };
 }
