@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { parseConformanceReport, summarizeReport } from './conformance.mjs';
+import { CONFIGURED_SUITE_IDS, parseConformanceReport, summarizeReport } from './conformance.mjs';
 
 // The real, committed report (docs/conformance-report.json), the page's single source.
 const REPORT_TEXT = readFileSync(new URL('../../../conformance-report.json', import.meta.url), 'utf8');
@@ -388,6 +388,21 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       recount(r);
     });
     assert.equal(summary.suites.length, realReport().suites.length - 1);
+  });
+
+  it('rejects a listed test of a suite that is not configured, even in a partial run', () => {
+    const typo = 'NOT_A_CONFIGURED_SUITE/missing.robot::Missing';
+    rejects((r) => findException(r, 'NE-005').tests.push(typo), /NE-005 lists .*NOT_A_CONFIGURED_SUITE.*not a configured suite/);
+    rejects((r) => {
+      r.suites.pop();
+      findException(r, 'NE-005').tests.push(typo);
+      recount(r);
+    }, /NE-005 lists .*NOT_A_CONFIGURED_SUITE.*not a configured suite/);
+  });
+
+  it('configures exactly the suites of test/conformance/conformance.json', () => {
+    const config = JSON.parse(readFileSync(new URL('../../../../test/conformance/conformance.json', import.meta.url), 'utf8'));
+    assert.deepEqual([...CONFIGURED_SUITE_IDS], config.suites.map((suite) => suite.id));
   });
 
   it('rejects a test whose id does not belong to its suite', () => {

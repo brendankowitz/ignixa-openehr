@@ -276,11 +276,20 @@ function readNamedException(value, index) {
 const suiteOf = (testId) => testId.split('/', 1)[0];
 
 /**
+ * The suites test/conformance/conformance.json configures (profile CORE). The report does not carry this list, and
+ * named_exceptions.py (check_tests_exist) rejects a listed test of any other suite even in a partial `--suite` run, so
+ * this closed set is the only way to tell a suite that was left out of a run from one that does not exist. A unit test
+ * asserts it equals conformance.json's suites, so the two cannot drift.
+ */
+export const CONFIGURED_SUITE_IDS = Object.freeze(['I_DEFINITION_ADL14', 'I_EHR_SERVICE', 'I_EHR_STATUS', 'I_EHR_COMPOSITION', 'I_EHR_CONTRIBUTION']);
+
+/**
  * Cross-checks the named exceptions against the executed tests with the runner's outcome rules (test/conformance,
  * report.py): each test is listed by at most one exception; only an approved exception classifies its tests, so a test
  * carries the id of the approved exception that lists it and otherwise null; an unclassified test is `pass` or `fail`;
  * a classified one is `named-exception` or `skip`, or `pass` exactly when it is in the exception's `staleTests`.
- * A listed test must have run unless its suite did not run at all (a partial `--suite` run).
+ * A listed test must belong to a configured suite, and must have run unless its suite did not run at all (a partial
+ * `--suite` run).
  */
 function checkNamedExceptions(namedExceptions, suites) {
   const owners = new Map();
@@ -293,6 +302,9 @@ function checkNamedExceptions(namedExceptions, suites) {
   const tests = new Map(suites.flatMap((suite) => suite.tests.map((test) => [test.id, test])));
   const suitesRun = new Set(suites.map((suite) => suite.id));
   for (const [testId, exception] of owners) {
+    if (!CONFIGURED_SUITE_IDS.includes(suiteOf(testId))) {
+      fail(`named exception ${exception.id} lists ${show(testId)} of suite ${show(suiteOf(testId))}, which is not a configured suite`);
+    }
     if (tests.has(testId)) continue;
     if (exception.staleTests.includes(testId)) {
       fail(`named exception ${exception.id} has ${show(testId)} in staleTests, but that test did not run`);
