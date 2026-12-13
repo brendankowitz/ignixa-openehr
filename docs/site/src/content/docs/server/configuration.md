@@ -42,7 +42,8 @@ section is read only when the provider is `SqlServer`.
 
 `OpenEhr:Application` configures the Application layer (`OpenEhrApplicationOptions`). Startup fails on an unknown key,
 on a setting of the wrong shape (child keys under a single-valued setting, or a non-empty value on the
-`TenantSystemIds` map itself; an empty one counts as no map, like `{}`), on a `TenantSystemIds` key that is not a
+`TenantSystemIds` map itself; an empty scalar value there is ignored, and any child entries configured under the map,
+from any configuration provider, still apply), on a `TenantSystemIds` key that is not a
 tenant number, and on an integer setting that is not a positive integer.
 
 | Setting | Default | Meaning |
