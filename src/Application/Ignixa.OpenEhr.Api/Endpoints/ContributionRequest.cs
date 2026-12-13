@@ -37,7 +37,9 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// (<see cref="Iso8601DateTime"/>) and is then ignored; a given <c>system_id</c> must be a well-formed system id
 /// by the rule configured system ids follow (<see cref="ConfiguredSystemIdProvider"/>: a HIER_OBJECT_ID root with no
 /// <c>::</c> extension) and is then ignored, so another system's id is accepted (F44). A version's <c>signature</c> and
-/// non-empty <c>attestations</c> are refused: the server does not keep them, and dropping them would be silent.
+/// non-empty <c>attestations</c> are refused: the server does not keep them, and dropping them would be silent. A
+/// version's ORIGINAL_VERSION <c>uid</c> and <c>contribution</c> are accepted with any value and ignored: the server
+/// assigns both (CNF fixtures send them), so nothing is lost. <c>other_input_version_uids</c> is not accepted.
 /// </para>
 /// <para>
 /// The first problem found, in document order of the spec's attributes, is the answer, once the number of versions is
@@ -59,7 +61,11 @@ internal sealed class ContributionRequest
     private static readonly string[] VersionTypes = ["UPDATE_VERSION", "ORIGINAL_VERSION"];
     private static readonly string[] AuditTypes = ["UPDATE_AUDIT", "AUDIT_DETAILS"];
     private static readonly string[] ContributionAttributes = ["uid", "versions", "audit"];
-    private static readonly string[] VersionAttributes = ["preceding_version_uid", "lifecycle_state", "data", "commit_audit", "signature", "attestations"];
+
+    // uid and contribution are ORIGINAL_VERSION attributes the server assigns: accepted, never read, so a client value
+    // (whatever its JSON) cannot reach the committed version or the response.
+    private static readonly string[] VersionAttributes =
+        ["preceding_version_uid", "lifecycle_state", "data", "commit_audit", "signature", "attestations", "uid", "contribution"];
     private static readonly string[] AuditAttributes = ["system_id", "time_committed", "change_type", "description", "committer"];
 
     private ContributionRequest(Guid? uid, IReadOnlyList<ContributionVersionInput> versions, AuditInput audit)

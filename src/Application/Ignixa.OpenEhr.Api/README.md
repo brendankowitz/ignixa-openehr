@@ -314,7 +314,9 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   (DV_CODED_TEXT), `data` (COMPOSITION or EHR_STATUS with its `_type`; none for a delete) and `commit_audit`. The
   `commit_audit.change_type` decides the operation (249 create, 250/251/252 update, 523 delete; the Application's
   rules). A `signature` or non-empty `attestations` is 400 (`versions[i].signature is not supported.`): the server does
-  not keep them and will not drop them silently.
+  not keep them and will not drop them silently. The ORIGINAL_VERSION `uid` and `contribution` are accepted with any
+  value and ignored: the server assigns both, and the stored version, the response (every `Prefer` form) and
+  `Location` carry the server's values, never the client's. `other_input_version_uids` is 400 (unknown attribute).
 - `audit` and each `commit_audit` (UPDATE_AUDIT): `change_type`, `description`, `committer`, and optionally
   `system_id` and `time_committed`.
 - `_type` is optional; when given it must be `CONTRIBUTION`, `UPDATE_VERSION` or `ORIGINAL_VERSION`, and `UPDATE_AUDIT` or
@@ -599,7 +601,9 @@ parses client XML answers the client's errors itself (template upload: the Appli
   request headers are ignored. `/directory` is not mapped.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
   than accepted, since the server keeps neither. A version's attributes are the spec's UPDATE_VERSION ones, also under
-  `_type: ORIGINAL_VERSION`: the ORIGINAL_VERSION-only `uid`, `contribution` and `other_input_version_uids` are 400.
+  `_type: ORIGINAL_VERSION`, plus the ORIGINAL_VERSION `uid` and `contribution`, which are accepted without validation
+  and not honoured: the server assigns the version uid and the contribution reference, so a client value is replaced,
+  never stored or echoed. The ORIGINAL_VERSION-only `other_input_version_uids` is 400.
   The spec marks `lifecycle_state`, `commit_audit` and each audit's `change_type` and `committer` required; absent, they
   take the Application's defaults (lifecycle `532`, committer `DefaultCommitterName`, contribution change type `249`),
   except a version's change type, which decides the operation and is 400 when absent. A client `system_id` is
