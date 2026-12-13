@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Autofac;
+using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -30,6 +31,9 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
             .As<OpenEhrApplicationOptions>()
             .SingleInstance();
         builder.RegisterModule<OpenEhrApplicationModule>();
+
+        // Both providers: the exception middleware and the schema deployment log a database failure as its error numbers.
+        builder.RegisterType<SqlClientDatabaseErrorDescriber>().As<IDatabaseErrorDescriber>().SingleInstance();
 
         // The provider decides which registrations exist, so it is read now, by the same setup as the validated
         // IOptions<OpenEhrStorageOptions>; invalid storage settings fail the host build here.

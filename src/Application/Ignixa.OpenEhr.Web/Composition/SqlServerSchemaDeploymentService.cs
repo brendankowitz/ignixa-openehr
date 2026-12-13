@@ -3,7 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Globalization;
+using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Microsoft.Data.SqlClient;
 
@@ -18,13 +18,16 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// hosted service, the web server among them: no request is served before the schema is in place. The token is the
 /// host's start token, so stopping the host while it starts cancels the deployment. A failure stops the host from
 /// starting without its text reaching any log: SqlClient's messages can name the server, database or user. It is logged
-/// as a fixed message with the exception's type and, for a <see cref="SqlException"/>, its error numbers, and replaced
+/// as a fixed message with the type of every exception in its chain and the error numbers of any database exception in
+/// it (for a <see cref="SqlException"/>, one per SQL Server error), as <see cref="ExceptionDescription"/> describes them
+/// and as the Api's exception middleware logs a database failure; it is replaced
 /// by an <see cref="InvalidOperationException"/> with a fixed message and no inner exception, because the host logs the
 /// exception a lifecycle service throws ("Hosting failed to start") with its message and inner exceptions.
 /// </remarks>
 internal sealed partial class SqlServerSchemaDeploymentService(
     OpenEhrSqlServerStorageOptions options,
     SchemaDeployment deploy,
+    IDatabaseErrorDescriber databaseErrors,
     ILogger<SqlServerSchemaDeploymentService> logger) : IHostedLifecycleService
 {
     private const string Failed =
@@ -45,7 +48,7 @@ internal sealed partial class SqlServerSchemaDeploymentService(
         }
         catch (Exception exception)
         {
-            DeploymentFailed(logger, exception.GetType().FullName!, SqlErrorNumbers(exception));
+            DeploymentFailed(logger, ExceptionDescription.TypeNames(exception), ExceptionDescription.DatabaseErrorNumbers(exception, databaseErrors));
             throw new InvalidOperationException(Failed);
         }
 
@@ -84,9 +87,4 @@ internal sealed partial class SqlServerSchemaDeploymentService(
         Level = LogLevel.Error,
         Message = "OpenEhr:Storage:SqlServer:ApplySchemaOnStartup is true and applying the SQL Server schema failed with {ExceptionType} (SQL Server error numbers: {SqlErrorNumbers}); the host will not start.")]
     private static partial void DeploymentFailed(ILogger logger, string exceptionType, string sqlErrorNumbers);
-
-    private static string SqlErrorNumbers(Exception exception) =>
-        exception is SqlException sql
-            ? string.Join(", ", sql.Errors.Cast<SqlError>().Select(error => error.Number.ToString(CultureInfo.InvariantCulture)))
-            : "none";
 }

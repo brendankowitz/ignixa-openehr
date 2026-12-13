@@ -57,6 +57,17 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   values there; the RESULT_SET's `_href` repeats the query string. Keep this category above `Information` where logs
   are not cleared for patient or query data. OpenTelemetry's ASP.NET Core instrumentation redacts query string values
   in `url.query` by default.
+- Logging a database failure: SqlClient's messages can name the server, the database and the login (`Login failed for
+  user '...'`), and an exception wrapping one often repeats its message. A request whose failure has a `DbException`
+  anywhere in its chain (inner and aggregated exceptions included) is answered with the generic 500 and logged at Error
+  as one fixed line, `A database operation failed; trace id <id>. Exception types: <every type in the chain, outermost
+  first>. Database error numbers: <numbers>.`, without its message, the exception object, its inner exceptions or its
+  stack. The numbers are each `SqlException`'s SQL Server error numbers (the Web host registers a SqlClient
+  `IDatabaseErrorDescriber`; without one the Api logs `DbException.ErrorCode`). Once the response has started, the
+  same line says `after the response started` and the middleware throws an `InvalidOperationException` of fixed text
+  with no inner exception (the server logs what escapes); after a client abort it throws a plain cancellation. The
+  schema deployment logs its failures with the same description (`ExceptionDescription`). Other unexpected exceptions
+  are logged with the exception, as before.
 - The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 
@@ -111,8 +122,9 @@ transaction under a database-wide lock, so concurrent deployers run one after an
 
 - `ApplySchemaOnStartup: true` applies the pending migrations once while the host starts, before the web server starts
   (it runs in `IHostedLifecycleService.StartingAsync`), so no request is served against an old schema. Stopping the
-  host while it starts cancels the deployment. A failure is logged at Error as a fixed message with the exception's
-  type and, for a `SqlException`, its error numbers (`... failed with Microsoft.Data.SqlClient.SqlException (SQL Server
+  host while it starts cancels the deployment. A failure is logged at Error as a fixed message with the type of every
+  exception in its chain and the error numbers of any database exception in it, as the request path logs a database
+  failure (`... failed with Microsoft.Data.SqlClient.SqlException (SQL Server
   error numbers: 53); ...`), never its message or stack (SqlClient's messages can name the server, database or user),
   and the host fails to start with an `InvalidOperationException` of fixed text and no inner exception, since the host
   logs whatever a starting service throws. A database at a newer schema version than this build fails startup the
@@ -499,7 +511,8 @@ Every error the host produces has the openEHR shape; messages are fixed and neve
 ```
 
 `code` is the HTTP status; `errors` is always present and holds `DV_CODED_TEXT` items when there are any. Unhandled
-exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side. A stored template
+exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side (a database
+failure as its types and error numbers only; see the logging note under [Configuration](#configuration)). A stored template
 that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error; the
 body never carries the reason, which would quote the OPT. Two exceptions, both with fixed messages, mean that:
 the Application's `StoredTemplateUnparseableException` (the template catalog parses a stored OPT that is not

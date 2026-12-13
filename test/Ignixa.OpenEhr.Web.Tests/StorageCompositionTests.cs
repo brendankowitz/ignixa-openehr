@@ -12,7 +12,6 @@ using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Web.Composition;
-using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -363,10 +362,10 @@ public sealed class StorageCompositionTests
     public void GivenApplySchemaOnStartupAndTheDeploymentFails_WhenHostStarts_ThenStartupFailsAndNothingLoggedNamesTheServerOrTheConnectionString(
         bool sqlException, string exceptionType, string errorNumbers)
     {
-        const string SecretServer = "zq7secret-sql.database.windows.net";
+        const string SecretServer = SqlFailures.Server;
         const string ProviderMessage = $"A connection was not made to server '{SecretServer}' (User ID=openehr;Password={Secret}).";
         using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true");
-        _ = RecordDeployments(factory, () => throw (sqlException ? (Exception)SqlFailure(ProviderMessage, 53, 4060) : new InvalidOperationException(ProviderMessage)));
+        _ = RecordDeployments(factory, () => throw (sqlException ? (Exception)SqlFailures.Create(ProviderMessage, 53, 4060) : new InvalidOperationException(ProviderMessage)));
 
         string failure = factory.StartupFailure();
 
@@ -445,26 +444,6 @@ public sealed class StorageCompositionTests
     private static WebFactory SqlServer() => new WebFactory()
         .WithSetting("OpenEhr:Storage:Provider", "SqlServer")
         .WithSetting("OpenEhr:Storage:SqlServer:ConnectionString", WellFormedConnectionString);
-
-    // SqlClient has no public way to make a SqlException; this builds one through its internal factory, as the provider
-    // does, with one error per number, each carrying the message.
-    private static SqlException SqlFailure(string message, params int[] numbers)
-    {
-        const BindingFlags Internal = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
-        var errors = (SqlErrorCollection)Activator.CreateInstance(typeof(SqlErrorCollection), nonPublic: true)!;
-        MethodInfo add = typeof(SqlErrorCollection).GetMethod("Add", Internal)!;
-        ConstructorInfo newError = typeof(SqlError).GetConstructor(
-            Internal,
-            [typeof(int), typeof(byte), typeof(byte), typeof(string), typeof(string), typeof(string), typeof(int), typeof(Exception)])!;
-        foreach (int number in numbers)
-        {
-            add.Invoke(errors, [newError.Invoke([number, (byte)0, (byte)20, "zq7secret-sql.database.windows.net", message, string.Empty, 0, null])]);
-        }
-
-        MethodInfo create = typeof(SqlException).GetMethod("CreateException", Internal, [typeof(SqlErrorCollection), typeof(string)])!;
-
-        return (SqlException)create.Invoke(null, [errors, "16.00.0000"])!;
-    }
 
     // Every storage port of the Domain, so a port added there without being registered for a provider fails here.
     private static Type[] StoragePorts()
