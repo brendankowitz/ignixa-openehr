@@ -16,54 +16,61 @@ internal sealed partial class FhirSource
     /// <summary>
     /// Returns whether the resources of the source positively name more than one subject. Each <c>subject</c> or
     /// <c>patient</c> Reference is known by facts: the canonical identity its literal names (a relative one in the
-    /// origin's REST base, or its text without one), whether or not it resolves; the resource it resolves to and that
-    /// resource's identity and identifiers; an identifier, also from a conditional <c>Patient?identifier=system|value</c>.
-    /// Two subjects conflict when they share no fact but have a fact of the same kind (the same identifier system):
-    /// that proves two people. Subjects with nothing comparable are not a proven conflict.
+    /// origin's REST base, or its text without one), whether or not it resolves; the resource it resolves to, the aliases
+    /// that resource is resolved by and its identifiers; an identifier, also from a conditional
+    /// <c>Patient?identifier=system|value</c>. Two subjects conflict when they share no fact but have a fact of the same
+    /// kind (the same identifier system): that proves two people. Subjects with nothing comparable are not a proven conflict.
     /// </summary>
     /// <remarks>
     /// Each lookup of a subject, a miss included, is a reference resolution of the call
-    /// (<see cref="SourceLimits.MaxDereferences"/>); past that budget a subject is known only by its own facts. Only
-    /// subjects that share a kind are compared, and a subject that shares a fact with every other subject of that kind
-    /// needs no pairwise comparison, so the usual source (every reference names one patient) costs linear work. The
-    /// work is charged to the call's <see cref="SourceWork"/>; when the comparison would spend it, one subject is not
-    /// established and <see cref="SubjectCheck.TooMuchWork"/> is returned.
+    /// (<see cref="SourceLimits.MaxDereferences"/>); past that budget a subject is known only by its own facts. Every
+    /// distinct fact text is built and hashed once and then handled as a number, and a target's facts are built once
+    /// however many subjects name it. Only subjects that share a kind are compared, and a subject that shares a fact
+    /// with every other subject of that kind needs no pairwise comparison, so the usual source (every reference names
+    /// one patient) costs linear work. All of it is charged to the call's <see cref="SourceWork"/> before it is done
+    /// (a fact one step per started KiB of its text); when the check would spend it, one subject is not established and
+    /// <see cref="SubjectCheck.TooMuchWork"/> is returned.
     /// </remarks>
     internal SubjectCheck CheckSubjects()
     {
-        List<string[]> subjects = [];
-        HashSet<string> distinct = new(StringComparer.Ordinal);
+        var table = new SubjectFacts(this);
+        List<int[]> subjects = [];
+        HashSet<int[]> distinct = new(FactSetComparer.Instance);
         foreach (var resource in _resources)
         {
             foreach (var name in (string[])["subject", "patient"])
             {
-                if (R4Schema.Element(resource.ResourceType, name) is { IsCollection: false } element
-                    && element.Types.Contains("Reference", StringComparer.Ordinal)
-                    && resource.Json[name] is JsonObject reference
-                    && SubjectFacts(resource, reference) is { Count: > 0 } facts)
+                if (R4Schema.Element(resource.ResourceType, name) is not { IsCollection: false } element
+                    || !element.Types.Contains("Reference", StringComparer.Ordinal)
+                    || resource.Json[name] is not JsonObject reference)
                 {
-                    string[] sorted = [.. facts.Order(StringComparer.Ordinal)];
-                    if (!_work.TrySpend(sorted.Length))
-                    {
-                        return SubjectCheck.TooMuchWork;
-                    }
+                    continue;
+                }
 
-                    if (distinct.Add(string.Join('\0', sorted)))
-                    {
-                        subjects.Add(sorted);
-                    }
+                if (table.Of(resource, reference) is not { } facts || !_work.TrySpend(facts.Length))
+                {
+                    return SubjectCheck.TooMuchWork;
+                }
+
+                if (facts.Length > 0 && distinct.Add(facts))
+                {
+                    subjects.Add(facts);
                 }
             }
         }
 
-        Dictionary<string, List<int>> byFact = new(StringComparer.Ordinal);
-        Dictionary<string, List<int>> byKind = new(StringComparer.Ordinal);
+        List<int>[] byFact = new List<int>[table.Count];
+        Dictionary<int, List<int>> byKind = [];
         for (var subject = 0; subject < subjects.Count; subject++)
         {
             foreach (var fact in subjects[subject])
             {
-                Members(byFact, fact).Add(subject);
-                var kind = Members(byKind, Kind(fact));
+                (byFact[fact] ??= []).Add(subject);
+                if (!byKind.TryGetValue(table.KindOf(fact), out var kind))
+                {
+                    byKind[table.KindOf(fact)] = kind = [];
+                }
+
                 if (kind.Count == 0 || kind[^1] != subject)
                 {
                     kind.Add(subject);
@@ -73,8 +80,9 @@ internal sealed partial class FhirSource
 
         var group = new int[subjects.Count];
         var seen = new int[subjects.Count];
+        var shared = new int[table.Count];
         var stamp = 0;
-        foreach (var (kind, members) in byKind.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        foreach (var (_, members) in byKind.OrderBy(pair => pair.Key))
         {
             if (members.Count < 2)
             {
@@ -82,140 +90,74 @@ internal sealed partial class FhirSource
             }
 
             var groupStamp = ++stamp;
-            Dictionary<string, int> shared = new(StringComparer.Ordinal);
             foreach (var member in members)
             {
                 group[member] = groupStamp;
+            }
+
+            // How many subjects of the kind hold each fact (reset after the group).
+            foreach (var member in members)
+            {
                 foreach (var fact in subjects[member])
                 {
-                    shared[fact] = shared.GetValueOrDefault(fact) + 1;
+                    shared[fact]++;
                 }
             }
 
-            foreach (var member in members)
+            try
             {
-                if (!_work.TrySpend(subjects[member].Length))
+                foreach (var member in members)
                 {
-                    return SubjectCheck.TooMuchWork;
-                }
-
-                if (subjects[member].Any(fact => shared[fact] == members.Count))
-                {
-                    continue; // It shares that fact with every subject of the kind.
-                }
-
-                // The subjects of the kind it shares a fact with; one it does not is a different person.
-                var mark = ++stamp;
-                var met = 0;
-                foreach (var fact in subjects[member])
-                {
-                    var holders = byFact[fact];
-                    if (!_work.TrySpend(holders.Count))
+                    if (!_work.TrySpend(subjects[member].Length))
                     {
                         return SubjectCheck.TooMuchWork;
                     }
 
-                    foreach (var holder in holders)
+                    if (System.Array.Exists(subjects[member], fact => shared[fact] == members.Count))
                     {
-                        if (group[holder] == groupStamp && seen[holder] != mark)
+                        continue; // It shares that fact with every subject of the kind.
+                    }
+
+                    // The subjects of the kind it shares a fact with; one it does not is a different person.
+                    var mark = ++stamp;
+                    var met = 0;
+                    foreach (var fact in subjects[member])
+                    {
+                        var holders = byFact[fact];
+                        if (!_work.TrySpend(holders.Count))
                         {
-                            seen[holder] = mark;
-                            met++;
+                            return SubjectCheck.TooMuchWork;
+                        }
+
+                        foreach (var holder in holders)
+                        {
+                            if (group[holder] == groupStamp && seen[holder] != mark)
+                            {
+                                seen[holder] = mark;
+                                met++;
+                            }
                         }
                     }
-                }
 
-                if (met < members.Count)
+                    if (met < members.Count)
+                    {
+                        return SubjectCheck.Several;
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var member in members)
                 {
-                    return SubjectCheck.Several;
+                    foreach (var fact in subjects[member])
+                    {
+                        shared[fact] = 0;
+                    }
                 }
             }
         }
 
         return SubjectCheck.One;
-
-        static string Kind(string fact) => fact[..fact.IndexOf('\n', StringComparison.Ordinal)];
-
-        static List<int> Members(Dictionary<string, List<int>> index, string key)
-        {
-            if (!index.TryGetValue(key, out var members))
-            {
-                index[key] = members = [];
-            }
-
-            return members;
-        }
-    }
-
-    // What a subject Reference is known by, as "kind\nvalue" facts (never published).
-    private HashSet<string> SubjectFacts(SourceResource resource, JsonObject reference)
-    {
-        HashSet<string> facts = new(StringComparer.Ordinal);
-        AddIdentifier(facts, reference["identifier"]);
-        if (reference["reference"] is not JsonValue literal)
-        {
-            return facts;
-        }
-
-        var text = literal.GetValue<string>();
-
-        // The identity the literal names is a fact whether or not it resolves: a lookup that finds a target adds what
-        // the target is known by, and never hides a literal that another subject's literal contradicts.
-        var versionless = ReferenceIdentity.WithoutHistory(text);
-        if (ConditionalIdentifier().Match(text) is { Success: true } conditional)
-        {
-            facts.Add($"identifier:{Uri.UnescapeDataString(conditional.Groups["system"].Value)}\n{Uri.UnescapeDataString(conditional.Groups["value"].Value)}");
-        }
-        else
-        {
-            facts.Add(text.StartsWith('#') ? $"local\n{(resource.Container ?? resource).Ordinal}{text}"
-                : UriIdentity.HasScheme(versionless) ? "uri\n" + ReferenceIdentity.Key(versionless)
-                : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase ? "uri\n" + ReferenceIdentity.Key(serviceBase + versionless)
-                : "text\n" + versionless);
-        }
-
-        if (TryDereference() && Locate(resource, text).Target is { } subject)
-        {
-            facts.Add("resource\n" + subject.Ordinal.ToString(CultureInfo.InvariantCulture));
-
-            // Only the aliases the target can be resolved by: a contained resource is known only as #id in its own
-            // container, an entry by its fullUrl and its Type/id (in its REST base, or without one), an embedded
-            // resource by nothing else.
-            if (subject.Container is { } container)
-            {
-                if (subject.Id is { } containedId)
-                {
-                    facts.Add($"local\n{container.Ordinal}#{containedId}");
-                }
-            }
-            else if (subject.IsEntry)
-            {
-                if (subject.FullUrl is { } fullUrl)
-                {
-                    facts.Add("uri\n" + ReferenceIdentity.Key(fullUrl));
-                }
-
-                if (subject.Id is { } id)
-                {
-                    facts.Add(subject.ServiceBase is { } subjectBase ? "uri\n" + ReferenceIdentity.Key($"{subjectBase}{subject.ResourceType}/{id}") : $"text\n{subject.ResourceType}/{id}");
-                }
-            }
-
-            foreach (var identifier in subject.Json["identifier"] as JsonArray ?? [])
-            {
-                AddIdentifier(facts, identifier);
-            }
-        }
-
-        return facts;
-
-        static void AddIdentifier(HashSet<string> facts, JsonNode? identifier)
-        {
-            if (identifier?["value"] is JsonValue value)
-            {
-                facts.Add($"identifier:{(identifier["system"] is JsonValue system ? system.GetValue<string>() : string.Empty)}\n{value.GetValue<string>()}");
-            }
-        }
     }
 
     // Charges one reference resolution for a subject lookup; false once the call's resolutions are spent. Resolve
@@ -233,4 +175,145 @@ internal sealed partial class FhirSource
 
     [GeneratedRegex(@"\A/?[A-Z][A-Za-z]+\?identifier=(?<system>[^|&]+)\|(?<value>[^&]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ConditionalIdentifier();
+
+    // Compares fact sets (sorted, distinct fact numbers) by their members.
+    private sealed class FactSetComparer : IEqualityComparer<int[]>
+    {
+        public static FactSetComparer Instance { get; } = new();
+
+        public bool Equals(int[]? x, int[]? y) => x.AsSpan().SequenceEqual(y);
+
+        public int GetHashCode(int[] facts)
+        {
+            var hash = default(HashCode);
+            hash.AddBytes(System.Runtime.InteropServices.MemoryMarshal.AsBytes(facts.AsSpan()));
+            return hash.ToHashCode();
+        }
+    }
+
+    // The facts of one check: each distinct "kind\nvalue" text (never published) gets a number the first time it is
+    // built, and its kind another; a target's facts are built once. Every build is charged before it is done.
+    private sealed class SubjectFacts(FhirSource source)
+    {
+        private readonly Dictionary<string, int> _facts = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _kinds = new(StringComparer.Ordinal);
+        private readonly List<int> _kindOf = [];
+        private readonly Dictionary<SourceResource, int[]> _targets = new(ReferenceEqualityComparer.Instance);
+
+        public int Count => _kindOf.Count;
+
+        public int KindOf(int fact) => _kindOf[fact];
+
+        // The sorted facts of a subject Reference, or null when the work budget is spent.
+        public int[]? Of(SourceResource resource, JsonObject reference)
+        {
+            HashSet<int> facts = [];
+            if (!AddIdentifier(facts, reference["identifier"]))
+            {
+                return null;
+            }
+
+            if (reference["reference"] is JsonValue literal)
+            {
+                var text = literal.GetValue<string>();
+                if (!AddLiteral(facts, resource, text))
+                {
+                    return null;
+                }
+
+                if (source.TryDereference() && source.Locate(resource, text).Target is { } subject)
+                {
+                    if (Target(subject) is not { } known || !source._work.TrySpend(known.Length))
+                    {
+                        return null;
+                    }
+
+                    facts.UnionWith(known);
+                }
+            }
+
+            int[] sorted = [.. facts];
+            System.Array.Sort(sorted);
+            return sorted;
+        }
+
+        // The identity the literal names is a fact whether or not it resolves: a lookup that finds a target adds what the
+        // target is known by, and never hides a literal that another subject's literal contradicts.
+        private bool AddLiteral(HashSet<int> facts, SourceResource resource, string text)
+        {
+            if (!source._work.TrySpend(1 + (text.Length / 1024)))
+            {
+                return false; // Charged before the literal is parsed and normalized.
+            }
+
+            if (ConditionalIdentifier().Match(text) is { Success: true } conditional)
+            {
+                return Add(facts, "identifier:" + Uri.UnescapeDataString(conditional.Groups["system"].Value), Uri.UnescapeDataString(conditional.Groups["value"].Value));
+            }
+
+            var versionless = ReferenceIdentity.WithoutHistory(text);
+            return text.StartsWith('#') ? Add(facts, "local", $"{(resource.Container ?? resource).Ordinal}{text}")
+                : UriIdentity.HasScheme(versionless) ? Add(facts, "uri", ReferenceIdentity.Key(versionless))
+                : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase ? Add(facts, "uri", ReferenceIdentity.Key(serviceBase + versionless))
+                : Add(facts, "text", versionless);
+        }
+
+        // What a target is known by, built once: the resource, only the aliases it can be resolved by (a contained resource
+        // #id in its own container, an entry its fullUrl and its Type/id, an embedded resource none) and its identifiers.
+        private int[]? Target(SourceResource subject)
+        {
+            if (_targets.TryGetValue(subject, out var known))
+            {
+                return known;
+            }
+
+            HashSet<int> facts = [];
+            var built = Add(facts, "resource", subject.Ordinal.ToString(CultureInfo.InvariantCulture));
+            if (subject.Container is { } container)
+            {
+                built &= subject.Id is not { } containedId || Add(facts, "local", $"{container.Ordinal}#{containedId}");
+            }
+            else if (subject.IsEntry)
+            {
+                built &= subject.FullUrl is not { } fullUrl || Add(facts, "uri", ReferenceIdentity.Key(fullUrl));
+                built &= subject.Id is not { } id
+                    || (subject.ServiceBase is { } subjectBase ? Add(facts, "uri", ReferenceIdentity.Key($"{subjectBase}{subject.ResourceType}/{id}")) : Add(facts, "text", $"{subject.ResourceType}/{id}"));
+            }
+
+            foreach (var identifier in subject.Json["identifier"] as JsonArray ?? [])
+            {
+                built = built && AddIdentifier(facts, identifier);
+            }
+
+            return built ? _targets[subject] = [.. facts] : null;
+        }
+
+        private bool AddIdentifier(HashSet<int> facts, JsonNode? identifier) =>
+            identifier?["value"] is not JsonValue value
+            || Add(facts, "identifier:" + (identifier["system"] is JsonValue system ? system.GetValue<string>() : string.Empty), value.GetValue<string>());
+
+        // Charges a fact by the started KiB of its text before building and hashing it.
+        private bool Add(HashSet<int> facts, string kind, string value)
+        {
+            if (!source._work.TrySpend(1 + ((kind.Length + value.Length) / 1024)))
+            {
+                return false;
+            }
+
+            var text = string.Concat(kind, "\n", value);
+            if (!_facts.TryGetValue(text, out var fact))
+            {
+                if (!_kinds.TryGetValue(kind, out var kindNumber))
+                {
+                    _kinds[kind] = kindNumber = _kinds.Count;
+                }
+
+                _facts[text] = fact = _kindOf.Count;
+                _kindOf.Add(kindNumber);
+            }
+
+            facts.Add(fact);
+            return true;
+        }
+    }
 }

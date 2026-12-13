@@ -321,10 +321,12 @@ internal sealed partial class FhirSource
                 return origin.Container is { } owner ? ReferenceLookup.Hit(owner) : ReferenceLookup.Fail(ReferenceFailure.NotFound);
             }
 
-            return container.Contained.Where(contained => contained.Id == text[1..]).Take(2).ToList() switch
+            // An R4 id has at most 64 characters, so a longer local reference names nothing; the contained ids are
+            // indexed once, and the reference is looked up without a copy.
+            return text.Length - 1 > 64 ? ReferenceLookup.Fail(ReferenceFailure.NotFound) : container.CountContained(text.AsSpan(1)) switch
             {
-                [] => ReferenceLookup.Fail(ReferenceFailure.NotFound),
-                [var only] => ReferenceLookup.Hit(only),
+                (0, _) => ReferenceLookup.Fail(ReferenceFailure.NotFound),
+                (1, var only) => ReferenceLookup.Hit(only!),
                 _ => ReferenceLookup.Fail(ReferenceFailure.Ambiguous),
             };
         }

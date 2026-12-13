@@ -15,6 +15,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 internal sealed class SourceResource
 {
     private readonly List<SourceResource> _contained = [];
+    private Dictionary<string, (int Count, SourceResource? Only)>? _containedById;
     private SourceElement? _element;
     private string? _serviceBase;
 
@@ -53,6 +54,27 @@ internal sealed class SourceResource
 
     /// <summary>Gets the resources this one contains, in wire order.</summary>
     public IReadOnlyList<SourceResource> Contained => _contained;
+
+    /// <summary>
+    /// Returns how many contained resources have <paramref name="id"/> and, when there is one, which. The ids are indexed
+    /// on first use (admission has joined every contained resource by then), so a lookup is one hash of the id.
+    /// </summary>
+    internal (int Count, SourceResource? Only) CountContained(ReadOnlySpan<char> id)
+    {
+        if (_containedById is null)
+        {
+            _containedById = new(StringComparer.Ordinal);
+            foreach (var contained in _contained)
+            {
+                if (contained.Id is { } containedId)
+                {
+                    _containedById[containedId] = _containedById.TryGetValue(containedId, out var known) ? (known.Count + 1, known.Only) : (1, contained);
+                }
+            }
+        }
+
+        return _containedById.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(id, out var found) ? found : (0, null);
+    }
 
     /// <summary>Gets, for a Bundle, its entry resources that were read, in wire order.</summary>
     public IReadOnlyList<SourceResource> Entries { get; }

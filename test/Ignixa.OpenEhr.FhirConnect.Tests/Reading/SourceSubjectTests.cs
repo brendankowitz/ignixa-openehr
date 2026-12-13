@@ -188,6 +188,44 @@ public class SourceSubjectTests
     }
 
     [Fact]
+    public void GivenOneLargeIdentifierNamedByAThousandSubjects_WhenRead_ThenItsFactIsBuiltOnce()
+    {
+        // A Patient with one 512 KiB identifier value, and 1,000 Observations naming it.
+        var value = new string('v', 512 * 1024);
+        var entries = Enumerable.Range(0, 1_000)
+            .Select(_ => """{"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p"}}}""")
+            .Prepend("""{"resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"http://x","value":" """.TrimEnd() + value + "\"}]}}");
+        var json = SourceFixture.Parse("""{"resourceType":"Bundle","type":"collection","entry":[""" + string.Join(",", entries) + "]}");
+        _ = SourceFixture.Read("""{"resourceType":"Patient"}""");
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var source = SourceFixture.Read(json);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        source.Entries.Count.ShouldBe(1_001);
+        source.Issues.ShouldBeEmpty();
+        bytes.ShouldBeLessThan(64L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void GivenAnOverlongLocalSubjectReference_WhenItsContainerHoldsManyResources_ThenItIsNotCopiedPerCandidate()
+    {
+        var contained = string.Join(",", Enumerable.Range(0, 256).Select(i => $$"""{"resourceType":"Patient","id":"c{{i}}"}"""));
+        var json = SourceFixture.Parse("""{"resourceType":"Observation","status":"final","subject":{"reference":"#""" + new string('a', 512 * 1024)
+            + "\"},\"contained\":[" + contained + "]}");
+        _ = SourceFixture.Read("""{"resourceType":"Patient"}""");
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var source = SourceFixture.Read(json);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        source.Entries.ShouldHaveSingleItem();
+        source.Select("subject.resolve()", source.Entries[0].Element).ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.UnresolvedReference, "Observation.subject")]);
+        bytes.ShouldBeLessThan(64L * 1024 * 1024);
+    }
+
+    [Fact]
     public void GivenASubjectLookupThatMisses_WhenTheSourceIsRead_ThenItIsChargedToTheCallsReferenceResolutions()
     {
         var source = SourceFixture.Read("""
