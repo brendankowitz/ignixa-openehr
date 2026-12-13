@@ -15,6 +15,10 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 internal sealed class MemberNavigation(FhirSource source, SourceQuery query, SourceReadOrigin origin)
 {
     private readonly Dictionary<Expression, Output> _outputs = new(ReferenceEqualityComparer.Instance);
+
+    // Sub-expressions that, at some item, yielded a resource the policy withholds, with one such node. Their results are
+    // not looked into, but a predicate that consumes them as evidence (their presence, type or truth) is (see Consumed).
+    private readonly Dictionary<Expression, SourceNode> _withheldOutputs = new(ReferenceEqualityComparer.Instance);
     private HashSet<string>? _absentTypes;
 
     internal bool Complete { get; private set; } = true;
@@ -27,6 +31,7 @@ internal sealed class MemberNavigation(FhirSource source, SourceQuery query, Sou
     internal void Observe(NodeEvaluationEntry entry)
     {
         source.Work.Charge(1 + entry.Results.Count);
+        CheckConsumed(entry);
         IReadOnlyList<string>? definitions = null;
         switch (entry.Expression)
         {
@@ -63,6 +68,46 @@ internal sealed class MemberNavigation(FhirSource source, SourceQuery query, Sou
         }
 
         Output Input(Expression? focus) => focus is null ? new(entry.FocusElements, null) : _outputs[focus];
+    }
+
+    // A collection predicate can decide on a resource's presence, type or truth without looking inside it, so the
+    // evaluator never asks the node for children or a value. Such a predicate consuming a resource the policy
+    // withholds is a look at it: the read is refused. Navigation that only passes the resource on (first(), a path step
+    // outside a predicate) is not.
+    private void CheckConsumed(NodeEvaluationEntry entry)
+    {
+        if (source.Protection is not { } protection)
+        {
+            return;
+        }
+
+        switch (entry.Expression)
+        {
+            case FunctionCallExpression { FunctionName: "exists" or "empty" or "is" or "ofType" or "as" } call:
+                Consume(call.Focus is null ? entry.FocusElements.OfType<SourceNode>().FirstOrDefault(withheld) : _withheldOutputs.GetValueOrDefault(call.Focus));
+                break;
+            case FunctionCallExpression { FunctionName: "where", Arguments: [var criterion] }:
+                Consume(_withheldOutputs.GetValueOrDefault(criterion));
+                break;
+            case BinaryExpression binary:
+                Consume(_withheldOutputs.GetValueOrDefault(binary.Left));
+                Consume(_withheldOutputs.GetValueOrDefault(binary.Right));
+                break;
+        }
+
+        if (entry.Results.OfType<SourceNode>().FirstOrDefault(withheld) is { } result)
+        {
+            _withheldOutputs[entry.Expression] = result;
+        }
+
+        bool withheld(SourceNode node) => protection.Protecting(node.Owner) is not null;
+        void Consume(SourceNode? node)
+        {
+            if (node is not null)
+            {
+                source.Inspect(node);
+            }
+        }
     }
 
     // No target after resolve(): absent data has an unknown type, but a failed branch has already been
