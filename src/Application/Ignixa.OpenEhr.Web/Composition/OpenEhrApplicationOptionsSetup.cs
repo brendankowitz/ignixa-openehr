@@ -40,7 +40,16 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         ArgumentNullException.ThrowIfNull(options);
 
         List<string> failures = [];
-        foreach (IConfigurationSection setting in configuration.GetSection(SectionName).GetChildren())
+        IConfigurationSection section = configuration.GetSection(SectionName);
+
+        // An empty value is no setting (WebApplicationFactory passes every parent section of its settings with one); any
+        // other value on the section itself, a setting given one level too high say, is refused rather than ignored.
+        if (section.Value is { Length: > 0 })
+        {
+            failures.Add($"{SectionName} must be a section of settings.");
+        }
+
+        foreach (IConfigurationSection setting in section.GetChildren())
         {
             Apply(options, setting, failures);
         }
