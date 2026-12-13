@@ -131,6 +131,30 @@ def test_given_shim_allowing_unknown_suite_when_loaded_then_error(tmp_path):
         load(tmp_path, layoutShim={"allowedSuites": ["NOT_A_SUITE"]})
 
 
+@pytest.mark.parametrize("allowed", [["I_EHR_SERVICE"], ["I_DEFINITION_ADL14", "I_EHR_SERVICE"]])
+def test_given_shim_allowing_a_configured_suite_beyond_the_ra4_ceiling_when_loaded_then_error(tmp_path, allowed):
+    with pytest.raises(ConformanceError, match="I_DEFINITION_ADL14"):
+        load(tmp_path, layoutShim={"allowedSuites": allowed})
+
+
+@pytest.mark.parametrize("allowed", [["I_DEFINITION_ADL14"], []])
+def test_given_shim_allowing_a_subset_of_the_ra4_ceiling_when_loaded_then_it_is_accepted(tmp_path, allowed):
+    assert load(tmp_path, layoutShim={"allowedSuites": allowed}).layout_shim_allowed_suites == frozenset(allowed)
+
+
+def test_given_a_configuration_beyond_the_ra4_ceiling_when_the_runner_starts_then_exit_two_before_anything_runs(
+    tmp_path, monkeypatch, capsys
+):
+    import run_cnf
+
+    path = write(tmp_path, config_document(layoutShim={"allowedSuites": ["I_EHR_SERVICE"]}))
+    monkeypatch.setattr(run_cnf, "ensure_environment", lambda: None)
+    monkeypatch.setattr("runner._run", lambda *_: pytest.fail("nothing may run"))
+
+    assert run_cnf.main(["--config", str(path), "--no-build"]) == 2
+    assert "I_DEFINITION_ADL14" in capsys.readouterr().err
+
+
 def test_given_tenant_zero_base_path_template_missing_placeholder_when_loaded_then_error(tmp_path):
     with pytest.raises(ConformanceError, match="basePathTemplate"):
         load(tmp_path, basePathTemplate="/openehr/v1")

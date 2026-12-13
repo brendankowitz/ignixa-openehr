@@ -22,6 +22,19 @@ from errors import ConformanceError
 _SHALLOW_PREFIX = "../_resources/"
 _RESOURCES_DIR = "_resources"
 _VARIABLE_MARKER = re.compile(r"[$@&%]\{")
+# The only suite whose leaf files upstream moved without fixing their imports (specifications-CNF 239dfb4). The
+# configuration may narrow the shim to a subset of this, never widen it.
+RA4_SUITE_CEILING = frozenset({"I_DEFINITION_ADL14"})
+
+
+def check_allowed_suites(allowed_suites: Collection[str]) -> None:
+    """Refuse layoutShim.allowedSuites beyond the RA-4 ceiling."""
+    beyond = sorted(set(allowed_suites) - RA4_SUITE_CEILING)
+    if beyond:
+        raise ConformanceError(
+            f"layoutShim.allowedSuites may only name {sorted(RA4_SUITE_CEILING)} (the RA-4 ceiling); "
+            f"refused: {beyond}."
+        )
 
 
 @dataclass(frozen=True)
@@ -53,8 +66,9 @@ def plan_layout_shim(robot_root: Path, suite_ids: Sequence[str], allowed_suites:
 
     An import is shimmed only when it has the form `../_resources/...` and the target exists under
     `<robot_root>/_resources`. When that holds in a suite outside `allowed_suites` the run is refused: the shim must
-    not spread silently.
+    not spread silently. `allowed_suites` itself is checked against the RA-4 ceiling first, whoever passes it.
     """
+    check_allowed_suites(allowed_suites)
     stubs: dict[str, tuple[str, list[str]]] = {}
     unresolved: list[UnresolvedImport] = []
     for suite_id in suite_ids:

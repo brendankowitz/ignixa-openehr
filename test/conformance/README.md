@@ -101,7 +101,9 @@ adaptation has an id and is listed in the report under `runner.adaptations`.
 | RA-4 | Layout shim (on by default, `--no-layout-shim` disables it). For a literal `Resource` import of the form `../_resources/...` that does not resolve, whose target exists under the staged `robot/_resources`, a stub file is written at the missing path that imports the real file. The affected files are listed in the report. | Upstream moved the `I_DEFINITION_ADL14/<sub>/` leaf files one level deeper without fixing their imports (`Resource ../_resources/keywords/template_opt1.4_keywords.robot` resolves to `I_DEFINITION_ADL14/_resources/...`, which does not exist; evidence: specifications-CNF `239dfb4`, `I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt.robot:39`). |
 
 RA-4 conditions: stubs are written only into the staged tree; it applies only to suites in `layoutShim.allowedSuites`
-of `conformance.json` (currently `I_DEFINITION_ADL14`); if the same conditions are met in any other suite the run
+of `conformance.json` (currently `I_DEFINITION_ADL14`), which may only name a subset of the ceiling
+`{I_DEFINITION_ADL14}` fixed in code (`layout_shim.RA4_SUITE_CEILING`): a configuration naming any other suite exits
+2 at startup, and `plan_layout_shim` checks the ceiling again itself; if the same conditions are met in any other suite the run
 fails with exit code 2 naming the suite and file, so the shim cannot spread silently; any other unresolved import is
 reported, not fixed. The stub imports the real file by a relative path instead of copying `_resources`, so no suite sees
 two copies of the same keyword or library files and no test data is duplicated.

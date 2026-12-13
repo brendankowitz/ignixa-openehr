@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from errors import ConformanceError
+from layout_shim import check_allowed_suites
 
 SCHEMA_VERSION = "1.0"
 STORAGE_PROVIDERS = ("InMemory", "SqlServer")
@@ -63,6 +64,7 @@ def load_config(path: Path) -> RunnerConfig:
     unknown = shim_allowed - {suite.id for suite in suites}
     if unknown:
         raise ConformanceError(f"layoutShim.allowedSuites names unknown suites: {sorted(unknown)}.")
+    check_allowed_suites(shim_allowed)
     report = _object(document, "report")
     config = RunnerConfig(
         cnf_repository=_text(document, "cnfRepository"),
