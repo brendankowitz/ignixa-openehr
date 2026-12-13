@@ -356,6 +356,13 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
         }
 
         var childPath = OccurrencePath(route.Node, storage.Name, choice.Node, siblings, key);
+        if (NullFlavour.Counterpart(route.Node.Type!.Logical, logical.Name) is { } counterpart
+            && route.Node.Children.GetValueOrDefault(counterpart) is [{ } other, ..])
+        {
+            var (flavourPath, valuePath) = logical.Name == NullFlavour.Attribute ? (childPath, other.Path) : (other.Path, childPath);
+            return Error(flavourPath, $"ELEMENT.null_flavour and ELEMENT.value are mutually exclusive; this conflicts with {valuePath}.");
+        }
+
         var child = new PlannedOccurrence(childPath, choice.Node, choice.Type, storage, logical, key, SelectName(choice.Node, childPath, selectedName));
         siblings.Add(child);
         route.Node.Children[storage.Name] = siblings;
@@ -695,10 +702,12 @@ internal sealed class CompositionPlan(OperationalTemplate template, Construction
     // Ask the selected logical owner, never the value or an attribute name shared by another owner.
     // A required scalar or atomic RM value can be supplied, but this cannot create an unplanned subtree.
     private static bool AllowsUndeclaredTerminal(RmTypeInfo type, RmAttributeInfo attribute) =>
-        attribute.IsMandatory && !IsManaged(type, attribute.Name)
-        && (RmTypeRegistry.TryGet(attribute.RmTypeName, out var member)
-            ? !member.Conforms("PATHABLE")
-            : attribute.ElementClrType == typeof(string) || attribute.ElementClrType.IsValueType);
+        !IsManaged(type, attribute.Name)
+        && (NullFlavour.Is(type, attribute)
+            || attribute.IsMandatory
+            && (RmTypeRegistry.TryGet(attribute.RmTypeName, out var member)
+                ? !member.Conforms("PATHABLE")
+                : attribute.ElementClrType == typeof(string) || attribute.ElementClrType.IsValueType));
 
     private sealed record Choice(TemplateNode? Node, RmValueTypeResolution? Type, bool IsUsable);
 
