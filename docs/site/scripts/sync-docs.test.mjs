@@ -425,6 +425,13 @@ describe('transformMarkdown frontmatter', () => {
   it('throws naming the file when the H1 has no text, only HTML', () => {
     assert.throws(() => transform('# <img src="https://e.com/logo.png">\n\nBody\n'), /docs\/adr\/adr-1\.md: the H1 has no text/);
   });
+
+  it('reports a relative URL in an H1 that holds only HTML, rather than only that the H1 has no text', () => {
+    assert.throws(
+      () => transform('# <img src="logo.png">\n\nBody\n'),
+      (error) => /^docs\/adr\/adr-1\.md: raw HTML src="logo\.png" uses the relative URL "logo\.png"/.test(error.message),
+    );
+  });
 });
 
 describe('transformMarkdown links', () => {

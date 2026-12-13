@@ -347,18 +347,21 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
   const h1Start = h1.position.start.offset;
   const h1LineEnd = text.indexOf('\n', h1.position.end.offset);
   const h1End = h1LineEnd === -1 ? text.length : h1LineEnd + 1;
+
+  // Raw HTML is checked everywhere in the source, the H1 included although the page drops it, so the rule does not
+  // depend on where the sync happens to copy the HTML. Links in the H1 are not rewritten: nothing publishes them.
+  // It runs before the title checks so an H1 of only HTML reports its relative URL too, not just its missing text.
+  for (const node of collectNodes(tree).filter((n) => n.type === 'html')) {
+    assertNoRelativeHtmlUrls(node.value, repoRelativePath);
+  }
+
   // The title is plain text: it is written to the frontmatter and to the indexes, where Markdown or HTML copied from
-  // the heading would render differently or escape the checks below.
+  // the heading would render differently.
   const title = plainText(h1);
   if (title === '') {
     throw new Error(`${repoRelativePath}: the H1 has no text (only HTML or images); the sync takes the page title from it, so give it text`);
   }
 
-  // Raw HTML is checked everywhere in the source, the H1 included although the page drops it, so the rule does not
-  // depend on where the sync happens to copy the HTML. Links in the H1 are not rewritten: nothing publishes them.
-  for (const node of collectNodes(tree).filter((n) => n.type === 'html')) {
-    assertNoRelativeHtmlUrls(node.value, repoRelativePath);
-  }
   const rewritable = collectNodes(tree, h1).filter((n) => REWRITTEN_TYPES.has(n.type));
   const edits = [{ span: [h1Start, h1End], replacement: '' }, ...linkEdits(text, rewritable, { repoRelativePath, routes, exists, isDirectory })];
   let body = text;
