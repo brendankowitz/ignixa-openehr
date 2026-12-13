@@ -13,7 +13,7 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 
 /// <summary>
-/// The handlers commit copies of the caller's content: the server's uid and subject defaults never reach the caller's
+/// The handlers commit copies of the caller's content: the server's uid never reaches the caller's
 /// objects, and one object passed twice becomes two independent versions.
 /// </summary>
 public sealed class PayloadOwnershipTests
@@ -69,20 +69,20 @@ public sealed class PayloadOwnershipTests
     }
 
     [Fact]
-    public async Task GivenEhrStatusWithoutSubjectOrUid_WhenAStaleUpdateIsRejected_ThenTheCallersStatusIsUnchanged()
+    public async Task GivenEhrStatusWithoutUid_WhenAStaleUpdateIsRejected_ThenTheCallersStatusIsUnchanged()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         VersionView second = (await _app.UpdateEhrStatus.HandleAsync(
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, OpenEhrTestRm.EhrStatus(), AuditInput.Empty),
             CancellationToken.None)).Value;
         EhrStatus status = OpenEhrTestRm.EhrStatus();
-        status.Subject = null;
+        PartySelf subject = status.Subject.ShouldBeOfType<PartySelf>();
 
         OpenEhrResult<VersionView> result = await _app.UpdateEhrStatus.HandleAsync(
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(second.Uid.Value);
-        status.Subject.ShouldBeNull();
+        status.Subject.ShouldBeSameAs(subject);
         status.Uid.ShouldBeNull();
     }
 

@@ -10,8 +10,8 @@ using Ignixa.OpenEhr.Serialization;
 namespace Ignixa.OpenEhr.Application.Versioning;
 
 /// <summary>
-/// Deep copies of request content and audit parts. The server fills in parts of what it commits (the version uid, a
-/// default subject), and it must do so on its own copy: the caller's object is never changed, whether the commit
+/// Deep copies of request content and audit parts. The server fills in parts of what it commits (the version uid), and
+/// it must do so on its own copy: the caller's object is never changed, whether the commit
 /// succeeds or not, and one object passed for two versions (or as several audits) becomes independent ones. Also the
 /// reportable form of the paths at which copying or validating content fails, which must not carry the content's data.
 /// Only the serializer traverses caller-owned containers, locating a failure by declared attribute names and list indices; the
