@@ -704,6 +704,32 @@ describe('transformMarkdown links', () => {
         assert.throws(() => transform('# T\n\n<a href="http:manual.md">x</a>\n'), rejected('http:manual.md'));
       });
 
+      // [attribute, HTML, the URL with an empty authority]
+      for (const [attribute, html, url] of [
+        ['href', '<a href="https:///x">x</a>', 'https:///x'],
+        ['href', '<a href="http://">x</a>', 'http://'],
+        ['href', '<a href="https://?q">x</a>', 'https://?q'],
+        ['href', '<a href="https://#f">x</a>', 'https://#f'],
+        ['href', '<a href="https://\\x">x</a>', 'https://\\x'],
+        ['src', '<img src="HTTPS:///i.png">', 'HTTPS:///i.png'],
+        ['srcset', '<img srcset="https://e.com/a.png 1x, https:///b.png 2x">', 'https:///b.png'],
+        ['ping', '<a href="https://e.com/" ping="https://e.com/p http://">x</a>', 'http://'],
+      ]) {
+        it(`rejects an http(s) URL with an empty authority in ${attribute} (${html})`, () => {
+          assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejected(url)(error) && error.message.includes(`${attribute}="`));
+        });
+      }
+
+      // A ping URL is resolved against the page URL, so a fragment-only one pings the page's own path, which differs
+      // between GitHub and the site; a fragment href stays on the rendered page in both.
+      it('rejects a fragment-only ping URL, while a fragment href passes', () => {
+        assert.throws(() => transform('# T\n\n<a href="#x" ping="#x">x</a>\n'), (error) => rejected('#x')(error) && error.message.includes('ping="'));
+        assert.throws(
+          () => transform('# T\n\n<a href="https://e.com/" ping="https://e.com/p &#35;y">x</a>\n'),
+          (error) => rejected('#y')(error) && error.message.includes('ping="'),
+        );
+      });
+
       // A browser strips only ASCII whitespace from a URL attribute and splits srcset only on it, so a no-break space
       // (or any other Unicode space) before an absolute URL makes it page-relative.
       for (const [attribute, html] of [

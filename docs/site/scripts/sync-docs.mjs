@@ -179,11 +179,15 @@ const SPACE_SEPARATED_ATTRIBUTES = new Set(['ping']);
 // `data` is a URL only on <object>; elsewhere it is an unknown attribute with no URL meaning.
 const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'object';
 // A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; HTTP(S)
-// schemes need an explicit authority because `https:manual.md` resolves against the page URL in a browser. This keeps
-// links from breaking on the site; it is not a security filter, so any scheme (`javascript:`, `file:`, `C:`) passes.
+// schemes need a non-empty authority because `https:manual.md` resolves against the page URL in a browser, and
+// `https:///x` or `https://\x` (a browser reads `\` as `/` there) names no host as written. A `ping` URL that is only a fragment is
+// not portable: it pings the page's own path, which differs between GitHub and the site. This keeps links from
+// breaking on the site; it is not a security filter, so any other scheme (`javascript:`, `file:`, `C:`) passes.
 const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
-const isPortableUrl = (url) =>
-  PORTABLE_URL.test(url) && (!/^https?:/i.test(url) || /^https?:\/\//i.test(url));
+const isPortableUrl = (url, attribute) =>
+  PORTABLE_URL.test(url) &&
+  (!/^https?:/i.test(url) || /^https?:\/\/[^/?#\\\s]/i.test(url)) &&
+  !(attribute === 'ping' && url.startsWith('#'));
 
 // HTML's "ASCII whitespace": a browser trims and splits URL attributes on these only. JavaScript's `\s` and `trim()`
 // also take Unicode spaces such as U+00A0, which a browser keeps, turning `&nbsp;https://...` into a relative URL.
@@ -235,8 +239,9 @@ function attributeUrls(attribute, value) {
 
 /**
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
- * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL that has no scheme
- * and is neither protocol-relative nor a `#fragment`.
+ * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL that isPortableUrl
+ * rejects: one with no scheme that is neither protocol-relative nor a `#fragment` (and a fragment-only `ping`), or an
+ * `http:`/`https:` URL without a non-empty authority.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
  */
@@ -249,7 +254,7 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
           continue;
         }
         const value = trimAsciiWhitespace(raw);
-        const relative = attributeUrls(attribute, value).find((url) => !isPortableUrl(url));
+        const relative = attributeUrls(attribute, value).find((url) => !isPortableUrl(url, attribute));
         if (relative !== undefined) {
           throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
         }
