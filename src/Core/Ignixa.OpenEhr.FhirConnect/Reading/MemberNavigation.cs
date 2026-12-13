@@ -65,11 +65,11 @@ internal sealed class MemberNavigation(FhirSource source, SourceQuery query, Sou
         Output Input(Expression? focus) => focus is null ? new(entry.FocusElements, null) : _outputs[focus];
     }
 
-    // A segment after resolve() may have no targets at all. Only statically known types (e.g. an explicit cast)
-    // can then be checked. There is no resource or variable rebinding inside such a segment.
-    internal void CheckUnreached(Expression segment)
+    // No target after resolve(): absent data has an unknown type, but a failed branch has already been
+    // reported and is not an input. An explicit cast still lets us check a suffix in either case.
+    internal void CheckUnreached(Expression segment, bool resolutionFailed)
     {
-        RememberAbsentTypes(segment, SourceQuery.Infer(segment, null, null, null, Report));
+        RememberAbsentTypes(segment, SourceQuery.Infer(segment, null, null, resolutionFailed ? [] : null, Report));
     }
 
     private void RememberAbsentTypes(Expression expression, IReadOnlyList<string>? definitions)

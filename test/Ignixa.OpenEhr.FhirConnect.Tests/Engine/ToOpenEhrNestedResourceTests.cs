@@ -176,7 +176,7 @@ public class ToOpenEhrNestedResourceTests
     }
 
     [Theory]
-    [InlineData("entry.resource.code.text.first()", "first", true)]
+    [InlineData("entry.resource.code.text.first()", null, true)]
     [InlineData("entry.resource.first().code.text", null, true)]
     [InlineData("entry.resource.ofType(Observation).code.text.first()", "first", false)]
     public void GivenDifferentInlineTypes_WhenReadingWithFirst_ThenSourceOrderAndCastArePreserved(string selector, string? expected, bool schemaIssue)
@@ -193,7 +193,8 @@ public class ToOpenEhrNestedResourceTests
     [Theory]
     [InlineData("entry.resource.notte.empty()")]
     [InlineData("entry.where(resource.notte.empty())")]
-    public void GivenAnInlineMemberMiss_WhenASelectorComputesEmptiness_ThenItsNormalMatchesStillDispatchWithAnIssue(string selector)
+    [InlineData("entry.where((resource).notte.empty())")]
+    public void GivenAnInlineMemberMiss_WhenASelectorComputesEmptiness_ThenNoMatchDispatches(string selector)
     {
         var result = RunBundle($$"""
             - name: "test"
@@ -201,8 +202,43 @@ public class ToOpenEhrNestedResourceTests
               with: { fhir: "$resource.{{selector}}", openehr: "{{Result}}", value: "matched" }
             """, """{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Observation","status":"final"}},{"resource":{"resourceType":"Patient"}}]}""");
 
-        // empty() returns a boolean and where() returns the matching entries. Neither is a zero-match absence action.
-        Check(result, "matched", InboundTemplate.Note, schemaIssue: true);
+        // Native empty() returns a boolean and where() returns entries. Neither result authorizes a write.
+        Check(result, null, InboundTemplate.Note, schemaIssue: true);
+    }
+
+    [Fact]
+    public void GivenAnInlineMemberMiss_WhenAStructuralSelectorMatches_ThenItsChildDoesNotWrite()
+    {
+        var result = RunBundle($$"""
+            - name: "test"
+              type: "NONE"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource.entry.where((resource).notte.empty())", openehr: "$composition" }
+              followedBy:
+                mappings:
+                  - name: "child"
+                    unidirectional: "fhir->openehr"
+                    with: { fhir: "$fhirRoot", openehr: "{{Result}}", value: "matched" }
+            """, ObservationBundle);
+
+        Check(result, null, InboundTemplate.Note, schemaIssue: true);
+    }
+
+    [Fact]
+    public void GivenOneUnresolvedReference_WhenAnotherBranchSelectsAValue_ThenTheSuccessfulBranchStillWrites()
+    {
+        var result = RunBundle($$"""
+            - name: "test"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource.entry.resource.ofType(DiagnosticReport).result.resolve().code.text", openehr: "{{Result}}" }
+            """, """
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"DiagnosticReport","result":[{"reference":"Observation/missing"},{"reference":"Observation/o"}]}},
+              {"resource":{"resourceType":"Observation","id":"o","code":{"text":"selected"}}}]}
+            """);
+
+        ToOpenEhrWalkTests.Texts(InboundHarness.Value(result), InboundTemplate.Note).ShouldBe(["selected"], InboundHarness.Describe(result));
+        result.Issues.Where(issue => issue.MappingName == "test").ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.UnresolvedReference);
     }
 
     [Theory]

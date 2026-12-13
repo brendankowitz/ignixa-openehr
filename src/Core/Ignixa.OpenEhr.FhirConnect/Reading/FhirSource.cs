@@ -151,17 +151,20 @@ internal sealed partial class FhirSource
 
     /// <summary>
     /// Evaluates <paramref name="query"/> as <see cref="Evaluate(SourceQuery, SourceElement, SourceScope, ReferenceTrail, SourceReadOrigin)"/>
-    /// does, and says whether the matches are complete: a failed resolution or undefined member is not proof of
-    /// absence, even when no matches remain.
+    /// does, and says whether the read is complete enough to establish absence or satisfy a condition.
     /// </summary>
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
-    public IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin, out bool complete) =>
-        Evaluate(query, focus, scope, trail, origin, out complete, out _);
+    public IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin, out bool complete)
+    {
+        var matches = Evaluate(query, focus, scope, trail, origin, out var status, out _);
+        complete = status == SourceReadStatus.Complete;
+        return matches;
+    }
 
     internal IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin,
-        out bool complete, out IReadOnlyList<string>? absentTypes)
+        out SourceReadStatus status, out IReadOnlyList<string>? absentTypes)
     {
-        complete = true;
+        status = SourceReadStatus.Complete;
         absentTypes = null;
         _cancellationToken.ThrowIfCancellationRequested();
         if (_work.Spent)
@@ -188,7 +191,7 @@ internal sealed partial class FhirSource
                     return null;
                 }
 
-                navigation.CheckUnreached(expression);
+                navigation.CheckUnreached(expression, status == SourceReadStatus.UnresolvedReference);
             }
 
             List<SourceMatch> next = [];
@@ -236,7 +239,7 @@ internal sealed partial class FhirSource
                     }
                     else
                     {
-                        complete = false;
+                        status = SourceReadStatus.UnresolvedReference;
                     }
 
                     if (next.Count > SourceLimits.MaxMatches)
@@ -249,7 +252,11 @@ internal sealed partial class FhirSource
             current = next;
         }
 
-        complete &= navigation.Complete;
+        if (!navigation.Complete)
+        {
+            status = SourceReadStatus.SchemaMiss;
+        }
+
         absentTypes = current.Count == 0 ? navigation.AbsentTypes : null;
         return _work.Spent ? null : current;
     }

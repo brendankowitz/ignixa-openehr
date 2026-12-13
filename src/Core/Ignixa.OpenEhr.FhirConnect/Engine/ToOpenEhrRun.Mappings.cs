@@ -79,7 +79,7 @@ internal sealed partial class ToOpenEhrRun
         }
 
         origin = origin with { OpenEhrPath = path.Text };
-        if (_plan.Resolve(path, origin) is not { } target || Read(mapping.With.Fhir, frame, origin, out var complete) is not { } matches)
+        if (_plan.Resolve(path, origin) is not { } target || ReadForDispatch(mapping.With.Fhir, frame, origin, out var status) is not { } matches)
         {
             return;
         }
@@ -88,7 +88,7 @@ internal sealed partial class ToOpenEhrRun
         {
             // Only a complete read that selects nothing is absence: one that skipped an unresolved reference (reported)
             // has not shown that the source holds nothing.
-            if (complete)
+            if (status == SourceReadStatus.Complete)
             {
                 ExecuteAbsence(mapping, target, path, frame, origin);
             }
@@ -297,15 +297,24 @@ internal sealed partial class ToOpenEhrRun
     /// <summary>
     /// The FHIR matches of a mapping's (or hierarchy's) path in <paramref name="frame"/>: the preceding FHIR occurrence when
     /// the path is absent, otherwise the bounded read (<see cref="FhirSource.Evaluate"/>) with <c>$resource</c> and
-    /// <c>$fhirRoot</c> bound. Null when the read is refused or failed (reported). <paramref name="complete"/> is false
-    /// when a <c>resolve()</c> branch was skipped (reported), so the matches are not proof of absence.
+    /// <c>$fhirRoot</c> bound. A schema miss refuses dispatch of the whole selector even when FHIRPath produced
+    /// matches (for example via <c>empty()</c>). A skipped resolution branch only rules out an absence action.
     /// </summary>
-    private IReadOnlyList<SourceMatch>? Read(string? expression, InboundFrame frame, SourceReadOrigin origin, out bool complete)
+    private IReadOnlyList<SourceMatch>? ReadForDispatch(string? expression, InboundFrame frame, SourceReadOrigin origin, out SourceReadStatus status)
     {
-        complete = true;
-        return string.IsNullOrEmpty(expression) ? [new SourceMatch(frame.FhirRoot, frame.Trail)]
-            : Compile(expression, origin) is { } query ? _source.Evaluate(query, frame.FhirRoot, new SourceScope(frame.Resource, frame.FhirRoot), frame.Trail, origin, out complete)
-            : null;
+        status = SourceReadStatus.Complete;
+        if (string.IsNullOrEmpty(expression))
+        {
+            return [new SourceMatch(frame.FhirRoot, frame.Trail)];
+        }
+
+        if (Compile(expression, origin) is not { } query)
+        {
+            return null;
+        }
+
+        var matches = _source.Evaluate(query, frame.FhirRoot, new SourceScope(frame.Resource, frame.FhirRoot), frame.Trail, origin, out status, out _);
+        return status == SourceReadStatus.SchemaMiss ? null : matches;
     }
 
     private SourceQuery? Compile(string expression, SourceReadOrigin origin)

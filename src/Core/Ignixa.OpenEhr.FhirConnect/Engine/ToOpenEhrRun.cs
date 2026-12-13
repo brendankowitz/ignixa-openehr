@@ -276,7 +276,7 @@ internal sealed partial class ToOpenEhrRun
         }
 
         var fhirPath = hierarchy.With.Fhir ?? "$resource";
-        if (Read(fhirPath, frame, origin, out _) is not { } matches)
+        if (ReadForDispatch(fhirPath, frame, origin, out _) is not { } matches)
         {
             return [];
         }

@@ -117,7 +117,7 @@ internal sealed partial class ToOpenEhrRun
     {
         var resource = occurrence.Owner;
         if (Compile("effective", occurrence.Origin) is not { } query
-            || _source.Evaluate(query, resource, new SourceScope(resource, resource), ReferenceTrail.Empty, occurrence.Origin) is not { } matches)
+            || _source.Evaluate(query, resource, new SourceScope(resource, resource), ReferenceTrail.Empty, occurrence.Origin, out var complete) is not { } matches || !complete)
         {
             return null;
         }

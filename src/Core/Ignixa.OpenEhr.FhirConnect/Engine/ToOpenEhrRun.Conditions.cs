@@ -51,7 +51,7 @@ internal sealed partial class ToOpenEhrRun
             return false;
         }
 
-        if (_source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at, out var complete, out var absentTypes) is not { } roots || !complete)
+        if (_source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at, out var status, out var absentTypes) is not { } roots || status != SourceReadStatus.Complete)
         {
             return false;
         }
@@ -73,13 +73,13 @@ internal sealed partial class ToOpenEhrRun
                 {
                     query.CheckAbsent(resource, root, absentTypes, step =>
                     {
-                        complete = false;
+                        status = SourceReadStatus.SchemaMiss;
                         _source.ReportUnknownMember(query, step, at);
                     });
                 }
             }
 
-            return complete && condition.Operator is ConditionOperator.Empty or ConditionOperator.NotOf;
+            return status == SourceReadStatus.Complete && condition.Operator is ConditionOperator.Empty or ConditionOperator.NotOf;
         }
 
         var location = match.Element.Element.Location;
