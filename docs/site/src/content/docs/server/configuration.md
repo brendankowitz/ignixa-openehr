@@ -40,8 +40,10 @@ section is read only when the provider is `SqlServer`.
 
 ## Application
 
-`OpenEhr:Application` configures the Application layer (`OpenEhrApplicationOptions`). Every key is checked: an unknown
-key or a bad value fails startup. The integer settings must be positive.
+`OpenEhr:Application` configures the Application layer (`OpenEhrApplicationOptions`). Startup fails on an unknown key,
+on a setting of the wrong shape (child keys under a single-valued setting, or a value on the `TenantSystemIds` map
+itself), on a `TenantSystemIds` key that is not a tenant number, and on an integer setting that is not a positive
+integer.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
