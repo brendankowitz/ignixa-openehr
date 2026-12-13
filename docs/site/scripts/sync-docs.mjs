@@ -440,7 +440,8 @@ function assertReferenceList(references) {
  * The absolute path of the tracked source `repoRelativePath`, once it is known to be a regular file reached from the
  * repository root without following any link. Git looks the source up by its path, so a symlink or junction at any
  * component (the file or a directory above it) could publish content git does not track, inside or outside the
- * checkout. The repository root itself may be a link; only the components below it are checked.
+ * checkout. The repository root itself may be a link; only the components below it are walked. The resolved path must
+ * also lie inside the resolved repository root, which catches reparse points the walk cannot see.
  * @param {string} role what the source is, for messages, e.g. `listed in the README list for reference/rm`
  */
 async function workingTreeFile(repoRoot, repoRelativePath, role) {
@@ -465,6 +466,13 @@ async function workingTreeFile(repoRoot, repoRelativePath, role) {
   if (!stats.isFile()) {
     throw new Error(`${repoRelativePath}: ${role}, but it is not a file`);
   }
+  // Defence in depth: isSymbolicLink() does not report every kind of reparse point (a Windows volume mount point, for
+  // one), so fail closed if the fully resolved path still leaves the checkout.
+  const [real, realRepoRoot] = await Promise.all([realpath(file), realpath(repoRoot)]);
+  const fromRoot = path.relative(realRepoRoot, real);
+  if (fromRoot.split(path.sep)[0] === '..' || path.isAbsolute(fromRoot)) {
+    throw new Error(`${repoRelativePath}: ${role}, but it resolves to "${real}", outside the repository "${realRepoRoot}"; the sync publishes only files inside the checkout`);
+  }
   return file;
 }
 
@@ -478,8 +486,8 @@ async function workingTreeFile(repoRoot, repoRelativePath, role) {
  * @throws {Error} naming the source root if docs/adr or docs/guides is missing, not a directory or has no tracked
  *   file; naming the README if the list is malformed or a listed README is not tracked by git (exact case); naming
  *   the source if a tracked source is missing from the working tree or is not a file; naming the source and the
- *   linked component if any component of its path below the repository root is a symbolic link or junction; or if
- *   git cannot list the tracked files
+ *   linked component if any component of its path below the repository root is a symbolic link or junction; naming
+ *   the source if it still resolves outside the repository; or if git cannot list the tracked files
  */
 export async function listSyncedSources(repoRoot, references = REFERENCE_READMES) {
   return collectSources(repoRoot, references, listTrackedPaths(repoRoot));
