@@ -13,9 +13,9 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// Binds <see cref="OpenEhrApplicationOptions"/> from <c>OpenEhr:Application</c>, setting by setting. The options'
 /// setters throw on invalid limits, which a plain configuration bind would surface as a reflection exception without the
 /// key; here every bad value (and every unknown key, which would otherwise be silently ignored, and every setting given
-/// the wrong shape: a non-empty value on the <c>TenantSystemIds</c> map, child keys under a single-valued setting) is
-/// collected and thrown as one <see cref="OptionsValidationException"/> that names the keys, never the values, so the
-/// host fails to start with a clear message.
+/// the wrong shape: a non-empty value on the <c>OpenEhr:Application</c> section itself or the <c>TenantSystemIds</c> map,
+/// child keys under a single-valued setting) is collected and thrown as one <see cref="OptionsValidationException"/> that
+/// names the keys, never the values, so the host fails to start with a clear message.
 /// </summary>
 internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuration) : IConfigureOptions<OpenEhrApplicationOptions>
 {
