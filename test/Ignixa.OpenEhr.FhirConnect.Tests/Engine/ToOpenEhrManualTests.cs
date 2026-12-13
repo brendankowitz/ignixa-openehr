@@ -145,6 +145,32 @@ public class ToOpenEhrManualTests
         ToOpenEhrWalkTests.Texts(InboundHarness.Value(result), InboundTemplate.Comment).ShouldBe(written ? ["no notes"] : []);
     }
 
+    [Theory]
+    [InlineData("Observation/missing", false)]
+    [InlineData(null, true)]
+    public void GivenASelectorWhoseReferencesFailToResolve_WhenItMatchesNothing_ThenNoAbsenceActionIsTaken(string? member, bool written)
+    {
+        // A selector that skipped an unresolved reference did not establish absence; one with nothing to resolve did.
+        const string mappings = """
+            - name: "noMembers"
+              unidirectional: "fhir->openehr"
+              with: { fhir: "$resource.hasMember.resolve()", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]" }
+              manual:
+                - name: "none"
+                  openehr:
+                    - { path: "$openehrRoot", value: "no members" }
+                  fhirCondition: { targetRoot: "$resource", targetAttribute: "note", operator: "empty" }
+            """;
+
+        var result = Run(mappings, extra: member is null ? string.Empty : $$$""","hasMember":[{"reference":"{{{member}}}"}]""");
+
+        ToOpenEhrWalkTests.Texts(InboundHarness.Value(result), InboundTemplate.Comment).ShouldBe(written ? ["no members"] : [], InboundHarness.Describe(result));
+        if (!written)
+        {
+            result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnresolvedReference && issue.MappingName == "noMembers");
+        }
+    }
+
     [Fact]
     public void GivenANonEmptyConditionAndAnAbsentSource_WhenConverted_ThenNoAbsenceActionIsTaken()
     {
