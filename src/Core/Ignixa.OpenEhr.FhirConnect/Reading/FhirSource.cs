@@ -133,11 +133,17 @@ internal sealed partial class FhirSource
             foreach (var (element, elementTrail) in current)
             {
                 // The last segment's results are matches: at most one past the cap is collected, so the cap is found
-                // without building every match.
+                // without building every match. An earlier segment's results are references to follow: more than the
+                // cap of them is over the read's fan-out, refused before any is followed.
                 var last = segment == query.Segments.Count - 1;
-                if (Run(query, query.Segments[segment], element, context, origin, last ? SourceLimits.MaxMatches - next.Count + 1 : int.MaxValue) is not { } results)
+                if (Run(query, query.Segments[segment], element, context, origin, last ? SourceLimits.MaxMatches - next.Count + 1 : SourceLimits.MaxMatches + 1) is not { } results)
                 {
                     return null;
+                }
+
+                if (!last && results.Count > SourceLimits.MaxMatches)
+                {
+                    return OverCap(query, origin);
                 }
 
                 foreach (var result in results)
@@ -152,13 +158,11 @@ internal sealed partial class FhirSource
                     {
                         next.Add(new(target.Element, branch.Enter(target)));
                     }
-                }
 
-                if (next.Count > SourceLimits.MaxMatches)
-                {
-                    Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
-                        $"the FHIRPath read selects more than {SourceLimits.MaxMatches} matches, so none of them is read", query.Text, Fidelity.Unmapped, origin);
-                    return null;
+                    if (next.Count > SourceLimits.MaxMatches)
+                    {
+                        return OverCap(query, origin); // Stops at the target past the cap: no further reference is followed.
+                    }
                 }
             }
 
@@ -166,6 +170,13 @@ internal sealed partial class FhirSource
         }
 
         return current;
+    }
+
+    private List<SourceMatch>? OverCap(SourceQuery query, SourceReadOrigin origin)
+    {
+        Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
+            $"the FHIRPath read selects more than {SourceLimits.MaxMatches} matches, so none of them is read", query.Text, Fidelity.Unmapped, origin);
+        return null;
     }
 
     /// <summary>

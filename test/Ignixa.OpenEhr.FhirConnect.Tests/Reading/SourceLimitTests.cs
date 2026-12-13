@@ -250,6 +250,54 @@ public class SourceLimitTests
     }
 
     [Theory]
+    [InlineData(1_025)]
+    [InlineData(4_096)]
+    public void GivenMoreReferencesThanTheMatchCap_WhenAReadResolvesThem_ThenNoneIsFollowed(int references)
+    {
+        var focus = string.Join(",", Enumerable.Repeat("""{"reference":"Patient/p"}""", references));
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","status":"final","focus":[
+            """ + focus + "]}}]}");
+        var observation = source.Entries[1].Element;
+
+        source.TrySelect("focus.resolve().id", observation).ShouldBeNull();
+
+        // No resolution was spent on the refused read: the call's 4,096 are all still there.
+        var reference = source.Select("focus.first()", observation).ShouldHaveSingleItem();
+        for (var attempt = 1; attempt <= 4_096; attempt++)
+        {
+            source.Resolve(reference, null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
+        }
+
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "focus.resolve().id")]);
+    }
+
+    [Fact]
+    public void GivenTargetsPastTheMatchCapFromSeveralFoci_WhenResolved_ThenFollowingStopsAtTheTargetPastTheCap()
+    {
+        // r has two members, each with 600 focus references: the 1,025th target stops the read, so 2 + 1,025 references
+        // are followed, not 2 + 1,200.
+        var focus = string.Join(",", Enumerable.Repeat("""{"reference":"Patient/p"}""", 600));
+        string Member(string id) => """{"resource":{"resourceType":"Observation","id":" """.TrimEnd() + id + "\",\"status\":\"final\",\"focus\":[" + focus + "]}}";
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","id":"r","status":"final","hasMember":[{"reference":"Observation/a"},{"reference":"Observation/b"}]}},
+            """ + Member("a") + "," + Member("b") + "]}");
+        var report = source.Entries[1].Element;
+
+        source.TrySelect("hasMember.resolve().focus.resolve().id", report).ShouldBeNull();
+
+        var reference = source.Select("hasMember.first()", report).ShouldHaveSingleItem();
+        for (var attempt = 1; attempt <= 4_096 - 1_027; attempt++)
+        {
+            source.Resolve(reference, null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
+        }
+
+        source.Resolve(reference, null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+    }
+
+    [Theory]
     [InlineData(1_024, true)]
     [InlineData(1_025, false)]
     public void GivenAReadAroundTenTwentyFourMatches_WhenEvaluated_ThenOnlyMoreIsRefused(int strings, bool read)
