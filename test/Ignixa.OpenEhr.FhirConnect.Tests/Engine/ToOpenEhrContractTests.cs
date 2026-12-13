@@ -161,19 +161,25 @@ public class ToOpenEhrContractTests
     }
 
     [Fact]
-    public void GivenRawUtf8_WhenConvertedThroughTheRawIngress_ThenItIsReadAsTheNodeIs()
+    public void GivenOneObservationThroughEachIngress_WhenConverted_ThenEachWalksTheSourceAndMapsTheSameClinicalValues()
     {
-        var engine = InboundHarness.Engine(BareRepository(), PlanTemplate.BareTemplate);
-        var context = InboundHarness.Context(PlanTemplate.BareTemplateId);
+        var engine = InboundHarness.Engine(ToOpenEhrWalkTests.Repository(ToOpenEhrWalkTests.PressureMappings), InboundTemplate.Template);
+        var context = InboundHarness.Context(InboundTemplate.TemplateId);
+        var json = ToOpenEhrWalkTests.Pressure("o1", 120, 80);
 
-        var bytes = engine.ToOpenEhr(Encoding.UTF8.GetBytes("  " + Observation + "\n"), FhirVersion.R4, PlanTemplate.BareTemplateId, context);
-        using var document = JsonDocument.Parse(Observation);
-        var element = engine.ToOpenEhr(document.RootElement, FhirVersion.R4, PlanTemplate.BareTemplateId, context);
+        var node = engine.ToOpenEhr(InboundHarness.Node(json), InboundTemplate.TemplateId, context);
+        var bytes = engine.ToOpenEhr(Encoding.UTF8.GetBytes("  " + json + "\n"), FhirVersion.R4, InboundTemplate.TemplateId, context);
+        using var document = JsonDocument.Parse(json);
+        var element = engine.ToOpenEhr(document.RootElement, FhirVersion.R4, InboundTemplate.TemplateId, context);
 
-        InboundHarness.Value(bytes).ArchetypeNodeId.ShouldBe(BareComposition);
-        bytes.Fidelity.ShouldBe(Fidelity.Lossless);
-        InboundHarness.Value(element).ArchetypeNodeId.ShouldBe(BareComposition);
-        element.Fidelity.ShouldBe(Fidelity.Lossless);
+        foreach (var result in new[] { node, bytes, element })
+        {
+            var composition = InboundHarness.Value(result);
+            ToOpenEhrWalkTests.Magnitudes(composition, InboundTemplate.Systolic).ShouldBe([120]);
+            ToOpenEhrWalkTests.Magnitudes(composition, InboundTemplate.Diastolic).ShouldBe([80]);
+            InboundHarness.Select(composition, InboundTemplate.Event + "/time").ShouldHaveSingleItem().ShouldBeOfType<DvDateTime>().Value.ShouldBe("2024-03-01T10:00:00+01:00");
+            result.Issues.Select(issue => (issue.Code, issue.FhirPath)).ShouldBe(node.Issues.Select(issue => (issue.Code, issue.FhirPath)));
+        }
     }
 
     [Fact]

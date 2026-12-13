@@ -278,9 +278,17 @@ public class ToOpenEhrWalkTests
 
         var result = Run(PressureMappings, json);
 
+        // The systolic write and the event are accepted without an issue; only the final template gate rejects the
+        // diastolic unit, and that rejection withholds the whole candidate.
         result.Value.ShouldBeNull();
         result.Fidelity.ShouldBe(Fidelity.Unmapped);
-        result.Issues.ShouldContain(issue => issue.Severity == FhirConnectIssueSeverity.Fatal && issue.Code == FhirConnectIssueCodes.TemplateConstraint);
+        result.Issues.ShouldNotContain(issue => issue.MappingName != null, InboundHarness.Describe(result));
+        result.Issues.Where(issue => issue.Code != FhirConnectIssueCodes.UnmappedSource).ShouldHaveSingleItem(InboundHarness.Describe(result)).ShouldSatisfyAllConditions(
+            issue => issue.Severity.ShouldBe(FhirConnectIssueSeverity.Fatal),
+            issue => issue.Code.ShouldBe(FhirConnectIssueCodes.TemplateConstraint),
+            issue => issue.OpenEhrPath.ShouldNotBeNull().ShouldContain("items[at0005]"),
+            issue => issue.MappingName.ShouldBeNull());
+        InboundHarness.ShouldNotDisclose(result, "kg");
     }
 
     [Fact]

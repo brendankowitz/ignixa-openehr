@@ -24,6 +24,11 @@ public class ToOpenEhrSmokeTests
            {"code":{"coding":[{"system":"http://loinc.org","code":"8462-4"}]},"valueQuantity":{"value":85,"code":"mm[Hg]"}}]}
         """;
 
+    private const string Event = "/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]";
+
+    private static double[] Magnitudes(Composition composition, string item) =>
+        [.. PathReader.Select(composition, ArchetypePath.Parse(Event + "/data[at0003]/" + item + "/value").Path!).Select(selection => selection.Node).OfType<DvQuantity>().Select(quantity => quantity.Magnitude)];
+
     [Fact]
     public void GivenTheVendoredKdsAggregateBundle_WhenConverted_ThenItsMixedSubjectsAreRejectedPositionedAndValueFree()
     {
@@ -53,16 +58,30 @@ public class ToOpenEhrSmokeTests
         var result = new FhirConnectEngine(EngineFixtures.BloodPressureRepository, null, [template])
             .ToOpenEhr(InboundHarness.Node(Observation), template.TemplateId, context);
 
-        (result.Value is null).ShouldBe(result.Issues.Any(issue => issue.Severity == FhirConnectIssueSeverity.Fatal), InboundHarness.Describe(result));
+        // The point event survives with both pressures and the Observation's time; the at1042 state constants are
+        // reported as an unconstructible INTERVAL_EVENT before staging.
+        var composition = InboundHarness.Value(result);
         result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnsupportedConstruct && issue.OpenEhrPath!.Contains("events[at1042]", StringComparison.Ordinal));
-        if (result.Value is { } composition)
-        {
-            var path = "/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value";
-            PathReader.Select(composition, ArchetypePath.Parse(path).Path!).Select(selection => selection.Node).OfType<DvQuantity>().Select(quantity => quantity.Magnitude).ShouldBe([125], InboundHarness.Describe(result));
-        }
-        else
-        {
-            result.Fidelity.ShouldBe(Fidelity.Unmapped);
-        }
+        result.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.TemplateConstraint || issue.Code == FhirConnectIssueCodes.DataType, InboundHarness.Describe(result));
+        Magnitudes(composition, "items[at0004]").ShouldBe([125]);
+        Magnitudes(composition, "items[at0005]").ShouldBe([85]);
+        PathReader.Select(composition, ArchetypePath.Parse(Event + "/time").Path!).Select(selection => selection.Node).OfType<DvDateTime>().Single().Value.ShouldBe("2024-05-01T09:30:00+02:00");
+    }
+
+    [Fact]
+    public void GivenAFullQuantityWithUnitAndSystem_WhenConvertedWithTheVendoredBloodPressureTemplate_ThenTheProjectionGapRefusesItWithAnIssue()
+    {
+        // Known gap (feature matrix): C-DT carries unit and system into units_display_name and units_system, which the
+        // vendored OPT does not declare, so the plan refuses the whole value rather than projecting it.
+        var template = EngineFixtures.Template(EngineFixtures.BloodPressureOpt);
+        var full = Observation.Replace("\"valueQuantity\":{\"value\":125,\"code\":\"mm[Hg]\"}", "\"valueQuantity\":{\"value\":125,\"unit\":\"mm[Hg]\",\"system\":\"http://unitsofmeasure.org\",\"code\":\"mm[Hg]\"}", StringComparison.Ordinal);
+
+        var result = new FhirConnectEngine(EngineFixtures.BloodPressureRepository, null, [template])
+            .ToOpenEhr(InboundHarness.Node(full), template.TemplateId, PlanFixture.Context() with { TemplateId = template.TemplateId });
+
+        var composition = InboundHarness.Value(result);
+        Magnitudes(composition, "items[at0004]").ShouldBeEmpty();
+        Magnitudes(composition, "items[at0005]").ShouldBe([85]);
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.TemplateConstraint && issue.OpenEhrPath!.EndsWith("items[at0004]/value", StringComparison.Ordinal));
     }
 }
