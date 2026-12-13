@@ -216,12 +216,18 @@ internal sealed partial class FhirSource
             if (reference["reference"] is JsonValue literal)
             {
                 var text = literal.GetValue<string>();
-                if (!AddLiteral(facts, resource, text))
+                if (!source._work.TrySpend(1 + (text.Length / 1024)))
+                {
+                    return null; // Charge before lookup, hashing or normalization.
+                }
+
+                var lookup = source.TryDereference() ? source.Locate(resource, text) : default;
+                if (!AddLiteral(facts, resource, text, lookup.BundleAlias))
                 {
                     return null;
                 }
 
-                if (source.TryDereference() && source.Locate(resource, text).Target is { } subject)
+                if (lookup.Target is { } subject)
                 {
                     if (Target(subject) is not { } known || !source._work.TrySpend(known.Length))
                     {
@@ -239,11 +245,11 @@ internal sealed partial class FhirSource
 
         // The identity the literal names is a fact whether or not it resolves: a lookup that finds a target adds what the
         // target is known by, and never hides a literal that another subject's literal contradicts.
-        private bool AddLiteral(HashSet<int> facts, SourceResource resource, string text)
+        private bool AddLiteral(HashSet<int> facts, SourceResource resource, string text, string? bundleAlias)
         {
-            if (!source._work.TrySpend(1 + (text.Length / 1024)))
+            if (bundleAlias is not null)
             {
-                return false; // Charged before the literal is parsed and normalized.
+                return Add(facts, "text:" + NamespaceOf(resource), bundleAlias);
             }
 
             if (ConditionalIdentifier().Match(text) is { Success: true } conditional)

@@ -464,6 +464,8 @@ The target must be the only read resource with that identity and version: unlike
 
 A resolved subject contributes a target alias only when it uniquely identifies that target in its namespace. In particular, two entries with distinct UUID fullUrls and the same no-base `Patient/p` do not acquire a shared subject fact from that ambiguous `Patient/p`.
 
+The winning lookup determines the literal's scope. When a reference from a REST base resolves only through its Bundle's no-base `Type/id` index, its identity fact is local to that Bundle, even if the literal was spelled as a same-base absolute URL. An actual REST match, or an unresolved relative literal from that REST base, retains its base-qualified identity.
+
 ### Per-call limits
 
 Each limit is charged before the work it bounds. The first value past it is refused with one positioned, value-free issue, and nothing throws. Sizes follow the Bundle writer's conventions: UTF-8 bytes as System.Text.Json's default writer emits them, and nesting counted in JSON containers. Unlike the writer's supplied-entry check, the size is counted exactly, by scanning each token (a parsed string from its raw UTF-8) without handing it to the writer, so a huge or heavily escaped value is refused without a buffer of its size. The size, the nesting and the number of JSON values are all measured before admission, each value counted before it is visited, unknown and malformed subtrees included. Only public System.Text.Json APIs are used.

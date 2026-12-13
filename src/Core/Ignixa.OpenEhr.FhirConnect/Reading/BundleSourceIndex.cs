@@ -118,22 +118,31 @@ internal sealed partial class BundleSourceIndex
 
         var key = ReferenceIdentity.Key(text, out var version);
         List<Claim>? candidates;
+        string? bundleAlias = null;
         if (UriIdentity.HasScheme(text))
         {
             candidates = _exact.GetValueOrDefault(text) ?? _exact.GetValueOrDefault(ReferenceIdentity.WithoutHistory(text)) ?? _byIdentity.GetValueOrDefault(key);
             if (candidates is null && originBase is not null && RestParts(key) is { } rest && rest.Base == originBase)
             {
-                candidates = _withoutBase.GetValueOrDefault(rest.Relative);
+                bundleAlias = rest.Relative;
             }
         }
         else if (RelativeType(key) is not null)
         {
             candidates = originBase is null ? null : _byIdentity.GetValueOrDefault(ReferenceIdentity.Key(originBase + key));
-            candidates ??= _withoutBase.GetValueOrDefault(key);
+            if (candidates is null)
+            {
+                bundleAlias = key;
+            }
         }
         else
         {
             return ReferenceLookup.Fail(ReferenceFailure.UnsupportedForm);
+        }
+
+        if (bundleAlias is not null)
+        {
+            candidates = _withoutBase.GetValueOrDefault(bundleAlias);
         }
 
         if (candidates is null)
@@ -146,7 +155,7 @@ internal sealed partial class BundleSourceIndex
         return matching switch
         {
             [] => ReferenceLookup.Fail(ReferenceFailure.WrongVersion),
-            [{ Resource: { } resource } claim] when claim.Key is null || !_duplicates.Contains((claim.Key, claim.VersionId)) => ReferenceLookup.Hit(resource),
+            [{ Resource: { } resource } claim] when claim.Key is null || !_duplicates.Contains((claim.Key, claim.VersionId)) => ReferenceLookup.Hit(resource, bundleAlias),
             [{ Resource: not null }] => ReferenceLookup.Fail(ReferenceFailure.Ambiguous),
             [_] => ReferenceLookup.Fail(ReferenceFailure.NotRead),
             _ => ReferenceLookup.Fail(ReferenceFailure.Ambiguous),

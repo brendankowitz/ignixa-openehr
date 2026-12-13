@@ -191,6 +191,43 @@ public class SourceSubjectTests
     }
 
     [Fact]
+    public void GivenUnresolvedSubjectsInASharedRestBase_WhenTheirRelativeLiteralsAgree_ThenTheyShareAnIdentity()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+                {"fullUrl":"https://a.example/fhir/Observation/a","resource":{"resourceType":"Observation","id":"a",
+                 "subject":{"reference":"Patient/p","identifier":{"system":"http://mrn","value":"1"}}}}]}},
+              {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+                {"fullUrl":"https://a.example/fhir/Observation/b","resource":{"resourceType":"Observation","id":"b",
+                 "subject":{"reference":"Patient/p","identifier":{"system":"http://mrn","value":"2"}}}}]}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(2);
+        source.Issues.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Patient/p")]
+    [InlineData("https://a.example/fhir/Patient/p")]
+    public void GivenOriginsInOneRestBase_WhenEachSubjectResolvesOnlyInItsOwnBundle_ThenDifferentPatientsConflict(string reference)
+    {
+        string Entry(int n) => $$$$"""
+            {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"urn:uuid:10000000-0000-4000-8000-00000000000{{{{n}}}}","resource":{"resourceType":"Patient","id":"p",
+               "identifier":[{"system":"http://mrn","value":"{{{{n}}}}"}]}},
+              {"fullUrl":"https://a.example/fhir/Observation/o{{{{n}}}}","resource":{"resourceType":"Observation","id":"o{{{{n}}}}",
+               "subject":{"reference":"{{{{reference}}}}"}}}
+            ]}}
+            """;
+        var source = SourceFixture.Read($$"""{"resourceType":"Bundle","type":"collection","entry":[{{Entry(1)}},{{Entry(2)}}]}""");
+
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+        source.Entries.ShouldBeEmpty();
+        source.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
     public void GivenAnUnresolvedRelativeSubjectInAnotherBundle_WhenCompared_ThenItIsNotComparableWithANestedOne()
     {
         var source = SourceFixture.Read("""
