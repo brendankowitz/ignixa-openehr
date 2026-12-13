@@ -1,6 +1,8 @@
 """Evidence that every leaf suite file only talked to its own tenant, read from Robot's output.xml.
 
-Only real requests count, and only the exact formats of these log messages (anchored at the start of the message):
+Only real requests count: messages logged inside a keyword of an HTTP client library (HTTP_CLIENT_LIBRARIES, by the
+enclosing keyword's library name in output.xml), never a message from BuiltIn `Log` or any other library, whatever its
+text. Within those, only the exact formats of these log messages (anchored at the start of the message):
   - http.client debug:         send: b'POST /tenant/<n>/openehr/v1/ehr HTTP/1.1\\r\\nHost: 127.0.0.1:8090\\r\\n...
     (the line carries only a path, so the Host header, which http.client always sends first, gives host:port; a send
     line without it is skipped. It carries no scheme: the runner's host:port serves plain HTTP only, so it is taken
@@ -29,6 +31,10 @@ from errors import ConformanceError
 from robot_results import load_execution_result, passed_through_pass_execution
 
 TENANT_ISOLATION_CHECK_ID = "tenant-isolation"
+# Names (as recorded in output.xml: the import alias when there is one) of the HTTP client libraries whose keywords
+# send the suites' requests: RequestsLibrary, imported `WITH NAME R` by upstream's suite_settings.robot, and
+# RESTinstance, imported as REST. The urllib3/http.client debug lines are logged under those keywords.
+HTTP_CLIENT_LIBRARIES = frozenset({"RequestsLibrary", "R", "REST", "RESTinstance"})
 TENANT_PLACEHOLDER = "{tenantId}"
 _METHODS = r"(?:GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)"
 _SEND = re.compile(rf"send: b'{_METHODS} (/\S*) HTTP/1\.[01]\\r\\nHost: ([^\\\s']+)\\r\\n")
@@ -112,6 +118,8 @@ class _RequestObserver(ResultVisitor):
         super().visit_test(test)
 
     def visit_message(self, msg) -> None:
+        if getattr(msg.parent, "libname", None) not in HTTP_CLIENT_LIBRARIES:
+            return  # only an HTTP client library's own keyword records a request; BuiltIn Log and the rest never do
         target = request_target(msg.message)
         if target is None:
             return

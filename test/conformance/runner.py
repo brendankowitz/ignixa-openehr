@@ -18,7 +18,7 @@ from errors import ConformanceError
 from layout_shim import ShimPlan, apply_layout_shim, plan_layout_shim
 from named_exceptions import NamedException, exception_tests_not_run, load_named_exceptions
 from report import CollectedTest, ReportInput, assemble_report, collect_tests, count_withheld, write_reports
-from robot_runner import results_dir, run_suite
+from robot_runner import check_log_level, results_dir, run_suite
 from run_metadata import build_run_metadata, load_run_metadata, report_input_from_metadata, suite_ids
 from runner_checks import check_tenant_zero_unreachable, check_tenants_empty
 from server import ServerProcess, build_web_project, locate_web_dll
@@ -43,6 +43,7 @@ _TOP_MESSAGES = 5
 
 def execute(args: argparse.Namespace) -> int:
     """Run (or, with --report-only, re-report) and return the process exit code; ConformanceError means exit 2."""
+    check_log_level(args.loglevel)
     config = _effective_config(args)
     exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions)
     if args.report_only:

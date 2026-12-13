@@ -27,8 +27,8 @@ def build_adaptations(
                 "Robot variable file ignixa_variables.py (outranks the suite's sut_config import): no authentication "
                 "header (LocalDemo), system id, CONTROL_MODE NONE (remote SUT), the data-set path variables, which "
                 "upstream builds from a ${PROJECT_ROOT}/tests/robot/... path that is wrong after upstream's own "
-                f"relocation, and the EHRbase-only URLs {', '.join(EHRBASE_ONLY_URLS)} pointed at the refused local "
-                "port http://127.0.0.1:9, so no request leaves this machine."
+                f"relocation, and the EHRbase-only URLs {', '.join(EHRBASE_ONLY_URLS)} pointed at hosts under the "
+                "RFC 6761 reserved domain .invalid, which never resolve, so no request can reach any server."
             ),
         },
         {

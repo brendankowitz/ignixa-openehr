@@ -12,23 +12,24 @@ BASEURL and BASE_URL are deliberately not defined here: a variable file outranks
 tenant URL (RA-3, ignixa_tenants.py) could not take effect.
 
 Every other base URL the upstream sut_config.py defines with a host is EHRbase-only (ECIS, admin, heartbeat,
-Keycloak/OAuth). They point at port 9 on the loopback address, where nothing listens, so a keyword that calls one fails
-with a refused connection on this machine instead of sending traffic anywhere else.
+Keycloak/OAuth). They point at hosts under the RFC 6761 reserved top-level domain `.invalid`, which never resolves, so a
+keyword that calls one fails on name resolution and nothing can receive the request.
 """
 
 import os
 from pathlib import Path
 
-_REFUSED = "http://127.0.0.1:9"
-# Upstream variable name -> refused local URL; the path names what is not supported.
+# Upstream variable name -> URL on a reserved `.invalid` host; the host names what is not supported, the path mirrors
+# upstream's.
+_KEYCLOAK = "http://keycloak-not-supported.invalid/auth"
 EHRBASE_ONLY_URLS = {
-    "ECISURL": f"{_REFUSED}/ecis-not-supported",
-    "ADMIN_BASEURL": f"{_REFUSED}/admin-not-supported",
-    "HEARTBEAT_URL": f"{_REFUSED}/heartbeat-not-supported",
-    "KEYCLOAK_URL": f"{_REFUSED}/keycloak-not-supported",
-    "KC_AUTH_URL": f"{_REFUSED}/keycloak-not-supported/auth",
-    "KC_ACCESS_TOKEN_URL": f"{_REFUSED}/keycloak-not-supported/token",
-    "JWT_ISSUERURI": f"{_REFUSED}/keycloak-not-supported/issuer",
+    "ECISURL": "http://ecis-not-supported.invalid/ehrbase/rest/ecis/v1",
+    "ADMIN_BASEURL": "http://admin-not-supported.invalid/ehrbase/rest/admin",
+    "HEARTBEAT_URL": "http://heartbeat-not-supported.invalid/",
+    "KEYCLOAK_URL": _KEYCLOAK,
+    "KC_AUTH_URL": f"{_KEYCLOAK}/realms/ehrbase/protocol/openid-connect/auth",
+    "KC_ACCESS_TOKEN_URL": f"{_KEYCLOAK}/realms/ehrbase/protocol/openid-connect/token",
+    "JWT_ISSUERURI": f"{_KEYCLOAK}/realms/ehrbase",
 }
 
 # Variable name -> sub-path of test_data_sets, as defined by the upstream keyword files' *** Variables *** sections.

@@ -29,7 +29,8 @@ def passed_through_pass_execution(test) -> bool:
 
     Read from the executed keyword tree, not from the final test message: a teardown can clear the message, and a
     real pass can carry one (`Set Test Message`). Setups and teardowns are not searched; a pass there passes only the
-    setup or teardown. `Pass Execution If` is recognised by its log message, so it needs log level INFO or lower.
+    setup or teardown. `Pass Execution If` is recognised by its log message, so it needs log level INFO or lower (the
+    runner refuses higher levels, see robot_runner.check_log_level).
     """
     return any(_passes_execution(item) for item in test.body)
 

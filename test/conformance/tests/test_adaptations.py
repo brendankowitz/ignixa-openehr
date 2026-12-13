@@ -58,7 +58,7 @@ def test_given_removals_when_built_then_ra2_reports_the_count_and_ra3_the_file_c
 def test_given_ra1_when_built_then_it_names_every_refused_ehrbase_only_url_and_not_the_tenant_base_url():
     ra1 = adaptations(shim_plan())[0]["description"]
 
-    assert "127.0.0.1:9" in ra1
+    assert ".invalid" in ra1 and "127.0.0.1:9" not in ra1
     assert all(name in ra1 for name in EHRBASE_ONLY_URLS)
     assert "${BASEURL}" not in ra1 and "${BASE_URL}" not in ra1 and "tenant base URL" not in ra1
 

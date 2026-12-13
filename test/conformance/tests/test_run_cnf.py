@@ -103,3 +103,21 @@ def test_given_filesystem_error_inside_the_run_when_run_then_exit_code_is_two(mo
 
     assert run_cnf.main([]) == 2
     assert "denied" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("level", ["WARN", "warn", "ERROR", "NONE", "WARN:INFO", "LOUD"])
+def test_given_a_log_level_above_info_when_run_then_exit_code_is_two_naming_what_needs_info(monkeypatch, capsys, level):
+    monkeypatch.setattr(run_cnf, "ensure_environment", lambda: None)
+    monkeypatch.setattr("runner._run", lambda *_: pytest.fail("the run must be refused before anything starts"))
+
+    assert run_cnf.main(["--loglevel", level, "--no-build"]) == 2
+    error = capsys.readouterr().err
+    assert "INFO or lower" in error
+    assert "vacuous-pass" in error and "tenant evidence" in error
+
+
+@pytest.mark.parametrize("level", ["TRACE", "DEBUG", "INFO", "debug", "DEBUG:INFO", "TRACE:WARN"])
+def test_given_a_log_level_of_info_or_lower_when_checked_then_it_is_accepted(level):
+    from robot_runner import check_log_level
+
+    check_log_level(level)

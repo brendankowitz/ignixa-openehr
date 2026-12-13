@@ -1,12 +1,14 @@
 """RA-3: tenant per leaf suite file, assigned by a pre-run modifier, and the evidence check on Robot's output."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 from robot import run as robot_run
 
 from tenant_evidence import (
+    HTTP_CLIENT_LIBRARIES,
     TenantObservation,
     check_tenant_isolation,
     merge_observations,
@@ -102,14 +104,23 @@ SEND_LINE = r"send: b'POST /tenant/{n}/openehr/v1/ehr HTTP/1.1\r\nHost: 127.0.0.
 URLLIB3_LINE = 'http://127.0.0.1:8090 "GET /tenant/{n}/openehr/v1/ehr HTTP/1.1" 200 427'
 REST_JSON_LINE = '{{"request": {{"method": "GET", "url": "http://127.0.0.1:8090/tenant/{n}/openehr/v1/ehr/x"}}}}'
 SESSION_LINE = "Creating Session using : alias=ethlocal, url=http://127.0.0.1:8090/tenant/{n}/openehr/v1, headers={{}}"
+# Stands in for an HTTP client library: its keyword logs the given line, as RequestsLibrary, RESTinstance and the
+# urllib3/http.client debug output captured under their keywords do. Evidence depends on the name it is imported as.
+HTTP_LOG_LIBRARY = "from robot.api import logger\n\nclass HttpLog:\n    def emit(self, message):\n        logger.info(message)\n"
+
+
+def http_library(tmp_path: Path, alias: str = "REST") -> str:
+    """The Settings line that imports the stand-in HTTP library under `alias`."""
+    library = write(tmp_path / "libs" / "HttpLog.py", HTTP_LOG_LIBRARY)
+    return f"Library    {library.as_posix()}    WITH NAME    {alias}\n"
 
 
 def observe(tmp_path: Path, files: dict[str, list[str]]) -> TenantObservation:
-    """Run Robot on leaf files that only log the given lines, then observe the output."""
+    """Run Robot on leaf files whose HTTP library keyword only logs the given lines, then observe the output."""
     robot_root = tmp_path / "robot"
     for relative, lines in files.items():
-        body = "".join(f"    Log    {_robot_literal(line)}\n" for line in lines) or "    No Operation\n"
-        write(robot_root / relative, f"*** Test Cases ***\nT\n{body}")
+        body = "".join(f"    Emit    {_robot_literal(line)}\n" for line in lines) or "    No Operation\n"
+        write(robot_root / relative, f"*** Settings ***\n{http_library(tmp_path)}\n*** Test Cases ***\nT\n{body}")
     output = tmp_path / "o.xml"
     robot_run(str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
     return observe_requests(output, robot_root, SERVER_URL, BASE_PATH_TEMPLATE)
@@ -193,15 +204,76 @@ REST_OUTPUT_JSON = (
 )
 
 
-def message_observation(tmp_path: Path, message: str) -> TenantObservation:
+def message_observation(tmp_path: Path, message: str, alias: str = "R") -> TenantObservation:
+    """One leaf file whose keyword logs `message`: the stand-in HTTP library under `alias`, or BuiltIn's Log."""
     robot_root = tmp_path / "robot"
-    write(robot_root / "S" / "a.robot", "*** Test Cases ***\nT\n    Log    ${MESSAGE}\n")
+    if alias == "BuiltIn":
+        write(robot_root / "S" / "a.robot", "*** Test Cases ***\nT\n    Log    ${MESSAGE}\n")
+    else:
+        write(
+            robot_root / "S" / "a.robot",
+            f"*** Settings ***\n{http_library(tmp_path, alias)}\n*** Test Cases ***\nT\n    Emit    ${{MESSAGE}}\n",
+        )
     output = tmp_path / "o.xml"
     robot_run(
         str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None,
         variable=["MESSAGE:" + message.replace("\n", " ")],
     )
     return observe_requests(output, robot_root, SERVER_URL, BASE_PATH_TEMPLATE)
+
+
+@pytest.mark.parametrize("alias", ["R", "RequestsLibrary", "REST", "RESTinstance"])
+def test_given_a_request_logged_by_an_http_client_library_keyword_when_observed_then_it_counts(tmp_path, alias):
+    observation = message_observation(tmp_path, URLLIB3_LINE.format(n=4), alias)
+
+    assert observation.requests == {"S/a.robot": {4}}
+
+
+@pytest.mark.parametrize("alias", ["BuiltIn", "Custom", "JSONLibrary"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        SEND_LINE.format(n=4),
+        URLLIB3_LINE.format(n=4),
+        REQUESTS_LIBRARY_LINE.format(n=4),
+        REST_JSON_LINE.format(n=4),
+        'http://localhost:8080 "GET /ehrbase/rest/ecis/v1/composition HTTP/1.1" 200 12',
+    ],
+)
+def test_given_a_request_shaped_line_from_any_other_library_when_observed_then_it_is_neither_evidence_nor_foreign(
+    tmp_path, alias, line
+):
+    observation = message_observation(tmp_path, line, alias)
+
+    assert (observation.requests, observation.foreign_requests) == ({}, 0)
+
+
+def test_given_a_log_that_fakes_a_send_line_and_a_real_pass_without_http_when_checked_then_fail(tmp_path):
+    robot_root = tmp_path / "robot"
+    fake = SEND_LINE.format(n=1)
+    write(robot_root / "S" / "a.robot", f"*** Test Cases ***\nFaked\n    Log    {_robot_literal(fake)}\n")
+    write(robot_root / "S" / "b.robot", "*** Test Cases ***\nNo HTTP\n    Should Be Equal    1    1\n")
+    output = tmp_path / "o.xml"
+    robot_run(str(robot_root / "S"), output=str(output), log="NONE", report="NONE", stdout=None, stderr=None)
+
+    observation = observe_requests(output, robot_root, SERVER_URL, BASE_PATH_TEMPLATE)
+    result = check_tenant_isolation({"S/a.robot": 1, "S/b.robot": 2}, observation)
+
+    assert observation.requests == {}  # the faked line is no evidence
+    assert result["status"] == "FAIL"
+
+
+def test_given_the_vendored_suite_settings_when_scanned_then_every_http_library_import_name_is_recognised():
+    # Pins the accepted names to the pinned upstream: RequestsLibrary is imported `WITH NAME R`, RESTinstance as REST.
+    settings = (
+        Path(__file__).resolve().parents[3] / "vendor/openehr-cnf-robot/robot/_resources/suite_settings.robot"
+    ).read_text(encoding="utf-8")
+    imports = re.findall(r"^Library\s{2,}(RequestsLibrary|REST)\b(?:.*?\s{2,}WITH NAME\s{2,}(\S+))?", settings, re.M)
+
+    names = {alias or library for library, alias in imports}
+
+    assert names == {"R", "REST"}
+    assert names <= HTTP_CLIENT_LIBRARIES
 
 
 def test_given_a_requestslibrary_request_message_when_observed_then_its_tenant_counts(tmp_path):

@@ -13,6 +13,21 @@ from tenant_evidence import modifier_errors
 _FIRST_RUNNER_ERROR_RC = 252
 _PRERUN_MODIFIERS = ("ignixa_prerun.StripSutControl", "ignixa_tenants.AssignTenants")
 _CONSOLE_WIDTH = "120"
+# Robot's `--loglevel LEVEL[:DEFAULT]`; the first part decides what output.xml records.
+_RECORDED_LEVELS = ("TRACE", "DEBUG", "INFO")
+_VISIBLE_LEVELS = ("TRACE", "DEBUG", "INFO", "WARN", "ERROR", "NONE")
+
+
+def check_log_level(loglevel: str) -> None:
+    """Refuse a Robot log level above INFO: vacuous-pass detection (the INFO message of a triggered `Pass Execution
+    If`) and tenant evidence (the request lines logged at INFO and DEBUG) read messages that WARN, ERROR or NONE
+    drop from output.xml, so such a run could not be judged."""
+    level, _, visible = loglevel.upper().partition(":")
+    if level not in _RECORDED_LEVELS or (visible and visible not in _VISIBLE_LEVELS):
+        raise ConformanceError(
+            f"--loglevel {loglevel!r}: vacuous-pass detection and tenant evidence need INFO or lower "
+            f"(one of {', '.join(_RECORDED_LEVELS)}, optionally LEVEL:DEFAULT)."
+        )
 
 
 def results_dir(stage: Path, suite_id: str) -> Path:

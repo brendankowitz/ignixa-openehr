@@ -29,20 +29,13 @@ _BODY_OMITTED = "<body omitted>"
 _ELLIPSIS = "..."
 WITHHELD_MESSAGE = "Failure message withheld (not a recognised safe shape); see the Robot log."
 NO_KEYWORD_MESSAGE = "No keyword with name <withheld> found."
-# Names a published message may carry. They are restricted to shapes that cannot hold free text, an identifier or a
-# token: lowercase snake segments, small indices, and Robot variable names made of identifiers.
-_SNAKE = r"[a-z_]+"
-_PROPERTY = rf"response body(?: {_SNAKE}| \d{{1,2}})*"
-_IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
-_VARIABLE = rf"\$\{{(?:{_IDENTIFIER}(?:\.{_IDENTIFIER})*|{_IDENTIFIER}(?:\['{_SNAKE}'\])+)\}}"
-# Failure-message shapes that are safe to publish (anchored, no free text beyond the names above). Extend only with a
-# shape that can carry no response body, identifier or token.
+# Failure-message shapes that are safe to publish (anchored, fixed text only). Extend only with a shape that can carry
+# no response body, identifier or token.
 _SAFE_SHAPES = tuple(
     re.compile(pattern)
     for pattern in (
         r"\d{3} != \d{3}",
         r"\d{3} is not one of \[\d{3}(, \d{3})*\]",
-        rf"Expected property '{_PROPERTY}' was not found\.",
         r"DIFF DETECTED!",
         r"Several failures occurred:",
         r"Parent suite setup failed:",
@@ -50,12 +43,27 @@ _SAFE_SHAPES = tuple(
         r"Suite teardown failed:",
         r"Placeholder - no impact on CI!",
         r"NOT APPLICABLE FOR ADL 1\.4",
-        rf"Resolving variable '{_VARIABLE}' failed: Variable '{_VARIABLE}' not found\.",
-        rf"Resolving variable '{_VARIABLE}' failed: KeyError: '{_SNAKE}'",
     )
 )
-# A missing keyword's name is free text (upstream builds keyword names from data), so only the fact is published.
-_NO_KEYWORD = re.compile(r"No keyword with name '.+' found\.")
+# Messages that carry a name (a property, variable, key or keyword) are published verbatim only when the whole message
+# is on this closed list; a name can come from data, so no pattern decides it. Seeded only with the name-bearing
+# messages of the full run .work/1213T144558 (the newer partial run 1213T145005 had none). Add an entry only after
+# checking the name is fixed upstream test text.
+_KNOWN_NAMED_MESSAGES = frozenset(
+    {
+        "Resolving variable '${body['uid']['value']}' failed: KeyError: 'uid'",
+    }
+)
+# Any other name-bearing message is published as its shape with the names withheld.
+_NAMED_SHAPES = (
+    (re.compile(r"Expected property '.+' was not found\."), "Expected property <withheld> was not found."),
+    (
+        re.compile(r"Resolving variable '.+' failed: Variable '.+' not found\."),
+        "Resolving variable <withheld> failed: Variable <withheld> not found.",
+    ),
+    (re.compile(r"Resolving variable '.+' failed: KeyError: .+"), "Resolving variable <withheld> failed: KeyError: <withheld>"),
+    (re.compile(r"No keyword with name '.+' found\."), NO_KEYWORD_MESSAGE),
+)
 
 
 @dataclass(frozen=True)
@@ -104,20 +112,20 @@ def sanitise_message(raw: str) -> str:
 
 
 def publishable_message(raw: str) -> str:
-    """The message to publish: the first line if it fully matches a recognised safe shape, else a fixed text.
+    """The message to publish: the first line if it is fixed text (a recognised safe shape or a known name-bearing
+    message), the shape with `<withheld>` names for any other name-bearing message, else a fixed text.
 
-    The shapes are anchored and carry no free text beyond restricted names, so no response body, identifier or token
-    can pass as one; a missing-keyword message is published without the keyword name. The Robot-variable shapes are
-    matched on the raw line, before any brace cut. A kept message still goes through token and identifier redaction.
-    An empty message stays empty.
+    No pattern ever publishes a name, so no response body, identifier or token can pass. A kept message still goes
+    through token and identifier redaction. An empty message stays empty.
     """
     line = " ".join(next((candidate for candidate in raw.splitlines() if candidate.strip()), "").split())
     if not line:
         return ""
-    if _NO_KEYWORD.fullmatch(line):
-        return NO_KEYWORD_MESSAGE
-    if any(shape.fullmatch(line) for shape in _SAFE_SHAPES):
+    if line in _KNOWN_NAMED_MESSAGES or any(shape.fullmatch(line) for shape in _SAFE_SHAPES):
         return _redact(line)
+    for shape, withheld in _NAMED_SHAPES:
+        if shape.fullmatch(line):
+            return withheld
     return WITHHELD_MESSAGE
 
 

@@ -6,6 +6,7 @@ Each is exercised by running Robot on a tiny generated tree, so these tests also
 import importlib.util
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from robot import run as robot_run
@@ -61,18 +62,19 @@ def test_given_environment_when_variables_requested_then_connection_variables_ar
 
 
 # Every EHRbase-only base URL that the upstream sut_config.py defines with a host (ECIS, admin, heartbeat, Keycloak).
+# All use the RFC 6761 reserved `.invalid` top-level domain, which never resolves.
 EHRBASE_ONLY_URLS = {
-    "ECISURL": "http://127.0.0.1:9/ecis-not-supported",
-    "ADMIN_BASEURL": "http://127.0.0.1:9/admin-not-supported",
-    "HEARTBEAT_URL": "http://127.0.0.1:9/heartbeat-not-supported",
-    "KEYCLOAK_URL": "http://127.0.0.1:9/keycloak-not-supported",
-    "KC_AUTH_URL": "http://127.0.0.1:9/keycloak-not-supported/auth",
-    "KC_ACCESS_TOKEN_URL": "http://127.0.0.1:9/keycloak-not-supported/token",
-    "JWT_ISSUERURI": "http://127.0.0.1:9/keycloak-not-supported/issuer",
+    "ECISURL": "http://ecis-not-supported.invalid/ehrbase/rest/ecis/v1",
+    "ADMIN_BASEURL": "http://admin-not-supported.invalid/ehrbase/rest/admin",
+    "HEARTBEAT_URL": "http://heartbeat-not-supported.invalid/",
+    "KEYCLOAK_URL": "http://keycloak-not-supported.invalid/auth",
+    "KC_AUTH_URL": "http://keycloak-not-supported.invalid/auth/realms/ehrbase/protocol/openid-connect/auth",
+    "KC_ACCESS_TOKEN_URL": "http://keycloak-not-supported.invalid/auth/realms/ehrbase/protocol/openid-connect/token",
+    "JWT_ISSUERURI": "http://keycloak-not-supported.invalid/auth/realms/ehrbase",
 }
 
 
-def test_given_environment_when_variables_requested_then_ehrbase_only_urls_point_at_a_refused_local_port(
+def test_given_environment_when_variables_requested_then_ehrbase_only_urls_point_at_reserved_invalid_hosts(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("IGNIXA_CNF_STAGE", str(tmp_path))
@@ -81,6 +83,7 @@ def test_given_environment_when_variables_requested_then_ehrbase_only_urls_point
     variables = get_variables()
 
     assert {name: variables.get(name) for name in EHRBASE_ONLY_URLS} == EHRBASE_ONLY_URLS
+    assert all(urlsplit(variables[name]).hostname.endswith(".invalid") for name in EHRBASE_ONLY_URLS)
 
 
 def test_given_the_vendored_sut_config_when_scanned_then_every_host_url_it_defines_is_overridden():
