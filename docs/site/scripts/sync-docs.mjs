@@ -162,6 +162,42 @@ function plainText(node) {
   return parts.join('').replace(/[\t\n\f\r ]+/g, ' ').trim();
 }
 
+/**
+ * Whether GFM could read tildes in a heading as strikethrough: a run of one or two `~` with something other than
+ * whitespace after it (it can open), then a later run of the same length with something other than whitespace before
+ * it (it can close). Runs of three or more never strike through. This is a conservative reading of GFM's flanking
+ * rules: it ignores punctuation, and reads the heading's text as one string, with every other leaf (inline code, HTML,
+ * an image) as one non-space character, since strikethrough can span them but is not parsed inside code.
+ */
+function strikesThrough(heading) {
+  const parts = [];
+  const visit = (n) => {
+    if (n.type === 'text') {
+      parts.push(n.value);
+    } else if (n.children === undefined) {
+      parts.push('x');
+    }
+    n.children?.forEach(visit);
+  };
+  heading.children.forEach(visit);
+  const text = parts.join('');
+  const isSpace = (char) => char === undefined || /\s/.test(char);
+  const openers = new Set();
+  for (const run of text.matchAll(/~+/g)) {
+    const length = run[0].length;
+    if (length > 2) {
+      continue;
+    }
+    if (openers.has(length) && !isSpace(text[run.index - 1])) {
+      return true;
+    }
+    if (!isSpace(text[run.index + length])) {
+      openers.add(length);
+    }
+  }
+  return false;
+}
+
 // hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects. `href` covers
 // inline SVG too, which parses `href` and `xlink:href` (as `xLinkHref`) in the SVG and HTML namespaces alike.
 const HTML_URL_ATTRIBUTES = new Map([
@@ -340,7 +376,7 @@ function linkEdits(text, nodes, context) {
  *   every other relative target; `isDirectory` reports whether such an existing path is a directory (`.` for the root).
  * @returns {string} the generated page
  * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading or one with no text
- *   or with `~` in its text (GFM strikethrough), has raw HTML with a relative URL (the H1 included), or links
+ *   or with GFM strikethrough in its text, has raw HTML with a relative URL (the H1 included), or links
  *   outside the repository or to a path that does not exist, or has an image of a directory, or a target with a
  *   trailing slash that is not a directory
  */
@@ -381,10 +417,9 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
     throw new Error(`${repoRelativePath}: the H1 has no text (only HTML or images); the sync takes the page title from it, so give it text`);
   }
   // GFM strikethrough renders on the site and on GitHub, but the CommonMark parse leaves tildes in the text, so the
-  // title and the index labels would show them literally. Inline code is not parsed for it, so only text is checked.
-  const hasTilde = (node) => (node.type === 'text' && node.value.includes('~')) || (node.children ?? []).some(hasTilde);
-  if (hasTilde(h1)) {
-    throw new Error(`${repoRelativePath}: the H1 must not use \`~\` (GFM strikethrough), which the page title and the indexes would show as literal tildes; remove it from the heading`);
+  // title and the index labels would show them literally. Only tildes GFM could pair are refused (see strikesThrough).
+  if (strikesThrough(h1)) {
+    throw new Error(`${repoRelativePath}: the H1 must not use GFM strikethrough (\`~text~\` or \`~~text~~\`), which the page title and the indexes would show as literal tildes; remove it from the heading`);
   }
 
   const rewritable = collectNodes(tree, h1).filter((n) => REWRITTEN_TYPES.has(n.type));
@@ -399,8 +434,8 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
 }
 
 // The plain-text title is escaped so link text shows it literally: brackets, emphasis, code, HTML and GFM
-// strikethrough delimiters (a title can still hold tildes from inline code), `&` (so no character
-// reference re-forms) and the backslash itself.
+// strikethrough delimiters (a title can still hold tildes that do not strike through, or from inline code), `&` (so no
+// character reference re-forms) and the backslash itself.
 const linkText = (title) => title.replace(/[\\[\]*_<>`&~]/g, '\\$&');
 
 /**
