@@ -82,8 +82,10 @@ internal sealed partial class ToOpenEhrRun
         {
             ReportModel(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, model, "the start model maps openehr->fhir only, so no source is converted");
         }
-        else
+        else if (!_source.IsRefused)
         {
+            // A source refused as a whole (mixed subjects, a size or depth limit) is not walked at all: no mapping, not
+            // even one that reads nothing or writes a constant, runs over it, so only the caller's metadata is built.
             RunStart(context, model, type);
         }
 

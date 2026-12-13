@@ -77,13 +77,19 @@ internal sealed partial class FhirSource
     /// <summary>Gets whether the source cannot be converted at all (it is not explicitly R4).</summary>
     public bool HasFatal => Diagnostics.HasFatal;
 
+    /// <summary>
+    /// Gets whether admission refused the source as a whole (not R4, mixed subjects, a size, depth or value limit, no
+    /// JSON form): nothing of it may be walked. A legitimately empty Bundle is not refused.
+    /// </summary>
+    public bool IsRefused { get; private init; }
+
     internal SourceDiagnostics Diagnostics { get; }
 
-    /// <summary>Returns a source with nothing to read: an empty virtual Bundle, whose reads all select nothing.</summary>
+    /// <summary>Returns a refused source with nothing to read: an empty virtual Bundle, whose reads all select nothing.</summary>
     internal static FhirSource Empty(SourceDiagnostics diagnostics, CancellationToken cancellationToken)
     {
         var bundle = new SourceResource(-1, "Bundle", new JsonObject { ["resourceType"] = "Bundle", ["type"] = "collection" }, "Bundle", []);
-        return new FhirSource(bundle, [], diagnostics, null, cancellationToken);
+        return new FhirSource(bundle, [], diagnostics, null, cancellationToken) { IsRefused = true };
     }
 
     /// <summary>

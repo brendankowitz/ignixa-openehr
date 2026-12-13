@@ -277,6 +277,30 @@ public class ToOpenEhrWalkTests
     }
 
     [Fact]
+    public void GivenARefusedSource_WhenABundleStartMappingNeedsNoRead_ThenNothingRunsAndOnlyCallerMetadataIsBuilt()
+    {
+        var repository = EngineHarness.Load(
+            EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, "Bundle", """
+                - name: "constant"
+                  unidirectional: "fhir->openehr"
+                  with: { openehr: "$composition/context/other_context[at0001]/items[at0002]", value: "written without a read" }
+                """),
+            EngineHarness.Context("start", ["start"], templateId: InboundTemplate.TemplateId));
+        var mixed = """
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","id":"a","status":"final","code":{"text":"x"},"subject":{"reference":"Patient/one"}}},
+              {"resource":{"resourceType":"Observation","id":"b","status":"final","code":{"text":"x"},"subject":{"reference":"Patient/two"}}}]}
+            """;
+
+        var refused = InboundHarness.Run(repository, Template, mixed);
+        var empty = InboundHarness.Run(repository, Template, """{"resourceType":"Bundle","type":"collection"}""");
+
+        InboundHarness.Select(InboundHarness.Value(refused), InboundTemplate.Note).ShouldBeEmpty();
+        InboundHarness.Codes(refused).ShouldBe([(FhirConnectIssueCodes.InvalidValue, FhirConnectIssueSeverity.Error)]);
+        Texts(InboundHarness.Value(empty), InboundTemplate.Note).ShouldBe(["written without a read"]);
+    }
+
+    [Fact]
     public void GivenMoreDispatchesThanTheCallsWorkBudget_WhenConverted_ThenTheWalkStopsWithOneMappingLimit()
     {
         static string Children(int count) => string.Concat(Enumerable.Range(0, count).Select(i => $"      - name: \"c{i}\"\n        with: {{ openehr: \"$openehrRoot\" }}\n        type: \"NONE\"\n"));
