@@ -9,7 +9,7 @@ with FHIR Connect mappings. The design is [ADR 2612](/ignixa-openehr/adr/adr-261
 
 :::caution[v0.1 in development]
 Implemented: the v0.1 openEHR REST endpoints (templates, EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION and, opt-in, ad-hoc
-AQL), RM and template validation on every composition commit, and two storage providers, SQL Server and in-memory. Planned: the FHIR
+AQL), RM and template validation on every composition create and update, and two storage providers, SQL Server and in-memory. Planned: the FHIR
 Connect operations and sync job, the docker compose deployment, per-tenant databases and the conformance suite run.
 :::
 

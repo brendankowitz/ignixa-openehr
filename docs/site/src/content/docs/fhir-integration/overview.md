@@ -124,7 +124,7 @@ source with the `Ignixa.Specification` R4 schemas, `fhirCondition` filters it, a
 :::
 
 **v0.1 coverage.** One R4 vertical slice, blood pressure, in the implemented direction: a blood-pressure composition
-(`OBSERVATION.blood_pressure.v2`) to FHIR R4 `Observation`s. A second case, a lab result (KDS Laborbericht), covers
+(`COMPOSITION.blood_pressure.v0` with an `OBSERVATION.blood_pressure.v2` entry) to FHIR R4 `Observation`s. A second case, a lab result (KDS Laborbericht), covers
 repetition and slots. The `Observation` to openEHR direction of the slice is planned with the FHIR → openEHR engine. The ported
 mapping sets for both slices are vendored; the
 feature matrix lists them, and the openEHR → FHIR parity test runs on openFHIR's own KDS Laborbericht mappings.
