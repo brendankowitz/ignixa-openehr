@@ -261,7 +261,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 | `POST /ehr`, `PUT /ehr/{ehr_id}` | Optional EHR_STATUS body (none: the default status). 201, `Location` `ehr/{ehr_id}`, `ETag` the EHR id, `Last-Modified` its creation; body per `Prefer`: none, `{"uid": ehr_id}` or the EHR resource. An EHR_STATUS that is not acceptable content is 400 (not 422) with the content message and its `errors[]`. |
 | `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=` | 200, the EHR resource. Both subject parameters are required, once each and not empty (else 400). |
 | `GET /ehr/{ehr_id}/ehr_status[?version_at_time=]`, `.../ehr_status/{version_uid}` | 200, the EHR_STATUS; `ETag` its version uid, `Last-Modified` its commit time. |
-| `PUT /ehr/{ehr_id}/ehr_status` | `If-Match` required. 204 (`return=minimal`, the default) or 200 with `{"uid": version uid}` or the committed EHR_STATUS; `ETag`, `Location` (`ehr/{ehr_id}/ehr_status/{version_uid}`) and `Last-Modified` of the new version. Stale `If-Match`: 412 with the latest version as `ETag`. An EHR_STATUS that is not acceptable content is 400 (not 422) with the content message and its `errors[]`. |
+| `PUT /ehr/{ehr_id}/ehr_status` | `If-Match` required. 204 (`return=minimal`, the default) or 200 with `{"uid": version uid}` or the committed EHR_STATUS; `ETag`, `Location` (`ehr/{ehr_id}/ehr_status/{version_uid}`) and `Last-Modified` of the new version. Stale `If-Match`: 412 with the latest version as `ETag`. A subject that another EHR already has: 409 without `ETag` (see [Deviations](#deviations-from-the-specification)). An EHR_STATUS that is not acceptable content is 400 (not 422) with the content message and its `errors[]`. |
 | `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../revision_history` | 200, the VERSIONED_EHR_STATUS (`uid`, `owner_id`, `time_created`) or the REVISION_HISTORY (`items[]`, each with its commit audit). |
 | `GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=]`, `.../version/{version_uid}` | 200, the ORIGINAL_VERSION, with `ETag` and `Last-Modified`. |
 | `POST /ehr/{ehr_id}/composition` | 201, `Location` `ehr/{ehr_id}/composition/{version_uid}`, `ETag` the version uid, `Last-Modified`; body per `Prefer`: none, `{"uid": version uid}` or the committed COMPOSITION. |
@@ -631,6 +631,12 @@ parses client XML answers the client's errors itself (template upload: the Appli
 - The query `200` carries no `ETag` (the spec's `200_Query` describes one identifying the RESULT_SET; results are not
   cached or addressable). A query the SQL command timeout stops is not the spec's `408`: the executor reports no
   timeout outcome, so it is the generic 500 (follow-up in the data layer).
+- `PUT /ehr/{ehr_id}/ehr_status`: a new status whose `subject` another EHR of the tenant already has is 409
+  (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although `ehr_status_update` in
+  `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) lists 200, 204, 400, 404 and 412 only. The request
+  is well formed and its precondition holds; it conflicts with another resource's state, which is what 409 says (and
+  what `POST /ehr` and `PUT /ehr/{ehr_id}` answer for the same subject), so the server keeps it rather than folding it
+  into 400 or 412.
 - `_schema_version` is `1.1.0`, the implemented ITS-REST release; the spec fixes no value (its example has `1.0.0`).
 
 ## Known limitations
