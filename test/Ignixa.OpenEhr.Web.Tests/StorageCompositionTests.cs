@@ -382,6 +382,34 @@ public sealed class StorageCompositionTests
             "InvalidOperationException: OpenEhr:Storage:SqlServer:ApplySchemaOnStartup is true and applying the SQL Server schema failed; the host will not start.");
     }
 
+    // The deployment awaits the host's start token, which stopping the host while it starts cancels. That is not a
+    // deployment failure: the cancellation surfaces as itself, not as the fixed failure, and no failure is logged.
+    [Fact]
+    public async Task GivenApplySchemaOnStartup_WhenTheHostIsStoppedWhileDeploying_ThenTheCancellationSurfacesAndNoFailureIsLogged()
+    {
+        await using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true");
+        TaskCompletionSource<IHostApplicationLifetime> deploying = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.WithContainer(container => container.Register<SchemaDeployment>(context =>
+        {
+            IHostApplicationLifetime lifetime = context.Resolve<IHostApplicationLifetime>();
+            return async (_, cancellationToken) =>
+            {
+                deploying.SetResult(lifetime);
+                await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+            };
+        }));
+        Task starting = Task.Run(() => factory.CreateClient().Dispose());
+
+        (await deploying.Task.WaitAsync(TimeSpan.FromSeconds(30))).StopApplication();
+
+        Exception exception = await Should.ThrowAsync<Exception>(starting);
+        exception.ShouldBeAssignableTo<OperationCanceledException>();
+        factory.Logs.Entries.ShouldNotContain(entry =>
+            entry.Category == "Ignixa.OpenEhr.Web.Composition.SqlServerSchemaDeploymentService"
+            && entry.Level == LogLevel.Error
+            && entry.EventId.Id == 3);
+    }
+
     [Theory]
     [InlineData("maybe")]
     [InlineData("1")]

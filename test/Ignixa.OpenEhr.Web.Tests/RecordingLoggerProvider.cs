@@ -8,10 +8,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Ignixa.OpenEhr.Web.Tests;
 
-/// <summary>Records every log entry of the host, with the text of the exception logged with it, if any.</summary>
+/// <summary>Records every log entry of the host, with its event id and the text of the exception logged with it, if any.</summary>
 internal sealed class RecordingLoggerProvider : ILoggerProvider
 {
-    public ConcurrentQueue<(string Category, LogLevel Level, string Message, string? Exception)> Entries { get; } = new();
+    public ConcurrentQueue<(string Category, LogLevel Level, EventId EventId, string Message, string? Exception)> Entries { get; } = new();
 
     public ILogger CreateLogger(string categoryName) => new Logger(categoryName, Entries);
 
@@ -19,7 +19,7 @@ internal sealed class RecordingLoggerProvider : ILoggerProvider
     {
     }
 
-    private sealed class Logger(string category, ConcurrentQueue<(string, LogLevel, string, string?)> entries) : ILogger
+    private sealed class Logger(string category, ConcurrentQueue<(string, LogLevel, EventId, string, string?)> entries) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
@@ -27,6 +27,6 @@ internal sealed class RecordingLoggerProvider : ILoggerProvider
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            entries.Enqueue((category, logLevel, formatter(state, exception), exception?.ToString()));
+            entries.Enqueue((category, logLevel, eventId, formatter(state, exception), exception?.ToString()));
     }
 }
