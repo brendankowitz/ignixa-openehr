@@ -24,8 +24,9 @@ propagates without an error body.
 
 ## Error items
 
-A 400 or 422 lists its reasons in `errors`. Each item has the openEHR `DV_CODED_TEXT` shape, coded in the `local`
-terminology with the status code:
+A 400 or 422 from an endpoint lists its reasons in `errors`. A 400 the server itself raises for a malformed request at
+the transport (a `BadHttpRequestException`, see [Unhandled exceptions](#unhandled-exceptions)) has `errors: []`. Each
+item has the openEHR `DV_CODED_TEXT` shape, coded in the `local` terminology with the status code:
 
 ```json
 {
