@@ -711,6 +711,9 @@ describe('transformMarkdown links', () => {
         ['href', '<a href="https://?q">x</a>', 'https://?q'],
         ['href', '<a href="https://#f">x</a>', 'https://#f'],
         ['href', '<a href="https://\\x">x</a>', 'https://\\x'],
+        // A first character after `//` is not enough: the URL must parse and name a host.
+        ['href', '<a href="https://@/x">x</a>', 'https://@/x'],
+        ['href', '<a href="https://:443/x">x</a>', 'https://:443/x'],
         ['src', '<img src="HTTPS:///i.png">', 'HTTPS:///i.png'],
         ['srcset', '<img srcset="https://e.com/a.png 1x, https:///b.png 2x">', 'https:///b.png'],
         ['ping', '<a href="https://e.com/" ping="https://e.com/p http://">x</a>', 'http://'],
@@ -755,6 +758,11 @@ describe('transformMarkdown links', () => {
 
       it('accepts an uppercase https scheme with an explicit authority', () => {
         const body = '<a href="HTTPS://example.org/x">x</a>\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('accepts an https URL with userinfo and a host', () => {
+        const body = '<a href="https://user@example.org/x">x</a>\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 

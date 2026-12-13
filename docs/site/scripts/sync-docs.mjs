@@ -180,13 +180,21 @@ const SPACE_SEPARATED_ATTRIBUTES = new Set(['ping']);
 const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'object';
 // A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; HTTP(S)
 // schemes need a non-empty authority because `https:manual.md` resolves against the page URL in a browser, and
-// `https:///x` or `https://\x` (a browser reads `\` as `/` there) names no host as written. A `ping` URL that is only a fragment is
+// `https:///x` or `https://\x` (a browser reads `\` as `/` there) names no host as written. The prefix test catches those
+// cheaply; `new URL` then rejects what still names no host (`https://@/x`, `https://:443/x`). A `ping` URL that is only a fragment is
 // not portable: it pings the page's own path, which differs between GitHub and the site. This keeps links from
 // breaking on the site; it is not a security filter, so any other scheme (`javascript:`, `file:`, `C:`) passes.
 const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
+const hasHost = (url) => {
+  try {
+    return new URL(url).hostname !== '';
+  } catch {
+    return false;
+  }
+};
 const isPortableUrl = (url, attribute) =>
   PORTABLE_URL.test(url) &&
-  (!/^https?:/i.test(url) || /^https?:\/\/[^/?#\\\s]/i.test(url)) &&
+  (!/^https?:/i.test(url) || (/^https?:\/\/[^/?#\\\s]/i.test(url) && hasHost(url))) &&
   !(attribute === 'ping' && url.startsWith('#'));
 
 // HTML's "ASCII whitespace": a browser trims and splits URL attributes on these only. JavaScript's `\s` and `trim()`
