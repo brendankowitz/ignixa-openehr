@@ -28,9 +28,10 @@ internal sealed partial class ToOpenEhrRun
     /// </summary>
     private void WriteValue(MappingType? hint, OpenEhrTarget target, SourceMatch match, InboundFrame frame, SourceReadOrigin origin, bool isLeaf)
     {
-        // With followedBy, only an ELEMENT still takes the match's value; an event or other structure is what the children
-        // write into (as the openEHR → FHIR direction reads it).
-        if (!isLeaf && (target.Kind != OpenEhrTargetKind.Occurrence || !target.OwnerType!.Logical.Conforms("ELEMENT")))
+        // With followedBy, structure (an event, a cluster, an item tree) is what the children write into, as the openEHR →
+        // FHIR direction reads it; an ELEMENT, an explicit leaf (an event's /time) and a construction-context field still
+        // take the match's value, and the children run as well.
+        if (!isLeaf && target.Kind == OpenEhrTargetKind.Occurrence && !target.OwnerType!.Logical.Conforms("ELEMENT"))
         {
             return;
         }

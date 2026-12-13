@@ -157,4 +157,30 @@ public class ToOpenEhrValueTests
 
         InboundHarness.Value(result).Context!.StartTime!.Value.ShouldBe("2024-03-05T08:00:00Z");
     }
+
+    [Fact]
+    public void GivenAManagedFieldAndAnExplicitLeafWithFollowedBy_WhenConverted_ThenBothTakeTheValueAndTheChildrenRun()
+    {
+        var result = ToOpenEhrWalkTests.Run(ToOpenEhrWalkTests.PressureMappings + """
+
+            - name: "start"
+              with: { fhir: "$resource.issued", openehr: "$composition/context/start_time" }
+              followedBy:
+                mappings:
+                  - name: "startChild"
+                    with: { fhir: "$resource.code.text", openehr: "$composition/context/other_context[at0001]/items[at0002]" }
+            - name: "time"
+              with: { fhir: "$resource.issued", openehr: "$archetype/data[at0001]/events[at0002]/time" }
+              followedBy:
+                mappings:
+                  - name: "timeChild"
+                    with: { fhir: "$resource.code.text", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]" }
+            """, ToOpenEhrWalkTests.Pressure("o1", 120, 80, extra: ""","issued":"2024-03-05T08:00:00Z" """));
+
+        var composition = InboundHarness.Value(result);
+        composition.Context!.StartTime!.Value.ShouldBe("2024-03-05T08:00:00Z");
+        InboundHarness.Select(composition, InboundTemplate.Event + "/time").ShouldHaveSingleItem().ShouldBeOfType<DvDateTime>().Value.ShouldBe("2024-03-05T08:00:00Z");
+        ToOpenEhrWalkTests.Texts(composition, InboundTemplate.Note).ShouldBe(["bp"]);
+        ToOpenEhrWalkTests.Texts(composition, InboundTemplate.Comment).ShouldBe(["bp"]);
+    }
 }
