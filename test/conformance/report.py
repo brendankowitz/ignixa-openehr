@@ -13,7 +13,7 @@ from pathlib import Path
 
 from errors import ConformanceError
 from named_exceptions import NamedException, check_tests_exist
-from robot_results import load_execution_result, passed_through_pass_execution
+from robot_results import load_execution_result, passed_through_pass_execution, relative_source
 
 SCHEMA_VERSION = "1.0"
 MAX_MESSAGE_LENGTH = 300
@@ -259,7 +259,7 @@ def write_reports(report: dict, json_path: Path, markdown_path: Path) -> None:
 
 def _collect(suite, root: Path, vendor_robot_path: str, collected: list[CollectedTest]) -> None:
     for test in suite.tests:
-        relative = _relative_source(test.parent, root)
+        relative = relative_source(test.parent, root)
         collected.append(
             CollectedTest(
                 id=f"{relative}::{test.name}",
@@ -273,15 +273,6 @@ def _collect(suite, root: Path, vendor_robot_path: str, collected: list[Collecte
         )
     for child in suite.suites:
         _collect(child, root, vendor_robot_path, collected)
-
-
-def _relative_source(suite, root: Path) -> str:
-    if suite.source is None:
-        raise ConformanceError(f"Suite {suite.longname!r} has no source file in the Robot output.")
-    try:
-        return Path(suite.source).resolve().relative_to(root).as_posix()
-    except ValueError as error:
-        raise ConformanceError(f"Suite source {suite.source} is outside the staged robot tree {root}.") from error
 
 
 def _failure_message(message: str) -> str:

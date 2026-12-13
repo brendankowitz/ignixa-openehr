@@ -129,7 +129,7 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
     checks.append(check_tenant_isolation(expected, observation))
     inp = _run_input(config, shim_plan, checks, suites_in_run, len(tenants), first_id, _read_lines(stage / "prerun.log"))
     (stage / RUN_METADATA).write_text(
-        json.dumps(build_run_metadata(inp, first_id, len(tenants)), indent=2) + "\n", encoding="utf-8"
+        json.dumps(build_run_metadata(inp, first_id, len(tenants), args.loglevel), indent=2) + "\n", encoding="utf-8"
     )
     return stage
 
@@ -206,12 +206,18 @@ def _sqlserver_connection(config: RunnerConfig, variable_name: str) -> str | Non
 
 
 def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions: list[NamedException]) -> dict:
-    """The report from run.json and the Robot results. Only named exceptions and the suite list come from now."""
+    """The report from run.json and the Robot results. Only named exceptions and the suite list come from now.
+
+    Every recorded suite must have an output.xml with test results; anything less is not evidence (exit 2).
+    """
     vendor_robot = f"{metadata['cnf']['vendorPath']}/robot"
-    suites: list[tuple[str, str, list[CollectedTest]]] = [
-        (suite["id"], suite["title"], collect_tests(results_dir(stage, suite["id"]) / "output.xml", stage / "robot", vendor_robot))
-        for suite in metadata["suites"]
-    ]
+    suites: list[tuple[str, str, list[CollectedTest]]] = []
+    for suite in metadata["suites"]:
+        output = results_dir(stage, suite["id"]) / "output.xml"
+        tests = collect_tests(output, stage / "robot", vendor_robot)
+        if not tests:
+            raise ConformanceError(f"{output} has no test results for suite {suite['id']}; the run is incomplete.")
+        suites.append((suite["id"], suite["title"], tests))
     return assemble_report(
         report_input_from_metadata(metadata, suites),
         exceptions,

@@ -23,10 +23,12 @@ from robot.api import SuiteVisitor
 
 
 class AssignTenants(SuiteVisitor):
-    def __init__(self) -> None:
-        self._robot_root = Path(os.environ["IGNIXA_CNF_ROBOT_ROOT"]).resolve()
+    def __init__(self, robot_root: Path | None = None, tenant_map: Path | None = None) -> None:
+        """Robot instantiates the modifier without arguments, so the paths come from the environment; the runner's
+        inventory check (robot_runner.staged_test_ids) passes them explicitly."""
+        self._robot_root = Path(robot_root or os.environ["IGNIXA_CNF_ROBOT_ROOT"]).resolve()
         self._base_urls: dict[str, str] = json.loads(
-            Path(os.environ["IGNIXA_CNF_TENANT_MAP"]).read_text(encoding="utf-8")
+            Path(tenant_map or os.environ["IGNIXA_CNF_TENANT_MAP"]).read_text(encoding="utf-8")
         )
 
     def start_suite(self, suite) -> None:

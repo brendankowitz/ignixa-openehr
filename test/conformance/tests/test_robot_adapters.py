@@ -5,6 +5,7 @@ Each is exercised by running Robot on a tiny generated tree, so these tests also
 
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -86,11 +87,15 @@ def test_given_environment_when_variables_requested_then_ehrbase_only_urls_point
     assert all(urlsplit(variables[name]).hostname.endswith(".invalid") for name in EHRBASE_ONLY_URLS)
 
 
-def test_given_the_vendored_sut_config_when_scanned_then_every_host_url_it_defines_is_overridden():
+def test_given_the_vendored_sut_config_when_scanned_then_every_host_url_it_defines_is_overridden(tmp_path):
     # Guards the list above against the pinned upstream: any sut_config entry holding an http(s) URL must be either
-    # a per-tenant base URL (RA-3) or one of the refused-port overrides.
-    sut_config = CONFORMANCE_DIR.parent.parent / "vendor/openehr-cnf-robot/robot/_resources/variables/sut_config.py"
-    spec = importlib.util.spec_from_file_location("vendored_sut_config", sut_config)
+    # a per-tenant base URL (RA-3) or one of the `.invalid` overrides.
+    vendored = CONFORMANCE_DIR.parent.parent / "vendor/openehr-cnf-robot/robot/_resources/variables/sut_config.py"
+    pycache = vendored.parent / "__pycache__"
+    existed = pycache.exists()
+    copy = tmp_path / "sut_config.py"  # import a copy: importing in place would write __pycache__ under vendor/
+    shutil.copyfile(vendored, copy)
+    spec = importlib.util.spec_from_file_location("vendored_sut_config", copy)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)  # defines dictionaries only; get_variables() is not called
     url_names = {
@@ -101,6 +106,7 @@ def test_given_the_vendored_sut_config_when_scanned_then_every_host_url_it_defin
     }
 
     assert url_names - {"BASEURL"} == set(EHRBASE_ONLY_URLS)
+    assert pycache.exists() == existed  # nothing written under vendor/
 
 
 def test_given_missing_environment_when_variables_requested_then_error_names_the_variable(monkeypatch):

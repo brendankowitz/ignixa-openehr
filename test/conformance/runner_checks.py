@@ -35,11 +35,21 @@ def check_tenants_empty(
             raise ConformanceError(f"{_RANGE_NOT_EMPTY} (tenant {tenant_id} lists templates).")
 
 
+def probe_opener() -> urllib.request.OpenerDirector:
+    """The opener for every request the runner itself makes (readiness, tenant zero, SQL preflight): no proxy.
+
+    The server under test listens on 127.0.0.1, so a proxy from the environment (or, on Windows, the registry, which
+    urllib's default opener reads) could only misroute or leak the probes. An empty ProxyHandler replaces the default
+    one, which reads those settings.
+    """
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def request_json(server_url: str, path: str) -> tuple[int, object]:
     """GET path as JSON: (status, parsed body); the body is None when the answer is not JSON."""
     request = urllib.request.Request(server_url + path, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+        with probe_opener().open(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
             status, raw = response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, None
@@ -87,7 +97,7 @@ def request_status(server_url: str, method: str, path: str) -> int:
     if data is not None:
         request.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+        with probe_opener().open(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code

@@ -5,20 +5,30 @@ report regenerated later (for example after editing named-exceptions.json) still
 """
 
 import json
+from collections import Counter
 from pathlib import Path
 
 from errors import ConformanceError
 from report import CollectedTest, ReportInput
+from robot_runner import check_log_level
+from runner_checks import TENANT_ZERO_CHECK_ID
+from tenant_evidence import TENANT_ISOLATION_CHECK_ID
 
 SCHEMA_VERSION = "1.0"
 _SECTIONS = ("generatedAt", "cnf", "server", "runner", "tenants", "suites", "runnerChecks")
+_PREDATES_SCHEMA = "run metadata predates schema 1; re-run the suite."
+# Every run records exactly one result for each of these checks; a report without them is not evidence.
+REQUIRED_RUNNER_CHECKS = (TENANT_ZERO_CHECK_ID, TENANT_ISOLATION_CHECK_ID)
+_CHECK_STATUSES = ("PASS", "FAIL")
 
 
-def build_run_metadata(inp: ReportInput, first_tenant_id: int, tenant_count: int) -> dict:
-    """The persisted form of a run's ReportInput (test results are not included: they live in output.xml)."""
+def build_run_metadata(inp: ReportInput, first_tenant_id: int, tenant_count: int, robot_log_level: str) -> dict:
+    """The persisted form of a run's ReportInput (test results are not included: they live in output.xml), plus the
+    Robot log level the results were recorded at (run metadata only; not part of the public report)."""
     return {
         "schemaVersion": SCHEMA_VERSION,
         "generatedAt": inp.generated_at,
+        "robotLogLevel": robot_log_level,
         "cnf": {
             "repository": inp.cnf_repository,
             "commit": inp.cnf_commit,
@@ -42,6 +52,8 @@ def build_run_metadata(inp: ReportInput, first_tenant_id: int, tenant_count: int
 
 
 def load_run_metadata(path: Path) -> dict:
+    """Read run.json and refuse incomplete evidence: an older schema or no log level, no or duplicate suites, or
+    runner checks that are missing, repeated, unknown or malformed."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as error:
@@ -50,12 +62,44 @@ def load_run_metadata(path: Path) -> dict:
         meta = json.loads(text)
     except json.JSONDecodeError as error:
         raise ConformanceError(f"{path} is not valid JSON: {error}") from error
-    if not isinstance(meta, dict) or meta.get("schemaVersion") != SCHEMA_VERSION:
-        raise ConformanceError(f"{path}: run metadata predates schema 1; re-run the suite.")
+    if not isinstance(meta, dict) or meta.get("schemaVersion") != SCHEMA_VERSION or "robotLogLevel" not in meta:
+        raise ConformanceError(f"{path}: {_PREDATES_SCHEMA}")
     for section in _SECTIONS:
         if section not in meta:
             raise ConformanceError(f"{path}: section {section!r} is missing.")
+    level = meta["robotLogLevel"]
+    check_log_level(level if isinstance(level, str) else repr(level))
+    _check_suites(path, meta["suites"])
+    _check_runner_checks(path, meta["runnerChecks"])
     return meta
+
+
+def _check_suites(path: Path, suites: object) -> None:
+    if not isinstance(suites, list) or not suites:
+        raise ConformanceError(f"{path}: 'suites' must list at least one suite that ran.")
+    for suite in suites:
+        if not (isinstance(suite, dict) and all(isinstance(suite.get(k), str) and suite[k] for k in ("id", "title"))):
+            raise ConformanceError(f"{path}: every entry of 'suites' needs a non-empty id and title.")
+    repeated = sorted(suite_id for suite_id, count in Counter(s["id"] for s in suites).items() if count > 1)
+    if repeated:
+        raise ConformanceError(f"{path}: suite {repeated[0]!r} is listed more than once.")
+
+
+def _check_runner_checks(path: Path, checks: object) -> None:
+    if not isinstance(checks, list) or not all(isinstance(check, dict) for check in checks):
+        raise ConformanceError(f"{path}: 'runnerChecks' must be a list of check results.")
+    counts = Counter(check.get("id") for check in checks)
+    for check_id in REQUIRED_RUNNER_CHECKS:
+        if counts[check_id] != 1:
+            raise ConformanceError(f"{path}: runner check {check_id!r} has {counts[check_id]} results, expected exactly 1.")
+    unknown = sorted(str(check_id) for check_id in counts if check_id not in REQUIRED_RUNNER_CHECKS)
+    if unknown:
+        raise ConformanceError(f"{path}: unknown runner check {unknown[0]!r}.")
+    for check in checks:
+        if check.get("status") not in _CHECK_STATUSES:
+            raise ConformanceError(f"{path}: runner check {check['id']!r} has status {check.get('status')!r}, expected PASS or FAIL.")
+        if not isinstance(check.get("detail"), str):
+            raise ConformanceError(f"{path}: runner check {check['id']!r} needs a text detail.")
 
 
 def suite_ids(meta: dict) -> list[str]:

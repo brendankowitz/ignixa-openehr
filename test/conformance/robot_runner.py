@@ -3,9 +3,16 @@
 import os
 import subprocess
 import sys
+from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 
+from robot.api import TestSuiteBuilder
+
 from errors import ConformanceError
+from ignixa_prerun import StripSutControl
+from ignixa_tenants import AssignTenants
+from robot_results import load_execution_result, test_ids
 from tenant_evidence import modifier_errors
 
 # Robot return codes: 0..249 = number of failed tests, 250 = 250 or more; 251 = help or version;
@@ -13,6 +20,15 @@ from tenant_evidence import modifier_errors
 _FIRST_RUNNER_ERROR_RC = 252
 _PRERUN_MODIFIERS = ("ignixa_prerun.StripSutControl", "ignixa_tenants.AssignTenants")
 _CONSOLE_WIDTH = "120"
+# Inherited variables that must not reach the child Robot (compared in upper case, as Windows does): proxies, which
+# could route the suites' requests elsewhere, and Robot's own option variables, which could change what runs.
+_STRIPPED_VARIABLES = frozenset(
+    {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "NO_PROXY", "ROBOT_OPTIONS", "ROBOT_SYSLOG_FILE", "ROBOT_SYSLOG_LEVEL"}
+)
+# NO_PROXY=* makes requests (and urllib) bypass every proxy, and because the environment then names a proxy setting,
+# urllib does not fall back to the Windows registry proxy either. Both spellings, for platforms where case matters.
+_NO_PROXY = {"NO_PROXY": "*", "no_proxy": "*"}
+_LISTED_IDS = 5
 # Robot's `--loglevel LEVEL[:DEFAULT]`; the first part decides what output.xml records.
 _RECORDED_LEVELS = ("TRACE", "DEBUG", "INFO")
 _VISIBLE_LEVELS = ("TRACE", "DEBUG", "INFO", "WARN", "ERROR", "NONE")
@@ -48,17 +64,48 @@ def robot_command(conformance_dir: Path, stage: Path, suite_id: str, loglevel: s
     ]
 
 
+def robot_child_environment(environment: Mapping[str, str], inherited: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The child Robot's environment: the parent's without proxies and Robot option variables, plus the runner's
+    settings and NO_PROXY=*."""
+    source = os.environ if inherited is None else inherited
+    kept = {key: value for key, value in source.items() if key.upper() not in _STRIPPED_VARIABLES}
+    return {**kept, **environment, **_NO_PROXY}
+
+
+def staged_test_ids(robot_root: Path, suite_id: str, tenant_map: Path) -> list[str]:
+    """Every test the staged suite defines, as Robot sees it after the runner's pre-run modifiers.
+
+    StripSutControl records removals only when IGNIXA_CNF_PRERUN_LOG is set, which the runner passes to the child
+    Robot alone, so this second application logs nothing.
+    """
+    suite = TestSuiteBuilder().build(str(robot_root / suite_id))
+    suite.visit(StripSutControl())
+    suite.visit(AssignTenants(robot_root, tenant_map))
+    return test_ids(suite, robot_root)
+
+
+def check_result_inventory(expected: list[str], output_xml: Path, robot_root: Path, suite_id: str) -> None:
+    """The results must hold exactly the staged tests: nothing filtered out, nothing extra."""
+    actual = test_ids(load_execution_result(output_xml).suite, robot_root)
+    missing = sorted((Counter(expected) - Counter(actual)).elements())
+    unexpected = sorted((Counter(actual) - Counter(expected)).elements())
+    if missing or unexpected:
+        parts = [f"{label} {len(ids)}: {', '.join(ids[:_LISTED_IDS])}" for label, ids in (("missing", missing), ("unexpected", unexpected)) if ids]
+        raise ConformanceError(f"Robot results for suite {suite_id} do not match the staged tests; {'; '.join(parts)}.")
+
+
 def run_suite(conformance_dir: Path, stage: Path, suite_id: str, loglevel: str, environment: dict[str, str]) -> int:
     """Run one suite directory; console output goes to <results>/console.txt. Returns Robot's exit code.
 
-    Raises ConformanceError for Robot's own errors (invalid data or command line, stopped, internal error).
+    Raises ConformanceError for Robot's own errors (invalid data or command line, stopped, internal error), a failed
+    pre-run modifier, or results that do not cover exactly the staged tests.
     """
     output_dir = results_dir(stage, suite_id)
     output_dir.mkdir(parents=True, exist_ok=True)
     with (output_dir / "console.txt").open("wb") as console:
         completed = subprocess.run(
             robot_command(conformance_dir, stage, suite_id, loglevel),
-            cwd=stage, env={**os.environ, **environment}, stdout=console, stderr=subprocess.STDOUT, check=False,
+            cwd=stage, env=robot_child_environment(environment), stdout=console, stderr=subprocess.STDOUT, check=False,
         )
     if completed.returncode >= _FIRST_RUNNER_ERROR_RC:
         raise ConformanceError(
@@ -67,4 +114,7 @@ def run_suite(conformance_dir: Path, stage: Path, suite_id: str, loglevel: str, 
     problems = modifier_errors(output_dir / "output.xml")
     if problems:
         raise ConformanceError(f"A pre-run modifier failed for suite {suite_id}: {problems[0]}")
+    robot_root = Path(environment["IGNIXA_CNF_ROBOT_ROOT"])
+    expected = staged_test_ids(robot_root, suite_id, Path(environment["IGNIXA_CNF_TENANT_MAP"]))
+    check_result_inventory(expected, output_dir / "output.xml", robot_root, suite_id)
     return completed.returncode

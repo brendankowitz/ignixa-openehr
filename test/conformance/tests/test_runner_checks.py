@@ -2,6 +2,7 @@
 
 import threading
 import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -102,6 +103,29 @@ def test_given_unreachable_server_when_checked_then_fail_with_the_error_class(mo
 
     assert result["status"] == "FAIL"
     assert "URLError" in result["detail"]
+
+
+# --- the runner's own probes never use a proxy -------------------------------------------------------------------
+
+
+def test_given_proxy_settings_in_the_environment_when_the_probe_opener_is_built_then_it_has_no_proxy_handler(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+
+    opener = runner_checks.probe_opener()
+
+    assert not any(isinstance(handler, urllib.request.ProxyHandler) for handler in opener.handlers)
+
+
+def test_given_a_dead_proxy_in_the_environment_when_probing_the_local_server_then_the_request_goes_direct(stub, monkeypatch):
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # nothing listens: a proxied request would fail
+    monkeypatch.setattr(urllib.request, "_opener", None)  # urlopen's cached opener would hide the proxy setting
+    server = stub({"1": 200})
+
+    assert runner_checks.request_status(server.url, "OPTIONS", "/tenant/1/openehr/v1/") == 200
+    assert server.requests == ["OPTIONS /tenant/1/openehr/v1/"]
 
 
 # --- tenant range preflight (SQL Server) ------------------------------------------------------------------------

@@ -30,8 +30,9 @@ per top-level CORE suite, stops the server, checks tenant isolation, and writes 
 `docs/conformance-report.md`. The generated reports are not committed automatically.
 
 Exit code: `0` when no test has outcome `fail` and every runner check passed; `1` otherwise; `2` for runner or setup
-errors (bootstrap, package install, filesystem or subprocess failures, server did not start, Robot data error, invalid
-configuration or named exceptions, staged path too long).
+errors (bootstrap, package install, filesystem or subprocess failures, server did not start, Robot data error, Robot
+results that do not cover exactly the staged tests, incomplete run evidence on `--report-only`, invalid configuration
+or named exceptions, a `--loglevel` above INFO, staged path too long).
 
 | Option | Meaning |
 | --- | --- |
@@ -131,11 +132,26 @@ Leaf files with no request and no pass are listed in the check's detail (informa
   fails, it does not pass).
 - `tenant-isolation`: see above.
 
+The runner's own requests (readiness, `tenant-zero-unreachable`, the SQL Server preflight) use a urllib opener with an
+empty `ProxyHandler`, so no proxy from the environment or the Windows registry is ever used for them.
+
+After each suite the runner also checks that Robot's results hold exactly the staged tests: every test of the staged
+leaf files, parsed with `robot.api.TestSuiteBuilder` after the runner's pre-run modifiers. A missing test (for example
+one filtered out by Robot options) or an extra one stops the run with exit code 2.
+
 ### Server environment
 
 The server process gets only what the runner sets plus a minimal allow-list of inherited variables (`PATH`, `PATHEXT`,
 `SystemRoot`, `SystemDrive`, `windir`, `COMSPEC`, `TEMP`, `TMP`, `TMPDIR`, `DOTNET_ROOT*`), matched case-insensitively as
 Windows requires. Ambient `OpenEhr__*`, `ASPNETCORE_*` and `DOTNET_*` settings and unrelated secrets are not inherited.
+
+### Robot environment
+
+Each Robot process inherits the runner's environment except, in any case, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
+`FTP_PROXY`, `NO_PROXY` (proxies could route the suites' requests elsewhere) and `ROBOT_OPTIONS`, `ROBOT_SYSLOG_FILE`,
+`ROBOT_SYSLOG_LEVEL` (they could change what runs or write elsewhere). It gets `NO_PROXY=*` and `no_proxy=*`, so
+requests and urllib bypass every proxy; because the environment then names a proxy setting, urllib does not fall back
+to the Windows registry proxy either (a test runs requests in such a child to confirm).
 
 ### Expected console noise
 
@@ -192,10 +208,14 @@ the transitive dependencies those libraries (and pytest, for the runner's own te
   `Authorization: ...`, `token=...`) redacted and UUIDs and version uids replaced by `<uuid>` and `<version-uid>`. Add
   a shape only if it can carry no body, id or token, and a known message only if its names are fixed upstream text.
 - `.work/<run-id>/run.json` holds everything else the report needs (server commit, storage, compatibility, tenant
-  range, adaptations including the RA-4 files, runner checks, Python and Robot versions). `--report-only` rebuilds the
-  report from it and the Robot results; only `named-exceptions.json` (and the report paths) are read live. A run
-  directory written before `schemaVersion` existed is not migrated: `--report-only` exits 2 with "run metadata
-  predates schema 1; re-run the suite".
+  range, adaptations including the RA-4 files, runner checks, Python and Robot versions) and the effective Robot log
+  level (`robotLogLevel`, run metadata only; the public report schema is unchanged). `--report-only` rebuilds the
+  report from it and the Robot results; only `named-exceptions.json` (and the report paths) are read live. Before
+  writing anything it refuses (exit 2) incomplete evidence: a log level above INFO, an empty or repeated suite list, a
+  recorded suite without an `output.xml` holding test results, or runner checks other than exactly one
+  `tenant-zero-unreachable` and one `tenant-isolation` result with status PASS or FAIL. A run directory written before
+  `schemaVersion` or `robotLogLevel` existed is not migrated: `--report-only` exits 2 with "run metadata predates
+  schema 1; re-run the suite".
 - `.work/<run-id>/results/<suite>/log.html` (and `report.html`, `output.xml`): Robot's own logs, which are **not**
   sanitised and can contain request and response bodies. They stay under `.work/`, which is git-ignored.
 

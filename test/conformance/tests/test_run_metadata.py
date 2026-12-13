@@ -10,6 +10,11 @@ from report import ReportInput, assemble_report
 from report_helpers import collected, report_input
 from run_metadata import build_run_metadata, load_run_metadata, report_input_from_metadata
 
+CHECKS = [
+    {"id": "tenant-zero-unreachable", "status": "PASS", "detail": "ok"},
+    {"id": "tenant-isolation", "status": "FAIL", "detail": "x"},
+]
+
 
 def full_input() -> ReportInput:
     return report_input(
@@ -19,7 +24,7 @@ def full_input() -> ReportInput:
             {"id": "RA-3", "description": "d", "firstTenantId": 7001, "leafFiles": 3},
             {"id": "RA-4", "description": "s", "files": ["I_DEF/a.robot"], "evidence": "e"},
         ],
-        runner_checks=[{"id": "tenant-zero-unreachable", "status": "PASS", "detail": "ok"}],
+        runner_checks=CHECKS,
         suites=[("I_EHR_SERVICE", "EHR", []), ("I_EHR_STATUS", "EHR_STATUS", [])],
     )
 
@@ -27,7 +32,7 @@ def full_input() -> ReportInput:
 def test_given_a_run_when_metadata_is_serialised_and_read_back_then_the_report_input_is_identical(tmp_path):
     original = full_input()
     path = tmp_path / "run.json"
-    path.write_text(json.dumps(build_run_metadata(original, first_tenant_id=7001, tenant_count=3)), encoding="utf-8")
+    path.write_text(json.dumps(build_run_metadata(original, first_tenant_id=7001, tenant_count=3, robot_log_level="DEBUG")), encoding="utf-8")
 
     restored = report_input_from_metadata(load_run_metadata(path), [(s, t, []) for s, t, _ in original.suites])
 
@@ -37,7 +42,7 @@ def test_given_a_run_when_metadata_is_serialised_and_read_back_then_the_report_i
 def test_given_metadata_when_the_report_is_built_then_it_needs_nothing_but_metadata_and_results(tmp_path):
     original = full_input()
     path = tmp_path / "run.json"
-    path.write_text(json.dumps(build_run_metadata(original, 7001, 3)), encoding="utf-8")
+    path.write_text(json.dumps(build_run_metadata(original, 7001, 3, "DEBUG")), encoding="utf-8")
     meta = load_run_metadata(path)
     results = [("I_EHR_SERVICE", "EHR", [collected("I_EHR_SERVICE/a.robot::A", "PASS")]), ("I_EHR_STATUS", "EHR_STATUS", [])]
 
@@ -52,9 +57,9 @@ def test_given_metadata_when_the_report_is_built_then_it_needs_nothing_but_metad
 
 
 def test_given_aql_enabled_run_when_metadata_is_round_tripped_then_the_report_shows_aql_enabled(tmp_path):
-    original = report_input(aql_enabled=True)
+    original = report_input(aql_enabled=True, runner_checks=CHECKS)
     path = tmp_path / "run.json"
-    path.write_text(json.dumps(build_run_metadata(original, 1, 1)), encoding="utf-8")
+    path.write_text(json.dumps(build_run_metadata(original, 1, 1, "DEBUG")), encoding="utf-8")
 
     restored = report_input_from_metadata(load_run_metadata(path), original.suites)
 
@@ -62,7 +67,7 @@ def test_given_aql_enabled_run_when_metadata_is_round_tripped_then_the_report_sh
 
 
 def test_given_metadata_when_built_then_tenant_range_is_recorded():
-    meta = build_run_metadata(full_input(), first_tenant_id=7001, tenant_count=3)
+    meta = build_run_metadata(full_input(), first_tenant_id=7001, tenant_count=3, robot_log_level="DEBUG")
 
     assert meta["tenants"] == {"firstId": 7001, "count": 3}
 
@@ -94,7 +99,7 @@ def test_given_a_legacy_run_directory_when_report_only_is_run_then_exit_code_is_
 
 
 def test_given_metadata_missing_a_section_when_loaded_then_error_names_it(tmp_path):
-    meta = build_run_metadata(full_input(), 1, 3)
+    meta = build_run_metadata(full_input(), 1, 3, "DEBUG")
     del meta["server"]
     path = tmp_path / "run.json"
     path.write_text(json.dumps(meta), encoding="utf-8")
@@ -109,3 +114,109 @@ def test_given_missing_or_invalid_file_when_loaded_then_error(tmp_path):
     (tmp_path / "run.json").write_text("{ nope", encoding="utf-8")
     with pytest.raises(ConformanceError, match="not valid JSON"):
         load_run_metadata(tmp_path / "run.json")
+
+
+# --- the effective log level is part of the evidence -----------------------------------------------------------
+
+
+def write_meta(tmp_path: Path, meta: dict) -> Path:
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    return path
+
+
+def test_given_a_run_when_metadata_is_built_then_the_effective_log_level_is_recorded():
+    assert build_run_metadata(full_input(), 1, 3, "DEBUG:INFO")["robotLogLevel"] == "DEBUG:INFO"
+
+
+def test_given_metadata_without_a_log_level_when_loaded_then_error_says_it_predates_the_schema(tmp_path):
+    meta = build_run_metadata(full_input(), 1, 3, "DEBUG")
+    del meta["robotLogLevel"]
+
+    with pytest.raises(ConformanceError, match="run metadata predates schema 1; re-run the suite"):
+        load_run_metadata(write_meta(tmp_path, meta))
+
+
+@pytest.mark.parametrize("level", ["WARN", "NONE", "", 5])
+def test_given_metadata_with_a_log_level_above_info_when_loaded_then_error(tmp_path, level):
+    meta = {**build_run_metadata(full_input(), 1, 3, "DEBUG"), "robotLogLevel": level}
+
+    with pytest.raises(ConformanceError, match="INFO or lower"):
+        load_run_metadata(write_meta(tmp_path, meta))
+
+
+# --- incomplete evidence is refused before any report is written ------------------------------------------------
+
+ZERO = {"id": "tenant-zero-unreachable", "status": "PASS", "detail": "ok"}
+ISOLATION = {"id": "tenant-isolation", "status": "PASS", "detail": "ok"}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"suites": []}, "suites"),
+        ({"suites": [{"id": "I_EHR_SERVICE", "title": "EHR"}, {"id": "I_EHR_SERVICE", "title": "EHR"}]}, "I_EHR_SERVICE"),
+        ({"suites": [{"id": "", "title": "EHR"}]}, "suites"),
+        ({"suites": "I_EHR_SERVICE"}, "suites"),
+        ({"runnerChecks": []}, "tenant-zero-unreachable"),
+        ({"runnerChecks": [ZERO]}, "tenant-isolation"),
+        ({"runnerChecks": [ZERO, ISOLATION, ZERO]}, "tenant-zero-unreachable"),
+        ({"runnerChecks": [ZERO, {**ISOLATION, "status": "SKIPPED"}]}, "status"),
+        ({"runnerChecks": [ZERO, {**ISOLATION, "detail": 3}]}, "detail"),
+        ({"runnerChecks": [ZERO, ISOLATION, {"id": "made-up", "status": "PASS", "detail": ""}]}, "made-up"),
+        ({"runnerChecks": [ZERO, "tenant-isolation"]}, "runnerChecks"),
+    ],
+)
+def test_given_incomplete_suites_or_runner_checks_when_loaded_then_error(tmp_path, change, message):
+    meta = {**build_run_metadata(full_input(), 1, 3, "DEBUG"), **change}
+
+    with pytest.raises(ConformanceError, match=message):
+        load_run_metadata(write_meta(tmp_path, meta))
+
+
+def test_given_empty_suites_and_runner_checks_when_report_only_is_run_then_exit_two_and_no_report(
+    tmp_path, monkeypatch, capsys
+):
+    import run_cnf
+
+    meta = {**build_run_metadata(full_input(), 1, 3, "DEBUG"), "suites": [], "runnerChecks": []}
+    write_meta(tmp_path, meta)
+    monkeypatch.setattr(run_cnf, "ensure_environment", lambda: None)
+    monkeypatch.setattr("runner.write_reports", lambda *_: pytest.fail("no report may be written"))
+
+    assert run_cnf.main(["--report-only", str(tmp_path)]) == 2
+    assert "suites" in capsys.readouterr().err
+
+
+def test_given_a_recorded_suite_without_test_results_when_report_only_is_run_then_exit_two_and_no_report(
+    tmp_path, monkeypatch, capsys
+):
+    import run_cnf
+    from robot import run as robot_run
+
+    stage = tmp_path / "stage"
+    suite_dir = stage / "robot" / "I_EHR_SERVICE"
+    suite_dir.mkdir(parents=True)
+    (suite_dir / "a.robot").write_text("*** Test Cases ***\nT\n    [Tags]    skipme\n    Log    x\n", encoding="utf-8")
+    robot_run(
+        str(suite_dir), output=str(stage / "results" / "I_EHR_SERVICE" / "output.xml"), log="NONE", report="NONE",
+        stdout=None, stderr=None, exclude=["skipme"], runemptysuite=True,
+    )
+    meta = {**build_run_metadata(full_input(), 1, 1, "DEBUG"), "suites": [{"id": "I_EHR_SERVICE", "title": "EHR"}]}
+    write_meta(stage, meta)
+    monkeypatch.setattr(run_cnf, "ensure_environment", lambda: None)
+    monkeypatch.setattr("runner.write_reports", lambda *_: pytest.fail("no report may be written"))
+
+    assert run_cnf.main(["--report-only", str(stage)]) == 2
+    assert "no test results" in capsys.readouterr().err
+
+
+def test_given_a_recorded_suite_without_output_when_report_only_is_run_then_exit_two(tmp_path, monkeypatch, capsys):
+    import run_cnf
+
+    write_meta(tmp_path, build_run_metadata(full_input(), 1, 1, "DEBUG"))
+    monkeypatch.setattr(run_cnf, "ensure_environment", lambda: None)
+    monkeypatch.setattr("runner.write_reports", lambda *_: pytest.fail("no report may be written"))
+
+    assert run_cnf.main(["--report-only", str(tmp_path)]) == 2
+    assert "output.xml" in capsys.readouterr().err

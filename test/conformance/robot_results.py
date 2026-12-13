@@ -23,6 +23,26 @@ def load_execution_result(output_xml: Path):
         raise ConformanceError(f"Cannot read Robot output {output_xml}: {error}") from error
 
 
+def test_ids(suite, robot_root: Path) -> list[str]:
+    """`<staged-relative file>::<test name>` of every test under `suite`, in execution order. Works on both the
+    running model (TestSuiteBuilder) and the result model (output.xml)."""
+    root = robot_root.resolve()
+    ids = [f"{relative_source(test.parent, root)}::{test.name}" for test in suite.tests]
+    for child in suite.suites:
+        ids += test_ids(child, root)
+    return ids
+
+
+def relative_source(suite, root: Path) -> str:
+    """The suite's source file relative to the (resolved) staged robot root, as a POSIX path."""
+    if suite.source is None:
+        raise ConformanceError(f"Suite {suite.longname!r} has no source file in the Robot output.")
+    try:
+        return Path(suite.source).resolve().relative_to(root).as_posix()
+    except ValueError as error:
+        raise ConformanceError(f"Suite source {suite.source} is outside the staged robot tree {root}.") from error
+
+
 def passed_through_pass_execution(test) -> bool:
     """True when the test's body (at any nesting depth) executed BuiltIn's `Pass Execution`, or a `Pass Execution If`
     whose condition held: the test ended there with PASS without exercising anything after it.
