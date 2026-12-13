@@ -1,118 +1,298 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { summarizeReport } from './conformance.mjs';
+import { parseConformanceReport, summarizeReport } from './conformance.mjs';
 
-const validReport = () => ({
-  schemaVersion: 1,
-  generatedAt: '2026-12-09T00:00:00Z',
-  server: { name: 'Ignixa openEHR', version: '0.1.0', commit: 'abc1234' },
-  suite: { name: 'openEHR CNF', commit: 'def5678' },
-  profiles: [
-    {
-      name: 'CORE',
-      suites: [
-        { name: 'COMPOSITION', passed: 10, failed: 2, skipped: 1, exceptions: [{ test: 'T1', reason: 'not implemented' }] },
-        { name: 'EHR', passed: 5, failed: 0, skipped: 0, exceptions: [] },
-      ],
-    },
-    { name: 'AQL', suites: [{ name: 'QUERY', passed: 0, failed: 4, skipped: 0, exceptions: [] }] },
-  ],
+// The real, committed report (docs/conformance-report.json), the page's single source.
+const REPORT_TEXT = readFileSync(new URL('../../../conformance-report.json', import.meta.url), 'utf8');
+const realReport = () => JSON.parse(REPORT_TEXT);
+const BLOB = 'https://github.com/brendankowitz/ignixa-openehr/blob/main/';
+
+/** The real report with `mutate` applied to a fresh copy. */
+const mutated = (mutate) => {
+  const report = realReport();
+  mutate(report);
+  return report;
+};
+
+const outcomeCounts = (tests) => ({
+  total: tests.length,
+  passed: tests.filter((t) => t.outcome === 'pass').length,
+  failed: tests.filter((t) => t.outcome === 'fail').length,
+  namedExceptions: tests.filter((t) => t.outcome === 'named-exception').length,
+  skipped: tests.filter((t) => t.outcome === 'skip').length,
 });
 
-describe('summarizeReport', () => {
-  it('totals per suite, per profile and overall', () => {
-    const summary = summarizeReport(validReport());
+describe('summarizeReport on the real report', () => {
+  const raw = realReport();
+  const summary = summarizeReport(raw);
 
-    assert.deepEqual(summary.profiles[0].suites[0], {
-      name: 'COMPOSITION',
-      passed: 10,
-      failed: 2,
-      skipped: 1,
-      total: 13,
-      exceptions: [{ test: 'T1', reason: 'not implemented' }],
-    });
+  it('carries the totals and the per-suite summaries through', () => {
+    assert.deepEqual(summary.summary, raw.summary);
     assert.deepEqual(
-      { passed: summary.profiles[0].passed, failed: summary.profiles[0].failed, skipped: summary.profiles[0].skipped, total: summary.profiles[0].total },
-      { passed: 15, failed: 2, skipped: 1, total: 18 },
+      summary.suites.map(({ id, title, summary: s }) => ({ id, title, summary: s })),
+      raw.suites.map(({ id, title, summary: s }) => ({ id, title, summary: s })),
     );
-    assert.deepEqual(summary.totals, { passed: 15, failed: 6, skipped: 1, total: 22 });
+    // The totals as published (265 tests, 137 passed, 125 named exceptions, 3 skipped, 0 failed) are the sum of the tests.
+    assert.deepEqual(summary.summary, outcomeCounts(raw.suites.flatMap((s) => s.tests)));
   });
 
-  it('carries the provenance fields through', () => {
-    const summary = summarizeReport(validReport());
-    assert.equal(summary.generatedAt, '2026-12-09T00:00:00Z');
-    assert.equal(summary.server.commit, 'abc1234');
-    assert.equal(summary.suite.name, 'openEHR CNF');
+  it('lists both runner checks, tenant-zero-unreachable first', () => {
+    assert.deepEqual(
+      summary.runnerChecks.map((c) => c.id),
+      ['tenant-zero-unreachable', 'tenant-isolation'],
+    );
   });
 
-  it('accepts a report with no profiles', () => {
-    const report = { ...validReport(), profiles: [] };
-    assert.deepEqual(summarizeReport(report).totals, { passed: 0, failed: 0, skipped: 0, total: 0 });
-  });
-
-  it('throws on an unknown schemaVersion', () => {
-    assert.throws(() => summarizeReport({ ...validReport(), schemaVersion: 2 }), /schemaVersion.*2/);
-  });
-
-  it('throws on a missing schemaVersion', () => {
-    const { schemaVersion, ...rest } = validReport();
-    assert.throws(() => summarizeReport(rest), /schemaVersion/);
-  });
-
-  it('throws when the report is not an object', () => {
-    assert.throws(() => summarizeReport(null), /object/);
-    assert.throws(() => summarizeReport([]), /object/);
-  });
-
-  it('throws when profiles is not an array', () => {
-    assert.throws(() => summarizeReport({ ...validReport(), profiles: {} }), /profiles/);
-  });
-
-  it('throws on a negative or non-integer count and names its location', () => {
-    const negative = validReport();
-    negative.profiles[0].suites[0].failed = -1;
-    assert.throws(() => summarizeReport(negative), /CORE.*COMPOSITION.*failed/s);
-
-    const fractional = validReport();
-    fractional.profiles[0].suites[1].passed = 1.5;
-    assert.throws(() => summarizeReport(fractional), /EHR.*passed/s);
-
-    const text = validReport();
-    text.profiles[1].suites[0].skipped = '1';
-    assert.throws(() => summarizeReport(text), /QUERY.*skipped/s);
-  });
-
-  it('throws on a malformed exception entry', () => {
-    const report = validReport();
-    report.profiles[0].suites[0].exceptions = [{ test: 'T1' }];
-    assert.throws(() => summarizeReport(report), /exceptions/);
-  });
-
-  it('throws when a profile or suite has no name', () => {
-    const noProfileName = validReport();
-    delete noProfileName.profiles[0].name;
-    assert.throws(() => summarizeReport(noProfileName), /profile.*name/i);
-
-    const noSuiteName = validReport();
-    delete noSuiteName.profiles[0].suites[0].name;
-    assert.throws(() => summarizeReport(noSuiteName), /suite.*name/i);
-  });
-
-  it('throws when server or suite provenance is missing', () => {
-    const report = validReport();
-    delete report.server;
-    assert.throws(() => summarizeReport(report), /server/);
-  });
-
-  it('accepts ISO 8601 date-times with seconds, fractions and offsets', () => {
-    for (const generatedAt of ['2026-12-09T00:00Z', '2026-12-09T00:00:00Z', '2026-12-09T11:52:31.257+13:00', '2026-12-09T00:00:00.5-05:30']) {
-      assert.equal(summarizeReport({ ...validReport(), generatedAt }).generatedAt, generatedAt);
+  it('groups every named exception exactly once by category, in category order', () => {
+    const order = ['spec-deviation', 'out-of-scope', 'upstream-defect', 'upstream-not-ready', 'sut-configuration'];
+    const categories = summary.exceptionGroups.map((g) => g.category);
+    assert.deepEqual(categories, order.filter((c) => categories.includes(c)));
+    const ids = summary.exceptionGroups.flatMap((g) => g.exceptions.map((e) => e.id)).sort();
+    assert.deepEqual(ids, raw.namedExceptions.map((e) => e.id).sort());
+    for (const group of summary.exceptionGroups) {
+      assert.ok(group.exceptions.every((e) => e.category === group.category));
     }
   });
 
-  it('rejects a generatedAt that is not an ISO 8601 date-time with a clear error', () => {
-    for (const generatedAt of ['yesterday', '2026-12-09', '2026-12-09 00:00:00Z', '2026-12-09T00:00:00', 'Dec 9 2026', '2026-13-40T00:00:00Z', '2026-02-30T00:00:00Z', '2026-12-09T25:00:00Z']) {
-      assert.throws(() => summarizeReport({ ...validReport(), generatedAt }), /generatedAt.*ISO 8601/, generatedAt);
+  it('links a repo-path reference to its GitHub blob, keeping the anchor', () => {
+    const ne003 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-003');
+    assert.deepEqual(ne003.reference, {
+      href: `${BLOB}src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification`,
+      text: 'src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification',
+      note: '',
+    });
+    const ne013 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-013');
+    assert.equal(ne013.evidence.href, `${BLOB}test/conformance/evidence/ne-013-not-run.json`);
+  });
+
+  it('keeps an http(s) reference as is, with any trailing note as text', () => {
+    const ne004 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-004');
+    assert.deepEqual(ne004.reference, {
+      href: 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html',
+      text: 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html',
+      note: '(computable/OAS/ehr-validation.openapi.yaml)',
+    });
+  });
+
+  it('describes the run configuration as rows', () => {
+    const rows = Object.fromEntries(summary.configuration.map((r) => [r.setting, r.value]));
+    assert.equal(rows['CNF profile'], raw.cnf.profile);
+    assert.equal(rows['Server commit'], raw.server.commit);
+    assert.equal(rows.Storage, raw.server.storage);
+    assert.equal(rows.AQL, raw.server.aqlEnabled ? 'enabled' : 'disabled');
+    for (const [key, value] of Object.entries(raw.server.compatibility)) {
+      assert.equal(rows[`Compatibility: ${key}`], value);
     }
+  });
+
+  it('carries the runner adaptations with their counts and files', () => {
+    assert.deepEqual(
+      summary.adaptations.map((a) => a.id),
+      raw.runner.adaptations.map((a) => a.id),
+    );
+    const ra4 = summary.adaptations.find((a) => a.id === 'RA-4');
+    assert.deepEqual(ra4.files, raw.runner.adaptations.find((a) => a.id === 'RA-4').files);
+    const ra3 = summary.adaptations.find((a) => a.id === 'RA-3');
+    assert.ok(ra3.counts.some((c) => c.value === raw.runner.adaptations.find((a) => a.id === 'RA-3').leafFiles));
+  });
+
+  it('describes each variant by its configuration differences from the primary run', () => {
+    assert.equal(summary.variants.length, raw.variants.length);
+    const [variant] = summary.variants;
+    assert.equal(variant.label, raw.variants[0].label);
+    assert.equal(variant.identicalOutcomes, true);
+    assert.deepEqual(
+      variant.differences.map((d) => d.setting),
+      ['Storage', 'AQL'],
+    );
+  });
+
+  it('reports no problems for a clean run', () => {
+    assert.deepEqual(summary.problems, []);
+  });
+
+  it('accepts unknown extra keys, since the format is additive', () => {
+    const report = mutated((r) => {
+      r.futureKey = { anything: true };
+      r.server.newSetting = 'x';
+      r.suites[0].tests[0].extra = 1;
+      r.namedExceptions[0].owner = 'someone';
+    });
+    assert.deepEqual(summarizeReport(report).summary, raw.summary);
+  });
+
+  it('accepts a report without variants', () => {
+    assert.deepEqual(summarizeReport(mutated((r) => delete r.variants)).variants, []);
+  });
+});
+
+describe('parseConformanceReport', () => {
+  it('parses and summarizes the real report text', () => {
+    assert.deepEqual(parseConformanceReport(REPORT_TEXT, 'docs/conformance-report.json').summary, realReport().summary);
+  });
+
+  it('fails on invalid JSON, naming the source', () => {
+    assert.throws(() => parseConformanceReport('{ "schemaVersion": ', 'docs/conformance-report.json'), /docs\/conformance-report\.json.*not valid JSON/);
+  });
+});
+
+describe('summarizeReport rejects', () => {
+  const rejects = (mutate, pattern) => assert.throws(() => summarizeReport(mutated(mutate)), pattern);
+
+  it('a report that is not an object', () => {
+    assert.throws(() => summarizeReport(null), /report must be an object/);
+    assert.throws(() => summarizeReport([]), /report must be an object/);
+  });
+
+  it('a wrong or missing schemaVersion', () => {
+    rejects((r) => (r.schemaVersion = '1.1'), /schemaVersion.*"1\.1"/);
+    rejects((r) => (r.schemaVersion = 1), /schemaVersion.*1/);
+    rejects((r) => delete r.schemaVersion, /schemaVersion/);
+  });
+
+  it('a missing field, naming it', () => {
+    rejects((r) => delete r.server.storage, /server\.storage/);
+    rejects((r) => delete r.cnf.commit, /cnf\.commit/);
+    rejects((r) => delete r.runner.robotFramework, /runner\.robotFramework/);
+    rejects((r) => delete r.runner.adaptations[1].description, /runner\.adaptations\[1\]\.description/);
+    rejects((r) => delete r.suites[2].title, /suites\[2\]\.title/);
+    rejects((r) => delete r.suites[0].tests[3].name, /suites\[0\]\.tests\[3\]\.name/);
+    rejects((r) => delete r.namedExceptions[4].reason, /namedExceptions\[4\].*reason/);
+    rejects((r) => delete r.runnerChecks[0].detail, /runnerChecks\[0\]\.detail/);
+  });
+
+  it('fields of the wrong type', () => {
+    rejects((r) => (r.server.aqlEnabled = 'false'), /server\.aqlEnabled must be a boolean/);
+    rejects((r) => (r.server.compatibility = []), /server\.compatibility must be an object/);
+    rejects((r) => (r.server.compatibility = { a: 1 }), /server\.compatibility\.a must be a non-empty string/);
+    rejects((r) => (r.runner.adaptations[1].removed = -1), /runner\.adaptations\[1\]\.removed/);
+    rejects((r) => (r.runner.adaptations[3].files = 'a.robot'), /runner\.adaptations\[3\]\.files/);
+    rejects((r) => (r.namedExceptions[0].pending = 'yes'), /namedExceptions\[0\].*pending/);
+  });
+
+  it('a generatedAt that is not an ISO 8601 date-time', () => {
+    for (const generatedAt of ['yesterday', '2026-12-13', '2026-12-13 18:24:21Z', '2026-12-13T18:24:21', '2026-02-30T00:00:00Z']) {
+      rejects((r) => (r.generatedAt = generatedAt), /generatedAt.*ISO 8601/);
+    }
+  });
+
+  it('a summary whose counts do not add up to its total', () => {
+    rejects((r) => (r.summary.total += 1), /summary: total .* passed \+ failed \+ namedExceptions \+ skipped/);
+  });
+
+  it('a negative or fractional count', () => {
+    rejects((r) => (r.summary.failed = -1), /summary\.failed must be a non-negative integer/);
+    rejects((r) => (r.suites[1].summary.skipped = 0.5), /suites\[1\]\.summary\.skipped must be a non-negative integer/);
+  });
+
+  it('a top-level summary that is self-consistent but differs from the suites', () => {
+    rejects((r) => {
+      r.summary.passed += 1;
+      r.summary.total += 1;
+    }, /summary\.passed .* sum over suites/);
+  });
+
+  it("a suite summary that does not match its tests' outcomes", () => {
+    rejects((r) => {
+      const test = r.suites[0].tests.find((t) => t.outcome === 'pass');
+      test.outcome = 'skip';
+      test.exceptionId = r.namedExceptions[0].id;
+    }, /suites\[0\]\.summary\.passed .* tests/);
+  });
+
+  it('an unknown test outcome', () => {
+    rejects((r) => (r.suites[0].tests[0].outcome = 'stale'), /suites\[0\]\.tests\[0\]\.outcome.*"stale"/);
+  });
+
+  it('a named-exception outcome without a known exceptionId', () => {
+    rejects((r) => {
+      const test = r.suites[0].tests.find((t) => t.outcome === 'named-exception');
+      test.exceptionId = 'NE-999';
+    }, /exceptionId "NE-999"/);
+    rejects((r) => {
+      const test = r.suites[0].tests.find((t) => t.outcome === 'named-exception');
+      test.exceptionId = null;
+    }, /exceptionId/);
+  });
+
+  it('an unknown named-exception category or approval', () => {
+    rejects((r) => (r.namedExceptions[2].category = 'wont-fix'), /namedExceptions\[2\].*category.*"wont-fix"/);
+    rejects((r) => (r.namedExceptions[2].approval = 'maybe'), /namedExceptions\[2\].*approval.*"maybe"/);
+  });
+
+  it('a duplicate named-exception id', () => {
+    rejects((r) => (r.namedExceptions[1].id = r.namedExceptions[0].id), /duplicate named exception id/);
+  });
+
+  it('a reference that is neither an http(s) URL nor a repository path', () => {
+    for (const reference of ['ADR 2612', '/abs/path.md', '../outside.md', 'C:\\x.md', 'ftp://example.com/x']) {
+      rejects((r) => (r.namedExceptions[0].reference = reference), /namedExceptions\[0\].*reference/);
+    }
+  });
+
+  it('a duplicate, missing or unknown runner check', () => {
+    rejects((r) => r.runnerChecks.push({ ...r.runnerChecks[0] }), /runnerChecks.*tenant-zero-unreachable/);
+    rejects((r) => r.runnerChecks.pop(), /runnerChecks.*tenant-isolation/);
+    rejects((r) => (r.runnerChecks[1].id = 'tenant-other'), /runnerChecks\[1\]\.id.*"tenant-other"/);
+  });
+
+  it('an unknown runner check status', () => {
+    rejects((r) => (r.runnerChecks[0].status = 'pass'), /runnerChecks\[0\]\.status.*"pass"/);
+  });
+
+  it('a bad variant shape', () => {
+    rejects((r) => (r.variants = {}), /variants must be an array/);
+    rejects((r) => delete r.variants[0].label, /variants\[0\]\.label/);
+    rejects((r) => delete r.variants[0].server.storage, /variants\[0\]\.server\.storage/);
+    rejects((r) => (r.variants[0].identicalOutcomes = 'yes'), /variants\[0\]\.identicalOutcomes must be a boolean/);
+    rejects((r) => (r.variants[0].summary.total += 1), /variants\[0\]\.summary: total/);
+    rejects((r) => r.variants[0].runnerChecks.pop(), /variants\[0\]\.runnerChecks/);
+    rejects((r) => (r.variants[0].differingTests = [{ id: 'x', primary: 'pass', variant: 'broken' }]), /variants\[0\]\.differingTests\[0\]\.variant.*"broken"/);
+    rejects(
+      (r) => (r.variants[0].differingTests = [{ id: 'x', primary: 'pass', variant: 'fail' }]),
+      /variants\[0\]\.identicalOutcomes is true but differingTests lists 1 test/,
+    );
+  });
+});
+
+describe('summarizeReport flags, without failing,', () => {
+  it('a failed test', () => {
+    const report = mutated((r) => {
+      const test = r.suites[1].tests.find((t) => t.outcome === 'pass');
+      test.outcome = 'fail';
+      r.suites[1].summary.passed -= 1;
+      r.suites[1].summary.failed += 1;
+      r.summary.passed -= 1;
+      r.summary.failed += 1;
+    });
+    assert.deepEqual(summarizeReport(report).problems, ['1 test failed without a named exception']);
+  });
+
+  it('a failed runner check, in the primary run or a variant', () => {
+    const report = mutated((r) => {
+      r.runnerChecks[1].status = 'FAIL';
+      r.variants[0].runnerChecks[0].status = 'FAIL';
+    });
+    assert.deepEqual(summarizeReport(report).problems, [
+      'runner check tenant-isolation failed',
+      `variant "${report.variants[0].label}": runner check tenant-zero-unreachable failed`,
+    ]);
+  });
+
+  it('a variant with failed tests', () => {
+    const report = mutated((r) => {
+      const v = r.variants[0];
+      v.summary.passed -= 2;
+      v.summary.failed += 2;
+      v.identicalOutcomes = false;
+      v.differingTests = [
+        { id: 'a', primary: 'pass', variant: 'fail' },
+        { id: 'b', primary: null, variant: 'fail' },
+      ];
+    });
+    const summary = summarizeReport(report);
+    assert.deepEqual(summary.problems, [`variant "${report.variants[0].label}": 2 tests failed without a named exception`]);
+    assert.deepEqual(summary.variants[0].differingTests, report.variants[0].differingTests);
   });
 });

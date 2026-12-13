@@ -1,59 +1,53 @@
 /**
- * Conformance report input (schema version 1). The real format is owned by the conformance runner;
- * see src/data/conformance/README.md.
- *
- * @typedef {{ test: string, reason: string }} ConformanceException
- * @typedef {{ name: string, passed: number, failed: number, skipped: number, exceptions: ConformanceException[] }} ConformanceSuite
- * @typedef {{ name: string, suites: ConformanceSuite[] }} ConformanceProfile
- * @typedef {{
- *   schemaVersion: 1,
- *   generatedAt: string,
- *   server: { name: string, version: string, commit: string },
- *   suite: { name: string, commit: string },
- *   profiles: ConformanceProfile[]
- * }} ConformanceReport
- *
- * @typedef {{ passed: number, failed: number, skipped: number, total: number }} Totals
- * @typedef {Totals & { name: string, exceptions: ConformanceException[] }} SuiteSummary
- * @typedef {Totals & { name: string, suites: SuiteSummary[] }} ProfileSummary
+ * Validates and summarizes the openEHR CNF conformance report, `docs/conformance-report.json`, written by
+ * test/conformance/run_cnf.py (schema "1.0"; see "Outputs" in test/conformance/README.md). The page renders only what
+ * this returns, so a report the site does not understand fails the build instead of publishing wrong numbers.
+ * Unknown extra keys are ignored: the format is additive.
  */
 
-const SUPPORTED_SCHEMA_VERSION = 1;
+const SUPPORTED_SCHEMA_VERSION = '1.0';
+const REPO_BLOB_URL = 'https://github.com/brendankowitz/ignixa-openehr/blob/main/';
+
+/** Test outcomes, mapped to the summary key that counts them. */
+const OUTCOME_KEYS = Object.freeze({ pass: 'passed', fail: 'failed', 'named-exception': 'namedExceptions', skip: 'skipped' });
+const SUMMARY_KEYS = ['total', 'passed', 'failed', 'namedExceptions', 'skipped'];
+/** Named-exception categories, in the order the page lists them. */
+export const CATEGORIES = Object.freeze(['spec-deviation', 'out-of-scope', 'upstream-defect', 'upstream-not-ready', 'sut-configuration']);
+const APPROVALS = ['approved', 'proposed'];
+/** The runner checks every report has exactly one of, in the order the page lists them. */
+const RUNNER_CHECK_IDS = ['tenant-zero-unreachable', 'tenant-isolation'];
+const CHECK_STATUSES = ['PASS', 'FAIL'];
 
 const fail = (message) => {
   throw new Error(`Invalid conformance report: ${message}`);
 };
 
-const requireString = (value, where) => {
-  if (typeof value !== 'string' || value === '') {
-    fail(`${where} must be a non-empty string`);
+const show = (value) => JSON.stringify(value);
+
+const requireObject = (value, where) => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    fail(`${where} must be an object`);
   }
   return value;
 };
 
-const ISO_8601_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
-
-// Date.parse alone rolls impossible days over (Feb 30 becomes Mar 2), so the calendar day is checked too.
-const isIsoDateTime = (value) => {
-  const match = ISO_8601_DATE_TIME.exec(value);
-  if (match === null || Number.isNaN(Date.parse(value))) {
-    return false;
+const requireString = (value, where) => {
+  if (typeof value !== 'string' || value === '') {
+    fail(`${where} must be a non-empty string (got ${show(value)})`);
   }
-  const [year, month, day] = match.slice(1).map(Number);
-  return new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day;
+  return value;
 };
 
-const requireIsoDateTime = (value, where) => {
-  requireString(value, where);
-  if (!isIsoDateTime(value)) {
-    fail(`${where} must be an ISO 8601 date-time such as 2026-12-09T00:00:00Z (got ${JSON.stringify(value)})`);
+const requireBoolean = (value, where) => {
+  if (typeof value !== 'boolean') {
+    fail(`${where} must be a boolean (got ${show(value)})`);
   }
   return value;
 };
 
 const requireCount = (value, where) => {
   if (!Number.isInteger(value) || value < 0) {
-    fail(`${where} must be a non-negative integer (got ${JSON.stringify(value)})`);
+    fail(`${where} must be a non-negative integer (got ${show(value)})`);
   }
   return value;
 };
@@ -65,72 +59,313 @@ const requireArray = (value, where) => {
   return value;
 };
 
-const requireObject = (value, where) => {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    fail(`${where} must be an object`);
+const requireOneOf = (value, allowed, where) => {
+  if (!allowed.includes(value)) {
+    fail(`${where} must be one of ${allowed.map(show).join(', ')} (got ${show(value)})`);
   }
   return value;
 };
 
-const addTotals = (items) => {
-  const passed = items.reduce((sum, item) => sum + item.passed, 0);
-  const failed = items.reduce((sum, item) => sum + item.failed, 0);
-  const skipped = items.reduce((sum, item) => sum + item.skipped, 0);
-  return { passed, failed, skipped, total: passed + failed + skipped };
+const optional = (value, check, where) => (value === undefined ? undefined : check(value, where));
+
+const requireStrings = (value, where) => requireArray(value, where).map((item, i) => requireString(item, `${where}[${i}]`));
+
+const ISO_8601_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+// Date.parse alone rolls impossible days over (Feb 30 becomes Mar 2), so the calendar day is checked too.
+const requireIsoDateTime = (value, where) => {
+  requireString(value, where);
+  const match = ISO_8601_DATE_TIME.exec(value);
+  const valid =
+    match !== null &&
+    !Number.isNaN(Date.parse(value)) &&
+    new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))).getUTCDate() === Number(match[3]);
+  if (!valid) {
+    fail(`${where} must be an ISO 8601 date-time such as 2026-12-13T18:24:21Z (got ${show(value)})`);
+  }
+  return value;
 };
 
-function summarizeSuite(suite, profileName, index) {
-  const where = `profile "${profileName}" suite #${index}`;
-  requireObject(suite, where);
-  const name = requireString(suite.name, `${where} name`);
-  const label = `profile "${profileName}" suite "${name}"`;
-  const passed = requireCount(suite.passed, `${label} passed`);
-  const failed = requireCount(suite.failed, `${label} failed`);
-  const skipped = requireCount(suite.skipped, `${label} skipped`);
-  const exceptions = requireArray(suite.exceptions, `${label} exceptions`).map((entry, i) => {
-    requireObject(entry, `${label} exceptions[${i}]`);
+/** A summary: non-negative integer counts whose parts add up to `total`. */
+function readSummary(value, where) {
+  requireObject(value, where);
+  const summary = Object.fromEntries(SUMMARY_KEYS.map((key) => [key, requireCount(value[key], `${where}.${key}`)]));
+  const parts = summary.passed + summary.failed + summary.namedExceptions + summary.skipped;
+  if (summary.total !== parts) {
+    fail(`${where}: total ${summary.total} must equal passed + failed + namedExceptions + skipped (${parts})`);
+  }
+  return summary;
+}
+
+/** Fails unless `actual` has the same counts as `expected`, naming the first outcome count (then total) that differs. */
+function requireSameSummary(actual, expected, where, against) {
+  const key = [...SUMMARY_KEYS.slice(1), 'total'].find((k) => actual[k] !== expected[k]);
+  if (key !== undefined) {
+    fail(`${where}.${key} is ${actual[key]} but the ${against} is ${expected[key]}`);
+  }
+}
+
+const countOutcomes = (outcomes) => {
+  const summary = { total: outcomes.length, passed: 0, failed: 0, namedExceptions: 0, skipped: 0 };
+  for (const outcome of outcomes) summary[OUTCOME_KEYS[outcome]] += 1;
+  return summary;
+};
+
+const addSummaries = (summaries) =>
+  Object.fromEntries(SUMMARY_KEYS.map((key) => [key, summaries.reduce((sum, s) => sum + s[key], 0)]));
+
+const readCnf = (value, where) => {
+  requireObject(value, where);
+  return {
+    repository: requireString(value.repository, `${where}.repository`),
+    commit: requireString(value.commit, `${where}.commit`),
+    vendorPath: requireString(value.vendorPath, `${where}.vendorPath`),
+    profile: requireString(value.profile, `${where}.profile`),
+  };
+};
+
+const readServer = (value, where) => {
+  requireObject(value, where);
+  const compatibility = requireObject(value.compatibility, `${where}.compatibility`);
+  return {
+    commit: requireString(value.commit, `${where}.commit`),
+    storage: requireString(value.storage, `${where}.storage`),
+    tenancyMode: requireString(value.tenancyMode, `${where}.tenancyMode`),
+    baseUrlTemplate: requireString(value.baseUrlTemplate, `${where}.baseUrlTemplate`),
+    authentication: requireString(value.authentication, `${where}.authentication`),
+    aqlEnabled: requireBoolean(value.aqlEnabled, `${where}.aqlEnabled`),
+    compatibility: Object.entries(compatibility).map(([key, setting]) => [key, requireString(setting, `${where}.compatibility.${key}`)]),
+  };
+};
+
+/** The configuration of a run as display rows; a variant's differences are the rows whose values differ. */
+const configurationRows = (cnf, server) => [
+  { setting: 'CNF repository', value: cnf.repository },
+  { setting: 'CNF commit', value: cnf.commit },
+  { setting: 'CNF profile', value: cnf.profile },
+  { setting: 'Server commit', value: server.commit },
+  { setting: 'Storage', value: server.storage },
+  { setting: 'Tenancy', value: server.tenancyMode },
+  { setting: 'Base URL template', value: server.baseUrlTemplate },
+  { setting: 'Authentication', value: server.authentication },
+  { setting: 'AQL', value: server.aqlEnabled ? 'enabled' : 'disabled' },
+  ...server.compatibility.map(([key, value]) => ({ setting: `Compatibility: ${key}`, value })),
+];
+
+const configurationDifferences = (primary, variant) => {
+  const before = new Map(primary.map((row) => [row.setting, row.value]));
+  const after = new Map(variant.map((row) => [row.setting, row.value]));
+  return [...new Set([...before.keys(), ...after.keys()])]
+    .filter((setting) => before.get(setting) !== after.get(setting))
+    .map((setting) => ({ setting, primary: before.get(setting) ?? 'not set', variant: after.get(setting) ?? 'not set' }));
+};
+
+/** Exactly one check per id in RUNNER_CHECK_IDS, returned in that order. */
+function readRunnerChecks(value, where) {
+  const checks = requireArray(value, where).map((check, i) => {
+    requireObject(check, `${where}[${i}]`);
     return {
-      test: requireString(entry.test, `${label} exceptions[${i}].test`),
-      reason: requireString(entry.reason, `${label} exceptions[${i}].reason`),
+      id: requireOneOf(check.id, RUNNER_CHECK_IDS, `${where}[${i}].id`),
+      status: requireOneOf(check.status, CHECK_STATUSES, `${where}[${i}].status`),
+      detail: requireString(check.detail, `${where}[${i}].detail`),
     };
   });
-  return { name, passed, failed, skipped, total: passed + failed + skipped, exceptions };
+  return RUNNER_CHECK_IDS.map((id) => {
+    const matching = checks.filter((check) => check.id === id);
+    if (matching.length !== 1) {
+      fail(`${where} must hold exactly one "${id}" check (found ${matching.length})`);
+    }
+    return matching[0];
+  });
 }
 
-function summarizeProfile(profile, index) {
-  requireObject(profile, `profile #${index}`);
-  const name = requireString(profile.name, `profile #${index} name`);
-  const suites = requireArray(profile.suites, `profile "${name}" suites`).map((suite, i) => summarizeSuite(suite, name, i));
-  return { name, suites, ...addTotals(suites) };
-}
+const readOutcome = (value, where) => requireOneOf(value, Object.keys(OUTCOME_KEYS), where);
+
+const REPO_PATH = /^[A-Za-z0-9_.-][^\s#?\\:]*$/;
 
 /**
- * Validates a conformance report and computes pass/fail/skip totals per suite, per profile and overall.
- * Fails loudly so a malformed report breaks the build instead of rendering wrong numbers.
- *
- * @param {unknown} report parsed JSON
- * @returns {{ generatedAt: string, server: ConformanceReport['server'], suite: ConformanceReport['suite'], profiles: ProfileSummary[], totals: Totals }}
- * @throws {Error} on an unsupported `schemaVersion` or any shape violation
+ * A link for a reference: an http(s) URL is kept as is (any text after it becomes `note`); anything else must be a
+ * repository path, optionally with a `#anchor`, and links to its GitHub blob.
+ */
+function referenceLink(value, where) {
+  requireString(value, where);
+  const url = /^https?:\/\/\S+/.exec(value);
+  if (url !== null) {
+    try {
+      new URL(url[0]);
+    } catch {
+      fail(`${where} is not a valid URL (got ${show(value)})`);
+    }
+    return { href: url[0], text: url[0], note: value.slice(url[0].length).trim() };
+  }
+  const anchorAt = value.indexOf('#');
+  const repoPath = anchorAt === -1 ? value : value.slice(0, anchorAt);
+  const anchor = anchorAt === -1 ? '' : value.slice(anchorAt);
+  if (!REPO_PATH.test(repoPath) || repoPath.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    fail(`${where} must be an http(s) URL or a repository-relative path such as docs/adr/x.md#anchor (got ${show(value)})`);
+  }
+  const href = `${REPO_BLOB_URL}${repoPath.split('/').map(encodeURIComponent).join('/')}${anchor}`;
+  return { href, text: value, note: '' };
+}
+
+function readAdaptation(value, where) {
+  requireObject(value, where);
+  const counts = [
+    ['removed', 'Removed'],
+    ['leafFiles', 'Leaf files'],
+    ['firstTenantId', 'First tenant id'],
+  ]
+    .filter(([key]) => value[key] !== undefined)
+    .map(([key, label]) => ({ label, value: requireCount(value[key], `${where}.${key}`) }));
+  return {
+    id: requireString(value.id, `${where}.id`),
+    description: requireString(value.description, `${where}.description`),
+    counts,
+    files: optional(value.files, requireStrings, `${where}.files`) ?? [],
+    evidence: optional(value.evidence, requireString, `${where}.evidence`),
+  };
+}
+
+function readNamedException(value, index) {
+  const at = `namedExceptions[${index}]`;
+  requireObject(value, at);
+  const id = requireString(value.id, `${at}.id`);
+  const where = `${at} (${id})`;
+  return {
+    id,
+    title: requireString(value.title, `${where}.title`),
+    category: requireOneOf(value.category, CATEGORIES, `${where}.category`),
+    reason: requireString(value.reason, `${where}.reason`),
+    reference: referenceLink(value.reference, `${where}.reference`),
+    approval: requireOneOf(value.approval, APPROVALS, `${where}.approval`),
+    pending: optional(value.pending, requireBoolean, `${where}.pending`) ?? false,
+    tests: requireStrings(value.tests, `${where}.tests`),
+    staleTests: optional(value.staleTests, requireStrings, `${where}.staleTests`) ?? [],
+    evidence: optional(value.evidence, referenceLink, `${where}.evidence`),
+  };
+}
+
+/** A suite with its summary checked against its tests' outcomes. */
+function readSuite(value, index, exceptionIds) {
+  const where = `suites[${index}]`;
+  requireObject(value, where);
+  const tests = requireArray(value.tests, `${where}.tests`).map((test, i) => {
+    const at = `${where}.tests[${i}]`;
+    requireObject(test, at);
+    const outcome = readOutcome(test.outcome, `${at}.outcome`);
+    const exceptionId = test.exceptionId ?? null;
+    if (exceptionId !== null && !exceptionIds.has(requireString(exceptionId, `${at}.exceptionId`))) {
+      fail(`${at}.exceptionId ${show(exceptionId)} names no entry in namedExceptions`);
+    }
+    if (outcome === 'named-exception' && exceptionId === null) {
+      fail(`${at} has outcome "named-exception" but no exceptionId`);
+    }
+    return { id: requireString(test.id, `${at}.id`), name: requireString(test.name, `${at}.name`), outcome, exceptionId };
+  });
+  const summary = readSummary(value.summary, `${where}.summary`);
+  requireSameSummary(summary, countOutcomes(tests.map((t) => t.outcome)), `${where}.summary`, 'count over its tests');
+  return { id: requireString(value.id, `${where}.id`), title: requireString(value.title, `${where}.title`), summary, tests };
+}
+
+function readVariant(value, index, primaryConfiguration) {
+  const where = `variants[${index}]`;
+  requireObject(value, where);
+  const label = requireString(value.label, `${where}.label`);
+  const server = readServer(value.server, `${where}.server`);
+  const cnf = readCnf(value.cnf, `${where}.cnf`);
+  const identicalOutcomes = requireBoolean(value.identicalOutcomes, `${where}.identicalOutcomes`);
+  const differingTests = requireArray(value.differingTests, `${where}.differingTests`).map((test, i) => {
+    const at = `${where}.differingTests[${i}]`;
+    requireObject(test, at);
+    const side = (key) => (test[key] === null ? null : readOutcome(test[key], `${at}.${key}`));
+    return { id: requireString(test.id, `${at}.id`), primary: side('primary'), variant: side('variant') };
+  });
+  if (identicalOutcomes !== (differingTests.length === 0)) {
+    fail(`${where}.identicalOutcomes is ${identicalOutcomes} but differingTests lists ${differingTests.length} test(s)`);
+  }
+  return {
+    label,
+    differences: configurationDifferences(primaryConfiguration, configurationRows(cnf, server)),
+    summary: readSummary(value.summary, `${where}.summary`),
+    runnerChecks: readRunnerChecks(value.runnerChecks, `${where}.runnerChecks`),
+    identicalOutcomes,
+    differingTests,
+  };
+}
+
+/** What a reader must not miss: failed tests and failed runner checks. They are shown, not thrown. */
+const runProblems = ({ summary, runnerChecks }, prefix = '') => [
+  ...(summary.failed > 0 ? [`${prefix}${summary.failed} test${summary.failed === 1 ? '' : 's'} failed without a named exception`] : []),
+  ...runnerChecks.filter((check) => check.status === 'FAIL').map((check) => `${prefix}runner check ${check.id} failed`),
+];
+
+/**
+ * Validates a parsed conformance report and returns what the page renders.
+ * @param {unknown} report the parsed `docs/conformance-report.json`
+ * @returns the run configuration as rows, the totals and per-suite summaries, the runner checks (in a fixed order),
+ *   the named exceptions grouped by category, the runner adaptations, the variants with their configuration
+ *   differences from the primary run, and `problems`: failed tests or runner checks the page must make prominent
+ * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome,
+ *   category, approval, runner check or status, a summary that does not add up or does not match the tests, or a
+ *   named exception id that is duplicated or that a test names but the report does not list
  */
 export function summarizeReport(report) {
   requireObject(report, 'report');
   if (report.schemaVersion !== SUPPORTED_SCHEMA_VERSION) {
-    fail(`unsupported schemaVersion ${JSON.stringify(report.schemaVersion)} (this site supports ${SUPPORTED_SCHEMA_VERSION})`);
+    fail(`unsupported schemaVersion ${show(report.schemaVersion)} (this site supports ${show(SUPPORTED_SCHEMA_VERSION)})`);
   }
   const generatedAt = requireIsoDateTime(report.generatedAt, 'generatedAt');
-  const server = requireObject(report.server, 'server');
-  const suite = requireObject(report.suite, 'suite');
-  const profiles = requireArray(report.profiles, 'profiles').map(summarizeProfile);
+  const cnf = readCnf(report.cnf, 'cnf');
+  const server = readServer(report.server, 'server');
+  const runner = requireObject(report.runner, 'runner');
+  const python = requireString(runner.python, 'runner.python');
+  const robotFramework = requireString(runner.robotFramework, 'runner.robotFramework');
+  const adaptations = requireArray(runner.adaptations, 'runner.adaptations').map((a, i) => readAdaptation(a, `runner.adaptations[${i}]`));
+
+  const namedExceptions = requireArray(report.namedExceptions, 'namedExceptions').map(readNamedException);
+  const exceptionIds = new Set();
+  for (const { id } of namedExceptions) {
+    if (exceptionIds.has(id)) fail(`duplicate named exception id ${show(id)}`);
+    exceptionIds.add(id);
+  }
+
+  const suites = requireArray(report.suites, 'suites').map((suite, i) => readSuite(suite, i, exceptionIds));
+  const summary = readSummary(report.summary, 'summary');
+  requireSameSummary(summary, addSummaries(suites.map((s) => s.summary)), 'summary', 'sum over suites');
+  const runnerChecks = readRunnerChecks(report.runnerChecks, 'runnerChecks');
+
+  const configuration = configurationRows(cnf, server);
+  const variants = optional(report.variants, requireArray, 'variants')?.map((v, i) => readVariant(v, i, configuration)) ?? [];
 
   return {
     generatedAt,
-    server: {
-      name: requireString(server.name, 'server.name'),
-      version: requireString(server.version, 'server.version'),
-      commit: requireString(server.commit, 'server.commit'),
-    },
-    suite: { name: requireString(suite.name, 'suite.name'), commit: requireString(suite.commit, 'suite.commit') },
-    profiles,
-    totals: addTotals(profiles),
+    configuration,
+    python,
+    robotFramework,
+    summary,
+    suites: suites.map(({ id, title, summary: s }) => ({ id, title, summary: s })),
+    runnerChecks,
+    exceptionGroups: CATEGORIES.map((category) => ({ category, exceptions: namedExceptions.filter((e) => e.category === category) })).filter(
+      (group) => group.exceptions.length > 0,
+    ),
+    adaptations,
+    variants,
+    problems: [...runProblems({ summary, runnerChecks }), ...variants.flatMap((v) => runProblems(v, `variant "${v.label}": `))],
   };
+}
+
+/**
+ * Parses and summarizes the report text.
+ * @param {string} text the contents of the report file
+ * @param {string} source the report's path, for messages
+ * @throws {Error} naming `source` if the text is not valid JSON, or as summarizeReport
+ */
+export function parseConformanceReport(text, source) {
+  let report;
+  try {
+    report = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`Invalid conformance report: ${source} is not valid JSON (${error.message})`);
+  }
+  return summarizeReport(report);
 }

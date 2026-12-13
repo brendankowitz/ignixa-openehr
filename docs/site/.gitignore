@@ -5,5 +5,3 @@ dist/
 src/content/docs/adr/
 src/content/docs/guides/
 src/content/docs/reference/
-# Dropped in by CI; see src/data/conformance/README.md.
-src/data/conformance/report.json

@@ -1,8 +1,10 @@
-// Post-build assertion: the synced canonical docs, the project README pages and every sidebar page made it into dist/.
+// Post-build assertion: the synced canonical docs, the project README pages and every sidebar page made it into dist/,
+// and the conformance page shows the committed report's totals and runner checks.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sidebar } from '../sidebar.mjs';
+import { summarizeReport } from '../src/lib/conformance.mjs';
 import { distPageFor, listSyncedSources } from './sync-docs.mjs';
 
 const siteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -72,8 +74,31 @@ for (const route of SYNCED_PAGES) {
   }
 }
 
+// The conformance page shows the totals and runner checks of docs/conformance-report.json, the page's single source.
+const report = summarizeReport(JSON.parse(await readFile(path.join(repoRoot, 'docs', 'conformance-report.json'), 'utf8')));
+const conformanceHtml = await readIfPresent(path.join(dist, 'conformance', 'index.html'));
+if (conformanceHtml === undefined) {
+  problems.push('missing conformance page dist/conformance/index.html');
+} else {
+  const { total, passed, namedExceptions, skipped, failed } = report.summary;
+  const expectedTotals = [total, passed, namedExceptions, skipped, failed].map(String);
+  // The totals row is the one row headed "Total" whose cells are all numbers (the header rows hold labels).
+  const totalsRow = /<tr><th>Total<\/th>((?:<th>\d+<\/th>)+)<\/tr>/.exec(conformanceHtml);
+  const totals = totalsRow === null ? [] : [...totalsRow[1].matchAll(/<th>(\d+)<\/th>/g)].map((cell) => cell[1]);
+  if (totals.join(',') !== expectedTotals.join(',')) {
+    problems.push(`dist/conformance/index.html totals row is [${totals.join(', ')}], expected [${expectedTotals.join(', ')}] (total, passed, named exceptions, skipped, failed) from docs/conformance-report.json`);
+  }
+  for (const { id } of report.runnerChecks) {
+    if (!conformanceHtml.includes(`<code>${id}</code>`)) {
+      problems.push(`dist/conformance/index.html does not show runner check ${id}`);
+    }
+  }
+}
+
 if (problems.length > 0) {
   console.error(`check-build: ${problems.length} problem(s):\n- ${problems.join('\n- ')}`);
   process.exit(1);
 }
-console.log(`check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, and all sidebar entries present in dist/)`);
+console.log(
+  `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, and the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')})`,
+);

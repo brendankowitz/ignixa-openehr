@@ -1,24 +1,23 @@
 ---
 title: Conformance
-description: The planned run of the official openEHR conformance suite against the Ignixa openEHR server, and its report.
+description: Results of the official openEHR conformance (CNF) suites, CORE profile, run against the Ignixa openEHR server.
 ---
 
 import ConformanceReport from '../../components/ConformanceReport.astro';
 
-Conformance is to be measured, not claimed. The plan (ADR 2612) is to test the server with the official openEHR
-conformance (CNF) suite, the Robot Framework tests in
-[`openEHR/specifications-CNF`](https://github.com/openEHR/specifications-CNF), against the **CORE** profile. No suite has
-been run against the server yet.
+Conformance is measured, not claimed. The server is tested with the official openEHR conformance (CNF) suites, the
+Robot Framework tests in [`openEHR/specifications-CNF`](https://github.com/openEHR/specifications-CNF), against the
+**CORE** profile. The runner, `test/conformance/run_cnf.py`, starts the server, runs the suites, checks that tenant 0 is
+unreachable and that each suite file stayed on its own tenant, and writes the report this page renders.
 
-For v0.1 the target is that the CNF suites for template provisioning, EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION
-pass, or that each failure is recorded as a named exception with a reason (ADR 2612, Appendix B). Tenant 0 must be
-unreachable.
-
-:::note[Planned]
-The server serves the v0.1 REST endpoints, but the runner (`test/conformance`) is not in the repository yet, so the
-suites have not been run against them. Once the runner lands, CI will publish its report here: totals per profile and
-suite, and each documented exception. Until then this page shows that no report has been published.
-:::
+A failing test that is expected is recorded as a **named exception**, with a category, a reason and a reference, for
+example a documented deviation from the specification or a defect in the upstream test. Any other failing test counts as
+a failure. This page is built from
+[`docs/conformance-report.json`](https://github.com/brendankowitz/ignixa-openehr/blob/main/docs/conformance-report.json);
+the same results are in
+[`docs/conformance-report.md`](https://github.com/brendankowitz/ignixa-openehr/blob/main/docs/conformance-report.md).
+How to run the suites, the runner adaptations and the named-exception rules are described in
+[`test/conformance/README.md`](https://github.com/brendankowitz/ignixa-openehr/blob/main/test/conformance/README.md).
 
 The Core SDK's own tests, such as the canonical JSON round-trip of the CNF composition fixtures, test the libraries; they
 are not server conformance results.

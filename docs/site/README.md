@@ -50,12 +50,16 @@ Mermaid blocks in the ADRs render as plain code blocks; the site has no Mermaid 
 
 ## Conformance page
 
-`src/content/docs/conformance.mdx` renders `src/components/ConformanceReport.astro`. It reads an optional `src/data/conformance/report.json` at build time, which CI drops in later (the file is gitignored). Without it the page shows a "Not yet published" note. A malformed or unsupported report fails the build. The input schema stub is in `src/data/conformance/README.md`.
+`src/content/docs/conformance.mdx` renders `src/components/ConformanceReport.astro`, which reads the committed report `docs/conformance-report.json` (written by `test/conformance/run_cnf.py`; see "Outputs" in `test/conformance/README.md`) from the repository at build time. The report is the page's single source: it is not copied into the site, so regenerating and committing it is all it takes to update the page.
+
+`summarizeReport` in `src/lib/conformance.mjs` validates the report (schema `"1.0"`) before anything renders. A missing file, invalid JSON, an unsupported `schemaVersion`, a missing or mistyped field, an unknown test outcome, named-exception category or approval, a runner check list other than exactly one `tenant-zero-unreachable` and one `tenant-isolation` with status `PASS` or `FAIL`, a malformed variant, or totals that do not add up (`total` = `passed` + `failed` + `namedExceptions` + `skipped`, the top-level summary equal to the sum of the suite summaries, each suite summary equal to the count of its tests' outcomes) fails the build with an error naming the field. Unknown extra keys are ignored, because the format is additive. A failed test or a failed runner check, in the primary run or a variant, does not fail the build; the page shows it in a caution aside.
+
+The page shows the run configuration, the results per suite with totals, the runner checks, any variant runs (their configuration differences, summary, runner checks and differing tests), the named exceptions grouped by category, and the runner adaptations. A named exception's reference that is a repository path links to its GitHub blob (anchor kept); an `http(s)` reference is linked as is.
 
 ## Build checks
 
 - `starlight-links-validator` fails `astro build` on any broken internal link.
-- `scripts/check-build.mjs` (`postbuild`) fails if the synced ADR 2612 or feature matrix page is missing or lacks its title, if any synced doc or listed README has no page in `dist/`, if `dist/adr/index.html` or `dist/reference/index.html` is missing, or if any sidebar entry has no page in `dist/`.
+- `scripts/check-build.mjs` (`postbuild`) fails if the synced ADR 2612 or feature matrix page is missing or lacks its title, if any synced doc or listed README has no page in `dist/`, if `dist/adr/index.html` or `dist/reference/index.html` is missing, if any sidebar entry has no page in `dist/`, or if the conformance page's totals row or runner checks do not match `docs/conformance-report.json`.
 
 ## Dependencies
 
