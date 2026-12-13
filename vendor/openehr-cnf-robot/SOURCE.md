@@ -40,7 +40,7 @@ One file name differs from upstream; the file's bytes are unchanged.
 
 - At the pinned commit, all 16 leaf files under `robot/I_DEFINITION_ADL14/<sub>/` contain `Resource ../_resources/keywords/template_opt1.4_keywords.robot`. Example: `I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt.robot` line 39.
 - From `<sub>/` that import resolves to `I_DEFINITION_ADL14/_resources/...`, which does not exist. Upstream moved the files one level deeper and did not update the import.
-- The vendored files are left unmodified. The runner (`test/conformance`, adaptation RA-4 "layout shim") copies `_resources` into `I_DEFINITION_ADL14/_resources`, in its staged copy only, so the import resolves as written.
+- The vendored files are left unmodified. In its staged copy only, the runner (`test/conformance`, adaptation RA-4 "layout shim") does not copy `_resources`: it writes a small forwarding stub resource file at each missing `../_resources/...` import target (for example under `I_DEFINITION_ADL14/_resources/keywords/`), and each stub imports the real staged file, so the imports resolve as written. See `test/conformance/README.md` for the details.
 
 ## Composition with sibling folders
 
@@ -387,3 +387,13 @@ Paths are relative to this folder. Upstream path = `tests/platform/` + path unle
 | `robot/_resources/tools/license_adder/add_license.sh` |  | `801f379588bc8b692813004c19393f9b5dab9c7a` | 1316 |  | none | none |
 | `robot/_resources/tools/license_adder/license_template` |  | `9b00f5768704f08077023b0d22c9076d450b8e5e` | 654 |  | A, C1 | none |
 | `robot/_resources/variables/sut_config.py` |  | `6dc4d3e4d0daf64fd1df8060bddba0bb6785da24` | 10763 |  | A, C6 | none |
+
+### Repository-local files
+
+These three files are tracked in this folder but are not upstream files, so they have no upstream path or blob id.
+
+| File | Provenance | Notes |
+|---|---|---|
+| `.gitattributes` | local, not upstream | Sets `* -text` so Git stores the vendored bytes unchanged. Same content as `vendor/openehr-cnf-compositions/.gitattributes`. |
+| `LICENSE-Apache-2.0.txt` | local, not upstream | Full Apache License 2.0 text from https://www.apache.org/licenses/LICENSE-2.0.txt; SHA-256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`, 11358 bytes. Copied byte-for-byte from the sibling vendor folders. |
+| `SOURCE.md` | local, not upstream | This file. |
