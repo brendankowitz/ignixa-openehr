@@ -1,0 +1,427 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
+using Ignixa.OpenEhr.Templates;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.EngineFixtures;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>
+/// Acceptance item 2, the blood pressure round trip: a coded R4 blood pressure Observation goes through <c>ToOpenEhr</c>
+/// and back through <c>ToFhir</c> with one engine, the vendored <c>Blood Pressure</c> OPT and the ported
+/// <c>blood_pressure</c> mappings, bare and as a one-entry Bundle.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Round-trip evidence</b> is what the vendored mappings carry in both directions, projected from each Observation
+/// (<see cref="Facts"/>): <c>code.text</c> (the <c>description</c> mapping, ELEMENT at0033) and each systolic (8480-6) and
+/// diastolic (8462-4) component's value and UCUM unit code, keyed by its LOINC code, so a value that changes component
+/// is a different fact while wire order is not a fact. The event time is evidence on the composition only
+/// (<see cref="Clinical"/>): it comes from <c>effectiveDateTime</c> through the event adapter, but no vendored mapping
+/// maps an event time back to FHIR.
+/// </para>
+/// <para>
+/// <b>Not carried</b> by the vendored mappings, and so not round-trip evidence: <c>status</c> and the panel coding
+/// (85354-9) have no node in the OPT and no mapping; inbound they are reported as <c>unmapped-source</c>, outbound they
+/// are absent. <c>effectiveDateTime</c> stops at the composition. Each is pinned below rather than left out silently.
+/// </para>
+/// <para>
+/// <b>Constants of the ToFhir direction</b> are asserted apart and kept out of the projection: <c>performer.display</c>
+/// "John Doe" (<c>performerHardcodedInFhir</c>), the code-only shape of each component coding (<c>loincCodeManual</c>:
+/// the code is a constant per openEHR node, so only its pairing with a value is evidence) and the Bundle's
+/// <c>collection</c> type.
+/// </para>
+/// <para>
+/// The red cases feed self-authored broken variants of the real intermediate composition (swapped or dropped
+/// components, a wrong event time, an invented interval event) through the same assertions the round trip uses and
+/// require them to fail.
+/// </para>
+/// </remarks>
+public class BloodPressureRoundTripTests
+{
+    private const string SystolicCode = "8480-6";
+    private const string DiastolicCode = "8462-4";
+    private const string Effective = "2024-05-01T09:30:00+02:00";
+    private const string Content = "/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]";
+
+    private const string Systolic = """
+        {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6"}]},"valueQuantity":{"value":125,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}
+        """;
+
+    private const string Diastolic = """
+        {"code":{"coding":[{"system":"http://loinc.org","code":"8462-4"}]},"valueQuantity":{"value":85,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}
+        """;
+
+    private static readonly Lazy<OperationalTemplate> BloodPressureTemplate = new(() => Template(BloodPressureOpt));
+
+    /// <summary>The round-trip facts of <see cref="Source"/>, literal.</summary>
+    private static readonly string[] ExpectedFacts =
+    [
+        "code.text Blood pressure",
+        "component 8462-4 85 mm[Hg]",
+        "component 8480-6 125 mm[Hg]",
+    ];
+
+    /// <summary>The clinical content of the composition <see cref="Source"/> converts to, literal.</summary>
+    private static readonly string[] ExpectedClinical =
+    [
+        "content OBSERVATION openEHR-EHR-OBSERVATION.blood_pressure.v2",
+        "origin 2024-05-01T09:30:00+02:00",
+        "event POINT_EVENT at0006 2024-05-01T09:30:00+02:00",
+        "item at0004 DV_QUANTITY magnitude=125 units=mm[Hg]",
+        "item at0005 DV_QUANTITY magnitude=85 units=mm[Hg]",
+        "item at0033 DV_TEXT value=Blood pressure",
+    ];
+
+    /// <summary>
+    /// Every issue of converting the bare <see cref="Source"/> (code, severity, mapping, FHIR path, openEHR path below
+    /// <see cref="Content"/> as <c>~</c>). The fidelity is <c>Unmapped</c> because of the first four, which no source
+    /// can satisfy: the <c>at1042</c> state constants address an INTERVAL_EVENT no point measurement grounds, and the
+    /// OPT declares no <c>other_participations</c>.
+    /// </summary>
+    private static readonly string[] ExpectedIssues =
+    [
+        "unsupported-construct|Warning|position||~/data[at0001]/events[at1042]/state[at0007]/items[at0008]/value",
+        "unsupported-construct|Warning|confoundingFactors||~/data[at0001]/events[at1042]/state[at0007]/items[at1052]/value",
+        "unsupported-construct|Warning|otherParticipationsPerformer||~/other_participations/performer",
+        "unsupported-construct|Warning|otherParticipationsDataAbsentReason||~/other_participations/function",
+        "unmapped-source|Warning||Observation.status|",
+        "unmapped-source|Warning||Observation.code.coding|",
+        "unmapped-source|Warning||Observation.component[0].code.coding[0].system|",
+        "unmapped-source|Warning||Observation.component[1].code.coding[0].system|",
+        "undeclared-member|Warning|value|Observation.component[0].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/units_system",
+        "undeclared-member|Warning|value|Observation.component[0].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/units_display_name",
+        "undeclared-member|Warning|value|Observation.component[1].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0005]/value/units_system",
+        "undeclared-member|Warning|value|Observation.component[1].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0005]/value/units_display_name",
+    ];
+
+    /// <summary>A valid, coded R4 blood pressure Observation with a time: panel 85354-9, systolic and diastolic in UCUM mm[Hg].</summary>
+    private static string Source => Observation(Systolic, Diastolic);
+
+    private static string TemplateId => BloodPressureTemplate.Value.TemplateId;
+
+    public static TheoryData<string> Shapes => new() { "bare", "bundle" };
+
+    [Fact]
+    public void GivenACodedBloodPressureObservation_WhenRoundTripped_ThenItsMappedFactsComeBackUnchanged()
+    {
+        Facts(Resource(Source)).ShouldBe(ExpectedFacts);
+
+        var (_, _, roundTripped) = RoundTrip(Source);
+
+        ShouldCarryTheSourceFacts(roundTripped);
+    }
+
+    [Theory]
+    [MemberData(nameof(Shapes))]
+    public void GivenACodedBloodPressureObservation_WhenConverted_ThenTheCompositionIsValidWithOnePointEventAtTheEffectiveTime(string shape)
+    {
+        var (result, composition, _) = RoundTrip(Shaped(shape, Source));
+
+        ShouldBeTheSourceComposition(composition);
+        result.Issues.ShouldNotContain(issue => issue.Severity == FhirConnectIssueSeverity.Fatal || issue.Severity == FhirConnectIssueSeverity.Error, InboundHarness.Describe(result));
+        Issues(result, shape).ShouldBe(ExpectedIssues, ignoreOrder: true);
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        InboundHarness.ShouldNotDisclose(result, "Blood pressure");
+        InboundHarness.ShouldNotDisclose(result, "mmHg");
+    }
+
+    [Fact]
+    public void GivenTheObservationBareAndInAOneEntryBundle_WhenRoundTripped_ThenBothGiveTheSameCompositionProjectionAndIssues()
+    {
+        var bare = RoundTrip(Source);
+        var bundled = RoundTrip(Shaped("bundle", Source));
+
+        OpenEhrJson.Serialize(bundled.Composition).ShouldBe(OpenEhrJson.Serialize(bare.Composition));
+        Facts(bundled.Observation).ShouldBe(Facts(bare.Observation));
+        ShouldCarryTheSourceFacts(bundled.Observation);
+        Issues(bundled.Result, "bundle").ShouldBe(Issues(bare.Result, "bare"));
+    }
+
+    [Fact]
+    public void GivenTheComponentsInAnotherWireOrderAfterAnUnrelatedOne_WhenRoundTripped_ThenEachValueStaysWithItsCode()
+    {
+        const string MeanArterial = """
+            {"code":{"coding":[{"system":"http://loinc.org","code":"8478-0"}]},"valueQuantity":{"value":98,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}
+            """;
+
+        var (result, composition, roundTripped) = RoundTrip(Observation(MeanArterial, Diastolic, Systolic));
+
+        ShouldBeTheSourceComposition(composition);
+        ShouldCarryTheSourceFacts(roundTripped);
+        // The unrelated component's code was read as condition evidence; its value is reported uncovered, not placed.
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnmappedSource && issue.FhirPath == "Observation.component[0].valueQuantity", InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenTheRoundTrippedObservation_WhenReadingTheConstantsOfTheToFhirMappings_ThenTheyAreThereButNotRoundTripEvidence()
+    {
+        var engine = Engine();
+        var result = engine.ToOpenEhr(InboundHarness.Node(Source), TemplateId, InboundHarness.Context(TemplateId));
+        var bundle = engine.ToFhir(InboundHarness.Value(result), TemplateId, new ToFhirContext()).Value.ShouldNotBeNull();
+        var roundTripped = Resources(bundle).ShouldHaveSingleItem();
+
+        // performerHardcodedInFhir: a constant the source never had, and the projection never reads.
+        Resource(Source).ContainsKey("performer").ShouldBeFalse();
+        JsonNode.DeepEquals(roundTripped["performer"], JsonNode.Parse("""[{"display":"John Doe"}]""")).ShouldBeTrue();
+
+        // loincCodeManual: each component's coding is the code constant of its openEHR node, without the source's system.
+        Items(roundTripped, "component").Select(component => component["code"]!.ToJsonString())
+            .ShouldBe(["""{"coding":[{"code":"8480-6"}]}""", """{"coding":[{"code":"8462-4"}]}"""]);
+        ((string?)bundle["type"]).ShouldBe("collection");
+
+        // The projection is unchanged when the constants are removed.
+        var bare = roundTripped.DeepClone().AsObject();
+        bare.Remove("performer");
+        Facts(bare).ShouldBe(ExpectedFacts);
+    }
+
+    [Fact]
+    public void GivenTheVendoredMappings_WhenRoundTripped_ThenStatusEffectiveTimeAndPanelCodingAreReportedNotCarriedBack()
+    {
+        var (result, composition, roundTripped) = RoundTrip(Source);
+
+        // No OPT node and no mapping for status or the panel coding: reported inbound, absent outbound.
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.UnmappedSource).Select(issue => issue.FhirPath)
+            .ShouldContain("Observation.status");
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.UnmappedSource).Select(issue => issue.FhirPath)
+            .ShouldContain("Observation.code.coding");
+
+        // The effective time reaches the composition (event time and history origin) but no mapping maps it back.
+        Clinical(composition).ShouldContain($"event POINT_EVENT at0006 {Effective}");
+        roundTripped.Select(member => member.Key).ShouldBe(["resourceType", "code", "performer", "component"]);
+        roundTripped["code"]!.AsObject().Select(member => member.Key).ShouldBe(["text"]);
+    }
+
+    [Fact]
+    public void GivenTheIntermediateCompositionWithItsComponentsSwapped_WhenCheckedAsTheRoundTrip_ThenItFails()
+    {
+        var (_, composition, _) = RoundTrip(Source);
+        var broken = Json(composition);
+        Item(broken, "at0004")["value"]!["magnitude"] = 85;
+        Item(broken, "at0005")["value"]!["magnitude"] = 125;
+
+        Should.Throw<ShouldAssertException>(() => ShouldBeTheSourceComposition(FromJson(broken)));
+        Should.Throw<ShouldAssertException>(() => ShouldCarryTheSourceFacts(ToFhir(Engine(), FromJson(broken))));
+    }
+
+    [Fact]
+    public void GivenTheIntermediateCompositionWithoutTheDiastolicComponent_WhenCheckedAsTheRoundTrip_ThenItFails()
+    {
+        var (_, composition, _) = RoundTrip(Source);
+        var broken = Json(composition);
+        var items = Event(broken)["data"]!["items"]!.AsArray();
+        items.Remove(Item(broken, "at0005"));
+
+        Should.Throw<ShouldAssertException>(() => ShouldBeTheSourceComposition(FromJson(broken)));
+        Should.Throw<ShouldAssertException>(() => ShouldCarryTheSourceFacts(ToFhir(Engine(), FromJson(broken))));
+    }
+
+    [Fact]
+    public void GivenTheIntermediateCompositionWithAnotherEventTime_WhenCheckedAsTheRoundTrip_ThenTheCompositionCheckFails()
+    {
+        var (_, composition, _) = RoundTrip(Source);
+        var broken = Json(composition);
+
+        // The caller's composition start time is the fallback D4 forbids for a clinical time.
+        Event(broken)["time"]!["value"] = "2024-01-02T03:04:05Z";
+
+        Should.Throw<ShouldAssertException>(() => ShouldBeTheSourceComposition(FromJson(broken)));
+
+        // ToFhir maps no event time, so only the composition check can see it.
+        ShouldCarryTheSourceFacts(ToFhir(Engine(), FromJson(broken)));
+    }
+
+    [Fact]
+    public void GivenTheIntermediateCompositionWithAnUngroundedIntervalEvent_WhenCheckedAsTheRoundTrip_ThenTheCompositionCheckFails()
+    {
+        var (_, composition, _) = RoundTrip(Source);
+        var broken = Json(composition);
+
+        // What the unconditional at1042 state constants would build if forced: a 24-hour average from one point reading.
+        Event(broken).Parent!.AsArray().Add(JsonNode.Parse("""
+            {"_type":"INTERVAL_EVENT","archetype_node_id":"at1042","name":{"_type":"DV_TEXT","value":"24 hour average"},
+             "time":{"_type":"DV_DATE_TIME","value":"2024-05-01T09:30:00+02:00"},
+             "width":{"_type":"DV_DURATION","value":"PT24H"},
+             "math_function":{"_type":"DV_CODED_TEXT","value":"mean","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"},"code_string":"146"}},
+             "data":{"_type":"ITEM_TREE","archetype_node_id":"at0003","name":{"_type":"DV_TEXT","value":"blood pressure"},"items":[]},
+             "state":{"_type":"ITEM_TREE","archetype_node_id":"at0007","name":{"_type":"DV_TEXT","value":"state structure"},
+                      "items":[{"_type":"ELEMENT","archetype_node_id":"at1052","name":{"_type":"DV_TEXT","value":"Confounding factors"},"value":{"_type":"DV_TEXT","value":"confounding factor"}}]}}
+            """));
+
+        Should.Throw<ShouldAssertException>(() => ShouldBeTheSourceComposition(FromJson(broken)));
+    }
+
+    [Theory]
+    [MemberData(nameof(Shapes))]
+    public void GivenASystolicQuantityWithAUnitButNoValue_WhenConverted_ThenItIsReportedPositionedAndNothingIsCoerced(string shape)
+    {
+        // F90: a unit-only inbound Quantity is not supported in v0.1.
+        const string UnitOnly = """
+            {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6"}]},"valueQuantity":{"unit":"mmHg-only","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}
+            """;
+
+        var (result, composition, roundTripped) = RoundTrip(Shaped(shape, Observation(UnitOnly, Diastolic)));
+
+        var prefix = shape == "bundle" ? "Bundle.entry[0].resource." : "Observation.";
+        var issue = result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.DataType).ShouldHaveSingleItem(InboundHarness.Describe(result));
+        issue.Severity.ShouldBe(FhirConnectIssueSeverity.Warning);
+        issue.MappingName.ShouldBe("value");
+        issue.FhirPath.ShouldBe(prefix + "component[0].valueQuantity");
+        issue.OpenEhrPath.ShouldBe(Content + "/data[at0001]/events[at0006]/data[at0003]/items[at0004]");
+        issue.Message.ShouldBe("the FHIR Quantity value cannot be converted to openEHR DV_QUANTITY");
+        InboundHarness.ShouldNotDisclose(result, "mmHg-only");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+
+        // Not coerced: no systolic element at all (no zero, no unit-only quantity), and none comes back.
+        Clinical(composition).ShouldBe(ExpectedClinical.Where(line => !line.StartsWith("item at0004 ", StringComparison.Ordinal)).ToArray());
+        ValidationIssues(composition).ShouldBeEmpty();
+        Items(roundTripped, "component").Where(component => Text(component, "code", "coding", "code") == SystolicCode).ShouldAllBe(component => component["valueQuantity"] == null);
+        Facts(roundTripped).ShouldContain("component 8462-4 85 mm[Hg]");
+    }
+
+    [Theory]
+    [InlineData("""{"coding":[{"system":"http://loinc.org","display":"Systolic-marker"}]}""")]
+    [InlineData("""{"text":"Systolic-marker"}""")]
+    public void GivenASystolicComponentWithNoUsableCode_WhenConverted_ThenItIsReportedPositionedAndItsValueGoesNowhere(string code)
+    {
+        var uncoded = $$$"""{"code":{{{code}}},"valueQuantity":{"value":125,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}""";
+
+        var (result, composition, roundTripped) = RoundTrip(Observation(uncoded, Diastolic));
+
+        // The component is not guessed into either ELEMENT: the whole of it is reported uncovered.
+        var issue = result.Issues.Where(issue => issue.FhirPath == "Observation.component[0]").ShouldHaveSingleItem(InboundHarness.Describe(result));
+        issue.Code.ShouldBe(FhirConnectIssueCodes.UnmappedSource);
+        issue.Severity.ShouldBe(FhirConnectIssueSeverity.Warning);
+        InboundHarness.ShouldNotDisclose(result, "Systolic-marker");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+
+        Clinical(composition).ShouldBe(ExpectedClinical.Where(line => !line.StartsWith("item at0004 ", StringComparison.Ordinal)).ToArray());
+        ValidationIssues(composition).ShouldBeEmpty();
+        Facts(roundTripped).ShouldNotContain(fact => fact.Contains(" 125 ", StringComparison.Ordinal));
+        Facts(roundTripped).ShouldContain("component 8462-4 85 mm[Hg]");
+    }
+
+    /// <summary>The composition assertions of the round trip; the red cases require them to fail on a broken variant.</summary>
+    private static void ShouldBeTheSourceComposition(Composition composition)
+    {
+        Clinical(composition).ShouldBe(ExpectedClinical);
+        ValidationIssues(composition).ShouldBeEmpty();
+    }
+
+    /// <summary>The FHIR assertion of the round trip; the red cases require it to fail on a broken variant.</summary>
+    private static void ShouldCarryTheSourceFacts(JsonObject observation) => Facts(observation).ShouldBe(ExpectedFacts);
+
+    /// <summary>
+    /// The round-trip facts of an Observation, sorted: its <c>code.text</c>, and per systolic or diastolic component its
+    /// LOINC code(s), value (exact, scale ignored) and UCUM unit code. Other components, constants and unmapped members are
+    /// not read.
+    /// </summary>
+    private static string[] Facts(JsonObject observation)
+    {
+        List<string> facts = [];
+        if (Text(observation, "code", "text") is { } text)
+        {
+            facts.Add("code.text " + text);
+        }
+
+        foreach (var component in Items(observation, "component"))
+        {
+            string[] codes = [.. Items(component["code"], "coding").Select(coding => coding["code"]?.GetValue<string>()).Where(code => code is SystolicCode or DiastolicCode).OfType<string>()];
+            if (codes.Length == 0)
+            {
+                continue;
+            }
+
+            var quantity = component["valueQuantity"];
+            var value = quantity?["value"] is JsonValue number
+                ? decimal.Parse(number.ToJsonString(), CultureInfo.InvariantCulture).ToString("G29", CultureInfo.InvariantCulture)
+                : "(no value)";
+            facts.Add($"component {string.Join('+', codes)} {value} {quantity?["code"]?.GetValue<string>() ?? "(no unit)"}");
+        }
+
+        facts.Sort(StringComparer.Ordinal);
+        return [.. facts];
+    }
+
+    /// <summary>
+    /// The clinical content of a composition, read from its canonical JSON (not through the engine's own path code):
+    /// each entry, its history origin, each event's RM type, node id, time and whether it has a state, and each item's
+    /// node id and every member of its value.
+    /// </summary>
+    private static string[] Clinical(Composition composition)
+    {
+        List<string> lines = [];
+        foreach (var entry in Items(Json(composition), "content"))
+        {
+            lines.Add($"content {Text(entry, "_type")} {Text(entry, "archetype_node_id")}");
+            lines.Add($"origin {Text(entry, "data", "origin", "value")}");
+            foreach (var @event in Items(entry["data"], "events"))
+            {
+                lines.Add($"event {Text(@event, "_type")} {Text(@event, "archetype_node_id")} {Text(@event, "time", "value")}" + (@event["state"] is null ? string.Empty : " with state"));
+                foreach (var item in Items(@event["data"], "items"))
+                {
+                    var value = item["value"]!.AsObject();
+                    var members = value.Where(member => member.Key != "_type").Select(member => $"{member.Key}={(member.Value is JsonValue scalar ? scalar.ToString() : member.Value?.ToJsonString())}");
+                    lines.Add($"item {Text(item, "archetype_node_id")} {Text(value, "_type")} {string.Join(' ', members)}");
+                }
+            }
+        }
+
+        return [.. lines];
+    }
+
+    private static IReadOnlyList<TemplateValidationIssue> ValidationIssues(Composition composition) =>
+        TemplateValidator.Validate(composition, BloodPressureTemplate.Value);
+
+    /// <summary>Each issue as code, severity, mapping, FHIR path (a Bundle entry's as the bare resource's) and openEHR path.</summary>
+    private static string[] Issues(FhirConnectResult<Composition> result, string shape) =>
+        [.. result.Issues.Select(issue =>
+            $"{issue.Code}|{issue.Severity}|{issue.MappingName}|{(shape == "bundle" ? issue.FhirPath?.Replace("Bundle.entry[0].resource.", "Observation.", StringComparison.Ordinal) : issue.FhirPath)}|{issue.OpenEhrPath?.Replace(Content, "~", StringComparison.Ordinal)}")];
+
+    private static (FhirConnectResult<Composition> Result, Composition Composition, JsonObject Observation) RoundTrip(string json)
+    {
+        var engine = Engine();
+        var result = engine.ToOpenEhr(InboundHarness.Node(json), TemplateId, InboundHarness.Context(TemplateId));
+        var composition = InboundHarness.Value(result);
+        return (result, composition, ToFhir(engine, composition));
+    }
+
+    private static FhirConnectEngine Engine() => new(BloodPressureRepository, null, [BloodPressureTemplate.Value]);
+
+    private static JsonObject ToFhir(FhirConnectEngine engine, Composition composition)
+    {
+        var result = engine.ToFhir(composition, TemplateId, new ToFhirContext());
+        return Resources(result.Value.ShouldNotBeNull(string.Join("\n", result.Issues))).ShouldHaveSingleItem();
+    }
+
+    private static string Observation(params string[] components) =>
+        $$"""
+        {"resourceType":"Observation","id":"bp","status":"final",
+         "code":{"coding":[{"system":"http://loinc.org","code":"85354-9","display":"Blood pressure panel with all children optional"}],"text":"Blood pressure"},
+         "effectiveDateTime":"{{Effective}}",
+         "component":[{{string.Join(",", components)}}]}
+        """;
+
+    private static string Shaped(string shape, string observation) => shape == "bundle"
+        ? $$$"""{"resourceType":"Bundle","type":"collection","entry":[{"fullUrl":"urn:uuid:5c1e7e9a-3b0f-4d8e-9a51-2f7f0c2b9d10","resource":{{{observation}}}}]}"""
+        : observation;
+
+    private static JsonObject Resource(string json) => JsonNode.Parse(json)!.AsObject();
+
+    private static JsonObject Json(Composition composition) => JsonNode.Parse(OpenEhrJson.Serialize(composition))!.AsObject();
+
+    private static Composition FromJson(JsonObject json) => OpenEhrJson.Deserialize<Composition>(json.ToJsonString());
+
+    private static JsonObject Event(JsonObject composition) => composition["content"]![0]!["data"]!["events"]![0]!.AsObject();
+
+    private static JsonObject Item(JsonObject composition, string nodeId) =>
+        Items(Event(composition)["data"], "items").Single(item => Text(item, "archetype_node_id") == nodeId);
+}
