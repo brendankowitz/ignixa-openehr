@@ -128,7 +128,9 @@ public sealed class AqlOptionsStartupTests
     [Fact]
     public void GivenChildKeysUnderASingleValuedSetting_WhenHostStarts_ThenFailsNamingTheSetting()
     {
-        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:Aql:MaxQueryLength:Value", "100");
+        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithSetting("OpenEhr:Api:Aql:MaxQueryLength", "100")
+            .WithSetting("OpenEhr:Api:Aql:MaxQueryLength:X", "y");
 
         string message = StartupFailure(factory);
 

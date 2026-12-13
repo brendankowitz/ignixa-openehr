@@ -58,7 +58,7 @@ internal sealed class OpenEhrAqlOptionsSetup(IConfiguration configuration) : ICo
         string key = $"{OpenEhrAqlOptions.SectionName}:{setting.Key}";
         if (setting.Key.Equals(nameof(OpenEhrAqlOptions.Enabled), StringComparison.OrdinalIgnoreCase))
         {
-            if (TryParseBoolean(ScalarValue(setting), out bool enabled))
+            if (StrictSettingValues.TryParseBoolean(StrictSettingValues.ScalarValue(setting), out bool enabled))
             {
                 options.Enabled = enabled;
             }
@@ -69,7 +69,7 @@ internal sealed class OpenEhrAqlOptionsSetup(IConfiguration configuration) : ICo
         }
         else if (Limits.TryGetValue(setting.Key, out Action<OpenEhrAqlOptions, int>? set))
         {
-            string? text = ScalarValue(setting);
+            string? text = StrictSettingValues.ScalarValue(setting);
             if (IsInteger(text) && int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int limit))
             {
                 set(options, limit);
@@ -85,22 +85,11 @@ internal sealed class OpenEhrAqlOptionsSetup(IConfiguration configuration) : ICo
         }
     }
 
-    // A single-valued setting with child keys has the wrong shape; its value is then not read.
-    private static string? ScalarValue(IConfigurationSection setting) => setting.GetChildren().Any() ? null : setting.Value;
-
     // An optional sign then ASCII digits only: int.TryParse ignores trailing NULs whatever its NumberStyles.
     private static bool IsInteger(string? text)
     {
         ReadOnlySpan<char> digits = text is ['+' or '-', ..] ? text.AsSpan(1) : text.AsSpan();
 
         return !digits.IsEmpty && !digits.ContainsAnyExceptInRange('0', '9');
-    }
-
-    // Exactly true or false in any case: bool.TryParse also accepts surrounding whitespace and trailing NULs.
-    private static bool TryParseBoolean(string? text, out bool value)
-    {
-        value = string.Equals(text, bool.TrueString, StringComparison.OrdinalIgnoreCase);
-
-        return value || string.Equals(text, bool.FalseString, StringComparison.OrdinalIgnoreCase);
     }
 }

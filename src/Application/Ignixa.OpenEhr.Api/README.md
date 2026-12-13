@@ -21,7 +21,8 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   },
   "Api": {
     "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500, "MaxJsonBodyBytes": 10485760,
-    "Aql": { "Enabled": false, "MaxQueryLength": 16384, "MaxQueryParameters": 64, "MaxQueryParameterValueLength": 4096 }
+    "Aql": { "Enabled": false, "MaxQueryLength": 16384, "MaxQueryParameters": 64, "MaxQueryParameterValueLength": 4096 },
+    "Compatibility": { "EmbedEhrStatusInEhr": false }
   },
   "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
   "Authentication": {
@@ -42,6 +43,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within `Api:MaxJsonBodyBytes`, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
 | `Api:MaxJsonBodyBytes` | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution), 1 to 104,857,600 bytes (100 MiB). Default 10 MiB: a COMPOSITION is typically tens of KB, so a contribution of hundreds still fits, while a JSON body is buffered whole and then held as an RM object graph several times its size. The effective limit is the lower of this and the server's request body limit when the server reports one (none, or a limit that is off, leaves this one), so raising the Kestrel limit for template uploads does not raise it. It is applied before anything is buffered: a declared `Content-Length` over it is refused unread, otherwise at most the limit plus one byte is read. Over it: 413 `Payload Too Large` (the server's own fixed answer), before the contribution versions count and before anything reaches the Application. Independent of `Api:MaxTemplateUploadBytes`. |
 | `Api:Aql:*` | The AQL endpoints: `Enabled` (default `false`) and their request bounds; see [AQL](#aql). |
+| `Api:Compatibility:EmbedEhrStatusInEhr` | Default `false`; **interoperability testing only, not for production**. When `true`, every EHR resource answer (`POST /ehr` and `PUT /ehr/{ehr_id}` with `return=representation`, `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=`) has the current EHR_STATUS itself as `ehr_status` (`_type` `EHR_STATUS`, `uid` its latest version uid, written exactly as `GET .../ehr_status` writes it) instead of the spec's OBJECT_REF; every other property keeps its value and place. This departs from ITS-REST 1.1 (see [Deviations](#deviations-from-the-specification)). `false` leaves the answer byte for byte as without the setting. `OpenEhr:Api:Compatibility` is read setting by setting like `Api:Aql`: the value must be exactly `true` or `false` (any case; no surrounding whitespace or NULs), and a bad value, an unknown key under `Compatibility`, child keys under the setting or a non-empty value on `Compatibility` itself fails startup naming the key, never the value. |
 | `Tenancy:Mode` | `SingleTenant` (exactly one tenant) or `MultiTenant`. |
 | `Tenancy:Tenants` | Served tenant ids. At least one, all greater than 0, no duplicates. Tenant 0 is reserved. A non-empty value on `Tenants` itself (e.g. `OpenEhr__Tenancy__Tenants=2`, which the binder would otherwise ignore) fails startup with `OpenEhr:Tenancy:Tenants must be a list of tenants.`; an empty one is no list and is ignored. |
 | `Authentication:Mode` | `JwtBearer` (production) or `LocalDemo`. |
@@ -267,7 +269,8 @@ table on `OpenEhrProblem` through `OpenEhrProblemResults`.
   `versions` as OBJECT_REFs whose `id` is the version's OBJECT_VERSION_ID and whose `type` is `COMPOSITION` or
   `EHR_STATUS`, and the committed `audit`). Every OBJECT_REF is in the
   `local` namespace. The EHR resource has `system_id`, `ehr_id`, `ehr_status` (an OBJECT_REF whose id is the latest
-  EHR_STATUS version uid, as the spec's 1.1 schema has it) and `time_created`. Only the `return=identifier` body
+  EHR_STATUS version uid, as the spec's 1.1 schema has it) and `time_created`; `Api:Compatibility:EmbedEhrStatusInEhr`
+  embeds the current EHR_STATUS there instead (see [Configuration](#configuration)). Only the `return=identifier` body
   (`ResourceIdentifier`, the spec's `Identifier` schema) is not an RM type.
 - **Route identifiers.** `ehr_id`, a versioned object uid (`PUT` composition, `versioned_composition`) and a
   `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it: 8-4-4-4-12 ASCII
@@ -566,6 +569,12 @@ parses client XML answers the client's errors itself (template upload: the Appli
   `application/openehr.wt.structured+json`) are not supported: 406 for `Accept`, 415 for a request body.
 - The EHR resource omits `ehr_access`, which the RM makes mandatory: this server has no EHR_ACCESS. The RM's optional
   `contributions`, `compositions`, `directory` and `folders` are not in the spec's schema and are omitted too.
+- `Api:Compatibility:EmbedEhrStatusInEhr` (off by default; for interoperability testing only) departs from ITS-REST 1.1
+  on purpose. The spec's `Ehr` schema (`ehr-validation.openapi.yaml`, specifications-ITS-REST commit
+  `9d25ea783f790512e05f908ef743626b4f7e8d2c`) types `ehr_status` as an OBJECT_REF (`ObjectRefOfObjectVersionId`), as
+  the RM's `EHR.ehr_status` is; with the setting on, the EHR resource carries the whole current EHR_STATUS there
+  instead. It exists for the openEHR CNF conformance (Robot) suite, whose keywords (`create new EHR`, for one) read
+  `ehr_status.uid.value` from an EHR answer, as EHRbase answers. Spec clients must leave it off.
 - `return=identifier` answers `{"uid": "..."}`, the spec's `Identifier` schema (and the overview's "Prefer only
   identifier"), for every EHR API write but a composition `DELETE` (always 204, no body): the EHR id for an EHR create,
   the contribution uid for a contribution commit, the new version uid otherwise (EHR_STATUS update, composition create
