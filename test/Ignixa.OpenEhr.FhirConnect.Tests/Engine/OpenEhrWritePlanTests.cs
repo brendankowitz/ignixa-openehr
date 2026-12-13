@@ -329,9 +329,9 @@ public class OpenEhrWritePlanTests
     {
         var fixture = new PlanFixture();
 
-        fixture.Plan.Resolve(Path(PlanTemplate.Reading + "/null_flavour"), Origin(30)).ShouldBeNull();
+        fixture.Plan.Resolve(Path(PlanTemplate.Taken + "/null_flavour"), Origin(30)).ShouldBeNull();
 
-        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.NullFlavour, 30, PlanTemplate.Reading + "/null_flavour")]);
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.NullFlavour, 30, PlanTemplate.Taken + "/null_flavour")]);
     }
 
     /// <summary>
@@ -346,13 +346,45 @@ public class OpenEhrWritePlanTests
         builder.SetValue(history, Path("origin"), Time("2024-01-02T03:04:05Z"));
         var point = builder.Bind(Path(PlanTemplate.Event), new OccurrenceKey("e"));
         builder.SetValue(point, Path("time"), Time("2024-01-02T03:04:05Z"), "POINT_EVENT");
-        var reading = builder.Bind(Path(PlanTemplate.Reading), new OccurrenceKey("e"));
-        builder.SetValue(reading, Path("null_flavour"), Coded("unknown", "openehr", "253"));
+        var taken = builder.Bind(Path(PlanTemplate.Taken), new OccurrenceKey("e"));
+        builder.SetValue(taken, Path("null_flavour"), Coded("unknown", "openehr", "253"));
 
         var result = builder.Finalize();
 
         result.Composition.ShouldBeNull();
         result.Issues.ShouldHaveSingleItem().Path.ShouldEndWith("/null_flavour");
+    }
+
+    [Fact]
+    public void GivenValueAndNullFlavourForOneElement_WhenStaged_ThenTheContradictingWriteIsRefused()
+    {
+        var fixture = new PlanFixture();
+        var first = fixture.Event(0);
+        var second = fixture.Event(1);
+        fixture.StageEvent(first);
+        fixture.StageEvent(second, "2024-01-02T05:00:00Z");
+        var nullFlavour = Coded("unknown", "openehr", "253");
+
+        fixture.Stage(10, first, (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+        fixture.Stage(11, first, (PlanTemplate.Reading + "/null_flavour", nullFlavour)).ShouldBeFalse();
+        fixture.Stage(12, second, (PlanTemplate.Reading + "/null_flavour", nullFlavour), (PlanTemplate.Reading, Quantity(80))).ShouldBeFalse();
+        fixture.Stage(13, second, (PlanTemplate.Reading + "/null_flavour", nullFlavour)).ShouldBeTrue();
+        fixture.Stage(14, second, (PlanTemplate.Reading, Quantity(80))).ShouldBeFalse();
+
+        var composition = fixture.Build();
+
+        var readings = Select(composition, PlanTemplate.Reading).Cast<Element>().ToList();
+        readings.Count.ShouldBe(2);
+        readings[0].Value.ShouldBeOfType<DvQuantity>();
+        readings[0].NullFlavour.ShouldBeNull();
+        readings[1].Value.ShouldBeNull();
+        readings[1].NullFlavour!.DefiningCode!.CodeString.ShouldBe("253");
+        fixture.Issues().ShouldBe(
+        [
+            (FhirConnectIssueCodes.OpenEhrConflict, 11, PlanTemplate.Reading + "/null_flavour"),
+            (FhirConnectIssueCodes.OpenEhrConflict, 12, PlanTemplate.Reading),
+            (FhirConnectIssueCodes.OpenEhrConflict, 14, PlanTemplate.Reading),
+        ]);
     }
 
     [Fact]

@@ -119,7 +119,7 @@ public class OpenEhrTargetTests
     [InlineData(PlanTemplate.Event + "/data[at0003]/items[at0004][1]", FhirConnectIssueCodes.UnsupportedConstruct)]
     [InlineData(PlanTemplate.Reading + "/value/magnitude", FhirConnectIssueCodes.UnsupportedConstruct)]
     [InlineData(PlanTemplate.Taken + "/value/value", FhirConnectIssueCodes.UnsupportedConstruct)]
-    [InlineData(PlanTemplate.Reading + "/null_flavour", FhirConnectIssueCodes.NullFlavour)]
+    [InlineData(PlanTemplate.Taken + "/null_flavour", FhirConnectIssueCodes.NullFlavour)]
     public void GivenRealTargetConstructionCannotWrite_WhenResolved_ThenPositionedIssueWithoutTarget(string path, string code)
     {
         var resolution = Resolve(path);

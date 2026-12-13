@@ -255,6 +255,16 @@ internal sealed class OpenEhrWritePlan
         return findings.Count == 0 ? composition : null;
     }
 
+    // The RM invariant of ELEMENT (Is_null_valid): it has a null flavour exactly when it has no value.
+    private static string? Exclusive(Node node, string attribute) =>
+        node.Step?.Type.Logical.Conforms("ELEMENT") != true ? null
+        : attribute switch
+        {
+            "value" => "null_flavour",
+            "null_flavour" => "value",
+            _ => null,
+        };
+
     private static int CompareOrdinals(IReadOnlyList<int> left, IReadOnlyList<int> right)
     {
         for (var i = 0; i < Math.Min(left.Count, right.Count); i++)
@@ -428,6 +438,14 @@ internal sealed class OpenEhrWritePlan
                 {
                     existing = staged[j].Write.Value;
                 }
+            }
+
+            if (write.Node is { } element && Exclusive(element, write.Attribute!) is { } excluded
+                && (element.Terminals.ContainsKey(excluded) || staged.Take(i).Any(earlier => earlier.Node == element && earlier.Attribute == excluded)))
+            {
+                refusal = new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
+                    "an ELEMENT takes either a value or a null flavour, and the other is already mapped");
+                return false;
             }
 
             if (existing is null)
