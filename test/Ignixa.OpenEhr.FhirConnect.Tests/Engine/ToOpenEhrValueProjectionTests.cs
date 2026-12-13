@@ -3,12 +3,11 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Text;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Engine;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
-using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.PlanTemplate;
+using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.ProjectionTemplate;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 
@@ -20,17 +19,6 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 /// </summary>
 public class ToOpenEhrValueProjectionTests
 {
-    private const string TemplateId = "fhirconnect.projection.en.v1";
-    private const string ObservationArchetype = "openEHR-EHR-OBSERVATION.projection_test.v1";
-    private const string Items = "/content[" + ObservationArchetype + "]/data[at0001]/events[at0002]/data[at0003]";
-    private const string Listed = Items + "/items[at0004]";
-    private const string Declared = Items + "/items[at0005]";
-    private const string Unlisted = Items + "/items[at0006]";
-    private const string Plain = Items + "/items[at0007]";
-    private const string Formatted = Items + "/items[at0008]";
-    private const string Coded = Items + "/items[at0009]";
-    private const string Mapped = Items + "/items[at0010]";
-
     private const string Mappings = """
         - name: "listed"
           with: { fhir: "$resource.value", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0004]" }
@@ -46,6 +34,8 @@ public class ToOpenEhrValueProjectionTests
           with: { fhir: "$resource.code", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0009]" }
         - name: "mapped"
           with: { fhir: "$resource.code", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0010]" }
+        - name: "single"
+          with: { fhir: "$resource.code", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0012]" }
         - name: "setting"
           with: { fhir: "$resource.category", openehr: "$composition/context/setting" }
         """;
@@ -60,10 +50,6 @@ public class ToOpenEhrValueProjectionTests
                             "high":{"value":140,"unit":"SECRET-unit","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}],
          "note":[{"text":"SECRET **note**"}]}
         """;
-
-    private static readonly Lazy<OperationalTemplate> Parsed = new(Parse);
-
-    private static OperationalTemplate Template => Parsed.Value;
 
     [Fact]
     public void GivenAFullQuantity_WhenItsConstraintListsOnlyUnits_ThenMagnitudeAndUnitsAreBuiltAndTheUnitSystemAndDisplayAreDroppedAsLossy()
@@ -187,7 +173,7 @@ public class ToOpenEhrValueProjectionTests
     [Fact]
     public void GivenACallerContextValueWithAnUndeclaredMember_WhenConverted_ThenItIsNeitherProjectedNorReported()
     {
-        var context = InboundHarness.Context(TemplateId) with
+        var context = InboundHarness.Context(ProjectionTemplate.TemplateId) with
         {
             Language = new Rm.CodePhrase { TerminologyId = new TerminologyId { Value = "ISO_639-1" }, CodeString = "en", PreferredTerm = "English" },
         };
@@ -206,7 +192,7 @@ public class ToOpenEhrValueProjectionTests
         var converter = new CodedWithoutDefiningCode();
 
         var refused = new FhirConnectEngine(Repository(), converter, [Template])
-            .ToOpenEhr(InboundHarness.Node(Observation), TemplateId, InboundHarness.Context(TemplateId));
+            .ToOpenEhr(InboundHarness.Node(Observation), ProjectionTemplate.TemplateId, InboundHarness.Context(ProjectionTemplate.TemplateId));
 
         InboundHarness.Select(InboundHarness.Value(refused), Coded + "/value").ShouldBeEmpty();
         Issues(refused, "coded").ShouldContain(issue => issue.Code == FhirConnectIssueCodes.TemplateConstraint && issue.OpenEhrPath == Coded + "/value", InboundHarness.Describe(refused));
@@ -217,16 +203,56 @@ public class ToOpenEhrValueProjectionTests
     {
         // DV_PARAGRAPH.items is mandatory, and the builder refuses it undeclared; dropping it would only hide the gap.
         var fixture = new PlanFixture(Template);
-        var leaf = fixture.Target(Items + "/items[at0011]/value");
         var paragraph = new DvParagraph { Items = [new DvText { Value = "line", Formatting = "text/plain" }] };
 
-        fixture.Plan.Project(PlanFixture.Origin(10), leaf, paragraph, null).ShouldBeSameAs(paragraph);
-        fixture.Plan.Stage(PlanFixture.Origin(10), OpenEhrScope.Root, [new OpenEhrWrite(leaf, paragraph)]).ShouldBeFalse();
+        fixture.Plan.Stage(PlanFixture.Origin(10), OpenEhrScope.Root, [Projectable(fixture, Paragraph + "/value", paragraph)]).ShouldBeFalse();
 
-        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 10, Items + "/items[at0011]/value")]);
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 10, Paragraph + "/value")]);
+        paragraph.Items[0].Formatting.ShouldBe("text/plain");
     }
 
-    private static FhirConnectRepository Repository() => InboundHarness.Repository(TemplateId, ObservationArchetype, "Observation", Mappings);
+    [Fact]
+    public void GivenMoreCodingsThanTheDeclaredMappingsAllow_WhenConverted_ThenTheValueIsRefusedAsAdmissionRefusesItAndNoDropIsReported()
+    {
+        // Three codings make two term mappings where the template allows one; the defining coding's display would be
+        // dropped too, but nothing of a refused value is reported as kept.
+        var json = Observation.Replace(
+            "{\"system\":\"http://loinc.org\",\"code\":\"8480-6\"}",
+            "{\"system\":\"http://loinc.org\",\"code\":\"8480-6\",\"display\":\"SECRET-defining\"},{\"system\":\"http://snomed.info/sct\",\"code\":\"72313002\",\"display\":\"SECRET-third\"}",
+            StringComparison.Ordinal);
+
+        var result = InboundHarness.Run(Repository(), Template, json);
+
+        InboundHarness.Select(InboundHarness.Value(result), OneMapping + "/value").ShouldBeEmpty();
+        var refusal = Issues(result, "single").ShouldHaveSingleItem(InboundHarness.Describe(result));
+        (refusal.Code, refusal.OpenEhrPath, refusal.Message).ShouldBe(
+            (FhirConnectIssueCodes.TemplateConstraint, OneMapping + "/value", "a populated list of the value has more members than the template allows"));
+    }
+
+    [Fact]
+    public void GivenAnOverCapacityListOfManyItems_WhenStaged_ThenItIsRefusedOnItsCountAloneWithoutSpendingWorkOnItsItems()
+    {
+        var fixture = new PlanFixture(Template);
+        var target = PlanFixture.Code("SNOMED-CT", "1");
+        target.PreferredTerm = "one";
+        var coded = new DvCodedText
+        {
+            Value = "coded",
+            DefiningCode = PlanFixture.Code("local", "at1"),
+            Mappings = [.. Enumerable.Repeat(new TermMapping { Match = '=', Target = target }, 200_000)],
+        };
+        var before = fixture.Plan.Work;
+
+        fixture.Plan.Stage(PlanFixture.Origin(10), OpenEhrScope.Root, [Projectable(fixture, OneMapping + "/value", coded)]).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 10, OneMapping + "/value")]);
+        (fixture.Plan.Work - before).ShouldBeLessThan(100);
+        fixture.Plan.Stage(PlanFixture.Origin(11), OpenEhrScope.Root, [Projectable(fixture, Listed + "/value", PlanFixture.Quantity(1))]).ShouldBeTrue();
+    }
+
+    internal static OpenEhrWrite Projectable(PlanFixture fixture, string path, object value) => new(fixture.Target(path), value) { Projectable = true };
+
+    private static FhirConnectRepository Repository() => InboundHarness.Repository(ProjectionTemplate.TemplateId, ObservationArchetype, "Observation", Mappings);
 
     private static FhirConnectResult<Composition> Run() => InboundHarness.Run(Repository(), Template, Observation);
 
@@ -238,55 +264,6 @@ public class ToOpenEhrValueProjectionTests
 
     private static string?[] Drops(FhirConnectResult<Composition> result, string mapping) =>
         [.. result.Issues.Where(issue => issue.MappingName == mapping && issue.Code == FhirConnectIssueCodes.UndeclaredMember).Select(issue => issue.OpenEhrPath)];
-
-    private static OperationalTemplate Parse()
-    {
-        var declaredQuantity = "<children xsi:type=\"C_DV_QUANTITY\"><rm_type_name>DV_QUANTITY</rm_type_name>" + Occurrences(1, 1) + "<node_id></node_id>"
-            + "<list><units>mm[Hg]</units><units_system>http://unitsofmeasure.org</units_system><units_display_name>mm[Hg]</units_display_name></list></children>";
-        var formatted = Complex("DV_TEXT", string.Empty, Occurrences(1, 1), Single("formatting"));
-        var mapped = Complex("DV_CODED_TEXT", string.Empty, Occurrences(1, 1), Multiple("mappings", 0, null, Complex("TERM_MAPPING", string.Empty, Occurrences(0, null))));
-
-        var observation = Root("OBSERVATION", ObservationArchetype, Occurrences(0, null),
-            [
-                Single("data",
-                    Complex("HISTORY", "at0001", Occurrences(1, 1),
-                        Multiple("events", 0, null,
-                            Complex("EVENT", "at0002", Occurrences(0, null),
-                                Single("data",
-                                    Complex("ITEM_TREE", "at0003", Occurrences(1, 1),
-                                        Multiple("items", 0, null,
-                                            Complex("ELEMENT", "at0004", Occurrences(0, 1), Single("value", Quantity("mm[Hg]"))),
-                                            Complex("ELEMENT", "at0005", Occurrences(0, 1), Single("value", declaredQuantity)),
-                                            Complex("ELEMENT", "at0006", Occurrences(0, 1), Single("value", Quantity(null))),
-                                            Complex("ELEMENT", "at0007", Occurrences(0, 1), Single("value", Leaf("DV_TEXT"))),
-                                            Complex("ELEMENT", "at0008", Occurrences(0, 1), Single("value", formatted)),
-                                            Complex("ELEMENT", "at0009", Occurrences(0, 1), Single("value", Leaf("DV_CODED_TEXT"))),
-                                            Complex("ELEMENT", "at0010", Occurrences(0, 1), Single("value", mapped)),
-                                            Complex("ELEMENT", "at0011", Occurrences(0, 1), Single("value", Leaf("DV_PARAGRAPH")))))))))),
-            ],
-            Terms(("at0000", "Projection test"), ("at0001", "History"), ("at0002", "Any event"), ("at0003", "Tree"), ("at0004", "Listed"),
-                ("at0005", "Declared"), ("at0006", "Unlisted"), ("at0007", "Plain"), ("at0008", "Formatted"), ("at0009", "Coded"), ("at0010", "Mapped"),
-                ("at0011", "Paragraph")));
-
-        var xml = $"""
-            <?xml version="1.0" encoding="utf-8"?>
-            <template xmlns="http://schemas.openehr.org/v1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-              <language><terminology_id><value>ISO_639-1</value></terminology_id><code_string>en</code_string></language>
-              <template_id><value>{TemplateId}</value></template_id>
-              <concept>Projection report</concept>
-              <definition>
-                <rm_type_name>COMPOSITION</rm_type_name>{Occurrences(1, 1)}<node_id>at0000</node_id>
-                {Multiple("content", 0, null, observation)}
-                <archetype_id><value>openEHR-EHR-COMPOSITION.projection_report.v1</value></archetype_id>
-                {Terms(("at0000", "Projection report"))}
-              </definition>
-            </template>
-            """;
-        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
-        var template = OperationalTemplateParser.Parse(stream);
-        template.Issues.ShouldBeEmpty();
-        return template;
-    }
 
     /// <summary>The real converter, except that a coded text comes back with its term mappings and without its defining code.</summary>
     private sealed class CodedWithoutDefiningCode : IDataTypeConverter

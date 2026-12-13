@@ -20,8 +20,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// non-mutating admission API (see the 11.8 CHANGE request); a difference between the two fails closed, because the
 /// plan reports a builder rejection as fatal. Template value domains (units, code lists, ranges) are not checked here:
 /// template validation of the built composition is the final gate. Internal references inside a value's constraint
-/// are refused rather than followed. Its projection (<see cref="Project"/>) drops, before staging, exactly the members
-/// that this check would refuse only because the constraint does not declare them. Not thread-safe; one instance checks
+/// are refused rather than followed. With projection it drops, instead of refusing, exactly the members it would refuse
+/// only because the constraint does not declare them (see the projection part). Not thread-safe; one instance checks
 /// one value.
 /// </remarks>
 internal sealed partial class OpenEhrValueAdmission
@@ -33,21 +33,34 @@ internal sealed partial class OpenEhrValueAdmission
     private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, RmTypeInfo> _storageTypes = new(ReferenceEqualityComparer.Instance);
     private readonly Func<long, bool> _charge;
+    private readonly List<string>? _dropped;
 
-    private OpenEhrValueAdmission(Func<long, bool> charge)
+    private OpenEhrValueAdmission(Func<long, bool> charge, List<string>? dropped = null)
     {
         _charge = charge;
+        _dropped = dropped;
     }
 
-    /// <summary>Checks <paramref name="value"/> for the leaf <paramref name="leaf"/>.</summary>
-    /// <param name="charge">Reserves work from the plan before visiting alternatives, values, members or text.</param>
+    /// <summary>Checks <paramref name="value"/> for the leaf <paramref name="leaf"/>, projecting it when asked.</summary>
+    /// <param name="charge">Reserves work from the plan before visiting alternatives, values, members, list items, text or copies.</param>
+    /// <param name="dropped">
+    /// Null to check the value as it is. Otherwise the value is projected (DECISION p11-value-projection): each optional
+    /// member that the check would refuse only because the constraint does not declare it is dropped instead, and its
+    /// path relative to the leaf, built of RM attribute names (for example <c>units_system</c> or
+    /// <c>defining_code/preferred_term</c>), is added here. The list is only meaningful when the check succeeds.
+    /// </param>
     /// <param name="hint">The RM type hint the builder needs to choose the leaf's alternative; null when it needs none.</param>
+    /// <param name="admitted">
+    /// The value to stage: <paramref name="value"/> itself unless a member was dropped, then a copy that shares every
+    /// unchanged part (the given objects are never modified).
+    /// </param>
     /// <returns>
-    /// Null when the builder takes the value; otherwise an issue code and a fixed, value-free message. The code is
-    /// <see cref="FhirConnectIssueCodes.MappingLimit"/> when the work or nesting limit prevented the check.
+    /// Null when the builder takes the (projected) value; otherwise an issue code and a fixed, value-free message. The
+    /// code is <see cref="FhirConnectIssueCodes.MappingLimit"/> when the work or nesting limit prevented the check.
     /// </returns>
-    public static (string Code, string Message)? Check(OpenEhrTarget leaf, object value, Func<long, bool> charge, out string? hint)
+    public static (string Code, string Message)? Check(OpenEhrTarget leaf, object value, Func<long, bool> charge, List<string>? dropped, out string? hint, out object admitted)
     {
+        admitted = value;
         if (Select(leaf, value, charge, out var choice, out hint) is { } refused)
         {
             return refused;
@@ -67,12 +80,12 @@ internal sealed partial class OpenEhrValueAdmission
                 : (FhirConnectIssueCodes.TemplateConstraint, "the value is not of the type the target holds");
         }
 
-        if (new OpenEhrValueAdmission(charge).Shape(value, selected, choice.Node) is { } finding)
+        if (new OpenEhrValueAdmission(charge, dropped).Shape(value, selected, choice.Node, dropped is null ? null : string.Empty, out admitted) is { } finding)
         {
             return finding;
         }
 
-        return RmValidator.Validate(value).Count == 0 ? null : (FhirConnectIssueCodes.TemplateConstraint, "the value breaks an RM rule of its type");
+        return RmValidator.Validate(admitted).Count == 0 ? null : (FhirConnectIssueCodes.TemplateConstraint, "the value breaks an RM rule of its type");
     }
 
     /// <summary>
@@ -267,8 +280,11 @@ internal sealed partial class OpenEhrValueAdmission
             : declarations.Any(declaration => OpenEhrTarget.Upper(declaration.Existence) > 0 && declaration.Children.Count == 0)
                 && !RmTypeRegistry.TryGet(attribute.RmTypeName, out _));
 
-    private (string Code, string Message)? Shape(object value, RmValueTypeResolution selected, CObject? constraint)
+    // With projection (_dropped set), an undeclared optional member is dropped instead of refused and admitted is the
+    // value without it; path is then the member path so far (null without projection, so no path is built).
+    private (string Code, string Message)? Shape(object value, RmValueTypeResolution selected, CObject? constraint, string? path, out object admitted)
     {
+        admitted = value;
         if (!_charge(1))
         {
             return Exhausted;
@@ -294,6 +310,7 @@ internal sealed partial class OpenEhrValueAdmission
             return Constraint("a part of the value is shared between members of incompatible types");
         }
 
+        Dictionary<RmAttributeInfo, object?>? changed = null;
         foreach (var attribute in source.Attributes)
         {
             if (attribute.Get(value) is not { } member)
@@ -311,19 +328,47 @@ internal sealed partial class OpenEhrValueAdmission
                 return NotAdmitted;
             }
 
-            if (Attribute(member, selected.Logical, logical, storage, constraint) is { } finding)
+            var declarations = Declarations(constraint, logical.Name);
+            var memberPath = path is null ? null : path + logical.Name;
+            object? kept;
+            if (memberPath is not null && IsUndeclaredOptional(selected.Logical, logical, constraint, declarations))
+            {
+                Drop(memberPath);
+                kept = null;
+            }
+            else if (Attribute(member, selected.Logical, logical, storage, constraint, declarations, memberPath, out var admittedMember) is { } finding)
             {
                 return finding;
+            }
+            else
+            {
+                kept = admittedMember;
+            }
+
+            if (!ReferenceEquals(kept, member))
+            {
+                (changed ??= []).Add(attribute, kept);
             }
         }
 
         _ancestors.Remove(value);
+        if (changed is not null)
+        {
+            if (!_charge(source.Attributes.Count))
+            {
+                return Exhausted;
+            }
+
+            admitted = Copy(source, value, changed);
+        }
+
         return null;
     }
 
-    private (string Code, string Message)? Attribute(object member, RmTypeInfo owner, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? constraint)
+    private (string Code, string Message)? Attribute(
+        object member, RmTypeInfo owner, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? constraint, List<CAttribute> declarations, string? path, out object admitted)
     {
-        var declarations = Declarations(constraint, attribute.Name);
+        admitted = member;
         var candidates = Candidates(declarations);
         if (candidates.Any(candidate => candidate is ArchetypeInternalRef))
         {
@@ -343,7 +388,7 @@ internal sealed partial class OpenEhrValueAdmission
 
         if (!attribute.IsContainer)
         {
-            return Member(member, attribute, storage, candidate);
+            return Member(member, attribute, storage, candidate, path, out admitted);
         }
 
         if (attribute.ContainerType is not "List" || member is not IList list || candidate is null)
@@ -351,6 +396,7 @@ internal sealed partial class OpenEhrValueAdmission
             return NotAdmitted;
         }
 
+        // The count is checked before any item is visited, projected or copied.
         var capacity = Math.Min(OpenEhrTarget.Upper(candidate.Occurrences), attribute.CardinalityUpper ?? int.MaxValue);
         var templateCapacity = declarations
             .Where(declaration => declaration.Children.Any(child => ReferenceEquals(child, candidate)) && OpenEhrTarget.Upper(declaration.Existence) > 0)
@@ -360,6 +406,7 @@ internal sealed partial class OpenEhrValueAdmission
             return Constraint("a populated list of the value has more members than the template allows");
         }
 
+        IList? copy = null;
         for (var i = 0; i < list.Count; i++)
         {
             if (!_charge(1))
@@ -372,17 +419,36 @@ internal sealed partial class OpenEhrValueAdmission
                 return Constraint("a list of the value has a null member");
             }
 
-            if (Member(item, attribute, storage, candidate) is { } finding)
+            if (Member(item, attribute, storage, candidate, path, out var admittedItem) is { } finding)
             {
                 return finding;
             }
+
+            if (copy is null && !ReferenceEquals(admittedItem, item))
+            {
+                // Charged before the earlier items are copied over.
+                if (!_charge(i))
+                {
+                    return Exhausted;
+                }
+
+                copy = (IList)attribute.CreateContainer();
+                for (var j = 0; j < i; j++)
+                {
+                    copy.Add(list[j]);
+                }
+            }
+
+            copy?.Add(admittedItem);
         }
 
+        admitted = copy ?? member;
         return null;
     }
 
-    private (string Code, string Message)? Member(object member, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? candidate)
+    private (string Code, string Message)? Member(object member, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? candidate, string? path, out object admitted)
     {
+        admitted = member;
         if (member is string text && !_charge(PlanTextWork.AdditionalUnits(text)))
         {
             return Exhausted;
@@ -391,14 +457,13 @@ internal sealed partial class OpenEhrValueAdmission
         var typeName = candidate?.RmTypeName ?? attribute.RmTypeName;
         if (ValueTypeOf(attribute, storage, candidate) is { } valueType)
         {
-            return Shape(member, valueType, candidate);
+            return Shape(member, valueType, candidate, path is null ? null : path + "/", out admitted);
         }
 
         return IsScalarType(attribute, candidate, typeName) && attribute.ElementClrType.IsInstanceOfType(member) && storage.ElementClrType.IsInstanceOfType(member)
             ? null
             : Constraint("a populated member of the value is not of the type that the template selects");
     }
-
     // The admitted alternatives of a member: at most two are taken, which is enough to tell one from several.
     private static CObject[] Candidates(List<CAttribute> declarations) =>
         declarations

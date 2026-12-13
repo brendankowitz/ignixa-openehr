@@ -65,7 +65,7 @@ internal sealed partial class ToOpenEhrRun
         Consume(match.Element);
         if (Convert(value, hint, leaf, match.Element, origin) is { } converted)
         {
-            Stage(origin, frame.Scope, new OpenEhrWrite(leaf, converted), SourceOf(match.Element));
+            Stage(origin, frame.Scope, Converted(leaf, converted, match.Element), SourceOf(match.Element));
         }
     }
 
@@ -103,8 +103,8 @@ internal sealed partial class ToOpenEhrRun
     /// <summary>
     /// Converts <paramref name="value"/> to the RM type the leaf takes (see <see cref="ChooseType"/>). Each converter issue
     /// becomes a positioned <c>data-type</c> issue with its nested path and ledger row sanitized and its message replaced
-    /// by a fixed category; a usable lossy value is projected onto the members its template constraint declares
-    /// (<see cref="OpenEhrWritePlan.Project"/>) and returned for staging, an unmapped one is not.
+    /// by a fixed category; a usable lossy value is returned for staging, an unmapped one is not. Its caller stages it
+    /// as projectable (<see cref="OpenEhrWrite.Projectable"/>).
     /// </summary>
     private object? Convert(FhirValue value, MappingType? hint, OpenEhrTarget leaf, SourceElement source, SourceReadOrigin origin)
     {
@@ -142,9 +142,12 @@ internal sealed partial class ToOpenEhrRun
                 _source.DiagnosticPath(source), Fidelity.Unmapped, origin);
         }
 
-        // DECISION p11-value-projection: undeclared optional members go before staging, each reported as Lossy.
-        return converted is null ? null : _plan.Project(origin, leaf, converted, _source.DiagnosticPath(source));
+        return converted;
     }
+
+    // A converted value's write: admission projects it (DECISION p11-value-projection) and its issues name the source.
+    private OpenEhrWrite Converted(OpenEhrTarget leaf, object converted, SourceElement source) =>
+        new(leaf, converted) { Projectable = true, FhirPath = _source.DiagnosticPath(source) };
 
     /// <summary>
     /// The RM type a FHIR value converts to at a leaf, and the template alternative it selects. An explicit mapping
@@ -412,7 +415,7 @@ internal sealed partial class ToOpenEhrRun
         };
         if (Convert(new FhirValue(fhirType, FhirVersion.R4, JsonValue.Create(constant), null), mapping.Type, leaf, match.Element, origin) is { } converted)
         {
-            Stage(origin, frame.Scope, new OpenEhrWrite(leaf, converted), SourceOf(match.Element));
+            Stage(origin, frame.Scope, Converted(leaf, converted, match.Element), SourceOf(match.Element));
         }
     }
 

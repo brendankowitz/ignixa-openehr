@@ -85,7 +85,7 @@ internal sealed partial class ToOpenEhrRun
             if (ArchetypePath.TryParse(occurrence.Path.Text + "/time", out var path) && _plan.Resolve(path, origin with { OpenEhrPath = path.Text }) is { } leaf
                 && EffectiveTime(occurrence, leaf) is { } time)
             {
-                Stage(origin, occurrence.Scope, new OpenEhrWrite(leaf, time), occurrence.Owner);
+                Stage(origin, occurrence.Scope, new OpenEhrWrite(leaf, time) { Projectable = true }, occurrence.Owner);
             }
         }
 

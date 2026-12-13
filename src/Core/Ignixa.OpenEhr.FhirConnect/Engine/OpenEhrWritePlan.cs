@@ -23,15 +23,16 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// <b>Driving it.</b> The engine walk (11.9) resolves each mapping's absolute openEHR path with <see cref="Resolve"/>
 /// (a target absent from the template and the RM is reported once per mapping position and yields null), enters an
 /// <see cref="OpenEhrScope"/> frame for every FHIR match that drives an openEHR occurrence, and stages the values one
-/// mapping occurrence produces as one atomic group with <see cref="Stage"/>. Before staging, it passes each value it
-/// converted from FHIR through <see cref="Project"/>, which drops the optional members the target's constraint does not
-/// declare (DECISION p11-value-projection). It then calls <see cref="Build"/> once.
+/// mapping occurrence produces as one atomic group with <see cref="Stage"/>, marking each value it converted from FHIR
+/// as projectable (<see cref="OpenEhrWrite.Projectable"/>). It then calls <see cref="Build"/> once.
 /// </para>
 /// <para>
 /// <b>Preflight.</b> <see cref="Stage"/> accepts a group only if every write fits: its target takes a value, the value's
 /// type selects exactly one template alternative and its populated members are admitted (<see cref="OpenEhrValueAdmission"/>),
 /// every new occurrence fits its template and RM counts, and it does not contradict a value already staged at the same
-/// singleton or managed field (identical values merge; otherwise the first is kept). A refused group stages nothing and
+/// singleton or managed field (identical values merge; otherwise the first is kept). A projectable value is admitted
+/// without the optional members its constraint does not declare (DECISION p11-value-projection); each dropped member
+/// is reported (<c>undeclared-member</c>, Lossy) only once its group is staged. A refused group stages nothing and
 /// is reported once, positioned at its mapping and value-free, with fidelity Unmapped. Repeating template nodes are
 /// keyed by the source occurrence that owns them, so distinct source occurrences never alias; singletons are never
 /// keyed, and a singleton filled by one source occurrence refuses a competing one unless it only repeats values already
@@ -127,48 +128,6 @@ internal sealed class OpenEhrWritePlan
         }
 
         return resolution.Target;
-    }
-
-    /// <summary>
-    /// Drops, before staging, each optional RM member of a value converted from FHIR that the selected template constraint
-    /// at <paramref name="leaf"/> does not declare and the builder would refuse (DECISION p11-value-projection; see
-    /// <see cref="OpenEhrValueAdmission.Project"/>), so that the value's other members are kept. Each dropped member path
-    /// is reported once, positioned at the mapping and at its openEHR path below the leaf, with a fixed message (Lossy).
-    /// The walk is charged to the staging work budget before it is done. A construction-context field is returned as
-    /// it is: neither the builder (it copies context values without the whole-value check) nor template validation (it
-    /// checks declared attributes only) refuses its undeclared members. Caller context values never come here.
-    /// </summary>
-    /// <param name="fhirPath">The value-free FHIR path of the source value, for the issues.</param>
-    /// <returns>
-    /// The value to stage (the same instance when nothing is dropped, otherwise a projected copy); null when the work
-    /// budget ran out, which is reported once as a <c>mapping-limit</c> as <see cref="Stage"/> reports it.
-    /// </returns>
-    public object? Project(SourceReadOrigin origin, OpenEhrTarget leaf, object value, string? fhirPath)
-    {
-        ArgumentNullException.ThrowIfNull(origin);
-        ArgumentNullException.ThrowIfNull(leaf);
-        ArgumentNullException.ThrowIfNull(value);
-
-        // A spent budget refuses the later Stage silently, as it refuses any later group.
-        if (leaf.Kind != OpenEhrTargetKind.Leaf || _writesExhausted || _workExhausted)
-        {
-            return value;
-        }
-
-        var dropped = new List<string>();
-        if (OpenEhrValueAdmission.Project(leaf, value, Charge, dropped) is not { } projected)
-        {
-            Refuse(origin, leaf, FhirConnectIssueCodes.MappingLimit, WorkExhausted);
-            return null;
-        }
-
-        foreach (var member in dropped)
-        {
-            _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, fhirPath, Fidelity.Lossy, origin,
-                leaf.Path.Text + "/" + member);
-        }
-
-        return projected;
     }
 
     /// <summary>
@@ -289,6 +248,15 @@ internal sealed class OpenEhrWritePlan
             for (var node = write.Node; node.Parent is not null; node = node.Parent)
             {
                 node.AddLive(1);
+            }
+        }
+
+        // A projection's drops are reported only now that its group is staged; a refused group reports only its refusal.
+        foreach (var write in staged)
+        {
+            foreach (var path in write.Dropped)
+            {
+                _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, write.Write.FhirPath, Fidelity.Lossy, origin, path);
             }
         }
 
@@ -504,7 +472,8 @@ internal sealed class OpenEhrWritePlan
             leaf = resolved;
         }
 
-        if (OpenEhrValueAdmission.Check(leaf, write.Value, Charge, out var hint) is { } refused)
+        var dropped = write.Projectable ? new List<string>() : null;
+        if (OpenEhrValueAdmission.Check(leaf, write.Value, Charge, dropped, out var hint, out var admitted) is { } refused)
         {
             failure = refused;
             return null;
@@ -523,7 +492,11 @@ internal sealed class OpenEhrWritePlan
         // The leaf's own node-id predicate selects its template alternative; replay must send it too.
         var attribute = leaf.LeafAttribute!.Name;
         var selector = leaf.Path.Segments[^1].NodeId is { } nodeId ? $"{attribute}[{nodeId.Value}]" : attribute;
-        return new Staged(write, attribute) { Route = route, Keys = keys, Owners = owners, Selector = selector, Hint = hint };
+        return new Staged(ReferenceEquals(admitted, write.Value) ? write : write with { Value = admitted }, attribute)
+        {
+            Route = route, Keys = keys, Owners = owners, Selector = selector, Hint = hint,
+            Dropped = dropped is null ? [] : [.. dropped.Select(member => leaf.Path.Text + "/" + member)],
+        };
     }
 
     // Charges planning work before it is done; past MaxWork nothing is charged and the write is refused with mapping-limit.
@@ -1147,6 +1120,9 @@ internal sealed class OpenEhrWritePlan
         public string Attribute { get; } = attribute;
 
         public string? Selector { get; init; }
+
+        /// <summary>The openEHR paths of the members a projection dropped from the value, reported once the group is staged.</summary>
+        public string[] Dropped { get; init; } = [];
 
         /// <summary>For a managed context field when the template declares no context node: the owner of the RM context.</summary>
         public OpenEhrScope? RmContextOwner { get; init; }

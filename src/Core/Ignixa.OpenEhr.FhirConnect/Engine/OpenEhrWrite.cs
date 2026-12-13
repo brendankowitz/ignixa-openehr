@@ -14,4 +14,14 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// A whole RM value, typically from the data-type converter. The plan keeps the reference until the build, which copies
 /// it; keep it unchanged until then.
 /// </param>
-internal sealed record OpenEhrWrite(OpenEhrTarget Target, object Value);
+internal sealed record OpenEhrWrite(OpenEhrTarget Target, object Value)
+{
+    /// <summary>
+    /// Whether the value was converted from FHIR in this conversion, so that admission projects it onto the members its
+    /// template constraint declares (DECISION p11-value-projection). Caller and manual values are never projected.
+    /// </summary>
+    public bool Projectable { get; init; }
+
+    /// <summary>The value-free FHIR path of the source value, for the issues of its projection.</summary>
+    public string? FhirPath { get; init; }
+}

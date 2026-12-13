@@ -11,77 +11,97 @@ using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.PlanFixture;
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 
 /// <summary>
-/// The plan's projection of a converted value (DECISION p11-value-projection): a copy without the undeclared optional
-/// members, the converted objects untouched, the walk charged to the staging work budget before it is done.
+/// The plan's projection of a projectable write (DECISION p11-value-projection): it is admitted without the undeclared
+/// optional members, the converted objects stay untouched, the walk is the admission walk (charged to the staging work
+/// budget before it is done), and each drop is reported only once its group is staged.
 /// </summary>
 public class OpenEhrPlanProjectionTests
 {
     [Fact]
-    public void GivenAQuantityWithAnUndeclaredUnitSystem_WhenProjected_ThenACopyWithoutItIsChargedReportedAndStaged()
+    public void GivenAQuantityWithAnUndeclaredUnitSystem_WhenStagedAsProjectable_ThenACopyWithoutItIsBuiltAndTheDropIsReported()
     {
         var fixture = new PlanFixture();
-        var leaf = fixture.Target(PlanTemplate.Reading + "/value");
+        var scope = fixture.Event(0);
+        fixture.StageEvent(scope);
         var converted = new DvQuantity { Magnitude = 120, Units = "mm[Hg]", UnitsSystem = "http://unitsofmeasure.org" };
-        var before = fixture.Plan.Work;
 
-        var projected = fixture.Plan.Project(Origin(10), leaf, converted, "Observation.valueQuantity").ShouldBeOfType<DvQuantity>();
+        fixture.Plan.Stage(Origin(10), scope, [Projectable(fixture, PlanTemplate.Reading + "/value", converted, "Observation.valueQuantity")]).ShouldBeTrue();
 
-        projected.ShouldNotBeSameAs(converted);
-        (projected.Magnitude, projected.Units, projected.UnitsSystem).ShouldBe((120d, "mm[Hg]", (string?)null));
         converted.UnitsSystem.ShouldBe("http://unitsofmeasure.org");
-        (fixture.Plan.Work - before).ShouldBeGreaterThan(0);
         var issue = fixture.Diagnostics.Issues.ShouldHaveSingleItem();
         (issue.Code, issue.Severity, issue.Line, issue.MappingName, issue.FhirPath, issue.OpenEhrPath).ShouldBe(
             (FhirConnectIssueCodes.UndeclaredMember, FhirConnectIssueSeverity.Warning, 10, "mapping", "Observation.valueQuantity", PlanTemplate.Reading + "/value/units_system"));
         fixture.Diagnostics.Fidelity.ShouldBe(Fidelity.Lossy);
-        fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [new OpenEhrWrite(leaf, projected)]).ShouldBeTrue();
+        var built = Select(fixture.Build(), PlanTemplate.Reading + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvQuantity>();
+        (built.Magnitude, built.Units, built.UnitsSystem).ShouldBe((120d, "mm[Hg]", (string?)null));
     }
 
     [Fact]
-    public void GivenAValueWithNothingUndeclared_WhenProjected_ThenTheSameInstanceIsReturnedWithoutAnIssue()
+    public void GivenTheSameValueNotProjectable_WhenStaged_ThenItIsRefusedAsBefore()
     {
         var fixture = new PlanFixture();
-        var converted = Quantity(120);
+        var value = new DvQuantity { Magnitude = 120, Units = "mm[Hg]", UnitsSystem = "http://unitsofmeasure.org" };
 
-        fixture.Plan.Project(Origin(10), fixture.Target(PlanTemplate.Reading + "/value"), converted, null).ShouldBeSameAs(converted);
+        fixture.Stage(10, (PlanTemplate.Reading, value)).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 10, PlanTemplate.Reading)]);
+    }
+
+    [Fact]
+    public void GivenAProjectableValueWithNothingUndeclared_WhenStaged_ThenNoIssueIsReported()
+    {
+        var fixture = new PlanFixture();
+
+        fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [Projectable(fixture, PlanTemplate.Reading + "/value", Quantity(120))]).ShouldBeTrue();
 
         fixture.Diagnostics.Issues.ShouldBeEmpty();
     }
 
     [Fact]
-    public void GivenAConstructionContextField_WhenProjected_ThenItIsReturnedUnchanged()
+    public void GivenAProjectableConstructionContextField_WhenStaged_ThenItIsKeptAsItIs()
     {
         var fixture = new PlanFixture();
         var setting = Coded("other care", "openehr", "238");
         setting.DefiningCode!.PreferredTerm = "other care";
 
-        fixture.Plan.Project(Origin(10), fixture.Target("/context/setting"), setting, null).ShouldBeSameAs(setting);
+        fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [Projectable(fixture, "/context/setting", setting)]).ShouldBeTrue();
 
-        setting.DefiningCode.PreferredTerm.ShouldBe("other care");
+        fixture.Build().Context!.Setting!.DefiningCode!.PreferredTerm.ShouldBe("other care");
         fixture.Diagnostics.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenADropInAGroupThatIsRefused_WhenStaged_ThenOnlyTheRefusalIsReported()
+    {
+        // The first write projects; the second is refused, so the group stages nothing and reports no kept member.
+        var fixture = new PlanFixture();
+        var projected = Projectable(fixture, PlanTemplate.Reading + "/value", new DvQuantity { Magnitude = 1, Units = "mm[Hg]", UnitsSystem = "http://unitsofmeasure.org" });
+        var refused = new OpenEhrWrite(fixture.Target(PlanTemplate.Taken), Text("not a time"));
+
+        fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [projected, refused]).ShouldBeFalse();
+
+        fixture.Issues().ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.TemplateConstraint);
     }
 
     [Fact]
     public void GivenAListLongerThanTheWorkBudget_WhenProjected_ThenItIsRefusedWithOneMappingLimitAndTheBudgetStaysSpent()
     {
-        // The Note's DV_TEXT declares its mappings but not a mapping's target, so every one of the repeated items is
-        // walked (and its target's preferred term dropped) until the staging budget runs out.
+        // The Note's DV_TEXT declares its mappings (without a count) but not a mapping's target, so every one of the
+        // repeated items is walked until the staging budget runs out.
         var fixture = new PlanFixture(PlanTemplate.BoundedTemplate);
-        var leaf = fixture.Target(PlanTemplate.BoundedNote + "/value");
         var target = Code("SNOMED-CT", "1");
         target.PreferredTerm = "one";
-        var mapping = new TermMapping { Match = '=', Target = target };
-        var text = new DvText { Value = "note", Mappings = [.. Enumerable.Repeat(mapping, 200_000)] };
+        var text = new DvText { Value = "note", Mappings = [.. Enumerable.Repeat(new TermMapping { Match = '=', Target = target }, 200_000)] };
 
-        fixture.Plan.Project(Origin(10), leaf, text, null).ShouldBeNull();
+        fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [Projectable(fixture, PlanTemplate.BoundedNote + "/value", text)]).ShouldBeFalse();
 
         fixture.Plan.Work.ShouldBeLessThanOrEqualTo(OpenEhrWritePlan.MaxWork);
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, PlanTemplate.BoundedNote + "/value")]);
         target.PreferredTerm.ShouldBe("one");
-
-        var later = Quantity(1);
-        fixture.Plan.Project(Origin(11), leaf, later, null).ShouldBeSameAs(later);
         fixture.Stage(12, (PlanTemplate.BoundedNote, Text("later"))).ShouldBeFalse();
         fixture.Issues().ShouldHaveSingleItem();
     }
+
+    private static OpenEhrWrite Projectable(PlanFixture fixture, string path, object value, string? fhirPath = null) =>
+        new(fixture.Target(path), value) { Projectable = true, FhirPath = fhirPath };
 }
