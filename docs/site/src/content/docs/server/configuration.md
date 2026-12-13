@@ -5,7 +5,7 @@ description: Every setting of the Ignixa openEHR server, with defaults and range
 
 The server reads its settings from the `OpenEhr` section of the ASP.NET Core configuration (`appsettings.json`,
 environment variables, the command line) and validates them at host start: an invalid value fails startup with an
-`OptionsValidationException`. The `Storage`, `Application` and `Api:Aql` sections are read key by key, so an unknown key
+`OptionsValidationException`. The `Storage`, `Application`, `Api:Aql` and `Api:Compatibility` sections are read key by key, so an unknown key
 fails too, and their errors name the key, never the value. Environment variables use double underscores, for
 example `OpenEhr__Storage__Provider=SqlServer`. The [Api reference](/ignixa-openehr/reference/api/#configuration) has the
 validation rules of every key.
@@ -74,9 +74,11 @@ to the catalog.
 | `Api:MaxJsonBodyBytes` | 10485760 (10 MiB) | 1 to 104,857,600 | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution, AQL `POST`), or the server's request body limit if that is lower; over it, 413. |
 | `Api:Aql:Enabled` | `false` | `true` or `false` | Maps the `/query/aql` endpoints; see [AQL queries](/ignixa-openehr/server/rest-api/#aql-queries). |
 | `Api:Aql:MaxQueryLength`, `MaxQueryParameters`, `MaxQueryParameterValueLength` | 16384, 64, 4096 | | The AQL request bounds; see [AQL limits](/ignixa-openehr/server/rest-api/#aql-limits). |
+| `Api:Compatibility:EmbedEhrStatusInEhr` | `false` | `true` or `false` | Interoperability testing only, not for production. When `true`, EHR answers carry the current EHR_STATUS as `ehr_status` instead of the OBJECT_REF; see [Deviations from the specification](/ignixa-openehr/server/rest-api/#deviations-from-the-specification). |
 
 `OpenEhr:Api:Aql` is read key by key, like `Application` and `Storage`: an unknown key or a value on `Aql` itself fails
-startup.
+startup. `OpenEhr:Api:Compatibility` is read the same way: a bad value, an unknown key, child keys under the setting or a
+non-empty value on `Compatibility` itself fails startup naming the key, never the value.
 
 ## Tenancy and authentication
 

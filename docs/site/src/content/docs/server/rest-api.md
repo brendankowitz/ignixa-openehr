@@ -105,7 +105,13 @@ The EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION endpoints exchange canonical J
 - **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body (413 over
   `OpenEhr:Api:MaxJsonBodyBytes`); the first that fails is the answer, before anything reaches the Application.
 - **EHR create.** The body is an optional EHR_STATUS (none: the default status). 201 with `Location` `ehr/{ehr_id}` and
-  the EHR id as `ETag`. `GET /ehr` by subject needs both `subject_id` and `subject_namespace`, once each and not empty.
+  the EHR id as `ETag`. A supplied EHR_STATUS without `subject` is 400 with the fixed message
+  `EHR_STATUS.subject is mandatory.` and nothing is committed, on `POST /ehr`, `PUT /ehr/{ehr_id}`,
+  `PUT /ehr/{ehr_id}/ehr_status` and an EHR_STATUS version of a contribution (prefixed `versions[i]: `); an absent body
+  still gets the default status. See [EHR_STATUS subject](/ignixa-openehr/reference/application/#ehr_status-subject).
+  The EHR resource carries `ehr_status` as an OBJECT_REF; the opt-in `Api:Compatibility:EmbedEhrStatusInEhr` embeds the
+  current EHR_STATUS instead (see [Deviations](#deviations-from-the-specification)).
+  `GET /ehr` by subject needs both `subject_id` and `subject_namespace`, once each and not empty.
 - **Reads** answer 200 with the resource. Reading a deleted composition by `/composition/{uid_based_id}` is 204 with no
   body; through `versioned_composition` a deleted version is 200, with lifecycle state 523 and no `data`.
 - **Updates** (`PUT` EHR_STATUS and COMPOSITION) need `If-Match`. They answer 204 (`return=minimal`, the default) or 200
@@ -323,6 +329,7 @@ gives the reasons.
 | Representations | Only canonical JSON on the EHR API. Canonical XML, `application/openehr.wt.flat+json` and `application/openehr.wt.structured+json` are 406 for `Accept` and 415 for a request body. |
 | Template list | The optional `template_id`, `concept`, `version`, `offset` and `fetch` parameters are ignored, and every stored template is returned, not only the latest version of each. |
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
+| EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
 | `openehr-audit-details` | `committer.external_ref.id` must be a `HIER_OBJECT_ID`; any other `OBJECT_ID` subtype is 400. |
 | Malformed identifiers | A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists only 200 and 404. |
 | Tags and directory | `openehr-item-tag` and `openehr-version-item-tag` are ignored; `/tags` and `/directory` are not mapped. |
