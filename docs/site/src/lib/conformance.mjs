@@ -283,6 +283,24 @@ const suiteOf = (testId) => testId.split('/', 1)[0];
  */
 export const CONFIGURED_SUITE_IDS = Object.freeze(['I_DEFINITION_ADL14', 'I_EHR_SERVICE', 'I_EHR_STATUS', 'I_EHR_COMPOSITION', 'I_EHR_CONTRIBUTION']);
 
+/** Maps each listed test id to the exception that lists it; a test listed twice is an error (named_exceptions.py). */
+function listOwners(namedExceptions) {
+  const owners = new Map();
+  for (const exception of namedExceptions) {
+    for (const testId of exception.tests) {
+      if (owners.has(testId)) fail(`test ${show(testId)} is listed in both ${owners.get(testId).id} and ${exception.id}`);
+      owners.set(testId, exception);
+    }
+  }
+  return owners;
+}
+
+/** The exception that classifies the test: the approved one that lists it, never a pending one. */
+const classifierOf = (owners, testId) => {
+  const owner = owners.get(testId);
+  return owner !== undefined && !owner.pending ? owner : null;
+};
+
 /**
  * Cross-checks the named exceptions against the executed tests with the runner's outcome rules (test/conformance,
  * report.py): each test is listed by at most one exception; only an approved exception classifies its tests, so a test
@@ -291,14 +309,7 @@ export const CONFIGURED_SUITE_IDS = Object.freeze(['I_DEFINITION_ADL14', 'I_EHR_
  * A listed test must belong to a configured suite, and must have run unless its suite did not run at all (a partial
  * `--suite` run).
  */
-function checkNamedExceptions(namedExceptions, suites) {
-  const owners = new Map();
-  for (const exception of namedExceptions) {
-    for (const testId of exception.tests) {
-      if (owners.has(testId)) fail(`test ${show(testId)} is listed in both ${owners.get(testId).id} and ${exception.id}`);
-      owners.set(testId, exception);
-    }
-  }
+function checkNamedExceptions(owners, suites) {
   const tests = new Map(suites.flatMap((suite) => suite.tests.map((test) => [test.id, test])));
   const suitesRun = new Set(suites.map((suite) => suite.id));
   for (const [testId, exception] of owners) {
@@ -314,12 +325,12 @@ function checkNamedExceptions(namedExceptions, suites) {
     }
   }
   for (const test of tests.values()) {
-    const owner = owners.get(test.id);
-    const classifiedBy = owner !== undefined && !owner.pending ? owner.id : null;
+    const owner = classifierOf(owners, test.id);
+    const classifiedBy = owner === null ? null : owner.id;
     if (test.exceptionId !== classifiedBy) {
       fail(`test ${show(test.id)} has exceptionId ${show(test.exceptionId)}, expected ${show(classifiedBy)}`);
     }
-    const allowed = classifiedBy === null ? ['pass', 'fail'] : owner.staleTests.includes(test.id) ? ['pass'] : ['named-exception', 'skip'];
+    const allowed = owner === null ? ['pass', 'fail'] : owner.staleTests.includes(test.id) ? ['pass'] : ['named-exception', 'skip'];
     if (!allowed.includes(test.outcome)) {
       fail(`test ${show(test.id)} has outcome ${show(test.outcome)}, but with exceptionId ${show(classifiedBy)} it must be one of ${allowed.map(show).join(', ')}`);
     }
@@ -354,7 +365,8 @@ const DIRTY_SUFFIX = '-dirty';
 /**
  * A variant run, checked against the primary run as the runner builds it: both server builds clean and the same commit,
  * the same CNF repository, commit and profile, and `differingTests` a list of genuine, unique deltas whose `primary`
- * side is the primary run's outcome (null when the test did not run there). The variant has no per-test list, so its
+ * side is the primary run's outcome (null when the test did not run there) and whose `variant` outcome obeys the same
+ * ownership rule as a primary test (only an approved exception classifies a test). The variant has no per-test list, so its
  * summary must equal the primary run's outcomes with every delta applied.
  */
 function readVariant(value, index, primary) {
@@ -394,6 +406,15 @@ function readVariant(value, index, primary) {
     const primaryOutcome = primary.outcomes.get(test.id) ?? null;
     if (test.primary !== primaryOutcome) {
       fail(`${at}.primary is ${show(test.primary)} but the primary run's outcome is ${show(primaryOutcome)}`);
+    }
+    if (test.variant !== null) {
+      // The runner applies the same exception list to both runs: only an approved exception classifies a test. The
+      // report records staleTests for the primary run only, so a listed test may also pass here (stale in this run).
+      const owner = classifierOf(primary.owners, test.id);
+      const allowed = owner === null ? ['pass', 'fail'] : ['pass', 'named-exception', 'skip'];
+      if (!allowed.includes(test.variant)) {
+        fail(`${at}.variant is ${show(test.variant)}, but test ${show(test.id)} ${owner === null ? 'has no approved named exception' : `is listed by ${owner.id}`}, so it must be one of ${allowed.map(show).join(', ')}`);
+      }
     }
     if (test.variant === null) outcomes.delete(test.id);
     else outcomes.set(test.id, test.variant);
@@ -447,13 +468,14 @@ export function summarizeReport(report) {
   const suites = requireArray(report.suites, 'suites').map(readSuite);
   requireUnique(suites.map((s) => s.id), 'suite id');
   requireUnique(suites.flatMap((s) => s.tests.map((t) => t.id)), 'test id');
-  checkNamedExceptions(namedExceptions, suites);
+  const owners = listOwners(namedExceptions);
+  checkNamedExceptions(owners, suites);
   const summary = readSummary(report.summary, 'summary');
   requireSameSummary(summary, addSummaries(suites.map((s) => s.summary)), 'summary', 'sum over suites');
   const runnerChecks = readRunnerChecks(report.runnerChecks, 'runnerChecks');
 
   const configuration = configurationRows(cnf, server);
-  const primary = { cnf, server, configuration, outcomes: new Map(suites.flatMap((s) => s.tests.map((t) => [t.id, t.outcome]))) };
+  const primary = { cnf, server, configuration, owners, outcomes: new Map(suites.flatMap((s) => s.tests.map((t) => [t.id, t.outcome]))) };
   const variants = optional(report.variants, requireArray, 'variants')?.map((v, i) => readVariant(v, i, primary)) ?? [];
 
   return {

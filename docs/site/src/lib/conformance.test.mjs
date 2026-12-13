@@ -515,6 +515,47 @@ describe('summarizeReport checks each variant against the primary run', () => {
     }, /variants\[0\]\.summary\.passed is 137 but the primary outcomes with differingTests applied is 136/);
   });
 
+  describe('against the approved exceptions that own the tests', () => {
+    const KEYS = { pass: 'passed', fail: 'failed', 'named-exception': 'namedExceptions', skip: 'skipped' };
+    // Records `id` as differing in the variant, and moves the variant summary the same way.
+    const vary = (r, id, variant) => {
+      const primary = findTest(r, id).outcome;
+      const v = r.variants[0];
+      v.identicalOutcomes = false;
+      v.differingTests = [{ id, primary, variant }];
+      v.summary[KEYS[primary]] -= 1;
+      v.summary[KEYS[variant]] += 1;
+    };
+    const ownedId = (r) => findException(r, 'NE-005').tests[0];
+
+    it('rejects a named exception, or a skip, for a test that no exception lists', () => {
+      rejects((r) => vary(r, passingId(r), 'named-exception'), /variants\[0\]\.differingTests\[0\]\.variant is "named-exception".*must be one of "pass", "fail"/);
+      rejects((r) => vary(r, passingId(r), 'skip'), /variants\[0\]\.differingTests\[0\]\.variant is "skip".*must be one of "pass", "fail"/);
+    });
+
+    it('rejects a named exception for a test that only a pending exception lists', () => {
+      rejects((r) => {
+        const ne005 = findException(r, 'NE-005');
+        Object.assign(ne005, { approval: 'proposed', pending: true });
+        Object.assign(findTest(r, ne005.tests[0]), { outcome: 'fail', exceptionId: null });
+        recount(r);
+        r.variants[0].summary = { ...r.summary };
+        vary(r, ne005.tests[0], 'named-exception');
+      }, /variants\[0\]\.differingTests\[0\]\.variant is "named-exception".*must be one of "pass", "fail"/);
+    });
+
+    it('rejects a fail for a test that an approved exception lists', () => {
+      rejects((r) => vary(r, ownedId(r), 'fail'), /variants\[0\]\.differingTests\[0\]\.variant is "fail".*must be one of/);
+    });
+
+    it('accepts a skip for a listed test, and a fail for an unlisted one', () => {
+      const withSkip = summarizeReport(mutated((r) => vary(r, ownedId(r), 'skip')));
+      assert.equal(withSkip.variants[0].differingTests[0].variant, 'skip');
+      assert.deepEqual(withSkip.problems, []);
+      assert.doesNotThrow(() => summarizeReport(mutated((r) => vary(r, passingId(r), 'fail'))));
+    });
+  });
+
   it('accepts a variant in which a test did not run', () => {
     const summary = summarizeReport(
       mutated((r) => {
