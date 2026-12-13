@@ -461,8 +461,10 @@ public sealed class ContributionEndpointsTests
         }
     }
 
+    // contribution_create lists 201, 400, 404 and 409 but no 422, so content that is not acceptable is 400, still with
+    // the content message and each error prefixed with its version.
     [Fact]
-    public async Task GivenACompositionWhoseTemplateTheTenantHasNot_WhenPosted_Then422WithTheVersionLabel()
+    public async Task GivenACompositionWhoseTemplateTheTenantHasNot_WhenPosted_Then400WithTheContentMessageAndTheVersionLabel()
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
@@ -470,9 +472,29 @@ public sealed class ContributionEndpointsTests
 
         using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)]));
 
-        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(422);
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
         message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
         errors.ShouldBe(["versions[0]: /archetype_details/template_id: The composition's template is not known."]);
+        response.Headers.ETag.ShouldBeNull();
+        response.Headers.Location.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenACompositionThatBreaksAnRmRule_WhenPosted_Then400WithTheContentMessageAndNothingIsCommitted()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string composition = """{"_type":"COMPOSITION","archetype_node_id":"openEHR-EHR-COMPOSITION.minimal.v1"}""";
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([Contributions.Create(composition)], uid: ContributionUid));
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}");
+
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
+        errors.ShouldNotBeEmpty();
+        errors.ShouldAllBe(error => error.StartsWith("versions[0]: /", StringComparison.Ordinal));
+        read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
     [Fact]
