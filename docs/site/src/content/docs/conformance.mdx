@@ -7,12 +7,15 @@ import ConformanceReport from '../../components/ConformanceReport.astro';
 
 Conformance is measured, not claimed. The server is tested with the official openEHR conformance (CNF) suites, the
 Robot Framework tests in [`openEHR/specifications-CNF`](https://github.com/openEHR/specifications-CNF), against the
-**CORE** profile. The runner, `test/conformance/run_cnf.py`, starts the server, runs the suites, checks that tenant 0 is
-unreachable and that each suite file stayed on its own tenant, and writes the report this page renders.
+**CORE** profile. The runner, `test/conformance/run_cnf.py`, starts the server, runs the suites with a tenant per suite
+file, and writes the report this page renders. It also checks that tenant 0 is unreachable and, from the requests the
+suites logged against the server, that no suite file sent a request to another tenant. Suite files that logged no
+request and passed no test are listed in that check's detail.
 
 A failing test that is expected is recorded as a **named exception**, with a category, a reason and a reference, for
-example a documented deviation from the specification or a defect in the upstream test. Any other failing test counts as
-a failure. This page is built from
+example a documented deviation from the specification or a defect in the upstream test. Only an approved exception
+classifies its tests: while an exception is pending approval, its failing tests still count as failures. Any other
+failing test counts as a failure. This page is built from
 [`docs/conformance-report.json`](https://github.com/brendankowitz/ignixa-openehr/blob/main/docs/conformance-report.json);
 the same results are in
 [`docs/conformance-report.md`](https://github.com/brendankowitz/ignixa-openehr/blob/main/docs/conformance-report.md).
