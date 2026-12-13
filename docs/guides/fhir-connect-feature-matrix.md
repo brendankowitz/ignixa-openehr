@@ -550,7 +550,7 @@ The plan's issues share the source reader's list of 256 and its fidelity. The fi
 ### Known gaps
 
 - Multi-alternative `EVENT_CONTEXT` selections and overlapping managed selections are refused until Templates provides branch-specific validation (F114).
-- An ELEMENT's `null_flavour` (for a FHIR `dataAbsentReason`) is refused by the composition builder unless the template declares it, so it is reported (`null-flavour`) and omitted (D2 test; Paths CHANGE requested).
+- Paths now admits an undeclared, unprohibited terminal `ELEMENT.null_flavour`, given as a whole `DV_CODED_TEXT` (p7k): its code is checked against the 4 openEHR null flavours (253 unknown, 271 no information, 272 masked, 273 not applicable), and it is exclusive with `value`. The plan's target resolution still refuses such an undeclared `null_flavour`, so it is reported (`null-flavour`) and omitted; the D2 test now pins the builder admitting it.
 - A whole value with a member the template does not admit (for example a `DV_QUANTITY` carrying `units_system` where the template lists none) is refused, not projected onto its admitted members.
 - A value outside its template domain fails the whole build at the final gate rather than being omitted alone (Templates CHANGE requested for a per-value check).
 - A history's `origin` and an event's time are not inferred: a mapping, or an engine adapter, must supply them.

@@ -488,11 +488,12 @@ public class OpenEhrWritePlanTests
     }
 
     /// <summary>
-    /// Guard for DECISION D2 (null_flavour: test first). The builder refuses an ELEMENT's <c>null_flavour</c> the template
-    /// does not declare, so the plan reports it (above); this pins the builder behaviour that CHANGE request asks to lift.
+    /// Guard for DECISION D2 (null_flavour: test first). Since Paths p7k the builder admits an ELEMENT's whole
+    /// DV_CODED_TEXT <c>null_flavour</c> that the template neither declares nor prohibits; the plan still reports the
+    /// target as unplaceable (above), so this pins the builder behaviour a later plan change would build on.
     /// </summary>
     [Fact]
-    public void GivenUndeclaredNullFlavour_WhenWrittenThroughTheBuilder_ThenTheBuilderRefusesIt()
+    public void GivenUndeclaredNullFlavour_WhenWrittenThroughTheBuilder_ThenTheBuilderAdmitsIt()
     {
         var builder = new CompositionBuilder(PlanTemplate.Template, Context());
         var history = builder.Bind(Path(PlanTemplate.History));
@@ -504,8 +505,11 @@ public class OpenEhrWritePlanTests
 
         var result = builder.Finalize();
 
-        result.Composition.ShouldBeNull();
-        result.Issues.ShouldHaveSingleItem().Path.ShouldEndWith("/null_flavour");
+        result.Issues.ShouldBeEmpty();
+        var element = Select(result.Composition.ShouldNotBeNull(), PlanTemplate.Taken).ShouldHaveSingleItem().ShouldBeOfType<Element>();
+        element.Value.ShouldBeNull();
+        element.NullFlavour.ShouldNotBeNull().DefiningCode.ShouldNotBeNull().CodeString.ShouldBe("253");
+        element.NullFlavour.DefiningCode!.TerminologyId!.Value.ShouldBe("openehr");
     }
 
     [Fact]
