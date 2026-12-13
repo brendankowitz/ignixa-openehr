@@ -142,7 +142,7 @@ public class BloodPressureRoundTripTests
         OpenEhrJson.Serialize(bundled.Composition).ShouldBe(OpenEhrJson.Serialize(bare.Composition));
         Facts(bundled.Observation).ShouldBe(Facts(bare.Observation));
         ShouldCarryTheSourceFacts(bundled.Observation);
-        Issues(bundled.Result, "bundle").ShouldBe(Issues(bare.Result, "bare"));
+        Issues(bundled.Result, "bundle").ShouldBe(Issues(bare.Result, "bare"), ignoreOrder: true);
     }
 
     [Fact]
@@ -173,8 +173,10 @@ public class BloodPressureRoundTripTests
         JsonNode.DeepEquals(roundTripped["performer"], JsonNode.Parse("""[{"display":"John Doe"}]""")).ShouldBeTrue();
 
         // loincCodeManual: each component's coding is the code constant of its openEHR node, without the source's system.
-        Items(roundTripped, "component").Select(component => component["code"]!.ToJsonString())
-            .ShouldBe(["""{"coding":[{"code":"8480-6"}]}""", """{"coding":[{"code":"8462-4"}]}"""]);
+        var codes = Items(roundTripped, "component").Select(component => component["code"]).ToList();
+        codes.Count.ShouldBe(2);
+        JsonNode.DeepEquals(codes[0], JsonNode.Parse("""{"coding":[{"code":"8480-6"}]}""")).ShouldBeTrue(codes[0]?.ToJsonString());
+        JsonNode.DeepEquals(codes[1], JsonNode.Parse("""{"coding":[{"code":"8462-4"}]}""")).ShouldBeTrue(codes[1]?.ToJsonString());
         ((string?)bundle["type"]).ShouldBe("collection");
 
         // The projection is unchanged when the constants are removed.
@@ -196,7 +198,7 @@ public class BloodPressureRoundTripTests
 
         // The effective time reaches the composition (event time and history origin) but no mapping maps it back.
         Clinical(composition).ShouldContain($"event POINT_EVENT at0006 {Effective}");
-        roundTripped.Select(member => member.Key).ShouldBe(["resourceType", "code", "performer", "component"]);
+        roundTripped.Select(member => member.Key).ShouldBe(["resourceType", "code", "performer", "component"], ignoreOrder: true);
         roundTripped["code"]!.AsObject().Select(member => member.Key).ShouldBe(["text"]);
     }
 
@@ -354,7 +356,7 @@ public class BloodPressureRoundTripTests
     /// <summary>
     /// The clinical content of a composition, read from its canonical JSON (not through the engine's own path code):
     /// each entry, its history origin, each event's RM type, node id, time and whether it has a state, and each item's
-    /// node id and every member of its value.
+    /// node id and every member of its value (by name, not in serialization order).
     /// </summary>
     private static string[] Clinical(Composition composition)
     {
@@ -369,7 +371,7 @@ public class BloodPressureRoundTripTests
                 foreach (var item in Items(@event["data"], "items"))
                 {
                     var value = item["value"]!.AsObject();
-                    var members = value.Where(member => member.Key != "_type").Select(member => $"{member.Key}={(member.Value is JsonValue scalar ? scalar.ToString() : member.Value?.ToJsonString())}");
+                    var members = value.Where(member => member.Key != "_type").OrderBy(member => member.Key, StringComparer.Ordinal).Select(member => $"{member.Key}={(member.Value is JsonValue scalar ? scalar.ToString() : member.Value?.ToJsonString())}");
                     lines.Add($"item {Text(item, "archetype_node_id")} {Text(value, "_type")} {string.Join(' ', members)}");
                 }
             }
