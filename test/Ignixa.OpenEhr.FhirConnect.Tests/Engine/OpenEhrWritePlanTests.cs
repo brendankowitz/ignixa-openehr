@@ -28,7 +28,7 @@ public class OpenEhrWritePlanTests
     [InlineData(true)]
     public void GivenManagedOnlyContextMissingASelectedRequirement_WhenBuilt_ThenItsProducersAreDropped(bool merge)
     {
-        var fixture = new PlanFixture(ContextAlternatives());
+        var fixture = new PlanFixture(ContextTemplate());
         const string start = "/context[at0001]/start_time";
         const string missing = "/context[at0001]/other_context";
         fixture.Stage(10, (start, Time("2025-01-01T00:00:00Z"))).ShouldBeTrue();
@@ -37,24 +37,36 @@ public class OpenEhrWritePlanTests
             fixture.Stage(11, (start, Time("2025-01-01T00:00:00Z")), ("/composer", new PartyIdentified { Name = "Lab" })).ShouldBeTrue();
         }
 
-        var composition = fixture.Build();
-
-        composition.Context!.StartTime!.Value.ShouldBe("2024-01-02T03:04:05Z");
-        composition.Composer.ShouldBeOfType<PartySelf>();
-        fixture.Issues().ShouldBe(merge
+        // After the groups are dropped, the caller's context still cannot meet this single branch's requirement.
+        fixture.Plan.Build(Context(), CancellationToken.None).ShouldBeNull();
+        fixture.Issues().Where(issue => issue.Line > 0).ShouldBe(merge
             ? [(FhirConnectIssueCodes.TemplateConstraint, 10, missing), (FhirConnectIssueCodes.TemplateConstraint, 11, missing)]
             : [(FhirConnectIssueCodes.TemplateConstraint, 10, missing)]);
     }
 
     [Fact]
-    public void GivenContextAlternativesConstrainingAManagedValue_WhenResolved_ThenTheUnenforceableSelectionIsRefused()
+    public void GivenSiblingContextWithoutTheNestedNoteConstraint_WhenWritingTheSelectedBranch_ThenBothTargetsAreRefused()
     {
-        var fixture = new PlanFixture(ContextAlternatives(prohibitSetting: true));
+        var fixture = new PlanFixture(ContextTemplate(withSibling: true));
         const string start = "/context[at0001]/start_time";
+        const string note = "/context[at0001]/other_context[at0003]/item[at0004]";
 
-        fixture.Plan.Resolve(Path(start), Origin(17)).ShouldBeNull();
+        Write(17, start, Time("2025-01-01T00:00:00Z"));
+        Write(18, note, Text("wrong"));
 
-        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.TemplateConstraint, 17, start)]);
+        fixture.Issues().ShouldBe([("unsupported-constraint", 17, start), ("unsupported-constraint", 18, note)]);
+        fixture.Diagnostics.Issues.ShouldAllBe(issue => !issue.Message.Contains("wrong") && !issue.Message.Contains("expected"));
+        var context = fixture.Build().Context!;
+        context.OtherContext.ShouldBeNull();
+        context.StartTime!.Value.ShouldBe("2024-01-02T03:04:05Z");
+
+        void Write(int line, string path, object value)
+        {
+            if (fixture.Plan.Resolve(Path(path), Origin(line)) is { } target)
+            {
+                fixture.Plan.Stage(Origin(line), OpenEhrScope.Root, [new OpenEhrWrite(target, value)]);
+            }
+        }
     }
 
     [Fact]
@@ -298,7 +310,7 @@ public class OpenEhrWritePlanTests
     [Fact]
     public void GivenPredicateSelectedContext_WhenAnotherSourceAddsAManagedField_ThenItConflictsWithTheContextOwner()
     {
-        var fixture = new PlanFixture(ContextAlternatives());
+        var fixture = new PlanFixture(ContextTemplate());
         const string selected = "/context[at0001]";
         const string note = selected + "/other_context[at0003]/item[at0004]";
         const string facility = selected + "/health_care_facility";
@@ -307,14 +319,14 @@ public class OpenEhrWritePlanTests
         var first = OpenEhrScope.Root.Enter(context, "encounter", 0);
         var second = OpenEhrScope.Root.Enter(context, "encounter", 1);
 
-        fixture.Stage(10, first, (note, Text("note")), (selected + "/start_time", Time(start))).ShouldBeTrue();
+        fixture.Stage(10, first, (note, Text("expected")), (selected + "/start_time", Time(start))).ShouldBeTrue();
         fixture.Stage(11, second, (facility, new PartyIdentified { Name = "Other lab" })).ShouldBeFalse();
         fixture.Stage(12, second, (selected + "/start_time", Time(start))).ShouldBeTrue();
 
         var composition = fixture.Build();
         composition.Context!.HealthCareFacility.ShouldBeNull();
         composition.Context.StartTime!.Value.ShouldBe(start);
-        composition.Context.OtherContext.ShouldBeOfType<ItemSingle>().Item!.Value.ShouldBeOfType<DvText>().Value.ShouldBe("note");
+        composition.Context.OtherContext.ShouldBeOfType<ItemSingle>().Item!.Value.ShouldBeOfType<DvText>().Value.ShouldBe("expected");
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.OpenEhrConflict, 11, facility)]);
     }
 
@@ -813,7 +825,7 @@ public class OpenEhrWritePlanTests
         fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, PlanTemplate.AnalyteName)]);
     }
 
-    private static Templates.OperationalTemplate ContextAlternatives(bool prohibitSetting = false)
+    private static Templates.OperationalTemplate ContextTemplate(bool withSibling = false)
     {
         const string bounds = "<lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>0</lower><upper>1</upper>";
         static string Child(string type, string id, string attributes = "") =>
@@ -822,16 +834,18 @@ public class OpenEhrWritePlanTests
             $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>{name}</rm_attribute_name><existence>" +
             $"<lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>{lower}</lower><upper>{upper}</upper></existence>{children}</attributes>";
 
-        var note = Child("ELEMENT", "at0004", Single("value", Child("DV_TEXT", string.Empty)));
+        var literal = $"<children xsi:type=\"C_PRIMITIVE_OBJECT\"><rm_type_name>STRING</rm_type_name><occurrences>{bounds}</occurrences>" +
+            "<node_id></node_id><item xsi:type=\"C_STRING\"><list>expected</list></item></children>";
+        var note = Child("ELEMENT", "at0004", Single("value", Child("DV_TEXT", string.Empty, Single("value", literal))));
         var otherContext = Single("other_context", Child("ITEM_SINGLE", "at0003", Single("item", note)), lower: 1);
-        var first = Child("EVENT_CONTEXT", "at0001", prohibitSetting ? Single("setting", string.Empty, upper: 0) : otherContext);
+        var first = Child("EVENT_CONTEXT", "at0001", otherContext);
         var xml = $"""
             <template xmlns="http://schemas.openehr.org/v1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
               <language><terminology_id><value>ISO_639-1</value></terminology_id><code_string>en</code_string></language>
               <template_id><value>{PlanTemplate.TemplateId}</value></template_id><concept>Context alternatives</concept>
               <definition>
                 <rm_type_name>COMPOSITION</rm_type_name><occurrences>{bounds}</occurrences><node_id>at0000</node_id>
-                {Single("context", first + Child("EVENT_CONTEXT", "at0002"))}
+                {Single("context", withSibling ? first + Child("EVENT_CONTEXT", "at0002") : first)}
                 <archetype_id><value>{PlanTemplate.CompositionArchetype}</value></archetype_id>
                 <term_definitions code="at0000"><items id="text">Context alternatives</items></term_definitions>
                 <term_definitions code="at0003"><items id="text">Extension</items></term_definitions>

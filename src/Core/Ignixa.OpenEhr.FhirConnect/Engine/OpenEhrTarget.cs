@@ -122,6 +122,15 @@ internal sealed class OpenEhrTarget
                 return Failure(FhirConnectIssueCodes.UnresolvedPath, "the path names an RM attribute that its owner does not have");
             }
 
+            // EVENT_CONTEXT has no RM node id. Even a constraint deep under other_context could be masked
+            // by a sibling at validation, so reject selection at the common prefix of *all* such writes.
+            if (i == 0 && name == "context" && (segment.NodeId is not null || segment.Name is not null || segment.Position is not null)
+                && template.Definition.Children.Where(declaration => declaration.RmAttributeName == "context")
+                    .SelectMany(declaration => declaration.Children).Where(child => child.RmTypeName == "EVENT_CONTEXT").Skip(1).Any())
+            {
+                return Failure("unsupported-constraint", "a write cannot select among EVENT_CONTEXT alternatives without branch-specific template validation");
+            }
+
             if (segment.Name is not null || segment.Position is not null)
             {
                 return Failure(FhirConnectIssueCodes.UnsupportedConstruct, "name and position predicates are not supported in an openEHR target");
@@ -129,16 +138,6 @@ internal sealed class OpenEhrTarget
 
             if (ManagedField(type.Logical, name, i, path) is { } field)
             {
-                // EVENT_CONTEXT is not LOCATABLE. Binding selects its route for construction, but the RM result has
-                // no node id to force the validator to test this alternative's construction-context values.
-                if (steps.Count == 1 && steps[0] is { Declaration.Children.Count: > 1 } context
-                    && (context.Constraint is not CComplexObject || Lower(context.Constraint.Occurrences) > 1 || context.Constraint.Children.Any(declaration =>
-                        declaration.MatchNegated is true || type.Logical.FindAttribute(declaration.RmAttributeName) is null
-                        || declaration.RmAttributeName is "start_time" or "setting" or "health_care_facility")))
-                {
-                    return Failure(FhirConnectIssueCodes.TemplateConstraint, "the selected context alternative has constraints that cannot be enforced on a managed write");
-                }
-
                 return terminal && segment.NodeId is null
                     ? Success(new OpenEhrTarget(path, OpenEhrTargetKind.Managed, steps.ToImmutable(), GenericName(attribute.RmTypeName), null, null, attribute, [], field))
                     : Failure(FhirConnectIssueCodes.UnsupportedConstruct, "a construction-context field is mapped whole, without predicates or members");
