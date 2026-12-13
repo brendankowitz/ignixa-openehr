@@ -150,8 +150,9 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   `commit_audit.change_type` decides its operation and is required. A uid already used in the tenant or a stale
   `preceding_version_uid` is 409 without an `ETag`, as is a contribution that writes a COMPOSITION to an EHR that is not
   modifiable; one that writes only the EHR_STATUS is allowed, since `is_modifiable` does not govern the EHR_STATUS. A
-  request error is 400 and a content error 422, each error prefixed with its `versions[i]`. `signature` and non-empty
-  `attestations` are refused (400).
+  request error is 400 and a content error 422; a request with both is 400 and lists both. A version's errors are
+  prefixed with its `versions[i]` and the contribution audit's with `audit:`; the error for a nil contribution `uid`
+  has no prefix. `signature` and non-empty `attestations` are refused (400).
 - **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
   `archetype_details.template_id` names, which the tenant must have provisioned. Any finding, `unsupported-constraint`
   included, is 422 and nothing is committed. Findings are reported as fixed sentences with RM paths, never quoting
