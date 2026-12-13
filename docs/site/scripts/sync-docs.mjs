@@ -1,6 +1,6 @@
 // Mirrors docs/adr/** and docs/guides/** (the single source of truth) into the Starlight content
 // collection as generated, gitignored pages. See ../README.md.
-import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -46,7 +46,10 @@ function resolveTarget(target, { repoRelativePath, syncedPaths, exists }, isImag
   const suffixAt = target.search(/[#?]/);
   const rawPath = suffixAt === -1 ? target : target.slice(0, suffixAt);
   const suffix = suffixAt === -1 ? '' : target.slice(suffixAt);
-  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, repoRelativePath)));
+  // A trailing slash (a directory written as `dir/`) is dropped, so the path matches the tracked directory `dir`.
+  const resolved = path.posix
+    .normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, repoRelativePath)))
+    .replace(/(.)\/$/, '$1');
   if (resolved === '..' || resolved.startsWith('../')) {
     throw new Error(`${repoRelativePath}: link "${target}" points outside the repository`);
   }
@@ -227,7 +230,8 @@ function linkEdits(text, nodes, context) {
  * @param {{ repoRelativePath: string, syncedPaths: ReadonlySet<string>, exists: (repoRelativePath: string) => boolean }} options
  *   `repoRelativePath` is the posix path from the repo root; `syncedPaths` holds the repo-relative paths of
  *   every file the sync publishes, so links between them can become site routes; `exists` reports whether a
- *   decoded posix repo-relative path (file or directory) exists, and is asked about every other relative target.
+ *   decoded posix repo-relative path (file or directory, no trailing slash) is tracked by git, and is asked about
+ *   every other relative target.
  * @returns {string} the generated page
  * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading, or links
  *   outside the repository or to a path that does not exist
@@ -389,10 +393,43 @@ function assertCanonicalSourceNames(sources) {
 }
 
 /**
+ * The repository paths git tracks, posix and relative to `repoRoot`: every tracked file, and every directory with a
+ * tracked file under it (the root `.` included). Link targets are checked against these, not the file system, because
+ * a path that exists only locally (build output, node_modules, an untracked settings file) has no GitHub URL.
+ * @throws {Error} if git cannot run or `repoRoot` is not in a git work tree; there is deliberately no file-system fallback
+ */
+function listTrackedPaths(repoRoot) {
+  let output;
+  try {
+    output = execFileSync('git', ['-C', repoRoot, 'ls-files', '-z'], {
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    const detail = error.code === 'ENOENT' ? 'git was not found on PATH' : error.stderr?.trim() || error.message;
+    throw new Error(`cannot list the git-tracked files with "git -C ${repoRoot} ls-files" (${detail}); the sync checks link targets against tracked files, so it needs git and a git work tree`);
+  }
+  const files = new Set(output.split('\0').filter((file) => file !== ''));
+  const directories = new Set();
+  for (const file of files) {
+    // Once a directory is known, so are all of its ancestors.
+    for (let dir = path.posix.dirname(file); !directories.has(dir); dir = path.posix.dirname(dir)) {
+      directories.add(dir);
+      if (dir === '.') {
+        break;
+      }
+    }
+  }
+  return { files, directories };
+}
+
+/**
  * Regenerates `<siteRoot>/src/content/docs/{adr,guides}` from `<repoRoot>/docs/{adr,guides}`.
  * Every source is transformed before anything is deleted, so a failing file leaves the previous output intact.
  * @returns the synced files with their title and site route, sorted by repo-relative path
- * @throws {Error} if a source root is missing, a source name is not canonical, or a generated directory, or any directory above it inside the site, is a link
+ * @throws {Error} if a source root is missing, a source name is not canonical, git cannot list the tracked files, or a
+ *   generated directory, or any directory above it inside the site, is a link
  */
 export async function syncDocs({ repoRoot, siteRoot }) {
   const sources = await listSyncedSources(repoRoot);
@@ -410,7 +447,8 @@ export async function syncDocs({ repoRoot, siteRoot }) {
   }
 
   const syncedPaths = new Set(sources.map((s) => s.repoRelativePath));
-  const exists = (repoRelativePath) => existsSync(path.join(repoRoot, repoRelativePath));
+  const tracked = listTrackedPaths(repoRoot);
+  const exists = (repoRelativePath) => tracked.files.has(repoRelativePath) || tracked.directories.has(repoRelativePath);
   const outputs = [];
   const synced = [];
   for (const { repoRelativePath, file } of sources) {

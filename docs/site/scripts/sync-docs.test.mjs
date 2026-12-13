@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -546,6 +547,12 @@ describe('syncDocs', () => {
     await writeFile(file, text);
   };
 
+  const git = (root, ...args) =>
+    execFileSync('git', ['-c', 'user.name=Sync Docs Test', '-c', 'user.email=sync-docs@example.invalid', '-c', 'init.defaultBranch=main', '-C', root, ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+  /** A temporary git repository: the files are written, then `git add`ed, so every one of them is tracked. */
   const fixture = async () => {
     const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-'));
     await write(repoRoot, 'docs/adr/b.md', '# Second\n\n[a](a.md)\n');
@@ -553,6 +560,8 @@ describe('syncDocs', () => {
     await write(repoRoot, 'docs/guides/.gitkeep', '');
     await write(repoRoot, 'docs/guides/sub/g.md', '# Guide\n\n[adr](../../adr/a.md) [src](../../../src/x.cs)\n');
     await write(repoRoot, 'src/x.cs', '');
+    git(repoRoot, 'init', '-q');
+    git(repoRoot, 'add', '-A');
     return repoRoot;
   };
 
@@ -595,7 +604,7 @@ describe('syncDocs', () => {
     }
   });
 
-  it('checks link targets against the repository on disk, leaving the output intact on failure', async () => {
+  it('checks link targets against the git-tracked files, leaving the output intact on failure', async () => {
     const repoRoot = await fixture();
     const siteRoot = path.join(repoRoot, 'docs', 'site');
     await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
@@ -606,6 +615,81 @@ describe('syncDocs', () => {
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
+  });
+
+  describe('link targets must be tracked by git, not merely present on disk', () => {
+    const syncWithLink = async (repoRoot, destination) => {
+      await write(repoRoot, 'docs/guides/links.md', `# Links\n\n[t](${destination})\n`);
+      return syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') });
+    };
+    const notTracked = (destination) => (error) =>
+      error.message.includes('docs/guides/links.md') && error.message.includes(destination) && /does not exist/.test(error.message);
+
+    for (const [label, rel, destinations] of [
+      ['an untracked file', 'appsettings.Development.local.json', ['../../appsettings.Development.local.json']],
+      ['an untracked directory or a file in it', 'bin/Debug/out.dll', ['../../bin/Debug/out.dll', '../../bin/Debug', '../../bin/']],
+    ]) {
+      it(`rejects a link to ${label} that exists on disk`, async () => {
+        const repoRoot = await fixture();
+        await write(repoRoot, rel, '{}');
+        try {
+          for (const destination of destinations) {
+            await assert.rejects(syncWithLink(repoRoot, destination), notTracked(destination));
+          }
+        } finally {
+          await rm(repoRoot, { recursive: true, force: true });
+        }
+      });
+    }
+
+    it('rejects a link to a gitignored file, even after git add -A', async () => {
+      const repoRoot = await fixture();
+      await write(repoRoot, '.gitignore', 'node_modules/\n');
+      await write(repoRoot, 'node_modules/pkg/index.js', '');
+      git(repoRoot, 'add', '-A');
+      try {
+        await assert.rejects(syncWithLink(repoRoot, '../../node_modules/pkg/index.js'), notTracked('../../node_modules/pkg/index.js'));
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('accepts a link to a tracked file, and to a directory holding a tracked file', async () => {
+      const repoRoot = await fixture();
+      await write(repoRoot, 'src/deep/er/y.cs', '');
+      git(repoRoot, 'add', '-A');
+      try {
+        await syncWithLink(repoRoot, '../../src/deep/er/y.cs');
+        await syncWithLink(repoRoot, '../../src/deep/');
+        await syncWithLink(repoRoot, '../../src/deep');
+        const page = await readFile(path.join(repoRoot, 'docs/site/src/content/docs/guides/links.md'), 'utf8');
+        assert.match(page, new RegExp(`\\[t\\]\\(${REPO}/(blob|tree)/main/src/deep\\)`));
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('fails with a clear error when the repository root is not a git work tree', async () => {
+      const repoRoot = await fixture();
+      await rm(path.join(repoRoot, '.git'), { recursive: true, force: true });
+      try {
+        await assert.rejects(syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }), /git.*ls-files.*not a git repository/is);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('fails with a clear error, rather than falling back to the file system, when git is not on PATH', async () => {
+      const repoRoot = await fixture();
+      const savedPath = process.env.PATH;
+      try {
+        process.env.PATH = '';
+        await assert.rejects(syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }), /git was not found on PATH/);
+      } finally {
+        process.env.PATH = savedPath;
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
   });
 
   for (const [root, replacement] of [['docs/guides', null], ['docs/adr', null], ['docs/adr', 'a file, not a directory']]) {
