@@ -178,10 +178,11 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   preceding version (404); a delete of a composition that is already deleted, or a version whose content and
   preceding version differ in kind (400); a contribution `uid` already used, a stale `preceding_version_uid` or an EHR
   that is not modifiable (409). If the commit fails and the contribution `uid` has meanwhile been used by a concurrent
-  commit, the answer is that duplicate `uid` (409) instead of the commit's failure. A version's errors are prefixed
-  with its `versions[i]` and the contribution audit's with
-  `audit:`; the error for a nil contribution `uid` has no prefix. `signature` and non-empty `attestations` are refused
-  (400).
+  commit, the answer is that duplicate `uid` (409) instead of the commit's failure. Planning errors and template
+  findings about one version are prefixed with its `versions[i]`, and the contribution audit's errors with `audit:`.
+  Other errors have no prefix: the error for a nil contribution `uid`, the errors the commit reports, and the fixed
+  template finding at `/` that ends the check for the whole command once its finding, finding-text or template limits
+  are reached. `signature` and non-empty `attestations` are refused (400).
 - **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
   `archetype_details.template_id` names, which the tenant must have provisioned. Any finding, `unsupported-constraint`
   included, is 422 on a COMPOSITION create or update and 400 in a contribution, and nothing is committed. Findings are
