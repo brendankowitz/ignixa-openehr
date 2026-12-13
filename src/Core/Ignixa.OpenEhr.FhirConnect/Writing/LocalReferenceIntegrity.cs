@@ -50,6 +50,11 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         {
             scope = new SuppliedBundle(node, source, issues, origin);
             (_nestedBundles ??= []).Add(scope);
+            if (scope.Exhausted)
+            {
+                return;
+            }
+
             source = scope.Header;
         }
         else if (definition == "Bundle.entry" && scope is not null)
@@ -76,7 +81,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             var childDefinition = metadata ? "Element" : R4Schema.ChildDefinitionPath(definition, field.Element, field.Type);
             var wrappers = !metadata && childDefinition == "Bundle.entry";
             if ((field.Element.HoldsResources || field.Type == "Extension" || wrappers) && (metadata || (field.Element.IsCollection
-                ? value is not JsonArray items || items.Any(item => item is not JsonObject)
+                ? value is not JsonArray items || (!wrappers && items.Any(item => item is not JsonObject))
                 : value is not JsonObject)))
             {
                 var kind = field.Element.HoldsResources ? "a resource-valued field" : wrappers ? "a Bundle entry field" : "an Extension field";
@@ -92,14 +97,25 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
             else if (value is JsonArray array)
             {
-                foreach (var child in array.OfType<JsonObject>())
+                foreach (var item in array)
                 {
                     if (scope is { Exhausted: true })
                     {
                         break; // The whole Bundle is withheld: traversing more wrappers would publish nothing.
                     }
 
-                    Visit(child);
+                    if (item is JsonObject child)
+                    {
+                        Visit(child);
+                    }
+                    else if (wrappers)
+                    {
+                        // Validate shape in registration order, not by scanning past the entry budget.
+                        issues.Add(WriteFailure.Schema("a Bundle entry field has malformed content, so its owner is omitted")
+                            .ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry"));
+                        _rejectedChild = true;
+                        break;
+                    }
                 }
             }
 
@@ -213,16 +229,16 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             (_root, _issues, _origin) = (root, issues, origin);
             _contained = root.Parent is JsonArray { Parent: JsonObject } holder && holder.GetPropertyName() == "contained";
             _graph = new(issues, enclosing);
-            Header = _graph.AddUnidentifiedSource(root, origin);
+            Header = _graph.TryCharge(origin) ? _graph.RegisterUnidentifiedSource(root) : null;
         }
 
-        public BundleReferenceIntegrity.Entry Header { get; }
+        public BundleReferenceIntegrity.Entry? Header { get; }
 
         public bool Exhausted => _graph.Exhausted;
 
         public void Register(JsonObject wrapper, FhirWriteOrigin origin)
         {
-            if (Exhausted)
+            if (!_graph.TryCharge(origin))
             {
                 return; // Charged before anything is allocated or read for the wrapper.
             }
@@ -239,6 +255,11 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             catch (ArgumentException)
             {
                 _graph.AddOmittedWrapper(JsonSerializer.SerializeToElement(wrapper), origin);
+                if (Exhausted)
+                {
+                    return;
+                }
+
                 (_ambiguousWrappers ??= []).Add(wrapper);
                 _issues.Add(WriteFailure.Schema("the entry has duplicate members, so it is omitted")
                     .ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry"));
@@ -252,7 +273,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
             }
 
             var fullUrl = BundleFullUrl.Validate(claim, origin, _issues);
-            var state = resource is null ? _graph.AddUnidentifiedSource(_root, origin) : _graph.Add(type, id, fullUrl, origin);
+            var state = resource is null ? _graph.RegisterUnidentifiedSource(_root) : _graph.Register(type, id, fullUrl);
             var metadata = new LocalReferenceIntegrity(_issues, state) { _bareFragmentNamesContainer = _contained };
             var path = "Bundle.entry.fullUrl";
             try

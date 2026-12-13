@@ -30,8 +30,10 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
     private int _entryCount;
 
-    public Entry Add(string? type, string? id, BundleFullUrl? fullUrl, FhirWriteOrigin origin) =>
-        Track(new Entry(type, id, fullUrl, _admitted, issues, Root), origin);
+    // Register the identity for a slot already reserved by TryCharge. An ambiguous wrapper may use its slot
+    // without registering any identity; its cleanup claims reserve their own slots.
+    public Entry Register(string? type, string? id, BundleFullUrl? fullUrl) =>
+        Track(new Entry(type, id, fullUrl, _admitted, issues, Root));
 
     /// <summary>
     /// Gets whether the whole Bundle is already withheld (the entry budget or the claim limit was reached). Callers stop
@@ -42,22 +44,28 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     // Charged on the root, across every namespace, before the entry is registered. Past the budget the Bundle is
     // withheld: an index that stopped registering entries would prune against a partial set of identities, so it is
     // never consulted, and nothing is added to it any more.
-    private Entry Track(Entry entry, FhirWriteOrigin origin)
+    public bool TryCharge(FhirWriteOrigin origin)
     {
         if (Exhausted)
         {
-            return entry;
+            return false;
         }
 
-        if (++Root._entryCount > MaxEntries)
+        if (Root._entryCount == MaxEntries)
         {
             issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld,
                     $"the Bundle and the Bundles nested in it register more than {MaxEntries} entries and identity claims; the Bundle is withheld")
                 .ToIssue(FhirConnectIssueSeverity.Error, origin, "Bundle.entry"));
             Root.CanPublish = false;
-            return entry;
+            return false;
         }
 
+        Root._entryCount++;
+        return true;
+    }
+
+    private Entry Track(Entry entry)
+    {
         _entries.Add(entry);
         return entry;
     }
@@ -100,14 +108,13 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
 
         foreach (var (type, id, fullUrl) in claims)
         {
-            if (Exhausted)
+            if (!TryCharge(origin))
             {
                 return;
             }
 
-            AddOmitted(type, id, fullUrl, origin);
+            RegisterOmitted(type, id, fullUrl);
         }
-
     }
 
     // Limit enumeration before deduplication: repeating a resource property cannot restart an
@@ -118,8 +125,8 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         return sample.Length <= ClaimLimit ? sample : null;
     }
 
-    public void AddOmitted(string? type, string? id, string? fullUrl, FhirWriteOrigin origin) =>
-        Add(type, id is not null && PrimitiveText.IsValidId(id) ? id : null, BundleFullUrl.CleanupOnly(fullUrl), origin);
+    public void RegisterOmitted(string? type, string? id, string? fullUrl) =>
+        Register(type, id is not null && PrimitiveText.IsValidId(id) ? id : null, BundleFullUrl.CleanupOnly(fullUrl));
 
     private static string?[] StringClaims(JsonElement obj, string name) => obj.ValueKind == JsonValueKind.Object
         ? [.. obj.EnumerateObject().Where(p => p.NameEquals(name) && p.Value.ValueKind == JsonValueKind.String)
@@ -127,8 +134,8 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
         : [null];
 
     // The Bundle header and resource-less wrappers own edges, but never a publication identity.
-    public Entry AddUnidentifiedSource(JsonObject bundle, FhirWriteOrigin origin) =>
-        Track(new Entry(null, null, null, _admitted, issues, Root, bundle) { Recheck = static () => true }, origin);
+    public Entry RegisterUnidentifiedSource(JsonObject bundle) =>
+        Track(new Entry(null, null, null, _admitted, issues, Root, bundle) { Recheck = static () => true });
 
     public void Prune()
     {

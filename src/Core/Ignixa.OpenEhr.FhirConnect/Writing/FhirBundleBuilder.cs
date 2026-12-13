@@ -165,19 +165,19 @@ public sealed class FhirBundleBuilder
         var integrity = new BundleReferenceIntegrity(_issues);
         foreach (var (type, id, fullUrl, origin) in _rejected ?? [])
         {
-            if (!integrity.CanPublish)
+            if (!integrity.TryCharge(origin))
             {
                 break; // Withheld whole: no further cleanup claim is needed or registered.
             }
 
             // These entries were rejected before normal identity validation. An invalid id is not an alias.
-            integrity.AddOmitted(type, id, fullUrl, origin);
+            integrity.RegisterOmitted(type, id, fullUrl);
         }
 
         List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State)> ready = [];
         foreach (var entry in _entries)
         {
-            if (!integrity.CanPublish)
+            if (!integrity.TryCharge(entry.Origin))
             {
                 break; // Withheld whole: admitting the remaining entries would publish nothing.
             }
@@ -191,7 +191,7 @@ public sealed class FhirBundleBuilder
             var id = entry.LogicalId ?? (entry.Inline is { } writer
                 ? writer.Root.Node.ChildrenOf("id").FirstOrDefault(n => n.Populated)?.Value?.GetValue<string>()
                 : LocalReferenceIntegrity.StringField(entry.Resource!, "id"));
-            var state = integrity.Add(type, id, entry.FullUrl, entry.Origin);
+            var state = integrity.Register(type, id, entry.FullUrl);
             var resource = entry.Resource ?? entry.Inline!.Build(state);
             if (resource is null || (entry.Inline is not null && resource.Count == 1))
             {

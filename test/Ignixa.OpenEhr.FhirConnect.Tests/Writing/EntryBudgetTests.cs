@@ -24,6 +24,34 @@ public class EntryBudgetTests(ITestOutputHelper output)
 
     private readonly WriterSession _session = new();
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAnAmbiguousWrapperAtTheBoundary_WhenBuilding_ThenWrapperAndCleanupClaimCostSeparateSlots(bool hasClaim)
+    {
+        var nested = Nested(0, bad: _ => false);
+        var entries = nested["entry"]!.AsArray();
+        // The outer member and nested header cost two slots. Leave exactly enough room to inspect the last
+        // wrapper only in the case where it will need a separate cleanup claim.
+        for (var i = 0; i < Budget - 2 - (hasClaim ? 1 : 0); i++)
+        {
+            entries.Add(new JsonObject());
+        }
+
+        entries.Add(JsonNode.Parse(hasClaim
+            ? """{"_fullUrl":{"id":"a"},"_fullUrl":{"id":"b"},"resource":{"resourceType":"Patient","id":"p"}}"""
+            : """{"_fullUrl":{"id":"a"},"_fullUrl":{"id":"b"},"response":{"status":"200"}}"""));
+        var builder = new FhirBundleBuilder(_session.Issues);
+        builder.AddEntry(nested, WriterSession.Origin);
+
+        var built = builder.Build();
+
+        var issue = _session.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.Severity, issue.FhirPath, issue.Line)
+            .ShouldBe((FhirConnectIssueCodes.ResourceWithheld, FhirConnectIssueSeverity.Error, "Bundle.entry", 3));
+        built.ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+    }
+
     [Fact]
     public void GivenANestedBundleWithMoreWrappersThanTheBudget_WhenBuilding_ThenRegistrationAndAdmissionStopAtTheBudget()
     {
