@@ -153,5 +153,3 @@ def test_given_other_setups_when_run_then_only_the_sut_control_keywords_are_remo
     result = ExecutionResult(str(tmp_path / "o.xml"))
     assert "setup kept" in next(iter(result.suite.suites[0].suites[0].tests)).message
     assert not (tmp_path / "prerun.log").exists() or (tmp_path / "prerun.log").read_text(encoding="utf-8") == ""
-
-
