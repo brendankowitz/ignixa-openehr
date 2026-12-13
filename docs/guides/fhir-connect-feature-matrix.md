@@ -534,8 +534,10 @@ The composition is then built and checked. A builder rejection, a broken RM rule
 
 | Quantity | Limit | Past it |
 | --- | --- | --- |
-| Writes staged | 32,768 per call, merged and refused ones included | one `mapping-limit`; that and later groups are refused |
-| Occurrences created | 8,192 per call (template nodes below the composition) | one `mapping-limit`; that and later groups needing another occurrence are refused |
+| Writes staged | 32,768 per call, merged and refused ones included | one `mapping-limit`; that and every later group is refused, however small |
+| Occurrences created | 8,192 per call (template nodes below the composition), charged before each is allocated | one `mapping-limit`; that and later groups needing another occurrence are refused |
+| Planning work while staging | 1,048,576 steps per call: one per value object and populated member checked, plus route steps times scope frames | one `mapping-limit`; that and every later group is refused |
+| Planning work while settling | 1,048,576 steps, separately: occurrences checked and omitted, and live counts updated | a fatal `mapping-limit`; no composition |
 
 The plan's issues share the source reader's list of 256 and its fidelity.
 

@@ -33,10 +33,14 @@ internal sealed class OpenEhrScope
         Driven = driven;
         Ordinal = ordinal;
         Identity = identity;
+        Depth = parent is null ? 0 : parent.Depth + 1;
     }
 
     /// <summary>The scope outside every FHIR repetition.</summary>
     public static OpenEhrScope Root { get; } = new(null, null, 0, string.Empty);
+
+    /// <summary>The number of frames from the root.</summary>
+    internal int Depth { get; }
 
     /// <summary>
     /// The frame chain from the root, self-delimiting: one identity starts with another exactly when that frame is an

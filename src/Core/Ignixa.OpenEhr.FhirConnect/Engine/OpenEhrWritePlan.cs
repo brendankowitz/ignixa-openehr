@@ -48,9 +48,11 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// without a membership provider.
 /// </para>
 /// <para>
-/// <b>Bounds.</b> At most <see cref="MaxWrites"/> writes may be staged and <see cref="MaxOccurrences"/> occurrences
-/// created per plan; the first group past either limit is refused with one <c>mapping-limit</c> issue for that limit,
-/// and every later group that needs more silently. Owned by one conversion; not thread-safe; it holds staged values by
+/// <b>Bounds.</b> At most <see cref="MaxWrites"/> writes may be staged, <see cref="MaxOccurrences"/> occurrences
+/// created (charged before each is allocated) and <see cref="MaxWork"/> planning steps spent per plan. The first group
+/// past a limit is refused with one <c>mapping-limit</c> issue for it; a spent write or work budget then refuses every
+/// later group silently, and a spent occurrence budget every later group that needs another occurrence. Settling
+/// before construction has its own <see cref="MaxWork"/>; spending it is a fatal <c>mapping-limit</c>. Owned by one conversion; not thread-safe; it holds staged values by
 /// reference until <see cref="Build"/> copies them.
 /// </para>
 /// </remarks>
@@ -61,6 +63,12 @@ internal sealed class OpenEhrWritePlan
 
     /// <summary>The most writes one plan accepts for staging, merged and refused ones included.</summary>
     public const int MaxWrites = 32_768;
+
+    /// <summary>
+    /// The most planning steps one plan spends staging (value objects and populated members checked, route steps times
+    /// scope frames), and again, separately, settling mandatory members before construction.
+    /// </summary>
+    public const int MaxWork = 1_048_576;
 
     private static readonly TemplateValidationOptions ConversionValidation = new() { ValueSetMembershipPolicy = ValueSetMembershipPolicy.LexicalOnly };
 
@@ -74,8 +82,11 @@ internal sealed class OpenEhrWritePlan
     private int _occurrences;
     private int _writes;
     private int _sequence;
-    private bool _writeLimitReported;
+    private bool _writesExhausted;
+    private bool _workExhausted;
     private bool _occurrenceLimitReported;
+    private long _work;
+    private long _buildWork;
     private bool _built;
 
     public OpenEhrWritePlan(OperationalTemplate template, SourceDiagnostics diagnostics)
@@ -124,9 +135,16 @@ internal sealed class OpenEhrWritePlan
             return true;
         }
 
+        // Spent write and work budgets stay spent: every later group is refused, as the source reader does.
+        if (_writesExhausted || _workExhausted)
+        {
+            return false;
+        }
+
         if (writes.Count > MaxWrites - _writes)
         {
-            Limit(ref _writeLimitReported, origin, writes[0].Target, "the conversion stages more openEHR writes than allowed; this and later writes are not mapped");
+            _writesExhausted = true;
+            Refuse(origin, writes[0].Target, FhirConnectIssueCodes.MappingLimit, "the conversion stages more openEHR writes than allowed; this and later writes are not mapped");
             return false;
         }
 
@@ -136,6 +154,11 @@ internal sealed class OpenEhrWritePlan
         {
             if (Admit(write, scope, out var failure) is not { } admitted)
             {
+                if (failure.Code == FhirConnectIssueCodes.MappingLimit)
+                {
+                    _workExhausted = true;
+                }
+
                 Refuse(origin, write.Target, failure.Code, failure.Message);
                 return false;
             }
@@ -145,10 +168,18 @@ internal sealed class OpenEhrWritePlan
 
         var created = new List<Node>();
         var claims = new List<(Node Node, string Claim)>();
-        if (!Place(staged, created, claims, out var refusal, out var competing) || !Merge(staged, out refusal))
+        if (!Place(staged, created, claims, out var refusal, out var competing) || !Merge(staged, _managed, out refusal))
         {
             Rollback(created);
-            Refuse(origin, refusal.Write.Target, refusal.Code, refusal.Message);
+            if (refusal.Code == FhirConnectIssueCodes.MappingLimit)
+            {
+                Limit(ref _occurrenceLimitReported, origin, refusal.Write.Target, refusal.Message);
+            }
+            else
+            {
+                Refuse(origin, refusal.Write.Target, refusal.Code, refusal.Message);
+            }
+
             return false;
         }
 
@@ -157,14 +188,6 @@ internal sealed class OpenEhrWritePlan
             Rollback(created);
             Refuse(origin, competing.Write.Target, FhirConnectIssueCodes.OpenEhrConflict,
                 "another FHIR source occurrence already fills this openEHR singleton, and no aggregation rule merges them");
-            return false;
-        }
-
-        if (created.Count > MaxOccurrences - _occurrences)
-        {
-            Rollback(created);
-            Limit(ref _occurrenceLimitReported, origin, writes[0].Target,
-                "the conversion creates more openEHR occurrences than allowed; this and later writes that need another occurrence are not mapped");
             return false;
         }
 
@@ -187,11 +210,13 @@ internal sealed class OpenEhrWritePlan
                 if (write.MergedInto is Terminal existing && !existing.Producers.Contains(group))
                 {
                     existing.Producers.Add(group);
+                    existing.LiveProducers++;
                     group.Terminals.Add(existing);
                 }
                 else if (write.MergedInto is Managed managed && !managed.Producers.Contains(group))
                 {
                     managed.Producers.Add(group);
+                    managed.LiveProducers++;
                     group.Managed.Add(write.Write.Target.Managed!.Value);
                 }
 
@@ -210,7 +235,7 @@ internal sealed class OpenEhrWritePlan
             group.Terminals.Add(terminal);
             for (var node = write.Node; node is not null; node = node.Parent)
             {
-                node.Live++;
+                node.AddLive(1);
             }
         }
 
@@ -234,7 +259,12 @@ internal sealed class OpenEhrWritePlan
 
         _built = true;
         cancellationToken.ThrowIfCancellationRequested();
-        Settle(caller);
+        if (!Settle(caller))
+        {
+            Fatal("the conversion spends more planning work than allowed settling its openEHR writes", null, FhirConnectIssueCodes.MappingLimit);
+            return null;
+        }
+
         var context = Effective(caller);
         if (!CheckContext(context))
         {
@@ -373,13 +403,23 @@ internal sealed class OpenEhrWritePlan
             leaf = resolved;
         }
 
-        if (OpenEhrValueAdmission.Check(leaf, write.Value, out var hint) is { } refused)
+        if (OpenEhrValueAdmission.Check(leaf, write.Value, MaxWork - _work, out var hint, out var work) is { } refused)
         {
+            _work += work;
             failure = refused;
             return null;
         }
 
         var route = leaf.Steps;
+
+        // Finding each step's owner walks the scope's frames; building its key copies the owner's identity.
+        _work += work + 1 + ((long)route.Length * (scope.Depth + 1));
+        if (_work > MaxWork)
+        {
+            failure = (FhirConnectIssueCodes.MappingLimit, "the conversion spends more planning work than allowed on openEHR values; this and later writes are not mapped");
+            return null;
+        }
+
         var owners = new OpenEhrScope[route.Length];
         var keys = new string?[route.Length];
         for (var i = 0; i < route.Length; i++)
@@ -409,6 +449,14 @@ internal sealed class OpenEhrWritePlan
                 var owner = write.Owners[i];
                 if (node.Find(route[i], write.Keys[i]) is not { } child)
                 {
+                    // Charged before the node exists: the occurrence budget bounds allocation, not just what is kept.
+                    if (_occurrences + created.Count >= MaxOccurrences)
+                    {
+                        refusal = new Refusal(write.Write, FhirConnectIssueCodes.MappingLimit,
+                            "the conversion creates more openEHR occurrences than allowed; this and later writes that need another occurrence are not mapped");
+                        return false;
+                    }
+
                     if (!HasRoom(node, route[i]))
                     {
                         refusal = new Refusal(write.Write, FhirConnectIssueCodes.TemplateConstraint, "the template allows no further occurrence of this node here");
@@ -442,27 +490,26 @@ internal sealed class OpenEhrWritePlan
         return true;
     }
 
-    private bool Merge(List<Staged> staged, out Refusal refusal)
+    private static bool Merge(List<Staged> staged, Dictionary<ManagedContextField, Managed> managed, out Refusal refusal)
     {
         refusal = default;
-        for (var i = 0; i < staged.Count; i++)
+
+        // The first write of this group at each destination: a node's RM attribute, or a managed field.
+        var first = new Dictionary<(object Owner, string Attribute), Staged>();
+        foreach (var write in staged)
         {
-            var write = staged[i];
-            object? existing = write.Write.Target.Managed is { } field
-                ? _managed.GetValueOrDefault(field)?.Value
-                : write.Node!.Terminals.GetValueOrDefault(write.Attribute!)?.Value;
-            for (var j = 0; existing is null && j < i; j++)
+            var field = write.Write.Target.Managed;
+            var destination = field is { } managedField ? ((object)managedField, string.Empty) : (write.Node!, write.Attribute!);
+            object? committed = field is { } committedField ? managed.GetValueOrDefault(committedField) : write.Node!.Terminals.GetValueOrDefault(write.Attribute!);
+            var existing = committed switch
             {
-                if (!staged[j].Merged && (staged[j].Write.Target.Managed is { } other
-                    ? other == write.Write.Target.Managed
-                    : staged[j].Node == write.Node && staged[j].Attribute == write.Attribute))
-                {
-                    existing = staged[j].Write.Value;
-                }
-            }
+                Terminal terminal => terminal.Value,
+                Managed value => value.Value,
+                _ => first.GetValueOrDefault(destination)?.Write.Value,
+            };
 
             if (write.Node is { } element && Exclusive(element, write.Attribute!) is { } excluded
-                && (element.Terminals.ContainsKey(excluded) || staged.Take(i).Any(earlier => earlier.Node == element && earlier.Attribute == excluded)))
+                && (element.Terminals.ContainsKey(excluded) || first.ContainsKey((element, excluded))))
             {
                 refusal = new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
                     "an ELEMENT takes either a value or a null flavour, and the other is already mapped");
@@ -471,6 +518,7 @@ internal sealed class OpenEhrWritePlan
 
             if (existing is null)
             {
+                first.Add(destination, write);
                 continue;
             }
 
@@ -482,9 +530,7 @@ internal sealed class OpenEhrWritePlan
             }
 
             write.Merged = true;
-            write.MergedInto = write.Write.Target.Managed is { } mergedField
-                ? _managed.GetValueOrDefault(mergedField)
-                : write.Node!.Terminals.GetValueOrDefault(write.Attribute!);
+            write.MergedInto = committed;
         }
 
         return true;
@@ -502,12 +548,13 @@ internal sealed class OpenEhrWritePlan
         }
     }
 
-    private void Fatal(string message, string? openEhrPath) =>
-        _diagnostics.Add(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.TemplateConstraint, message, null, Fidelity.Unmapped, null, openEhrPath);
+    private void Fatal(string message, string? openEhrPath, string code = FhirConnectIssueCodes.TemplateConstraint) =>
+        _diagnostics.Add(FhirConnectIssueSeverity.Fatal, code, message, null, Fidelity.Unmapped, null, openEhrPath);
 
     // Omits, before construction, every group whose occurrence lacks a member the RM or the template requires. Omitting a
     // group can leave an ancestor without a member it needed, so affected ancestors are checked again until none lacks one.
-    private void Settle(ConstructionContext caller)
+    // Its work is metered by a budget of its own (MaxWork): false when that ran out before the plan settled.
+    private bool Settle(ConstructionContext caller)
     {
         var queue = new Queue<Node>();
         var queued = new HashSet<Node>(ReferenceEqualityComparer.Instance);
@@ -517,22 +564,34 @@ internal sealed class OpenEhrWritePlan
             queue.Enqueue(node);
         }
 
+        _buildWork = queue.Count;
         while (queue.TryDequeue(out var node))
         {
             queued.Remove(node);
+            var step = node.Step!;
+            _buildWork += 1 + step.Type.Logical.Attributes.Count + step.Constraint.Children.Sum(declaration => 1 + declaration.Children.Count);
+            if (_buildWork > MaxWork)
+            {
+                return false;
+            }
+
             if (node.Live == 0 || Missing(node, caller) is not { } missing)
             {
                 continue;
             }
 
-            var groups = node.Descendants().Prepend(node)
+            var members = node.Descendants().Prepend(node).ToList();
+            var groups = members
                 .SelectMany(member => member.Terminals.Values).Where(terminal => terminal.Live)
                 .SelectMany(terminal => terminal.Producers).Where(group => !group.Dropped).Distinct().OrderBy(group => group.Sequence).ToList();
+            _buildWork += members.Count + groups.Count;
             foreach (var group in groups)
             {
                 Drop(group, missing, queue, queued);
             }
         }
+
+        return _buildWork <= MaxWork;
     }
 
     private void Drop(Group group, string missing, Queue<Node> queue, HashSet<Node> queued)
@@ -546,12 +605,13 @@ internal sealed class OpenEhrWritePlan
         _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.TemplateConstraint,
             "a mandatory member of an enclosing openEHR occurrence is never written, so this write cannot be constructed",
             null, Fidelity.Unmapped, group.Origin, missing);
-        foreach (var terminal in group.Terminals.Where(terminal => terminal.Live && terminal.Producers.All(producer => producer.Dropped)))
+        foreach (var terminal in group.Terminals.Where(terminal => terminal.Live && --terminal.LiveProducers == 0))
         {
             terminal.Live = false;
             for (var node = terminal.Node; node.Parent is not null; node = node.Parent)
             {
-                node.Live--;
+                _buildWork++;
+                node.AddLive(-1);
                 if (queued.Add(node))
                 {
                     queue.Enqueue(node);
@@ -559,9 +619,15 @@ internal sealed class OpenEhrWritePlan
             }
         }
 
+        foreach (var field in group.Managed)
+        {
+            _managed[field].LiveProducers--;
+        }
+
         // A context member supplied only by this group's managed value is missing now: check the contexts again.
         if (group.Managed.Contains(ManagedContextField.HealthCareFacility) && !IsLive(ManagedContextField.HealthCareFacility))
         {
+            _buildWork += _occurrences;
             foreach (var context in _root.Descendants().Where(node => node.Live > 0 && node.Step!.Type.Logical.Conforms("EVENT_CONTEXT")))
             {
                 if (queued.Add(context))
@@ -637,13 +703,12 @@ internal sealed class OpenEhrWritePlan
         || (type.Conforms("EVENT_CONTEXT") && name == "health_care_facility"
             && (caller.HealthCareFacility is not null || IsLive(ManagedContextField.HealthCareFacility)));
 
-    private bool IsLive(ManagedContextField field) =>
-        _managed.TryGetValue(field, out var managed) && managed.Producers.Any(producer => !producer.Dropped);
+    private bool IsLive(ManagedContextField field) => _managed.TryGetValue(field, out var managed) && managed.LiveProducers > 0;
 
     private ConstructionContext Effective(ConstructionContext caller)
     {
         var context = caller;
-        foreach (var (field, managed) in _managed.Where(entry => entry.Value.Producers.Any(producer => !producer.Dropped)).OrderBy(entry => entry.Key))
+        foreach (var (field, managed) in _managed.Where(entry => entry.Value.LiveProducers > 0).OrderBy(entry => entry.Key))
         {
             context = field switch
             {
@@ -740,6 +805,7 @@ internal sealed class OpenEhrWritePlan
     {
         private readonly Dictionary<(CObject, string?), Node> _byKey = [];
         private readonly Dictionary<object, int> _counts = [];
+        private readonly Dictionary<object, int> _live = [];
 
         public Node(Node? parent, OpenEhrTargetStep? step, string? key, IReadOnlyList<int> ordinals, int sequence)
         {
@@ -775,7 +841,7 @@ internal sealed class OpenEhrWritePlan
         public Dictionary<string, Terminal> Terminals { get; } = new(StringComparer.Ordinal);
 
         /// <summary>The live writes at or below this node; a node without any is not constructed.</summary>
-        public int Live { get; set; }
+        public int Live { get; private set; }
 
         public OccurrenceHandle? Handle { get; set; }
 
@@ -798,18 +864,42 @@ internal sealed class OpenEhrWritePlan
             Adjust(child, +1);
         }
 
+        /// <summary>Removes a child just added; rollback removes children in reverse order, so it is the last one.</summary>
         public void Remove(Node child)
         {
-            Children.Remove(child);
+            if (ReferenceEquals(Children[^1], child))
+            {
+                Children.RemoveAt(Children.Count - 1);
+            }
+            else
+            {
+                Children.Remove(child);
+            }
+
             _byKey.Remove((child.Step!.Constraint, child.Key));
             Adjust(child, -1);
         }
 
-        public int LiveCount(string attribute) =>
-            Children.Count(child => child.Live > 0 && child.Step!.Attribute == attribute)
-            + (Terminals.TryGetValue(attribute, out var terminal) && terminal.Live ? 1 : 0);
+        /// <summary>Changes <see cref="Live"/>; when the node starts or stops being constructed, its parent's live counts follow.</summary>
+        public void AddLive(int delta)
+        {
+            var wasLive = Live > 0;
+            Live += delta;
+            if (Parent is { } parent && wasLive != Live > 0)
+            {
+                var step = Step!;
+                var change = Live > 0 ? 1 : -1;
+                parent._live[step.Attribute] = parent._live.GetValueOrDefault(step.Attribute) + change;
+                parent._live[step.Constraint] = parent._live.GetValueOrDefault(step.Constraint) + change;
+            }
+        }
 
-        public int LiveCount(CObject constraint) => Children.Count(child => child.Live > 0 && ReferenceEquals(child.Step!.Constraint, constraint));
+        /// <summary>The constructed children under an RM attribute, plus a live value written at it.</summary>
+        public int LiveCount(string attribute) =>
+            _live.GetValueOrDefault(attribute) + (Terminals.TryGetValue(attribute, out var terminal) && terminal.Live ? 1 : 0);
+
+        /// <summary>The constructed children of one template node.</summary>
+        public int LiveCount(CObject constraint) => _live.GetValueOrDefault(constraint);
 
         public IEnumerable<Node> Descendants()
         {
@@ -851,6 +941,9 @@ internal sealed class OpenEhrWritePlan
         /// <summary>The groups that staged this value, the first and every one merged into it.</summary>
         public List<Group> Producers { get; } = [group];
 
+        /// <summary>The producers not omitted.</summary>
+        public int LiveProducers { get; set; } = 1;
+
         public bool Live { get; set; } = true;
     }
 
@@ -875,6 +968,9 @@ internal sealed class OpenEhrWritePlan
         public object Value { get; } = value;
 
         public List<Group> Producers { get; } = [group];
+
+        /// <summary>The producers not omitted.</summary>
+        public int LiveProducers { get; set; } = 1;
     }
 
     private sealed class Staged(OpenEhrWrite write, OpenEhrTarget? leaf, string? hint, string? attribute)

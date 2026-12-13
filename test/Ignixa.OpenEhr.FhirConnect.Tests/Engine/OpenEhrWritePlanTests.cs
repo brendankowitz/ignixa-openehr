@@ -496,6 +496,37 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
+    public void GivenWriteBudgetNearlySpent_WhenALargerGroupIsRefused_ThenLaterSmallerGroupsAreRefusedToo()
+    {
+        var fixture = new PlanFixture();
+        var write = new OpenEhrWrite(fixture.Target(PlanTemplate.ContextNote), Text("same"));
+        for (var i = 0; i < OpenEhrWritePlan.MaxWrites - 1; i++)
+        {
+            fixture.Plan.Stage(Origin(10), OpenEhrScope.Root, [write]).ShouldBeTrue();
+        }
+
+        fixture.Plan.Stage(Origin(11), OpenEhrScope.Root, [write, write]).ShouldBeFalse();
+        fixture.Plan.Stage(Origin(12), OpenEhrScope.Root, [write]).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 11, PlanTemplate.ContextNote)]);
+    }
+
+    [Fact]
+    public void GivenValueTooLargeToPreflight_WhenStaged_ThenItIsRefusedWithinTheWorkBudgetAndLaterGroupsToo()
+    {
+        var fixture = new PlanFixture(PlanTemplate.BoundedTemplate);
+        var mapping = new TermMapping { Match = '=', Target = Code("http://loinc.org", "1234-5") };
+        var huge = new DvText { Value = "x", Mappings = [.. Enumerable.Repeat(mapping, 200_000)] };
+
+        fixture.Stage(10, (PlanTemplate.BoundedNote, huge)).ShouldBeFalse();
+        fixture.Stage(11, (PlanTemplate.BoundedNote, Text("small"))).ShouldBeFalse();
+
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.MappingLimit, 10, PlanTemplate.BoundedNote)]);
+        var composition = fixture.Build(Context() with { TemplateId = PlanTemplate.BoundedTemplateId, HealthCareFacility = new PartyIdentified { Name = "Lab" } });
+        Select(composition, PlanTemplate.BoundedNote).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenOccurrenceBudgetSpent_WhenStaged_ThenTheGroupThatWouldExceedItIsRefused()
     {
         var fixture = new PlanFixture();

@@ -60,7 +60,7 @@ internal static class PlanTemplate
 
     /// <summary>
     /// A second tiny OPT with lower bounds: its EVENT_CONTEXT requires <c>health_care_facility</c> (1..1), and its
-    /// other_context items hold a Note ELEMENT [at0002] 0..1 (DV_TEXT) and a Pairs CLUSTER [at0004] 0..1 whose items
+    /// other_context items hold a Note ELEMENT [at0002] 0..1 (DV_TEXT, which may carry term mappings) and a Pairs CLUSTER [at0004] 0..1 whose items
     /// need exactly two Pair ELEMENTs [at0005] 2..2 (DV_TEXT).
     /// </summary>
     public static OperationalTemplate BoundedTemplate => ParsedBounded.Value;
@@ -136,7 +136,9 @@ internal static class PlanTemplate
                         Single("other_context",
                             Complex("ITEM_TREE", "at0001", Occurrences(0, 1),
                                 Multiple("items", 0, null,
-                                    Complex("ELEMENT", "at0002", Occurrences(0, 1), Single("value", Leaf("DV_TEXT"))),
+                                    Complex("ELEMENT", "at0002", Occurrences(0, 1),
+                                        Single("value", Complex("DV_TEXT", string.Empty, Occurrences(1, 1),
+                                            Multiple("mappings", 0, null, Complex("TERM_MAPPING", string.Empty, Occurrences(0, null)))))),
                                     Complex("CLUSTER", "at0004", Occurrences(0, 1),
                                         Multiple("items", 0, null,
                                             Complex("ELEMENT", "at0005", Occurrences(2, 2), Single("value", Leaf("DV_TEXT"))))))))))}
