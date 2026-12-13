@@ -132,11 +132,12 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
 - **Versioned-object writes are CONTRIBUTIONs.** A direct write to an EHR, EHR_STATUS or COMPOSITION (an EHR create
   with its first EHR_STATUS, an EHR_STATUS update, or a COMPOSITION create, update or delete) commits one version as a
   contribution whose audit is the version's own, and `POST /contribution` commits its versions as one contribution.
-  Template uploads go straight to the template store and create no contribution. The default `change_type` is 249
-  (creation) for a create, 251 (modification) for an update and 523 (deleted) for a delete; a supplied one must be 249
-  for a create, 250, 251 or 252 for an update, and 523 for a delete. The default lifecycle state is 532 (complete) for a
-  create or update and 523 (deleted) for a delete; a create or update may supply 532 or 553 (incomplete), a delete
-  only 523.
+  Template uploads go straight to the template store and create no contribution. For a direct write the default
+  `change_type` is 249 (creation) for a create, 251 (modification) for an update and 523 (deleted) for a delete; a
+  supplied one must be 249 for a create, 250, 251 or 252 for an update, and 523 for a delete. A contribution's version
+  has no default: it must supply its `change_type` (see `POST /contribution`). The default lifecycle state, for a
+  direct write or a contribution version alike, is 532 (complete) for a create or update and 523 (deleted) for a
+  delete; a create or update may supply 532 or 553 (incomplete), a delete only 523.
 - **Version uids** are `OBJECT_VERSION_ID` values of the form `uuid::system_id::N` (trunk only). `system_id` is the
   tenant's, from `OpenEhr:Application:TenantSystemIds`, else `OpenEhr:Application:DefaultSystemId`. A COMPOSITION's
   `uid` is set to its version uid. The server stamps the tenant's system id and the commit time on every audit; a
