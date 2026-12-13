@@ -124,7 +124,9 @@ internal sealed partial class ToOpenEhrRun
         return Convert(value, null, leaf, times[0].Element, occurrence.Origin with { OpenEhrPath = leaf.Path.Text }) as DvDateTime;
     }
 
-    // The earliest time, when all are full date-times with an offset (or there is only one); null when they cannot be compared.
+    // The earliest time, when all are date-times to the day with a time and an offset (or there is only one); null when
+    // they cannot be compared. Instants are compared without the CLR date range: an admitted 0001-01-01T00:00:00+01:00 is
+    // before year 1 in UTC, which DateTimeOffset cannot hold.
     private static DvDateTime? Earliest(List<DvDateTime> times)
     {
         if (times.Count == 1)
@@ -133,22 +135,64 @@ internal sealed partial class ToOpenEhrRun
         }
 
         DvDateTime? earliest = null;
-        DateTimeOffset at = default;
+        Instant at = default;
         foreach (var time in times)
         {
-            if (!Iso8601DateTime.TryParse(time.Value, out var parsed) || parsed.Offset is not { } offset)
+            if (Instant.Of(time.Value) is not { } instant)
             {
                 return null;
             }
 
-            var instant = parsed.ToDateTimeOffset(offset);
-            if (earliest is null || instant < at)
+            if (earliest is null || instant.CompareTo(at) < 0)
             {
                 (earliest, at) = (time, instant);
             }
         }
 
         return earliest;
+    }
+
+    /// <summary>
+    /// A date-time as UTC seconds from a proleptic Gregorian epoch (in a <see cref="long"/>, for any four-digit year and
+    /// offset) and its fractional digits, compared digit by digit.
+    /// </summary>
+    private readonly record struct Instant(long Seconds, string Fraction) : IComparable<Instant>
+    {
+        public static Instant? Of(string? value)
+        {
+            if (!Iso8601DateTime.TryParse(value, out var parsed) || parsed.Date is not { Month: { } month, Day: { } day } date
+                || parsed.Time is not { Offset: { } offset } time)
+            {
+                return null;
+            }
+
+            var seconds = (DaysFromCivil(date.Year, month, day) * 86_400L) + (time.Hour * 3_600L) + ((time.Minute ?? 0) * 60L) + (time.Second ?? 0)
+                - (long)offset.TotalSeconds;
+            return new Instant(seconds, time.FractionalDigits ?? string.Empty);
+        }
+
+        public int CompareTo(Instant other)
+        {
+            var bySeconds = Seconds.CompareTo(other.Seconds);
+            if (bySeconds != 0)
+            {
+                return bySeconds;
+            }
+
+            var length = Math.Max(Fraction.Length, other.Fraction.Length);
+            return string.CompareOrdinal(Fraction.PadRight(length, '0'), other.Fraction.PadRight(length, '0'));
+        }
+
+        // Days from 1970-01-01 of a proleptic Gregorian date (H. Hinnant's days_from_civil); never throws.
+        private static long DaysFromCivil(long year, long month, long day)
+        {
+            year -= month <= 2 ? 1 : 0;
+            var era = (year >= 0 ? year : year - 399) / 400;
+            var yearOfEra = year - (era * 400);
+            var dayOfYear = (((153 * (month + (month > 2 ? -3 : 9))) + 2) / 5) + day - 1;
+            var dayOfEra = (yearOfEra * 365) + (yearOfEra / 4) - (yearOfEra / 100) + dayOfYear;
+            return (era * 146_097) + dayOfEra - 719_468;
+        }
     }
 
     private HistoryOccurrence HistoryAt(OpenEhrTarget target, int index, OpenEhrScope scope, SourceReadOrigin origin)

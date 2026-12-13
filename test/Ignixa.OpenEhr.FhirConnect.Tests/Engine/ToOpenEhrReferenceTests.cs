@@ -52,6 +52,35 @@ public class ToOpenEhrReferenceTests
           "effectiveDateTime":"2024-04-02T09:00:00Z","valueQuantity":{"value":{{{value}}},"code":"mmol/L"}{{{extra}}}}}
         """;
 
+    /// <summary>A Bundle start (blood pressure style): each Observation entry drives one event; a slot maps its systolic pressure.</summary>
+    internal static FhirConnectRepository BundleStartRepository() =>
+        EngineHarness.Load(
+            EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, "Bundle", """
+                - name: "entries"
+                  with: { fhir: "$resource.entry", openehr: "$composition/content[openEHR-EHR-OBSERVATION.inbound_test.v1]/data[at0001]/events[at0002]" }
+                  fhirCondition: { targetRoot: "$resource.entry", targetAttribute: "resource", operator: "type", criteria: "Observation" }
+                  followedBy:
+                    mappings:
+                      - name: "observation"
+                        with: { fhir: "resource", openehr: "$reference" }
+                        reference:
+                          resourceType: "Observation"
+                          mappings:
+                            - name: "slot"
+                              with: { fhir: "$fhirRoot", openehr: "$composition/content[openEHR-EHR-OBSERVATION.inbound_test.v1]" }
+                              slotArchetype: "obs"
+                """),
+            EngineHarness.MapModel("obs", InboundTemplate.ObservationArchetype, "Observation", """
+                - name: "systolic"
+                  with: { fhir: "$resource.component", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]" }
+                  fhirCondition: { targetRoot: "$resource.component", targetAttribute: "code.coding.code", operator: "one of", criteria: "8480-6" }
+                  followedBy:
+                    mappings:
+                      - name: "value"
+                        with: { fhir: "value", openehr: "items[at0004]" }
+                """),
+            EngineHarness.Context("start", ["start", "obs"], templateId: InboundTemplate.TemplateId));
+
     private static (string? Name, double Value)[] Analytes(Composition composition)
     {
         var names = InboundHarness.Select(composition, InboundTemplate.AnalyteName + "/value").Cast<DvText>().Select(text => text.Value).ToList();
@@ -139,36 +168,44 @@ public class ToOpenEhrReferenceTests
     }
 
     [Theory]
+    [InlineData("0001-01-01T00:00:00+01:00", "2024-03-02T10:00:00+01:00", "0001-01-01T00:00:00+01:00")]
+    [InlineData("9999-12-31T23:59:59-01:00", "2024-03-02T10:00:00+01:00", "2024-03-02T10:00:00+01:00")]
+    [InlineData("2024-03-02T10:00:00.5+01:00", "2024-03-02T09:00:00.25Z", "2024-03-02T09:00:00.25Z")]
+    public void GivenEventTimesAtTheEndsOfTheAdmittedRange_WhenTheOriginIsDerived_ThenTheEarliestInstantIsChosenWithoutTheClrRange(string first, string second, string origin)
+    {
+        var bundle = $$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{{{ToOpenEhrWalkTests.Pressure("o1", 120, 80, first)}}}},{"resource":{{{ToOpenEhrWalkTests.Pressure("o2", 130, 85, second)}}}}]}
+            """;
+
+        var result = InboundHarness.Run(BundleStartRepository(), InboundTemplate.Template, bundle);
+
+        var composition = InboundHarness.Value(result);
+        InboundHarness.Select(composition, InboundTemplate.Event + "/time").Cast<DvDateTime>().Select(time => time.Value).ShouldBe([first, second]);
+        InboundHarness.Select(composition, InboundTemplate.History + "/origin").ShouldHaveSingleItem().ShouldBeOfType<DvDateTime>().Value.ShouldBe(origin);
+    }
+
+    [Fact]
+    public void GivenEventTimesThatCannotBeCompared_WhenTheOriginIsDerived_ThenItIsReportedPositionedAndNoOriginIsGuessed()
+    {
+        var bundle = $$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{{{ToOpenEhrWalkTests.Pressure("o1", 120, 80, "2024-03-01")}}}},{"resource":{{{ToOpenEhrWalkTests.Pressure("o2", 130, 85, "2024-03-02T10:00:00+01:00")}}}}]}
+            """;
+
+        var result = InboundHarness.Run(BundleStartRepository(), InboundTemplate.Template, bundle);
+
+        InboundHarness.Select(InboundHarness.Value(result), InboundTemplate.History + "/origin").ShouldBeEmpty();
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnsupportedConstruct && issue.OpenEhrPath == InboundTemplate.History + "/origin");
+        InboundHarness.ShouldNotDisclose(result, "2024-03");
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void GivenABundleStartOverEntries_WhenConverted_ThenEachObservationEntryDrivesOneEventOfOneObservation(bool bare)
     {
-        var repository = EngineHarness.Load(
-            EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, "Bundle", """
-                - name: "entries"
-                  with: { fhir: "$resource.entry", openehr: "$composition/content[openEHR-EHR-OBSERVATION.inbound_test.v1]/data[at0001]/events[at0002]" }
-                  fhirCondition: { targetRoot: "$resource.entry", targetAttribute: "resource", operator: "type", criteria: "Observation" }
-                  followedBy:
-                    mappings:
-                      - name: "observation"
-                        with: { fhir: "resource", openehr: "$reference" }
-                        reference:
-                          resourceType: "Observation"
-                          mappings:
-                            - name: "slot"
-                              with: { fhir: "$fhirRoot", openehr: "$composition/content[openEHR-EHR-OBSERVATION.inbound_test.v1]" }
-                              slotArchetype: "obs"
-                """),
-            EngineHarness.MapModel("obs", InboundTemplate.ObservationArchetype, "Observation", """
-                - name: "systolic"
-                  with: { fhir: "$resource.component", openehr: "$archetype/data[at0001]/events[at0002]/data[at0003]" }
-                  fhirCondition: { targetRoot: "$resource.component", targetAttribute: "code.coding.code", operator: "one of", criteria: "8480-6" }
-                  followedBy:
-                    mappings:
-                      - name: "value"
-                        with: { fhir: "value", openehr: "items[at0004]" }
-                """),
-            EngineHarness.Context("start", ["start", "obs"], templateId: InboundTemplate.TemplateId));
+        var repository = BundleStartRepository();
         var source = bare
             ? ToOpenEhrWalkTests.Pressure("o1", 120, 80)
             : $$$"""
