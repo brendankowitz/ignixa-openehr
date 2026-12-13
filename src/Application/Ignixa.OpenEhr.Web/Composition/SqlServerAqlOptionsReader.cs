@@ -76,7 +76,7 @@ internal sealed class SqlServerAqlOptionsReader(IConfigurationSection section, L
             name,
             defaultValue,
             requirement,
-            (string text, out int value) => int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value),
+            TryParseInteger,
             check);
 
     private TimeSpan Duration(string name, TimeSpan defaultValue, string requirement, Func<TimeSpan, SqlServerAqlOptions> check) =>
@@ -117,6 +117,18 @@ internal sealed class SqlServerAqlOptionsReader(IConfigurationSection section, L
         {
             return false;
         }
+    }
+
+    private static bool TryParseInteger(string text, out int value)
+    {
+        ReadOnlySpan<char> digits = text is ['+' or '-', ..] ? text.AsSpan(1) : text.AsSpan();
+        if (digits.IsEmpty || digits.ContainsAnyExceptInRange('0', '9'))
+        {
+            value = default;
+            return false;
+        }
+
+        return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
     }
 
     private delegate bool TryParse<T>(string text, out T value);

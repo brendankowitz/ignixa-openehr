@@ -254,6 +254,7 @@ public sealed class StorageCompositionTests
     [InlineData("MaxJoinUnits", "0", "OpenEhr:Storage:SqlServer:Aql:MaxJoinUnits must be a positive integer.")]
     [InlineData("MaxProjectedPaths", "99999999999", "OpenEhr:Storage:SqlServer:Aql:MaxProjectedPaths must be a positive integer.")]
     [InlineData("MaxPredicateTerms", "0", "OpenEhr:Storage:SqlServer:Aql:MaxPredicateTerms must be a positive integer.")]
+    [InlineData("MaxRows", "10\0", "OpenEhr:Storage:SqlServer:Aql:MaxRows must be a positive integer below 2147483647.")]
     [InlineData("MaxRows", "2147483647", "OpenEhr:Storage:SqlServer:Aql:MaxRows must be a positive integer below 2147483647.")]
     [InlineData("MaxRows:x", "5", "OpenEhr:Storage:SqlServer:Aql:MaxRows must be a positive integer below 2147483647.")]
     [InlineData("MaxResultBytes", "0", "OpenEhr:Storage:SqlServer:Aql:MaxResultBytes must be a positive integer.")]

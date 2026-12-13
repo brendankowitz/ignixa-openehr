@@ -56,7 +56,8 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
         string key = $"{SectionName}:{setting.Key}";
         if (Limits.TryGetValue(setting.Key, out Action<OpenEhrApplicationOptions, int>? set))
         {
-            if (!int.TryParse(setting.ScalarValue(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int limit) || limit <= 0)
+            string? text = setting.ScalarValue();
+            if (!IsInteger(text) || !int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int limit) || limit <= 0)
             {
                 failures.Add($"{key} must be a positive integer.");
                 return;
@@ -128,5 +129,13 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
                 failures.Add($"{key} must be a system id.");
             }
         }
+    }
+
+    // An optional sign then ASCII digits only: int.TryParse ignores trailing NULs whatever its NumberStyles.
+    private static bool IsInteger(string? text)
+    {
+        ReadOnlySpan<char> digits = text is ['+' or '-', ..] ? text.AsSpan(1) : text.AsSpan();
+
+        return !digits.IsEmpty && !digits.ContainsAnyExceptInRange('0', '9');
     }
 }
