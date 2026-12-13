@@ -5,6 +5,7 @@
 
 using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.FhirConnect.Reading;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Reading;
 
@@ -124,6 +125,59 @@ public class SourceSubjectTests
             (FhirConnectIssueCodes.InvalidValue, "Bundle.entry[3].resource"),
             (FhirConnectIssueCodes.InvalidValue, "Bundle.entry"),
         ]);
+    }
+
+    [Fact]
+    public void GivenASubjectLookupThatMisses_WhenTheSourceIsRead_ThenItIsChargedToTheCallsReferenceResolutions()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/missing"},"focus":[{"reference":"Patient/p"}]}}]}
+            """);
+        var focus = source.Select("focus", source.Entries[1].Element).ShouldHaveSingleItem();
+
+        // The subject lookup was the first of the call's 4,096 resolutions.
+        for (var attempt = 2; attempt <= 4_096; attempt++)
+        {
+            source.Resolve(focus, null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
+        }
+
+        source.Resolve(focus, null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "Bundle.entry[1].resource.focus[0]")]);
+    }
+
+    [Theory]
+    [InlineData(100, true)]
+    [InlineData(400, false)]
+    public void GivenSubjectsThatOnlyPairwiseComparisonCanTellApart_WhenComparingThemExceedsTheWorkBudget_ThenNothingIsRead(int observations, bool read)
+    {
+        // Every Observation names Patient/p (not in the Bundle) and its own identifier x|i; one more names Patient/q,
+        // which has every x|i. Each pair shares a fact, but no fact is shared by all, so each subject is compared with
+        // all others: about 2 × n² steps.
+        var identifiers = string.Join(",", Enumerable.Range(0, observations).Select(i => $$"""{"system":"http://x","value":"{{i}}"}"""));
+        var entries = Enumerable.Range(0, observations)
+            .Select(i => """{"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p","identifier":{"system":"http://x","value":" """.TrimEnd() + i + "\"}}}}")
+            .Append("""{"resource":{"resourceType":"Patient","id":"q","identifier":[""" + identifiers + "]}}")
+            .Append("""{"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/q"}}}""");
+
+        var source = SourceFixture.Read($$"""{"resourceType":"Bundle","type":"collection","entry":[{{string.Join(",", entries)}}]}""");
+
+        source.Entries.Count.ShouldBe(read ? observations + 2 : 0);
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
+        source.Fidelity.ShouldBe(read ? Fidelity.Lossless : Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenManySubjectsOfDistinctIdentifierSystems_WhenRead_ThenNoneIsComparedWithAnotherAndTheSourceIsRead()
+    {
+        var entries = Enumerable.Range(0, 800)
+            .Select(i => """{"resource":{"resourceType":"Observation","status":"final","subject":{"identifier":{"system":"http://x/""" + i + "\",\"value\":\"v\"}}}}");
+
+        var source = SourceFixture.Read($$"""{"resourceType":"Bundle","type":"collection","entry":[{{string.Join(",", entries)}}]}""");
+
+        source.Entries.Count.ShouldBe(800);
+        source.Issues.ShouldBeEmpty();
     }
 
     private static JsonObject ReadKds(string file) => JsonNode.Parse(File.ReadAllText(RepoRoot.Combine(Kds + file)))!.AsObject();

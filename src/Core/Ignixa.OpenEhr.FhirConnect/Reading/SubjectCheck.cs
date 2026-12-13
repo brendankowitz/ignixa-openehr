@@ -1,0 +1,19 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.FhirConnect.Reading;
+
+/// <summary>What comparing the subjects of a source established (D4).</summary>
+internal enum SubjectCheck
+{
+    /// <summary>No two subjects positively differ.</summary>
+    One,
+
+    /// <summary>Two subjects positively differ: the source names more than one person.</summary>
+    Several,
+
+    /// <summary>The comparison would take more than the call's work budget, so one subject is not established.</summary>
+    TooMuchWork,
+}

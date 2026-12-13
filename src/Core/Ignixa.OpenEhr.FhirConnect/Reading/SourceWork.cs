@@ -34,6 +34,15 @@ internal sealed class SourceWork(CancellationToken cancellationToken)
         }
     }
 
+    /// <summary>Charges <paramref name="steps"/> of the reader's own work outside a read (comparing subjects).</summary>
+    /// <returns>False once the budget is spent: the work must not be done.</returns>
+    public bool TrySpend(long steps)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _spent += steps;
+        return !Spent;
+    }
+
     /// <summary>Charges <paramref name="steps"/> during a read.</summary>
     /// <exception cref="InvalidOperationException">The budget is spent; the read stops.</exception>
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>

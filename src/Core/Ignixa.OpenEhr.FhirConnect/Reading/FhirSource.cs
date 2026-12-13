@@ -5,7 +5,6 @@
 
 using System.Globalization;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Ignixa.Abstractions;
 using Ignixa.FhirPath.Evaluation;
 using Ignixa.OpenEhr.Fhir.DataTypes;
@@ -220,42 +219,6 @@ internal sealed partial class FhirSource
     }
 
     /// <summary>
-    /// Returns whether the resources of the source positively name more than one subject (D4, design §1). Each
-    /// <c>subject</c> or <c>patient</c> Reference is known by facts: the resource it resolves to and that resource's
-    /// identity and identifiers; else the canonical identity it names (a relative one in the origin's REST base, or its
-    /// text without one); an identifier, also from a conditional <c>Patient?identifier=system|value</c>. Two subjects
-    /// conflict when they share no fact but have a fact of the same kind (the same identifier system): that proves two
-    /// people. Subjects with nothing comparable are not a proven conflict.
-    /// </summary>
-    internal bool NamesSeveralSubjects()
-    {
-        List<HashSet<string>> subjects = [];
-        foreach (var resource in _resources)
-        {
-            foreach (var name in (string[])["subject", "patient"])
-            {
-                if (R4Schema.Element(resource.ResourceType, name) is { IsCollection: false } element
-                    && element.Types.Contains("Reference", StringComparer.Ordinal)
-                    && resource.Json[name] is JsonObject reference
-                    && SubjectFacts(resource, reference) is { Count: > 0 } facts
-                    && !subjects.Exists(known => known.SetEquals(facts)))
-                {
-                    if (subjects.Exists(known => !known.Overlaps(facts) && known.Any(fact => facts.Any(other => Kind(fact) == Kind(other)))))
-                    {
-                        return true;
-                    }
-
-                    subjects.Add(facts);
-                }
-            }
-        }
-
-        return false;
-
-        static string Kind(string fact) => fact[..fact.IndexOf('\n', StringComparison.Ordinal)];
-    }
-
-    /// <summary>
     /// Returns the wire form of a source element for the data-type converters (C-DT@1): the exact JSON of the value (a
     /// choice's typed fragment, a primitive's JSON value) and, for a primitive, its aligned <c>_</c> sibling. Null when
     /// the element is not source data or has no value (a primitive with only metadata). The JSON is a copy.
@@ -360,64 +323,6 @@ internal sealed partial class FhirSource
 
         return origin.Namespace is { } index ? index.Find(text, origin.ServiceBase) : ReferenceLookup.Fail(ReferenceFailure.NotFound);
     }
-
-    // What a subject Reference is known by, as "kind\nvalue" facts (never published).
-    private HashSet<string> SubjectFacts(SourceResource resource, JsonObject reference)
-    {
-        HashSet<string> facts = new(StringComparer.Ordinal);
-        AddIdentifier(facts, reference["identifier"]);
-        if (reference["reference"] is not JsonValue literal)
-        {
-            return facts;
-        }
-
-        var text = literal.GetValue<string>();
-        if (Locate(resource, text).Target is { } subject)
-        {
-            facts.Add("resource\n" + subject.Ordinal.ToString(CultureInfo.InvariantCulture));
-            if (subject.FullUrl is { } fullUrl)
-            {
-                facts.Add("uri\n" + ReferenceIdentity.Key(fullUrl));
-            }
-            else if (subject.Id is { } id)
-            {
-                facts.Add(subject.ServiceBase is { } subjectBase ? "uri\n" + ReferenceIdentity.Key($"{subjectBase}{subject.ResourceType}/{id}") : $"text\n{subject.ResourceType}/{id}");
-            }
-
-            foreach (var identifier in subject.Json["identifier"] as JsonArray ?? [])
-            {
-                AddIdentifier(facts, identifier);
-            }
-
-            return facts;
-        }
-
-        var versionless = ReferenceIdentity.WithoutHistory(text);
-        if (ConditionalIdentifier().Match(text) is { Success: true } conditional)
-        {
-            facts.Add($"identifier:{Uri.UnescapeDataString(conditional.Groups["system"].Value)}\n{Uri.UnescapeDataString(conditional.Groups["value"].Value)}");
-        }
-        else
-        {
-            facts.Add(text.StartsWith('#') ? $"local\n{(resource.Container ?? resource).Ordinal}{text}"
-                : UriIdentity.HasScheme(versionless) ? "uri\n" + ReferenceIdentity.Key(versionless)
-                : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase ? "uri\n" + ReferenceIdentity.Key(serviceBase + versionless)
-                : "text\n" + versionless);
-        }
-
-        return facts;
-
-        static void AddIdentifier(HashSet<string> facts, JsonNode? identifier)
-        {
-            if (identifier?["value"] is JsonValue value)
-            {
-                facts.Add($"identifier:{(identifier["system"] is JsonValue system ? system.GetValue<string>() : string.Empty)}\n{value.GetValue<string>()}");
-            }
-        }
-    }
-
-    [GeneratedRegex(@"\A/?[A-Z][A-Za-z]+\?identifier=(?<system>[^|&]+)\|(?<value>[^&]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex ConditionalIdentifier();
 
     // The view holds only schema-approved names, so an element's location is a path of names and indices in it.
     private static IElement Navigate(IElement root, string viewPath)

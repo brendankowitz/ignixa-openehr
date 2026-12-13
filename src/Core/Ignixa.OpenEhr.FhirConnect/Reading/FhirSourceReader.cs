@@ -103,12 +103,18 @@ internal static class FhirSourceReader
             read = new FhirSource(bundle, admission.Resources, diagnostics, bareType, cancellationToken);
         }
 
-        if (read.NamesSeveralSubjects())
+        switch (read.CheckSubjects())
         {
-            // D4: one conversion reads one person's data. No subject is chosen and no subset is read.
-            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InvalidValue, MixedSubjectsMessage,
-                SourcePath.ForDiagnostics("Bundle.entry", bareType), Fidelity.Unmapped);
-            return FhirSource.Empty(diagnostics, cancellationToken);
+            case SubjectCheck.Several:
+                // D4: one conversion reads one person's data. No subject is chosen and no subset is read.
+                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InvalidValue, MixedSubjectsMessage,
+                    SourcePath.ForDiagnostics("Bundle.entry", bareType), Fidelity.Unmapped);
+                return FhirSource.Empty(diagnostics, cancellationToken);
+            case SubjectCheck.TooMuchWork:
+                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit,
+                    $"the subjects of the source cannot be compared within {SourceLimits.MaxWork} steps, so one subject is not established and none of it is read",
+                    SourcePath.ForDiagnostics("Bundle.entry", bareType), Fidelity.Unmapped);
+                return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
         return read;
