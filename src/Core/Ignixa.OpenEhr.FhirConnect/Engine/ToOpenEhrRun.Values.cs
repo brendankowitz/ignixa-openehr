@@ -103,7 +103,8 @@ internal sealed partial class ToOpenEhrRun
     /// <summary>
     /// Converts <paramref name="value"/> to the RM type the leaf takes (see <see cref="ChooseType"/>). Each converter issue
     /// becomes a positioned <c>data-type</c> issue with its nested path and ledger row sanitized and its message replaced
-    /// by a fixed category; a usable lossy value is returned and staged, an unmapped one is not.
+    /// by a fixed category; a usable lossy value is projected onto the members its template constraint declares
+    /// (<see cref="OpenEhrWritePlan.Project"/>) and returned for staging, an unmapped one is not.
     /// </summary>
     private object? Convert(FhirValue value, MappingType? hint, OpenEhrTarget leaf, SourceElement source, SourceReadOrigin origin)
     {
@@ -141,7 +142,8 @@ internal sealed partial class ToOpenEhrRun
                 _source.DiagnosticPath(source), Fidelity.Unmapped, origin);
         }
 
-        return converted;
+        // DECISION p11-value-projection: undeclared optional members go before staging, each reported as Lossy.
+        return converted is null ? null : _plan.Project(origin, leaf, converted, _source.DiagnosticPath(source));
     }
 
     /// <summary>

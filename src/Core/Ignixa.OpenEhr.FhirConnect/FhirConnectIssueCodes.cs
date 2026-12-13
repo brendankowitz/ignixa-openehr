@@ -113,6 +113,15 @@ public static class FhirConnectIssueCodes
     public const string OpenEhrConflict = "openehr-conflict";
 
     /// <summary>
+    /// FHIR → openEHR: a value converted from FHIR carried an optional RM member that the selected template constraint
+    /// does not declare and the composition builder would refuse (for example a <c>DV_QUANTITY</c>'s
+    /// <c>units_system</c> or <c>units_display_name</c>, a <c>DV_TEXT</c>'s <c>formatting</c>, a
+    /// <c>DV_CODED_TEXT</c>'s <c>mappings</c>). The member is dropped before staging and the rest of the value is kept;
+    /// one issue per dropped member, at its openEHR path; fidelity Lossy (DECISION p11-value-projection).
+    /// </summary>
+    public const string UndeclaredMember = "undeclared-member";
+
+    /// <summary>
     /// The data-type converter (C-DT@1) could not carry a value, or carried it with losses;
     /// <see cref="FhirConnectIssue.DataTypeIssue"/> holds the converter's issue.
     /// </summary>

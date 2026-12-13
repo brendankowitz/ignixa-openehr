@@ -11,9 +11,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 
 /// <summary>
 /// A smoke run of the vendored blood pressure mappings and OPT over a self-authored R4 Observation: no exception, the
-/// R5 result rule holds, and the mapped pressures land in one event. The quantities carry only a value and a UCUM code:
-/// a unit display or system makes a DV_QUANTITY member the OPT does not declare, which the plan refuses (a known gap).
-/// The full round trip is task 11.10.
+/// R5 result rule holds, and the mapped pressures land in one event. A full quantity's unit display and system are
+/// DV_QUANTITY members the OPT does not declare, so they are dropped before staging with Lossy issues (DECISION
+/// p11-value-projection). The full round trip is task 11.10.
 /// </summary>
 public class ToOpenEhrSmokeTests
 {
@@ -70,10 +70,10 @@ public class ToOpenEhrSmokeTests
     }
 
     [Fact]
-    public void GivenAFullQuantityWithUnitAndSystem_WhenConvertedWithTheVendoredBloodPressureTemplate_ThenTheProjectionGapRefusesItWithAnIssue()
+    public void GivenAFullQuantityWithUnitAndSystem_WhenConvertedWithTheVendoredBloodPressureTemplate_ThenItIsProjectedOntoItsDeclaredMembersWithLossyIssues()
     {
-        // Known gap (feature matrix): C-DT carries unit and system into units_display_name and units_system, which the
-        // vendored OPT does not declare, so the plan refuses the whole value rather than projecting it.
+        // DECISION p11-value-projection (a): C-DT carries unit and system into units_display_name and units_system, which
+        // the vendored OPT does not declare; both are dropped before staging, each with a positioned Lossy issue.
         var template = EngineFixtures.Template(EngineFixtures.BloodPressureOpt);
         var full = Observation.Replace("\"valueQuantity\":{\"value\":125,\"code\":\"mm[Hg]\"}", "\"valueQuantity\":{\"value\":125,\"unit\":\"mm[Hg]\",\"system\":\"http://unitsofmeasure.org\",\"code\":\"mm[Hg]\"}", StringComparison.Ordinal);
 
@@ -81,8 +81,15 @@ public class ToOpenEhrSmokeTests
             .ToOpenEhr(InboundHarness.Node(full), template.TemplateId, PlanFixture.Context() with { TemplateId = template.TemplateId });
 
         var composition = InboundHarness.Value(result);
-        Magnitudes(composition, "items[at0004]").ShouldBeEmpty();
+        Magnitudes(composition, "items[at0004]").ShouldBe([125]);
         Magnitudes(composition, "items[at0005]").ShouldBe([85]);
-        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.TemplateConstraint && issue.OpenEhrPath!.EndsWith("items[at0004]/value", StringComparison.Ordinal));
+        var systolic = PathReader.Select(composition, ArchetypePath.Parse(Event + "/data[at0003]/items[at0004]/value").Path!).Select(selection => selection.Node).OfType<DvQuantity>().Single();
+        systolic.Units.ShouldBe("mm[Hg]");
+        systolic.UnitsSystem.ShouldBeNull();
+        systolic.UnitsDisplayName.ShouldBeNull();
+        result.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.TemplateConstraint, InboundHarness.Describe(result));
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.UndeclaredMember).Select(issue => issue.OpenEhrPath![(issue.OpenEhrPath!.IndexOf("items[at0004]", StringComparison.Ordinal))..])
+            .ShouldBe(["items[at0004]/value/units_system", "items[at0004]/value/units_display_name"], ignoreOrder: true);
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.UndeclaredMember).ShouldAllBe(issue => issue.Severity == FhirConnectIssueSeverity.Warning && issue.MappingName != null);
     }
 }

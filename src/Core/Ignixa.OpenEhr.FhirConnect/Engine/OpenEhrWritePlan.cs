@@ -23,7 +23,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// <b>Driving it.</b> The engine walk (11.9) resolves each mapping's absolute openEHR path with <see cref="Resolve"/>
 /// (a target absent from the template and the RM is reported once per mapping position and yields null), enters an
 /// <see cref="OpenEhrScope"/> frame for every FHIR match that drives an openEHR occurrence, and stages the values one
-/// mapping occurrence produces as one atomic group with <see cref="Stage"/>. It then calls <see cref="Build"/> once.
+/// mapping occurrence produces as one atomic group with <see cref="Stage"/>. Before staging, it passes each value it
+/// converted from FHIR through <see cref="Project"/>, which drops the optional members the target's constraint does not
+/// declare (DECISION p11-value-projection). It then calls <see cref="Build"/> once.
 /// </para>
 /// <para>
 /// <b>Preflight.</b> <see cref="Stage"/> accepts a group only if every write fits: its target takes a value, the value's
@@ -93,6 +95,7 @@ internal sealed class OpenEhrWritePlan
     private bool _occurrenceLimitReported;
     private long _work;
     private const string WorkExhausted = "the conversion spends more planning work than allowed on openEHR writes; this and later writes are not mapped";
+    private const string UndeclaredMemberDropped = "the template does not declare this optional RM member of the value at its target, so the member is dropped and the rest of the value is kept";
 
     private long _buildWork;
 
@@ -124,6 +127,48 @@ internal sealed class OpenEhrWritePlan
         }
 
         return resolution.Target;
+    }
+
+    /// <summary>
+    /// Drops, before staging, each optional RM member of a value converted from FHIR that the selected template constraint
+    /// at <paramref name="leaf"/> does not declare and the builder would refuse (DECISION p11-value-projection; see
+    /// <see cref="OpenEhrValueAdmission.Project"/>), so that the value's other members are kept. Each dropped member path
+    /// is reported once, positioned at the mapping and at its openEHR path below the leaf, with a fixed message (Lossy).
+    /// The walk is charged to the staging work budget before it is done. A construction-context field is returned as
+    /// it is: neither the builder (it copies context values without the whole-value check) nor template validation (it
+    /// checks declared attributes only) refuses its undeclared members. Caller context values never come here.
+    /// </summary>
+    /// <param name="fhirPath">The value-free FHIR path of the source value, for the issues.</param>
+    /// <returns>
+    /// The value to stage (the same instance when nothing is dropped, otherwise a projected copy); null when the work
+    /// budget ran out, which is reported once as a <c>mapping-limit</c> as <see cref="Stage"/> reports it.
+    /// </returns>
+    public object? Project(SourceReadOrigin origin, OpenEhrTarget leaf, object value, string? fhirPath)
+    {
+        ArgumentNullException.ThrowIfNull(origin);
+        ArgumentNullException.ThrowIfNull(leaf);
+        ArgumentNullException.ThrowIfNull(value);
+
+        // A spent budget refuses the later Stage silently, as it refuses any later group.
+        if (leaf.Kind != OpenEhrTargetKind.Leaf || _writesExhausted || _workExhausted)
+        {
+            return value;
+        }
+
+        var dropped = new List<string>();
+        if (OpenEhrValueAdmission.Project(leaf, value, Charge, dropped) is not { } projected)
+        {
+            Refuse(origin, leaf, FhirConnectIssueCodes.MappingLimit, WorkExhausted);
+            return null;
+        }
+
+        foreach (var member in dropped)
+        {
+            _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, fhirPath, Fidelity.Lossy, origin,
+                leaf.Path.Text + "/" + member);
+        }
+
+        return projected;
     }
 
     /// <summary>

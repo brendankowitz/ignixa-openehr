@@ -20,9 +20,11 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// non-mutating admission API (see the 11.8 CHANGE request); a difference between the two fails closed, because the
 /// plan reports a builder rejection as fatal. Template value domains (units, code lists, ranges) are not checked here:
 /// template validation of the built composition is the final gate. Internal references inside a value's constraint
-/// are refused rather than followed. Not thread-safe; one instance checks one value.
+/// are refused rather than followed. Its projection (<see cref="Project"/>) drops, before staging, exactly the members
+/// that this check would refuse only because the constraint does not declare them. Not thread-safe; one instance checks
+/// one value.
 /// </remarks>
-internal sealed class OpenEhrValueAdmission
+internal sealed partial class OpenEhrValueAdmission
 {
     private const int MaxDepth = 128;
     private static readonly (string Code, string Message) NotAdmitted = Constraint("the value has a populated member that the template does not admit at this target");
@@ -46,46 +48,15 @@ internal sealed class OpenEhrValueAdmission
     /// </returns>
     public static (string Code, string Message)? Check(OpenEhrTarget leaf, object value, Func<long, bool> charge, out string? hint)
     {
-        hint = null;
-
-        // Charged before the alternatives are scanned: once to resolve them, and once more to match a hint.
-        if (!charge(2L * Math.Max(1, leaf.LeafCandidates.Length)))
+        if (Select(leaf, value, charge, out var choice, out hint) is { } refused)
         {
-            return Exhausted;
-        }
-
-        var logical = leaf.LeafAttribute!;
-        var storage = leaf.OwnerType!.Storage.FindAttribute(logical.Name)!;
-        Choice[] options = leaf.LeafCandidates.IsEmpty
-            ? [Option(null, logical.RmTypeName, logical, storage)]
-            : [.. leaf.LeafCandidates.Select(candidate => Option(candidate, candidate.RmTypeName, logical, storage))];
-        if (options.Any(option => !option.IsUsable))
-        {
-            return (FhirConnectIssueCodes.TemplateConstraint, "a template type at this target cannot be stored in its RM attribute");
-        }
-
-        var choice = options[0];
-        if (options.Length > 1 || choice.Type?.Logical.IsAbstract == true)
-        {
-            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var valueType))
-            {
-                return (FhirConnectIssueCodes.TemplateConstraint, "the value is not an RM value of a type the template admits at this target");
-            }
-
-            var hinted = options.Select(option => WithHint(option, valueType.RmName, logical, storage)).OfType<Choice>().ToArray();
-            if (hinted.Length != 1)
-            {
-                return hinted.Length == 0
-                    ? (FhirConnectIssueCodes.TemplateConstraint, "the value's RM type is not one that the template admits at this target")
-                    : (FhirConnectIssueCodes.AmbiguousType, "the value's RM type matches several template alternatives at this target");
-            }
-
-            choice = hinted[0];
-            hint = valueType.RmName;
+            return refused;
         }
 
         if (choice.Type is not { } selected)
         {
+            var logical = leaf.LeafAttribute!;
+            var storage = leaf.OwnerType!.Storage.FindAttribute(logical.Name)!;
             if (value is string text && !charge(PlanTextWork.AdditionalUnits(text)))
             {
                 return Exhausted;
@@ -112,6 +83,51 @@ internal sealed class OpenEhrValueAdmission
         new OpenEhrValueAdmission(charge).Visit(value);
 
     private static (string Code, string Message) Constraint(string message) => (FhirConnectIssueCodes.TemplateConstraint, message);
+
+    // The leaf's template alternative the builder selects for the value, and the RM type hint it needs for that (see Check).
+    private static (string Code, string Message)? Select(OpenEhrTarget leaf, object value, Func<long, bool> charge, out Choice choice, out string? hint)
+    {
+        hint = null;
+        choice = null!;
+
+        // Charged before the alternatives are scanned: once to resolve them, and once more to match a hint.
+        if (!charge(2L * Math.Max(1, leaf.LeafCandidates.Length)))
+        {
+            return Exhausted;
+        }
+
+        var logical = leaf.LeafAttribute!;
+        var storage = leaf.OwnerType!.Storage.FindAttribute(logical.Name)!;
+        Choice[] options = leaf.LeafCandidates.IsEmpty
+            ? [Option(null, logical.RmTypeName, logical, storage)]
+            : [.. leaf.LeafCandidates.Select(candidate => Option(candidate, candidate.RmTypeName, logical, storage))];
+        if (options.Any(option => !option.IsUsable))
+        {
+            return (FhirConnectIssueCodes.TemplateConstraint, "a template type at this target cannot be stored in its RM attribute");
+        }
+
+        choice = options[0];
+        if (options.Length > 1 || choice.Type?.Logical.IsAbstract == true)
+        {
+            if (!RmTypeRegistry.TryGetByClrType(value.GetType(), out var valueType))
+            {
+                return (FhirConnectIssueCodes.TemplateConstraint, "the value is not an RM value of a type the template admits at this target");
+            }
+
+            var hinted = options.Select(option => WithHint(option, valueType.RmName, logical, storage)).OfType<Choice>().ToArray();
+            if (hinted.Length != 1)
+            {
+                return hinted.Length == 0
+                    ? (FhirConnectIssueCodes.TemplateConstraint, "the value's RM type is not one that the template admits at this target")
+                    : (FhirConnectIssueCodes.AmbiguousType, "the value's RM type matches several template alternatives at this target");
+            }
+
+            choice = hinted[0];
+            hint = valueType.RmName;
+        }
+
+        return null;
+    }
 
     private (string Code, string Message)? Enter(object value)
     {
@@ -308,11 +324,7 @@ internal sealed class OpenEhrValueAdmission
     private (string Code, string Message)? Attribute(object member, RmTypeInfo owner, RmAttributeInfo attribute, RmAttributeInfo storage, CObject? constraint)
     {
         var declarations = Declarations(constraint, attribute.Name);
-        var candidates = declarations
-            .SelectMany(declaration => declaration.Children.Where(child =>
-                child is not ArchetypeSlot && OpenEhrTarget.Upper(child.Occurrences) > 0 && OpenEhrTarget.Upper(declaration.Existence) > 0))
-            .Take(2)
-            .ToArray();
+        var candidates = Candidates(declarations);
         if (candidates.Any(candidate => candidate is ArchetypeInternalRef))
         {
             return Constraint("the template constrains a populated member of the value through an internal reference, which is not followed");
@@ -377,17 +389,31 @@ internal sealed class OpenEhrValueAdmission
         }
 
         var typeName = candidate?.RmTypeName ?? attribute.RmTypeName;
-        if (attribute.TryResolveValueType(typeName, out var resolution)
-            && !resolution.Logical.IsAbstract && !resolution.Logical.Conforms("PATHABLE")
-            && storage.TryResolveValueType(resolution.Logical.RmName, out var storable))
+        if (ValueTypeOf(attribute, storage, candidate) is { } valueType)
         {
-            return Shape(member, new RmValueTypeResolution(resolution.Logical, storable.Storage), candidate);
+            return Shape(member, valueType, candidate);
         }
 
         return IsScalarType(attribute, candidate, typeName) && attribute.ElementClrType.IsInstanceOfType(member) && storage.ElementClrType.IsInstanceOfType(member)
             ? null
             : Constraint("a populated member of the value is not of the type that the template selects");
     }
+
+    // The admitted alternatives of a member: at most two are taken, which is enough to tell one from several.
+    private static CObject[] Candidates(List<CAttribute> declarations) =>
+        declarations
+            .SelectMany(declaration => declaration.Children.Where(child =>
+                child is not ArchetypeSlot && OpenEhrTarget.Upper(child.Occurrences) > 0 && OpenEhrTarget.Upper(declaration.Existence) > 0))
+            .Take(2)
+            .ToArray();
+
+    // The concrete, non-pathable RM type whose shape a member is checked as (mirrors the builder); null for a scalar.
+    private static RmValueTypeResolution? ValueTypeOf(RmAttributeInfo attribute, RmAttributeInfo storage, CObject? candidate) =>
+        attribute.TryResolveValueType(candidate?.RmTypeName ?? attribute.RmTypeName, out var resolution)
+            && !resolution.Logical.IsAbstract && !resolution.Logical.Conforms("PATHABLE")
+            && storage.TryResolveValueType(resolution.Logical.RmName, out var storable)
+            ? new RmValueTypeResolution(resolution.Logical, storable.Storage)
+            : null;
 
     private sealed record Choice(CObject? Node, RmValueTypeResolution? Type, bool IsUsable);
 }
