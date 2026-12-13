@@ -417,7 +417,7 @@ Differences per pair with the KDS options: patients 1–10 **0 each**; `KDS_Labo
 
 ## FHIR → openEHR source reading (v0.1, in progress)
 
-The FHIR → openEHR engine (`ToOpenEhr`, contract C-FC@1) is being built in layers; this section describes the first one, which reads the source. Mapping execution, target admission and composition construction are not described yet. The reader is internal; its behaviour is visible through the engine's issues.
+The FHIR → openEHR engine (`ToOpenEhr`, contract C-FC@1) is being built in layers; this section describes the first one, which reads the source, and the next section the openEHR side, target admission and the construction plan. Mapping execution (the engine walk) is not described yet. The reader and the plan are internal; their behaviour is visible through the engine's issues.
 
 ### Source admission
 
@@ -491,3 +491,58 @@ Each limit is charged before the work it bounds. The first value past it is refu
 | Issues listed | 256: 254 issues, then one summary saying more were found (`input-limit`), and one slot kept for the first limit failure (`input-limit` or `mapping-limit`) found once the others are full, so a flood of earlier issues never hides it | the fidelity still counts every issue |
 
 New issue codes: `input-limit` and `mapping-limit`.
+
+## FHIR → openEHR targets and construction (v0.1, in progress)
+
+The openEHR side of the FHIR → openEHR direction decides where a mapping writes and plans the writes into the composition builder (`CompositionBuilder`, C-PATH@1). Every write is checked before anything is bound, so one bad optional write is omitted with an issue instead of making the whole build fail.
+
+### Targets (D3)
+
+A mapping's absolute openEHR path is resolved against the selected operational template and the RM, never by spelling correction or a fallback:
+
+- **Template nodes** resolve through the template, matched as `OperationalTemplate.FindByPath` matches them (the RM attribute, then the node id against an archetype root's archetype id or another node's at-code, ordinally). An abstract template `EVENT` is constructed as a `POINT_EVENT`; an interval event needs a width and a math function no v0.1 mapping supplies. A filled slot (an archetype root, the `slotArchetype` case) is an ordinary node.
+- **RM leaves the template does not constrain** resolve through the RM, when the builder writes them undeclared: a mandatory scalar or atomic member it does not set itself, such as an event's `time` or a history's `origin`. A value given for an ELEMENT goes to its `value`, and a `DV_DATE_TIME` given for an event to its `time`.
+- **Construction-context fields** (`/composer`, `/language`, `/territory`, `/category`, `/context/start_time`, `/context/setting`, `/context/health_care_facility`) are mapped whole. A mapped value replaces the caller's value in a copy of its `ConstructionContext` (D4: a mapped value wins); the caller's context is never changed, and no locale, time or identifier is invented. Without a mapped or supplied value, a required field makes the build fatal.
+- **Absent targets.** A node id the template does not define, or an RM attribute its owner does not have, is a positioned, value-free `unresolved-path` (Unmapped), reported once per mapping position, and that contribution is omitted. In the vendored KDS mappings this covers the base `…/items[at0073]` status (outside the KDS context's effective replacement) and the `$composition/perfomer` misspelling; correctly spelled sibling mappings still run.
+- **Real but unwritable targets** are `unsupported-construct`: an optional RM attribute the template does not declare (`/context/end_time`, `/context/participations`), an attribute the builder sets itself (a locatable's `name`, an entry's `subject`), an unfilled archetype slot, a template internal reference, a name or position predicate, or a member inside a data value (values are written whole). An ELEMENT's `null_flavour` without a template place is `null-flavour`.
+
+### Write preflight
+
+The values of one mapping occurrence are staged as one atomic group. A group is refused, with nothing staged and one positioned, value-free issue (Unmapped), when any write does not fit:
+
+- its value's RM type must select exactly one of the target's template alternatives (a fixed concrete alternative is not extensible), else `template-constraint`, or `ambiguous-type` when several match;
+- every populated member of the value must be admitted by the selected constraint or required by the RM (the builder's whole-value rule), and the value must keep the RM rules of its type (`template-constraint`);
+- a new occurrence must fit its template occurrences, its attribute's cardinality and the RM's (`template-constraint`);
+- it must not contradict a value already staged at the same singleton or managed field: identical values merge silently, a different one is refused and the first is kept (`openehr-conflict`), never last-wins.
+
+Template value domains (units lists, code lists, ranges) are not checked per value: template validation of the built composition is the final gate (below).
+
+### Occurrences and order
+
+Each FHIR match that drives an openEHR occurrence is a frame of the write's scope. A frame creates distinct siblings only where its target's own template node repeats; that node is keyed by the frame's source ordinal. Several frames driving one repeating node (a FHIR repetition nested in another) key it by all their ordinals, outer first, so `(1, 2)` and `(12)` stay distinct. Keys of unlike template nodes in one list never collide. A singleton is never keyed: repetitions that reach it merge or conflict as above.
+
+The accepted writes are replayed depth first: distinct template siblings in template order, repeats of one node in source order (by ordinal, not by staging order), and on each occurrence the write that carries its type hint (an event's time) first, so each builder hint resolves exactly one choice.
+
+### Mandatory members and the final gate
+
+Before construction, a group is omitted when an occurrence it writes lacks a member the RM or the template requires and no accepted write supplies it: an event without its time or its data, a history without its origin, a template attribute with a lower existence or cardinality bound. Omitting a group can leave an ancestor without a member it needed, so ancestors are checked again until nothing more is missing. Each omitted group gets one `template-constraint` issue at the missing member's path (Unmapped). Structural nodes are created only for accepted writes.
+
+The composition is then built and checked. A builder rejection, a broken RM rule, or any template validation finding is a fatal `template-constraint` (D1): no composition is returned, and nothing is trimmed after the fact. Template validation checks value-set code references lexically (`ValueSetMembershipPolicy.LexicalOnly`, p7j-C001). This is the conformance of a conversion's output, not admission to a record, which stays fail-closed without a membership provider.
+
+### Plan limits
+
+| Quantity | Limit | Past it |
+| --- | --- | --- |
+| Writes staged | 32,768 per call, merged and refused ones included | one `mapping-limit`; that and later groups are refused |
+| Occurrences created | 8,192 per call (template nodes below the composition) | one `mapping-limit`; that and later groups needing another occurrence are refused |
+
+The plan's issues share the source reader's list of 256 and its fidelity.
+
+### Known gaps
+
+- An ELEMENT's `null_flavour` (for a FHIR `dataAbsentReason`) is refused by the composition builder unless the template declares it, so it is reported (`null-flavour`) and omitted (D2 test; Paths CHANGE requested).
+- A whole value with a member the template does not admit (for example a `DV_QUANTITY` carrying `units_system` where the template lists none) is refused, not projected onto its admitted members.
+- A value outside its template domain fails the whole build at the final gate rather than being omitted alone (Templates CHANGE requested for a per-value check).
+- A history's `origin` and an event's time are not inferred: a mapping, or an engine adapter, must supply them.
+
+New issue codes: `template-constraint` and `openehr-conflict`.
