@@ -152,20 +152,46 @@ public sealed class AqlQueryRequestTests
     }
 
     // About 1 MB of escapes decoding to some 175,000 characters, over a 16-character bound: refusing it must not build
-    // the 350 KB string. The first read warms up the JIT and the shared array pool the reader unescapes into.
+    // the 350 KB string.
     [Fact]
     public void GivenAMegabyteOfEscapesOverASmallQueryBound_WhenRead_ThenTheQueryIsNotMaterialised()
     {
         byte[] body = Bytes("{\"q\":\"", Repeat("\\u0041", 1024 * 1024 / 6), "\"}");
-        var options = new OpenEhrAqlOptions { MaxQueryLength = 16 };
-        _ = AqlQueryRequest.FromBody(body, options);
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        OpenEhrResult<AqlQueryRequest> result = AqlQueryRequest.FromBody(body, options);
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        long allocated = AllocatedReading(body, new OpenEhrAqlOptions { MaxQueryLength = 16 }, out OpenEhrResult<AqlQueryRequest> result);
 
         Errors(result).ShouldBe(["q is longer than 16 characters."]);
         allocated.ShouldBeLessThan(64 * 1024);
+    }
+
+    // About 1 MB of surrogate pairs, raw or escaped, over a bound one character short of their decoded length: each pair
+    // is two characters. Were it measured as one, the query would be under the bound, built whole (1 MB or 350 KB) and
+    // only then refused.
+    [Theory]
+    [InlineData("\U0001F600")]
+    [InlineData("\\uD83D\\uDE00")]
+    public void GivenAMegabyteOfSurrogatePairsOneCharacterOverTheQueryBound_WhenRead_ThenTheQueryIsNotMaterialised(string pair)
+    {
+        int pairs = 1024 * 1024 / Encoding.UTF8.GetByteCount(pair);
+        int bound = (2 * pairs) - 1;
+        byte[] body = Bytes("{\"q\":\"", Repeat(pair, pairs), "\"}");
+
+        long allocated = AllocatedReading(body, new OpenEhrAqlOptions { MaxQueryLength = bound }, out OpenEhrResult<AqlQueryRequest> result);
+
+        Errors(result).ShouldBe([string.Create(CultureInfo.InvariantCulture, $"q is longer than {bound} characters.")]);
+        allocated.ShouldBeLessThan(64 * 1024);
+    }
+
+    // The bytes allocated by the second of two reads of the body: the first warms up the JIT and the shared array pool
+    // the reader unescapes into.
+    private static long AllocatedReading(byte[] body, OpenEhrAqlOptions options, out OpenEhrResult<AqlQueryRequest> result)
+    {
+        _ = AqlQueryRequest.FromBody(body, options);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        result = AqlQueryRequest.FromBody(body, options);
+
+        return GC.GetAllocatedBytesForCurrentThread() - before;
     }
 
     private static OpenEhrResult<AqlQueryRequest> Read(string body, OpenEhrAqlOptions options) =>
