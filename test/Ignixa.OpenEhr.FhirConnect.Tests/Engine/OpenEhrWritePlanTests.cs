@@ -260,6 +260,32 @@ public class OpenEhrWritePlanTests
     }
 
     [Fact]
+    public void GivenEqualValueStillProducedByALiveGroup_WhenAnotherProducerIsOmitted_ThenTheValueIsKept()
+    {
+        var fixture = new PlanFixture();
+        var kept = fixture.Event(0);
+        var orphan = fixture.Event(1);
+        fixture.StageEvent(kept);
+        fixture.Stage(9, kept, (PlanTemplate.Reading, Quantity(120))).ShouldBeTrue();
+
+        fixture.Stage(10, orphan, ("/composer", new PartyIdentified { Name = "Lab" }), (PlanTemplate.Reading, Quantity(80))).ShouldBeTrue();
+        fixture.Stage(11, OpenEhrScope.Root, ("/composer", new PartyIdentified { Name = "Lab" })).ShouldBeTrue();
+        fixture.Stage(12, orphan, (PlanTemplate.ContextNote, Text("shared")), (PlanTemplate.Taken, Time("2024-01-02T03:00:00Z"))).ShouldBeTrue();
+        fixture.Stage(13, OpenEhrScope.Root, (PlanTemplate.ContextNote, Text("shared"))).ShouldBeTrue();
+
+        var composition = fixture.Build();
+
+        composition.Composer.ShouldBeOfType<PartyIdentified>().Name.ShouldBe("Lab");
+        Select(composition, PlanTemplate.ContextNote + "/value").ShouldHaveSingleItem().ShouldBeOfType<DvText>().Value.ShouldBe("shared");
+        Select(composition, PlanTemplate.Event).ShouldHaveSingleItem();
+        fixture.Issues().ShouldBe(
+        [
+            (FhirConnectIssueCodes.TemplateConstraint, 10, PlanTemplate.Event + "/time"),
+            (FhirConnectIssueCodes.TemplateConstraint, 12, PlanTemplate.Event + "/time"),
+        ]);
+    }
+
+    [Fact]
     public void GivenManagedValueOfTheWrongType_WhenStaged_ThenItIsRefused()
     {
         var fixture = new PlanFixture();

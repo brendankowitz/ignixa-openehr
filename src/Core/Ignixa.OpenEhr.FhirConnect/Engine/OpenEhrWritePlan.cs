@@ -179,8 +179,24 @@ internal sealed class OpenEhrWritePlan
 
         var group = new Group(origin, _groups.Count);
         _groups.Add(group);
-        foreach (var write in staged.Where(write => !write.Merged))
+        foreach (var write in staged)
         {
+            // A merged write is one more producer of the value already staged: the value stays while any producer does.
+            if (write.Merged)
+            {
+                if (write.MergedInto is Terminal existing && !existing.Producers.Contains(group))
+                {
+                    existing.Producers.Add(group);
+                    group.Terminals.Add(existing);
+                }
+                else if (write.MergedInto is Managed managed && !managed.Producers.Contains(group))
+                {
+                    managed.Producers.Add(group);
+                }
+
+                continue;
+            }
+
             if (write.Write.Target.Managed is { } field)
             {
                 _managed[field] = new Managed(write.Write.Value, group);
@@ -461,6 +477,9 @@ internal sealed class OpenEhrWritePlan
             }
 
             write.Merged = true;
+            write.MergedInto = write.Write.Target.Managed is { } mergedField
+                ? _managed.GetValueOrDefault(mergedField)
+                : write.Node!.Terminals.GetValueOrDefault(write.Attribute!);
         }
 
         return true;
@@ -503,7 +522,7 @@ internal sealed class OpenEhrWritePlan
 
             var groups = node.Descendants().Prepend(node)
                 .SelectMany(member => member.Terminals.Values).Where(terminal => terminal.Live)
-                .Select(terminal => terminal.Group).Distinct().OrderBy(group => group.Sequence).ToList();
+                .SelectMany(terminal => terminal.Producers).Where(group => !group.Dropped).Distinct().OrderBy(group => group.Sequence).ToList();
             foreach (var group in groups)
             {
                 Drop(group, missing, queue, queued);
@@ -522,7 +541,7 @@ internal sealed class OpenEhrWritePlan
         _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.TemplateConstraint,
             "a mandatory member of an enclosing openEHR occurrence is never written, so this write cannot be constructed",
             null, Fidelity.Unmapped, group.Origin, missing);
-        foreach (var terminal in group.Terminals.Where(terminal => terminal.Live))
+        foreach (var terminal in group.Terminals.Where(terminal => terminal.Live && terminal.Producers.All(producer => producer.Dropped)))
         {
             terminal.Live = false;
             for (var node = terminal.Node; node.Parent is not null; node = node.Parent)
@@ -599,7 +618,7 @@ internal sealed class OpenEhrWritePlan
     private ConstructionContext Effective(ConstructionContext caller)
     {
         var context = caller;
-        foreach (var (field, managed) in _managed.Where(entry => !entry.Value.Group.Dropped).OrderBy(entry => entry.Key))
+        foreach (var (field, managed) in _managed.Where(entry => entry.Value.Producers.Any(producer => !producer.Dropped)).OrderBy(entry => entry.Key))
         {
             context = field switch
             {
@@ -790,7 +809,7 @@ internal sealed class OpenEhrWritePlan
         }
     }
 
-    /// <summary>One accepted write at an RM attribute of an occurrence.</summary>
+    /// <summary>One staged value at an RM attribute of an occurrence; it lives while any group producing it does.</summary>
     private sealed class Terminal(Node node, string attribute, object value, string? hint, Group group)
     {
         public Node Node { get; } = node;
@@ -801,7 +820,8 @@ internal sealed class OpenEhrWritePlan
 
         public string? Hint { get; } = hint;
 
-        public Group Group { get; } = group;
+        /// <summary>The groups that staged this value, the first and every one merged into it.</summary>
+        public List<Group> Producers { get; } = [group];
 
         public bool Live { get; set; } = true;
     }
@@ -818,7 +838,13 @@ internal sealed class OpenEhrWritePlan
         public bool Dropped { get; set; }
     }
 
-    private sealed record Managed(object Value, Group Group);
+    /// <summary>A mapped construction-context value; it applies while any group producing it does.</summary>
+    private sealed class Managed(object value, Group group)
+    {
+        public object Value { get; } = value;
+
+        public List<Group> Producers { get; } = [group];
+    }
 
     private sealed class Staged(OpenEhrWrite write, OpenEhrTarget? leaf, string? hint, string? attribute)
     {
@@ -839,6 +865,9 @@ internal sealed class OpenEhrWritePlan
         public Node? Node { get; set; }
 
         public bool Merged { get; set; }
+
+        /// <summary>The staged <see cref="Terminal"/> or <see cref="Managed"/> value a merged write repeats; null when it repeats one of its own group.</summary>
+        public object? MergedInto { get; set; }
     }
 
     private readonly record struct Refusal(OpenEhrWrite Write, string Code, string Message);
