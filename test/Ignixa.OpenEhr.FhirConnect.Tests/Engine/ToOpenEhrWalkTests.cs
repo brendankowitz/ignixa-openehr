@@ -368,6 +368,24 @@ public class ToOpenEhrWalkTests
     }
 
     [Fact]
+    public void GivenALargeFragmentReadByManyMappings_WhenTheBudgetIsSpent_ThenConversionStopsAndNoLaterSiblingIsResolved()
+    {
+        // 300 reads of one CodeableConcept of 1,000 codings: each copy costs about 3,000 steps of the 250,000-step budget.
+        var mappings = string.Concat(Enumerable.Range(0, 300).Select(i =>
+            $"- name: \"copy{i}\"\n  with: {{ fhir: \"$resource.code\", openehr: \"$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0007]\" }}\n"))
+            + "- name: \"late\"\n  with: { fhir: \"$resource.status\", openehr: \"$archetype/data[at0001]/events[at0002]/data[at0003]/items[at0099]\" }\n";
+        var codings = string.Join(",", Enumerable.Repeat("""{"system":"http://example.org/cs","code":"c"}""", 1_000));
+        var converter = new InboundConverter();
+
+        var result = new FhirConnectEngine(Repository(mappings), converter, [Template])
+            .ToOpenEhr(InboundHarness.Node($$$"""{"resourceType":"Observation","status":"final","code":{"coding":[{{{codings}}}]}}"""), InboundTemplate.TemplateId, InboundHarness.Context(InboundTemplate.TemplateId));
+
+        converter.Calls.ShouldBeInRange(1, 100);
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.MappingLimit).ShouldHaveSingleItem();
+        result.Issues.ShouldNotContain(issue => issue.MappingName == "late");
+    }
+
+    [Fact]
     public void GivenMoreDispatchesThanTheCallsWorkBudget_WhenConverted_ThenTheWalkStopsWithOneMappingLimit()
     {
         static string Children(int count) => string.Concat(Enumerable.Range(0, count).Select(i => $"      - name: \"c{i}\"\n        with: {{ openehr: \"$openehrRoot\" }}\n        type: \"NONE\"\n"));
@@ -378,8 +396,8 @@ public class ToOpenEhrWalkTests
             return Run(mappings, $$"""{"resourceType":"Observation","status":"final","code":{"text":"bp"},"component":[{{components}}]}""");
         }
 
-        RunWith(200).Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.MappingLimit);
-        var limited = RunWith(260);
+        RunWith(100).Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.MappingLimit);
+        var limited = RunWith(140);
 
         limited.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.MappingLimit).ShouldHaveSingleItem();
         limited.Fidelity.ShouldBe(Fidelity.Unmapped);

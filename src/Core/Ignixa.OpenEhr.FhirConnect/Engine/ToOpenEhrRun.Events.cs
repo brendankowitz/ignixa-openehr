@@ -76,6 +76,11 @@ internal sealed partial class ToOpenEhrRun
         foreach (var occurrence in _eventOrder.Where(occurrence => !occurrence.Explicit))
         {
             _cancellationToken.ThrowIfCancellationRequested();
+            if (_source.WorkSpent)
+            {
+                break;
+            }
+
             var origin = occurrence.Origin;
             if (ArchetypePath.TryParse(occurrence.Path.Text + "/time", out var path) && _plan.Resolve(path, origin with { OpenEhrPath = path.Text }) is { } leaf
                 && EffectiveTime(occurrence, leaf) is { } time)
@@ -118,7 +123,7 @@ internal sealed partial class ToOpenEhrRun
         }
 
         List<SourceMatch> times = [.. matches.Where(match => match.Element.Element.InstanceType is "dateTime" or "instant")];
-        if (times.Count != 1 || Withheld(times[0].Element, occurrence.Origin) || _source.ValueOf(times[0].Element) is not { } value)
+        if (times.Count != 1 || Withheld(times[0].Element, occurrence.Origin) || _source.ValueOf(times[0].Element, occurrence.Origin) is not { } value)
         {
             return null;
         }

@@ -349,6 +349,61 @@ internal sealed partial class FhirSource
     }
 
     /// <summary>
+    /// Returns the wire form of a source element as <see cref="ValueOf(SourceElement)"/> does, after charging its copy to
+    /// the call's work budget before anything is copied: one step per JSON value of the fragment and its <c>_</c> sibling,
+    /// and one more per additional started KiB of each string. Null, and the first time reported as a
+    /// <c>mapping-limit</c>, when the budget cannot pay for it, so a large fragment read again and again is bounded too.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
+    internal FhirValue? ValueOf(SourceElement element, SourceReadOrigin origin)
+    {
+        if (Locate(element.Element.Location) is not { } wire || wire.Value is null)
+        {
+            return null;
+        }
+
+        return TrySpend(CopyCost(wire.Value) + CopyCost(wire.Sibling), DiagnosticPath(element), origin) ? ValueOf(element) : null;
+    }
+
+    /// <summary>Gets whether the call's work budget is spent: nothing more is read or walked.</summary>
+    internal bool WorkSpent => _work.Spent;
+
+    // The JSON values of a fragment (admission bounds it), plus one per additional started KiB of each string.
+    private static long CopyCost(JsonNode? node)
+    {
+        long cost = 0;
+        Stack<JsonNode?> pending = [];
+        pending.Push(node);
+        while (pending.TryPop(out var current))
+        {
+            switch (current)
+            {
+                case JsonObject members:
+                    cost++;
+                    foreach (var (_, value) in members)
+                    {
+                        pending.Push(value);
+                    }
+
+                    break;
+                case JsonArray items:
+                    cost++;
+                    foreach (var item in items)
+                    {
+                        pending.Push(item);
+                    }
+
+                    break;
+                case JsonValue value:
+                    cost += 1 + (value.GetValueKind() == System.Text.Json.JsonValueKind.String ? (value.GetValue<string>().Length - 1) / 512 : 0);
+                    break;
+            }
+        }
+
+        return cost;
+    }
+
+    /// <summary>
     /// Charges <paramref name="steps"/> of the engine walk's own navigation (a mapping occurrence it dispatches) to the
     /// call's FHIRPath work budget, which bounds reads and navigation together. Once the budget is spent it returns false
     /// and, the first time, reports the limit like a read that spent it.

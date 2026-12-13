@@ -21,6 +21,12 @@ internal sealed partial class ToOpenEhrRun
     {
         foreach (var mapping in mappings)
         {
+            // A spent budget stops the whole walk: no later sibling resolves its target or reads anything.
+            if (_source.WorkSpent)
+            {
+                return;
+            }
+
             Execute(mapping, frame);
         }
     }
@@ -41,6 +47,13 @@ internal sealed partial class ToOpenEhrRun
         }
 
         var origin = new SourceReadOrigin(mapping.Name, mapping.Location, mapping.With.OpenEhr);
+
+        // Charged before any of the mapping's own work: composing and resolving its target, reading its matches.
+        if (!_source.TrySpend(1, mapping.With.Fhir, origin))
+        {
+            return;
+        }
+
         if (_depth >= _maxDepth)
         {
             ReportOnce(origin, FhirConnectIssueCodes.MappingSkipped, $"the mappings nest deeper than MaxDepth ({_maxDepth}), so this mapping and any other past that depth are not applied", mapping.With.Fhir, Fidelity.Unmapped);
@@ -103,6 +116,10 @@ internal sealed partial class ToOpenEhrRun
             var inner = frame with { OpenEhrRoot = path, FhirRoot = match.Element, Trail = match.Trail, Scope = scope };
             Dispatch(mapping, target, match, inner, origin);
             ExecuteAll(mapping.FollowedBy, inner);
+            if (_source.WorkSpent)
+            {
+                return;
+            }
         }
     }
 
@@ -153,7 +170,7 @@ internal sealed partial class ToOpenEhrRun
         }
 
         var focus = new SourceMatch(frame.FhirRoot, frame.Trail);
-        if (Holds(mapping.FhirCondition, focus, frame, frame.FhirRoot, origin))
+        if (_source.TrySpend(1, mapping.With.Fhir, origin) && Holds(mapping.FhirCondition, focus, frame, frame.FhirRoot, origin))
         {
             WriteManual(mapping, target, focus, frame with { OpenEhrRoot = path }, origin, absence: true);
         }

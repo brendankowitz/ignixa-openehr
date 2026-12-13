@@ -98,8 +98,8 @@ internal sealed partial class ToOpenEhrRun
 
         return condition.Operator switch
         {
-            ConditionOperator.OneOf => values.Any(value => IsCriterion(value, condition)),
-            ConditionOperator.NotOf => !values.Any(value => IsCriterion(value, condition)),
+            ConditionOperator.OneOf => values.Any(value => IsCriterion(value, condition, at)),
+            ConditionOperator.NotOf => !values.Any(value => IsCriterion(value, condition, at)) && !_source.WorkSpent,
             ConditionOperator.Empty => values.Count == 0,
             ConditionOperator.NotEmpty => values.Count > 0,
             _ => values.Any(value => condition.Criteria.Any(criterion => R4Schema.MatchType([value.Element.InstanceType], criterion) is not null)),
@@ -107,8 +107,8 @@ internal sealed partial class ToOpenEhrRun
     }
 
     // Whether a value's wire text is one of the criteria (ordinal). A complex element has no text and is never one.
-    private bool IsCriterion(SourceElement value, MappingCondition condition) =>
-        _source.ValueOf(value)?.Value is JsonValue wire
+    private bool IsCriterion(SourceElement value, MappingCondition condition, SourceReadOrigin origin) =>
+        _source.ValueOf(value, origin)?.Value is JsonValue wire
         && (wire.GetValueKind() == JsonValueKind.String ? wire.GetValue<string>() : wire.ToJsonString()) is var text
         && condition.Criteria.Contains(text, StringComparer.Ordinal);
 

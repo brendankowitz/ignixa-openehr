@@ -56,7 +56,7 @@ internal sealed partial class ToOpenEhrRun
             return;
         }
 
-        if (_source.ValueOf(match.Element) is not { } value)
+        if (_source.ValueOf(match.Element, origin) is not { } value)
         {
             return;
         }
@@ -269,7 +269,13 @@ internal sealed partial class ToOpenEhrRun
                 continue;
             }
 
+            // Each item dispatched is charged like a mapping occurrence; a spent budget stops the rest.
             var at = new SourceReadOrigin(mapping.Name, item.Location, origin.OpenEhrPath);
+            if (!_source.TrySpend(1, null, at))
+            {
+                return;
+            }
+
             if (item.OpenEhr.Count == 0)
             {
                 if (item.Unidirectional == MappingDirection.FhirToOpenEhr && item.Value is not null)

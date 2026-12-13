@@ -136,6 +136,11 @@ internal sealed partial class ToOpenEhrRun
         for (var i = 0; i < starts.Count; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
+            if (_source.WorkSpent)
+            {
+                return;
+            }
+
             var start = starts[i];
             if (Withheld(start.Element, origin))
             {
@@ -230,6 +235,11 @@ internal sealed partial class ToOpenEhrRun
 
         foreach (var anchored in Anchors(frame, origin))
         {
+            if (_source.WorkSpent)
+            {
+                return;
+            }
+
             ExecuteAll(model.Mappings, anchored);
         }
     }
