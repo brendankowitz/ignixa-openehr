@@ -129,6 +129,29 @@ public class ToOpenEhrConditionTests
     }
 
     [Theory]
+    [InlineData("$resource.hasMember.resolve().statuz", false)]
+    [InlineData("$resource.hasMember.resolve().issued", true)]
+    [InlineData("$resource.hasMember.resolve().ofType(Observation).issued", true)]
+    public void GivenAReferenceThatResolves_WhenTheStepsAfterItNameAMemberOfTheResolvedType_ThenOnlyAKnownAbsentMemberIsAbsence(string root, bool holds)
+    {
+        // The member resolves to a contained Observation: its actual type is checked before the steps after resolve() run.
+        const string member = ""","contained":[{"resourceType":"Observation","id":"m","status":"final","code":{"text":"m"}}],"hasMember":[{"reference":"#m"}]""";
+        var result = RunComment($$"""{ targetRoot: "{{root}}", operator: "empty" }""", extra: member);
+
+        Comments(result).ShouldBe(holds ? ["bp"] : [], InboundHarness.Describe(result));
+        if (holds)
+        {
+            result.Issues.ShouldNotContain(issue => issue.MappingName == "comment");
+        }
+        else
+        {
+            var issue = result.Issues.Where(issue => issue.MappingName == "comment").ShouldHaveSingleItem(InboundHarness.Describe(result));
+            issue.Code.ShouldBe(FhirConnectIssueCodes.FhirSchema);
+            issue.Line.ShouldBeGreaterThan(0);
+        }
+    }
+
+    [Theory]
     [InlineData("$resource", "issued")]
     [InlineData("$resource.interpretation", "coding.code")]
     [InlineData("$resource.component", "value.ofType(Quantity).comparator", Components)]

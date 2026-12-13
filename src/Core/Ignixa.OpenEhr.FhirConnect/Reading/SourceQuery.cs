@@ -96,14 +96,12 @@ internal sealed class SourceQuery
     /// </summary>
     public bool TryCheckSchema(string? resource, string? fhirRoot, IReadOnlyList<string>? focus, out IReadOnlyList<string>? selected)
     {
-        var walk = new SchemaWalk(resource, fhirRoot);
         selected = focus;
         for (var i = 0; i < Segments.Count; i++)
         {
-            // A segment after a resolve() starts at the resolved resource, whose type only the data knows.
-            var input = i == 0 ? focus : null;
-            selected = Segments[i] is { } segment ? walk.Walk(segment, input, null, inWhere: false) : input;
-            if (walk.Unknown)
+            // A segment after a resolve() starts at the resolved resource, whose type only the data knows (the source
+            // checks it against each resolved resource before running it, see KnowsMembers).
+            if (!KnowsMembers(i, resource, fhirRoot, i == 0 ? focus : null, out selected))
             {
                 selected = null;
                 return false;
@@ -111,6 +109,25 @@ internal sealed class SourceQuery
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Checks the steps of segment <paramref name="segment"/> (see <see cref="Segments"/>) against the R4 schema from the
+    /// definitions of its input (the focus, or the actual type of a resolved resource) and of <c>$resource</c> and
+    /// <c>$fhirRoot</c>: false when a step names a member that none of the possible types of its input has.
+    /// <paramref name="selected"/> is what the segment selects, or null when that is not known.
+    /// </summary>
+    public bool KnowsMembers(int segment, string? resource, string? fhirRoot, IReadOnlyList<string>? input, out IReadOnlyList<string>? selected)
+    {
+        if (Segments[segment] is not { } expression)
+        {
+            selected = input;
+            return true;
+        }
+
+        var walk = new SchemaWalk(resource, fhirRoot);
+        selected = walk.Walk(expression, input, null, inWhere: false);
+        return !walk.Unknown;
     }
 
     // Whether a step of the segment's own path (not a where criterion) is a function over the whole focus collection.

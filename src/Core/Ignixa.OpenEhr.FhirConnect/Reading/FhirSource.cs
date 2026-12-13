@@ -42,6 +42,10 @@ internal sealed partial class FhirSource
     // the protected resources inside a fragment are found by prefix. Built on first use.
     private (string[] Paths, SourceResource[] Protecting)? _protectedPaths;
 
+    // Whether a read's segment names only members its input types have, per segment and input definitions (see
+    // KnowsMembers); a miss is reported once.
+    private readonly Dictionary<(SourceQuery Query, int Segment, string? Resource, string? FhirRoot, string? Input), bool> _schemaChecks = [];
+
     internal FhirSource(SourceResource root, IReadOnlyList<SourceResource> resources, SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken,
         SourceProtection? protection = null)
     {
@@ -206,7 +210,16 @@ internal sealed partial class FhirSource
                     }
                     else if (Resolve(result, null, branch, origin) is { } target)
                     {
-                        next.Add(new(target.Element, branch.Enter(target)));
+                        // The steps after a resolve() are checked against the resolved resource's actual type before
+                        // they run on it: a member it does not have makes the read incomplete and skips that branch.
+                        if (KnowsMembers(query, segment + 1, null, null, target.ResourceType, origin))
+                        {
+                            next.Add(new(target.Element, branch.Enter(target)));
+                        }
+                        else
+                        {
+                            complete = false;
+                        }
                     }
                     else if (_work.Spent)
                     {
@@ -228,6 +241,24 @@ internal sealed partial class FhirSource
         }
 
         return current;
+    }
+
+    // Whether segment of the read names only members of its input's R4 type (see SourceQuery.KnowsMembers); the first
+    // miss for a segment and input is reported (fhir-schema, positioned at the mapping, value-free).
+    private bool KnowsMembers(SourceQuery query, int segment, string? resource, string? fhirRoot, string? input, SourceReadOrigin origin)
+    {
+        var key = (query, segment, resource, fhirRoot, input);
+        if (!_schemaChecks.TryGetValue(key, out var known))
+        {
+            _schemaChecks[key] = known = query.KnowsMembers(segment, resource, fhirRoot, input is null ? null : [input], out _);
+            if (!known)
+            {
+                Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirSchema,
+                    "the FHIRPath read names a member that its FHIR R4 type does not have, so it selects nothing there and does not show absence", query.Text, Fidelity.Unmapped, origin);
+            }
+        }
+
+        return known;
     }
 
     /// <summary>
