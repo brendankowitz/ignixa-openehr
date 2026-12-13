@@ -432,6 +432,23 @@ describe('transformMarkdown frontmatter', () => {
       (error) => /^docs\/adr\/adr-1\.md: raw HTML src="logo\.png" uses the relative URL "logo\.png"/.test(error.message),
     );
   });
+
+  // The site and GitHub render GFM strikethrough, but the title is taken from a CommonMark parse that leaves `~~` as
+  // text, so the frontmatter title and both index labels would show the tildes literally.
+  it('throws naming the file when the H1 uses GFM strikethrough', () => {
+    for (const source of ['# ~~Old~~ New\n\nBody\n', '# A ~~*b*~~ c\n\nBody\n']) {
+      assert.throws(
+        () => transform(source),
+        (error) => /^docs\/adr\/adr-1\.md: /.test(error.message) && /H1 must not use strikethrough/.test(error.message),
+        source,
+      );
+    }
+  });
+
+  it('accepts a single tilde, and a double tilde inside inline code, in the H1', () => {
+    assert.equal(titleOf(transform('# Takes ~5 minutes\n')), 'Takes ~5 minutes');
+    assert.equal(titleOf(transform('# The `~~` operator\n')), 'The ~~ operator');
+  });
 });
 
 describe('transformMarkdown links', () => {
