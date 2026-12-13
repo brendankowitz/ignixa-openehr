@@ -35,6 +35,9 @@ public sealed class SqlServerContractDatabase : IAsyncLifetime
         int allocation = Interlocked.Increment(ref _allocations);
         var store = new SqlServerOpenEhrStore(_ => database);
         return new OpenEhrStoreSet(
-            store, store, store, store, store, store, store, new TenantId((2 * allocation) - 1), new TenantId(2 * allocation));
+            store, store, store, store, store, store, store, new TenantId((2 * allocation) - 1), new TenantId(2 * allocation))
+        {
+            Aql = new SqlServerAqlExecutor(_ => database),
+        };
     }
 }

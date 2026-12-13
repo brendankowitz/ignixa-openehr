@@ -334,6 +334,29 @@ public abstract class VersionedObjectStoreContractTests : OpenEhrStoreContractTe
             Tenant1, ehr.EhrId, TestRm.VersionId(compositionUid, 1), CancellationToken.None)).ShouldNotBeNull();
     }
 
+    // Guid.TryParseExact(D) takes a 0x/0X prefix inside a group, so these selectors parse to the stored object's UUID
+    // although they are not its canonical text. (OBJECT_VERSION_ID already refuses a "+" sign, so none can reach the store.)
+    [Theory]
+    [InlineData("0xabcdef-0034-4234-9234-123456789012")]
+    [InlineData("0XABCDEF-0034-4234-9234-123456789012")]
+    [InlineData("00abcdef-0x34-4234-9234-123456789012")]
+    public async Task GivenSelectorWhoseObjectIdIsAHexPrefixedSpellingOfAStoredObjectId_WhenGetVersionIsCalled_ThenNull(string objectId)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.Parse("00abcdef-0034-4234-9234-123456789012");
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+
+        VersionRecord? found = await stores.VersionedObjects.GetVersionAsync(
+            Tenant1, ehr.EhrId, ObjectVersionId.Create(objectId, TestRm.SystemId, 1), CancellationToken.None);
+
+        found.ShouldBeNull();
+        Guid.TryParseExact(objectId, "D", out Guid parsed).ShouldBeTrue();
+        parsed.ShouldBe(compositionUid);
+        (await stores.VersionedObjects.GetVersionAsync(
+            Tenant1, ehr.EhrId, TestRm.VersionId(compositionUid, 1), CancellationToken.None)).ShouldNotBeNull();
+    }
+
     private Task<VersionRecord?> AtAsync(OpenEhrStoreSet stores, Guid ehrId, Guid uid, int minutes) =>
         AtAsync(stores, ehrId, uid, TestRm.At(minutes));
 

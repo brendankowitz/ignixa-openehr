@@ -70,6 +70,17 @@ public sealed class SqlServerAqlExecutorResultLimitTests(SqlServerTestDatabases 
     }
 
     [SqlServerFact]
+    public async Task GivenNullAggregateValue_WhenSelectingIt_ThenItUsesFourBytesOfBudget()
+    {
+        (string database, _) = await CreateStoreAsync(databases);
+        string aql = "SELECT COUNT(*), MIN(" + NoteValue + ")" + FromNote;
+
+        Values(await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 12 })).ShouldBe([[0L, null]]);
+        (await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 11 }))
+            .ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("11 bytes");
+    }
+
+    [SqlServerFact]
     public async Task GivenStoredObjectLargerThanTheCap_WhenSelectingItWhole_ThenItIsRejectedAndSmallObjectsStillParse()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);

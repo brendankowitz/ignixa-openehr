@@ -8,6 +8,8 @@ Repeated steps shared by projected paths bind the same occurrence. Missing optio
 
 The executor rejects whole LOCATABLE or container projections, unknown attributes, unpredicated multivalued traversal, and independent repeated projection branches. Structured data values such as `DV_QUANTITY` remain selectable. Text comparisons and ordering are ordinal; offset-bearing `DV_DATE_TIME` values order chronologically, preserving the original text in results. Partial date, time and duration ordering is unsupported.
 
+When an offset-bearing stored `DV_DATE_TIME` is evaluated chronologically (a comparison to an instant, `ORDER BY`, or `MIN`/`MAX`), more than seven fractional-second digits return `NotSupported` instead of rounding or skipping the value. Raw string projections still return the stored text unchanged.
+
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
 
 `SqlServerAqlOptions` controls the result row cap (1,000 by default), result byte cap (8 MiB by default), and command timeout (30 seconds by default). REST paging slices the AQL `LIMIT`/`OFFSET` window. Exceeding a cap returns `NotSupported` rather than silently truncating the result. Cancellation and SQL failures propagate to the caller.

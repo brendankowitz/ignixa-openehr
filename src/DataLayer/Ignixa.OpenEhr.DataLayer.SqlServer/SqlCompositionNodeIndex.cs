@@ -9,7 +9,6 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Ignixa.OpenEhr.Domain;
-using Ignixa.OpenEhr.Paths;
 using Ignixa.OpenEhr.Rm;
 using Microsoft.Data.SqlClient;
 
@@ -317,7 +316,7 @@ internal static class SqlCompositionNodeIndex
         }
 
         string value = nodeId.GetString()!;
-        if (value.Length > 0 && !IsNodeId(value))
+        if (value.Length > 0 && !SqlArchetypeNodeId.IsValid(value))
         {
             throw new InvalidOperationException(
                 $"The {ArchetypeNodeIdProperty} of a {locatable.GetProperty(TypeProperty).GetString()} is not a valid node id; the stored data is not canonical RM JSON.");
@@ -325,12 +324,4 @@ internal static class SqlCompositionNodeIndex
 
         return value;
     }
-
-    // The path grammar's own parser decides: the value is a node id exactly when a one-step path built around it
-    // parses to a single segment whose only predicate is that node id, which rejects text that closes the bracket
-    // early, adds name/position predicates or surrounds the id with other characters.
-    private static bool IsNodeId(string value) =>
-        ArchetypePath.TryParse("/n[" + value + "]", out ArchetypePath? path)
-        && path.Segments is [{ Attribute: "n", Predicates: [NodeIdPredicate predicate] }]
-        && string.Equals(predicate.Value, value, StringComparison.Ordinal);
 }

@@ -66,6 +66,11 @@ internal static class AqlResultMaterializer
             {
                 (object? value, int next) = await ReadValueAsync(reader, query.Projections[i], ordinal, budget, cancellationToken)
                     .ConfigureAwait(false);
+                if (value is null)
+                {
+                    budget.Charge(4);
+                }
+
                 row[i] = value;
                 ordinal = next;
             }

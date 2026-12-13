@@ -28,6 +28,9 @@ internal static class AqlUnsupportedValue
     /// <summary>A stored date-time without a complete instant (date, time with seconds, and an offset).</summary>
     public const string Instant = "instant";
 
+    /// <summary>A stored offset-bearing date-time with more than seven fractional-second digits.</summary>
+    public const string InstantPrecision = "instant_precision";
+
     /// <summary>A stored DV_DATE, DV_TIME or DV_DURATION.</summary>
     public const string Partial = "partial";
 
@@ -62,6 +65,8 @@ internal static class AqlUnsupportedValue
                 + "has more than 18 decimal places or is not below 1e20. Exact decimal comparison is the only one offered.",
             Instant => "ORDER BY and MIN/MAX over DV_DATE_TIME need a complete instant: a date, a time with seconds and an offset "
                 + "such as Z or +01:00. A stored value without one has no chronological order the executor can apply exactly.",
+            InstantPrecision => "A stored DV_DATE_TIME exceeds SQL's fractional-second precision. Chronological comparisons, "
+                + "ORDER BY and MIN/MAX support at most seven fractional-second digits.",
             Partial => "ORDER BY and MIN/MAX over DV_DATE, DV_TIME and DV_DURATION values are not supported: "
                 + "a partial or relative value has no chronological order the executor can apply exactly.",
             _ => null,
