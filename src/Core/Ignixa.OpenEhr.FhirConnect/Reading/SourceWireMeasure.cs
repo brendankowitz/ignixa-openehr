@@ -41,6 +41,9 @@ internal static class SourceWireMeasure
         /// <summary>More than <see cref="SourceLimits.MaxSourceBytes"/> bytes as written.</summary>
         TooLarge,
 
+        /// <summary>The raw UTF-8 input exceeds <see cref="SourceLimits.MaxRawBytes"/> before tokenization.</summary>
+        RawTooLarge,
+
         /// <summary>Nested deeper than <see cref="SourceLimits.MaxDepth"/> containers.</summary>
         TooDeep,
 
@@ -60,6 +63,11 @@ internal static class SourceWireMeasure
     /// <summary>Returns the outcome and, when it fits, the exact number of bytes the default writer would emit.</summary>
     internal static (Outcome Outcome, long Bytes) Count(ReadOnlySpan<byte> utf8)
     {
+        if (utf8.Length > SourceLimits.MaxRawBytes)
+        {
+            return (Outcome.RawTooLarge, 0);
+        }
+
         var tally = new Tally();
         return (tally.Utf8(utf8, depth: 1), tally.Bytes);
     }

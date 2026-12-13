@@ -16,6 +16,9 @@ internal static class SourceLimits
     /// <summary>The most UTF-8 bytes the source may have as written compactly (the largest vendored lab Bundle is 48,184).</summary>
     public const int MaxSourceBytes = 4 * 1024 * 1024;
 
+    /// <summary>The most raw UTF-8 bytes the reader may scan or pass to the DOM parser, including formatting.</summary>
+    public const int MaxRawBytes = 2 * MaxSourceBytes;
+
     /// <summary>The deepest nesting of JSON objects and arrays, the source's own root object included (the writer's 64).</summary>
     public const int MaxDepth = 64;
 

@@ -40,7 +40,7 @@ internal static class FhirSourceReader
 
     /// <summary>
     /// Reads a source supplied as raw UTF-8 JSON (the additive raw ingress of C-FC@1: a host passes the request body as
-    /// received). The bytes are measured in one forward <see cref="Utf8JsonReader"/> pass against the 4 MiB, depth and
+    /// received). At most 8 MiB including formatting is scanned in one forward <see cref="Utf8JsonReader"/> pass against the 4 MiB compact size, depth and
     /// value caps before any DOM is built, so input past a cap is refused without allocating for it; only then is the
     /// source parsed and read as <see cref="Read(ResourceJsonNode, CancellationToken)"/> reads it. Never throws for any
     /// content.
@@ -109,6 +109,7 @@ internal static class FhirSourceReader
         var (code, message) = outcome switch
         {
             SourceWireMeasure.Outcome.TooLarge => (FhirConnectIssueCodes.InputLimit, $"the source is larger than {SourceLimits.MaxSourceBytes / (1024 * 1024)} MiB of UTF-8 JSON, so none of it is read"),
+            SourceWireMeasure.Outcome.RawTooLarge => (FhirConnectIssueCodes.InputLimit, $"the raw source including formatting is larger than {SourceLimits.MaxRawBytes / (1024 * 1024)} MiB, so none of it is read"),
             SourceWireMeasure.Outcome.TooDeep => (FhirConnectIssueCodes.InputLimit, $"the source nests JSON deeper than {SourceLimits.MaxDepth} levels, so none of it is read"),
             SourceWireMeasure.Outcome.TooManyValues => (FhirConnectIssueCodes.InputLimit, $"the source has more than {SourceLimits.MaxNodes} JSON values, so none of it is read"),
             SourceWireMeasure.Outcome.Unreadable => (FhirConnectIssueCodes.InvalidValue, unreadableMessage),

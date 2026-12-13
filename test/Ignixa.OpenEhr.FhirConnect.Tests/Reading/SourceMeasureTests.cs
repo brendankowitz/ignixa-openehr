@@ -20,6 +20,28 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Reading;
 public class SourceMeasureTests(ITestOutputHelper output)
 {
     [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    public void GivenFormattedInputAroundEightMiB_WhenRead_ThenOnlyTheLargerSpanIsRefused(bool element, int extra)
+    {
+        var utf8 = new byte[(8 * 1024 * 1024) + extra];
+        utf8.AsSpan().Fill((byte)' ');
+        """{"resourceType":"Patient","""u8.CopyTo(utf8);
+        ReadOnlySpan<byte> tail = "\"active\":true}"u8;
+        tail.CopyTo(utf8.AsSpan(^tail.Length));
+
+        using var document = element ? JsonDocument.Parse(utf8) : null;
+        var source = document is null
+            ? FhirSourceReader.Read(utf8, FhirVersion.R4, CancellationToken.None)
+            : FhirSourceReader.Read(document.RootElement, FhirVersion.R4, CancellationToken.None);
+
+        source.Codes().ShouldBe(extra == 0 ? [] : [(FhirConnectIssueCodes.InputLimit, "Resource")]);
+        source.Entries.Count.ShouldBe(extra == 0 ? 1 : 0);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void GivenAHugeStringThatEscapesSixFold_WhenRead_ThenItIsRefusedWithoutAnInputSizedAllocation(bool parsed)
