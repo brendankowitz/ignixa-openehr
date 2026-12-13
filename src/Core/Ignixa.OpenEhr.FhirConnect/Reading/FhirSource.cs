@@ -101,15 +101,17 @@ internal sealed partial class FhirSource
 
     /// <summary>
     /// Evaluates <paramref name="query"/> on <paramref name="focus"/>, with <c>$resource</c> and <c>$fhirRoot</c> bound by
-    /// <paramref name="scope"/>. Each <c>resolve()</c> follows its references with <see cref="Resolve"/>, on a trail that
-    /// includes the resource of the focus; a reference that does not resolve is reported and only its branch is
-    /// skipped. Returns the matches in source order, or null when the read failed (it is reported): it would select more
-    /// than <see cref="SourceLimits.MaxMatches"/>, or the call's FHIRPath work (<see cref="SourceLimits.MaxWork"/>) is
-    /// spent. Once the work is spent no later read runs, and only the first is reported.
+    /// <paramref name="scope"/>. Each <c>resolve()</c> follows its references with <see cref="Resolve"/>, each on its own
+    /// branch's trail: the trail it came in on, the resource that owns the reference, then the target. A reference back
+    /// to a resource on its branch is a cycle; it is reported and only its branch is skipped. Returns the matches in
+    /// source order, each with its trail (ending in the resource that owns it, so a later resolution from it sees the
+    /// same cycles), or null when the read failed (it is reported): it would select more than
+    /// <see cref="SourceLimits.MaxMatches"/>, or the call's FHIRPath work (<see cref="SourceLimits.MaxWork"/>) is spent.
+    /// Once the work is spent no later read runs, and only the first is reported.
     /// </summary>
     /// <param name="trail">The resources the traversal is inside; references back to them are cycles.</param>
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
-    public IReadOnlyList<SourceElement>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin)
+    public IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         if (_work.Spent)
@@ -122,10 +124,10 @@ internal sealed partial class FhirSource
             .WithEnvironmentVariable(resourceVariable, scope.Resource.Element)
             .WithEnvironmentVariable(fhirRootVariable, scope.FhirRoot.Element)
             .WithNodeEvaluationHandler(Charge);
-        List<(SourceElement Element, ReferenceTrail Trail)> current = [(focus, trail.Including(focus.Owner))];
+        List<SourceMatch> current = [new(focus, trail.Including(focus.Owner))];
         for (var segment = 0; segment < query.Segments.Count; segment++)
         {
-            List<(SourceElement Element, ReferenceTrail Trail)> next = [];
+            List<SourceMatch> next = [];
             foreach (var (element, elementTrail) in current)
             {
                 if (Run(query, query.Segments[segment], element, context, origin) is not { } results)
@@ -133,18 +135,17 @@ internal sealed partial class FhirSource
                     return null;
                 }
 
-                if (segment == query.Segments.Count - 1)
+                foreach (var result in results)
                 {
-                    next.AddRange(results.Select(result => (result, elementTrail)));
-                }
-                else
-                {
-                    foreach (var reference in results)
+                    // A result of a Bundle-root read can be owned by any entry: its branch is inside that entry too.
+                    var branch = elementTrail.Including(result.Owner);
+                    if (segment == query.Segments.Count - 1)
                     {
-                        if (Resolve(reference, null, elementTrail, origin) is { } target)
-                        {
-                            next.Add((target.Element, elementTrail.Enter(target)));
-                        }
+                        next.Add(new(result, branch));
+                    }
+                    else if (Resolve(result, null, branch, origin) is { } target)
+                    {
+                        next.Add(new(target.Element, branch.Enter(target)));
                     }
                 }
 
@@ -159,7 +160,7 @@ internal sealed partial class FhirSource
             current = next;
         }
 
-        return [.. current.Select(match => match.Element)];
+        return current;
     }
 
     /// <summary>

@@ -271,6 +271,41 @@ public class BundleSourceIndexTests
     }
 
     [Fact]
+    public void GivenABundleRootRead_WhenItFollowsAReferenceBackToTheResourceTheBranchStartedIn_ThenTheBackEdgeIsSkipped()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","id":"a","status":"final","hasMember":[{"reference":"Observation/b"}]}},
+              {"resource":{"resourceType":"Observation","id":"b","status":"final","hasMember":[{"reference":"Observation/a"}]}}]}
+            """);
+
+        source.Select("entry.resource.hasMember.resolve().hasMember.resolve().id").ShouldBeEmpty(); // a → b → a and b → a → b.
+        source.Codes().ShouldBe([
+            (FhirConnectIssueCodes.UnresolvedReference, "Bundle.entry[1].resource.hasMember[0]"),
+            (FhirConnectIssueCodes.UnresolvedReference, "Bundle.entry[0].resource.hasMember[0]"),
+        ]);
+    }
+
+    [Fact]
+    public void GivenAMatchReachedThroughAReference_WhenResolvingFromItOnItsTrail_ThenAReferenceBackAlongTheBranchIsACycle()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","id":"a","status":"final","hasMember":[{"reference":"Observation/b"}]}},
+              {"resource":{"resourceType":"Observation","id":"b","status":"final","hasMember":[{"reference":"Observation/a"}]}}]}
+            """);
+        var (a, b) = (source.Entries[0], source.Entries[1]);
+
+        var member = source.TrySelectMatches("hasMember.resolve().hasMember", a.Element).ShouldNotBeNull().ShouldHaveSingleItem();
+
+        member.Element.Owner.ShouldBeSameAs(b);
+        member.Trail.Contains(a).ShouldBeTrue();
+        member.Trail.Contains(b).ShouldBeTrue();
+        source.Resolve(member.Element, null, member.Trail, SourceFixture.Origin).ShouldBeNull();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.UnresolvedReference, "Bundle.entry[1].resource.hasMember[0]")]);
+    }
+
+    [Fact]
     public void GivenATrailOfAWalker_WhenResolvingBackIntoIt_ThenItIsACycle()
     {
         var source = SourceFixture.Read("""

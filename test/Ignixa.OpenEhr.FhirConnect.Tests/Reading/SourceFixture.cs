@@ -29,7 +29,10 @@ internal static class SourceFixture
     public static IReadOnlyList<SourceElement> Select(this FhirSource source, string expression, SourceElement? focus = null) =>
         source.TrySelect(expression, focus ?? source.Root).ShouldNotBeNull();
 
-    public static IReadOnlyList<SourceElement>? TrySelect(this FhirSource source, string expression, SourceElement focus, ReferenceTrail? trail = null)
+    public static IReadOnlyList<SourceElement>? TrySelect(this FhirSource source, string expression, SourceElement focus, ReferenceTrail? trail = null) =>
+        source.TrySelectMatches(expression, focus, trail)?.Select(match => match.Element).ToList();
+
+    public static IReadOnlyList<SourceMatch>? TrySelectMatches(this FhirSource source, string expression, SourceElement focus, ReferenceTrail? trail = null)
     {
         var query = source.Compile(expression, Origin).ShouldNotBeNull();
         return source.Evaluate(query, focus, new SourceScope(focus, focus), trail ?? ReferenceTrail.Empty, Origin);
@@ -37,6 +40,9 @@ internal static class SourceFixture
 
     /// <summary>The values of primitive results, in order.</summary>
     public static string?[] Values(this IEnumerable<SourceElement> elements) => [.. elements.Select(element => element.Element.Value?.ToString())];
+
+    /// <summary>The values of primitive matches, in order.</summary>
+    public static string?[] Values(this IEnumerable<SourceMatch> matches) => matches.Select(match => match.Element).Values();
 
     public static (string Code, string? FhirPath)[] Codes(this FhirSource source) => [.. source.Issues.Select(issue => (issue.Code, issue.FhirPath))];
 }
