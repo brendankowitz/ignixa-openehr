@@ -305,6 +305,7 @@ public sealed class StorageCompositionTests
     [InlineData(null)]
     [InlineData("false")]
     [InlineData("False")]
+    [InlineData("FALSE")]
     public async Task GivenTheSqlServerProviderWithoutApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsNotDeployed(string? apply)
     {
         await using WebFactory factory = SqlServer();
@@ -327,6 +328,7 @@ public sealed class StorageCompositionTests
     [Theory]
     [InlineData("true")]
     [InlineData("True")]
+    [InlineData("TRUE")]
     public async Task GivenApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsDeployedOnceToTheConfiguredDatabaseBeforeAnyHostedServiceStarts(string apply)
     {
         await using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", apply);
@@ -412,7 +414,13 @@ public sealed class StorageCompositionTests
     [Theory]
     [InlineData("maybe")]
     [InlineData("1")]
+    [InlineData("yes")]
     [InlineData(Secret)]
+    [InlineData(" true")]
+    [InlineData("true ")]
+    [InlineData("true\0")]
+    [InlineData("false\0")]
+    [InlineData("\tfalse")]
     public void GivenAnApplySchemaOnStartupThatIsNotABoolean_WhenHostStarts_ThenFailsNamingTheKeyButNotTheValue(string value)
     {
         using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", value);

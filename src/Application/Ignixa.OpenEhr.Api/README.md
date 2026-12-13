@@ -105,7 +105,7 @@ ignored, even when invalid.
 | Setting | Meaning |
 | --- | --- |
 | `Storage:SqlServer:ConnectionString` | Required for `SqlServer` (missing or blank fails startup). It is parsed at startup (`SqlConnectionStringBuilder`, then the keyword cross-checks a `SqlConnection` makes, without opening it); a malformed one fails startup with the fixed `OpenEhr:Storage:SqlServer:ConnectionString is not a well-formed SQL Server connection string.`, because SqlClient's own messages quote parts of the string. |
-| `Storage:SqlServer:ApplySchemaOnStartup` | `true` or `false` (default). See [Schema deployment](#schema-deployment). |
+| `Storage:SqlServer:ApplySchemaOnStartup` | `true` or `false` (default), in any case and nothing else: no surrounding whitespace, NUL or other form (`1`, `yes`), which fail startup naming the key. See [Schema deployment](#schema-deployment). |
 | `Storage:SqlServer:Aql:*` | The AQL executor's limits; see [AQL limits](#aql-limits). |
 
 - The connection string is a secret. It is never logged or echoed; supply it from a secret store or an environment
@@ -320,7 +320,7 @@ ignored and leave AQL off) fails startup naming the key, never the value.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `Enabled` | `false` | `true` or `false`; see above. |
+| `Enabled` | `false` | `true` or `false`, in any case and nothing else (no surrounding whitespace, NUL, `1` or `yes`: those fail startup naming the key); see above. |
 | `MaxQueryLength` | 16384 | Most characters of `q`, 1 to 1,048,576. |
 | `MaxQueryParameters` | 64 | Most query parameters one request binds, 0 to 1,024. On `GET` the query string may have at most this many keys plus four (`q`, `offset`, `fetch`, `ehr_id`); the count is checked before any key is interpreted. On `POST` it is checked before each parameter's name and value are decoded, so the first parameter over it is refused unread. |
 | `MaxQueryParameterValueLength` | 4096 | Most characters of one string parameter value, 1 to 1,048,576. |

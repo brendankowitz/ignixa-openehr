@@ -93,9 +93,16 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
             return false;
         }
 
-        if (bool.TryParse(setting.ScalarValue(), out bool apply))
+        // Exactly true or false in any case: bool.TryParse also accepts surrounding whitespace and trailing NULs.
+        string? text = setting.ScalarValue();
+        if (string.Equals(text, bool.TrueString, StringComparison.OrdinalIgnoreCase))
         {
-            return apply;
+            return true;
+        }
+
+        if (string.Equals(text, bool.FalseString, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
         }
 
         failures.Add($"{SqlServerSectionName}:{ApplySchemaOnStartupSetting} must be true or false.");

@@ -48,6 +48,11 @@ public sealed class AqlOptionsStartupTests
     [InlineData("yes")]
     [InlineData("1")]
     [InlineData("Zq7Secret")]
+    [InlineData(" true")]
+    [InlineData("true ")]
+    [InlineData("true\0")]
+    [InlineData("false\0")]
+    [InlineData("\tfalse")]
     public void GivenEnabledThatIsNotABoolean_WhenHostStarts_ThenFailsNamingTheSettingButNotTheValue(string value)
     {
         using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:Aql:Enabled", value);

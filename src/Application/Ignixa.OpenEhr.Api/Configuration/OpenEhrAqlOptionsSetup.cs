@@ -58,7 +58,7 @@ internal sealed class OpenEhrAqlOptionsSetup(IConfiguration configuration) : ICo
         string key = $"{OpenEhrAqlOptions.SectionName}:{setting.Key}";
         if (setting.Key.Equals(nameof(OpenEhrAqlOptions.Enabled), StringComparison.OrdinalIgnoreCase))
         {
-            if (bool.TryParse(ScalarValue(setting), out bool enabled))
+            if (TryParseBoolean(ScalarValue(setting), out bool enabled))
             {
                 options.Enabled = enabled;
             }
@@ -94,5 +94,13 @@ internal sealed class OpenEhrAqlOptionsSetup(IConfiguration configuration) : ICo
         ReadOnlySpan<char> digits = text is ['+' or '-', ..] ? text.AsSpan(1) : text.AsSpan();
 
         return !digits.IsEmpty && !digits.ContainsAnyExceptInRange('0', '9');
+    }
+
+    // Exactly true or false in any case: bool.TryParse also accepts surrounding whitespace and trailing NULs.
+    private static bool TryParseBoolean(string? text, out bool value)
+    {
+        value = string.Equals(text, bool.TrueString, StringComparison.OrdinalIgnoreCase);
+
+        return value || string.Equals(text, bool.FalseString, StringComparison.OrdinalIgnoreCase);
     }
 }
