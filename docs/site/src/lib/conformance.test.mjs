@@ -221,6 +221,16 @@ describe('summarizeReport rejects', () => {
     rejects((r) => (r.namedExceptions[2].approval = 'maybe'), /namedExceptions\[2\].*approval.*"maybe"/);
   });
 
+  it('a duplicate suite id', () => {
+    rejects((r) => (r.suites[1].id = r.suites[0].id), /duplicate suite id "I_DEFINITION_ADL14"/);
+  });
+
+  it('a duplicate test id, even when the counts still add up', () => {
+    // Replacing one test id with another of the same suite keeps every summary balanced; only the ids show it.
+    rejects((r) => (r.suites[1].tests[1].id = r.suites[1].tests[0].id), /duplicate test id ".*"/);
+    rejects((r) => (r.suites[2].tests[0].id = r.suites[0].tests[0].id), /duplicate test id ".*"/);
+  });
+
   it('a duplicate named-exception id', () => {
     rejects((r) => (r.namedExceptions[1].id = r.namedExceptions[0].id), /duplicate named exception id/);
   });

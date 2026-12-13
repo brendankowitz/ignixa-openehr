@@ -70,6 +70,15 @@ const optional = (value, check, where) => (value === undefined ? undefined : che
 
 const requireStrings = (value, where) => requireArray(value, where).map((item, i) => requireString(item, `${where}[${i}]`));
 
+/** Fails on the first value that occurs twice; the runner rejects duplicate ids, so counts over them would be inflated. */
+const requireUnique = (values, what) => {
+  const seen = new Set();
+  for (const value of values) {
+    if (seen.has(value)) fail(`duplicate ${what} ${show(value)}`);
+    seen.add(value);
+  }
+};
+
 const ISO_8601_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 // Date.parse alone rolls impossible days over (Feb 30 becomes Mar 2), so the calendar day is checked too.
@@ -306,8 +315,8 @@ const runProblems = ({ summary, runnerChecks }, prefix = '') => [
  *   the named exceptions grouped by category, the runner adaptations, the variants with their configuration
  *   differences from the primary run, and `problems`: failed tests or runner checks the page must make prominent
  * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome,
- *   category, approval, runner check or status, a summary that does not add up or does not match the tests, or a
- *   named exception id that is duplicated or that a test names but the report does not list
+ *   category, approval, runner check or status, a summary that does not add up or does not match the tests, a
+ *   duplicate suite, test or named exception id, or a named exception id that a test names but the report does not list
  */
 export function summarizeReport(report) {
   requireObject(report, 'report');
@@ -323,13 +332,12 @@ export function summarizeReport(report) {
   const adaptations = requireArray(runner.adaptations, 'runner.adaptations').map((a, i) => readAdaptation(a, `runner.adaptations[${i}]`));
 
   const namedExceptions = requireArray(report.namedExceptions, 'namedExceptions').map(readNamedException);
-  const exceptionIds = new Set();
-  for (const { id } of namedExceptions) {
-    if (exceptionIds.has(id)) fail(`duplicate named exception id ${show(id)}`);
-    exceptionIds.add(id);
-  }
+  requireUnique(namedExceptions.map((e) => e.id), 'named exception id');
+  const exceptionIds = new Set(namedExceptions.map((e) => e.id));
 
   const suites = requireArray(report.suites, 'suites').map((suite, i) => readSuite(suite, i, exceptionIds));
+  requireUnique(suites.map((s) => s.id), 'suite id');
+  requireUnique(suites.flatMap((s) => s.tests.map((t) => t.id)), 'test id');
   const summary = readSummary(report.summary, 'summary');
   requireSameSummary(summary, addSummaries(suites.map((s) => s.summary)), 'summary', 'sum over suites');
   const runnerChecks = readRunnerChecks(report.runnerChecks, 'runnerChecks');
