@@ -1,25 +1,26 @@
 ---
 title: FHIR integration overview
-description: How Ignixa openEHR relates FHIR and openEHR data, and what of the FHIR Connect integration exists today.
+description: How Ignixa openEHR relates FHIR and openEHR data, and what of the FHIR Connect integration is implemented.
 ---
 
-Two FHIR integration libraries exist today: the data-type converters (`Ignixa.OpenEhr.Fhir.DataTypes`), which convert
-single values and report the fidelity and issues of every conversion, and the FHIR Connect loader
-(`Ignixa.OpenEhr.FhirConnect`), which reads and validates mapping files. The engine, the operations and the sync job that
-use them are planned.
+Two FHIR integration libraries exist: the data-type converters (`Ignixa.OpenEhr.Fhir.DataTypes`), which convert single
+values and report the fidelity and issues of every conversion, and `Ignixa.OpenEhr.FhirConnect`, which loads and
+validates FHIR Connect mapping files and runs them from openEHR to FHIR. The FHIR to openEHR direction, the server
+operations and the sync job are planned; the server does not use the engine yet.
 
 :::note[Planned]
 ADR 2612 builds FHIR integration into the openEHR server rather than running a separate bridge. Ignixa FHIR stays the
-FHIR system of record and the openEHR server will be the openEHR system of record. Automatic sync will run one way, from
+FHIR system of record and the openEHR server is the openEHR system of record. Automatic sync will run one way, from
 Ignixa FHIR to openEHR; openEHR to FHIR will run on demand through `$tofhir`. Mappings are lossy, so every conversion
-will report its fidelity and issues, as the data-type converters already do.
+reports its fidelity and issues, as the data-type converters and the openEHR → FHIR engine already do.
 :::
 
 | Piece | What it does | Status |
 | --- | --- | --- |
 | [Data-type converters](/ignixa-openehr/fhir-integration/data-types/) | Single values: `DV_*` ↔ FHIR data types, per the HL7 data-type mapping IG. | Implemented (`Ignixa.OpenEhr.Fhir.DataTypes`) |
 | FHIR Connect loader | Reads, validates and resolves FHIR Connect mapping files. | Implemented (`Ignixa.OpenEhr.FhirConnect`) |
-| FHIR Connect engine | Transforms whole resources and compositions, both directions. | Planned |
+| [FHIR Connect engine](#the-engine), openEHR → FHIR | Maps a composition to a FHIR R4 collection Bundle. | Implemented (`FhirConnectEngine.ToFhir`) |
+| FHIR Connect engine, FHIR → openEHR | Maps FHIR resources to a composition. | Planned |
 | [Operations](/ignixa-openehr/fhir-integration/operations/) | `$toopenehr`, `$tofhir`, `$commit`; subject linkage; sync job. | Planned |
 
 ## FHIR Connect
@@ -90,19 +91,40 @@ silently. Constructs rejected at load in v0.1 (`FhirConnectFeatures`):
 
 ## The engine
 
+`FhirConnectEngine` runs loaded mappings (contract C-FC@1). The openEHR → FHIR direction is implemented:
+
+```csharp
+var engine = new FhirConnectEngine(result.Repository);   // the converter defaults to DataTypeConverter
+FhirConnectResult<JsonObject> bundle = engine.ToFhir(composition, templateId, new ToFhirContext
+{
+    ResourceIdProvider = request => null,   // the engine never invents ids; the caller supplies them
+});
+// bundle.Value: a FHIR R4 collection Bundle, or null on an engine-level fatal; bundle.Fidelity; bundle.Issues
+```
+
+- **Selection and writing.** The [path reader](/ignixa-openehr/core-sdk/paths/) and `openehrCondition` select the
+  source data; a schema-aware FHIR target writer (`FhirTargetWriter`) produces the output, and `followedBy` binds
+  repetitions. Every value goes through the data-type converters.
+- **Result.** `Value` is null only for an engine-level fatal issue, such as conversion options for a FHIR version other
+  than R4, or a template id with no root context (`template-not-found`) or several (`ambiguous-template`). A value that
+  fails to convert does not fail the Bundle: it is omitted with a warning, and the result's fidelity is `Unmapped`.
+  Diagnostics never carry clinical values.
+- **Context.** `ToFhirContext` holds the `ConversionOptions` (R4 only), the `ResourceIdProvider` that gives each
+  top-level resource its id and `fullUrl`, and the `CancellationToken`. The engine keeps no state between calls, so
+  conversions may run concurrently.
+
+The [feature matrix](/ignixa-openehr/guides/fhir-connect-feature-matrix/#openehr--fhir-engine-v01) specifies the
+engine's semantics: variables, mappings, conditions, value preferences, packaging and ids.
+
 :::note[Planned]
-The FHIR Connect engine is not implemented. ADR 2612 (decision 9, contract C-FC@1) specifies `FhirConnectEngine` with
-`ToFhir(Composition, templateId, ToFhirContext)`, returning a FHIR Bundle, and `ToOpenEhr(ResourceJsonNode, templateId,
-ConstructionContext)`, returning a composition. Both results carry `fatal` or `warning` issues.
+The FHIR → openEHR direction is not implemented. ADR 2612 (decision 9) specifies
+`ToOpenEhr(ResourceJsonNode, templateId, ConstructionContext)`, returning a composition: `Ignixa.FhirPath` reads the
+source with the `Ignixa.Specification` R4 schemas, `fhirCondition` filters it, and the
+[composition builder](/ignixa-openehr/core-sdk/paths/#building-compositions) writes the composition.
 :::
 
-The design:
-
-- **openEHR → FHIR.** The [path reader](/ignixa-openehr/core-sdk/paths/) and `openehrCondition` select the source data.
-  A schema-aware FHIR target writer produces the output, and `followedBy` binds repetitions.
-- **FHIR → openEHR.** `Ignixa.FhirPath` reads the source with the `Ignixa.Specification` R4 schemas, `fhirCondition`
-  filters it, and the [composition builder](/ignixa-openehr/core-sdk/paths/#building-compositions) writes the
-  composition.
-- **v0.1 coverage.** One R4 vertical slice, blood pressure (`Observation` to `OBSERVATION.blood_pressure.v2`), plus one
-  lab-result case (KDS Laborbericht) for repetition and slots. The ported mapping sets for both slices are vendored; the
-  feature matrix lists them.
+**v0.1 coverage.** One R4 vertical slice, blood pressure, in the implemented direction: a blood-pressure composition
+(`COMPOSITION.blood_pressure.v0` with an `OBSERVATION.blood_pressure.v2` entry) to FHIR R4 `Observation`s. A second case, a lab result (KDS Laborbericht), covers
+repetition and slots. The `Observation` to openEHR direction of the slice is planned with the FHIR → openEHR engine. The ported
+mapping sets for both slices are vendored; the
+feature matrix lists them, and the openEHR → FHIR parity test runs on openFHIR's own KDS Laborbericht mappings.

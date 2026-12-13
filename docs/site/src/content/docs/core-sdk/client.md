@@ -8,6 +8,8 @@ ADL 1.4 templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL. 
 `Ignixa.OpenEhr.Rm` as canonical JSON through `Ignixa.OpenEhr.Serialization`, uses no reflection and has no other
 package dependencies. The repository's end-to-end tests are planned to use it against the server.
 
+Full reference: [Ignixa.OpenEhr.Client README](/ignixa-openehr/reference/client/).
+
 ```csharp
 var client = new OpenEhrClient(
     httpClient,                                                    // typically from IHttpClientFactory; not disposed by the client
@@ -29,8 +31,9 @@ OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteAqlAsync(
 ```
 
 :::note
-The client works against any openEHR REST 1.1 server. The Ignixa openEHR server implements only `OPTIONS /` today
-(`GetSystemOptionsAsync`); its other endpoints are [planned](/ignixa-openehr/server/rest-api/).
+The client works against any openEHR REST 1.1 server. The Ignixa openEHR server implements every endpoint it covers;
+the AQL methods need the server's AQL endpoints enabled and its SQL Server store. See
+[REST API](/ignixa-openehr/server/rest-api/).
 :::
 
 ## Operations

@@ -11,7 +11,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Ignixa openEHR',
-      description: 'An openEHR server built on Ignixa, with built-in FHIR integration, for .NET.',
+      description: 'An openEHR server built on Ignixa for .NET, designed with FHIR integration built in.',
       social: [{ icon: 'github', label: 'GitHub', href: repository }],
       editLink: { baseUrl: `${repository}/edit/main/docs/site/` },
       // Broken internal links fail `astro build`.
