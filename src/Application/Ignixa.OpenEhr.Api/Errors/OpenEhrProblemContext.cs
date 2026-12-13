@@ -15,7 +15,7 @@ public enum OpenEhrProblemContext
 {
     /// <summary>
     /// None of the facts below (no precondition header, not a direct delete, <c>Unprocessable</c> is 422): every endpoint
-    /// not named on another flag, such as reads, the composition create and contribution commits.
+    /// not named on another flag, such as reads and the composition create.
     /// </summary>
     None = 0,
 
@@ -33,8 +33,8 @@ public enum OpenEhrProblemContext
 
     /// <summary>
     /// The endpoint's ITS-REST response set lists 400 but no 422 (<c>POST /ehr</c>, <c>PUT /ehr/{ehr_id}</c>,
-    /// <c>PUT .../ehr_status</c>; <c>ehr-validation.openapi.yaml</c> at <c>9d25ea78</c>): content that is not acceptable
-    /// is 400, with the same message and errors as the 422 elsewhere.
+    /// <c>PUT .../ehr_status</c>, <c>POST .../contribution</c>; <c>ehr-validation.openapi.yaml</c> at <c>9d25ea78</c>):
+    /// content that is not acceptable is 400, with the same message and errors as the 422 elsewhere.
     /// </summary>
     UnprocessableAsBadRequest = 4,
 }

@@ -246,9 +246,11 @@ Canonical JSON only (`application/json` in and out): an `Accept` without JSON is
 every write but a contribution takes the `openehr-version` and `openehr-audit-details` headers as its audit (see
 [Headers](#headers)); a contribution's audits are in its body and those headers are ignored there. Problems follow the
 table on `OpenEhrProblem` through `OpenEhrProblemResults`, except that a content error (`Unprocessable`: the EHR_STATUS
-breaks an RM rule or has an incomplete subject `external_ref`) is 400, not 422, on the three endpoints whose response set
-lists no 422: `POST /ehr` and `PUT /ehr/{ehr_id}` (`ehr_create`, `ehr_create_with_id`: 201, 400, 409) and
-`PUT /ehr/{ehr_id}/ehr_status` (`ehr_status_update`: 200, 204, 400, 404, 412), per `ehr-validation.openapi.yaml` at
+breaks an RM rule or has an incomplete subject `external_ref`, or a contribution version's content breaks an RM rule or
+its template) is 400, not 422, on the four endpoints whose response set lists no 422: `POST /ehr` and
+`PUT /ehr/{ehr_id}` (`ehr_create`, `ehr_create_with_id`: 201, 400, 409), `PUT /ehr/{ehr_id}/ehr_status`
+(`ehr_status_update`: 200, 204, 400, 404, 412) and `POST /ehr/{ehr_id}/contribution` (`contribution_create`: 201, 400,
+404, 409), per `ehr-validation.openapi.yaml` at
 specifications-ITS-REST commit `9d25ea783f790512e05f908ef743626b4f7e8d2c`. The composition create and update list 422
 and keep it. A supplied EHR_STATUS without a `subject` is a request error, 400, on every EHR_STATUS write path:
 `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status` and an EHR_STATUS version in a contribution (no
@@ -259,7 +261,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 | `POST /ehr`, `PUT /ehr/{ehr_id}` | Optional EHR_STATUS body (none: the default status). 201, `Location` `ehr/{ehr_id}`, `ETag` the EHR id, `Last-Modified` its creation; body per `Prefer`: none, `{"uid": ehr_id}` or the EHR resource. An EHR_STATUS that is not acceptable content is 400 (not 422) with the content message and its `errors[]`. |
 | `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=` | 200, the EHR resource. Both subject parameters are required, once each and not empty (else 400). |
 | `GET /ehr/{ehr_id}/ehr_status[?version_at_time=]`, `.../ehr_status/{version_uid}` | 200, the EHR_STATUS; `ETag` its version uid, `Last-Modified` its commit time. |
-| `PUT /ehr/{ehr_id}/ehr_status` | `If-Match` required. 204 (`return=minimal`, the default) or 200 with `{"uid": version uid}` or the committed EHR_STATUS; `ETag`, `Location` (`ehr/{ehr_id}/ehr_status/{version_uid}`) and `Last-Modified` of the new version. Stale `If-Match`: 412 with the latest version as `ETag`. An EHR_STATUS that is not acceptable content is 400 (not 422) with the content message and its `errors[]`. |
+| `PUT /ehr/{ehr_id}/ehr_status` | `If-Match` required. 204 (`return=minimal`, the default) or 200 with `{"uid": version uid}` or the committed EHR_STATUS; `ETag`, `Location` (`ehr/{ehr_id}/ehr_status/{version_uid}`) and `Last-Modified` of the new version. Stale `If-Match`: 412 with the latest version as `ETag`. A subject that another EHR already has: 409 without `ETag` (see [Deviations](#deviations-from-the-specification)). An EHR_STATUS that is not acceptable content is 400 (not 422) with the content message and its `errors[]`. |
 | `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../revision_history` | 200, the VERSIONED_EHR_STATUS (`uid`, `owner_id`, `time_created`) or the REVISION_HISTORY (`items[]`, each with its commit audit). |
 | `GET /ehr/{ehr_id}/versioned_ehr_status/version[?version_at_time=]`, `.../version/{version_uid}` | 200, the ORIGINAL_VERSION, with `ETag` and `Last-Modified`. |
 | `POST /ehr/{ehr_id}/composition` | 201, `Location` `ehr/{ehr_id}/composition/{version_uid}`, `ETag` the version uid, `Last-Modified`; body per `Prefer`: none, `{"uid": version uid}` or the committed COMPOSITION. |
@@ -267,7 +269,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
 | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
 | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
-| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400 (including an EHR_STATUS version without a `subject`), a content error (a version's content breaks an RM rule or its template) 422, each error prefixed with its `versions[i]`. |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400 (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none), with the content message and each error prefixed with its `versions[i]`. |
 | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
 
 - **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
@@ -314,7 +316,14 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   (DV_CODED_TEXT), `data` (COMPOSITION or EHR_STATUS with its `_type`; none for a delete) and `commit_audit`. The
   `commit_audit.change_type` decides the operation (249 create, 250/251/252 update, 523 delete; the Application's
   rules). A `signature` or non-empty `attestations` is 400 (`versions[i].signature is not supported.`): the server does
-  not keep them and will not drop them silently.
+  not keep them and will not drop them silently. Only on a version whose `_type` is `ORIGINAL_VERSION` (wherever the
+  `_type` stands; under `UPDATE_VERSION` or with no `_type` they are 400, unknown attributes, even `null`), the
+  ORIGINAL_VERSION `uid` and `contribution` are accepted; they must be a well-formed
+  OBJECT_VERSION_ID and OBJECT_REF (canonical JSON, else 400 at their path; with every mandatory attribute and id in
+  its BASE lexical form, else 400 `versions[i].uid is not a well-formed OBJECT_VERSION_ID.` or
+  `versions[i].contribution is not a well-formed OBJECT_REF.`, without the value) and are then ignored: the server
+  assigns both, and the stored version, the response (every `Prefer` form) and `Location` carry the server's values,
+  never the client's. `other_input_version_uids` is 400 (unknown attribute).
 - `audit` and each `commit_audit` (UPDATE_AUDIT): `change_type`, `description`, `committer`, and optionally
   `system_id` and `time_committed`.
 - `_type` is optional; when given it must be `CONTRIBUTION`, `UPDATE_VERSION` or `ORIGINAL_VERSION`, and `UPDATE_AUDIT` or
@@ -494,7 +503,10 @@ Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint t
   `committer.external_ref.id` (a HIER_OBJECT_ID), `committer.external_ref.namespace`, `committer.external_ref.type`,
   `system_id` (accepted and ignored: the server stamps the tenant's system id). Unknown or repeated keys and malformed
   syntax are 400 with a fixed message that never quotes the header.
-- `version_at_time` (`OpenEhrVersionAtTime`): ISO 8601 date-time with an offset; malformed is 400.
+- `version_at_time` (`OpenEhrVersionAtTime`): extended ISO 8601 date-time (`2015-01-20T19:30:22.765+01:00`); the
+  offset is `Z`, `±hh:mm`, `±hhmm` or `±hh`, and with no offset the time is interpreted as UTC (never the server's
+  zone). Fractional seconds past the seventh digit are dropped. The basic format (`20150120T193022`) and anything
+  else malformed is 400, on every route that reads it.
 - Canonical JSON bodies (`OpenEhrJsonContent`): read within `Api:MaxJsonBodyBytes` (or the server's lower body limit;
   over it, 413 before anything is buffered); a body that is not canonical JSON of the expected RM type is 400 with a
   fixed message and the attribute path the serializer reports, never a value.
@@ -513,7 +525,7 @@ and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `Unprocessabl
 | `VersionConflict` | 412 with `ETag` (latest version) on a direct `If-Match` update; 409 otherwise (a contribution) |
 | `NotLatest` | 409; with `ETag` (latest version) on a direct `DELETE` |
 | `Invalid` | 400, `errors[]` from the problem (bounded, below) |
-| `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}` and `PUT /ehr/{ehr_id}/ehr_status`, whose response sets in `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) list 400 but no 422 |
+| `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status` and `POST /ehr/{ehr_id}/contribution`, whose response sets in `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) list 400 but no 422 |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
 
@@ -596,7 +608,11 @@ parses client XML answers the client's errors itself (template upload: the Appli
   request headers are ignored. `/directory` is not mapped.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
   than accepted, since the server keeps neither. A version's attributes are the spec's UPDATE_VERSION ones, also under
-  `_type: ORIGINAL_VERSION`: the ORIGINAL_VERSION-only `uid`, `contribution` and `other_input_version_uids` are 400.
+  `_type: ORIGINAL_VERSION`, where (and only where) the ORIGINAL_VERSION `uid` and `contribution` are also accepted;
+  they must be a well-formed
+  OBJECT_VERSION_ID and OBJECT_REF (400 otherwise) and are then not honoured: the server assigns the version uid and the
+  contribution reference, so a client value is replaced, never stored or echoed. The ORIGINAL_VERSION-only
+  `other_input_version_uids` is 400.
   The spec marks `lifecycle_state`, `commit_audit` and each audit's `change_type` and `committer` required; absent, they
   take the Application's defaults (lifecycle `532`, committer `DefaultCommitterName`, contribution change type `249`),
   except a version's change type, which decides the operation and is 400 when absent. A client `system_id` is
@@ -622,10 +638,12 @@ parses client XML answers the client's errors itself (template upload: the Appli
 - The query `200` carries no `ETag` (the spec's `200_Query` describes one identifying the RESULT_SET; results are not
   cached or addressable). A query the SQL command timeout stops is not the spec's `408`: the executor reports no
   timeout outcome, so it is the generic 500 (follow-up in the data layer).
-- `POST /ehr/{ehr_id}/contribution`: a content error (a version's content breaks an RM rule or its template) is 422,
-  although `contribution_create` in `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) lists 201, 400,
-  404 and 409 only. Unlike `POST /ehr`, `PUT /ehr/{ehr_id}` and `PUT .../ehr_status`, which answer such content 400
-  as their response sets require, the contribution keeps 422 pending a separate decision.
+- `PUT /ehr/{ehr_id}/ehr_status`: a new status whose `subject` another EHR of the tenant already has is 409
+  (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although `ehr_status_update` in
+  `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) lists 200, 204, 400, 404 and 412 only. The request
+  is well formed and its precondition holds; it conflicts with another resource's state, which is what 409 says (and
+  what `POST /ehr` and `PUT /ehr/{ehr_id}` answer for the same subject), so the server keeps it rather than folding it
+  into 400 or 412.
 - `_schema_version` is `1.1.0`, the implemented ITS-REST release; the spec fixes no value (its example has `1.0.0`).
 
 ## Known limitations

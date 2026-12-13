@@ -251,9 +251,32 @@ public sealed class EhrStatusEndpointsTests
     }
 
     [Theory]
+    [InlineData("ehr_status", "2026-03-01T12:00:00", false)]
+    [InlineData("ehr_status", "2026-03-02T11:30:00.456", true)]
+    [InlineData("ehr_status", "2026-03-02T11:30:00.4559999", false)]
+    [InlineData("versioned_ehr_status/version", "2026-03-01T12:00", false)]
+    [InlineData("versioned_ehr_status/version", "2026-03-02T11:30:00.45600001", true)]
+    public async Task GivenTwoVersions_WhenReadAtATimeWithoutAnOffset_ThenTheVersionCurrentAtThatTimeInUtc(
+        string path, string time, bool expectSecond)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        (string ehrId, string first, string second) = await TwoVersionsAsync(client);
+
+        using HttpResponseMessage withoutOffset = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/{path}?version_at_time={time}");
+        using HttpResponseMessage inUtc = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/{path}?version_at_time={time}Z");
+
+        withoutOffset.StatusCode.ShouldBe(HttpStatusCode.OK);
+        withoutOffset.ETagUid().ShouldBe(expectSecond ? second : first);
+        inUtc.ETagUid().ShouldBe(withoutOffset.ETagUid());
+    }
+
+    [Theory]
     [InlineData("ehr_status?version_at_time=yesterday")]
-    [InlineData("ehr_status?version_at_time=2026-03-01T12:00:00")]
+    [InlineData("ehr_status?version_at_time=20260301T120000")]
+    [InlineData("ehr_status?version_at_time=20260301T120000Z")]
     [InlineData("versioned_ehr_status/version?version_at_time=2026-03-01")]
+    [InlineData("versioned_ehr_status/version?version_at_time=20260301T120000")]
     public async Task GivenAMalformedVersionAtTime_WhenRead_Then400(string path)
     {
         await using OpenEhrFactory factory = Factory();
