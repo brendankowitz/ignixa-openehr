@@ -163,19 +163,23 @@ const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 const isPortableUrl = (url) =>
   PORTABLE_URL.test(url) && (!/^https?:/i.test(url) || /^https?:\/\//i.test(url));
 
-/** The URLs of an HTML `srcset`: each is a run of non-whitespace (trailing commas end it), then descriptors up to a comma. */
+// HTML's "ASCII whitespace": a browser trims and splits URL attributes on these only. JavaScript's `\s` and `trim()`
+// also take Unicode spaces such as U+00A0, which a browser keeps, turning `&nbsp;https://...` into a relative URL.
+const trimAsciiWhitespace = (value) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+
+/** The URLs of an HTML `srcset`: each is a run of non-ASCII-whitespace (trailing commas end it), then descriptors up to a comma. */
 function srcsetUrls(srcset) {
   const urls = [];
-  let rest = srcset.replace(/^[\s,]+/, '');
+  let rest = srcset.replace(/^[\t\n\f\r ,]+/, '');
   while (rest !== '') {
-    const candidate = rest.match(/^\S+/)[0];
+    const candidate = rest.match(/^[^\t\n\f\r ]+/)[0];
     const url = candidate.replace(/,+$/, '');
     urls.push(url);
     rest = rest.slice(candidate.length);
     if (url === candidate) {
       rest = rest.replace(/^[^,]*/, '');
     }
-    rest = rest.replace(/^[\s,]+/, '');
+    rest = rest.replace(/^[\t\n\f\r ,]+/, '');
   }
   return urls;
 }
@@ -195,7 +199,7 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
         if (typeof raw !== 'string' || !appliesTo(attribute, node.tagName)) {
           continue;
         }
-        const value = raw.trim();
+        const value = trimAsciiWhitespace(raw);
         const relative = (SRCSET_ATTRIBUTES.has(attribute) ? srcsetUrls(value) : [value]).find((url) => !isPortableUrl(url));
         if (relative !== undefined) {
           throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);

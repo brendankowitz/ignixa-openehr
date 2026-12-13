@@ -460,6 +460,27 @@ describe('transformMarkdown links', () => {
         assert.throws(() => transform('# T\n\n<a href="http:manual.md">x</a>\n'), rejected('http:manual.md'));
       });
 
+      // A browser strips only ASCII whitespace from a URL attribute and splits srcset only on it, so a no-break space
+      // (or any other Unicode space) before an absolute URL makes it page-relative.
+      for (const [attribute, html] of [
+        ['imagesrcset', '<link rel="preload" as="image" imagesrcset="&nbsp;https://example.org/a.png 1x">'],
+        ['srcset', '<img srcset="https://example.org/a.png 1x,&nbsp;https://example.org/b.png 2x">'],
+        ['action', '<form action="&nbsp;https://example.org/a"></form>'],
+        ['href', '<a href="&#x2003;https://example.org/x">x</a>'],
+      ]) {
+        it(`rejects a Unicode space the browser keeps in ${attribute} (${html})`, () => {
+          assert.throws(
+            () => transform(`# T\n\n${html}\n`),
+            (error) => /raw HTML/.test(error.message) && error.message.includes(`${attribute}="`) && /[\u00a0\u2003]/.test(error.message),
+          );
+        });
+      }
+
+      it('accepts ASCII whitespace around a URL and between srcset candidates', () => {
+        const body = '<a href="&#9; https://example.org/x &#10;">x</a> <img srcset="&#12;https://e.com/a.png&#9;1x , https://e.com/b.png 2x">\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
       it('accepts an uppercase https scheme with an explicit authority', () => {
         const body = '<a href="HTTPS://example.org/x">x</a>\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
