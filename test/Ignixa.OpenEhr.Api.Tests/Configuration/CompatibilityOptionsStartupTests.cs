@@ -59,7 +59,9 @@ public sealed class CompatibilityOptionsStartupTests
     [Fact]
     public void GivenChildKeysUnderEmbedEhrStatusInEhr_WhenHostStarts_ThenFailsNamingTheSetting()
     {
-        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting($"{Setting}:Value", "true");
+        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithSetting(Setting, "true")
+            .WithSetting($"{Setting}:X", "y");
 
         string message = StartupFailure(factory);
 
