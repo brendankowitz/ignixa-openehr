@@ -342,6 +342,10 @@ describe('buildReferenceIndex', () => {
     assert.match(out, /rendered from each project's README/);
     assert.ok(out.endsWith('- [Zed \\[z\\]](/ignixa-openehr/reference/z/)\n- [Alpha](/ignixa-openehr/reference/a/)\n'), out);
   });
+
+  it('has no edit link, because the page is generated into a gitignored folder', () => {
+    assert.match(buildReferenceIndex([]), /^---\n(?:.*\n)*?editUrl: false\n(?:.*\n)*?---\n/);
+  });
 });
 
 describe('distPageFor', () => {
@@ -1005,6 +1009,10 @@ describe('buildAdrIndex', () => {
     const first = out.indexOf('[First "one"](/ignixa-openehr/adr/a/)');
     const second = out.indexOf('[Second](/ignixa-openehr/adr/b/)');
     assert.ok(first > 0 && second > first);
+  });
+
+  it('has no edit link, because the page is generated into a gitignored folder', () => {
+    assert.match(buildAdrIndex([]), /^---\n(?:.*\n)*?editUrl: false\n(?:.*\n)*?---\n/);
   });
 
   it('escapes Markdown in a title so the link text reads back as the same plain text, with no HTML', () => {

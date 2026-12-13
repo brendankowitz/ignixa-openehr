@@ -409,6 +409,8 @@ export function buildAdrIndex(adrs) {
     '---',
     'title: "Architecture Decision Records"',
     'description: "Architecture decisions for Ignixa openEHR."',
+    // Generated into a gitignored folder, so there is no file on GitHub to edit.
+    'editUrl: false',
     '---',
     '',
     'Architecture decisions are recorded as ADRs in the repository under `docs/adr`. This site renders them from there, so the repository is the single source of truth.',
@@ -427,6 +429,8 @@ export function buildReferenceIndex(pages) {
     '---',
     'title: "Project reference"',
     'description: "Reference for each Ignixa openEHR project, rendered from its README."',
+    // Generated into a gitignored folder, so there is no file on GitHub to edit.
+    'editUrl: false',
     '---',
     '',
     "These pages are rendered from each project's README in the repository, so the README is the single source of truth.",
@@ -620,7 +624,7 @@ function assertCanonicalSourceNames(sources) {
  * file or draft) has no GitHub URL. Lookups are exact, case included, as on GitHub.
  * @throws {Error} if git cannot run or `repoRoot` is not in a git work tree; there is deliberately no file-system fallback
  */
-function listTrackedPaths(repoRoot) {
+export function listTrackedPaths(repoRoot) {
   let output;
   try {
     output = execFileSync('git', ['-C', repoRoot, 'ls-files', '-z'], {
