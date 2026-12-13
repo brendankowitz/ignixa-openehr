@@ -72,14 +72,18 @@ function resolveTarget(target, { repoRelativePath, routes, exists, isDirectory }
   const suffixAt = target.search(/[#?]/);
   const rawPath = suffixAt === -1 ? target : target.slice(0, suffixAt);
   const suffix = suffixAt === -1 ? '' : target.slice(suffixAt);
-  // A trailing slash (a directory written as `dir/`) is dropped, so the path matches the tracked directory `dir`.
-  const resolved = path.posix
-    .normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, repoRelativePath)))
-    .replace(/(.)\/$/, '$1');
+  // A trailing slash (`dir/`) says the target is a directory: it is dropped so the path matches the tracked directory
+  // `dir`, but a file or synced page written as `file/` is rejected, because GitHub and the site 404 on it.
+  const normalised = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, repoRelativePath)));
+  const directoryIntent = normalised.endsWith('/');
+  const resolved = directoryIntent ? normalised.slice(0, -1) : normalised;
   if (resolved === '..' || resolved.startsWith('../')) {
     throw new Error(`${repoRelativePath}: link "${target}" points outside the repository`);
   }
   const route = isImage ? undefined : routes.get(resolved);
+  if (directoryIntent && (route !== undefined || (exists(resolved) && !isDirectory(resolved)))) {
+    throw new Error(`${repoRelativePath}: link "${target}" ends with a trailing slash, but "${resolved}" is a file, not a directory; remove the trailing slash`);
+  }
   if (route !== undefined) {
     return `${route}${suffix}`;
   }
@@ -272,7 +276,8 @@ function linkEdits(text, nodes, context) {
  *   every other relative target; `isDirectory` reports whether such an existing path is a directory (`.` for the root).
  * @returns {string} the generated page
  * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading, or links
- *   outside the repository or to a path that does not exist, or has an image of a directory
+ *   outside the repository or to a path that does not exist, or has an image of a directory, or a target with a
+ *   trailing slash that is not a directory
  */
 export function transformMarkdown(source, options) {
   return transformWithTitle(source, options).page;

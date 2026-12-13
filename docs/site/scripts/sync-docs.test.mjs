@@ -624,6 +624,32 @@ describe('transformMarkdown links', () => {
       assert.throws(() => transformIn([], '# T\n\n![d][core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError('../../src'));
       assert.throws(() => transformIn([], '# T\n\n![d][core] [core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError('../../src'));
     });
+
+    // A trailing slash says "directory"; GitHub and the site would 404 on a file or page written as `file/`.
+    const notADirectory = (destination) => (error) =>
+      error.message.includes('docs/guides/g.md') && error.message.includes(`"${destination}"`) && /trailing slash/.test(error.message) && /not a directory/.test(error.message);
+
+    for (const [label, markdown, destination] of [
+      ['a link to a tracked file', '[x](../../src/x.cs/)', '../../src/x.cs/'],
+      ['a link to a tracked file, with an anchor', '[x](../../src/x.cs/#L3)', '../../src/x.cs/#L3'],
+      ['an image of a tracked file', '![x](../../src/p.png/)', '../../src/p.png/'],
+      ['a reference definition to a tracked file', '[x]\n\n[x]: ../../src/x.cs/', '../../src/x.cs/'],
+      ['a link to a synced doc', '[x](../adr/adr-2.md/)', '../adr/adr-2.md/'],
+      ['a link to a synced doc, with an anchor', '[x](../adr/adr-2.md/#a)', '../adr/adr-2.md/#a'],
+      ['an image of a synced doc', '![x](../adr/adr-2.md/)', '../adr/adr-2.md/'],
+    ]) {
+      it(`fails for ${label} written with a trailing slash`, () => {
+        const existing = ['src/x.cs', 'src/p.png', 'docs/adr/adr-2.md'];
+        assert.throws(() => transformIn(existing, `# T\n\n${markdown}\n`, 'docs/guides/g.md', dirs), notADirectory(destination));
+      });
+    }
+
+    it('still fails a slash-terminated target that does not exist as missing', () => {
+      assert.throws(
+        () => transformIn([], '# T\n\n[x](../../src/nope/)\n', 'docs/guides/g.md', dirs),
+        (error) => error.message.includes('../../src/nope/') && /does not exist/.test(error.message),
+      );
+    });
   });
 
   it('keeps a link whose path has balanced parentheses in one piece and encodes the parentheses', () => {
@@ -831,6 +857,7 @@ describe('syncDocs', () => {
           ['No heading.\n', /no H1/],
           ['# Rm\n\n<img src="logo.png">\n', /raw HTML src="logo\.png"/],
           ['# Rm\n\n[gone](Gone.cs)\n', /does not exist/],
+          ['# Rm\n\n[paths](../Ignixa.OpenEhr.Paths/README.md/)\n', /"\.\.\/Ignixa\.OpenEhr\.Paths\/README\.md\/".*trailing slash.*not a directory/],
         ]) {
           await write(repoRoot, RM, text);
           await assert.rejects(
