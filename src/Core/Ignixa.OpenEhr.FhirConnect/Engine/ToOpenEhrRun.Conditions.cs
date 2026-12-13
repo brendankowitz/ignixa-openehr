@@ -53,6 +53,11 @@ internal sealed partial class ToOpenEhrRun
 
         // Every member is checked against the R4 schema before anything is read: a misspelled one selects nothing, which
         // empty and not of would take for absence, so it fails closed whatever the data.
+        if (!_source.TrySpend(rootQuery.NodeCount + attributeQueries.Sum(query => (long)query!.NodeCount), rootQuery.Text, at))
+        {
+            return false;
+        }
+
         var resourceDefinition = _source.DefinitionOf(frame.Resource);
         var fhirRootDefinition = _source.DefinitionOf(fhirRoot);
         IReadOnlyList<string>? focus = fhirRootDefinition is null ? null : [fhirRootDefinition];

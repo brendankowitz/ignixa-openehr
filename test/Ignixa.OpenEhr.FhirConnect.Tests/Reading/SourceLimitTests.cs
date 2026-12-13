@@ -326,47 +326,48 @@ public class SourceLimitTests
               {"resource":{"resourceType":"Patient","id":"p"}},
               {"resource":{"resourceType":"Observation","focus":[{"reference":"Patient/p"},{"reference":"Patient/p"}]}}]}
             """);
-        var patient = source.Entries[0].Element;
         var observation = source.Entries[1].Element;
-        var references = source.Select("focus", observation); // Six steps to select the two references.
-        var query = source.Compile("id", SourceFixture.Origin).ShouldNotBeNull();
-        var scope = new SourceScope(patient, patient);
-        for (var read = 0; read < 62_496; read++)
-        {
-            source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull(); // Four steps.
-        }
+        // Two nodes each for the initial schema check and binding, six steps to select focus, one to resolve it.
+        source.Work.TrySpend(SourceLimits.MaxWork - 11).ShouldBeTrue();
 
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            source.Resolve(references[0], null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull(); // One step.
-        }
-
-        // Seven steps left: six for focus, one for its first resolution.
         source.TrySelect("focus.resolve()", observation).ShouldBeNull();
-        source.TrySelect("id", patient).ShouldBeNull();
+        source.TrySelect("id", observation).ShouldBeNull();
         source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "Bundle.entry[1].resource.focus[1]")]);
     }
 
-    [Fact]
-    public void GivenReadsSpendingTheWorkBudget_WhenItIsExactlySpent_ThenTheNextReadIsRefusedOnceAndLaterReadsSilently()
+    [Theory]
+    [InlineData(9, false)]
+    [InlineData(10, true)]
+    public void GivenReadsSpendingTheWorkBudget_WhenItIsExactlySpent_ThenTheNextReadIsRefusedOnceAndLaterReadsSilently(int remaining, bool bothFit)
     {
-        // One read of "id" evaluates one node with one result (2 steps) and visits the Patient's one id child (2 steps:
-        // the visit and the child), so 62,500 reads spend exactly 250,000.
+        // One step each to bind and schema-check "id" on the first read; four per read for the node, result, visit
+        // and child. Ten steps pay for a cold read and a cached one; nine do not.
         var source = SourceFixture.Read("""{"resourceType":"Patient","id":"p"}""");
         var patient = source.Entries[0].Element;
         var query = source.Compile("id", SourceFixture.Origin).ShouldNotBeNull();
         var scope = new SourceScope(patient, patient);
-        for (var read = 1; read <= 62_500; read++)
-        {
-            source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
-        }
+        source.Work.TrySpend(SourceLimits.MaxWork - remaining).ShouldBeTrue();
+        source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldNotBeNull();
+        (source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin) is not null).ShouldBe(bothFit);
 
-        source.Issues.ShouldBeEmpty();
         source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
         source.Evaluate(query, patient, scope, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
 
         source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "id")]);
         source.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenInsufficientWorkForAnInlineSuffix_WhenReadingIt_ThenTheLimitIsReportedBeforeTheSchemaMiss()
+    {
+        var source = SourceFixture.Read("""{"resourceType":"Observation","contained":[{"resourceType":"Observation","id":"c"}]}""");
+        // Four steps to check and bind the two-node expression, two to get the child, one to visit the boundary.
+        // Its two-step concrete schema check cannot start.
+        source.Work.TrySpend(SourceLimits.MaxWork - 8).ShouldBeTrue();
+
+        source.TrySelect("contained.notte", source.Entries[0].Element).ShouldBeNull();
+
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "contained.notte")]);
     }
 
     [Theory]

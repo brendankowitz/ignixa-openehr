@@ -28,10 +28,13 @@ internal sealed class SourceQuery
     private const string ResourceVariable = "fcResource";
     private const string FhirRootVariable = "fcFhirRoot";
 
-    private SourceQuery(string text, IReadOnlyList<Expression?> segments) => (Text, Segments) = (text, segments);
+    private SourceQuery(string text, IReadOnlyList<Expression?> segments, int nodeCount) => (Text, Segments, NodeCount) = (text, segments, nodeCount);
 
     /// <summary>Gets the expression as the mapping wrote it.</summary>
     public string Text { get; }
+
+    /// <summary>Gets the bound on nodes visited when binding or schema-checking this read.</summary>
+    internal int NodeCount { get; }
 
     /// <summary>
     /// Gets the expression split at each <c>resolve()</c>: each segment runs on the targets the previous one's results
@@ -82,7 +85,7 @@ internal sealed class SourceQuery
             return false;
         }
 
-        query = new SourceQuery(text, segments);
+        query = new SourceQuery(text, segments, lowering.NodeCount);
         return true;
     }
 
@@ -101,7 +104,7 @@ internal sealed class SourceQuery
         {
             // A segment after a resolve() starts at the resolved resource, whose type only the data knows (the source
             // checks it against each resolved resource before running it, see KnowsMembers).
-            if (!KnowsMembers(i, resource, fhirRoot, i == 0 ? focus : null, out selected))
+            if (!KnowsMembers(Segments[i], null, resource, fhirRoot, i == 0 ? focus : null, out selected))
             {
                 selected = null;
                 return false;
@@ -112,20 +115,12 @@ internal sealed class SourceQuery
     }
 
     /// <summary>
-    /// Checks the steps of segment <paramref name="segment"/> (see <see cref="Segments"/>) against the R4 schema from the
-    /// definitions of its input (the focus, or the actual type of a resolved resource) and of <c>$resource</c> and
-    /// <c>$fhirRoot</c>: false when a step names a member that none of the possible types of its input has.
-    /// <paramref name="selected"/> is what the segment selects, or null when that is not known.
+    /// Checks the navigation up to <paramref name="expression"/> from its input definitions. At a resource boundary
+    /// <paramref name="boundary"/>, its concrete definition replaces the prefix which selected it.
     /// </summary>
-    public bool KnowsMembers(int segment, string? resource, string? fhirRoot, IReadOnlyList<string>? input, out IReadOnlyList<string>? selected)
+    internal static bool KnowsMembers(Expression? expression, Expression? boundary, string? resource, string? fhirRoot, IReadOnlyList<string>? input, out IReadOnlyList<string>? selected)
     {
-        if (Segments[segment] is not { } expression)
-        {
-            selected = input;
-            return true;
-        }
-
-        var walk = new SchemaWalk(resource, fhirRoot);
+        var walk = new SchemaWalk(resource, fhirRoot, boundary);
         selected = walk.Walk(expression, input, null, inWhere: false);
         return !walk.Unknown;
     }
@@ -165,14 +160,14 @@ internal sealed class SourceQuery
         }
     }
 
-    private static Expression? Focus(Expression expression) => expression switch
+    internal static Expression? Focus(Expression expression) => expression switch
     {
         FunctionCallExpression call => call.Focus,
         PropertyAccessExpression property => property.Focus,
         _ => null,
     };
 
-    private static Expression Rebuild(Expression expression, Expression focus) => expression switch
+    internal static Expression Rebuild(Expression expression, Expression focus) => expression switch
     {
         _ when ReferenceEquals(Focus(expression), focus) => expression,
         ChildExpression child => new ChildExpression(focus, child.ChildName, child.Location),
@@ -263,12 +258,17 @@ internal sealed class SourceQuery
     // Infers the R4 definitions each step of a lowered read can select (a type name, or a backbone path such as
     // Observation.component) and records a step naming a member none of them has. Null is "not known": nothing below it
     // is checked.
-    private sealed class SchemaWalk(string? resource, string? fhirRoot)
+    private sealed class SchemaWalk(string? resource, string? fhirRoot, Expression? boundary)
     {
         public bool Unknown { get; private set; }
 
         public IReadOnlyList<string>? Walk(Expression? expression, IReadOnlyList<string>? input, IReadOnlyList<string>? self, bool inWhere)
         {
+            if (boundary is not null && ReferenceEquals(expression, boundary))
+            {
+                return input;
+            }
+
             var implicitFocus = inWhere ? self : input;
             switch (expression)
             {
@@ -297,7 +297,8 @@ internal sealed class SourceQuery
                     switch (call.FunctionName)
                     {
                         case "ofType" or "as" when call.Arguments is [IdentifierExpression { Name: var type }]:
-                            return [type];
+                            // A cast to a resource base type does not establish a concrete type for its children.
+                            return type is "Resource" or "DomainResource" ? focus : [type];
                         case "where" when call.Arguments.Count == 1:
                             Walk(call.Arguments[0], input, focus, inWhere: true);
                             return focus;
@@ -354,7 +355,7 @@ internal sealed class SourceQuery
     // unchanged subtree is reused.
     private sealed class Lowering(bool boundVariable)
     {
-        private int _nodes;
+        public int NodeCount { get; private set; }
 
         public string? Problem { get; private set; }
 
@@ -365,7 +366,7 @@ internal sealed class SourceQuery
                 return Fail("has an empty step");
             }
 
-            if (++_nodes > SourceLimits.MaxExpressionNodes)
+            if (++NodeCount > SourceLimits.MaxExpressionNodes)
             {
                 return Fail($"has more than {SourceLimits.MaxExpressionNodes} steps");
             }
