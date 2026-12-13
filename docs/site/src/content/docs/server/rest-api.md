@@ -177,7 +177,7 @@ is isolated (see [SQL workload isolation](#sql-workload-isolation)).
 | `Enabled` | Behaviour |
 | --- | --- |
 | `false` (default) | The `/query` routes are not mapped: `GET` and `POST /query/aql` answer like any unmapped route (404 to an authenticated caller, 401 without a token), and `OPTIONS /` does not list `/query`. |
-| `true` | Both endpoints are mapped under both base routes, tenant-scoped like every other endpoint, and `OPTIONS /` lists `/query`. |
+| `true` | Both endpoints are mapped under each mapped base route (in `MultiTenant` mode only the tenant base, `/tenant/{tenantId}/openehr/v1`), tenant-scoped like every other endpoint, and `OPTIONS /` lists `/query`. |
 
 The storage provider decides whether a query runs:
 
