@@ -432,6 +432,30 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
   it('rejects a test whose id does not belong to its suite', () => {
     rejects((r) => (r.suites[1].tests[0].id = 'I_DEFINITION_ADL14/x/y.robot::Moved'), /suites\[1\]\.tests\[0\]\.id .* must start with "I_EHR_SERVICE\/"/);
   });
+
+  // runner.py (_select_suites) refuses a suite that conformance.json does not configure, so a report holding one was not
+  // written by the runner; counting its tests would inflate the published totals.
+  it('rejects a suite that is not configured, even when every summary balances', () => {
+    rejects((r) => {
+      r.suites.push({
+        id: 'NOT_A_CONFIGURED_SUITE',
+        title: 'Not configured',
+        summary: outcomeCounts([]),
+        tests: [{ id: 'NOT_A_CONFIGURED_SUITE/x.robot::Extra', name: 'Extra', outcome: 'pass', exceptionId: null }],
+      });
+      recount(r);
+      r.variants[0].summary = { ...r.summary };
+      assert.equal(r.summary.passed, realReport().summary.passed + 1);
+    }, /suites\[5\]\.id must be one of .*"I_EHR_CONTRIBUTION" \(got "NOT_A_CONFIGURED_SUITE"\)/);
+  });
+
+  it('accepts a partial run of any subset of the configured suites', () => {
+    const summary = accepted((r) => {
+      r.suites = r.suites.filter((s) => ['I_EHR_STATUS', 'I_EHR_CONTRIBUTION'].includes(s.id));
+      recount(r);
+    });
+    assert.deepEqual(summary.suites.map((s) => s.id), ['I_EHR_STATUS', 'I_EHR_CONTRIBUTION']);
+  });
 });
 
 describe('summarizeReport flags, without failing,', () => {
@@ -537,6 +561,30 @@ describe('summarizeReport checks each variant against the primary run', () => {
     rejects((r) => {
       Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: passingId(r), primary: 'pass', variant: 'fail' }] });
     }, /variants\[0\]\.summary\.passed is 137 but the primary outcomes with differingTests applied is 136/);
+  });
+
+  // The variant runs through the same runner, which refuses unconfigured suites, so a test of one cannot differ.
+  it('rejects a differing test of a suite that is not configured, even when the summary balances', () => {
+    rejects((r) => {
+      const v = r.variants[0];
+      Object.assign(v, { identicalOutcomes: false, differingTests: [{ id: 'NOT_A_CONFIGURED_SUITE/x.robot::Extra', primary: null, variant: 'pass' }] });
+      v.summary.total += 1;
+      v.summary.passed += 1;
+    }, /variants\[0\]\.differingTests\[0\]\.id "NOT_A_CONFIGURED_SUITE\/x\.robot::Extra" is of suite "NOT_A_CONFIGURED_SUITE", which is not a configured suite/);
+  });
+
+  it('accepts a differing test of a configured suite that did not run in the primary run', () => {
+    const summary = summarizeReport(
+      mutated((r) => {
+        const dropped = r.suites.pop();
+        recount(r);
+        const v = r.variants[0];
+        const extra = dropped.tests.find((t) => t.outcome === 'pass');
+        v.summary = { ...r.summary, total: r.summary.total + 1, passed: r.summary.passed + 1 };
+        Object.assign(v, { identicalOutcomes: false, differingTests: [{ id: extra.id, primary: null, variant: 'pass' }] });
+      }),
+    );
+    assert.equal(summary.variants[0].differingTests.length, 1);
   });
 
   describe('against the approved exceptions that own the tests', () => {

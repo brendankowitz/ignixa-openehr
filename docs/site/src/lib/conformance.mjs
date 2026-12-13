@@ -339,11 +339,14 @@ function checkNamedExceptions(owners, suites) {
   }
 }
 
-/** A suite with its summary checked against its tests' outcomes; each test id starts with the suite id. */
+/**
+ * A suite with its summary checked against its tests' outcomes; each test id starts with the suite id. The suite must be
+ * configured: runner.py (_select_suites) refuses any other, so a report with one was not written by the runner.
+ */
 function readSuite(value, index) {
   const where = `suites[${index}]`;
   requireObject(value, where);
-  const id = requireString(value.id, `${where}.id`);
+  const id = requireOneOf(requireString(value.id, `${where}.id`), CONFIGURED_SUITE_IDS, `${where}.id`);
   const tests = requireArray(value.tests, `${where}.tests`).map((test, i) => {
     const at = `${where}.tests[${i}]`;
     requireObject(test, at);
@@ -402,6 +405,9 @@ function readVariant(value, index, primary) {
   const outcomes = new Map(primary.outcomes);
   differingTests.forEach((test, i) => {
     const at = `${where}.differingTests[${i}]`;
+    if (!CONFIGURED_SUITE_IDS.includes(suiteOf(test.id))) {
+      fail(`${at}.id ${show(test.id)} is of suite ${show(suiteOf(test.id))}, which is not a configured suite`);
+    }
     if (test.primary === test.variant) {
       fail(`${at} has the same outcome ${show(test.primary)} in both runs`);
     }
@@ -447,7 +453,8 @@ const runProblems = ({ summary, runnerChecks }, prefix = '') => [
  *   differences from the primary run, and `problems`: failed tests or runner checks the page must make prominent
  * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome,
  *   category, approval, runner check or status, a summary that does not add up or does not match the tests, a
- *   duplicate suite, test or named exception id, a test id outside its suite, or named exceptions that disagree with
+ *   duplicate suite, test or named exception id, a suite (or a variant's differing test) of a suite that is not
+ *   configured, a test id outside its suite, or named exceptions that disagree with
  *   the tests' outcomes and exceptionIds under the runner's rules (see checkNamedExceptions), or a variant that is not
  *   comparable with the primary run or whose outcomes do not follow from it (see readVariant)
  */
