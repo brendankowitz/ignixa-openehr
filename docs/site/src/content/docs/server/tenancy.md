@@ -63,7 +63,9 @@ Startup fails when:
 - `Tenants` is empty;
 - `Mode` is `SingleTenant` and more than one tenant is configured;
 - a `TenantId` is 0 (`Tenant 0 is reserved and cannot be configured`) or negative;
-- a `TenantId` appears more than once.
+- a `TenantId` appears more than once;
+- `Tenants` has a value of its own instead of a list (for example `OpenEhr__Tenancy__Tenants=2`):
+  `OpenEhr:Tenancy:Tenants must be a list of tenants.`
 
 Environment variables use the usual double-underscore form, for example
 `OpenEhr__Tenancy__Mode=MultiTenant` and `OpenEhr__Tenancy__Tenants__0__TenantId=7`.
@@ -74,7 +76,10 @@ In `MultiTenant` mode with JWT bearer authentication, a caller's token must name
 [Authentication](/ignixa-openehr/server/authentication/#tenant-authorization).
 
 :::note[Planned]
-Today the tenant set comes from configuration (`ConfiguredTenantRegistry` behind `ITenantRegistry`). ADR 2612 plans a
-Domain tenant store to replace it, `TenantId` on every storage table and port, per-tenant connection strings and a
-`system_id` configured per tenant.
+Today the served tenants come from configuration (`ConfiguredTenantRegistry` behind `ITenantRegistry`), and every
+tenant's data is in the one configured store, which binds the tenant into every statement. A Domain tenant store to
+replace the configured registry, and per-tenant connection strings (ADR 2612, decision 6), are planned.
 :::
+
+Each tenant's version uids carry its own `system_id`, from `OpenEhr:Application:TenantSystemIds`, else
+`OpenEhr:Application:DefaultSystemId`; see [Configuration](/ignixa-openehr/server/configuration/#application).

@@ -1,18 +1,23 @@
 ---
 title: REST API
-description: The openEHR REST API 1.1.0 surface of the server (implemented and planned), its headers, versioning rules and content negotiation.
+description: The openEHR REST API 1.1.0 endpoints the server implements, their headers, versioning rules, AQL queries and content negotiation.
 ---
 
 The v0.1 target is the [openEHR REST API](https://specifications.openehr.org/releases/ITS-REST/latest) (ITS-REST)
-1.1.0, CORE profile. Today the server implements one endpoint of it, `OPTIONS /`, together with content negotiation; the
-rest of the CORE endpoint set below is planned. Every route lives under a base route:
+1.1.0, CORE profile. The server implements the v0.1 CORE endpoint set below: template provisioning, EHR, EHR_STATUS,
+COMPOSITION and CONTRIBUTION, and ad-hoc AQL when it is enabled. This page summarizes them; the
+[Api reference](/ignixa-openehr/reference/api/) has every status code, message and rule.
+
+Every route lives under a base route:
 
 | Base route | When |
 | --- | --- |
 | `/tenant/{tenantId}/openehr/v1` | Always. |
 | `/openehr/v1` | Only in `SingleTenant` mode; it addresses the single tenant. |
 
-Both base routes serve the same endpoints. See [Tenancy](/ignixa-openehr/server/tenancy/).
+Both base routes serve the same endpoints. See [Tenancy](/ignixa-openehr/server/tenancy/). Every endpoint except
+`OPTIONS /` requires an authenticated caller authorized for the tenant; see
+[Authentication](/ignixa-openehr/server/authentication/).
 
 ## v0.1 endpoints
 
@@ -21,32 +26,31 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | Resource | Method and path | Status |
 | --- | --- | --- |
 | System | `OPTIONS /` | Implemented |
-| Template (ADL 1.4) | `POST /definition/template/adl1.4` | Planned |
-| Template (ADL 1.4) | `GET /definition/template/adl1.4` (list) | Planned |
-| Template (ADL 1.4) | `GET /definition/template/adl1.4/{template_id}` (OPT XML) | Planned |
-| EHR | `POST /ehr` | Planned |
-| EHR | `PUT /ehr/{ehr_id}` | Planned |
-| EHR | `GET /ehr/{ehr_id}` | Planned |
-| EHR | `GET /ehr?subject_id={id}&subject_namespace={namespace}` | Planned |
-| EHR_STATUS | `GET /ehr/{ehr_id}/ehr_status` (latest, or `version_at_time`) | Planned |
-| EHR_STATUS | `GET /ehr/{ehr_id}/ehr_status/{version_uid}` | Planned |
-| EHR_STATUS | `PUT /ehr/{ehr_id}/ehr_status` | Planned |
-| EHR_STATUS | `GET /ehr/{ehr_id}/versioned_ehr_status` and its `revision_history` and versions | Planned |
-| COMPOSITION | `POST /ehr/{ehr_id}/composition` | Planned |
-| COMPOSITION | `GET /ehr/{ehr_id}/composition/{uid_based_id}` (latest, by version, or `version_at_time`) | Planned |
-| COMPOSITION | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | Planned |
-| COMPOSITION | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | Planned |
-| COMPOSITION | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}` and its `revision_history` and versions | Planned |
-| CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Planned |
-| CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Planned |
-| Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Planned |
+| Template (ADL 1.4) | `POST /definition/template/adl1.4` (OPT XML) | Implemented |
+| Template (ADL 1.4) | `GET /definition/template/adl1.4` (list) | Implemented |
+| Template (ADL 1.4) | `GET /definition/template/adl1.4/{template_id}` (OPT XML) | Implemented |
+| EHR | `POST /ehr` | Implemented |
+| EHR | `PUT /ehr/{ehr_id}` (create with a given id) | Implemented |
+| EHR | `GET /ehr/{ehr_id}` | Implemented |
+| EHR | `GET /ehr?subject_id={id}&subject_namespace={namespace}` | Implemented |
+| EHR_STATUS | `GET /ehr/{ehr_id}/ehr_status` (latest, or `version_at_time`) | Implemented |
+| EHR_STATUS | `GET /ehr/{ehr_id}/ehr_status/{version_uid}` | Implemented |
+| EHR_STATUS | `PUT /ehr/{ehr_id}/ehr_status` | Implemented |
+| EHR_STATUS | `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | Implemented |
+| COMPOSITION | `POST /ehr/{ehr_id}/composition` | Implemented |
+| COMPOSITION | `GET /ehr/{ehr_id}/composition/{uid_based_id}` (a version uid, or a versioned object uid for the latest or `version_at_time`) | Implemented |
+| COMPOSITION | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | Implemented |
+| COMPOSITION | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | Implemented |
+| COMPOSITION | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | Implemented |
+| CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Implemented |
+| CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
+| Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
 Deferred beyond v0.1: canonical XML, FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, stored queries, openEHR
 REST admin endpoints and the demographic API. The FHIR integration's own admin endpoints (mapping reload, sync failures)
 are planned separately; see [Operations](/ignixa-openehr/fhir-integration/operations/).
 
-The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library already implements the client side of these
-endpoints.
+The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of these endpoints.
 
 ## `OPTIONS /` (system information)
 
@@ -63,47 +67,238 @@ type (415), is answered instead, equally for every tenant id.
   "vendor": "Ignixa",
   "restapi_specs_version": "1.1.0",
   "conformance_profile": "CORE",
-  "endpoints": []
+  "endpoints": ["/definition", "/ehr"]
 }
 ```
 
 `solution_version` is the Api assembly's informational version without build metadata. `conformance_profile` names the
 profile the server targets; it is not a test result (see [Conformance](/ignixa-openehr/conformance/)). `endpoints` lists
-only the endpoint groups that are implemented; a path is never advertised before it exists, so the list is empty today.
+only the route groups that are mapped: `/definition` and `/ehr`, plus `/query` when `OpenEhr:Api:Aql:Enabled` is `true`.
+
+## Templates
+
+Templates are provisioned per tenant as OPT 1.4 XML and parsed with
+[`Ignixa.OpenEhr.Templates`](/ignixa-openehr/core-sdk/templates/).
+
+- **Upload** (`POST`, `application/xml`) answers 201 with a `Location` and no `ETag`. The body follows `Prefer`: none
+  (`return=minimal`, the default), `{"template_id": "..."}` (`return=identifier`) or the OPT (`return=representation`).
+  It is 400 for a body that is not a valid OPT or cannot be decoded, 409 when the template id is taken, 413 over
+  `OpenEhr:Api:MaxTemplateUploadBytes`, and 415 for another content type. A stored template is never replaced or
+  removed.
+- **Encoding.** An upload is decoded strictly (byte order mark, then the `charset` of `Content-Type`, then the XML
+  declaration, then UTF-8) and stored exactly. A read serves it in the encoding its XML declaration names, so the
+  declaration, the `charset` and the bytes agree.
+- **Template ids** are at most `OpenEhr:Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (256 by default), on upload and
+  on the get route. Upload also refuses an id that cannot be one URL path segment: one containing `/`, `\` or a control
+  character, or one that is `.` or `..`.
+- **List** answers a JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order.
+- **Get** answers the OPT as `application/xml`; an `Accept` without XML is 406 (web templates are not served).
+
+## EHR API
+
+The EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION endpoints exchange canonical JSON only: an `Accept` without JSON is
+406 and another request content type is 415. `DELETE` does not check `Accept`, because its 204 has no body.
+
+- **Route identifiers.** `ehr_id`, a versioned object uid and a `contribution_uid` must be a canonical hyphenated UUID
+  (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Anything else is
+  400, naming the parameter.
+- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body (413 over
+  `OpenEhr:Api:MaxJsonBodyBytes`); the first that fails is the answer, before anything reaches the Application.
+- **EHR create.** The body is an optional EHR_STATUS (none: the default status). 201 with `Location` `ehr/{ehr_id}` and
+  the EHR id as `ETag`. A supplied EHR_STATUS without `subject` is 400 with the fixed message
+  `EHR_STATUS.subject is mandatory.` and nothing is committed, on `POST /ehr`, `PUT /ehr/{ehr_id}`,
+  `PUT /ehr/{ehr_id}/ehr_status` and an EHR_STATUS version of a contribution (prefixed `versions[i]: `); an absent body
+  still gets the default status. See [EHR_STATUS subject](/ignixa-openehr/reference/application/#ehr_status-subject).
+  The EHR resource carries `ehr_status` as an OBJECT_REF; the opt-in `Api:Compatibility:EmbedEhrStatusInEhr` embeds the
+  current EHR_STATUS instead (see [Deviations](#deviations-from-the-specification)).
+  `GET /ehr` by subject needs both `subject_id` and `subject_namespace`, once each and not empty.
+- **Reads** answer 200 with the resource. Reading a deleted composition by `/composition/{uid_based_id}` is 204 with no
+  body; through `versioned_composition` a deleted version is 200, with lifecycle state 523 and no `data`.
+- **Updates** (`PUT` EHR_STATUS and COMPOSITION) need `If-Match`. They answer 204 (`return=minimal`, the default) or 200
+  with `{"uid": ...}` or the committed resource, with the new version's `ETag`, `Location` and `Last-Modified`.
+  Updating a deleted composition restores it.
 
 ## Headers
 
-:::note[Planned]
-These headers belong to the endpoints above, which are not implemented yet. This is the design from ADR 2612,
-decision 5, following the openEHR REST specification.
-:::
-
 | Header | Direction | Use |
 | --- | --- | --- |
-| `Prefer` | Request | `return=minimal`, `return=representation` or `return=identifier`. |
-| `ETag` | Response | Weak, carrying the version uid. |
-| `If-Match` | Request | The preceding version uid, for optimistic concurrency. |
-| `Location` | Response | On 201 only. |
-| `Last-Modified` | Response | |
-| `openehr-version` | Both | Version attributes of a commit. The legacy name is also accepted. |
-| `openehr-audit-details` | Both | Audit details of a commit. The legacy name is also accepted. |
+| `Prefer` | Request | The first `return=` preference: `minimal` (the default), `identifier` or `representation`. `Preference-Applied` is set only when the request asked for the preference that was honoured. |
+| `ETag` | Response | Always weak, `W/"<uid>"`: the version uid of a versioned resource, the EHR id on an EHR create, the contribution uid on a contribution commit. |
+| `If-Match` | Request | Required on `PUT` EHR_STATUS and COMPOSITION: exactly one version uid, as `"uid"`, `W/"uid"` or a legacy unquoted `uid`. Missing or malformed is 400. |
+| `Location` | Response | On a 201, and on the 200 or 204 of an update: an absolute path under the base route the request used, never built from `Host`. Not on reads or deletes. |
+| `Last-Modified` | Response | The version's commit time (the EHR's creation on an EHR create), RFC 1123. |
+| `openehr-version`, `openehr-audit-details` | Request | The audit of a direct write: `key="value"` items such as `lifecycle_state.code_string`, `change_type.code_string`, `description.value` and `committer.name`. The legacy `openEHR-VERSION` and `openEHR-AUDIT_DETAILS` are accepted. Unknown or repeated keys are 400. A contribution ignores them; its audits are in its body. |
+
+The `version_at_time` query parameter is an ISO 8601 date-time with an offset; a malformed one is 400.
+`GET /ehr/{ehr_id}`, `GET /ehr?subject_id=...`, the VERSIONED_* and REVISION_HISTORY reads and the contribution read
+carry no `ETag` or `Last-Modified`, because their spec responses define none.
 
 ## Versioning and CONTRIBUTIONs
 
-:::note[Planned]
-This is the design from ADR 2612, decision 5. No versioned resource is stored yet.
-:::
+- **Versioned-object writes are CONTRIBUTIONs.** A direct write to an EHR, EHR_STATUS or COMPOSITION (an EHR create
+  with its first EHR_STATUS, an EHR_STATUS update, or a COMPOSITION create, update or delete) commits one version as a
+  contribution whose audit is the version's own, and `POST /contribution` commits its versions as one contribution.
+  Template uploads go straight to the template store and create no contribution. For a direct write the default
+  `change_type` is 249 (creation) for a create, 251 (modification) for an update and 523 (deleted) for a delete; a
+  supplied one must be 249 for a create, 250, 251 or 252 for an update, and 523 for a delete. A contribution's version
+  has no default: it must supply its `change_type` (see `POST /contribution`). The default lifecycle state, for a
+  direct write or a contribution version alike, is 532 (complete) for a create or update and 523 (deleted) for a
+  delete; a create or update may supply 532 or 553 (incomplete), a delete only 523.
+- **Version uids** are `OBJECT_VERSION_ID` values of the form `uuid::system_id::N` (trunk only). `system_id` is the
+  tenant's, from `OpenEhr:Application:TenantSystemIds`, else `OpenEhr:Application:DefaultSystemId`. A COMPOSITION's
+  `uid` is set to its version uid. The server stamps the tenant's system id and the commit time on every audit; a
+  client `system_id` or `time_committed` is validated, then replaced.
+- **Concurrency** is optimistic. `If-Match` must name the latest version uid; a stale one is 412 with the latest version
+  as `ETag`. Deleting a version that is not the latest is 409 with the latest as `ETag`; deleting a deleted composition
+  is 400.
+- **`POST /contribution`** takes the spec's `NewContribution` (an optional `uid`, `versions` and `audit`) and commits it
+  all or nothing. At most `OpenEhr:Api:MaxContributionVersions` versions (500 by default). Each version's
+  `commit_audit.change_type` decides its operation and is required. A uid already used in the tenant or a stale
+  `preceding_version_uid` is 409 without an `ETag`, as is a contribution that writes a COMPOSITION to an EHR that is not
+  modifiable; one that writes only the EHR_STATUS is allowed, since `is_modifiable` does not govern the EHR_STATUS. A
+  request error is 400 and a content error 422. A request with both is 400: its `errors` combine the errors detected
+  while planning the commit, request errors first and then content errors, within the
+  [error-item limits](/ignixa-openehr/server/errors/#error-items) (the first 100 items and 64 KiB of their text), so
+  request errors can crowd out every content error. A version's errors are prefixed with its `versions[i]` and the
+  contribution audit's with `audit:`; the error for a nil contribution `uid` has no prefix. `signature` and non-empty
+  `attestations` are refused (400).
+- **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
+  `archetype_details.template_id` names, which the tenant must have provisioned. Any finding, `unsupported-constraint`
+  included, is 422 and nothing is committed. Findings are reported as fixed sentences with RM paths, never quoting
+  submitted values; the work, findings and templates one request may use are bounded (see
+  [Configuration](/ignixa-openehr/server/configuration/#application)).
+- **Committers are client-asserted.** A version's `committer` is what the client sends (or
+  `OpenEhr:Application:DefaultCommitterName`); it is not derived from the authenticated principal.
 
-- **Every write is a CONTRIBUTION.** A direct `POST`, `PUT` or `DELETE` on a versioned resource creates a one-version
-  contribution. The default `change_type` is 249 for `POST`, 251 for `PUT` and 523 for `DELETE`, and the default
-  lifecycle state is 532.
-- **Version uids** are `OBJECT_VERSION_ID` values of the form `uuid::system_id::N` (trunk only). `system_id` is
-  configured per tenant. `COMPOSITION.uid` copies the version uid.
-- **Concurrency** is optimistic. `If-Match` must name the latest version uid; a mismatch returns 412, and the `ETag`
-  carries the latest version.
-- **Formats.** RM payloads (EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION) use canonical JSON only in v0.1. An AQL
-  result set is a JSON envelope (`meta`, `name`, `q`, `columns`, `rows`) whose cells can be primitives, null or
-  canonical RM objects. Template provisioning exchanges the OPT as XML.
+## AQL queries
+
+`GET /query/aql` and `POST /query/aql` run an ad-hoc AQL query for the route's tenant. The query is parsed by
+[`Ignixa.OpenEhr.Aql`](/ignixa-openehr/core-sdk/aql/) and run by the storage provider's executor. Full detail:
+[Api reference, AQL](/ignixa-openehr/reference/api/#aql) and
+[Application reference, AQL execution](/ignixa-openehr/reference/application/#aql-execution).
+
+### Enabling
+
+`OpenEhr:Api:Aql:Enabled` is `false` by default. One query can cost far more than any other request, and the SQL Server
+store shares one database across tenants, so running client queries is a deployment decision, taken once the workload
+is isolated (see [SQL workload isolation](#sql-workload-isolation)).
+
+| `Enabled` | Behaviour |
+| --- | --- |
+| `false` (default) | The `/query` routes are not mapped: `GET` and `POST /query/aql` answer like any unmapped route (404 to an authenticated caller, 401 without a token), and `OPTIONS /` does not list `/query`. |
+| `true` | Both endpoints are mapped under each mapped base route (in `MultiTenant` mode only the tenant base, `/tenant/{tenantId}/openehr/v1`), tenant-scoped like every other endpoint, and `OPTIONS /` lists `/query`. |
+
+The storage provider decides whether a query runs:
+
+| Provider | Outcome |
+| --- | --- |
+| `SqlServer` | `SqlServerAqlExecutor` compiles the query to SQL and runs it. |
+| `InMemory` | Executes no query. Only after the query parses and, if `ehr_id` is given, passes the `ehr_id` checks below is the answer 501 `This server's storage does not execute AQL queries.` Before that, a query that does not parse is still 400, an `ehr_id` given for a query it does not apply to is 400, and an unknown `ehr_id` is 404. |
+
+### Requests
+
+| Endpoint | Request |
+| --- | --- |
+| `GET /query/aql?q=...[&offset=][&fetch=][&ehr_id=][&{name}={value}...]` | `q` is required and not empty. `offset` and `fetch` are non-negative 32-bit integers of at most ten ASCII digits. Every other key is a query parameter whose value is the string given, so a GET parameter compared with a number or Boolean matches no rows. Each key at most once. Keys are matched case-insensitively for that rule and for the reserved names `q`, `offset`, `fetch` and `ehr_id`, so `x` and `X` together are a duplicate. Binding is case-sensitive: a key binds only the AQL parameter of exactly that name, so `?Name=` does not bind `$name`. |
+| `POST /query/aql` (`application/json`) | `{"q": "...", "offset": n, "fetch": n, "query_parameters": {"name": value, ...}}`, the spec's `AdhocQueryExecute`. Only these attributes, each at most once; `null` is absent. Parameter values are strings, numbers, Booleans or `null`; parameter names compare, and bind, case-sensitively. Prefer POST for long queries and typed parameters. |
+
+- **`ehr_id`.** Both endpoints take an EHR id as the `ehr_id` query parameter or the `openehr-ehr-id` header, at most
+  once between them, as a canonical hyphenated UUID. It applies only to a query whose FROM starts with an `EHR` that
+  names no EHR id of its own, and scopes it to that EHR (otherwise 400). An EHR the tenant does not have is 404. It is
+  not a body attribute of `POST`.
+- **Paging.** The query's own `LIMIT` and `OFFSET` select a window of rows; the REST `offset` and `fetch` slice that
+  window. A result is never truncated: a result over the executor's row or byte cap is refused with 400.
+- **Order of checks.** The request (query string, or body size then body), then `ehr_id`; nothing reaches the
+  Application before both pass.
+
+### Responses
+
+Every answer of both endpoints, success or error, carries `Cache-Control: no-store`. Error bodies never quote the query,
+a parameter name or a value; a 400's reason is an item in `errors`, under the message `The request is not valid.`
+
+| Status | When |
+| --- | --- |
+| 200 | The RESULT_SET (below). |
+| 400 | The request is malformed or over a bound; the query does not parse (`The AQL query is not valid (line L, column C).`); `ehr_id` is given for a query it does not apply to; or the store cannot execute the query or its result is over a cap (`The AQL query uses a construct, value or result size this server cannot execute.`). |
+| 404 | The `ehr_id` EHR does not exist in the tenant. |
+| 406 | `Accept` excludes JSON. |
+| 413 | The `POST` body is over `OpenEhr:Api:MaxJsonBodyBytes`. |
+| 415 | The `POST` body is not `application/json`. |
+| 501 | The store executes no AQL (`InMemory`). |
+| 503 | The executor did not admit the query in time: `The server cannot run the query now; retry later.`, with `Retry-After: 1`. |
+
+A `200` is `application/json; charset=utf-8`:
+
+```json
+{"meta":{"_type":"RESULT_SET","_created":"2026-12-11T01:02:03.004Z","_generator":"Ignixa openEHR",
+  "fetch":2,"offset":1,"resultsize":2,"_href":"/openehr/v1/query/aql?q=...&offset=1&fetch=2","_schema_version":"1.1.0"},
+ "q":"SELECT e/ehr_id/value AS id FROM EHR e","columns":[{"name":"id","path":"/ehr_id/value"}],"rows":[["a"],["b"]]}
+```
+
+- `fetch` and `offset` appear only when the request gave them; `resultsize` is the number of rows returned.
+- `_href` is written for `GET` only: the request's path and query string under the base route it used. Like `q`, it
+  echoes the request to the caller who sent it.
+- `_schema_version` is `1.1.0`. `_executed_aql` and `name` are not written.
+- Cells are JSON null, strings (temporal values included), Booleans, exact numbers or JSON values.
+- `columns[].path` is omitted for an aggregate column.
+
+### AQL limits
+
+The Api bounds each request before it reaches the Application. Over a bound is 400 naming the field and the bound.
+
+| `OpenEhr:Api:Aql:` setting | Default | Range | Bounds |
+| --- | --- | --- | --- |
+| `MaxQueryLength` | 16384 | 1 to 1,048,576 | Characters of `q`. |
+| `MaxQueryParameters` | 64 | 0 to 1,024 | Query parameters one request binds. A `GET` query string may have at most this many keys plus four (`q`, `offset`, `fetch`, `ehr_id`). |
+| `MaxQueryParameterValueLength` | 4096 | 1 to 1,048,576 | Characters of one decoded string parameter value, and of the raw JSON text of one `POST` number value. |
+
+A `GET` query string is parsed by ASP.NET Core before these checks, so what bounds it first is Kestrel's request-line
+limit (`Kestrel:Limits:MaxRequestLineSize`, 8 KiB by default). A `POST` body is bounded by `OpenEhr:Api:MaxJsonBodyBytes`.
+
+`SqlServerAqlExecutor` then enforces its own limits, set under `OpenEhr:Storage:SqlServer:Aql`. Each server instance
+enforces them independently; they are not cluster-wide.
+
+| `OpenEhr:Storage:SqlServer:Aql:` setting | Default | Limit |
+| --- | --- | --- |
+| `MaxConcurrentQueries` | 16 | Concurrent queries across all tenants. |
+| `MaxConcurrentQueriesPerTenant` | 4 | Concurrent queries of one tenant. |
+| `AdmissionWaitTimeout` | `00:00:00.250` | How long a query waits for admission before it is answered 503. |
+| `MaxContainmentNodes` | 48 | FROM nodes, Boolean groups included. |
+| `MaxJoinUnits` | 128 | Estimated containment and path joins. |
+| `MaxProjectedPaths` | 32 | SELECT columns plus ORDER BY paths. |
+| `MaxPredicateTerms` | 64 | Predicate terms, Boolean nodes and `MATCHES` values included. |
+| `MaxRows` | 1000 | Rows one execution returns. |
+| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads. |
+| `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds. The admission wait, compilation and opening the connection come before the command, so it is not an end-to-end deadline. |
+
+A shape budget or a result cap that is exceeded answers 400 (the query is not executable); a query the command timeout
+stops is answered with the generic 500, not the spec's 408.
+
+### SQL workload isolation
+
+The executor's limits bound what one query asks for, not what SQL Server spends on it. When tenants that do not trust
+each other share one SQL Server, also put the server's login in a Resource Governor workload group (CPU, memory grant,
+`MAX_DOP`, `GROUP_MAX_REQUESTS`), and keep the executor's limits:
+
+- `CommandTimeout` stops a running SQL command, but it is a command timeout, not an end-to-end deadline (see the
+  table above). `REQUEST_MAX_CPU_TIME_SEC` only raises an event unless trace flag 2422 is on.
+- The store's reads and writes use the same login, so the group caps them too. As guidance, size `GROUP_MAX_REQUESTS`
+  above (server instances × `MaxConcurrentQueries`) plus the expected concurrent store requests. The executor then
+  refuses excess queries itself, answering 503 when a query is not admitted within `AdmissionWaitTimeout`, before SQL
+  Server queues them, which leaves room in the group for store requests. This sizing reduces contention; it does not
+  guarantee that commits never wait.
+- Resource Governor is not in every SQL Server edition, and Azure SQL Database has no Resource Governor configuration;
+  use elastic pool or service tier limits there.
+
+The [Api reference](/ignixa-openehr/reference/api/#sql-workload-isolation) has an example workload group and classifier.
+
+### Known limitations
+
+- A `200` is serialized whole into buffers before it is sent, and those buffers are held until the client has read
+  the response. The admission limits cover running the query only, so many slow readers can each hold a multiple of
+  `MaxResultBytes`. Keep `MaxResultBytes` modest and bound connections at the server or a reverse proxy.
+- The query `200` carries no `ETag`: results are not cached or addressable.
+- Stored queries are not supported; only ad-hoc queries run.
 
 ## Content negotiation
 
@@ -123,3 +318,21 @@ responses use the [openEHR error body](/ignixa-openehr/server/errors/) and name 
 ```json
 { "message": "The requested media type is not supported; this resource produces application/json.", "code": 406, "errors": [] }
 ```
+
+## Deviations from the specification
+
+The server departs from ITS-REST 1.1.0 in these ways; the [Api reference](/ignixa-openehr/reference/api/#deviations-from-the-specification)
+gives the reasons.
+
+| Area | Deviation |
+| --- | --- |
+| Representations | Only canonical JSON on the EHR API. Canonical XML, `application/openehr.wt.flat+json` and `application/openehr.wt.structured+json` are 406 for `Accept` and 415 for a request body. |
+| Template list | The optional `template_id`, `concept`, `version`, `offset` and `fetch` parameters are ignored, and every stored template is returned, not only the latest version of each. |
+| EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
+| EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
+| `openehr-audit-details` | `committer.external_ref.id` must be a `HIER_OBJECT_ID`; any other `OBJECT_ID` subtype is 400. |
+| Malformed identifiers | A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists only 200 and 404. |
+| Tags and directory | `openehr-item-tag` and `openehr-version-item-tag` are ignored; `/tags` and `/directory` are not mapped. |
+| Contributions | `signature` and non-empty `attestations` are 400. ORIGINAL_VERSION-only attributes (`uid`, `contribution`, `other_input_version_uids`) are 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
+| Deleted versions | A deleted ORIGINAL_VERSION omits `data`, which the spec's schema lists as required. |
+| AQL | `ehr_id` is not a `POST` body attribute (use the query parameter or the `openehr-ehr-id` header). `GET` parameter values are strings, and `q`, `offset`, `fetch` and `ehr_id` cannot be parameter names. `GET` keys are checked for duplicates and reserved names case-insensitively, but a key binds only the AQL parameter whose name matches it exactly, case included. The query `200` has no `ETag`. A query stopped by the command timeout is 500, not 408. |
