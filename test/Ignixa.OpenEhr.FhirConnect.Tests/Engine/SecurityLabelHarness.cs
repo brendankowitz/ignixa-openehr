@@ -24,12 +24,12 @@ internal static class SecurityLabelHarness
     public static string Meta(params string[] labels) => "\"meta\":{\"security\":[" + string.Join(",", labels) + "]},";
 
     /// <summary>An engine over the inbound test template that reads <paramref name="resource"/> with <paramref name="mappings"/>.</summary>
-    public static FhirConnectEngine Build(string resource, string mappings, ToOpenEhrSettings settings, IDataTypeConverter? converter = null)
+    public static FhirConnectEngine Build(string resource, string mappings, ToOpenEhrSettings settings, IDataTypeConverter? converter = null, string? preprocessor = null)
     {
         var repository = resource == "Observation"
             ? ToOpenEhrWalkTests.Repository(mappings)
             : EngineHarness.Load(
-                EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, resource, mappings),
+                EngineHarness.MapModel("start", InboundTemplate.CompositionArchetype, resource, mappings, preprocessor),
                 EngineHarness.Context("start", ["start"], templateId: InboundTemplate.TemplateId));
         return new FhirConnectEngine(repository, converter, [InboundTemplate.Template], settings);
     }
@@ -50,5 +50,31 @@ internal static class SecurityLabelHarness
                     return engine.ToOpenEhr(document.RootElement, FhirVersion.R4, InboundTemplate.TemplateId, context);
                 }
         }
+    }
+
+    /// <summary>A minimal Observation with <paramref name="labels"/>, whose text marks it as private.</summary>
+    public static string Observation(string id, params string[] labels) =>
+        "{\"resourceType\":\"Observation\",\"id\":\"" + id + "\"," + Meta(labels) + "\"status\":\"final\",\"code\":{\"text\":\"SECRET-" + id + "\"}}";
+
+    /// <summary>A collection Bundle whose own label is allowed (HTEST), holding <paramref name="resources"/> as entries.</summary>
+    public static string AllowedBundle(params string[] resources) =>
+        "{\"resourceType\":\"Bundle\",\"type\":\"collection\"," + Meta(HtestJson) + "\"entry\":[" + string.Join(",", resources.Select(resource => "{\"resource\":" + resource + "}")) + "]}";
+
+    /// <summary>Asserts that the Note is empty and exactly one value-free <c>resource-withheld</c> is reported at <paramref name="path"/>.</summary>
+    public static void ShouldWriteNothingAndWithhold(FhirConnectResult<Composition> result, string path)
+    {
+        InboundHarness.Select(InboundHarness.Value(result), InboundTemplate.Note).ShouldBeEmpty(InboundHarness.Describe(result));
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldHaveSingleItem(InboundHarness.Describe(result)).FhirPath.ShouldBe(path);
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+        InboundHarness.ShouldNotDisclose(result, "Confidentiality");
+        InboundHarness.ShouldNotDisclose(result, "ActReason");
+    }
+
+    /// <summary>Asserts that the Note holds exactly <paramref name="text"/> and nothing is withheld.</summary>
+    public static void ShouldWrite(FhirConnectResult<Composition> result, string text)
+    {
+        ToOpenEhrWalkTests.Texts(InboundHarness.Value(result), InboundTemplate.Note).ShouldBe([text], InboundHarness.Describe(result));
+        result.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld, InboundHarness.Describe(result));
     }
 }

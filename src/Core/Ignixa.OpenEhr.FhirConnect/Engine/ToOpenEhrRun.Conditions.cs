@@ -33,7 +33,9 @@ internal sealed partial class ToOpenEhrRun
     /// <c>fhir-schema</c>) fails closed even when the root is absent; a known optional member that is absent is absence. A <c>targetRoot</c> that selects nothing in a
     /// complete read is absent data: <c>empty</c> and <c>not of</c> hold, the others do not. Roots that are all off the
     /// match's line, a path that cannot be read, and a read that skipped a <c>resolve()</c> branch (an unresolved
-    /// reference is not proof of absence) fail closed with an issue, whatever the operator (negations included).
+    /// reference is not proof of absence) fail closed with an issue, whatever the operator (negations included). A root,
+    /// or a value read below one, that belongs to a protected resource refuses the condition as a whole
+    /// (<c>resource-withheld</c>), before it is used to align or decide presence.
     /// </summary>
     private bool Holds(MappingCondition? condition, SourceMatch match, InboundFrame frame, SourceElement fhirRoot, SourceReadOrigin origin)
     {
@@ -52,6 +54,13 @@ internal sealed partial class ToOpenEhrRun
         }
 
         if (_source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at, out var status, out var absentTypes) is not { } roots || status != SourceReadStatus.Complete)
+        {
+            return false;
+        }
+
+        // The roots decide the alignment and whether the condition's data is present, so a withheld one is evidence even
+        // though no attribute is read from it: the condition is refused before any root is used.
+        if (AnyWithheld(roots.Select(root => root.Element), at))
         {
             return false;
         }
@@ -111,7 +120,7 @@ internal sealed partial class ToOpenEhrRun
             }
         }
 
-        if (values.Any(value => Withheld(value, at)))
+        if (AnyWithheld(values, at))
         {
             return false;
         }

@@ -34,6 +34,22 @@ internal sealed partial class ToOpenEhrRun
         return true;
     }
 
+    /// <summary>
+    /// Whether any of <paramref name="elements"/>, the items of one query result, is protected. A result is evidence of
+    /// presence, alignment or dispatch as a whole, so a protected item refuses its use as a whole; each protecting
+    /// resource is reported (once, positioned, value-free).
+    /// </summary>
+    private bool AnyWithheld(IEnumerable<SourceElement> elements, SourceReadOrigin origin)
+    {
+        var any = false;
+        foreach (var element in elements)
+        {
+            any |= Withheld(element, origin);
+        }
+
+        return any;
+    }
+
     private void ReportCoverage()
     {
         foreach (var withheld in _source.WithheldResources)
