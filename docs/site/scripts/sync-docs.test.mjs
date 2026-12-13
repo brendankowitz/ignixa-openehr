@@ -205,6 +205,38 @@ describe('listSyncedSources', () => {
     });
   }
 
+  // A tracked symlink to an untracked draft would publish locally and fail in a clean checkout, so the source itself
+  // must not be a link, even when its target is a file inside the repository.
+  for (const [label, rel, references] of [
+    ['a guide', 'docs/guides/linked.md', []],
+    ['an ADR', 'docs/adr/linked.md', []],
+    ['a listed README', 'src/L/README.md', [{ source: 'src/L/README.md', route: 'reference/l' }]],
+  ]) {
+    it(`rejects ${label} that is itself a symbolic link to a file inside the repository`, async (t) => {
+      const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md']);
+      try {
+        await write(repoRoot, 'drafts/draft.md', '# Untracked draft\n');
+        await mkdir(path.dirname(path.join(repoRoot, rel)), { recursive: true });
+        try {
+          await symlink(path.join(repoRoot, 'drafts', 'draft.md'), path.join(repoRoot, rel), 'file');
+        } catch (error) {
+          if (error.code === 'EPERM') {
+            t.skip(`SKIPPED: cannot create a file symlink here (${error.code})`);
+            return;
+          }
+          throw error;
+        }
+        git(repoRoot, 'add', '--', rel);
+        await assert.rejects(
+          listSyncedSources(repoRoot, references),
+          (error) => error.message.includes(rel) && /symbolic link/.test(error.message),
+        );
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
   for (const [label, references, pattern] of [
     ['a route outside reference/', [{ source: 'src/A/README.md', route: 'guides/a' }], /src\/A\/README\.md.*"guides\/a".*reference\//s],
     ['a non-canonical route name', [{ source: 'src/A/README.md', route: 'reference/A.b' }], /src\/A\/README\.md.*"reference\/A\.b"/s],

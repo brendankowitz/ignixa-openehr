@@ -437,9 +437,9 @@ function assertReferenceList(references) {
 }
 
 /**
- * The absolute path of the tracked source `repoRelativePath`, once it is known to be a file in the working tree that,
- * links resolved, lies inside the repository: a tracked symlink or a junction above it could otherwise publish a file
- * from outside the checkout.
+ * The absolute path of the tracked source `repoRelativePath`, once it is known to be a regular file in the working tree
+ * (not itself a symlink, which could publish an untracked target) that, links above it resolved, lies inside the
+ * repository: a junction above it could otherwise publish a file from outside the checkout.
  * @param {string} realRepoRoot the real path of the repository root
  * @param {string} role what the source is, for messages, e.g. `listed in the README list for reference/rm`
  */
@@ -447,6 +447,9 @@ async function workingTreeFile(repoRoot, realRepoRoot, repoRelativePath, role) {
   const file = path.join(repoRoot, ...repoRelativePath.split('/'));
   let real;
   try {
+    if ((await lstat(file)).isSymbolicLink()) {
+      throw new Error(`${repoRelativePath}: ${role}, but it is a symbolic link; a link could publish a file git does not track, so replace it with the real file`);
+    }
     real = await realpath(file);
   } catch (error) {
     if (error.code === 'ENOENT') {
