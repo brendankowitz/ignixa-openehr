@@ -1,0 +1,48 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.Paths;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>
+/// A smoke run of the vendored blood pressure mappings and OPT over a self-authored R4 Observation: no exception, the
+/// R5 result rule holds, and the mapped pressures land in one event. The quantities carry only a value and a UCUM code:
+/// a unit display or system makes a DV_QUANTITY member the OPT does not declare, which the plan refuses (a known gap).
+/// The full round trip is task 11.10.
+/// </summary>
+public class ToOpenEhrSmokeTests
+{
+    private const string Observation = """
+        {"resourceType":"Observation","id":"bp","status":"final","code":{"text":"Blood pressure"},"effectiveDateTime":"2024-05-01T09:30:00+02:00",
+         "component":[
+           {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6"}]},"valueQuantity":{"value":125,"code":"mm[Hg]"}},
+           {"code":{"coding":[{"system":"http://loinc.org","code":"8462-4"}]},"valueQuantity":{"value":85,"code":"mm[Hg]"}}]}
+        """;
+
+    [Fact]
+    public void GivenTheVendoredBloodPressureMappings_WhenABareObservationIsConverted_ThenTheWalkCompletesWithinTheResultRule()
+    {
+        var template = EngineFixtures.Template(EngineFixtures.BloodPressureOpt);
+        var context = PlanFixture.Context() with { TemplateId = template.TemplateId };
+
+        var result = new FhirConnectEngine(EngineFixtures.BloodPressureRepository, null, [template])
+            .ToOpenEhr(InboundHarness.Node(Observation), template.TemplateId, context);
+
+        (result.Value is null).ShouldBe(result.Issues.Any(issue => issue.Severity == FhirConnectIssueSeverity.Fatal), InboundHarness.Describe(result));
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnsupportedConstruct && issue.OpenEhrPath!.Contains("events[at1042]", StringComparison.Ordinal));
+        if (result.Value is { } composition)
+        {
+            var path = "/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value";
+            PathReader.Select(composition, ArchetypePath.Parse(path).Path!).Select(selection => selection.Node).OfType<DvQuantity>().Select(quantity => quantity.Magnitude).ShouldBe([125], InboundHarness.Describe(result));
+        }
+        else
+        {
+            result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        }
+    }
+}

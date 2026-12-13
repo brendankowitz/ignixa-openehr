@@ -3,11 +3,15 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Model;
 using Ignixa.OpenEhr.FhirConnect.Reading;
+using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
+using RmCodePhrase = Ignixa.OpenEhr.Rm.CodePhrase;
 
 namespace Ignixa.OpenEhr.FhirConnect.Engine;
 
@@ -241,6 +245,163 @@ internal sealed partial class ToOpenEhrRun
 
         NoteEvents(write, scope, resource, origin);
         return true;
+    }
+
+    /// <summary>
+    /// The manual items of a mapping at one match. Each item replaces the ordinary converter: its own <c>fhirCondition</c>
+    /// (with <c>$fhirRoot</c> at the mapping's match) dispatches it, and its openEHR entries are grouped into one typed
+    /// atomic write for the mapping's target (an ELEMENT takes it as its <c>value</c>): a <c>DV_CODED_TEXT</c> from
+    /// <c>value</c>, <c>defining_code[/code_string]</c> and <c>[defining_code/]terminology_id</c>, or a <c>DV_TEXT</c> from
+    /// <c>value</c> or the whole (<c>$openehrRoot</c>). Its FHIR entries are never read as openEHR assignments, and an item
+    /// without openEHR entries does nothing here. Any other entry is reported and the item writes nothing. For an absence
+    /// (<paramref name="absence"/>) only an item under an explicit <c>empty</c> condition acts.
+    /// </summary>
+    private void WriteManual(Mapping mapping, OpenEhrTarget target, SourceMatch match, InboundFrame inner, SourceReadOrigin origin, bool absence)
+    {
+        foreach (var item in mapping.Manual)
+        {
+            if (item.Unidirectional == MappingDirection.OpenEhrToFhir)
+            {
+                continue;
+            }
+
+            var at = new SourceReadOrigin(mapping.Name, item.Location, origin.OpenEhrPath);
+            if (item.OpenEhr.Count == 0)
+            {
+                if (item.Unidirectional == MappingDirection.FhirToOpenEhr && item.Value is not null)
+                {
+                    ReportOnce(at, FhirConnectIssueCodes.UnsupportedConstruct, $"manual item '{item.Name}' gives a value without an openEHR entry to write it to, so nothing is mapped", null, Fidelity.Unmapped);
+                }
+
+                continue;
+            }
+
+            if ((absence && mapping.FhirCondition is not { Operator: ConditionOperator.Empty } && item.FhirCondition is not { Operator: ConditionOperator.Empty })
+                || !Holds(item.FhirCondition, match, inner, match.Element, at))
+            {
+                continue;
+            }
+
+            if (ValueLeaf(target, at, out var notAValue) is not { } leaf)
+            {
+                if (notAValue is not null)
+                {
+                    Report(at, FhirConnectIssueCodes.UnsupportedConstruct, notAValue + ", so the manual item writes nothing", match.Element, Fidelity.Unmapped);
+                }
+
+                continue;
+            }
+
+            if (ManualValue(item, at) is { } value)
+            {
+                Stage(at, inner.Scope, new OpenEhrWrite(leaf, value), inner.Resource);
+            }
+        }
+    }
+
+    // One typed value from a manual item's openEHR entries (see WriteManual); null when an entry cannot be lowered (reported).
+    private DvText? ManualValue(ManualMapping item, SourceReadOrigin origin)
+    {
+        string? text = null;
+        string? code = null;
+        string? terminology = null;
+        foreach (var entry in item.OpenEhr)
+        {
+            var path = ManualMember(entry.Path);
+            string? problem = entry.Value is null ? "gives no value" : null;
+            ref var slot = ref text;
+            switch (path)
+            {
+                case "" or "value":
+                    break;
+                case "defining_code" or "defining_code/code_string" or "code_string":
+                    slot = ref code;
+                    break;
+                case "terminology_id" or "defining_code/terminology_id" or "defining_code/terminology_id/value":
+                    slot = ref terminology;
+                    break;
+                default:
+                    problem ??= "names a member that is not part of a coded or plain text";
+                    break;
+            }
+
+            if (problem is null && slot is not null && slot != entry.Value)
+            {
+                problem = "gives two different values for one member";
+            }
+
+            if (problem is not null)
+            {
+                ReportOnce(origin, FhirConnectIssueCodes.UnsupportedConstruct, $"manual item '{item.Name}' {problem} at an openEHR entry, so it writes nothing", null, Fidelity.Unmapped);
+                return null;
+            }
+
+            slot = entry.Value;
+        }
+
+        if (code is null && terminology is null)
+        {
+            return new DvText { Value = text };
+        }
+
+        if (code is null || terminology is null || text is null)
+        {
+            ReportOnce(origin, FhirConnectIssueCodes.UnsupportedConstruct, $"manual item '{item.Name}' needs a text, a code and a terminology for a coded text, so it writes nothing", null, Fidelity.Unmapped);
+            return null;
+        }
+
+        return new DvCodedText { Value = text, DefiningCode = new RmCodePhrase { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code } };
+    }
+
+    // A manual entry's member relative to the value: without a leading $openehrRoot (any case) or '/', and an ELEMENT's
+    // value/ prefix (manual shorthand relative to a data value resolves inside value).
+    private static string ManualMember(string path)
+    {
+        var member = path;
+        if (member.StartsWith('$'))
+        {
+            var end = member.IndexOf('/', StringComparison.Ordinal);
+            var variable = end < 0 ? member : member[..end];
+            member = string.Equals(variable, "$openehrRoot", StringComparison.OrdinalIgnoreCase) ? (end < 0 ? string.Empty : member[end..]) : "\0";
+        }
+
+        member = member.TrimStart('/');
+        return member.StartsWith("value/", StringComparison.Ordinal) ? member["value/".Length..] : member;
+    }
+
+    /// <summary>
+    /// A <c>with.value</c> constant. Inbound it is written to openEHR only when the mapping is explicitly
+    /// <c>fhir-&gt;openehr</c>, as a FHIR <c>string</c> (<c>dateTime</c> or <c>id</c> under that mapping type) converted to
+    /// the target like any value; otherwise it is the FHIR side's constant (openFHIR HelpersCreator.java:251-258 at
+    /// 554a83b5) and nothing is inferred backwards from it.
+    /// </summary>
+    private void WriteConstant(Mapping mapping, string constant, OpenEhrTarget target, SourceMatch match, InboundFrame frame, SourceReadOrigin origin)
+    {
+        if (mapping.Unidirectional != MappingDirection.FhirToOpenEhr)
+        {
+            return;
+        }
+
+        if (ValueLeaf(target, origin, out var notAValue) is not { } leaf)
+        {
+            if (notAValue is not null)
+            {
+                Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, notAValue + ", so the constant is not mapped", match.Element, Fidelity.Unmapped);
+            }
+
+            return;
+        }
+
+        var fhirType = mapping.Type switch
+        {
+            MappingType.DateTime => "dateTime",
+            MappingType.Id => "id",
+            _ => "string",
+        };
+        if (Convert(new FhirValue(fhirType, FhirVersion.R4, JsonValue.Create(constant), null), mapping.Type, leaf, match.Element, origin) is { } converted)
+        {
+            Stage(origin, frame.Scope, new OpenEhrWrite(leaf, converted), frame.Resource);
+        }
     }
 
     /// <summary>

@@ -73,6 +73,7 @@ internal sealed partial class ToOpenEhrRun
 
         if (matches.Count == 0)
         {
+            ExecuteAbsence(mapping, target, path, frame, origin);
             return;
         }
 
@@ -118,9 +119,37 @@ internal sealed partial class ToOpenEhrRun
                 : throw new InvalidOperationException($"slotContext '{slotContext}' is not a sub-context of context '{inner.Context.Name}'.");
             EnterSlot(subContext.Start, subContext, target, match, inner, origin, nestedRootStart: subContext.Document.Scope == ContextScope.Root);
         }
-        else if (mapping.Manual.Count == 0 && mapping.With.Value is null && mapping.Type != MappingType.None)
+        else if (mapping.Manual.Count > 0)
+        {
+            WriteManual(mapping, target, match, inner, origin, absence: false);
+        }
+        else if (mapping.With.Value is { } constant)
+        {
+            WriteConstant(mapping, constant, target, match, inner, origin);
+        }
+        else if (mapping.Type != MappingType.None)
         {
             WriteValue(mapping.Type, target, match, inner, origin, isLeaf: mapping.FollowedBy.Count == 0);
+        }
+    }
+
+    /// <summary>
+    /// A mapping whose FHIR path selects nothing: for an explicit <c>empty</c> condition (of the mapping or of a manual
+    /// item) with the enclosing scope present, its manual items may act once at that scope, as the absence they describe.
+    /// Nothing else runs, and no value is invented.
+    /// </summary>
+    private void ExecuteAbsence(Mapping mapping, OpenEhrTarget target, ArchetypePath path, InboundFrame frame, SourceReadOrigin origin)
+    {
+        if (mapping.Manual.Count == 0
+            || (mapping.FhirCondition is not { Operator: ConditionOperator.Empty } && !mapping.Manual.Any(item => item.FhirCondition is { Operator: ConditionOperator.Empty })))
+        {
+            return;
+        }
+
+        var focus = new SourceMatch(frame.FhirRoot, frame.Trail);
+        if (Holds(mapping.FhirCondition, focus, frame, frame.FhirRoot, origin))
+        {
+            WriteManual(mapping, target, focus, frame with { OpenEhrRoot = path }, origin, absence: true);
         }
     }
 
