@@ -326,7 +326,7 @@ function linkEdits(text, nodes, context) {
  *   every other relative target; `isDirectory` reports whether such an existing path is a directory (`.` for the root).
  * @returns {string} the generated page
  * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading or one with no text
- *   or with GFM strikethrough (`~~`), has raw HTML with a relative URL (the H1 included), or links
+ *   or with `~` in its text (GFM strikethrough), has raw HTML with a relative URL (the H1 included), or links
  *   outside the repository or to a path that does not exist, or has an image of a directory, or a target with a
  *   trailing slash that is not a directory
  */
@@ -366,11 +366,11 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
   if (title === '') {
     throw new Error(`${repoRelativePath}: the H1 has no text (only HTML or images); the sync takes the page title from it, so give it text`);
   }
-  // GFM strikethrough renders on the site and on GitHub, but the CommonMark parse leaves `~~` in the text, so the
-  // title and the index labels would show the tildes. Inline code is not parsed for it, so only text is checked.
-  const hasDoubleTilde = (node) => (node.type === 'text' && node.value.includes('~~')) || (node.children ?? []).some(hasDoubleTilde);
-  if (hasDoubleTilde(h1)) {
-    throw new Error(`${repoRelativePath}: the H1 must not use strikethrough ("~~"), which the page title and the indexes would show as literal tildes; remove it from the heading`);
+  // GFM strikethrough renders on the site and on GitHub, but the CommonMark parse leaves tildes in the text, so the
+  // title and the index labels would show them literally. Inline code is not parsed for it, so only text is checked.
+  const hasTilde = (node) => (node.type === 'text' && node.value.includes('~')) || (node.children ?? []).some(hasTilde);
+  if (hasTilde(h1)) {
+    throw new Error(`${repoRelativePath}: the H1 must not use \`~\` (GFM strikethrough), which the page title and the indexes would show as literal tildes; remove it from the heading`);
   }
 
   const rewritable = collectNodes(tree, h1).filter((n) => REWRITTEN_TYPES.has(n.type));
@@ -385,7 +385,7 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
 }
 
 // The plain-text title is escaped so link text shows it literally: brackets, emphasis, code, HTML and GFM
-// strikethrough delimiters (a title can still hold a single `~`, or `~~` from inline code), `&` (so no character
+// strikethrough delimiters (a title can still hold tildes from inline code), `&` (so no character
 // reference re-forms) and the backslash itself.
 const linkText = (title) => title.replace(/[\\[\]*_<>`&~]/g, '\\$&');
 
