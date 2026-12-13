@@ -109,6 +109,10 @@ The EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION endpoints exchange canonical J
   `EHR_STATUS.subject is mandatory.` and nothing is committed, on `POST /ehr`, `PUT /ehr/{ehr_id}`,
   `PUT /ehr/{ehr_id}/ehr_status` and an EHR_STATUS version of a contribution (prefixed `versions[i]: `); an absent body
   still gets the default status. See [EHR_STATUS subject](/ignixa-openehr/reference/application/#ehr_status-subject).
+  An EHR_STATUS that breaks an RM rule or has an incomplete subject `external_ref` is a content error, answered 400
+  (not 422, which the spec's `ehr_create`, `ehr_create_with_id` and `ehr_status_update` do not list) with the message
+  `The request content is not acceptable openEHR content.` and its `errors`, on `POST /ehr`, `PUT /ehr/{ehr_id}` and
+  `PUT /ehr/{ehr_id}/ehr_status`.
   The EHR resource carries `ehr_status` as an OBJECT_REF; the opt-in `Api:Compatibility:EmbedEhrStatusInEhr` embeds the
   current EHR_STATUS instead (see [Deviations](#deviations-from-the-specification)).
   `GET /ehr` by subject needs both `subject_id` and `subject_namespace`, once each and not empty.
@@ -116,7 +120,9 @@ The EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION endpoints exchange canonical J
   body; through `versioned_composition` a deleted version is 200, with lifecycle state 523 and no `data`.
 - **Updates** (`PUT` EHR_STATUS and COMPOSITION) need `If-Match`. They answer 204 (`return=minimal`, the default) or 200
   with `{"uid": ...}` or the committed resource, with the new version's `ETag`, `Location` and `Last-Modified`.
-  Updating a deleted composition restores it.
+  Updating a deleted composition restores it. On `PUT /ehr/{ehr_id}/ehr_status`, a `subject` that another EHR of the
+  tenant already has is 409 without an `ETag`, and nothing is committed (see
+  [Deviations](#deviations-from-the-specification)).
 
 ## Headers
 
@@ -129,7 +135,10 @@ The EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION endpoints exchange canonical J
 | `Last-Modified` | Response | The version's commit time (the EHR's creation on an EHR create), RFC 1123. |
 | `openehr-version`, `openehr-audit-details` | Request | The audit of a direct write: `key="value"` items such as `lifecycle_state.code_string`, `change_type.code_string`, `description.value` and `committer.name`. The legacy `openEHR-VERSION` and `openEHR-AUDIT_DETAILS` are accepted. Unknown or repeated keys are 400. A contribution ignores them; its audits are in its body. |
 
-The `version_at_time` query parameter is an ISO 8601 date-time with an offset; a malformed one is 400.
+The `version_at_time` query parameter is an extended ISO 8601 date-time (`2015-01-20T19:30:22.765+01:00`). Its offset
+is `Z`, `±hh:mm`, `±hhmm` or `±hh`; with no offset the time is read as UTC, never the server's zone. Fractional seconds
+past the seventh digit are dropped. The basic format (`20150120T193022`) and anything else malformed is 400, on every
+route that reads it.
 `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=...`, the VERSIONED_* and REVISION_HISTORY reads and the contribution read
 carry no `ETag` or `Last-Modified`, because their spec responses define none.
 
@@ -156,7 +165,10 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   `commit_audit.change_type` decides its operation and is required. A uid already used in the tenant or a stale
   `preceding_version_uid` is 409 without an `ETag`, as is a contribution that writes a COMPOSITION to an EHR that is not
   modifiable; one that writes only the EHR_STATUS is allowed, since `is_modifiable` does not govern the EHR_STATUS. A
-  request error is 400 and a content error 422. A request with both is 400: its `errors` combine the errors detected
+  request error is 400, and so is a content error (a version's content breaks an RM rule or its template): not 422,
+  which the spec's `contribution_create` does not list. A content error keeps the message
+  `The request content is not acceptable openEHR content.`, so it can be told from a request error
+  (`The request is not valid.`). A request with both is a request error: its `errors` combine the errors detected
   while planning the commit, request errors first and then content errors, within the
   [error-item limits](/ignixa-openehr/server/errors/#error-items) (the first 100 items and 64 KiB of their text), so
   request errors can crowd out every content error. A version's errors are prefixed with its `versions[i]` and the
@@ -164,9 +176,9 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   `attestations` are refused (400).
 - **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
   `archetype_details.template_id` names, which the tenant must have provisioned. Any finding, `unsupported-constraint`
-  included, is 422 and nothing is committed. Findings are reported as fixed sentences with RM paths, never quoting
-  submitted values; the work, findings and templates one request may use are bounded (see
-  [Configuration](/ignixa-openehr/server/configuration/#application)).
+  included, is 422 on a COMPOSITION create or update and 400 in a contribution, and nothing is committed. Findings are
+  reported as fixed sentences with RM paths, never quoting submitted values; the work, findings and templates one
+  request may use are bounded (see [Configuration](/ignixa-openehr/server/configuration/#application)).
 - **Committers are client-asserted.** A version's `committer` is what the client sends (or
   `OpenEhr:Application:DefaultCommitterName`); it is not derived from the authenticated principal.
 
@@ -333,6 +345,7 @@ gives the reasons.
 | `openehr-audit-details` | `committer.external_ref.id` must be a `HIER_OBJECT_ID`; any other `OBJECT_ID` subtype is 400. |
 | Malformed identifiers | A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists only 200 and 404. |
 | Tags and directory | `openehr-item-tag` and `openehr-version-item-tag` are ignored; `/tags` and `/directory` are not mapped. |
-| Contributions | `signature` and non-empty `attestations` are 400. ORIGINAL_VERSION-only attributes (`uid`, `contribution`, `other_input_version_uids`) are 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
+| Contributions | `signature` and non-empty `attestations` are 400. Only on a version whose `_type` is `ORIGINAL_VERSION`, its `uid` and `contribution` are accepted: they must be a well-formed `OBJECT_VERSION_ID` and `OBJECT_REF` (else 400), and are then ignored, since the server assigns both and never stores or echoes the client's values. Elsewhere they are 400, as unknown attributes. The ORIGINAL_VERSION-only `other_input_version_uids` is 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
+| EHR_STATUS update | A new status whose `subject` another EHR of the tenant already has is 409 (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although the spec's `ehr_status_update` lists only 200, 204, 400, 404 and 412. |
 | Deleted versions | A deleted ORIGINAL_VERSION omits `data`, which the spec's schema lists as required. |
 | AQL | `ehr_id` is not a `POST` body attribute (use the query parameter or the `openehr-ehr-id` header). `GET` parameter values are strings, and `q`, `offset`, `fetch` and `ehr_id` cannot be parameter names. `GET` keys are checked for duplicates and reserved names case-insensitively, but a key binds only the AQL parameter whose name matches it exactly, case included. The query `200` has no `ETag`. A query stopped by the command timeout is 500, not 408. |
