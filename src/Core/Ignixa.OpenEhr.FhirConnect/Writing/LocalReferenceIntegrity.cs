@@ -13,6 +13,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 {
     private readonly List<(JsonObject Reference, string Fragment, FhirWriteOrigin Origin, bool Linked)> _references = [];
     private readonly HashSet<string> _ambiguous = new(StringComparer.Ordinal);
+    private (JsonArray Members, int Count, Dictionary<string, bool> UniqueIds)? _containedIndex;
     private List<Func<bool>>? _embedded;
     private List<SuppliedBundle>? _nestedBundles;
     private List<(JsonObject Owner, IReadOnlyList<CommittedSecurityLabel> Labels)>? _commitments;
@@ -473,14 +474,9 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         {
             var contained = resource["contained"] as JsonArray;
             before = contained?.Count ?? 0;
-            HashSet<string> ids = new(StringComparer.Ordinal);
-            HashSet<string> duplicates = new(StringComparer.Ordinal);
-            foreach (var child in contained?.OfType<JsonObject>() ?? [])
+            if (!TryIndexContained(resource, contained))
             {
-                if (child["id"] is JsonValue value && value.TryGetValue<string>(out var id) && !ids.Add(id))
-                {
-                    duplicates.Add(id);
-                }
+                return changed;
             }
 
             ReferenceRemovalBatch? drops = null;
@@ -491,7 +487,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                     return changed;
                 }
 
-                if (fragment.Length != 0 && ids.Contains(fragment) && !duplicates.Contains(fragment) && (linked || !_ambiguous.Contains(fragment)))
+                if (fragment.Length != 0 && _containedIndex?.UniqueIds.GetValueOrDefault(fragment) == true && (linked || !_ambiguous.Contains(fragment)))
                 {
                     continue;
                 }
@@ -525,6 +521,39 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         }
         while (before != ((resource["contained"] as JsonArray)?.Count ?? 0));
         return changed;
+    }
+
+    private bool TryIndexContained(JsonObject resource, JsonArray? contained)
+    {
+        if (contained is null)
+        {
+            _containedIndex = null;
+            return true;
+        }
+
+        // After emission, pruning can only delete members; it never replaces a slot or rewrites an id.
+        // Changes elsewhere in the resource do not invalidate this owner's index.
+        if (_containedIndex is { } cached && cached.Members == contained && cached.Count == contained.Count)
+        {
+            return true;
+        }
+
+        if (bundleEntry?.Root.TryChargeContainedIndex(contained.Count, _references[0].Origin, (string)resource["resourceType"]! + ".contained") == false)
+        {
+            return false;
+        }
+
+        Dictionary<string, bool> uniqueIds = new(StringComparer.Ordinal);
+        foreach (var child in contained.OfType<JsonObject>())
+        {
+            if (StringField(child, "id") is { } id && !uniqueIds.TryAdd(id, true))
+            {
+                uniqueIds[id] = false;
+            }
+        }
+
+        _containedIndex = (contained, contained.Count, uniqueIds);
+        return true;
     }
 
     // Numbered resources were all reachable through writer links. Removing a whole Reference can

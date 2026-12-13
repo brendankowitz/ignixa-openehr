@@ -96,6 +96,58 @@ public class ReferenceWorkTests
         CheckWithheld(_session.Issues[1], "Observation.focus.reference");
     }
 
+    [Fact]
+    public void GivenTwoContainedIndexes_WhenTheirCombinedSlotCountExceedsRemainingWork_ThenTheBundleIsWithheld()
+    {
+        var bundle = new FhirBundleBuilder(_session.Issues);
+        var secondOrigin = new FhirWriteOrigin("second mapping", new Model.SourceLocation("second.yml", 7, 9));
+        foreach (var origin in new[] { WriterSession.Origin, secondOrigin })
+        {
+            var contained = new JsonArray();
+            for (var i = 0; i < 50_000; i++)
+            {
+                contained.Add(new JsonObject { ["resourceType"] = "Patient", ["id"] = $"p{i}" });
+            }
+
+            bundle.AddEntry(new JsonObject
+            {
+                ["resourceType"] = "Observation", ["contained"] = contained, ["subject"] = Reference("#p0"),
+            }, origin);
+        }
+
+        // The first scan costs 50,000 slots plus two edge units (collection and resolution).
+        // Recording the second subject leaves 49,997 units, not enough to start the second scan.
+        var built = bundle.Build();
+        built.ContainsKey("entry").ShouldBeFalse();
+        built.ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.Severity, issue.FhirPath, issue.File, issue.Line, issue.Column).ShouldBe(
+            (FhirConnectIssueCodes.ResourceWithheld, FhirConnectIssueSeverity.Error, "Observation.contained", "second.yml", 7, 9));
+        issue.Message.ShouldNotContain("p0");
+    }
+
+    [Fact]
+    public void GivenACachedContainedIndex_WhenPruningRemovesOneMember_ThenOnlyTheChangedIndexIsRebuilt()
+    {
+        var graph = new BundleReferenceIntegrity(_session.Issues);
+        graph.RegisterOmitted("Patient", "lost", null);
+        var owner = graph.Register("Observation", null, null);
+        var resource = JsonNode.Parse("""
+            {"resourceType":"Observation","subject":{"reference":"#a"},"contained":[
+                {"resourceType":"Observation","id":"a","subject":{"reference":"Patient/lost"}},
+                {"resourceType":"Patient","id":"b","active":true}]}
+            """)!.AsObject();
+        MemberAdmission.AdmitMember(resource, WriterSession.Origin, _session.Issues, owner,
+            () => LocalReferenceIntegrity.CheckSupplied(resource, "Observation", WriterSession.Origin, _session.Issues, owner)).ShouldBeTrue();
+        owner.Recheck!().ShouldBeTrue();
+        graph.ArraySlotsVisited.ShouldBe(2); // Initial index; rechecking unchanged membership costs no slots.
+
+        graph.Prune();
+
+        graph.ArraySlotsVisited.ShouldBe(5); // Compact two slots, then index just the one survivor.
+        owner.Resource.ShouldBeJson("""{"resourceType":"Observation","contained":[{"resourceType":"Patient","id":"b","active":true}]}""");
+    }
+
     private static void CheckWithheld(FhirConnectIssue issue, string path)
     {
         (issue.Code, issue.Severity, issue.File, issue.Line, issue.Column).ShouldBe(

@@ -69,6 +69,17 @@ internal sealed class BundleReferenceIntegrity(ICollection<FhirConnectIssue> iss
     // The entire scan fits before the first slot is touched. Account for the visits in the compaction loop.
     internal void VisitArraySlot() => Root.ArraySlotsVisited++;
 
+    internal bool TryChargeContainedIndex(int slots, FhirWriteOrigin origin, string path)
+    {
+        if (!FitsReferenceBudget(origin, path, slots))
+        {
+            return false;
+        }
+
+        Root.ArraySlotsVisited += slots;
+        return true;
+    }
+
     // Register the identity for a slot already reserved by TryCharge. An ambiguous wrapper may use its slot
     // without registering any identity; its cleanup claims reserve their own slots.
     public Entry Register(string? type, string? id, BundleFullUrl? fullUrl) =>
