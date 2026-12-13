@@ -13,7 +13,8 @@ It is not a .NET project (it has no csproj) and is not part of `dotnet test`.
 - The .NET SDK named in `global.json` (the runner builds and starts `Ignixa.OpenEhr.Web`).
 - Python 3.12 on `PATH` (used to create `test/conformance/.venv`, which the runner manages itself).
 - Network access to a Python package feed on the first run (the pinned requirements are installed once; they are
-  reinstalled when `requirements.txt` changes).
+  reinstalled, on every start, when the hash of `requirements.txt` differs from the installed one, also when
+  `.venv/Scripts/python run_cnf.py` is started directly).
 - A short checkout path on Windows: the staged tree must stay below 250 characters per path (see "Path length").
 
 ## Usage
@@ -29,7 +30,8 @@ per top-level CORE suite, stops the server, checks tenant isolation, and writes 
 `docs/conformance-report.md`. The generated reports are not committed automatically.
 
 Exit code: `0` when no test has outcome `fail` and every runner check passed; `1` otherwise; `2` for runner or setup
-errors (server did not start, Robot data error, invalid configuration or named exceptions, staged path too long).
+errors (bootstrap, package install, filesystem or subprocess failures, server did not start, Robot data error, invalid
+configuration or named exceptions, staged path too long).
 
 | Option | Meaning |
 | --- | --- |
@@ -75,9 +77,10 @@ directory and is never modified.
 
 ### Path length
 
-After staging the runner measures the longest absolute path in the stage. On Windows, more than 250 characters is an
-error (exit 2) that names the path, because the tools involved fail on paths near 260. Use a shorter checkout path (the
-worktree prefix counts) when it triggers.
+Before copying anything, the runner computes the longest planned absolute path (vendored tree plus the overlays) and
+measures the staged tree again afterwards. On Windows, more than 250 characters is an error (exit 2) that names the
+path, because the tools involved fail on paths near 260. Use a shorter checkout path (the worktree prefix counts) when
+it triggers.
 
 ## Runner adaptations
 
@@ -88,7 +91,7 @@ adaptation has an id and is listed in the report under `runner.adaptations`.
 | --- | --- | --- |
 | RA-1 | Variable file `ignixa_variables.py` (`--variablefile`, which outranks the suite's `sut_config.py` import): `SECURITY_AUTHTYPE=NONE`, `AUTHORIZATION={}` (LocalDemo needs no header), `NODENAME`/`CREATING_SYSTEM_ID` = the configured system id, `CONTROL_MODE=NONE` (remote SUT), and the data-set path variables. | Upstream builds the data-set paths from `${PROJECT_ROOT}/tests/robot/...`, which is wrong after upstream's own relocation. `BASEURL`/`BASE_URL` are deliberately not set here, see RA-3. |
 | RA-2 | Pre-run modifier `ignixa_prerun.py` removes only the suite setups and teardowns `startup SUT` and `shutdown SUT`. The number removed is reported. | They control EHRbase's docker and postgres, parse an EHRbase `pom.xml` and expect an EHRbase-only heartbeat body. Other setups and teardowns (including `restart SUT`, a no-op with `CONTROL_MODE=NONE`) stay. |
-| RA-3 | Tenant per leaf suite file: `ignixa_tenants.py` (a pre-run modifier) defines `${BASEURL}` and `${BASE_URL}` in each leaf file's own variable table. Leaf files with tests get tenants `1..N` in sorted staged-path order, over all configured suites (so ids do not change with `--suite`). | The ITS-REST specification makes a 409 on template re-upload optional and the server answers it, while EHRbase's test SUT allowed overwrite; upstream also expects a fresh SUT per top-level run. A listener cannot do this: Robot runs a suite's imports before it calls a listener, and `Library REST ${BASE_URL}` fixes its URL at import, so relative `REST.POST /ehr` calls would silently go to a shared tenant. The suite's own variable table is read before imports, so the value reaches the library too. |
+| RA-3 | Tenant per leaf suite file: `ignixa_tenants.py` (a pre-run modifier) defines `${BASEURL}` and `${BASE_URL}` in each leaf file's own variable table. Leaf files with tests get consecutive tenants in sorted staged-path order, over all configured suites (so ids do not change with `--suite`), starting at `1` for the in-memory store. With `--storage SqlServer` the first id is unique per run, because SQL Server keeps tenant data between runs and the runner never deletes data: `(UTC epoch minutes mod 1,000,000) * 1000 + 1`, so a run uses `base .. base + N - 1` (N is 103 at the pinned commit) and two runs a minute apart never share a tenant. The first id is recorded in `run.json`, in the RA-3 entry (`firstTenantId`) and in the `tenant-isolation` detail. | The ITS-REST specification makes a 409 on template re-upload optional and the server answers it, while EHRbase's test SUT allowed overwrite; upstream also expects a fresh SUT per top-level run. A listener cannot do this: Robot runs a suite's imports before it calls a listener, and `Library REST ${BASE_URL}` fixes its URL at import, so relative `REST.POST /ehr` calls would silently go to a shared tenant. The suite's own variable table is read before imports, so the value reaches the library too. |
 | RA-4 | Layout shim (on by default, `--no-layout-shim` disables it). For a literal `Resource` import of the form `../_resources/...` that does not resolve, whose target exists under the staged `robot/_resources`, a stub file is written at the missing path that imports the real file. The affected files are listed in the report. | Upstream moved the `I_DEFINITION_ADL14/<sub>/` leaf files one level deeper without fixing their imports (`Resource ../_resources/keywords/template_opt1.4_keywords.robot` resolves to `I_DEFINITION_ADL14/_resources/...`, which does not exist; evidence: specifications-CNF `239dfb4`, `I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt.robot:39`). |
 
 RA-4 conditions: stubs are written only into the staged tree; it applies only to suites in `layoutShim.allowedSuites`
@@ -100,38 +103,75 @@ two copies of the same keyword or library files and no test data is duplicated.
 ### Tenant-per-file isolation
 
 The server runs with `OpenEhr:Tenancy:Mode=MultiTenant` and one tenant per leaf suite file (103 at the pinned commit).
-After the run, the check `tenant-isolation` reads every request URL Robot logged in `output.xml` and fails if a leaf
-file sent any request to a tenant other than its own. The check also fails when no request URLs are found at all
-(for example with `--loglevel WARN`), so isolation is never assumed.
+After the run, the check `tenant-isolation` reads the requests Robot logged in `output.xml` and fails if a leaf file
+sent any request to a tenant other than its own. Only real requests count: the `send: b'<METHOD> /tenant/<n>/...` lines,
+urllib3's `"<METHOD> /tenant/<n>/... HTTP/1.1" <status>` lines and RESTinstance's request `"url"`; `Creating Session
+using ... url=...` lines name a base URL but send nothing and are ignored. The check also fails when no request is
+found at all (for example with `--loglevel WARN`), so isolation is never assumed. Leaf files that ran tests but made no
+request are listed in the check's detail (informational).
 
 ### Runner checks
 
 - `tenant-zero-unreachable`: with the server running, `OPTIONS /tenant/0/openehr/v1/`, `GET /tenant/0/openehr/v1/ehr/<uuid>`,
   `POST /tenant/0/openehr/v1/ehr` and `GET /tenant/00/openehr/v1/ehr/<uuid>` must all answer 404, and the positive
-  control `OPTIONS /tenant/1/openehr/v1/` must answer 200 (otherwise the check fails, it does not pass).
+  control `OPTIONS` on the run's first served tenant (tenant 1 unless SQL Server) must answer 200 (otherwise the check
+  fails, it does not pass).
 - `tenant-isolation`: see above.
 
-### Expected noise
+### Server environment
 
-`suite_settings.robot` imports `libraries/dockerlib.py`, which calls `docker.from_env()` at import and fails without
-Docker. Robot logs an import error and continues; the library's keywords are only used by the removed setups. This
-`[ ERROR ]` line in `console.txt` and the log is expected.
+The server process gets only what the runner sets plus a minimal allow-list of inherited variables (`PATH`, `PATHEXT`,
+`SystemRoot`, `SystemDrive`, `windir`, `COMSPEC`, `TEMP`, `TMP`, `TMPDIR`, `DOTNET_ROOT*`), matched case-insensitively as
+Windows requires. Ambient `OpenEhr__*`, `ASPNETCORE_*` and `DOTNET_*` settings and unrelated secrets are not inherited.
 
-## Package feed note
+### Expected console noise
 
-`requirements.txt` pins every package exactly and has the option line `--no-binary RESTinstance,python-benedict`. Some
-package feeds serve no wheel metadata for those two packages, which makes a wheel install fail with 404; their sdists
-build fine. On the public package index the option is harmless. `setuptools` must stay below 81: RESTinstance's
-dependency `flex` imports `pkg_resources`, and the suite imports `distutils.util`, which Python 3.12 only provides
-through setuptools' shim. The pins differ from upstream's (Robot Framework 4.0.3, psycopg2 2.8.6), which do not run on
-Python 3.12; the working set is Robot Framework 6.1.1 with RESTinstance 1.5.2.
+Robot's console log (`results/<suite>/console.txt`) may carry a `tzlocal` `UserWarning` about a timezone offset when the
+machine's timezone configuration is inconsistent (see "Python packages"); it is harmless.
+
+## Python packages
+
+`requirements.txt` is the complete pinned set (every package, exact versions) and is installed with `pip install
+--no-deps -r`: some upstream packages declare bogus dependencies (robotframework-jsonlibrary 0.3.1 requires `tox==3.0.0`
+and `coverage`, which conflict with pytest), so nothing is resolved at install time. The hash of the file is checked on
+every start; when it differs the packages are reinstalled (delete `.venv` to get exactly the pinned set after
+removals). The libraries are aligned with upstream's `vendor/openehr-cnf-robot/requirements.txt` wherever they install
+and work on Python 3.12, because the suites depend on their behaviour: for example the upstream keyword `create new EHR
+with subject_id (JSON)` ignores the return value of `Update Value To Json` and relies on robotframework-jsonlibrary 0.3.1
+changing the JSON in place; version 0.5 returns a copy, so the request body still carried the placeholder subject.
+
+| Package | Upstream pin | Pin here | Reason for a deviation |
+| --- | --- | --- | --- |
+| robotframework | 4.0.3 | 6.1.1 | 4.0.3 does not run on Python 3.12. |
+| tzlocal | 4.0.1 | 5.4.5 | 4.0.1 raises `ValueError: Timezone offset does not match system offset` when the machine's Windows registry `TimeZoneKeyName` disagrees with the effective zone (seen here: `0 != 46800`), which failed most tests that import it; 5.x only warns. |
+| psycopg2-binary | 2.8.6 | not installed | No wheel for Python 3.12. Only the database keywords use it, and with `CONTROL_MODE=NONE` they are not run. |
+| robotframework-jsonlibrary | 0.3.1 | 0.3.1 | none (sdist only, see below) |
+| robotframework-requests | 0.9.1 | 0.9.1 | none (sdist only) |
+| robotframework-databaselibrary | 1.2.4 | 1.2.4 | none |
+| RESTinstance | 1.1.0 | 1.1.0 | none (sdist only) |
+| docker | 4.0.2 | 4.0.2 | none (`docker.from_env()` does not connect, so `dockerlib.py` imports without Docker) |
+| deepdiff | 4.3.2 | 4.3.2 | none (sdist only) |
+| pyjwt | 1.7.1 | 1.7.1 | none |
+| setuptools | not pinned | 75.8.0 | Must stay below 81: RESTinstance's dependency `flex` imports `pkg_resources`, and the suites import `distutils.util`, which Python 3.12 only provides through setuptools' shim. |
+| python-benedict | not pinned | 0.41.0 | Imported by `composition_validation_lib.py`, which upstream does not declare. |
+
+Sdist only: `requirements.txt` carries `--no-binary` for RESTinstance, python-benedict, robotframework-jsonlibrary,
+deepdiff and robotframework-requests. Some package feeds serve no wheel metadata for them (HTTP 404 on a wheel install);
+their sdists build fine, and the option is harmless on the public package index. All other packages in the file are
+the transitive dependencies those libraries (and pytest, for the runner's own tests) need.
 
 ## Outputs
 
 - `docs/conformance-report.json` (schema 1.0, deterministic ordering and formatting) and `docs/conformance-report.md`
   (generated from the JSON, never edited by hand). Test ids look like
-  `I_EHR_SERVICE/get_ehr/I_EHR_SERVICE.get_ehr-existing_ehr_by_ehr_id.robot::Get existing EHR`. Failure messages carry
-  only the first line, with identifiers and bodies removed and tokens redacted.
+  `I_EHR_SERVICE/get_ehr/I_EHR_SERVICE.get_ehr-existing_ehr_by_ehr_id.robot::Get existing EHR`. A failure `message` is
+  the first line of Robot's message only (so "Several failures occurred:" or "Parent suite setup failed:" stand alone),
+  sanitised in this order: bodies are cut at the first `{`, `<` or `[` (a short status list such as `[200, 204]`
+  stays), then tokens are redacted (`Bearer`/`Basic ...`, `Authorization: ...`, `token=...`), then UUIDs and version uids
+  become `<uuid>` and `<version-uid>`, then whitespace is collapsed and the line cut at 300 characters.
+- `.work/<run-id>/run.json` holds everything else the report needs (server commit, storage, compatibility, tenant
+  range, adaptations including the RA-4 files, runner checks, Python and Robot versions). `--report-only` rebuilds the
+  report from it and the Robot results; only `named-exceptions.json` (and the report paths) are read live.
 - `.work/<run-id>/results/<suite>/log.html` (and `report.html`, `output.xml`): Robot's own logs, which are **not**
   sanitised and can contain request and response bodies. They stay under `.work/`, which is git-ignored.
 
@@ -159,8 +199,9 @@ A failing test that is expected, with a reason, is listed in `named-exceptions.j
 - Categories: `spec-deviation`, `out-of-scope`, `upstream-defect`, `upstream-not-ready`, `sut-configuration`.
   Approval: `proposed` until the parent (owner of the conformance decision) approves it, then `approved`.
 - `tests` are exact test ids (no wildcards). Validation fails the run (exit 2) on duplicate ids, an unknown category or
-  approval, an empty reason or reference, a test listed in two exceptions, or a test id that does not exist in the run.
-  With `--suite`, only tests of the suites that ran are checked.
+  approval, an empty reason or reference, a test listed in two exceptions, or a test id whose suite is not a configured
+  suite. In a full run every id must also exist in the run. With `--suite`, ids of configured suites that did not run
+  are skipped (the run prints how many).
 - A listed test that fails is reported as `named-exception`; one that is skipped is `skip`; one that passes is reported
   as **stale** (`staleTests` on the exception, plus a warning) and counts as a pass: remove it from the exception. A
   failing or skipped test that is not listed is a `fail`; nothing is ever skipped silently.
@@ -178,8 +219,11 @@ Opt-in server settings that bring behaviour closer to what the suites expect are
 python test/conformance/run_cnf.py --compat Api:Compatibility:EmbedEhrStatusInEhr=true
 ```
 
-Keys that the runner owns (`Tenancy:*`, `Authentication:*`, `Storage:*`, `Application:DefaultSystemId`) and anything
-containing `ConnectionString` are refused.
+Keys are `:`-separated names (letters, digits, single underscores) relative to `OpenEhr:` and are compared
+case-insensitively, as the configuration system does. A key is refused when it uses another separator or `__`, repeats
+`OpenEhr:`, contains `ConnectionString`, or falls under a setting the runner owns (`Storage`, `Authentication`,
+`Tenancy`, `Kestrel`, `Urls`, `Application:DefaultSystemId`, `Application:TenantSystemIds`), whatever its case; two keys
+that differ only in case are refused too.
 
 ## SQL Server
 
@@ -189,7 +233,9 @@ python test/conformance/run_cnf.py --storage SqlServer
 ```
 
 The database must already exist (the runner does not create it); the server applies its schema at startup
-(`OpenEhr:Storage:SqlServer:ApplySchemaOnStartup=true`). The connection string is read only from the named environment
+(`OpenEhr:Storage:SqlServer:ApplySchemaOnStartup=true`). The runner never deletes data, so each SQL Server run uses
+fresh tenant ids (see RA-3) and never sees an earlier run's templates or EHRs. The connection string is read only from
+the named environment
 variable, passed to the server only through its environment, and is never accepted on the command line, logged or
 echoed. Use any variable name with `--sqlserver-env`.
 
