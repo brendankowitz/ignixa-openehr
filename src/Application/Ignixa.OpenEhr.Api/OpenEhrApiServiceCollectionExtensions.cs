@@ -24,7 +24,7 @@ public static class OpenEhrApiServiceCollectionExtensions
 {
     /// <summary>
     /// Registers options (bound from the <c>OpenEhr</c> section and validated at host start: tenancy, authentication,
-    /// the Api limits and the AQL endpoints' settings), Medino, authentication with
+    /// the Api limits, the AQL endpoints' settings and the interoperability settings), Medino, authentication with
     /// the JwtBearer and LocalDemo schemes, the authorization fallback policy that requires an authenticated user, and the
     /// <see cref="OpenEhrAuthorizationPolicies.TenantAccess"/> policy.
     /// Pair it with <see cref="OpenEhrApiModule"/> in the Autofac container.
@@ -52,6 +52,8 @@ public static class OpenEhrApiServiceCollectionExtensions
             .ValidateOnStart();
         services.AddOptions<OpenEhrAqlOptions>().ValidateOnStart();
         services.AddSingleton<IConfigureOptions<OpenEhrAqlOptions>>(new OpenEhrAqlOptionsSetup(configuration));
+        services.AddOptions<OpenEhrCompatibilityOptions>().ValidateOnStart();
+        services.AddSingleton<IConfigureOptions<OpenEhrCompatibilityOptions>>(new OpenEhrCompatibilityOptionsSetup(configuration));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrTenancyOptions>, OpenEhrTenancyOptionsValidator>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrAuthenticationOptions>, OpenEhrAuthenticationOptionsValidator>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrApiOptions>, OpenEhrApiOptionsValidator>());
