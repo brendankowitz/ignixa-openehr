@@ -158,6 +158,22 @@ public class SourceSubjectTests
     }
 
     [Fact]
+    public void GivenTwoPatientsWithOneRelativeAlias_WhenSubjectsResolveByDistinctFullUrls_ThenTheBundleIsRejected()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"urn:uuid:10000000-0000-4000-8000-000000000001","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"http://mrn","value":"1"}]}},
+              {"fullUrl":"urn:uuid:10000000-0000-4000-8000-000000000002","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"http://mrn","value":"2"}]}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"urn:uuid:10000000-0000-4000-8000-000000000001"}}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"urn:uuid:10000000-0000-4000-8000-000000000002"}}}]}
+            """);
+
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+        source.Entries.ShouldBeEmpty();
+        source.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
     public void GivenTwoNestedBundlesEachWithItsOwnPatientP_WhenTheirIdentifiersDiffer_ThenTheSubjectsConflict()
     {
         var source = SourceFixture.Read("""

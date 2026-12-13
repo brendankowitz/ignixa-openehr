@@ -271,13 +271,25 @@ internal sealed partial class FhirSource
             var built = Add(facts, "resource", subject.Ordinal.ToString(CultureInfo.InvariantCulture));
             if (subject.Container is { } container)
             {
-                built &= subject.Id is not { } containedId || Add(facts, "local", $"{container.Ordinal}#{containedId}");
+                if (subject.Id is { } containedId && container.CountContained(containedId).Only == subject)
+                {
+                    built &= Add(facts, "local", $"{container.Ordinal}#{containedId}");
+                }
             }
-            else if (subject.IsEntry)
+            else if (subject.IsEntry && subject.Namespace is { } index)
             {
-                built &= subject.FullUrl is not { } fullUrl || Add(facts, "uri", ReferenceIdentity.Key(fullUrl));
-                built &= subject.Id is not { } id
-                    || (subject.ServiceBase is { } subjectBase ? Add(facts, "uri", ReferenceIdentity.Key($"{subjectBase}{subject.ResourceType}/{id}")) : Add(facts, "text:" + NamespaceOf(subject), $"{subject.ResourceType}/{id}"));
+                if (subject.FullUrl is { } fullUrl)
+                {
+                    var key = ReferenceIdentity.Key(fullUrl);
+                    built &= !index.UniquelyClaims(subject, key) || Add(facts, "uri", key);
+                }
+
+                // In a REST base the qualified Type/id is the fullUrl already considered above.
+                if (subject.ServiceBase is null && subject.Id is { } id)
+                {
+                    var relative = $"{subject.ResourceType}/{id}";
+                    built &= !index.UniquelyClaims(subject, relative) || Add(facts, "text:" + NamespaceOf(subject), relative);
+                }
             }
 
             foreach (var identifier in subject.Json["identifier"] as JsonArray ?? [])

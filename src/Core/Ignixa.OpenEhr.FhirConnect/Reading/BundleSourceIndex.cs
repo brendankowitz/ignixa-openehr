@@ -95,6 +95,12 @@ internal sealed partial class BundleSourceIndex
         return index;
     }
 
+    // Subject facts have neither a spelling nor a version to disambiguate them. Include unreadable claims when
+    // deciding whether this canonical fullUrl or no-base Type/id belongs to just the target.
+    internal bool UniquelyClaims(SourceResource target, string alias) =>
+        !_identityUnknown && (UriIdentity.HasScheme(alias) ? _byIdentity : _withoutBase).GetValueOrDefault(alias)
+            is [{ Resource: { } only }] && ReferenceEquals(only, target);
+
     /// <summary>
     /// Finds the entry a non-local reference names, from an origin with REST base <paramref name="originBase"/>: an absolute
     /// reference by a fullUrl spelled exactly as it (as written, then without a terminal history suffix), else by its
