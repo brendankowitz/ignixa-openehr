@@ -128,6 +128,35 @@ public class SourceQueryTests
         issue.OpenEhrPath.ShouldBe(SourceFixture.Origin.OpenEhrPath);
     }
 
+    [Theory]
+    [InlineData("hasMember.resolve().first().id")]
+    [InlineData("hasMember.resolve().empty()")]
+    [InlineData("hasMember.resolve().exists()")]
+    [InlineData("hasMember.resolve().code.exists()")]
+    [InlineData("hasMember.resolve().is(Observation)")]
+    [InlineData("hasMember.resolve().hasMember.resolve().code.first()")]
+    public void GivenAFunctionOverTheWholeResolvedCollection_WhenCompiled_ThenItIsRefusedRatherThanAppliedPerTarget(string expression)
+    {
+        var source = SourceFixture.Read(Observation);
+
+        source.Compile(expression, SourceFixture.Origin).ShouldBeNull();
+
+        var issue = source.Issues.ShouldHaveSingleItem();
+        (issue.Code, issue.FhirPath, issue.MappingName, issue.Line).ShouldBe((FhirConnectIssueCodes.FhirPath, expression, "test-mapping", 3));
+    }
+
+    [Theory]
+    [InlineData("hasMember.first().resolve().id")]
+    [InlineData("hasMember.resolve().as(Observation).code.where(coding.exists()).text")]
+    [InlineData("hasMember.where(reference.exists()).resolve().id")]
+    public void GivenAFunctionBeforeResolveOrInACriterion_WhenCompiled_ThenItIsAccepted(string expression)
+    {
+        var source = SourceFixture.Read(Observation);
+
+        source.Compile(expression, SourceFixture.Origin).ShouldNotBeNull();
+        source.Issues.ShouldBeEmpty();
+    }
+
     [Fact]
     public void GivenTheSameQuery_WhenCompiledTwice_ThenBothEvaluateAlike()
     {

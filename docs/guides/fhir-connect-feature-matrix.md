@@ -437,7 +437,7 @@ A mapping's FHIR path is compiled into a bounded read dialect:
 - `ofType`, `as` and `is`, whose type is normalized to its R4 name, so openFHIR's HAPI class names (`as(DateTimeType)`, `as(DateTime)`, `ofType(FHIR.Quantity)`) select R4 types (the writer's alias rules);
 - `first()` (legal in a `fhirCondition` `targetRoot`), `exists()` and `empty()`;
 - `where` whose criterion is navigation from `$this`, literals, casts, `=`, `!=`, `and` and `or`;
-- `resolve()` on the path itself, resolved within the source (see below).
+- `resolve()` on the path itself, resolved within the source (see below). The steps after a `resolve()` run on each resolved resource in turn, so `first()`, `exists()`, `empty()` and `is()` on the resolved collection (`result.resolve().first()`) are refused (`fhir-path`) rather than answered per resource; navigation, `as`, `ofType` and `where` after it are per item and accepted.
 
 Anything else (indexers, other functions, other operators, environment variables, recursion such as `descendants()`, a `resolve()` inside a criterion) is refused with a positioned `fhir-path` issue, and the read is not made. Supplied values are never part of an expression.
 

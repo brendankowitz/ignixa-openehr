@@ -72,8 +72,31 @@ internal sealed class SourceQuery
             return false;
         }
 
-        query = new SourceQuery(text, Split(lowered));
+        var segments = Split(lowered);
+        if (segments.Skip(1).Any(AggregatesAfterResolve))
+        {
+            // Each segment after a resolve() runs on one resolved resource at a time, so first(), exists(), empty() and
+            // is() would answer per resource, not for the resolved collection. Refused until that is supported.
+            problem = "applies first(), exists(), empty() or is() to the result of resolve(), which is not supported";
+            return false;
+        }
+
+        query = new SourceQuery(text, segments);
         return true;
+    }
+
+    // Whether a step of the segment's own path (not a where criterion) is a function over the whole focus collection.
+    private static bool AggregatesAfterResolve(Expression? segment)
+    {
+        for (var step = segment; step is not null; step = Focus(step))
+        {
+            if (step is FunctionCallExpression { FunctionName: "first" or "exists" or "empty" or "is" } and not ChildExpression)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Splits the path (the chain of foci, bottom first) at each resolve(). The step after a resolve() starts from the
