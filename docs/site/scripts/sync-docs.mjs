@@ -207,8 +207,8 @@ const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'o
 // schemes need a non-empty authority because `https:manual.md` resolves against the page URL in a browser, and
 // `https:///x` or `https://\x` (a browser reads `\` as `/` there) names no host as written. The prefix test catches those
 // cheaply; `new URL` then rejects what still names no host (`https://@/x`, `https://:443/x`). A `ping` URL that is only a fragment is
-// not portable: it pings the page's own path, which differs between GitHub and the site. This keeps links from
-// breaking on the site; it is not a security filter, so any other scheme (`javascript:`, `file:`, `C:`) passes.
+// not portable: it pings the page's own path, which differs between GitHub and the site (urlProblem applies all of
+// this). It keeps links from breaking on the site; it is not a security filter, so any other scheme (`javascript:`, `file:`, `C:`) passes.
 const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 const hasHost = (url) => {
   try {
@@ -217,14 +217,34 @@ const hasHost = (url) => {
     return false;
   }
 };
-const isPortableUrl = (url, attribute) =>
-  PORTABLE_URL.test(url) &&
-  (!/^https?:/i.test(url) || (/^https?:\/\/[^/?#\\\s]/i.test(url) && hasHost(url))) &&
-  !(attribute === 'ping' && url.startsWith('#'));
 // An `@` in the authority of an http(s) URL (before the first `/`, `?`, `#` or `\`, which a browser reads as `/`):
 // userinfo, even empty. Repository docs have no reason to embed credentials, and such a URL is phishing-shaped
 // (`https://a&nbsp;b@example.org/x` parses, the space percent-encoded), so it is refused although it is portable.
 const hasUserinfo = (url) => /^https?:\/\/[^/?#\\]*@/i.test(url);
+
+/**
+ * Why a URL from a raw HTML `attribute` is refused, as the rest of a sentence (`... attribute has <reason>`), or
+ * undefined if it passes. `url` is already trimmed of, or split on, ASCII whitespace, so a leading `\s` is a Unicode
+ * space a browser keeps. The reason never quotes the URL: it can hold credentials or tokens, and goes to the build log.
+ */
+function urlProblem(url, attribute) {
+  if (/^\s/.test(url)) {
+    return 'a URL that starts with a Unicode space (such as `&nbsp;`), which a browser keeps, so the URL resolves against the page and would break on the site; remove the space';
+  }
+  if (!PORTABLE_URL.test(url)) {
+    return 'a relative URL, which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead';
+  }
+  if (/^https?:/i.test(url) && !(/^https?:\/\/[^/?#\\\s]/i.test(url) && hasHost(url))) {
+    return 'an `http:` or `https:` URL with no host after the `//`, which does not name the same place on the site as on GitHub; write the full URL';
+  }
+  if (attribute === 'ping' && url.startsWith('#')) {
+    return "a fragment-only URL, which pings the page's own path, which differs between GitHub and the site; write the full URL";
+  }
+  if (hasUserinfo(url)) {
+    return 'a URL with userinfo (`@` before the host); docs must not embed credentials, so remove the userinfo';
+  }
+  return undefined;
+}
 
 // HTML's "ASCII whitespace": a browser trims and splits URL attributes on these only. JavaScript's `\s` and `trim()`
 // also take Unicode spaces such as U+00A0, which a browser keeps, turning `&nbsp;https://...` into a relative URL.
@@ -276,9 +296,10 @@ function attributeUrls(attribute, value) {
 
 /**
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
- * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL that isPortableUrl
- * rejects: one with no scheme that is neither protocol-relative nor a `#fragment` (and a fragment-only `ping`), or an
- * `http:`/`https:` URL without a non-empty authority. Also fails on an `http:`/`https:` URL with userinfo (hasUserinfo).
+ * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL urlProblem refuses:
+ * one with no scheme that is neither protocol-relative nor a `#fragment`, one that starts with a Unicode space, an
+ * `http:`/`https:` URL without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
+ * The error names the file, the attribute and the reason, never the value, which can hold credentials or tokens.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
  */
@@ -290,15 +311,11 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
         if (typeof raw !== 'string' || !appliesTo(attribute, node.tagName)) {
           continue;
         }
-        const value = trimAsciiWhitespace(raw);
-        const urls = attributeUrls(attribute, value);
-        const relative = urls.find((url) => !isPortableUrl(url, attribute));
-        if (relative !== undefined) {
-          throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
-        }
-        const withUserinfo = urls.find(hasUserinfo);
-        if (withUserinfo !== undefined) {
-          throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the URL "${withUserinfo}", which has userinfo (\`@\` before the host); docs must not embed credentials, so remove the userinfo`);
+        for (const url of attributeUrls(attribute, trimAsciiWhitespace(raw))) {
+          const problem = urlProblem(url, attribute);
+          if (problem !== undefined) {
+            throw new Error(`${repoRelativePath}: raw HTML ${attribute} attribute has ${problem}`);
+          }
         }
       }
     }

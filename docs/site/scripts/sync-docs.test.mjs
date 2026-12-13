@@ -443,7 +443,7 @@ describe('transformMarkdown frontmatter', () => {
   it('reports a relative URL in an H1 that holds only HTML, rather than only that the H1 has no text', () => {
     assert.throws(
       () => transform('# <img src="logo.png">\n\nBody\n'),
-      (error) => /^docs\/adr\/adr-1\.md: raw HTML src="logo\.png" uses the relative URL "logo\.png"/.test(error.message),
+      (error) => /^docs\/adr\/adr-1\.md: raw HTML src attribute has a relative URL/.test(error.message),
     );
   });
 
@@ -699,21 +699,28 @@ describe('transformMarkdown links', () => {
     });
 
     describe('raw HTML', () => {
-      const rejected = (url) => (error) =>
-        error.message.includes('docs/adr/adr-1.md') && error.message.includes(url) && /raw HTML/.test(error.message) && /Markdown link/.test(error.message);
+      const RELATIVE = /has a relative URL, which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead$/;
+      const NO_HOST = /has an `http:` or `https:` URL with no host/;
+      const FRAGMENT_PING = /has a fragment-only URL, which pings the page's own path/;
+      const UNICODE_SPACE = /has a URL that starts with a Unicode space/;
+      const USERINFO = /has a URL with userinfo \(`@` before the host\); docs must not embed credentials/;
+      // The diagnostic names the file, the attribute and the reason, and never echoes the value, which can hold
+      // credentials or tokens and is written to the build log.
+      const rejected = (attribute, url, reason = RELATIVE) => (error) =>
+        error.message.startsWith(`docs/adr/adr-1.md: raw HTML ${attribute} attribute has `) && reason.test(error.message) && !error.message.includes(url);
 
       it('rejects a relative href in inline HTML, whatever its case or quoting', () => {
-        assert.throws(() => transform('# T\n\nSee <a href="adr-2.md">c</a>.\n'), rejected('adr-2.md'));
-        assert.throws(() => transform('# T\n\nSee <A HREF=other.md>c</A>.\n'), rejected('other.md'));
+        assert.throws(() => transform('# T\n\nSee <a href="adr-2.md">c</a>.\n'), rejected('href', 'adr-2.md'));
+        assert.throws(() => transform('# T\n\nSee <A HREF=other.md>c</A>.\n'), rejected('href', 'other.md'));
       });
 
       it('rejects a relative img src in an HTML block', () => {
-        assert.throws(() => transform('# T\n\n<p align="center">\n  <img alt="x" src=\'../../images/p.png\'>\n</p>\n'), rejected('../../images/p.png'));
+        assert.throws(() => transform('# T\n\n<p align="center">\n  <img alt="x" src=\'../../images/p.png\'>\n</p>\n'), rejected('src', '../../images/p.png'));
       });
 
       it('rejects a relative URL in srcset, and one that looks absolute only after a comma', () => {
-        assert.throws(() => transform('# T\n\n<img src="https://e.com/a.png" srcset="https://e.com/a.png 1x, b.png 2x">\n'), rejected('b.png'));
-        assert.throws(() => transform('# T\n\n<img srcset="c.png,https://e.com/d.png 2x">\n'), rejected('c.png'));
+        assert.throws(() => transform('# T\n\n<img src="https://e.com/a.png" srcset="https://e.com/a.png 1x, b.png 2x">\n'), rejected('srcset', 'b.png'));
+        assert.throws(() => transform('# T\n\n<img srcset="c.png,https://e.com/d.png 2x">\n'), rejected('srcset', 'c.png'));
       });
 
       it('accepts absolute https, mailto, protocol-relative and data URLs, leaving the HTML byte-identical', () => {
@@ -726,11 +733,11 @@ describe('transformMarkdown links', () => {
       });
 
       it('rejects an entity-decoded https scheme without an explicit authority', () => {
-        assert.throws(() => transform('# T\n\n<a href="https&#58;manual.md">x</a>\n'), rejected('https:manual.md'));
+        assert.throws(() => transform('# T\n\n<a href="https&#58;manual.md">x</a>\n'), rejected('href', 'manual.md', NO_HOST));
       });
 
       it('rejects an http scheme without an explicit authority', () => {
-        assert.throws(() => transform('# T\n\n<a href="http:manual.md">x</a>\n'), rejected('http:manual.md'));
+        assert.throws(() => transform('# T\n\n<a href="http:manual.md">x</a>\n'), rejected('href', 'http:manual.md', NO_HOST));
       });
 
       // [attribute, HTML, the URL with an empty authority]
@@ -748,18 +755,15 @@ describe('transformMarkdown links', () => {
         ['ping', '<a href="https://e.com/" ping="https://e.com/p http://">x</a>', 'http://'],
       ]) {
         it(`rejects an http(s) URL with an empty authority in ${attribute} (${html})`, () => {
-          assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejected(url)(error) && error.message.includes(`${attribute}="`));
+          assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, url, NO_HOST));
         });
       }
 
       // A ping URL is resolved against the page URL, so a fragment-only one pings the page's own path, which differs
       // between GitHub and the site; a fragment href stays on the rendered page in both.
       it('rejects a fragment-only ping URL, while a fragment href passes', () => {
-        assert.throws(() => transform('# T\n\n<a href="#x" ping="#x">x</a>\n'), (error) => rejected('#x')(error) && error.message.includes('ping="'));
-        assert.throws(
-          () => transform('# T\n\n<a href="https://e.com/" ping="https://e.com/p &#35;y">x</a>\n'),
-          (error) => rejected('#y')(error) && error.message.includes('ping="'),
-        );
+        assert.throws(() => transform('# T\n\n<a href="#x" ping="#x">x</a>\n'), rejected('ping', '#x', FRAGMENT_PING));
+        assert.throws(() => transform('# T\n\n<a href="https://e.com/" ping="https://e.com/p &#35;y">x</a>\n'), rejected('ping', '#y', FRAGMENT_PING));
       });
 
       // A browser strips only ASCII whitespace from a URL attribute and splits srcset only on it, so a no-break space
@@ -773,10 +777,7 @@ describe('transformMarkdown links', () => {
         ['ping', '<a href="https://example.org/" ping="https://example.org/p &nbsp;https://example.org/q">x</a>'],
       ]) {
         it(`rejects a Unicode space the browser keeps in ${attribute} (${html})`, () => {
-          assert.throws(
-            () => transform(`# T\n\n${html}\n`),
-            (error) => /raw HTML/.test(error.message) && error.message.includes(`${attribute}="`) && /[\u00a0\u2003]/.test(error.message),
-          );
+          assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, 'example.org', UNICODE_SPACE));
         });
       }
 
@@ -803,13 +804,29 @@ describe('transformMarkdown links', () => {
         ['ping', '<a href="https://e.com/" ping="https://e.com/p https://u@e.com/q">x</a>', 'https://u@e.com/q'],
       ]) {
         it(`rejects an http(s) URL with userinfo in ${attribute} (${html})`, () => {
+          assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, url, USERINFO));
+        });
+      }
+
+      // The diagnostic goes to the build log, so it must not repeat a credential or a query token from the value,
+      // whatever the reason for the rejection.
+      for (const [reason, html] of [
+        [USERINFO, '<a href="https://user:s3cret@example.org/?token=abc123">x</a>'],
+        [USERINFO, '<img srcset="https://e.com/a.png 1x, https://user:s3cret@example.org/b.png?token=abc123 2x">'],
+        [RELATIVE, '<a href="page.md?token=abc123&amp;user=s3cret">x</a>'],
+        [NO_HOST, '<a href="https:///x?token=abc123&amp;pw=s3cret">x</a>'],
+        [UNICODE_SPACE, '<a href="&nbsp;https://user:s3cret@example.org/?token=abc123">x</a>'],
+        [FRAGMENT_PING, '<a href="https://e.com/" ping="#token=abc123&amp;pw=s3cret">x</a>'],
+      ]) {
+        it(`does not echo a credential or token in the diagnostic (${html})`, () => {
           assert.throws(
             () => transform(`# T\n\n${html}\n`),
             (error) =>
-              error.message.startsWith('docs/adr/adr-1.md: ') &&
-              error.message.includes(`${attribute}="`) &&
-              error.message.includes(`"${url}"`) &&
-              /userinfo \(`@` before the host\)/.test(error.message),
+              reason.test(error.message) &&
+              !error.message.includes('s3cret') &&
+              !error.message.includes('abc123') &&
+              !error.message.includes('user:') &&
+              !error.message.includes('example.org'),
           );
         });
       }
@@ -835,9 +852,9 @@ describe('transformMarkdown links', () => {
       });
 
       it('rejects site-absolute, query-only and entity-encoded relative URLs', () => {
-        assert.throws(() => transform('# T\n\n<a href="/ignixa-openehr/adr/">x</a>\n'), rejected('/ignixa-openehr/adr/'));
-        assert.throws(() => transform('# T\n\n<a href="?page=2">x</a>\n'), rejected('?page=2'));
-        assert.throws(() => transform('# T\n\n<a href="adr&#45;2.md">x</a>\n'), rejected('adr-2.md'));
+        assert.throws(() => transform('# T\n\n<a href="/ignixa-openehr/adr/">x</a>\n'), rejected('href', '/ignixa-openehr/adr/'));
+        assert.throws(() => transform('# T\n\n<a href="?page=2">x</a>\n'), rejected('href', '?page=2'));
+        assert.throws(() => transform('# T\n\n<a href="adr&#45;2.md">x</a>\n'), rejected('href', 'adr-2.md'));
       });
 
       it('ignores URLs inside HTML comments', () => {
@@ -846,16 +863,16 @@ describe('transformMarkdown links', () => {
       });
 
       it('checks a real attribute even when another attribute value looks like a comment opener', () => {
-        assert.throws(() => transform('# T\n\n<img alt="<!--" src="missing.png">\n'), rejected('missing.png'));
+        assert.throws(() => transform('# T\n\n<img alt="<!--" src="missing.png">\n'), rejected('src', 'missing.png'));
       });
 
       it('rejects a relative URL in raw HTML inside the H1, which the page drops but the indexes would not', () => {
-        assert.throws(() => transform('# ADR <img src="adr-rel.png">\n\nBody\n'), rejected('adr-rel.png'));
-        assert.throws(() => transform('# ADR <a href="adr-2.md">two</a>\n\nBody\n'), rejected('adr-2.md'));
+        assert.throws(() => transform('# ADR <img src="adr-rel.png">\n\nBody\n'), rejected('src', 'adr-rel.png'));
+        assert.throws(() => transform('# ADR <a href="adr-2.md">two</a>\n\nBody\n'), rejected('href', 'adr-2.md'));
       });
 
       it('rejects a relative URL inside a template', () => {
-        assert.throws(() => transform('# T\n\n<template><a href="t.md">x</a></template>\n'), rejected('t.md'));
+        assert.throws(() => transform('# T\n\n<template><a href="t.md">x</a></template>\n'), rejected('href', 't.md'));
       });
 
       // [attribute, HTML with a relative URL, the relative URL, the same HTML with portable URLs]
@@ -874,10 +891,7 @@ describe('transformMarkdown links', () => {
         ['ping', '<a href="https://e.com/" ping="https://e.com/p p.php">x</a>', 'p.php', '<a href="https://e.com/" PING = \' https://e.com/p&#10;//e.com/q&#9;\'>x</a>'],
       ]) {
         it(`rejects a relative ${attribute} (${relativeHtml.split('\n').join(' ')}) and accepts a portable one`, () => {
-          assert.throws(
-            () => transform(`# T\n\n${relativeHtml}\n`),
-            (error) => rejected(url)(error) && error.message.includes(`${attribute}="`),
-          );
+          assert.throws(() => transform(`# T\n\n${relativeHtml}\n`), rejected(attribute, url));
           const body = `${absoluteHtml}\n`;
           assert.ok(transform(`# T\n\n${body}`).endsWith(body));
         });
@@ -1244,8 +1258,8 @@ describe('syncDocs', () => {
         for (const [text, pattern] of [
           ['---\ntitle: x\n---\n# Rm\n', /frontmatter/],
           ['No heading.\n', /no H1/],
-          ['# Rm\n\n<img src="logo.png">\n', /raw HTML src="logo\.png"/],
-          ['# X <img src="readme-rel.png">\n\nAbout it.\n', /raw HTML src="readme-rel\.png"/],
+          ['# Rm\n\n<img src="logo.png">\n', /raw HTML src attribute has a relative URL/],
+          ['# X <img src="readme-rel.png">\n\nAbout it.\n', /raw HTML src attribute has a relative URL/],
           ['# Rm\n\n[gone](Gone.cs)\n', /does not exist/],
           ['# Rm\n\n[paths](../Ignixa.OpenEhr.Paths/README.md/)\n', /"\.\.\/Ignixa\.OpenEhr\.Paths\/README\.md\/".*trailing slash.*not a directory/],
         ]) {
