@@ -200,6 +200,25 @@ public class ToOpenEhrReferenceTests
         InboundHarness.ShouldNotDisclose(result, "2024-03");
     }
 
+    [Theory]
+    [InlineData("2016-12-31T23:59:60.900Z", "2017-01-01T00:00:00.100Z")]
+    [InlineData("2017-01-01T00:00:00.100Z", "2016-12-31T23:59:60.900Z")]
+    public void GivenALeapSecondAmongTheEventTimes_WhenTheOriginIsDerived_ThenTheComparisonIsReportedAndNoOriginIsDerived(string first, string second)
+    {
+        // A leap second shares its whole-second key with the next minute's first second, so it is not ordered by it. With no
+        // origin the history is incomplete, and the plan omits it (positioned) rather than taking a wrong one.
+        var bundle = $$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{{{ToOpenEhrWalkTests.Pressure("o1", 120, 80, first)}}}},{"resource":{{{ToOpenEhrWalkTests.Pressure("o2", 130, 85, second)}}}}]}
+            """;
+
+        var result = InboundHarness.Run(BundleStartRepository(), InboundTemplate.Template, bundle);
+
+        InboundHarness.Select(InboundHarness.Value(result), InboundTemplate.History + "/origin").ShouldBeEmpty();
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnsupportedConstruct && issue.OpenEhrPath == InboundTemplate.History + "/origin");
+        InboundHarness.ShouldNotDisclose(result, "23:59:60");
+    }
+
     [Fact]
     public void GivenABundleStartDrivingEventsFromObservationsWithoutASlot_WhenConverted_ThenEachEventTakesItsObservationsTime()
     {

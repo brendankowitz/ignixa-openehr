@@ -20,7 +20,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 /// owner has no time, and <c>$resource</c> is not the owner unless it is that source. A
 /// history's origin from an explicit mapping, else the earliest of its events' times, with its lexical offset kept. No
 /// clock, no caller start time, no period-to-point guess: an event left without a time, or a history whose events' times
-/// cannot be compared (a partial time or one without an offset among several), stays incomplete, and the plan omits what
+/// cannot be compared (a partial time, one without an offset or a leap second among several), stays incomplete, and the plan omits what
 /// needs it with a positioned <c>template-constraint</c>.
 /// </summary>
 internal sealed partial class ToOpenEhrRun
@@ -101,7 +101,7 @@ internal sealed partial class ToOpenEhrRun
             if (Earliest(times) is not { } earliest)
             {
                 Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct,
-                    "the times of the history's events cannot be compared (a partial time, or one without an offset), so its origin is not derived", null, Fidelity.Unmapped, origin);
+                    "the times of the history's events cannot be compared (a partial time, one without an offset, or a leap second), so its origin is not derived", null, Fidelity.Unmapped, origin);
                 continue;
             }
 
@@ -132,8 +132,8 @@ internal sealed partial class ToOpenEhrRun
         return Convert(value, null, leaf, times[0].Element, occurrence.Origin with { OpenEhrPath = leaf.Path.Text }) as DvDateTime;
     }
 
-    // The earliest time, when all are date-times to the day with a time and an offset (or there is only one); null when
-    // they cannot be compared. Instants are compared without the CLR date range: an admitted 0001-01-01T00:00:00+01:00 is
+    // The earliest time, when all are date-times to the day with a time and an offset and none is a leap second (or there
+    // is only one); null when they cannot be compared. Instants are compared without the CLR date range: an admitted 0001-01-01T00:00:00+01:00 is
     // before year 1 in UTC, which DateTimeOffset cannot hold.
     private static DvDateTime? Earliest(List<DvDateTime> times)
     {
@@ -168,8 +168,10 @@ internal sealed partial class ToOpenEhrRun
     {
         public static Instant? Of(string? value)
         {
+            // A leap second (:60) has the whole-second key of the next minute's first second, so its fraction would order
+            // it after that second's; with no leap-second table it is not compared at all.
             if (!Iso8601DateTime.TryParse(value, out var parsed) || parsed.Date is not { Month: { } month, Day: { } day } date
-                || parsed.Time is not { Offset: { } offset } time)
+                || parsed.Time is not { Offset: { } offset } time || time.Second == 60)
             {
                 return null;
             }
