@@ -445,6 +445,8 @@ Anything else (indexers, other functions, other operators, environment variables
 
 Reads do not depend on the process culture. The pinned Ignixa.FhirPath 0.6.108 parses decimal values, decimal literals and string-to-number comparisons with the current culture (under de-DE `1.5` would read as 15) and cannot be configured, so the reader runs the parser and the evaluator, and reads element values, under the invariant culture, restoring the caller's culture afterwards. This is a workaround; invariant parsing in Ignixa is an upstream need.
 
+A named choice read asks the typed element for its admitted wire key (`valueString`, for example). It does not enumerate unrelated repetitions to discover the choice type.
+
 ### References within the source
 
 A reference resolves only to a resource of the source; nothing is fetched or searched:

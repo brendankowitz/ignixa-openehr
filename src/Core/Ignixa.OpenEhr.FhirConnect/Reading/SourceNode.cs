@@ -5,6 +5,7 @@
 
 using System.Text.Json.Nodes;
 using Ignixa.Abstractions;
+using Ignixa.OpenEhr.FhirConnect.Writing;
 
 namespace Ignixa.OpenEhr.FhirConnect.Reading;
 
@@ -58,12 +59,11 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
         var children = name is null ? _all : _children.GetValueOrDefault(name);
         if (children is null)
         {
-            var (values, present) = Snapshot(name);
+            var (values, wireName) = Snapshot(name);
             work.Charge(1 + values);
 
-            // An element the snapshot does not hold is not asked for: for an absent choice Ignixa would enumerate every
-            // sibling to look for a typed name.
-            children = present ? Wrap(element.Children(name)) : [];
+            // Asking Ignixa for a logical choice name would enumerate every sibling, even for a present choice.
+            children = name is null || wireName is not null ? Wrap(element.Children(wireName)) : [];
             if (name is null)
             {
                 _all = children;
@@ -86,8 +86,8 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
 
     // How many values the snapshot holds under the name (its wire keys: the name, a choice's typed names, the _
     // sibling), or under every name: at least as many as the typed children, counted without enumerating the typed
-    // element; and whether it holds any. Without a snapshot object (a primitive without metadata) the element is asked.
-    private (long Values, bool Present) Snapshot(string? name)
+    // element; and the admitted wire name to request. Without a snapshot object (a primitive without metadata) ask as is.
+    private (long Values, string? WireName) Snapshot(string? name)
     {
         if (!_jsonLocated)
         {
@@ -97,26 +97,24 @@ internal sealed class SourceNode(IElement element, SourceWork work, Func<string?
 
         if (_json is not { } json)
         {
-            return (0, true);
+            return (0, name);
         }
 
         long values = 0;
-        var present = false;
+        string? wireName = null;
         foreach (var (key, value) in json)
         {
-            if (name is null || IsWireKey(key.AsSpan(key.StartsWith('_') ? 1 : 0), name))
+            var wire = key.StartsWith('_') ? key[1..] : key;
+            if (name is null || wire == name || (wire.StartsWith(name, StringComparison.Ordinal)
+                && R4Schema.ElementForJsonKey(InstanceType, wire)?.Element is { IsChoice: true } choice && choice.Name == name))
             {
                 values += value is JsonArray items ? items.Count : 1;
-                present = true;
+                wireName = name is null ? null : wire;
             }
         }
 
-        return (values, present || name is null);
+        return (values, wireName);
     }
-
-    // The JSON names of an element: its name, or for a choice its name followed by a type (valueQuantity).
-    private static bool IsWireKey(ReadOnlySpan<char> key, string name) =>
-        key.StartsWith(name, StringComparison.Ordinal) && (key.Length == name.Length || char.IsAsciiLetterUpper(key[name.Length]));
 
     private IReadOnlyList<IElement> Wrap(IReadOnlyList<IElement> children) => children.Count == 0 ? [] : [.. children.Select(child => new SourceNode(child, work, objectAt))];
 }

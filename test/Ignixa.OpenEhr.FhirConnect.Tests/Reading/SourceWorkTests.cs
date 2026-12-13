@@ -75,12 +75,15 @@ public class SourceWorkTests(ITestOutputHelper output)
         bytes.ShouldBeLessThan(4L * 1024 * 1024);
     }
 
-    [Fact]
-    public void GivenAnAbsentChoiceBesideManySiblings_WhenRead_ThenTheSiblingsAreNotEnumerated()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAChoiceBesideManySiblings_WhenRead_ThenTheSiblingsAreNotEnumerated(bool present)
     {
-        // No value[x], and 20,000 components: Ignixa's choice fallback would walk every child to look for valueXxx.
+        // Ignixa's choice fallback would walk every component to look for valueXxx.
         var components = string.Join(",", Enumerable.Repeat("""{"code":{"text":"c"}}""", 20_000));
-        var source = SourceFixture.Read("""{"resourceType":"Observation","status":"final","component":[""" + components + "]}");
+        var choice = present ? "\"valueString\":\"x\"," : string.Empty;
+        var source = SourceFixture.Read($$"""{"resourceType":"Observation","status":"final",{{choice}}"component":[{{components}}]}""");
         var observation = source.Entries[0].Element;
         _ = source.TrySelect("status", observation);
 
@@ -89,7 +92,7 @@ public class SourceWorkTests(ITestOutputHelper output)
         var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
 
         output.WriteLine($"bytes={bytes}");
-        value.ShouldNotBeNull().ShouldBeEmpty();
+        value.ShouldNotBeNull().Values().ShouldBe(present ? ["x"] : []);
         bytes.ShouldBeLessThan(256L * 1024);
     }
 
