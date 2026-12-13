@@ -84,6 +84,25 @@ public class ToOpenEhrConditionTests
         Comments(result).ShouldBeEmpty();
     }
 
+    [Fact]
+    public void GivenATargetRootWhoseReferenceDoesNotResolve_WhenNegated_ThenTheFailedReadIsNotTakenAsAbsence()
+    {
+        var result = RunComment("""{ targetRoot: "$resource.hasMember.resolve()", operator: "empty" }""",
+            extra: ""","hasMember":[{"reference":"Observation/missing"}]""");
+
+        Comments(result).ShouldBeEmpty();
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnresolvedReference && issue.MappingName == "comment");
+    }
+
+    [Fact]
+    public void GivenAnInvalidTargetAttributeAndAnAbsentRoot_WhenConverted_ThenTheConditionFailsClosedWithAnIssue()
+    {
+        var result = RunComment("""{ targetRoot: "$resource.interpretation", targetAttribute: "coding[0].code", operator: "empty" }""");
+
+        Comments(result).ShouldBeEmpty();
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.FhirPath && issue.MappingName == "comment");
+    }
+
     [Theory]
     [InlineData("not of")]
     [InlineData("empty")]

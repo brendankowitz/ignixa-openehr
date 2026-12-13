@@ -30,9 +30,11 @@ internal sealed partial class ToOpenEhrRun
     /// <item><c>empty</c> / <c>not empty</c>: the absence or presence of elements;</item>
     /// <item><c>type</c>: the actual R4 type of an element, with HAPI aliases (<c>DateTimeType</c>).</item>
     /// </list>
-    /// No condition is true. A <c>targetRoot</c> that selects nothing is absent data: <c>empty</c> and <c>not of</c> hold,
-    /// the others do not. Roots that are all off the match's line, and a path that does not compile or cannot be read, fail
-    /// closed with an issue, whatever the operator (negations included).
+    /// No condition is true. Every expression of the condition is compiled first, whatever the data, so an invalid
+    /// <c>targetAttribute</c> fails closed even when the root is absent. A <c>targetRoot</c> that selects nothing in a
+    /// complete read is absent data: <c>empty</c> and <c>not of</c> hold, the others do not. Roots that are all off the
+    /// match's line, a path that cannot be read, and a read that skipped a <c>resolve()</c> branch (an unresolved
+    /// reference is not proof of absence) fail closed with an issue, whatever the operator (negations included).
     /// </summary>
     private bool Holds(MappingCondition? condition, SourceMatch match, InboundFrame frame, SourceElement fhirRoot, SourceReadOrigin origin)
     {
@@ -43,7 +45,10 @@ internal sealed partial class ToOpenEhrRun
 
         var at = origin with { Location = condition.Location };
         var scope = new SourceScope(frame.Resource, fhirRoot);
-        if (Compile(condition.TargetRoot, at) is not { } rootQuery || _source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at) is not { } roots)
+        var rootQuery = Compile(condition.TargetRoot, at);
+        List<SourceQuery?> attributeQueries = [.. condition.TargetAttributes.Select(attribute => Compile(attribute, at))];
+        if (rootQuery is null || attributeQueries.Any(query => query is null)
+            || _source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at, out var complete) is not { } roots || !complete)
         {
             return false;
         }
@@ -67,16 +72,11 @@ internal sealed partial class ToOpenEhrRun
             values.AddRange(aligned.Select(root => root.Element));
         }
 
-        foreach (var attribute in condition.TargetAttributes)
+        foreach (var query in attributeQueries)
         {
-            if (Compile(attribute, at) is not { } query)
-            {
-                return false;
-            }
-
             foreach (var root in aligned)
             {
-                if (_source.Evaluate(query, root.Element, scope, root.Trail, at) is not { } found)
+                if (_source.Evaluate(query!, root.Element, scope, root.Trail, at, out var attributeComplete) is not { } found || !attributeComplete)
                 {
                     return false;
                 }

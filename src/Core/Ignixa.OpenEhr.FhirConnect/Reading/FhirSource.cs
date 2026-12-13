@@ -119,8 +119,18 @@ internal sealed partial class FhirSource
     /// </summary>
     /// <param name="trail">The resources the traversal is inside; references back to them are cycles.</param>
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
-    public IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin)
+    public IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin) =>
+        Evaluate(query, focus, scope, trail, origin, out _);
+
+    /// <summary>
+    /// Evaluates <paramref name="query"/> as <see cref="Evaluate(SourceQuery, SourceElement, SourceScope, ReferenceTrail, SourceReadOrigin)"/>
+    /// does, and says whether the matches are complete: false when a <c>resolve()</c> branch was skipped (unresolved,
+    /// ambiguous, wrong-type or cyclic, each reported), so an empty or partial result is not proof of absence.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
+    public IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin, out bool complete)
     {
+        complete = true;
         _cancellationToken.ThrowIfCancellationRequested();
         if (_work.Spent)
         {
@@ -167,6 +177,10 @@ internal sealed partial class FhirSource
                     else if (_work.Spent)
                     {
                         return null; // Resolve reported the work limit. Earlier matches are not a complete read.
+                    }
+                    else
+                    {
+                        complete = false;
                     }
 
                     if (next.Count > SourceLimits.MaxMatches)
