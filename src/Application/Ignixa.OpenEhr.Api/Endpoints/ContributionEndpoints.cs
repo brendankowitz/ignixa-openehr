@@ -40,7 +40,7 @@ internal static class ContributionEndpoints
     }
 
     // POST: 201 with the contribution's Location and its uid as the ETag (the spec's ETag_CONTRIBUTION); the body follows
-    // Prefer. It has no If-Match, so a stale preceding version is 409 without an ETag (OpenEhrProblemContext.None).
+    // Prefer. It has no If-Match, so a stale preceding version is 409 without an ETag.
     private static async Task<IResult> CommitContributionAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
         HttpContext context,
@@ -52,21 +52,21 @@ internal static class ContributionEndpoints
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
         if (!ehrId.IsSuccess)
         {
-            return Problem(ehrId.Problem);
+            return CommitProblem(ehrId.Problem);
         }
 
         OpenEhrResult<ContributionRequest> request = ContributionRequest.Parse(
             await OpenEhrJsonContent.ReadBodyAsync(context.Request, options.Value, cancellationToken), options.Value.MaxContributionVersions);
         if (!request.IsSuccess)
         {
-            return Problem(request.Problem);
+            return CommitProblem(request.Problem);
         }
 
         OpenEhrResult<ContributionView> result = await mediator.SendAsync(
             new CommitContributionCommand(tenant.TenantId, ehrId.Value, request.Value.Versions, request.Value.Audit, request.Value.Uid),
             cancellationToken);
 
-        return result.IsSuccess ? Created(context, result.Value) : Problem(result.Problem);
+        return result.IsSuccess ? Created(context, result.Value) : CommitProblem(result.Problem);
     }
 
     private static async Task<IResult> GetContributionAsync(
@@ -111,4 +111,8 @@ internal static class ContributionEndpoints
     }
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
+
+    // contribution_create lists 201, 400, 404 and 409 but no 422, so a version whose content is not acceptable is 400.
+    private static OpenEhrErrorResult CommitProblem(OpenEhrProblem problem) =>
+        OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.UnprocessableAsBadRequest);
 }

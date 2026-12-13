@@ -13,7 +13,9 @@ namespace Ignixa.OpenEhr.Api.Errors;
 
 /// <summary>
 /// The one mapping from an <see cref="OpenEhrProblem"/> to the HTTP answer, following the endpoint table on
-/// <see cref="OpenEhrProblem"/>. Every endpoint answers a problem through <see cref="ToResult"/>.
+/// <see cref="OpenEhrProblem"/> except that an endpoint whose ITS-REST response set lists no 422 answers
+/// <see cref="OpenEhrProblem.Unprocessable"/> 400 (<see cref="OpenEhrProblemContext.UnprocessableAsBadRequest"/>). Every
+/// endpoint answers a problem through <see cref="ToResult"/>.
 /// </summary>
 /// <remarks>
 /// <list type="table">
@@ -25,7 +27,7 @@ namespace Ignixa.OpenEhr.Api.Errors;
 /// <item><term>NotLatest</term><description>409; <c>ETag</c> for <see cref="OpenEhrProblemContext.DirectDelete"/>; the handler's message.</description></item>
 /// <item><term>NotModifiable</term><description>409, fixed message.</description></item>
 /// <item><term>Invalid</term><description>400, fixed message, <c>errors[]</c> from the problem (bounded, see below).</description></item>
-/// <item><term>Unprocessable</term><description>422, fixed message, <c>errors[]</c> from the problem (bounded, see below).</description></item>
+/// <item><term>Unprocessable</term><description>422, or 400 for <see cref="OpenEhrProblemContext.UnprocessableAsBadRequest"/> (an endpoint whose ITS-REST response set lists no 422); either way the same fixed message and <c>errors[]</c> from the problem (bounded, see below).</description></item>
 /// <item><term>NotSupported</term><description>501, the handler's message.</description></item>
 /// <item><term>ServiceUnavailable</term><description>503, the handler's message, <c>Retry-After: 1</c>.</description></item>
 /// </list>
@@ -45,7 +47,10 @@ public static class OpenEhrProblemResults
     /// <summary>The message of <see cref="OpenEhrProblem.Invalid"/>.</summary>
     public const string InvalidMessage = "The request is not valid.";
 
-    /// <summary>The message of <see cref="OpenEhrProblem.Unprocessable"/>.</summary>
+    /// <summary>
+    /// The message of <see cref="OpenEhrProblem.Unprocessable"/>, whether it is answered 422 or, where the endpoint lists no
+    /// 422, 400: it names the error a content error, which the status alone then does not.
+    /// </summary>
     public const string UnprocessableMessage = "The request content is not acceptable openEHR content.";
 
     /// <summary>The item written after the errors kept when a problem has more than the bounds allow.</summary>
@@ -75,14 +80,16 @@ public static class OpenEhrProblemResults
             OpenEhrProblem.EhrNotFound => Error(StatusCodes.Status404NotFound, EhrNotFoundMessage),
             OpenEhrProblem.NotFound notFound => Error(StatusCodes.Status404NotFound, notFound.Message),
             OpenEhrProblem.AlreadyExists exists => Error(StatusCodes.Status409Conflict, exists.Message),
-            OpenEhrProblem.VersionConflict conflict when context == OpenEhrProblemContext.IfMatchUpdate =>
+            OpenEhrProblem.VersionConflict conflict when context.HasFlag(OpenEhrProblemContext.IfMatchUpdate) =>
                 Error(StatusCodes.Status412PreconditionFailed, conflict.Message, eTag: OpenEhrETag.Weak(conflict.LatestVersionUid.ToString())),
             OpenEhrProblem.VersionConflict conflict => Error(StatusCodes.Status409Conflict, conflict.Message),
-            OpenEhrProblem.NotLatest notLatest when context == OpenEhrProblemContext.DirectDelete =>
+            OpenEhrProblem.NotLatest notLatest when context.HasFlag(OpenEhrProblemContext.DirectDelete) =>
                 Error(StatusCodes.Status409Conflict, notLatest.Message, eTag: OpenEhrETag.Weak(notLatest.LatestVersionUid.ToString())),
             OpenEhrProblem.NotLatest notLatest => Error(StatusCodes.Status409Conflict, notLatest.Message),
             OpenEhrProblem.NotModifiable => Error(StatusCodes.Status409Conflict, NotModifiableMessage),
             OpenEhrProblem.Invalid invalid => Error(StatusCodes.Status400BadRequest, InvalidMessage, invalid.Errors),
+            OpenEhrProblem.Unprocessable unprocessable when context.HasFlag(OpenEhrProblemContext.UnprocessableAsBadRequest) =>
+                Error(StatusCodes.Status400BadRequest, UnprocessableMessage, unprocessable.Errors),
             OpenEhrProblem.Unprocessable unprocessable => Error(StatusCodes.Status422UnprocessableEntity, UnprocessableMessage, unprocessable.Errors),
             OpenEhrProblem.NotSupported notSupported => Error(StatusCodes.Status501NotImplemented, notSupported.Message),
             OpenEhrProblem.ServiceUnavailable unavailable =>
