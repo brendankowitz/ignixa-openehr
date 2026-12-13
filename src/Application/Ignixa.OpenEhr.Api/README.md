@@ -250,7 +250,9 @@ breaks an RM rule or has an incomplete subject `external_ref`) is 400, not 422, 
 lists no 422: `POST /ehr` and `PUT /ehr/{ehr_id}` (`ehr_create`, `ehr_create_with_id`: 201, 400, 409) and
 `PUT /ehr/{ehr_id}/ehr_status` (`ehr_status_update`: 200, 204, 400, 404, 412), per `ehr-validation.openapi.yaml` at
 specifications-ITS-REST commit `9d25ea783f790512e05f908ef743626b4f7e8d2c`. The composition create and update list 422
-and keep it. See [Problem mapping](#problem-mapping).
+and keep it. A supplied EHR_STATUS without a `subject` is a request error, 400, on every EHR_STATUS write path:
+`POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status` and an EHR_STATUS version in a contribution (no
+EHR_STATUS body on an EHR create still gets the default status). See [Problem mapping](#problem-mapping).
 
 | Endpoint | Answer |
 | --- | --- |
@@ -265,7 +267,7 @@ and keep it. See [Problem mapping](#problem-mapping).
 | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
 | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
 | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
-| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400, a content error (a version's content breaks an RM rule or its template) 422, each error prefixed with its `versions[i]`. |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400 (including an EHR_STATUS version without a `subject`), a content error (a version's content breaks an RM rule or its template) 422, each error prefixed with its `versions[i]`. |
 | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
 
 - **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
