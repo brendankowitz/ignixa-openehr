@@ -526,6 +526,25 @@ describe('summarizeReport checks each variant against the primary run', () => {
     rejects((r) => (r.variants[0].server.commit = 'f'.repeat(64)), /variants\[0\]\.server\.commit "f+" differs from the primary run's/);
   });
 
+  // report.py (variant_entry) derives the label from the variant's configuration, so a label that disagrees with it
+  // would publish one configuration's results under another's name.
+  it('rejects a label that is not the one report.py derives from its storage and AQL setting', () => {
+    const label = /variants\[0\]\.label "(.*)" must be "SqlServer, AQL on", as the runner derives it from server\.storage and server\.aqlEnabled/;
+    rejects((r) => (r.variants[0].label = 'InMemory, AQL off'), label);
+    rejects((r) => (r.variants[0].label = 'SqlServer, AQL off'), label);
+    rejects((r) => (r.variants[0].label = 'SqlServer AQL on'), label);
+    rejects((r) => (r.variants[0].server.aqlEnabled = false), /variants\[0\]\.label "SqlServer, AQL on" must be "SqlServer, AQL off"/);
+    rejects((r) => (r.variants[0].server.storage = 'InMemory'), /variants\[0\]\.label "SqlServer, AQL on" must be "InMemory, AQL on"/);
+  });
+
+  it('accepts the label report.py derives', () => {
+    assert.equal(realReport().variants[0].label, 'SqlServer, AQL on');
+    const summary = summarizeReport(
+      mutated((r) => Object.assign(r.variants[0], { label: 'InMemory, AQL off', server: { ...r.variants[0].server, storage: 'InMemory', aqlEnabled: false } })),
+    );
+    assert.equal(summary.variants[0].label, 'InMemory, AQL off');
+  });
+
   it('rejects another CNF repository, commit or profile, but not another vendor path', () => {
     for (const key of ['repository', 'commit', 'profile']) {
       rejects((r) => (r.variants[0].cnf[key] += 'x'), new RegExp(`variants\\[0\\]\\.cnf\\.${key} .* differs from the primary run's`));

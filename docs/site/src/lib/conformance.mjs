@@ -368,7 +368,8 @@ const CNF_IDENTITY = ['repository', 'commit', 'profile'];
 const DIRTY_SUFFIX = '-dirty';
 
 /**
- * A variant run, checked against the primary run as the runner builds it: both server builds clean and the same commit,
+ * A variant run, checked against the primary run as the runner builds it: its label the one derived from its storage
+ * and AQL setting, both server builds clean and the same commit,
  * the same CNF repository, commit and profile, and `differingTests` a list of genuine, unique deltas whose `primary`
  * side is the primary run's outcome (null when the test did not run there) and whose `variant` outcome obeys the same
  * ownership rule as a primary test (only an approved exception classifies a test). The variant has no per-test list, so its
@@ -379,6 +380,11 @@ function readVariant(value, index, primary) {
   requireObject(value, where);
   const label = requireString(value.label, `${where}.label`);
   const server = readServer(value.server, `${where}.server`);
+  // report.py (variant_entry) derives the label from these two settings; any other label misnames the run.
+  const derivedLabel = `${server.storage}, AQL ${server.aqlEnabled ? 'on' : 'off'}`;
+  if (label !== derivedLabel) {
+    fail(`${where}.label ${show(label)} must be ${show(derivedLabel)}, as the runner derives it from server.storage and server.aqlEnabled`);
+  }
   const cnf = readCnf(value.cnf, `${where}.cnf`);
   if ([primary.server.commit, server.commit].some((commit) => commit.endsWith(DIRTY_SUFFIX))) {
     fail(`${where}: variant comparison requires clean server builds (primary ${primary.server.commit}, variant ${server.commit})`);
