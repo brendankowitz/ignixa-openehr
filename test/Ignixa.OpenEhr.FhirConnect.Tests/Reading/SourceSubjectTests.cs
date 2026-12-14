@@ -792,6 +792,10 @@ public class SourceSubjectTests
     [InlineData("Patient?identifier=urn:mrn|")]
     [InlineData("Patient?identifier=|B")]
     [InlineData("Patient?identifier=urn:mrn|B|C")]
+    [InlineData("Patient?identifier=urn:mrn|B,C")]
+    [InlineData("Patient?identifier=urn:mrn|B+C")]
+    [InlineData("Patient?identifier=urn:mrn,other|B")]
+    [InlineData("Patient?identifier=urn:mrn+other|B")]
     public void GivenASubjectLiteralTheCheckCannotIdentify_WhenAnotherSubjectNamesAContainedPatient_ThenOneSubjectIsNotEstablished(string literal)
     {
         // DECISION p11 R11e (o): an escape in its type, id or history segment, or a search form other than exactly

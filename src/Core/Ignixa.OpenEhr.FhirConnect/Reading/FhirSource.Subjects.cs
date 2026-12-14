@@ -212,7 +212,7 @@ internal sealed partial class FhirSource
         return true;
     }
 
-    [GeneratedRegex(@"\A/?[A-Z][A-Za-z]+\?identifier=(?<system>[^|&?#%]+)\|(?<value>[^|&?#%]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\A/?[A-Z][A-Za-z]+\?identifier=(?<system>[^|&?#%,+]+)\|(?<value>[^|&?#%,+]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ConditionalIdentifier();
 
     // Compares fact sets (sorted, distinct fact numbers) by their members.
