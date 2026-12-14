@@ -234,6 +234,7 @@ describe('summarizeReport diagnostics never echo a report value', () => {
     ['a string where a count belongs', (r) => (r.summary.total = M), /summary\.total must be a non-negative integer/],
     ['a compatibility entry', (r) => (r.server.compatibility = { [M]: 5 }), /server\.compatibility entry 0 must be a non-empty string/],
     ['an unknown outcome', (r) => (r.suites[0].tests[0].outcome = M), /suites\[0\]\.tests\[0\]\.outcome must be one of/],
+    ['an unknown Robot status', (r) => (r.suites[0].tests[0].robotStatus = M), /suites\[0\]\.tests\[0\]\.robotStatus must be one of "PASS", "FAIL", "SKIP" \(got a string\)/],
     ['an unknown check id', (r) => (r.runnerChecks[0].id = M), /runnerChecks\[0\]\.id must be one of/],
     ['an unknown check status', (r) => (r.runnerChecks[0].status = M), /runnerChecks\[0\]\.status must be one of/],
     ['an unknown category', (r) => (r.namedExceptions[0].category = M), /namedExceptions\[0\]\.category must be one of/],
@@ -555,7 +556,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
 
   it('rejects a listed test that passed but is not marked stale', () => {
     rejects((r) => {
-      findTest(r, findException(r, 'NE-005').tests[0]).outcome = 'pass';
+      Object.assign(findTest(r, findException(r, 'NE-005').tests[0]), { robotStatus: 'PASS', outcome: 'pass' });
       recount(r);
     }, /\.outcome must be one of "named-exception", "skip" because namedExceptions\[4\] lists the test/);
   });
@@ -563,7 +564,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
   it('accepts a stale test: listed, passed, marked stale, counted as a pass', () => {
     const summary = accepted((r) => {
       const ne005 = findException(r, 'NE-005');
-      findTest(r, ne005.tests[0]).outcome = 'pass';
+      Object.assign(findTest(r, ne005.tests[0]), { robotStatus: 'PASS', outcome: 'pass' });
       ne005.staleTests = [ne005.tests[0]];
       recount(r);
     });
@@ -587,7 +588,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
     rejects((r) => {
       const ne005 = findException(r, 'NE-005');
       Object.assign(ne005, { approval: 'proposed', pending: true, staleTests: [ne005.tests[0]] });
-      Object.assign(findTest(r, ne005.tests[0]), { outcome: 'pass', exceptionId: null });
+      Object.assign(findTest(r, ne005.tests[0]), { robotStatus: 'PASS', outcome: 'pass', exceptionId: null });
       recount(r);
     }, /namedExceptions\[4\]: a pending exception has staleTests/);
   });
@@ -632,7 +633,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
         id: 'NOT_A_CONFIGURED_SUITE',
         title: 'Not configured',
         summary: outcomeCounts([]),
-        tests: [{ id: 'NOT_A_CONFIGURED_SUITE/x.robot::Extra', name: 'Extra', outcome: 'pass', exceptionId: null }],
+        tests: [{ id: 'NOT_A_CONFIGURED_SUITE/x.robot::Extra', name: 'Extra', robotStatus: 'PASS', outcome: 'pass', exceptionId: null }],
       });
       recount(r);
       r.variants[0].summary = { ...r.summary };
@@ -646,6 +647,67 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       recount(r);
     });
     assert.deepEqual(summary.suites.map((s) => s.id), ['I_DEFINITION_ADL14', 'I_EHR_CONTRIBUTION']);
+  });
+});
+
+// report.py (classify_outcome) derives each outcome from the Robot status and whether an approved exception lists the
+// test: PASS -> pass (stale when listed), or, when the body ran `Pass Execution`, skip if listed else fail;
+// FAIL -> named-exception if listed else fail; SKIP -> skip if listed else fail. Any other status stops the run.
+describe('summarizeReport checks robotStatus against the outcome', () => {
+  // Outcomes change, so the variant (identical to the primary run) is dropped.
+  const accepted = (mutate) => summarizeReport(mutated((r) => (mutate(r), recount(r), delete r.variants)));
+  const rejects = (mutate, pattern) => assert.throws(() => accepted(mutate), pattern);
+  const unlisted = (r) => r.suites[1].tests[0]; // PASS, pass, no exception
+  const listed = (r) => findTest(r, findException(r, 'NE-005').tests[0]); // FAIL, named-exception, NE-005
+
+  it('accepts the pairs in the fixture: PASS/pass, PASS/skip (a listed vacuous pass), FAIL/named-exception', () => {
+    const pairs = fixtureReport().suites.flatMap((s) => s.tests.map((t) => `${t.robotStatus}/${t.outcome}`));
+    assert.deepEqual([...new Set(pairs)].sort(), ['FAIL/named-exception', 'PASS/pass', 'PASS/skip']);
+    assert.doesNotThrow(() => summarizeReport(fixtureReport()));
+  });
+
+  it('accepts an unlisted FAIL, SKIP or vacuous PASS as fail', () => {
+    for (const robotStatus of ['FAIL', 'SKIP', 'PASS']) {
+      const summary = accepted((r) => Object.assign(unlisted(r), { robotStatus, outcome: 'fail' }));
+      assert.equal(summary.summary.failed, 1, robotStatus);
+    }
+  });
+
+  it('accepts a listed SKIP as skip', () => {
+    assert.equal(accepted((r) => Object.assign(listed(r), { robotStatus: 'SKIP', outcome: 'skip' })).summary.skipped, 2);
+  });
+
+  it('accepts a stale pass: listed, PASS, pass', () => {
+    const summary = accepted((r) => {
+      Object.assign(listed(r), { robotStatus: 'PASS', outcome: 'pass' });
+      findException(r, 'NE-005').staleTests = [listed(r).id];
+    });
+    assert.equal(summary.summary.passed, 6);
+  });
+
+  it('rejects a pass whose Robot status is not PASS', () => {
+    for (const [robotStatus, allowed] of [
+      ['FAIL', '"named-exception", "fail"'],
+      ['SKIP', '"skip", "fail"'],
+    ]) {
+      rejects((r) => (unlisted(r).robotStatus = robotStatus), new RegExp(`suites\\[1\\]\\.tests\\[0\\]\\.outcome must be one of ${allowed} for robotStatus "${robotStatus}"`));
+    }
+  });
+
+  it('rejects a named-exception whose Robot status is not FAIL', () => {
+    rejects((r) => (listed(r).robotStatus = 'PASS'), /suites\[2\]\.tests\[1\]\.outcome must be one of "pass", "skip", "fail" for robotStatus "PASS"/);
+    rejects((r) => (listed(r).robotStatus = 'SKIP'), /suites\[2\]\.tests\[1\]\.outcome must be one of "skip", "fail" for robotStatus "SKIP"/);
+  });
+
+  it('rejects a skip whose Robot status is FAIL', () => {
+    rejects((r) => Object.assign(listed(r), { outcome: 'skip' }), /suites\[2\]\.tests\[1\]\.outcome must be one of "named-exception", "fail" for robotStatus "FAIL"/);
+  });
+
+  it('rejects a missing or unknown Robot status', () => {
+    rejects((r) => delete unlisted(r).robotStatus, /suites\[1\]\.tests\[0\]\.robotStatus must be one of "PASS", "FAIL", "SKIP" \(got missing\)/);
+    for (const robotStatus of ['NOT RUN', 'pass', '']) {
+      rejects((r) => (unlisted(r).robotStatus = robotStatus), /suites\[1\]\.tests\[0\]\.robotStatus must be one of "PASS", "FAIL", "SKIP"/);
+    }
   });
 });
 

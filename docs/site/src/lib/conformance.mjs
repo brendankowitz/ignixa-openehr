@@ -208,6 +208,25 @@ function readRunnerChecks(value, where) {
 
 const readOutcome = (value, where) => requireOneOf(value, Object.keys(OUTCOME_KEYS), where);
 
+/**
+ * The outcomes report.py (classify_outcome) can derive from each Robot status: PASS is `pass` (stale when listed), or,
+ * when the body ran `Pass Execution`, `skip` if listed else `fail`; FAIL is `named-exception` if listed else `fail`; SKIP
+ * is `skip` if listed else `fail`. It stops the run on any other status, so every test carries one of these three.
+ * Whether the test is listed is checked separately (checkNamedExceptions); together they give classify_outcome exactly.
+ */
+const OUTCOMES_BY_ROBOT_STATUS = Object.freeze({ PASS: ['pass', 'skip', 'fail'], FAIL: ['named-exception', 'fail'], SKIP: ['skip', 'fail'] });
+
+/** A test's outcome, which must be one report.py derives from its `robotStatus`. */
+function readTestOutcome(test, at) {
+  const outcome = readOutcome(test.outcome, `${at}.outcome`);
+  const robotStatus = requireOneOf(test.robotStatus, Object.keys(OUTCOMES_BY_ROBOT_STATUS), `${at}.robotStatus`);
+  const allowed = OUTCOMES_BY_ROBOT_STATUS[robotStatus];
+  if (!allowed.includes(outcome)) {
+    fail(`${at}.outcome must be one of ${allowed.map(show).join(', ')} for robotStatus ${show(robotStatus)}`);
+  }
+  return outcome;
+}
+
 const REPO_PATH = /^[A-Za-z0-9_.-][^\s#?\\:]*$/;
 
 /**
@@ -396,7 +415,7 @@ function readSuite(value, index) {
     if (!testId.startsWith(`${id}/`)) {
       fail(`${at}.id must start with ${show(`${id}/`)}`);
     }
-    const outcome = readOutcome(test.outcome, `${at}.outcome`);
+    const outcome = readTestOutcome(test, at);
     const exceptionId = test.exceptionId === null || test.exceptionId === undefined ? null : requireString(test.exceptionId, `${at}.exceptionId`);
     return { id: testId, name: requireString(test.name, `${at}.name`), outcome, exceptionId };
   });
@@ -499,7 +518,8 @@ const runProblems = ({ summary, runnerChecks }, prefix = '') => [
  * @returns the run configuration as rows, the totals and per-suite summaries, the runner checks (in a fixed order),
  *   the named exceptions grouped by category, the runner adaptations, the variants with their configuration
  *   differences from the primary run, and `problems`: failed tests or runner checks the page must make prominent
- * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome,
+ * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome
+ *   or Robot status, an outcome report.py cannot derive from the test's robotStatus (see OUTCOMES_BY_ROBOT_STATUS),
  *   category, approval, runner check or status, runner adaptations other than exactly one RA-1, RA-2 and RA-3 and at
  *   most one RA-4, a summary that does not add up or does not match the tests, a
  *   duplicate suite, test or named exception id, a suite (or a variant's differing test) of a suite that is not
