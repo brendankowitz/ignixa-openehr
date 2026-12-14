@@ -1,0 +1,202 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.Paths;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
+
+/// <summary>
+/// The local party adapter (design section 2, D4): a mapping to <c>/composer</c> or <c>/context/health_care_facility</c>
+/// from a FHIR Reference resolved within the source to a Practitioner, PractitionerRole or Organization writes a
+/// PARTY_IDENTIFIED whose <c>external_ref</c> is a PARTY_REF to that reference (namespace and scheme <c>N/A</c>, type
+/// <c>PARTY</c>, as openFHIR writes it). Nothing is looked up and no name is invented. Anything else is reported,
+/// positioned and value-free, and the caller's value stays.
+/// </summary>
+public class ToOpenEhrPartyTests
+{
+    private const string PartyMappings = """
+
+        - name: "composer"
+          with: { fhir: "$resource.performer", openehr: "$composition/composer" }
+        - name: "facility"
+          with: { fhir: "$resource.performer", openehr: "$composition/context/health_care_facility" }
+        """;
+
+    private const string Organization = """
+        ,{"fullUrl":"http://example.org/fhir/Organization/lab","resource":{"resourceType":"Organization","id":"lab","name":"SECRET-lab"}}
+        """;
+
+    private static string Bundle(string performers, string parties = Organization, string observationExtra = "") =>
+        $$$"""
+        {"resourceType":"Bundle","type":"collection","entry":[
+          {"fullUrl":"http://example.org/fhir/Observation/o1","resource":{{{ToOpenEhrWalkTests.Pressure("o1", 120, 80, extra: $",\"performer\":[{performers}]{observationExtra}")}}}}{{{parties}}}]}
+        """;
+
+    private static FhirConnectResult<Composition> Run(string json, ConstructionContext? context = null) =>
+        InboundHarness.Run(ToOpenEhrWalkTests.Repository(ToOpenEhrWalkTests.PressureMappings + PartyMappings), InboundTemplate.Template, json, context);
+
+    private static FhirConnectIssue[] PartyIssues(FhirConnectResult<Composition> result) =>
+        [.. result.Issues.Where(issue => issue.MappingName is "composer" or "facility")];
+
+    private static void ShouldReferTo(PartyProxy? party, string reference)
+    {
+        var identified = party.ShouldBeOfType<PartyIdentified>();
+        identified.Name.ShouldBeNull();
+        (identified.Identifiers ?? []).ShouldBeEmpty();
+        var external = identified.ExternalRef.ShouldNotBeNull();
+        external.Namespace.ShouldBe("N/A");
+        external.Type.ShouldBe("PARTY");
+        var id = external.Id.ShouldBeOfType<GenericId>();
+        id.Value.ShouldBe(reference);
+        id.Scheme.ShouldBe("N/A");
+    }
+
+    [Theory]
+    [InlineData("Organization", "lab")]
+    [InlineData("Practitioner", "doc")]
+    [InlineData("PractitionerRole", "role")]
+    public void GivenAPerformerResolvedToALocalParty_WhenConverted_ThenComposerAndFacilityReferToIt(string type, string id)
+    {
+        var party = $$$""",{"fullUrl":"http://example.org/fhir/{{{type}}}/{{{id}}}","resource":{"resourceType":"{{{type}}}","id":"{{{id}}}"}}""";
+
+        var result = Run(Bundle($$$"""{"reference":"{{{type}}}/{{{id}}}"}""", party));
+
+        var composition = InboundHarness.Value(result);
+        ShouldReferTo(composition.Composer, $"{type}/{id}");
+        ShouldReferTo(composition.Context!.HealthCareFacility, $"{type}/{id}");
+        PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
+        ToOpenEhrWalkTests.Magnitudes(composition, InboundTemplate.Systolic).ShouldBe([120]);
+    }
+
+    [Fact]
+    public void GivenALocalOrganization_WhenConverted_ThenNothingOfItsContentIsCopiedIntoTheParty()
+    {
+        var result = Run(Bundle("""{"reference":"Organization/lab","display":"SECRET-display"}"""));
+
+        ShouldReferTo(InboundHarness.Value(result).Composer, "Organization/lab");
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+    }
+
+    [Fact]
+    public void GivenAPerformerThatDoesNotResolve_WhenConverted_ThenItIsReportedAndTheCallersComposerStaysWithoutAFacility()
+    {
+        var result = Run(Bundle("""{"reference":"Organization/SECRET-missing"}"""));
+
+        var composition = InboundHarness.Value(result);
+        composition.Composer.ShouldBeOfType<PartySelf>();
+        composition.Context!.HealthCareFacility.ShouldBeNull();
+        var issues = PartyIssues(result);
+        issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.UnresolvedReference, FhirConnectIssueCodes.UnresolvedReference], InboundHarness.Describe(result));
+        issues.ShouldAllBe(issue => issue.FhirPath == "Bundle.entry[0].resource.performer[0]" && issue.Severity == FhirConnectIssueSeverity.Warning);
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+    }
+
+    [Fact]
+    public void GivenADisplayOnlyPerformer_WhenConverted_ThenNoPartyIsInventedFromItsDisplay()
+    {
+        var result = Run(Bundle("""{"display":"SECRET-name"}"""));
+
+        InboundHarness.Value(result).Composer.ShouldBeOfType<PartySelf>();
+        PartyIssues(result).ShouldNotBeEmpty();
+        PartyIssues(result).ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.UnresolvedReference);
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+    }
+
+    [Fact]
+    public void GivenAPerformerResolvedToAResourceThatIsNotAParty_WhenConverted_ThenItIsReportedAndNothingIsMapped()
+    {
+        const string patient = """,{"fullUrl":"http://example.org/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p"}}""";
+
+        var result = Run(Bundle("""{"reference":"Patient/p"}""", patient));
+
+        var composition = InboundHarness.Value(result);
+        composition.Composer.ShouldBeOfType<PartySelf>();
+        composition.Context!.HealthCareFacility.ShouldBeNull();
+        PartyIssues(result).Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.UnsupportedConstruct], InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenAContainedPerformer_WhenConverted_ThenItHasNoIdentityOutsideTheSourceAndIsNotMapped()
+    {
+        var result = Run(Bundle("""{"reference":"#org"}""", string.Empty, observationExtra: ""","contained":[{"resourceType":"Organization","id":"org"}]"""));
+
+        InboundHarness.Value(result).Composer.ShouldBeOfType<PartySelf>();
+        PartyIssues(result).Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.UnsupportedConstruct], InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenTwoPerformersNamingDifferentParties_WhenConverted_ThenTheFirstIsKeptAndTheSecondIsAConflict()
+    {
+        const string second = """,{"fullUrl":"http://example.org/fhir/Organization/other","resource":{"resourceType":"Organization","id":"other"}}""";
+
+        var result = Run(Bundle("""{"reference":"Organization/lab"},{"reference":"Organization/other"}""", Organization + second));
+
+        var composition = InboundHarness.Value(result);
+        ShouldReferTo(composition.Composer, "Organization/lab");
+        ShouldReferTo(composition.Context!.HealthCareFacility, "Organization/lab");
+        PartyIssues(result).Select(issue => (issue.Code, issue.OpenEhrPath)).ShouldBe(
+            [(FhirConnectIssueCodes.OpenEhrConflict, "/composer"), (FhirConnectIssueCodes.OpenEhrConflict, "/context/health_care_facility")], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void GivenTwoPerformersSpellingTheSamePartyDifferently_WhenConverted_ThenTheyAgreeWithoutAConflict()
+    {
+        // The party is named by the resolved resource's type and id, so two spellings of one local resource are one party.
+        var result = Run(Bundle("""{"reference":"Organization/lab"},{"reference":"http://example.org/fhir/Organization/lab"}"""));
+
+        ShouldReferTo(InboundHarness.Value(result).Composer, "Organization/lab");
+        PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenAPerformerEntryWithoutAnId_WhenConverted_ThenThePartyIsNamedByItsFullUrl()
+    {
+        const string anonymous = """,{"fullUrl":"urn:uuid:7f2d8a64-1c4b-4f0e-9a51-3b6c2d9e8f10","resource":{"resourceType":"Organization"}}""";
+
+        var result = Run(Bundle("""{"reference":"urn:uuid:7f2d8a64-1c4b-4f0e-9a51-3b6c2d9e8f10"}""", anonymous));
+
+        ShouldReferTo(InboundHarness.Value(result).Composer, "urn:uuid:7f2d8a64-1c4b-4f0e-9a51-3b6c2d9e8f10");
+        PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenACallerFacility_WhenAPerformerResolves_ThenTheMappedFacilityWins()
+    {
+        var caller = new PartyIdentified { Name = "Caller clinic" };
+
+        var result = Run(Bundle("""{"reference":"Organization/lab"}"""), InboundHarness.Context(InboundTemplate.TemplateId) with { HealthCareFacility = caller });
+
+        ShouldReferTo(InboundHarness.Value(result).Context!.HealthCareFacility, "Organization/lab");
+    }
+
+    [Fact]
+    public void GivenACallerFacility_WhenThePerformerDoesNotResolve_ThenTheCallersFacilityStays()
+    {
+        var caller = new PartyIdentified { Name = "Caller clinic" };
+
+        var result = Run(Bundle("""{"reference":"Organization/missing"}"""), InboundHarness.Context(InboundTemplate.TemplateId) with { HealthCareFacility = caller });
+
+        InboundHarness.Value(result).Context!.HealthCareFacility.ShouldBeOfType<PartyIdentified>().Name.ShouldBe("Caller clinic");
+    }
+
+    [Fact]
+    public void GivenAPerformerPartyWithAnUncarriedSecurityLabel_WhenConverted_ThenThePartyIsWithheldAndTheCallersComposerStays()
+    {
+        const string labelled = """
+            ,{"fullUrl":"http://example.org/fhir/Organization/lab","resource":{"resourceType":"Organization","id":"lab",
+              "meta":{"security":[{"system":"http://terminology.hl7.org/CodeSystem/v3-Confidentiality","code":"R"}]}}}
+            """;
+
+        var result = Run(Bundle("""{"reference":"Organization/lab"}""", labelled));
+
+        var composition = InboundHarness.Value(result);
+        composition.Composer.ShouldBeOfType<PartySelf>();
+        composition.Context!.HealthCareFacility.ShouldBeNull();
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld && issue.FhirPath == "Bundle.entry[1].resource", InboundHarness.Describe(result));
+    }
+}

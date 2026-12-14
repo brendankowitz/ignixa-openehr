@@ -141,12 +141,13 @@ public class ToOpenEhrValueTests
     }
 
     [Fact]
-    public void GivenAPartyTarget_WhenConverted_ThenTheCallersValueIsKeptAndTheMappingIsReported()
+    public void GivenAPartyTargetWithoutALiteralReference_WhenConverted_ThenTheCallersValueIsKeptAndTheReferenceIsReported()
     {
+        // The party adapter (ToOpenEhrPartyTests) needs a reference resolved within the source; a display names nothing.
         var result = RunLeaf("$resource.performer", "$composition/composer", extra: ""","performer":[{"display":"SECRET-name"}]""");
 
         InboundHarness.Value(result).Composer.ShouldBeOfType<PartySelf>();
-        LeafIssues(result).ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.UnsupportedConstruct);
+        LeafIssues(result).ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.UnresolvedReference);
         InboundHarness.ShouldNotDisclose(result, "SECRET");
     }
 

@@ -37,6 +37,12 @@ internal sealed partial class ToOpenEhrRun
             return;
         }
 
+        if (target.Managed is ManagedContextField.Composer or ManagedContextField.HealthCareFacility)
+        {
+            WriteParty(target, match, frame, origin);
+            return;
+        }
+
         if (ValueLeaf(target, origin, out var notAValue) is not { } leaf)
         {
             if (notAValue is not null && isLeaf)
@@ -130,7 +136,7 @@ internal sealed partial class ToOpenEhrRun
 
     /// <summary>
     /// The leaf a value for <paramref name="target"/> is written to: the target itself when it is a leaf or a
-    /// construction-context field (a party is not converted in v0.1, so the caller's stays), an ELEMENT's <c>value</c>,
+    /// construction-context field (a party only through <c>WriteParty</c>, never as a constant or manual value), an ELEMENT's <c>value</c>,
     /// or a point event's <c>time</c>. Null otherwise; <paramref name="notAValue"/> then says why, unless resolving the
     /// member was itself reported.
     /// </summary>
@@ -140,7 +146,7 @@ internal sealed partial class ToOpenEhrRun
         switch (target.Kind)
         {
             case OpenEhrTargetKind.Managed when target.Managed is ManagedContextField.Composer or ManagedContextField.HealthCareFacility:
-                notAValue = "a party is not converted from FHIR in v0.1 (the caller's construction context supplies it)";
+                notAValue = "a party is converted only from a FHIR Reference resolved within the source, not from a constant or a manual item";
                 return null;
             case OpenEhrTargetKind.Leaf or OpenEhrTargetKind.Managed:
                 return target;
