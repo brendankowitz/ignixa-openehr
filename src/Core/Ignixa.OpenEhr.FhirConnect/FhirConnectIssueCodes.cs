@@ -62,7 +62,10 @@ public static class FhirConnectIssueCodes
     /// <summary>A file of a loaded directory could not be opened or read (removed, locked or inaccessible after listing).</summary>
     public const string FileUnreadable = "file-unreadable";
 
-    /// <summary>A template id is mapped by more than one root context, so none is chosen.</summary>
+    /// <summary>
+    /// A template id is mapped by more than one root context, or (FHIR → openEHR) the engine was given more than one
+    /// operational template with it, so none is chosen.
+    /// </summary>
     public const string AmbiguousTemplate = "ambiguous-template";
 
     /// <summary>A FHIR path to write, or a FHIRPath read of the FHIR → openEHR direction, is malformed or uses a construct the writer or the read dialect does not support (functions other than those supported, indexers, operators, variables).</summary>
@@ -83,15 +86,21 @@ public static class FhirConnectIssueCodes
     /// <summary>
     /// A security label could not be written or preserved, or a Bundle's identity claims could not be checked in full.
     /// The resource (or the whole Bundle) cannot be emitted; fidelity is Unmapped. FHIR → openEHR: a source resource (or
-    /// one it contains, or one it is part of) carries a security label, which a composition cannot carry, so none of its
-    /// content is converted.
+    /// one it contains, or one it is part of) carries a security label that <see cref="ToOpenEhrSettings.CarriedSecurityLabels"/>
+    /// does not list (by default, any label), so none of its content is converted.
     /// </summary>
     public const string ResourceWithheld = "resource-withheld";
 
-    /// <summary>Fatal: no root context maps the template id given to the engine.</summary>
+    /// <summary>
+    /// Fatal: no root context maps the template id given to the engine; FHIR → openEHR also when the engine was given no
+    /// operational template with that id.
+    /// </summary>
     public const string TemplateNotFound = "template-not-found";
 
-    /// <summary>Fatal: the conversion options request a FHIR version other than R4.</summary>
+    /// <summary>
+    /// Fatal: openEHR → FHIR conversion options request a FHIR version other than R4, or a FHIR → openEHR source is not
+    /// tagged R4 (an untagged source included).
+    /// </summary>
     public const string UnsupportedFhirVersion = "unsupported-fhir-version";
 
     /// <summary>
@@ -122,12 +131,11 @@ public static class FhirConnectIssueCodes
     /// FHIR → openEHR: a value converted from FHIR carried an optional RM member that the selected template constraint
     /// does not declare and the composition builder would refuse (for example a <c>DV_QUANTITY</c>'s
     /// <c>units_system</c> or <c>units_display_name</c>, a <c>DV_TEXT</c>'s <c>formatting</c>, a
-    /// <c>DV_CODED_TEXT</c>'s <c>mappings</c>). The member is dropped before staging and the rest of the value is kept;
-    /// one issue per dropped member, at its openEHR path, reported only when the value is in the returned composition;
-    /// fidelity Lossy (DECISION p11-value-projection). A member whose loss would change what the value asserts (a
-    /// comparator, a normal range, an
-    /// accuracy, an interval bound, multimedia content, a text's language) is never dropped: the value is refused with
-    /// <see cref="TemplateConstraint"/> at that member instead.
+    /// <c>DV_CODED_TEXT</c>'s <c>mappings</c>). The member is dropped before staging and the rest of the value is kept:
+    /// one issue per dropped member, at its openEHR path, only when the value is in the returned composition; fidelity
+    /// Lossy (DECISION p11-value-projection). A member whose loss would change what the value asserts (a comparator, a
+    /// normal range, an accuracy, an interval bound, multimedia content, a text's language) is never dropped: the value
+    /// is refused with <see cref="TemplateConstraint"/> at that member instead.
     /// </summary>
     public const string UndeclaredMember = "undeclared-member";
 
