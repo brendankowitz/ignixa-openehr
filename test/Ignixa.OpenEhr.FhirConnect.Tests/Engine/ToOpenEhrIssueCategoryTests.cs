@@ -122,6 +122,21 @@ public class ToOpenEhrIssueCategoryTests
         Categorized(result).ShouldBe([(FhirConnectIssueCodes.TemplateNotFound, FhirConnectIssueCategory.Unclassified)]);
     }
 
+    [Fact]
+    public void GivenATemplateMappedByTwoRootContexts_WhenMappedToFhir_ThenItsAmbiguityIsConfigurationAsAtLoad()
+    {
+        // The one exception to Unclassified in openEHR → FHIR: the issue is built at the loaded root contexts' positions,
+        // as a load issue is, and says nothing about the composition.
+        var repository = EngineHarness.Load(
+            EngineHarness.MapModel("start", EngineHarness.ObservationArchetype, "Observation", string.Empty),
+            EngineHarness.Context("start", ["start"], name: "T1", templateId: "T"),
+            EngineHarness.Context("start", ["start"], name: "T2", templateId: "T"));
+
+        var result = EngineHarness.Run(repository, EngineHarness.TestComposition());
+
+        Categorized(result).ShouldBe([(FhirConnectIssueCodes.AmbiguousTemplate, FhirConnectIssueCategory.Configuration)]);
+    }
+
     private static (string Code, FhirConnectIssueCategory Category)[] Categorized<T>(FhirConnectResult<T> result)
         where T : class => [.. result.Issues.Select(issue => (issue.Code, issue.Category))];
 }

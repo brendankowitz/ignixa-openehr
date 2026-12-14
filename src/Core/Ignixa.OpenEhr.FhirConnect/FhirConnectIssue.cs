@@ -47,7 +47,9 @@ public sealed record FhirConnectIssue(
     /// load issue is <see cref="FhirConnectIssueCategory.Configuration"/>, and every FHIR → openEHR issue is classified
     /// where it is reported, so a configuration diagnostic (a target the template never declares, a misspelt path) is never
     /// mistaken for lost data even though both can make the result <see cref="Fidelity.Unmapped"/>. openEHR → FHIR issues
-    /// are <see cref="FhirConnectIssueCategory.Unclassified"/> in v0.1.
+    /// are <see cref="FhirConnectIssueCategory.Unclassified"/> in v0.1, except <see cref="FhirConnectIssueCodes.AmbiguousTemplate"/>,
+    /// which is built at the loaded root contexts' positions as a load issue is, and is
+    /// <see cref="FhirConnectIssueCategory.Configuration"/> in both directions.
     /// </summary>
     public FhirConnectIssueCategory Category { get; init; }
 }

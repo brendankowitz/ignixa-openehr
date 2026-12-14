@@ -457,7 +457,7 @@ The result's fidelity is the aggregate of every issue, so a conversion whose onl
 | `Configuration` | The mappings, the operational template or the call's own arguments: every load issue, the call's fatals, and every mapping, target or constant no source can satisfy (D3: a target the template does not declare, a misspelt path, a construct v0.1 does not execute, a read outside the dialect). It is reported for any source that reaches the mapping and says nothing about the source's content. |
 | `SourceData` | The supplied source: content not carried (uncovered, refused, conflicting, unresolved, withheld for a label, not admitted as R4) or carried with a loss, and a composition built from it that the builder or template validation rejects. |
 | `Limit` | A per-call bound stopped a read, the plan or the issue list. |
-| `Unclassified` | openEHR → FHIR issues (`ToFhir`) in v0.1 only. |
+| `Unclassified` | openEHR → FHIR issues (`ToFhir`) in v0.1 only, with one exception: `ambiguous-template` is `Configuration` in both directions, because it is built at the loaded root contexts' positions as a load issue is and says nothing about the composition. |
 
 A source value is never lost behind a configuration diagnostic alone: a target refused before its source is read (an absent or unwritable target, an `INTERVAL_EVENT`) leaves the source content unconsumed, so it is also reported as `unmapped-source` (`SourceData`), and a typed party mapping, which consumes its Reference before refusing it, is followed by the party fallback (`SourceData`). The codes take these categories:
 
@@ -737,7 +737,7 @@ Every follow-up recorded while building both engines, with its owner. None block
 | F113 (F-11.8a) | Tern | The ELEMENT null invariants (value, `null_flavour`, `null_reason`) belong in Paths or the RM, not only in the plan's preflight. |
 | F114 (F-11.8b) | Tern | Branch-specific template validation of multi-alternative `EVENT_CONTEXT`; until then predicated `/context[…]` writes are refused (`unsupported-constraint`). |
 | F125 | Merlin | C-DT: a bare FHIR `code` into `DV_CODED_TEXT` without a terminology id, and `Identifier` into `DV_TEXT`. |
-| F130 (F-11.10a) | Done; residual | Issue categories (see Issue categories). Residual: openEHR → FHIR issues are `Unclassified` in v0.1. |
+| F130 (F-11.10a) | Done; residual | Issue categories (see Issue categories). Residual: openEHR → FHIR issues are `Unclassified` in v0.1, except `ambiguous-template` (`Configuration` in both directions). |
 | F131 (F-11.9a) | FhirConnect | The read dialect rejects `Resource` and `DomainResource` before checking their base-declared members, so `contained.id` over an empty `contained` reports `fhir-schema`: it fails safe but suppresses a valid absence. |
 | F132 (F-11.9b) | FhirConnect | A misspelt selector is reported and blocks dispatch at run time; diagnosing selector typos at load is open. |
 | F133 (F-11.9c) | Tern | The caller's `ConstructionContext` values are not shape-checked anywhere (only measured, see Plan limits). |

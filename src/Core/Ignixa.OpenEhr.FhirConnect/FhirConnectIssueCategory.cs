@@ -13,7 +13,10 @@ namespace Ignixa.OpenEhr.FhirConnect;
 /// </summary>
 public enum FhirConnectIssueCategory
 {
-    /// <summary>Not classified: the issues of the openEHR → FHIR direction (<see cref="FhirConnectEngine.ToFhir"/>) in v0.1.</summary>
+    /// <summary>
+    /// Not classified: the issues of the openEHR → FHIR direction (<see cref="FhirConnectEngine.ToFhir"/>) in v0.1, except
+    /// <see cref="FhirConnectIssueCodes.AmbiguousTemplate"/>, which is <see cref="Configuration"/> in both directions.
+    /// </summary>
     Unclassified = 0,
 
     /// <summary>
