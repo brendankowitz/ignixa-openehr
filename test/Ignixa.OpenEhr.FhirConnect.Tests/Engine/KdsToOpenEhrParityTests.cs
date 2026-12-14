@@ -115,6 +115,25 @@ public class KdsToOpenEhrParityTests
         KdsToOpenEhrParityExceptions.Families.ShouldBe(["N1", "N2", "N3", "N4"]);
     }
 
+    [Fact]
+    public void GivenAnN4Exception_WhenTheReportedPayloadHasItsMembersReordered_ThenItStillMatchesButAChangedValueOrAJsonNullDoesNot()
+    {
+        var n4 = KdsToOpenEhrParityExceptions.Approved.First(exception => exception.Family == KdsToOpenEhrParityExceptions.N4 && exception.Patient == 1);
+        var payload = JsonNode.Parse(n4.Expected)!.AsObject();
+        var reordered = new JsonObject();
+        foreach (var (name, value) in payload.Reverse())
+        {
+            reordered[name] = value!.DeepClone();
+        }
+
+        reordered.ToJsonString().ShouldNotBe(n4.Expected, "the fixture must change the member order");
+        n4.Matches(1, new JsonDifference(n4.Pointer, reordered.ToJsonString(), null)).ShouldBeTrue();
+        n4.Matches(1, new JsonDifference(n4.Pointer, n4.Expected.Replace("at0062", "at0063", StringComparison.Ordinal), null)).ShouldBeFalse();
+        n4.Matches(1, new JsonDifference(n4.Pointer, n4.Expected, "null")).ShouldBeFalse("a JSON null is not an absent node");
+        n4.Matches(2, new JsonDifference(n4.Pointer, n4.Expected, null)).ShouldBeFalse("the patient is part of the identity");
+        n4.Matches(1, new JsonDifference(n4.Pointer + "/0", n4.Expected, null)).ShouldBeFalse("the pointer is exact");
+    }
+
     [Theory]
     [MemberData(nameof(Patients))]
     public void GivenAKdsInput_WhenMappingToOpenEhr_ThenEachAnalyteClusterIsItsOwnObservationInResultOrder(int patient)
