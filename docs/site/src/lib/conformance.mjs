@@ -7,6 +7,7 @@
 
 const SUPPORTED_SCHEMA_VERSION = '1.0';
 const REPO_BLOB_URL = 'https://github.com/brendankowitz/ignixa-openehr/blob/main/';
+const REPO_TREE_URL = 'https://github.com/brendankowitz/ignixa-openehr/tree/main/';
 
 /** Test outcomes, mapped to the summary key that counts them. */
 const OUTCOME_KEYS = Object.freeze({ pass: 'passed', fail: 'failed', 'named-exception': 'namedExceptions', skip: 'skipped' });
@@ -246,12 +247,17 @@ const isRepoRelativePosixPath = (path) =>
   !path.startsWith('/') && !path.includes('\\') && !path.includes(':') && path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 
 /**
- * The GitHub blob URL of a repository-relative path, each segment percent-encoded, or null when a segment cannot be
- * encoded (a lone surrogate, which JSON can escape and named_exceptions.py accepts): the path is then shown as text.
+ * The GitHub blob URL of a tracked file, or tree URL of a tracked directory, each path segment percent-encoded. Null
+ * when git does not track the path, or when a segment cannot be encoded (a lone surrogate, which JSON can escape and
+ * named_exceptions.py accepts): the text is then shown without a link.
+ * @param {string} path repository-relative, POSIX
+ * @param {(path: string) => 'file' | 'directory' | undefined} isTracked what git tracks at `path`
  */
-const blobHref = (path) => {
+const repoHref = (path, isTracked) => {
+  const kind = isTracked(path);
+  if (kind === undefined) return null;
   try {
-    return `${REPO_BLOB_URL}${path.split('/').map(encodeURIComponent).join('/')}`;
+    return `${kind === 'directory' ? REPO_TREE_URL : REPO_BLOB_URL}${path.split('/').map(encodeURIComponent).join('/')}`;
   } catch (error) {
     if (error instanceof URIError) return null;
     throw error;
@@ -270,12 +276,13 @@ function readEvidence(value, where) {
 }
 
 /**
- * Where a validated evidence path links to, or null when it is shown as text. Any `#` or `?` is part of a file name
- * and is percent-encoded in the link.
+ * Where a validated evidence path links to: its GitHub blob when git tracks it, otherwise null and it is shown as text.
+ * Any `#` or `?` is part of a file name and is percent-encoded in the link.
  * @param {string} path a path readEvidence accepted
+ * @param {{ isTracked: (path: string) => 'file' | 'directory' | undefined }} tracking what git tracks, per repository-relative path
  * @returns {string | null}
  */
-export const evidenceHref = (path) => blobHref(path);
+export const evidenceHref = (path, { isTracked }) => repoHref(path, isTracked);
 
 // Characters that make a reference prose rather than a link: whitespace and control characters.
 const NOT_IN_LINK = /[\s\x00-\x1f\x7f]/;
@@ -283,14 +290,16 @@ const NOT_IN_LINK = /[\s\x00-\x1f\x7f]/;
 /**
  * Where a named exception's reference links to, or null when it is shown as text. named_exceptions.py accepts any
  * non-blank reference; only two shapes become links:
- * - a repository path such as `docs/adr/x.md#anchor` (repository-relative POSIX, at least two segments so a bare word
- *   stays prose, no `?`), linked to its GitHub blob with each segment percent-encoded and the `#anchor` kept;
+ * - a repository path, decided by git and not by its shape: the part before any `#anchor` names a tracked file (GitHub
+ *   blob) or a tracked directory (GitHub tree), each segment percent-encoded and the `#anchor` kept. A bare word such
+ *   as `TBD` therefore stays text, and `README.md` links because it is tracked;
  * - an http(s) URL with a host and no userinfo (not even an empty one), as the URL parser serializes it.
  * The whole reference must be the link: anything with whitespace, such as a URL followed by a note, is text.
  * @param {string} reference a validated, non-blank reference
+ * @param {{ isTracked: (path: string) => 'file' | 'directory' | undefined }} tracking what git tracks, per repository-relative path
  * @returns {string | null}
  */
-export function referenceHref(reference) {
+export function referenceHref(reference, { isTracked }) {
   // A lone surrogate cannot be percent-encoded, and the URL parser would silently replace it, so the text is shown as is.
   if (NOT_IN_LINK.test(reference) || !reference.isWellFormed()) return null;
   if (/^https?:\/\//i.test(reference)) {
@@ -301,9 +310,8 @@ export function referenceHref(reference) {
   }
   const anchorAt = reference.indexOf('#');
   const path = anchorAt === -1 ? reference : reference.slice(0, anchorAt);
-  if (!path.includes('/') || path.includes('?') || !isRepoRelativePosixPath(path)) return null;
-  const blob = blobHref(path);
-  return blob === null ? null : `${blob}${anchorAt === -1 ? '' : reference.slice(anchorAt)}`;
+  const href = repoHref(path, isTracked);
+  return href === null || anchorAt === -1 ? href : `${href}${reference.slice(anchorAt)}`;
 }
 
 function readAdaptation(value, where) {

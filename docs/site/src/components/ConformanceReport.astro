@@ -1,5 +1,7 @@
 ---
+import path from 'node:path';
 import { Aside, Badge } from '@astrojs/starlight/components';
+import { listTrackedPaths } from '../../scripts/sync-docs.mjs';
 import { evidenceHref, parseConformanceReport, referenceHref } from '../lib/conformance.mjs';
 
 const SOURCE = 'docs/conformance-report.json';
@@ -13,6 +15,11 @@ if (typeof text !== 'string') {
 }
 // Throws, naming the field, on an unsupported or malformed report, which fails the build instead of rendering wrong numbers.
 const report = parseConformanceReport(text, SOURCE);
+
+// A reference or evidence path links to GitHub exactly when git tracks it (a file, or a directory with a tracked file
+// under it), the same set sync-docs and check-build use; an untracked path or prose is shown as text.
+const tracked = listTrackedPaths(path.resolve(process.cwd(), '..', '..'));
+const tracking = { isTracked: (path) => (tracked.files.has(path) ? 'file' : tracked.directories.has(path) ? 'directory' : undefined) };
 
 const OUTCOME_LABELS = { pass: 'pass', fail: 'fail', 'named-exception': 'named exception', skip: 'skip' };
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -255,12 +262,12 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
             <li>Reason: {exception.reason}</li>
             <li>
               Reference:{' '}
-              {referenceHref(exception.reference.text) === null ? exception.reference.text : <a href={referenceHref(exception.reference.text)}>{exception.reference.text}</a>}
+              {referenceHref(exception.reference.text, tracking) === null ? exception.reference.text : <a href={referenceHref(exception.reference.text, tracking)}>{exception.reference.text}</a>}
             </li>
             {exception.evidence !== undefined && (
               <li>
                 Evidence:{' '}
-                {evidenceHref(exception.evidence.text) === null ? exception.evidence.text : <a href={evidenceHref(exception.evidence.text)}>{exception.evidence.text}</a>}
+                {evidenceHref(exception.evidence.text, tracking) === null ? exception.evidence.text : <a href={evidenceHref(exception.evidence.text, tracking)}>{exception.evidence.text}</a>}
               </li>
             )}
             <li>Approval: {exception.approval}</li>

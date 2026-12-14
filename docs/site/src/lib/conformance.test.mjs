@@ -10,6 +10,7 @@ const LIVE_REPORT_TEXT = readFileSync(new URL('../../../conformance-report.json'
 const FIXTURE_TEXT = readFileSync(new URL('./fixtures/report.json', import.meta.url), 'utf8');
 const fixtureReport = () => JSON.parse(FIXTURE_TEXT);
 const BLOB = 'https://github.com/brendankowitz/ignixa-openehr/blob/main/';
+const TREE = 'https://github.com/brendankowitz/ignixa-openehr/tree/main/';
 
 /** The fixture report with `mutate` applied to a fresh copy. */
 const mutated = (mutate) => {
@@ -88,16 +89,16 @@ describe('summarizeReport on the fixture report', () => {
     assert.deepEqual(ne002, { text: 'src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification' });
     assert.deepEqual(ne005, { text: 'test/conformance/evidence/ne-005-not-run.json' });
     assert.deepEqual(ne003, { text: 'https://specifications.openehr.org/releases/ITS-REST/latest/definition.html' });
-    assert.equal(referenceHref(ne002.text), `${BLOB}${ne002.text}`);
-    assert.equal(evidenceHref(ne005.text), `${BLOB}${ne005.text}`);
-    assert.equal(referenceHref(ne003.text), ne003.text);
+    assert.equal(referenceHref(ne002.text, { isTracked: TRACKED }), `${BLOB}${ne002.text}`);
+    assert.equal(evidenceHref(ne005.text, { isTracked: TRACKED }), `${BLOB}${ne005.text}`);
+    assert.equal(referenceHref(ne003.text, { isTracked: noGit }), ne003.text);
   });
 
   it('keeps a reference that is neither a repo path nor an http(s) URL as text without a link', () => {
     const reference = 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)';
     const ne003 = summarizeReport(mutated((r) => (r.namedExceptions[2].reference = reference))).exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-003');
     assert.deepEqual(ne003.reference, { text: reference });
-    assert.equal(referenceHref(reference), null);
+    assert.equal(referenceHref(reference, { isTracked: TRACKED }), null);
   });
 
   it('describes the run configuration as rows', () => {
@@ -743,7 +744,7 @@ describe('summarizeReport validates named exceptions as named_exceptions.py does
     for (const reference of ['ADR 2612, Appendix B', 'TBD', 'ftp://example.com/x', 'https://user:secret@example.com/x', '../outside.md']) {
       const exception = accepts((r) => (r.namedExceptions[1].reference = reference)).find((e) => e.id === 'NE-002');
       assert.deepEqual(exception.reference, { text: reference }, reference);
-      assert.equal(referenceHref(reference), null, reference);
+      assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, reference);
     }
   });
 
@@ -753,7 +754,7 @@ describe('summarizeReport validates named exceptions as named_exceptions.py does
     for (const reference of ['\ud800', 'docs/\ud800/x.md', 'docs/x.md#\udc00']) {
       const exception = accepts((r) => (r.namedExceptions[1].reference = reference)).find((e) => e.id === 'NE-002');
       assert.deepEqual(exception.reference, { text: reference });
-      assert.equal(referenceHref(reference), null);
+      assert.equal(referenceHref(reference, { isTracked: () => 'file' }), null);
     }
   });
 
@@ -785,53 +786,101 @@ describe('summarizeReport validates named exceptions as named_exceptions.py does
     it('accepts anything else, linking to its blob with each segment percent-encoded', () => {
       assert.deepEqual(evidenceOf('.json'), { text: '.json' });
       assert.deepEqual(evidenceOf('test/a b/#c?.json'), { text: 'test/a b/#c?.json' });
-      assert.equal(evidenceHref('.json'), `${BLOB}.json`);
-      assert.equal(evidenceHref('test/a b/#c?.json'), `${BLOB}test/a%20b/%23c%3F.json`);
+      assert.equal(evidenceHref('.json', { isTracked: trackedPaths('.json') }), `${BLOB}.json`);
+      assert.equal(evidenceHref('test/a b/#c?.json', { isTracked: trackedPaths('test/a b/#c?.json') }), `${BLOB}test/a%20b/%23c%3F.json`);
     });
     it('accepts a path with an escaped lone surrogate, which Python accepts, and shows it as text instead of throwing', () => {
       assert.deepEqual(evidenceOf('test/\ud800.json'), { text: 'test/\ud800.json' });
-      assert.equal(evidenceHref('test/\ud800.json'), null);
+      assert.equal(evidenceHref('test/\ud800.json', { isTracked: () => 'file' }), null);
     });
   });
 });
 
+// The predicate ConformanceReport.astro builds from git ls-files: 'file', 'directory' or undefined for a repo-relative path.
+const trackedPaths = (...files) => {
+  const directories = new Set();
+  for (const file of files) for (let dir = file.split('/').slice(0, -1); dir.length > 0; dir.pop()) directories.add(dir.join('/'));
+  return (path) => (files.includes(path) ? 'file' : directories.has(path) ? 'directory' : undefined);
+};
+const TRACKED = trackedPaths(
+  'README.md',
+  'docs/adr/x.md',
+  'docs/a%b/c.md',
+  'src/Application/Ignixa.OpenEhr.Api/README.md',
+  'test/conformance/evidence/ne-005-not-run.json',
+);
+const noGit = () => assert.fail('a URL must not be looked up in git');
+
 describe('referenceHref', () => {
-  it('links a repository path to its GitHub blob, percent-encoding each segment and keeping the #anchor', () => {
-    assert.equal(referenceHref('docs/adr/x.md'), `${BLOB}docs/adr/x.md`);
-    assert.equal(referenceHref('src/Application/Ignixa.OpenEhr.Api/README.md#contributions'), `${BLOB}src/Application/Ignixa.OpenEhr.Api/README.md#contributions`);
-    assert.equal(referenceHref('docs/a%b/c.md'), `${BLOB}docs/a%25b/c.md`);
+  it('links a tracked file to its GitHub blob, percent-encoding each segment and keeping the #anchor', () => {
+    assert.equal(referenceHref('docs/adr/x.md', { isTracked: TRACKED }), `${BLOB}docs/adr/x.md`);
+    assert.equal(referenceHref('src/Application/Ignixa.OpenEhr.Api/README.md#contributions', { isTracked: TRACKED }), `${BLOB}src/Application/Ignixa.OpenEhr.Api/README.md#contributions`);
+    assert.equal(referenceHref('docs/a%b/c.md', { isTracked: TRACKED }), `${BLOB}docs/a%25b/c.md`);
   });
 
-  it('gives no link for a path that is not repository-relative POSIX, or a bare word', () => {
-    for (const reference of ['/abs/x.md', '../x.md', 'docs/../x.md', 'docs/./x.md', 'docs//x.md', 'docs\\x.md', 'C:/x.md', 'docs/x.md?q=1', 'docs/a b.md', 'docs/x.md#a b', 'README.md', 'TBD']) {
-      assert.equal(referenceHref(reference), null, reference);
+  it('links a tracked file at the repository root', () => {
+    assert.equal(referenceHref('README.md', { isTracked: TRACKED }), `${BLOB}README.md`);
+    assert.equal(referenceHref('README.md#build', { isTracked: TRACKED }), `${BLOB}README.md#build`);
+  });
+
+  it('links a tracked directory to its GitHub tree', () => {
+    assert.equal(referenceHref('docs/adr', { isTracked: TRACKED }), `${TREE}docs/adr`);
+    assert.equal(referenceHref('docs/adr#index', { isTracked: TRACKED }), `${TREE}docs/adr#index`);
+  });
+
+  it('gives no link for a path git does not track, or for prose', () => {
+    for (const reference of ['foo.md', 'docs/missing.md', 'docs/adr/x.md/', 'docs/adr/X.md', 'TBD', 'ADR 2612, Appendix B', '/abs/x.md', '../x.md', 'docs/../README.md', 'docs\\x.md', 'C:/x.md', 'docs/x.md?q=1', 'docs/x.md#a b']) {
+      assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, reference);
     }
   });
 
-  it('links an http(s) URL with a host and no userinfo, as the URL parser serializes it', () => {
-    assert.equal(referenceHref('https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html'), 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html');
-    assert.equal(referenceHref('http://example.com'), 'http://example.com/');
-    assert.equal(referenceHref('HTTPS://Example.COM/a#Frag'), 'https://example.com/a#Frag');
+  it('gives no link, without throwing, for a reference with a lone surrogate, even if git were to track it', () => {
+    const tracksAnything = () => 'file';
+    for (const reference of ['\ud800', 'docs/\ud800/x.md', 'docs/x.md#\udc00']) {
+      assert.equal(referenceHref(reference, { isTracked: tracksAnything }), null);
+    }
+  });
+
+  it('links an http(s) URL with a host and no userinfo, as the URL parser serializes it, without asking git', () => {
+    assert.equal(referenceHref('https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html', { isTracked: noGit }), 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html');
+    assert.equal(referenceHref('http://example.com', { isTracked: noGit }), 'http://example.com/');
+    assert.equal(referenceHref('HTTPS://Example.COM/a#Frag', { isTracked: noGit }), 'https://example.com/a#Frag');
   });
 
   it('gives no link for a URL with userinfo, even empty or hidden behind a backslash', () => {
     for (const reference of ['https://user:secret@example.com/x', 'https://token@example.com/', 'https://@example.com/', 'https://:@example.com/', 'https://example.com\\@evil.example/', 'http://a@b@example.com/']) {
-      assert.equal(referenceHref(reference), null, reference);
+      assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, reference);
     }
   });
 
   it('gives no link for a URL without a host, an invalid URL, or one followed by prose', () => {
     for (const reference of ['https://', 'https:///x', 'https:x', 'https://exa mple.com/', 'https://example.org:99999/x', 'https://example.com/x (note)', 'https://example.com/x\n']) {
-      assert.equal(referenceHref(reference), null, JSON.stringify(reference));
+      assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, JSON.stringify(reference));
     }
   });
 
   it('gives no link for another scheme or for prose', () => {
     for (const reference of ['ftp://example.com/x', 'javascript:alert(1)', 'mailto:a@example.com', 'ADR 2612, Appendix B', 'see https://example.com']) {
-      assert.equal(referenceHref(reference), null, reference);
+      assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, reference);
     }
   });
 });
+
+describe('evidenceHref', () => {
+  it('links a tracked evidence file to its blob, and shows an untracked one as text', () => {
+    assert.equal(evidenceHref('test/conformance/evidence/ne-005-not-run.json', { isTracked: TRACKED }), `${BLOB}test/conformance/evidence/ne-005-not-run.json`);
+    assert.equal(evidenceHref('test/conformance/evidence/missing.json', { isTracked: TRACKED }), null);
+  });
+
+  it('percent-encodes a # or ? in a tracked file name', () => {
+    assert.equal(evidenceHref('test/a b/#c?.json', { isTracked: trackedPaths('test/a b/#c?.json') }), `${BLOB}test/a%20b/%23c%3F.json`);
+  });
+
+  it('shows a lone surrogate path as text, without throwing', () => {
+    assert.equal(evidenceHref('test/\ud800.json', { isTracked: () => 'file' }), null);
+  });
+});
+
 
 describe('summarizeReport flags, without failing,', () => {
   // runner.py (execute) exits 1 when report.py (has_pending_exceptions) finds a proposed exception, even with no failed
