@@ -90,6 +90,11 @@ internal sealed partial class BundleSourceIndex
             {
                 resource.ServiceBase = serviceBase;
                 resource.FullUrl = entry.FullUrl;
+                if (serviceBase is not null && entry.FullUrl is { } restUrl)
+                {
+                    // Slice the supplied spelling before Type/id; System.Uri has already normalized the lookup base.
+                    resource.RawServiceBase = restUrl[..(restUrl.LastIndexOf('/', restUrl.LastIndexOf('/') - 1) + 1)];
+                }
             }
         }
 

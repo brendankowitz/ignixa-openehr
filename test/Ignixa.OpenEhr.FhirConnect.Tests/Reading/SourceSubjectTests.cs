@@ -815,6 +815,23 @@ public class SourceSubjectTests
         source.Issues.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("http://a.example/fhir/", "http://b.example/fhir/")]
+    [InlineData("http://a.example/%7E/", "http://a.example/~/")]
+    public void GivenIdenticalEscapedRelativeSubjectsInDifferentRawRestBases_WhenRead_ThenOneSubjectIsNotEstablished(string first, string second)
+    {
+        var source = SourceFixture.Read($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"{{{{first}}}}Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"A"}]}},
+              {"fullUrl":"{{{{second}}}}Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"B"}]}},
+              {"fullUrl":"{{{{first}}}}Observation/a","resource":{"resourceType":"Observation","id":"a","subject":{"reference":"Patient/%70"}}},
+              {"fullUrl":"{{{{second}}}}Observation/b","resource":{"resourceType":"Observation","id":"b","subject":{"reference":"Patient/%70"}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
     // An Observation whose subject is the literal, beside one naming its own contained Patient c.
     private static string BesideContained(string literal, string identifier = "") =>
         "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["

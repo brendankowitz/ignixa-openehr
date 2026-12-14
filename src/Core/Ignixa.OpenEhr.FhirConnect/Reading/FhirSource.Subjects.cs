@@ -266,7 +266,7 @@ internal sealed partial class FhirSource
             if (reference["reference"] is JsonValue literal)
             {
                 var text = literal.GetValue<string>();
-                if (!source._work.TrySpend(1 + ((text.Length + (resource.ServiceBase?.Length ?? 0)) / 1024)))
+                if (!source._work.TrySpend(1 + ((text.Length + Math.Max(resource.ServiceBase?.Length ?? 0, resource.RawServiceBase?.Length ?? 0)) / 1024)))
                 {
                     return null; // Charge before lookup, hashing or normalization, the REST base it is looked up in included.
                 }
@@ -274,10 +274,12 @@ internal sealed partial class FhirSource
                 // One literal in one lookup scope (the one the reference index caches by) always names the same thing, so
                 // it is looked up once however many subjects repeat it: a single patient named thousands of times does not
                 // spend the call's reference resolutions. Distinct literals are each looked up.
-                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, resource.ServiceBase, text);
+                var opaque = !text.StartsWith('#') && Unidentifiable(text);
+                var scopeBase = opaque && !UriIdentity.HasScheme(text) ? resource.RawServiceBase : resource.ServiceBase;
+                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, scopeBase, text);
                 if (!_literals.TryGetValue(key, out var named))
                 {
-                    if (LiteralFacts(resource, text) is not { } built)
+                    if (LiteralFacts(resource, text, opaque) is not { } built)
                     {
                         return null;
                     }
@@ -311,14 +313,20 @@ internal sealed partial class FhirSource
         // whether it names someone the check cannot establish, and how many facts its target added (charged again on each
         // repetition, so deduplicating lookups saves reference resolutions, not work). Null when the work budget or the reference
         // resolutions are spent, or a target is unreadable (Unreadable).
-        private (int[] Facts, bool NamesUnread, int TargetFacts)? LiteralFacts(SourceResource resource, string text)
+        private (int[] Facts, bool NamesUnread, int TargetFacts)? LiteralFacts(SourceResource resource, string text, bool opaque)
         {
             // A literal the check cannot identify without decoding it, or a search form other than the one it reads, is
             // known by its own text in its namespace and names someone the check cannot establish (DECISION p11 R11e (o)).
-            if (!text.StartsWith('#') && Unidentifiable(text))
+            if (opaque)
             {
                 HashSet<int> own = [];
-                return Add(own, "text:" + NamespaceOf(resource), text) ? ([.. own], true, 0) : null;
+                var scope = "text:" + NamespaceOf(resource);
+                if (!UriIdentity.HasScheme(text) && resource.RawServiceBase is { } rawBase)
+                {
+                    scope += "|" + rawBase;
+                }
+
+                return Add(own, scope, text) ? ([.. own], true, 0) : null;
             }
 
             // A literal the call can no longer look up could name anyone: treating it as unresolved would keep only
@@ -362,6 +370,11 @@ internal sealed partial class FhirSource
             if (text.Contains('?', StringComparison.Ordinal))
             {
                 return text.Contains('%', StringComparison.Ordinal) || !ConditionalIdentifier().IsMatch(text);
+            }
+
+            if (!text.Contains('%', StringComparison.Ordinal))
+            {
+                return false;
             }
 
             var hash = text.IndexOf('#', StringComparison.Ordinal);
