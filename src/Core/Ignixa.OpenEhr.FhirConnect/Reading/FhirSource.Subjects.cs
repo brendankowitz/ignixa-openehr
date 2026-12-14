@@ -22,7 +22,7 @@ internal sealed partial class FhirSource
     /// kind (the same identifier system): that proves two people. Subjects with nothing comparable are not a proven conflict.
     /// </summary>
     /// <remarks>
-    /// Each lookup of a subject, a miss included, is a reference resolution of the call
+    /// Each lookup of a distinct subject literal in its lookup scope, a miss included, is a reference resolution of the call
     /// (<see cref="SourceLimits.MaxDereferences"/>); past that budget a subject cannot be known, so
     /// <see cref="SubjectCheck.TooMuchWork"/> is returned. Every
     /// distinct fact text is built and hashed once and then handled as a number, and a target's facts are built once
@@ -235,6 +235,7 @@ internal sealed partial class FhirSource
         private readonly Dictionary<string, int> _kinds = new(StringComparer.Ordinal);
         private readonly List<int> _kindOf = [];
         private readonly Dictionary<SourceResource, int[]> _targets = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<(object? Scope, string? Base, string Text), (int[] Facts, bool NamesUnread, int TargetFacts)> _literals = [];
         private int _valueOnly;
 
         public int Count => _kindOf.Count;
@@ -270,34 +271,26 @@ internal sealed partial class FhirSource
                     return null; // Charge before lookup, hashing or normalization, the REST base it is looked up in included.
                 }
 
-                // A literal the call can no longer look up could name anyone: treating it as unresolved would keep only
-                // its literal fact, which a subject that resolves is not comparable with, and hide a second person.
-                if (!source.TryDereference())
+                // One literal in one lookup scope (the one the reference index caches by) always names the same thing, so
+                // it is looked up once however many subjects repeat it: a single patient named thousands of times does not
+                // spend the call's reference resolutions. Distinct literals are each looked up.
+                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, resource.ServiceBase, text);
+                if (!_literals.TryGetValue(key, out var named))
                 {
-                    return null;
-                }
-
-                var lookup = source.Locate(resource, text);
-
-                // A literal that names a resource the source supplied but admission could not read (an entry not read, or
-                // one whose type or id cannot be read), or that names several read resources (Ambiguous), names someone
-                // the check cannot establish (see NamesUnread). A literal naming nothing in the source stays a literal
-                // fact only.
-                NamesUnread = lookup.Failure is ReferenceFailure.NotRead or ReferenceFailure.IdentityUnknown or ReferenceFailure.Ambiguous;
-                if (!AddLiteral(facts, resource, text, lookup.BundleAlias))
-                {
-                    return null;
-                }
-
-                if (lookup.Target is { } subject)
-                {
-                    if (Target(subject) is not { } known || !source._work.TrySpend(known.Length))
+                    if (LiteralFacts(resource, text) is not { } built)
                     {
                         return null;
                     }
 
-                    facts.UnionWith(known);
+                    _literals[key] = named = built;
                 }
+                else if (!source._work.TrySpend(named.TargetFacts))
+                {
+                    return null; // Merging a known target's facts costs the same work however its literal was found.
+                }
+
+                NamesUnread = named.NamesUnread;
+                facts.UnionWith(named.Facts);
             }
 
             // A subject known only by an identifier without a system is someone, but no other subject can be shown to be
@@ -314,6 +307,45 @@ internal sealed partial class FhirSource
             return sorted;
         }
 
+        // What a subject literal names, looked up once per lookup scope: its literal fact and what its target is known by,
+        // whether it names someone the check cannot establish, and how many facts its target added (charged again on each
+        // repetition, so deduplicating lookups saves reference resolutions, not work). Null when the work budget or the reference
+        // resolutions are spent, or a target is unreadable (Unreadable).
+        private (int[] Facts, bool NamesUnread, int TargetFacts)? LiteralFacts(SourceResource resource, string text)
+        {
+            // A literal the call can no longer look up could name anyone: treating it as unresolved would keep only
+            // its literal fact, which a subject that resolves is not comparable with, and hide a second person.
+            if (!source.TryDereference())
+            {
+                return null;
+            }
+
+            var lookup = source.Locate(resource, text);
+
+            // A literal that names a resource the source supplied but admission could not read (an entry not read, or
+            // one whose type or id cannot be read), or that names several read resources (Ambiguous), names someone the
+            // check cannot establish (see NamesUnread). A literal naming nothing in the source stays a literal fact only.
+            var namesUnread = lookup.Failure is ReferenceFailure.NotRead or ReferenceFailure.IdentityUnknown or ReferenceFailure.Ambiguous;
+            HashSet<int> facts = [];
+            if (!AddLiteral(facts, resource, text, lookup.BundleAlias))
+            {
+                return null;
+            }
+
+            var targetFacts = 0;
+            if (lookup.Target is { } subject)
+            {
+                if (Target(subject) is not { } known || !source._work.TrySpend(known.Length))
+                {
+                    return null;
+                }
+
+                facts.UnionWith(known);
+                targetFacts = known.Length;
+            }
+
+            return ([.. facts], namesUnread, targetFacts);
+        }
         // The identity the literal names is a fact whether or not it resolves: a lookup that finds a target adds what the
         // target is known by, and never hides a literal that another subject's literal contradicts.
         private bool AddLiteral(HashSet<int> facts, SourceResource resource, string text, string? bundleAlias)

@@ -549,10 +549,13 @@ public class SourceSubjectTests
     [InlineData(4_097, FhirConnectIssueCodes.InputLimit)]
     public void GivenSubjectRepetitionsThatSpendTheReferenceResolutions_WhenALaterSubjectNamesAnotherPatient_ThenTheSourceIsRefused(int repetitions, string code)
     {
-        // R11d: an Account names its contained Patient p again and again; an Observation names Patient/b. Below the
-        // 4,096 resolutions the two subjects conflict; once they are spent, Patient/b cannot be looked up, and a subject
-        // known only by its literal would not be comparable with p, so the source is refused as a limit instead.
-        var subjects = string.Join(",", Enumerable.Repeat("""{"reference":"#p"}""", repetitions));
+        // R11d, with distinct literals since R11e (m) looks a repeated literal up once: an Account names its contained
+        // Patient p and then distinct Patients the source does not hold, all with one MRN; an Observation names
+        // Patient/b. Below the 4,096 resolutions Patient/b conflicts with them; once they are spent, Patient/b cannot be
+        // looked up, so the source is refused as a limit instead.
+        var subjects = string.Join(",", Enumerable.Range(0, repetitions).Select(i => i == 0
+            ? """{"reference":"#p","identifier":{"system":"urn:mrn","value":"1"}}"""
+            : "{\"reference\":\"Patient/x" + i.ToString(CultureInfo.InvariantCulture) + "\",\"identifier\":{\"system\":\"urn:mrn\",\"value\":\"1\"}}"));
         var source = SourceFixture.Read("""
             {"resourceType":"Bundle","type":"collection","entry":[
               {"fullUrl":"http://x.example/fhir/Account/acc","resource":{"resourceType":"Account","id":"acc","status":"active",
@@ -569,10 +572,11 @@ public class SourceSubjectTests
     }
 
     [Fact]
-    public void GivenCachedSubjectLookupsThatSpendTheReferenceResolutions_WhenALaterSubjectNamesAContainedPatient_ThenTheSourceIsRefused()
+    public void GivenIdenticalSubjectRepetitionsBeyondTheResolutions_WhenALaterSubjectNamesAContainedPatient_ThenTheyAreComparedAndConflict()
     {
-        // Every repetition of Patient/b is a cached lookup, still charged; the Observation's #p is then not looked up.
-        var subjects = string.Join(",", Enumerable.Repeat("""{"reference":"Patient/b"}""", SourceLimits.MaxDereferences));
+        // R11e (m), replacing the R11d cached-repetition case: Patient/b repeated past the 4,096 resolutions is looked up
+        // once, so the Observation's #p is still looked up and the two patients conflict.
+        var subjects = string.Join(",", Enumerable.Repeat("""{"reference":"Patient/b"}""", SourceLimits.MaxDereferences + 1_000));
         var source = SourceFixture.Read("""
             {"resourceType":"Bundle","type":"collection","entry":[
               {"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":"b"}},
@@ -584,10 +588,45 @@ public class SourceSubjectTests
             """);
 
         source.Entries.ShouldBeEmpty();
-        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
-        source.Issues[0].Message.ShouldStartWith("the subjects of the source cannot be compared within");
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+        source.Issues[0].Message.ShouldBe("the resources of the source name more than one subject, so none of them is read");
     }
 
+    [Fact]
+    public void GivenAContainedPatientRepeatedBeyondTheResolutions_WhenALaterSubjectNamesAnotherPatient_ThenTheyAreComparedAndConflict()
+    {
+        // Kite's R11d probe past the budget: #p is looked up once, so Patient/b is still looked up.
+        var subjects = string.Join(",", Enumerable.Repeat("""{"reference":"#p"}""", SourceLimits.MaxDereferences + 1_000));
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Account/acc","resource":{"resourceType":"Account","id":"acc","status":"active",
+                "contained":[{"resourceType":"Patient","id":"p"}],"subject":[
+            """ + subjects + """
+            ]}},
+              {"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":"b"}},
+              {"fullUrl":"http://x.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","status":"final","subject":{"reference":"Patient/b"}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+    }
+
+    [Fact]
+    public void GivenASinglePatientAccountWithMoreRepetitionsThanResolutions_WhenRead_ThenItIsRead()
+    {
+        var subjects = string.Join(",", Enumerable.Repeat("""{"reference":"Patient/b"}""", SourceLimits.MaxDereferences + 1_000));
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":"b"}},
+              {"fullUrl":"http://x.example/fhir/Account/acc","resource":{"resourceType":"Account","id":"acc","status":"active","subject":[
+            """ + subjects + """
+            ]}},
+              {"fullUrl":"http://x.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","status":"final","subject":{"reference":"Patient/b"}}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(3);
+        source.Issues.ShouldBeEmpty();
+    }
     [Theory]
     [InlineData("""{"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":"b","meta":{"versionId":5}}}""")]
     [InlineData("""{"fullUrl":"http://x.example/fhir/Patient/c","resource":{"resourceType":"Patient","id":"b"}}""")]
