@@ -30,6 +30,9 @@ public class KdsToOpenEhrParityTests
     private const string Inputs = "vendor/openfhir-fixtures/kds/laborbericht/toOpenEHR/input/";
     private const string Goldens = "vendor/openfhir-fixtures/kds/laborbericht/toOpenEHR/output/";
     private const string Analyte = "openEHR-EHR-CLUSTER.laboratory_test_analyte.v1";
+    private const string EventData = "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]";
+    private const string SpecimenCluster = EventData + "/items[openEHR-EHR-CLUSTER.specimen.v1]";
+    private const string AnalyteCluster = EventData + "/items[" + Analyte + "]";
 
     private static readonly OperationalTemplate KdsTemplate = Template(KdsOpt);
     private static readonly TemplateValidationOptions LexicalOnly = new() { ValueSetMembershipPolicy = ValueSetMembershipPolicy.LexicalOnly };
@@ -173,6 +176,36 @@ public class KdsToOpenEhrParityTests
             probeId?["value"]!["id"]!.GetValue<string>().ShouldBe(specimenId, $"analyte {index} specimen id");
             (probeId is null).ShouldBe(specimenId is null, $"analyte {index} specimen id presence");
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Patients))]
+    public void GivenAKdsInput_WhenMappingToOpenEhr_ThenEachDroppedSnomedEditionVersionIsReportedAsAPositionedLossyWarning(int patient)
+    {
+        // N2 (F134): the golden carries the SNOMED edition date in terminology_id and the engine does not. The loss must stay
+        // reported, once per N2 difference, by converter path, severity and mapping and source position; no message text.
+        var issues = Map(patient).Result.Issues.Where(issue => issue.DataTypeIssue?.Path == "Coding.version").ToList();
+
+        issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.DataType && issue.Severity == FhirConnectIssueSeverity.Warning
+            && issue.DataTypeIssue!.Severity == ConversionIssueSeverity.Warning);
+        issues.Select(issue => $"{issue.MappingName}|{issue.FhirPath}|{issue.OpenEhrPath}").ShouldBe(DroppedVersionWarnings(patient), ignoreOrder: true);
+        issues.Count.ShouldBe(KdsToOpenEhrParityExceptions.Approved.Count(exception => exception.Patient == patient && exception.Family == KdsToOpenEhrParityExceptions.N2));
+    }
+
+    private static string[] DroppedVersionWarnings(int patient)
+    {
+        // Entry 3 (and 4 from patient 3) is a specimen; the analyte observations follow it.
+        static string Specimen(string mapping, int entry, string fhirTail, string node) => Warning(mapping, entry, fhirTail, SpecimenCluster, node);
+        static string Method(int entry) => Warning("testmethod", entry, "method", AnalyteCluster, "at0028");
+        static string Warning(string mapping, int entry, string fhirTail, string cluster, string node) => $"{mapping}|Bundle.entry[{entry}].resource.{fhirTail}|{cluster}/items[{node}]";
+        string[] BodySiteAndType(int entry) => [Specimen("specimenCollectionBodySite", entry, "collection.bodySite", "at0087"), Specimen("type", entry, "type", "at0029")];
+
+        return patient switch
+        {
+            1 => [Specimen("specimenCollectionMethod", 3, "collection.method", "at0007"), .. BodySiteAndType(3), .. Enumerable.Range(4, 5).Select(Method)],
+            2 => [.. BodySiteAndType(3), .. Enumerable.Range(4, 4).Select(Method)],
+            _ => [.. BodySiteAndType(3), .. BodySiteAndType(4), .. Enumerable.Range(5, 3).Select(Method)],
+        };
     }
 
     [Theory]
