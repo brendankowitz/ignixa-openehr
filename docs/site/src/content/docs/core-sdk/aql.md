@@ -6,9 +6,12 @@ description: The hand-written AQL 1.1 subset parser and its immutable AST.
 `Ignixa.OpenEhr.Aql` parses a subset of [AQL 1.1](https://specifications.openehr.org/releases/QUERY/latest/AQL.html), the
 openEHR Archetype Query Language, into an immutable, positioned AST. Contract: C-AQL@1.
 
-:::note[Parser only]
-This library parses and checks queries. It does not translate or execute them. AQL execution (`GET` and
-`POST /query/aql`, compiled to SQL over the node index) is planned for the server; see ADR 2612, decision 7.
+Full reference: [Ignixa.OpenEhr.Aql README](/ignixa-openehr/reference/aql/).
+
+:::note[Parsing here, execution in the server]
+This library parses and checks queries; it does not translate or execute them. The server executes them: the SQL
+Server data layer compiles the AST to SQL over its node index (`SqlServerAqlExecutor`), and the in-memory store executes
+no AQL. See [Execution](#execution) and the server's [AQL endpoints](/ignixa-openehr/server/rest-api/#aql-queries).
 :::
 
 ## API
@@ -81,8 +84,7 @@ AqlQuery scoped = query.From.RmType == "EHR"
 Rejected as `Unsupported`, naming the construct: `TOP`, functions other than `COUNT`/`MIN`/`MAX` (including
 `TERMINOLOGY()`), non-path columns, `VERSION` containment, `NOT CONTAINS`, multiple FROM roots, `OR` in predicates, the
 `NULL` literal, URIs in `MATCHES`, exponent notation and real literals a `decimal` cannot hold exactly. The
-[package README](https://github.com/brendankowitz/ignixa-openehr/blob/main/src/Core/Ignixa.OpenEhr.Aql/README.md) has the
-complete list and the precedence rules.
+[reference page](/ignixa-openehr/reference/aql/) has the complete list and the precedence rules.
 
 ## Limits
 
@@ -93,7 +95,28 @@ The parser is LL(1) recursive descent with no backtracking, so parse time is lin
 | `AqlParser.MaxQueryLength` | 65,536 UTF-16 code units |
 | `AqlParser.MaxNestingDepth` | 32 levels of parentheses, `NOT` and `CONTAINS`; 32 levels of predicates nested in predicate paths, counted separately |
 
-Exceeding a limit returns a `LimitExceeded` issue rather than overflowing the stack.
+Exceeding a limit returns a `LimitExceeded` issue rather than overflowing the stack. The server's `/query/aql` endpoints
+bound the query text further, to `OpenEhr:Api:Aql:MaxQueryLength` characters (16,384 by default).
+
+## Execution
+
+The Domain port `IAqlExecutor` executes a parsed query for one tenant. The server binds the implementation of the
+configured storage provider:
+
+| Store | Executor | Outcome |
+| --- | --- | --- |
+| SQL Server | `SqlServerAqlExecutor` | Compiles the AST to SQL over the node index and runs it. |
+| In-memory | `InMemoryAqlExecutor` | Executes nothing: every query is `NotSupported` with scope `Store`, which the server answers with 501. |
+
+`SqlServerAqlExecutor` queries only the tenant's queryable EHRs and the latest live version of each composition. It
+executes less than the parser accepts. Among the constructs it refuses as `NotSupported` (answered 400 by the server):
+projections of a whole LOCATABLE or container, unknown attributes, traversal of a multivalued attribute without a
+predicate, independent repeated projection branches, and ordering of partial dates, times and durations. Text
+comparisons and ordering are ordinal; `DV_DATE_TIME` values with an offset order chronologically. Numbers compare as
+exact decimals within fixed bounds. Before compiling, it checks static shape budgets (containment nodes, joins, projected
+paths, predicate terms); after, it caps the rows and bytes returned and never truncates a result. The limits and their
+defaults are on the [REST API](/ignixa-openehr/server/rest-api/#aql-limits) page; the full semantics are in the
+[SQL Server data layer reference](/ignixa-openehr/reference/sqlserver/).
 
 ## Provenance
 

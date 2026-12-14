@@ -12,6 +12,7 @@ namespace Ignixa.OpenEhr.Application.Tests.Ehrs;
 
 public sealed class CreateEhrHandlerTests
 {
+    private const string SubjectMissing = "EHR_STATUS.subject is mandatory.";
     private readonly ApplicationHarness _app = new();
 
     [Fact]
@@ -130,14 +131,38 @@ public sealed class CreateEhrHandlerTests
     }
 
     [Fact]
-    public async Task GivenStatusWithoutSubject_WhenCreatingEhr_ThenSubjectDefaultsToPartySelf()
+    public async Task GivenStatusWithoutSubject_WhenCreatingEhr_ThenInvalidAndNothingIsCommitted()
     {
         EhrStatus status = OpenEhrTestRm.EhrStatus();
         status.Subject = null;
+        int commits = _app.UnitOfWork.Commits.Count;
 
-        EhrView ehr = await _app.CreateEhrAsync(ApplicationHarness.TenantA, status);
+        OpenEhrResult<EhrView> result = await _app.CreateEhr.HandleAsync(
+            new CreateEhrCommand(ApplicationHarness.TenantA, status, AuditInput.Empty), CancellationToken.None);
 
-        ehr.EhrStatus.Data.ShouldBeOfType<EhrStatus>().Subject.ShouldBeOfType<PartySelf>();
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([SubjectMissing]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+        status.Subject.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenStatusWithoutSubject_WhenCreatingEhrWithId_ThenInvalidNothingIsCommittedAndTheIdIsNotTaken()
+    {
+        var ehrId = Guid.Parse("7d44b88c-4199-4bad-97dc-d78268e01398");
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.Subject = null;
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<EhrView> result = await _app.CreateEhrWithId.HandleAsync(
+            new CreateEhrWithIdCommand(ApplicationHarness.TenantA, ehrId, status, AuditInput.Empty), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([SubjectMissing]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+        (await _app.GetEhr.HandleAsync(new GetEhrQuery(ApplicationHarness.TenantA, ehrId), CancellationToken.None))
+            .Problem.ShouldBeOfType<OpenEhrProblem.EhrNotFound>();
+        (await _app.CreateEhrWithId.HandleAsync(
+            new CreateEhrWithIdCommand(ApplicationHarness.TenantA, ehrId, OpenEhrTestRm.EhrStatus(), AuditInput.Empty), CancellationToken.None))
+            .Value.EhrId.ShouldBe(ehrId);
     }
 
     [Fact]

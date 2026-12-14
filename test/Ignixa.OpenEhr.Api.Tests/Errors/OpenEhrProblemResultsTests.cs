@@ -122,23 +122,79 @@ public sealed class OpenEhrProblemResultsTests
         ]);
     }
 
-    [Fact]
-    public void GivenAnUnprocessableProblem_WhenMapped_Then422WithEachErrorAsACodedTextItem()
+    [Theory]
+    [InlineData(OpenEhrProblemContext.None)]
+    [InlineData(OpenEhrProblemContext.IfMatchUpdate)]
+    [InlineData(OpenEhrProblemContext.DirectDelete)]
+    public void GivenAnUnprocessableProblem_WhenMappedWhere422IsListed_Then422WithEachErrorAsACodedTextItem(OpenEhrProblemContext context)
     {
         OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
-            new OpenEhrProblem.Unprocessable(["/content[0]: the value is outside its interval (C_DV_QUANTITY)"]), OpenEhrProblemContext.None);
+            new OpenEhrProblem.Unprocessable(["/content[0]: the value is outside its interval (C_DV_QUANTITY)"]), context);
 
         result.StatusCode.ShouldBe(422);
         result.Body.Message.ShouldBe("The request content is not acceptable openEHR content.");
+        result.Body.Code.ShouldBe(422);
         result.Body.Errors.ShouldBe([OpenEhrErrorItem.Local("/content[0]: the value is outside its interval (C_DV_QUANTITY)", "422")]);
+        result.ETag.ShouldBeNull();
+    }
+
+    // POST /ehr, PUT /ehr/{ehr_id}, POST .../contribution (UnprocessableAsBadRequest) and PUT .../ehr_status (with
+    // IfMatchUpdate) list no 422.
+    [Theory]
+    [InlineData(OpenEhrProblemContext.UnprocessableAsBadRequest)]
+    [InlineData(OpenEhrProblemContext.IfMatchUpdate | OpenEhrProblemContext.UnprocessableAsBadRequest)]
+    public void GivenAnUnprocessableProblem_WhenMappedWhereNo422IsListed_Then400WithTheContentMessageAndTheSameErrors(OpenEhrProblemContext context)
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.Unprocessable(
+            [
+                "EHR_STATUS.subject.external_ref needs both a namespace and an id value.",
+                "/subject/external_ref/id: Mandatory attribute 'id' of PARTY_REF is missing.",
+            ]),
+            context);
+
+        result.StatusCode.ShouldBe(400);
+        result.Body.Message.ShouldBe("The request content is not acceptable openEHR content.");
+        result.Body.Code.ShouldBe(400);
+        result.Body.Errors.ShouldBe(
+        [
+            OpenEhrErrorItem.Local("EHR_STATUS.subject.external_ref needs both a namespace and an id value.", "400"),
+            OpenEhrErrorItem.Local("/subject/external_ref/id: Mandatory attribute 'id' of PARTY_REF is missing.", "400"),
+        ]);
+        result.ETag.ShouldBeNull();
+        result.RetryAfterSeconds.ShouldBeNull();
     }
 
     [Fact]
-    public void GivenAVersionConflict_WhenMappedForAnIfMatchUpdate_Then412WithTheLatestVersionAsAWeakETag()
+    public void GivenManyErrors_WhenAnUnprocessableProblemIsMappedWhereNo422IsListed_ThenTheyAreBoundedAndCodedAs400()
+    {
+        string[] errors = [.. Enumerable.Range(0, 101).Select(i => $"error {i}")];
+
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.Unprocessable(errors), OpenEhrProblemContext.UnprocessableAsBadRequest);
+
+        result.Body.Errors.ShouldBe([.. errors.Take(100).Select(error => OpenEhrErrorItem.Local(error, "400")), OpenEhrErrorItem.Local(Omitted, "400")]);
+    }
+
+    [Fact]
+    public void GivenAnInvalidProblem_WhenMappedWhereNo422IsListed_ThenItKeepsTheRequestMessage()
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.Invalid(["committer: missing name."]), OpenEhrProblemContext.UnprocessableAsBadRequest);
+
+        result.StatusCode.ShouldBe(400);
+        result.Body.Message.ShouldBe("The request is not valid.");
+        result.Body.Errors.ShouldBe([OpenEhrErrorItem.Local("committer: missing name.", "400")]);
+    }
+
+    [Theory]
+    [InlineData(OpenEhrProblemContext.IfMatchUpdate)]
+    [InlineData(OpenEhrProblemContext.IfMatchUpdate | OpenEhrProblemContext.UnprocessableAsBadRequest)]
+    public void GivenAVersionConflict_WhenMappedForAnIfMatchUpdate_Then412WithTheLatestVersionAsAWeakETag(OpenEhrProblemContext context)
     {
         OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
             new OpenEhrProblem.VersionConflict(ObjectVersionId.Parse(Latest), "The If-Match version is not the latest."),
-            OpenEhrProblemContext.IfMatchUpdate);
+            context);
 
         result.StatusCode.ShouldBe(412);
         result.ETag.ShouldBe($"W/\"{Latest}\"");
@@ -150,6 +206,7 @@ public sealed class OpenEhrProblemResultsTests
     [Theory]
     [InlineData(OpenEhrProblemContext.None)]
     [InlineData(OpenEhrProblemContext.DirectDelete)]
+    [InlineData(OpenEhrProblemContext.UnprocessableAsBadRequest)]
     public void GivenAVersionConflict_WhenMappedWithoutAnIfMatchPrecondition_Then409WithoutAnETag(OpenEhrProblemContext context)
     {
         OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(
@@ -177,6 +234,7 @@ public sealed class OpenEhrProblemResultsTests
     [Theory]
     [InlineData(OpenEhrProblemContext.None)]
     [InlineData(OpenEhrProblemContext.IfMatchUpdate)]
+    [InlineData(OpenEhrProblemContext.IfMatchUpdate | OpenEhrProblemContext.UnprocessableAsBadRequest)]
     public void GivenANotLatest_WhenMappedOutsideADirectDelete_Then409WithoutAnETag(OpenEhrProblemContext context)
     {
         OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(

@@ -37,7 +37,11 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// (<see cref="Iso8601DateTime"/>) and is then ignored; a given <c>system_id</c> must be a well-formed system id
 /// by the rule configured system ids follow (<see cref="ConfiguredSystemIdProvider"/>: a HIER_OBJECT_ID root with no
 /// <c>::</c> extension) and is then ignored, so another system's id is accepted (F44). A version's <c>signature</c> and
-/// non-empty <c>attestations</c> are refused: the server does not keep them, and dropping them would be silent.
+/// non-empty <c>attestations</c> are refused: the server does not keep them, and dropping them would be silent. A
+/// version whose <c>_type</c> is <c>ORIGINAL_VERSION</c> may also carry that type's <c>uid</c> and <c>contribution</c>
+/// (elsewhere they are unknown attributes); they must be a well-formed OBJECT_VERSION_ID and OBJECT_REF
+/// (canonical JSON that <see cref="RmValidator.Validate"/> accepts) and are then ignored: the server assigns both (CNF
+/// fixtures send them), so nothing is lost. <c>other_input_version_uids</c> is not accepted.
 /// </para>
 /// <para>
 /// The first problem found, in document order of the spec's attributes, is the answer, once the number of versions is
@@ -60,6 +64,10 @@ internal sealed class ContributionRequest
     private static readonly string[] AuditTypes = ["UPDATE_AUDIT", "AUDIT_DETAILS"];
     private static readonly string[] ContributionAttributes = ["uid", "versions", "audit"];
     private static readonly string[] VersionAttributes = ["preceding_version_uid", "lifecycle_state", "data", "commit_audit", "signature", "attestations"];
+
+    // uid and contribution are ORIGINAL_VERSION attributes the server assigns: read for their form only, then dropped, so
+    // a client value cannot reach the committed version or the response.
+    private static readonly string[] OriginalVersionAttributes = [.. VersionAttributes, "uid", "contribution"];
     private static readonly string[] AuditAttributes = ["system_id", "time_committed", "change_type", "description", "committer"];
 
     private ContributionRequest(Guid? uid, IReadOnlyList<ContributionVersionInput> versions, AuditInput audit)
@@ -171,6 +179,43 @@ internal sealed class ContributionRequest
         }
     }
 
+    // Whether a version's (first) _type is ORIGINAL_VERSION, looked up ahead of its attributes since it decides which
+    // attributes the version has wherever it stands. A name that does not decode is skipped and a _type that does not
+    // decode is not ORIGINAL_VERSION; the attribute pass reports either.
+    private static bool IsOriginalVersion(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            try
+            {
+                if (!property.NameEquals("_type"u8))
+                {
+                    continue;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                continue;
+            }
+
+            try
+            {
+                return property.Value.ValueKind == JsonValueKind.String && property.Value.ValueEquals("ORIGINAL_VERSION"u8);
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     // Reads depth first and keeps the first problem; a method that meets one returns null, and its caller stops.
     private sealed class Reader
     {
@@ -246,7 +291,8 @@ internal sealed class ContributionRequest
         {
             string path = string.Create(CultureInfo.InvariantCulture, $"$.versions[{index}]");
             string field = string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
-            if (Attributes(element, path, VersionTypes, VersionAttributes) is not { } attributes)
+            string[] names = IsOriginalVersion(element) ? OriginalVersionAttributes : VersionAttributes;
+            if (Attributes(element, path, VersionTypes, names) is not { } attributes)
             {
                 return null;
             }
@@ -270,6 +316,12 @@ internal sealed class ContributionRequest
                     Fail(Invalid($"{field}.attestations is not supported."));
                     return null;
                 }
+            }
+
+            if (!ServerAssigned<ObjectVersionId>(attributes, "uid", path, field, "OBJECT_VERSION_ID")
+                || !ServerAssigned<ObjectRef>(attributes, "contribution", path, field, "OBJECT_REF"))
+            {
+                return null;
             }
 
             ObjectVersionId? precedingVersionUid = null;
@@ -452,6 +504,27 @@ internal sealed class ContributionRequest
             value = Rm<T>(element, $"{path}.{name}");
 
             return value is not null;
+        }
+
+        // Reads a value the server assigns itself for its form only, then drops it: when present it must be canonical JSON
+        // for a T that RmValidator finds valid (mandatory attributes, BASE lexical forms of its ids); false (with the
+        // problem) otherwise.
+        private bool ServerAssigned<T>(Dictionary<string, JsonElement> attributes, string name, string path, string field, string rmType)
+            where T : class
+        {
+            T? value = null;
+            if (!Optional(attributes, name, path, ref value))
+            {
+                return false;
+            }
+
+            if (value is not null && RmValidator.Validate(value).Count > 0)
+            {
+                Fail(Invalid($"{field}.{name} is not a well-formed {rmType}."));
+                return false;
+            }
+
+            return true;
         }
 
         private T? Rm<T>(JsonElement element, string path)

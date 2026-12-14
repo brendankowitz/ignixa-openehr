@@ -32,6 +32,10 @@ public sealed class RequestLogRedactionTests
 
     private static readonly string[] Secrets = [SecretQ, SecretP, SecretSubject, SecretNamespace, EhrId, EhrId.Replace("-", string.Empty, StringComparison.Ordinal)];
 
+    // The hosting "request finished" event is written as the request context is disposed, which can be after the client
+    // has its response; tests wait for it (bounded) rather than read the log too early.
+    private static readonly TimeSpan LogWait = TimeSpan.FromSeconds(10);
+
     [Fact]
     public async Task GivenEveryCategoryAtTrace_WhenRequestsCarryPatientDataInTheirQueryStrings_ThenNoLogEntryOrScopeCarriesIt()
     {
@@ -43,8 +47,8 @@ public sealed class RequestLogRedactionTests
         using HttpResponseMessage aqlPost = await client.PostAsync($"/openehr/v1/query/aql?ehr_id={EhrId}", body);
         using HttpResponseMessage ehr = await client.GetAsync($"/openehr/v1/ehr?subject_id={SecretSubject}&subject_namespace={SecretNamespace}");
 
-        factory.Logs.Entries.Count(entry => entry.Category == Hosting && entry.EventId.Id == 1).ShouldBe(3);
-        factory.Logs.Entries.Count(entry => entry.Category == Hosting && entry.EventId.Id == 2).ShouldBe(3);
+        (await factory.Logs.WaitForAsync(IsHostingEvent(1), 3, LogWait)).ShouldBe(3);
+        (await factory.Logs.WaitForAsync(IsHostingEvent(2), 3, LogWait)).ShouldBe(3);
         ShouldCarryNoSecret(factory.Logs);
     }
 
@@ -64,6 +68,7 @@ public sealed class RequestLogRedactionTests
         starting.StateValue("QueryString").ShouldBe("?[redacted]");
         starting.StateValue("{OriginalFormat}").ShouldBe(
             "Request starting {Protocol} {Method} {Scheme}://{Host}{PathBase}{Path}{QueryString} - {ContentType} {ContentLength}");
+        (await factory.Logs.WaitForAsync(IsHostingEvent(2), 1, LogWait)).ShouldBe(1);
         RecordedLogEntry finished = factory.Logs.Entries.Single(entry => entry.Category == Hosting && entry.EventId.Id == 2);
         finished.Level.ShouldBe(LogLevel.Information);
         finished.Message.ShouldStartWith("Request finished HTTP/1.1 GET http://localhost/openehr/v1/ehr?[redacted] - 404 ");
@@ -101,6 +106,9 @@ public sealed class RequestLogRedactionTests
         badRequest.Exception.ShouldBeNull();
         ShouldCarryNoSecret(factory.Logs);
     }
+
+    private static Func<RecordedLogEntry, bool> IsHostingEvent(int id) =>
+        entry => entry.Category == Hosting && entry.EventId.Id == id;
 
     private static WebFactory TraceEverywhere() => new WebFactory()
         .WithSetting("environment", "Development")

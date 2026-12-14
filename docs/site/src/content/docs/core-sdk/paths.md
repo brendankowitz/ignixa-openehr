@@ -6,6 +6,8 @@ description: The archetype path parser, the RM path reader and the template-driv
 `Ignixa.OpenEhr.Paths` parses openEHR archetype paths into an immutable, positioned AST, selects nodes of typed RM
 graphs, and builds typed compositions from an operational template and caller-supplied values. Contract: C-PATH@1.
 
+Full reference: [Ignixa.OpenEhr.Paths README](/ignixa-openehr/reference/paths/).
+
 ## Parsing
 
 ```csharp
@@ -72,11 +74,15 @@ BuildResult result = builder.Finalize(); // Composition on success; otherwise Is
 - **Occurrence keys** (`OccurrenceKey`) bind repeated nodes, so values for the same repetition land in one node.
 - **Writes are restricted.** Paths the OPT does not list are rejected, except exact writes of mandatory scalar RM
   fields (such as `EVENT.time` or `DV_QUANTITY.magnitude`) that the OPT does not declare and the builder does not manage.
+- **`null_flavour`.** The one optional exception is a whole `DV_CODED_TEXT` written to `ELEMENT.null_flavour` when the
+  OPT neither declares nor prohibits it. Declared or not, its defining code must be in the `openehr` terminology and one
+  of `253` (unknown), `271` (no information), `272` (masked) or `273` (not applicable). `null_flavour` and `value` on
+  one ELEMENT are mutually exclusive, in either write order; the conflict is reported at the `null_flavour` path.
 - **Results.** `BuildResult` holds a `Composition` on success, or `Issues` (`BuildIssue` with `Path` and `Message`) and
   no composition. Each finalization produces a fresh RM graph. The builder is not thread-safe.
 
 :::caution[Finalize() does not establish template validity]
 The builder constructs only the requested nodes and checks RM mandatory fields. It is not a full OPT validator. Before
-persisting a composition, run `TemplateValidator.Validate` against the OPT and `RmValidator.Validate`; ADR 2612
-requires both on every commit.
+persisting a composition, run `TemplateValidator.Validate` against the OPT and `RmValidator.Validate`; the server runs
+both on every composition it commits.
 :::

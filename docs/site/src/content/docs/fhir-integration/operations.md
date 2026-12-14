@@ -4,8 +4,11 @@ description: The planned FHIR operations ($toopenehr, $tofhir, $commit), subject
 ---
 
 :::note[Planned]
-Nothing on this page is implemented yet. It describes the design in ADR 2612, decision 10. The operations depend on the
-FHIR Connect engine, the Domain and Application layers and the SQL Server store, none of which exist yet.
+The operations, subject linkage and the sync job are not implemented: no `/fhir-connect` route is mapped. This page
+describes the design in ADR 2612, decision 10. Of what they build on, the Domain and Application layers, the SQL Server
+store and the openEHR → FHIR direction of the [FHIR Connect engine](/ignixa-openehr/fhir-integration/overview/#the-engine)
+exist, and so do the Domain's ingestion ports for receipts, associations and checkpoints (`IIngestionStore`), which both
+stores implement but nothing calls yet. The FHIR → openEHR direction of the engine does not exist.
 :::
 
 ## Operations

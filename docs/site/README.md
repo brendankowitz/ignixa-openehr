@@ -4,7 +4,7 @@ The documentation website, built with [Astro](https://astro.build) and [Starligh
 
 ## Requirements
 
-Node.js 22.23.4 or later (see `engines` in `package.json`) and npm.
+Node.js 22.23.4 or later (see `engines` in `package.json`), npm, and `git` on `PATH` (the sync checks link targets against the files git tracks).
 
 ## Commands
 
@@ -19,7 +19,7 @@ Run these from `docs/site`.
 | `npm test` | Run the unit tests (`node:test`) in `scripts/` and `src/lib/`. |
 | `npm run sync` | Run only the docs sync. |
 
-The dev server does not re-run the sync. After you edit `docs/adr` or `docs/guides`, run `npm run sync`.
+The dev server does not re-run the sync. After you edit `docs/adr`, `docs/guides` or a listed project README, run `npm run sync`.
 
 ## Where content lives
 
@@ -28,20 +28,23 @@ The dev server does not re-run the sync. After you edit `docs/adr` or `docs/guid
 | Hand-written pages (Getting Started, Server, Core SDK, FHIR Integration, Conformance, landing page) | `src/content/docs/**` | Each page needs `title` and `description` frontmatter. |
 | ADRs | `docs/adr/*.md` at the repository root | Synced to `src/content/docs/adr/`. |
 | Guides | `docs/guides/**/*.md` at the repository root | Synced to `src/content/docs/guides/`. |
+| Project reference | Each project's `README.md` under `src/`, as listed in `REFERENCE_READMES` in `scripts/sync-docs.mjs` | Synced to `src/content/docs/reference/`. To publish another README, add it to that list. |
 | Sidebar | `sidebar.mjs` | `scripts/check-build.mjs` asserts a built page exists for every entry. |
 | Site settings | `astro.config.mjs` | Site URL, base path `/ignixa-openehr/`, social link, edit link. |
 
 ## How the sync works
 
-`docs/adr` and `docs/guides` are the single source of truth. `scripts/sync-docs.mjs` (which parses markdown with `mdast-util-from-markdown`) runs automatically before `dev` and `build` and:
+`docs/adr`, `docs/guides` and the listed project READMEs are the single source of truth. `scripts/sync-docs.mjs` (which parses markdown with `mdast-util-from-markdown`) runs automatically before `dev` and `build` and:
 
-1. Reads every `*.md` under `docs/adr` and `docs/guides`, recursively. Paths are resolved relative to the script, never the working directory.
-2. Writes each file to `src/content/docs/adr/` or `src/content/docs/guides/` with the same relative path. These two folders are generated: they are cleared and rewritten on every run and are gitignored, so never edit or add files there.
-3. Takes the page `title` from the first `# ` H1 and removes that H1 (Starlight renders the title). It adds an `editUrl` pointing at the source file on GitHub.
-4. Rewrites relative links. A link to another synced file becomes a site route, anchors included. Any other relative link becomes a `https://github.com/brendankowitz/ignixa-openehr/blob/main/...` URL. Relative images become `https://raw.githubusercontent.com/...` URLs. Apart from the H1 and those destinations, the markdown is copied unchanged. Text the CommonMark parser treats as code or HTML is never rewritten, nor are external, `mailto:`, `#anchor` or `?query` links. Raw HTML must therefore not use relative URLs: the sync fails on a relative `href`, `src` or `srcset` in raw HTML (outside comments), so write such links and images in Markdown.
-5. Generates `src/content/docs/adr/index.md` (an index of every ADR, sorted by file name).
+1. Reads every git-tracked `*.md` under `docs/adr` and `docs/guides`, recursively, and each README in `REFERENCE_READMES`, an ordered list that gives every README a fixed route under `reference/` (for example `src/Core/Ignixa.OpenEhr.Rm/README.md` becomes `reference/rm`). An untracked or gitignored `.md` file there, such as a local draft, is not published (and a link to it fails), so `git add` a new doc before previewing it. Each listed README path must be canonical (repo-relative, `/` separators, no `.` or `..` segments, `src/<dir>/.../README.md`) and tracked by git with exactly that case. Every source must resolve inside the checkout, symlinks and junctions included. Paths are resolved relative to the script, never the working directory.
+2. Writes each doc to `src/content/docs/adr/` or `src/content/docs/guides/` with the same relative path, and each README to `src/content/docs/reference/<name>.md`. These three folders are generated: they are cleared and rewritten on every run and are gitignored, so never edit or add files there.
+3. Takes the page `title` from the plain text of the first `# ` H1 (its text and code spans; raw HTML, images and Markdown syntax are dropped) and removes that H1 (Starlight renders the title). The ADR and reference indexes label each page with the same plain text, escaped for Markdown link text. It adds an `editUrl` pointing at the source file (the doc or the README) on GitHub.
+4. Rewrites relative links. A link to another synced file (a doc or a listed README) becomes its site route, anchors included, so docs and READMEs can link to each other. Any other relative link becomes a GitHub URL: `https://github.com/brendankowitz/ignixa-openehr/blob/main/...` for a file, or `.../tree/main/...` for a directory. A trailing slash means a directory: `dir/` becomes the tree URL, but a file or synced page written with one (`Foo.cs/`, `guide.md/`) fails. Relative images become `https://raw.githubusercontent.com/...` URLs; an image (or a reference definition an image uses) that resolves to a directory fails. Apart from the H1 and those destinations, the markdown is copied unchanged. Text the CommonMark parser treats as code or HTML is never rewritten, nor are external, `mailto:`, `#anchor` or `?query` links. Raw HTML must therefore not use relative URLs: the sync fails on a relative URL in a raw HTML attribute (outside comments), so write such links and images in Markdown. The attributes checked are `href`, `src`, `srcset`, `imagesrcset`, `poster`, `data` (on `<object>`), `action`, `formaction`, `cite`, `background`, `longdesc`, `ping` (each URL of its space-separated list) and, in inline SVG, `href` and `xlink:href`. A URL passes if it has a scheme (`http:` and `https:` also need `//host`, with a non-empty host that `new URL` parses, so `https:///x`, `http://`, `https://@/x` and `https://:443/x` fail), is protocol-relative (`//`) or is a `#fragment` (except in `ping`, where a fragment-only URL would ping the page's own path, which differs between GitHub and the site), judged after trimming only HTML's ASCII whitespace (tab, line feed, form feed, carriage return, space), as a browser does: a Unicode space such as `&nbsp;` before an absolute URL makes it page-relative, so it fails. The check exists to stop links breaking on the site; it is not a security filter. The sources are trusted repository content, so any URL with a scheme is accepted by design, `C:/...`, `javascript:` and `file:` included. Raw HTML in the H1 is checked too, although the page drops the H1.
+5. Generates `src/content/docs/adr/index.md` (an index of every ADR, sorted by file name) and `src/content/docs/reference/index.md` ("Project reference", listing the README pages in list order). The sidebar's Reference group is autogenerated from `reference/`.
 
-The sync fails, naming the file, if `docs/adr` or `docs/guides` is missing or not a directory, or if a source has no H1, already has frontmatter, links outside the repository or to a repository path that does not exist (GitHub URLs are not covered by the link validator, so the sync checks them), or is itself `docs/adr/index.md`. Source files must therefore be plain markdown with an H1 and no frontmatter. Nothing is deleted if any file fails.
+Every relative link target that is not a synced file must be tracked by git. The sync runs `git ls-files` once, enumerates the docs from that list and checks link targets and listed READMEs against it, not the file system, so a path that exists only on your machine (`bin/`, `node_modules/`, an untracked or gitignored settings file) fails, because it would 404 on GitHub. A directory counts as tracked if any tracked file is under it. Matching is case-sensitive, as on GitHub. If `git` is missing or the repository is not a git work tree, the sync fails rather than fall back to the file system.
+
+The sync fails, naming the file, if `docs/adr` or `docs/guides` is missing, not a directory or has no tracked file, if a listed README path is not canonical, is not tracked by git or is missing from the working tree, if a source resolves outside the repository through a link, or if a source has no H1 (or one with no text, or one with any `~` in its text (GFM strikethrough; inline code is exempt), which the title would show as literal tildes), already has frontmatter, links outside the repository or to a path git does not track (GitHub URLs are not covered by the link validator, so the sync checks them), or takes the route of a generated index (`docs/adr/index.md`, for example). Source files, READMEs included, must therefore be plain markdown with an H1 and no frontmatter. Nothing is deleted if any file fails.
 
 Mermaid blocks in the ADRs render as plain code blocks; the site has no Mermaid plugin.
 
@@ -52,7 +55,7 @@ Mermaid blocks in the ADRs render as plain code blocks; the site has no Mermaid 
 ## Build checks
 
 - `starlight-links-validator` fails `astro build` on any broken internal link.
-- `scripts/check-build.mjs` (`postbuild`) fails if the synced ADR 2612 or feature matrix page is missing or lacks its title, or if any sidebar entry has no page in `dist/`.
+- `scripts/check-build.mjs` (`postbuild`) fails if the synced ADR 2612 or feature matrix page is missing or lacks its title, if any synced doc or listed README has no page in `dist/`, if `dist/adr/index.html` or `dist/reference/index.html` is missing, or if any sidebar entry has no page in `dist/`.
 
 ## Dependencies
 
