@@ -20,6 +20,9 @@ internal static class UriIdentity
 {
     private static readonly SearchValues<char> Ipv6Characters = SearchValues.Create("0123456789ABCDEFabcdef:.");
 
+    [ThreadStatic]
+    private static long _authorityScanSteps;
+
     /// <summary>Whether <paramref name="text"/> starts with an RFC 3986 scheme, so it can only be an absolute reference.</summary>
     public static bool HasScheme(string text) => SchemeLength(text) > 0;
 
@@ -53,7 +56,9 @@ internal static class UriIdentity
     /// Returns <paramref name="text"/> with a lower-case scheme, unreserved escapes decoded and other escapes in upper
     /// case, a lower-case URN namespace or host (a plain IPv6 literal in its RFC 5952 form; one with a zone id or prefix length verbatim) and dot segments removed.
     /// <c>file:/path</c> and <c>file://localhost/path</c> become <c>file:///path</c>. HTTP(S) keeps the System.Uri
-    /// form, which also removes a default port. Text without a scheme is returned unchanged.
+    /// form, which also removes a default port. Text without a scheme is returned unchanged. The work is linear in the
+    /// length of <paramref name="text"/>, so supplied text costs what its length is charged: a reference literal one work
+    /// step per started KiB before it is looked up, an entry's fullUrl a bounded number of passes within the source cap.
     /// </summary>
     public static string Canonical(string text)
     {
@@ -97,18 +102,30 @@ internal static class UriIdentity
         return scheme + ":" + authority + (hierarchy.StartsWith('/') ? WithoutDotSegments(hierarchy) : hierarchy) + tail;
     }
 
+    /// <summary>
+    /// Gets the characters the authority scan has inspected on the calling thread since it started, so a test can bound
+    /// the scan of supplied text by its length. A conversion runs on one thread, so the difference across a call is that
+    /// call's.
+    /// </summary>
+    internal static long AuthorityScanSteps => _authorityScanSteps;
+
     // The authority after "//" ends at the first "/", "?" or "#". A bracketed host is one unit: a prefix length or
-    // other text inside it (never admitted, but kept for cleanup) must not end the authority early.
+    // other text inside it (never admitted, but kept for cleanup) must not end the authority early. The scan is linear:
+    // a "]" search skips what it passes, and once one misses no later "[" can close, so it is not searched again.
     private static int AuthorityEnd(string rest)
     {
+        var closable = true;
         for (var i = 2; i < rest.Length; i++)
         {
+            _authorityScanSteps++;
             switch (rest[i])
             {
                 case '/' or '?' or '#':
                     return i;
-                case '[' when IsHostStart(rest, i, 2):
+                case '[' when closable && IsHostStart(rest, i, 2):
                     var close = rest.IndexOf(']', i);
+                    _authorityScanSteps += (close < 0 ? rest.Length : close) - i;
+                    closable = close >= 0;
                     i = close < 0 ? i : close;
                     break;
             }
