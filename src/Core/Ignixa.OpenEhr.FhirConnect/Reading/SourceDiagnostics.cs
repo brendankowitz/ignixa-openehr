@@ -13,11 +13,12 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// numeric indices, and every openEHR path is mapping-authored or built from template node ids, so no supplied text
 /// reaches them. At most <see cref="SourceLimits.MaxIssues"/> are listed: two slots are reserved, one for the summary
 /// saying that more were found and one for the first limit failure (a <see cref="FhirConnectIssueCategory.Limit"/>
-/// issue, whatever its code: <c>input-limit</c>, <c>mapping-limit</c>, a mapping frame past MaxDepth) found once the
-/// others are full, so a flood of earlier issues never hides why a read was refused. The fidelity still counts every issue,
-/// listed or not. The first fatal issue is always listed without exceeding the cap: once the list is full it takes the
-/// place of the last ordinary issue, which the summary then counts, and later fatal issues are counted by the summary
-/// only. The refusal of the whole source (<see cref="AddRefusal"/>, at most one per conversion) and a few priority
+/// issue, whatever its code and severity: <c>input-limit</c>, <c>mapping-limit</c>, a mapping frame past MaxDepth,
+/// template validation's diagnostic limit) found once the others are full, so a flood of earlier issues never hides why
+/// a read was refused. The fidelity still counts every issue, listed or not. The first fatal issue is always listed
+/// without exceeding the cap: once the list is full it takes the place of the last ordinary issue, which the summary
+/// then counts, and later fatal issues are counted by the summary only, unless one is that first limit failure. The
+/// refusal of the whole source (<see cref="AddRefusal"/>, at most one per conversion) and a few priority
 /// notices (<see cref="AddPriority"/>, at most <see cref="MaxPriority"/> per conversion) are listed the same way: once
 /// the list is full each takes the place of the last ordinary issue, so a flood of earlier issues never hides why the
 /// source was refused (F-11.7a). Neither a fatal, a refusal nor a priority issue, nor the summary or the limit slot, is
@@ -84,7 +85,7 @@ internal sealed class SourceDiagnostics
             _fatalListed = true;
             Displace(issue);
         }
-        else if (!fatal && !_limitReserveUsed && category == FhirConnectIssueCategory.Limit)
+        else if (!_limitReserveUsed && category == FhirConnectIssueCategory.Limit)
         {
             _limitReserveUsed = true;
             Append(issue, pinned: true);

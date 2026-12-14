@@ -88,6 +88,11 @@ internal sealed class OpenEhrWritePlan
     /// </summary>
     public const int MaxRetainedDropNodes = 16_384;
 
+    // The code template validation gives its last finding when its findings' text exceeds its diagnostic budget
+    // (Ignixa.OpenEhr.Templates, DiagnosticBudget); it is not public there.
+    private const string ValidatorDiagnosticLimit = "diagnostic-limit";
+    private const string ValidatorDiagnosticLimitMessage = "template validation found more than its diagnostic limit lets it list; the composition does not conform to its template";
+
     private static readonly TemplateValidationOptions ConversionValidation = new() { ValueSetMembershipPolicy = ValueSetMembershipPolicy.LexicalOnly };
 
     private readonly OperationalTemplate _template;
@@ -350,6 +355,15 @@ internal sealed class OpenEhrWritePlan
         var findings = TemplateValidator.Validate(composition, _template, ConversionValidation, cancellationToken);
         foreach (var finding in findings)
         {
+            if (finding.Code == ValidatorDiagnosticLimit)
+            {
+                // Not a finding about the composition: the validator listed as many as its text budget allows.
+                Fatal(FhirConnectIssueCategory.Limit, ValidatorDiagnosticLimitMessage, null);
+                continue;
+            }
+
+            // Includes the validator's unsupported-constraint, which is either an OPT constraint it cannot evaluate or its
+            // own work budget; Templates gives both one code, so they cannot be told apart here (F130 residual).
             Fatal(FhirConnectIssueCategory.SourceData, $"the composition does not conform to its template ({finding.Code})", finding.Path);
         }
 

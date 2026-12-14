@@ -39,7 +39,9 @@ public enum FhirConnectIssueCategory
 
     /// <summary>
     /// A per-call bound on size, nesting, work, references or listed issues stopped a read, the plan or the issue list
-    /// (<c>input-limit</c>, <c>mapping-limit</c>); what lies past it is not converted or not listed.
+    /// (<c>input-limit</c>, <c>mapping-limit</c>, a <c>mapping-skipped</c> frame past MaxDepth, and the final gate's
+    /// <c>template-constraint</c> when template validation finds more than its diagnostic limit lets it list); what lies
+    /// past it is not converted or not listed.
     /// </summary>
     Limit = 3,
 }
