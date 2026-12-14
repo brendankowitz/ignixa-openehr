@@ -378,7 +378,10 @@ internal sealed partial class FhirSource
                 return null;
             }
 
-            foreach (var identifier in subject.Json["identifier"] as JsonArray ?? [])
+            // A resource's identifier repeats, or is one (a Composition's, a Bundle's): each is held to the same rule.
+            var member = subject.Json["identifier"];
+            IEnumerable<JsonNode?> identifiers = member is JsonArray repeated ? repeated : member is JsonObject single ? new[] { single } : [];
+            foreach (var identifier in identifiers)
             {
                 if (!source._rejections.IsWhole(identifier))
                 {

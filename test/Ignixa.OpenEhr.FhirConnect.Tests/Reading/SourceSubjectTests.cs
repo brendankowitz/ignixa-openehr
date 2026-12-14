@@ -637,6 +637,35 @@ public class SourceSubjectTests
         source.Entries.Count.ShouldBe(2);
     }
 
+    [Theory]
+    [InlineData("""{"sytem":"urn:x","value":"7"}""", null, "Unreadable")]
+    [InlineData("""{"system":5,"value":"7"}""", null, "Unreadable")]
+    [InlineData("""{"system":"urn:x","value":"1"}""", """{"system":"urn:x","value":"2"}""", "Several")]
+    [InlineData("""{"system":"urn:x","value":"1"}""", """{"system":"urn:x","value":"1"}""", "One")]
+    public void GivenASubjectResolvingToAResourceWithASingleIdentifier_WhenRead_ThenItIsHeldToTheIdentifierRules(string identifier, string? other, string expected)
+    {
+        // A Contract's subject may be any resource; a Composition's identifier is 0..1, not an array.
+        var observation = other is null ? string.Empty
+            : ",{\"fullUrl\":\"http://x.example/fhir/Observation/o\",\"resource\":{\"resourceType\":\"Observation\",\"id\":\"o\",\"status\":\"final\",\"subject\":{\"identifier\":" + other + "}}}";
+        var source = SourceFixture.Read("{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
+            + "{\"fullUrl\":\"http://x.example/fhir/Composition/a\",\"resource\":{\"resourceType\":\"Composition\",\"id\":\"a\",\"identifier\":" + identifier + "}},"
+            + "{\"fullUrl\":\"http://x.example/fhir/Contract/c\",\"resource\":{\"resourceType\":\"Contract\",\"id\":\"c\",\"subject\":[{\"reference\":\"Composition/a\"}]}}"
+            + observation + "]}");
+
+        if (expected == "One")
+        {
+            source.Entries.Count.ShouldBe(3);
+            source.Issues.ShouldBeEmpty();
+            return;
+        }
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Message.ShouldBe(expected == "Several"
+            ? "the resources of the source name more than one subject, so none of them is read"
+            : "a subject or patient of the source, the resource one names, or an identifier of that resource cannot be read, so one subject is not established and none of the source is read");
+    }
+
     // Patient/a and Patient/b in one REST base, each named by one Observation's subject.
     private static string TwoPatients(string first, string second) =>
         "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
