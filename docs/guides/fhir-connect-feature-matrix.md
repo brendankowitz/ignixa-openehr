@@ -428,6 +428,37 @@ Differences per pair with the KDS options: patients 1–10 **0 each**; `KDS_Labo
 - **Unread sources.** A source refused as a whole (mixed subjects, D4; a size, depth or value limit; a Bundle or bare resource whose own identity, metadata or contained resources have no R4 JSON form) contributes nothing: no mapping runs, not even a Bundle-start constant, and only the caller's metadata reaches the final gates, so the value is a metadata-only composition if the template admits one, else fatal.
 - **Diagnostics.** Issues carry the mapping name, file, line and column, the absolute openEHR path (mapping-authored, or built from template node ids) and the FHIR path (schema names and indices only). The converter's own message is replaced by a fixed category, and its nested path and ledger row are kept only from the built-in `DataTypeConverter` and only when they are built of names and indices (a caller-supplied converter's are replaced by the FHIR type and dropped); no supplied text reaches an issue.
 
+### Issue categories (F130)
+
+The result's fidelity is the aggregate of every issue, so a conversion whose only `Unmapped` contributors are mapping or template problems looks like one that lost a value (DECISION F-11.10a). Each issue therefore carries `FhirConnectIssue.Category` (`FhirConnectIssueCategory`, additive to C-FC@1), decided where the issue is reported, because a code alone does not say it:
+
+| Category | Meaning |
+| --- | --- |
+| `Configuration` | The mappings, the operational template or the call's own arguments: every load issue, the call's fatals, and every mapping, target or constant no source can satisfy (D3: a target the template does not declare, a misspelt path, a construct v0.1 does not execute, a read outside the dialect). It is reported for any source that reaches the mapping and says nothing about the source's content. |
+| `SourceData` | The supplied source: content not carried (uncovered, refused, conflicting, unresolved, withheld for a label, not admitted as R4) or carried with a loss, and a composition built from it that the builder or template validation rejects. |
+| `Limit` | A per-call bound stopped a read, the plan or the issue list. |
+| `Unclassified` | openEHR → FHIR issues (`ToFhir`) in v0.1 only. |
+
+A source value is never lost behind a configuration diagnostic alone: a target refused before its source is read (an absent or unwritable target, an `INTERVAL_EVENT`) leaves the source content unconsumed, so it is also reported as `unmapped-source` (`SourceData`), and a typed party mapping, which consumes its Reference before refusing it, is followed by the party fallback (`SourceData`). The codes take these categories:
+
+| Code | Configuration | SourceData | Limit |
+| --- | --- | --- | --- |
+| `template-not-found`, `ambiguous-template` | always | | |
+| `invalid-value` | the construction context names another template | source admission (not a resource, an element without its R4 form, an invalid fullUrl, mixed subjects) | |
+| `unsupported-fhir-version` | | always | |
+| `unresolved-path`, `null-flavour` | always | | |
+| `unsupported-construct` | start model, start site, `split.openehr`, undeclared or unwritable targets (participations, at0041 same-id alternatives), `INTERVAL_EVENT`, not a data value, manual items, a party from a non-Reference | a party reference to a resource of another type or to a contained one; a history origin from incomparable event times | |
+| `template-constraint` | a prohibited target, a value at a structural node, a caller context lacking a required field or naming another template, a caller value that cannot be measured | a value that does not fit its node, an occurrence too many, a mandatory member never written, the final gate (D1) | |
+| `ambiguous-type` | a typed party mapping | a source value with no single RM type | |
+| `data-type` | a mapping's `with.value` constant | a source value | |
+| `mapping-skipped` | a slot outside its model's archetype, a slot re-entry, a misaligned condition `targetRoot` | a party fallback (the caller's composer or facility kept) | mapping frames past `MaxDepth` |
+| `fhir-path` | a read outside the dialect | the evaluator failing on this source | |
+| `fhir-schema` | a selector naming an undefined or unverifiable member | | |
+| `undeclared-member`, `openehr-conflict`, `unresolved-reference`, `resource-withheld`, `unmapped-source` | | always | |
+| `input-limit`, `mapping-limit` | | | always |
+
+The blood pressure round trip pins this: a clean conversion and one whose systolic value does not convert are both `Unmapped` with the same four `Configuration` diagnostics, and only the second has a `SourceData` code (`data-type`) beyond the `Lossy` `unmapped-source` and `undeclared-member` both have. The KDS parity test pins the category of each of its `Unmapped` contributors.
+
 ### Start, models and scopes
 
 - **Start.** The template id selects the root context; the walk runs its `start` model. A Bundle start model reads the source Bundle (a bare resource is the one entry of a virtual Bundle, D4); any other start reads each entry of its resource type, in wire order, each in its own start frame. A start model mapped `openehr->fhir` only converts nothing and warns (`unsupported-construct`).
@@ -483,7 +514,7 @@ Neither kind of incomplete read can satisfy a condition, even a negation. An inv
 
 ### Event times
 
-The RM requires an event's `time` and its history's `origin`, which templates do not constrain. A point event's time comes from an explicit mapping, else from the `effective[x]` (`dateTime` or `instant`) of the resource owning the event: the resource of the start, hierarchy or mapping frame driving it (the resource the driving match was read from, not the model's `$resource`; the root of a Bundle start drives nothing), else the resource from which the first write into it was read. That owner is chosen once; when it has no time another resource's is never substituted. A history's origin comes from an explicit mapping, else from the earliest of its events' times, with its lexical offset kept. Times are compared as instants over the whole R4 range (years 0001–9999 with any offset, fractions of any length), not through the CLR's `DateTimeOffset` range, and events and histories are identified by their template nodes and owners as the plan identifies them, not by the spelling of a path. Nothing comes from a clock, the caller's start time or a period: an event without a time, or a history whose events' times cannot be compared (a partial time, one without an offset, or a leap second `:60`, among several, reported), stays incomplete and the plan omits what needs it (`template-constraint`). An `INTERVAL_EVENT` needs a width, a math function and period semantics no FHIR source supplies: a write through one is reported (`unsupported-construct`) before staging, as for the blood pressure model's unconditional `at1042` state constants, and the point event still maps.
+The RM requires an event's `time` and its history's `origin`, which templates do not constrain. A point event's time comes from an explicit mapping, else from the `effective[x]` (`dateTime` or `instant`) of the resource owning the event: the resource of the start, hierarchy or mapping frame driving it (the resource the driving match was read from, not the model's `$resource`; the root of a Bundle start drives nothing), else the resource from which the first write into it was read. That owner is chosen once; when it has no time another resource's is never substituted. A history's origin comes from an explicit mapping, else from the earliest of its events' times, with its lexical offset kept. Times are compared as instants over the whole R4 range (years 0001–9999 with any offset, fractions of any length), not through the CLR's `DateTimeOffset` range, and events and histories are identified by their template nodes and owners as the plan identifies them, not by the spelling of a path. Nothing comes from a clock, the caller's start time or a period: an event without a time, or a history whose events' times cannot be compared (a partial time, one without an offset, or a leap second `:60`, among several, reported), stays incomplete and the plan omits what needs it (`template-constraint`). An `INTERVAL_EVENT` needs a width, a math function and period semantics no FHIR source supplies: a write through one is reported (`unsupported-construct`, `Configuration`) before staging, as for the blood pressure model's unconditional `at1042` state constants, and the point event still maps; a source value for it is refused before it is read, so it stays uncovered (`unmapped-source`).
 
 ### Coverage and security labels
 

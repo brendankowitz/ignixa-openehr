@@ -130,7 +130,7 @@ internal sealed partial class FhirSource
             return query;
         }
 
-        Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirPath, $"the FHIRPath read {problem}, so it is not run", expression, Fidelity.Unmapped, origin);
+        Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.FhirPath, $"the FHIRPath read {problem}, so it is not run", expression, Fidelity.Unmapped, origin);
         return null;
     }
 
@@ -276,7 +276,7 @@ internal sealed partial class FhirSource
     {
         if (_tainted is null && _unknownMembers.Add((query, step, origin)))
         {
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirSchema,
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.FhirSchema,
                 "the FHIRPath member cannot be verified against its input's FHIR R4 type", query.Text, Fidelity.Unmapped, origin);
         }
     }
@@ -289,7 +289,7 @@ internal sealed partial class FhirSource
     {
         if (_withheld.Add(resource))
         {
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.ResourceWithheld, WithheldMessage, DiagnosticPath(resource.ViewPath), Fidelity.Unmapped, origin);
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.ResourceWithheld, WithheldMessage, DiagnosticPath(resource.ViewPath), Fidelity.Unmapped, origin);
         }
     }
 
@@ -318,7 +318,7 @@ internal sealed partial class FhirSource
 
     private List<SourceMatch>? OverCap(SourceQuery query, SourceReadOrigin origin)
     {
-        Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
+        Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingLimit,
             $"the FHIRPath read selects more than {SourceLimits.MaxMatches} matches, so none of them is read", query.Text, Fidelity.Unmapped, origin);
         return null;
     }
@@ -344,7 +344,7 @@ internal sealed partial class FhirSource
         {
             if (_dereferences == SourceLimits.MaxDereferences + 1)
             {
-                Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
+                Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingLimit,
                     $"the conversion attempts more than {SourceLimits.MaxDereferences} reference resolutions, so this and later references are not resolved", DiagnosticPath(reference), Fidelity.Unmapped, origin);
             }
 
@@ -355,7 +355,7 @@ internal sealed partial class FhirSource
         var inside = trail.Including(reference.Owner);
         if (inside.Hops >= SourceLimits.MaxReferenceHops)
         {
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingLimit,
                 $"the reference would be followed more than {SourceLimits.MaxReferenceHops} references deep, so it is not followed", DiagnosticPath(reference), Fidelity.Unmapped, origin);
             return null;
         }
@@ -384,7 +384,7 @@ internal sealed partial class FhirSource
             }
         }
 
-        Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedReference, Message(failure), DiagnosticPath(reference), Fidelity.Unmapped, origin);
+        Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UnresolvedReference, Message(failure), DiagnosticPath(reference), Fidelity.Unmapped, origin);
         return null;
     }
 
@@ -679,7 +679,7 @@ internal sealed partial class FhirSource
             }
             else
             {
-                Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.FhirPath, EvaluationFailedMessage, query.Text, Fidelity.Unmapped, origin);
+                Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.FhirPath, EvaluationFailedMessage, query.Text, Fidelity.Unmapped, origin);
             }
 
             return null;
@@ -692,7 +692,7 @@ internal sealed partial class FhirSource
         if (!_workSpentReported)
         {
             _workSpentReported = true;
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingLimit,
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingLimit,
                 $"the conversion's FHIRPath reads and reference resolutions take more than {SourceLimits.MaxWork} steps, so this and later ones are not made", fhirPath, Fidelity.Unmapped, origin);
         }
     }

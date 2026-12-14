@@ -6,6 +6,12 @@
 namespace Ignixa.OpenEhr.FhirConnect;
 
 /// <summary>Values of <see cref="FhirConnectIssue.Code"/>.</summary>
+/// <remarks>
+/// A code says what went wrong, not whose it is: several FHIR → openEHR codes are reported both for the mappings or
+/// template and for the source (an <see cref="UnsupportedConstruct"/> is a target the template never declares, or a party
+/// reference to a resource of another type). Tell configuration diagnostics from lost source data by
+/// <see cref="FhirConnectIssue.Category"/> (F130); the feature matrix lists which codes take which category.
+/// </remarks>
 public static class FhirConnectIssueCodes
 {
     /// <summary>The file is not well-formed YAML.</summary>

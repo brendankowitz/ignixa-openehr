@@ -19,7 +19,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// it takes the place of the last ordinary issue, which the summary then counts, and later fatal issues are counted by
 /// the summary only. A few priority notices (<see cref="AddPriority"/>, at most <see cref="MaxPriority"/> per conversion)
 /// are listed the same way: once the list is full each takes the place of the last ordinary issue. Neither a fatal nor a
-/// priority issue, nor the summary or the limit slot, is ever displaced.
+/// priority issue, nor the summary or the limit slot, is ever displaced. Every issue carries the category its site
+/// decides (F130); the summary is a <see cref="FhirConnectIssueCategory.Limit"/> issue.
 /// </summary>
 /// <remarks>Owned by one conversion; not thread-safe.</remarks>
 internal sealed class SourceDiagnostics
@@ -60,12 +61,13 @@ internal sealed class SourceDiagnostics
     }
 
     /// <summary>Records an issue. A fatal issue implies <see cref="Fidelity.Unmapped"/>.</summary>
+    /// <param name="category">What the issue is about (F130), decided where it is reported: a code alone does not say it.</param>
     /// <param name="openEhrPath">The openEHR path the issue is about; defaults to the origin's.</param>
     /// <param name="dataTypeIssue">For a <c>data-type</c> issue, the converter's issue, already redacted by the caller.</param>
-    public void Add(FhirConnectIssueSeverity severity, string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin = null,
-        string? openEhrPath = null, ConversionIssue? dataTypeIssue = null)
+    public void Add(FhirConnectIssueSeverity severity, FhirConnectIssueCategory category, string code, string message, string? fhirPath, Fidelity fidelity,
+        SourceReadOrigin? origin = null, string? openEhrPath = null, ConversionIssue? dataTypeIssue = null)
     {
-        var issue = Record(severity, code, message, fhirPath, fidelity, origin, openEhrPath, dataTypeIssue);
+        var issue = Record(severity, category, code, message, fhirPath, fidelity, origin, openEhrPath, dataTypeIssue);
         var fatal = severity == FhirConnectIssueSeverity.Fatal;
         if (!_truncated && _issues.Count < SourceLimits.MaxIssues - 2)
         {
@@ -95,16 +97,17 @@ internal sealed class SourceDiagnostics
     /// place of a mapped one). The first <see cref="MaxPriority"/> are always listed within the cap: when the list is full,
     /// each takes the place of the last ordinary issue, which the summary then counts. Later ones are ordinary issues.
     /// </summary>
-    public void AddPriority(string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin = null, string? openEhrPath = null)
+    public void AddPriority(FhirConnectIssueCategory category, string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin = null,
+        string? openEhrPath = null)
     {
         if (_priorityListed >= MaxPriority)
         {
-            Add(FhirConnectIssueSeverity.Warning, code, message, fhirPath, fidelity, origin, openEhrPath);
+            Add(FhirConnectIssueSeverity.Warning, category, code, message, fhirPath, fidelity, origin, openEhrPath);
             return;
         }
 
         _priorityListed++;
-        var issue = Record(FhirConnectIssueSeverity.Warning, code, message, fhirPath, fidelity, origin, openEhrPath, null);
+        var issue = Record(FhirConnectIssueSeverity.Warning, category, code, message, fhirPath, fidelity, origin, openEhrPath, null);
         if (!_truncated && _issues.Count < SourceLimits.MaxIssues - 2)
         {
             Append(issue, pinned: true);
@@ -116,8 +119,8 @@ internal sealed class SourceDiagnostics
     }
 
     // Counts the issue in the fidelity and builds it.
-    private FhirConnectIssue Record(FhirConnectIssueSeverity severity, string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin,
-        string? openEhrPath, ConversionIssue? dataTypeIssue)
+    private FhirConnectIssue Record(FhirConnectIssueSeverity severity, FhirConnectIssueCategory category, string code, string message, string? fhirPath, Fidelity fidelity,
+        SourceReadOrigin? origin, string? openEhrPath, ConversionIssue? dataTypeIssue)
     {
         HasFatal |= severity == FhirConnectIssueSeverity.Fatal;
         fidelity = severity == FhirConnectIssueSeverity.Fatal ? Fidelity.Unmapped : fidelity;
@@ -133,7 +136,10 @@ internal sealed class SourceDiagnostics
             FhirPath: fhirPath,
             OpenEhrPath: openEhrPath ?? origin?.OpenEhrPath,
             MappingName: origin?.MappingName,
-            DataTypeIssue: dataTypeIssue);
+            DataTypeIssue: dataTypeIssue)
+        {
+            Category = category,
+        };
     }
 
     private void Append(FhirConnectIssue issue, bool pinned)
@@ -162,7 +168,11 @@ internal sealed class SourceDiagnostics
         if (!_truncated)
         {
             _truncated = true;
-            Append(new FhirConnectIssue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InputLimit, TruncatedMessage, string.Empty, 0, 0, string.Empty), pinned: true);
+            var summary = new FhirConnectIssue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InputLimit, TruncatedMessage, string.Empty, 0, 0, string.Empty)
+            {
+                Category = FhirConnectIssueCategory.Limit,
+            };
+            Append(summary, pinned: true);
         }
     }
 }

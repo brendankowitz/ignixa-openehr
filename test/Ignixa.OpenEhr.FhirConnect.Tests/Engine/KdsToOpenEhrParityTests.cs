@@ -38,25 +38,29 @@ public class KdsToOpenEhrParityTests
     private static readonly TemplateValidationOptions LexicalOnly = new() { ValueSetMembershipPolicy = ValueSetMembershipPolicy.LexicalOnly };
     private static readonly ConcurrentDictionary<int, Mapped> Mappings = new();
 
-    /// <summary>The F125, mapping-typo, participation and N4 diagnostics that make every one of the ten results Unmapped.</summary>
+    /// <summary>
+    /// The F125, mapping-typo, participation and N4 diagnostics that make every one of the ten results Unmapped, with their
+    /// F130 category: the typo, the undeclared participations and the same-id at0041 alternatives are configuration (no
+    /// source can satisfy them); the F125 refusal and the event-time conflict are about the source's values.
+    /// </summary>
     private static readonly string[] UnmappedContributors =
     [
         // F125 (Merlin): Identifier into DV_TEXT is refused as a fatal data-type issue; the child mapping writes the same value, so no JSON differs.
-        "data-type|berichtIdParent|/context/other_context[at0001]/items[at0002]|Identifier",
+        "SourceData|data-type|berichtIdParent|/context/other_context[at0001]/items[at0002]|Identifier",
         // D3: the ported mappings spell the performer's path "$composition/perfomer", in two models.
-        "unresolved-path|performer|/perfomer|",
-        "unresolved-path|performer|/perfomer|",
+        "Configuration|unresolved-path|performer|/perfomer|",
+        "Configuration|unresolved-path|performer|/perfomer|",
         // The OPT declares no participations, and the builder writes no undeclared optional structure (three mappings).
-        "unsupported-construct|participations|/context/participations|",
-        "unsupported-construct|participations|/context/participations|",
-        "unsupported-construct|otherParticipants|/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/other_participations|",
+        "Configuration|unsupported-construct|participations|/context/participations|",
+        "Configuration|unsupported-construct|participations|/context/participations|",
+        "Configuration|unsupported-construct|otherParticipants|/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/other_participations|",
         // N4 (F135): the same-id at0041 ELEMENT alternatives; reported once, however many specimens there are.
         // Upstream maps both effective and issued to the event time; the first is kept and the second is refused as an
         // openehr-conflict, which is Unmapped (patient 1's two times are equal, so it has none).
-        "unsupported-construct|statusSSS|/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0041]|",
+        "Configuration|unsupported-construct|statusSSS|/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0041]|",
     ];
 
-    private const string IssuedEventTimeConflict = "openehr-conflict|issued|/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/time|";
+    private const string IssuedEventTimeConflict = "SourceData|openehr-conflict|issued|/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/time|";
 
     /// <summary>The only issue codes a KDS result carries; any other code (a withheld resource, a template-constraint finding) is new.</summary>
     private static readonly string[] KnownCodes =
@@ -212,8 +216,8 @@ public class KdsToOpenEhrParityTests
     [MemberData(nameof(Patients))]
     public void GivenAKdsInput_WhenMappingToOpenEhr_ThenTheResultIsUnmappedOnlyForTheDocumentedDiagnostics(int patient)
     {
-        // Pin choice: the exact multiset of Unmapped contributors (code, mapping name, path), plus the closed set of issue
-        // codes. Lossy and unmapped-source counts and every message text stay unpinned: they move with the mapping set.
+        // Pin choice: the exact multiset of Unmapped contributors (category, code, mapping name, path), plus the closed set
+        // of issue codes. Lossy and unmapped-source counts and every message text stay unpinned: they move with the mapping set.
         var result = Map(patient).Result;
 
         result.Fidelity.ShouldBe(Fidelity.Unmapped);
@@ -273,7 +277,7 @@ public class KdsToOpenEhrParityTests
         issue.Code is FhirConnectIssueCodes.UnsupportedConstruct or FhirConnectIssueCodes.UnresolvedPath or FhirConnectIssueCodes.OpenEhrConflict
             || issue.DataTypeIssue?.Severity == ConversionIssueSeverity.Fatal;
 
-    private static string Describe(FhirConnectIssue issue) => $"{issue.Code}|{issue.MappingName}|{issue.OpenEhrPath}|{issue.DataTypeIssue?.Path}";
+    private static string Describe(FhirConnectIssue issue) => $"{issue.Category}|{issue.Code}|{issue.MappingName}|{issue.OpenEhrPath}|{issue.DataTypeIssue?.Path}";
 
     private sealed record Mapped(FhirConnectResult<Composition> Result, JsonNode Expected, JsonNode Actual);
 

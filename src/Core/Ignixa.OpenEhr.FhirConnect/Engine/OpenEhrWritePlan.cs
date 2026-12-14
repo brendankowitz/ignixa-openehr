@@ -12,6 +12,9 @@ using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
 using RmCodePhrase = Ignixa.OpenEhr.Rm.CodePhrase;
 
+// Why a write was refused (F130 category), its issue code and its fixed, value-free message.
+using PlanFailure = (Ignixa.OpenEhr.FhirConnect.FhirConnectIssueCategory Category, string Code, string Message);
+
 namespace Ignixa.OpenEhr.FhirConnect.Engine;
 
 /// <summary>
@@ -139,7 +142,7 @@ internal sealed class OpenEhrWritePlan
         if (resolution.Target is null
             && _reported.Add((origin.Location.File, origin.Location.Line, origin.Location.Column, origin.MappingName, path.Text)))
         {
-            _diagnostics.Add(FhirConnectIssueSeverity.Warning, resolution.Code!, resolution.Message!, null, Fidelity.Unmapped, origin, path.Text);
+            _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Configuration, resolution.Code!, resolution.Message!, null, Fidelity.Unmapped, origin, path.Text);
         }
 
         return resolution.Target;
@@ -174,7 +177,7 @@ internal sealed class OpenEhrWritePlan
         if (writes.Count > MaxWrites - _writes)
         {
             _writesExhausted = true;
-            Refuse(origin, writes[0].Target, FhirConnectIssueCodes.MappingLimit, "the conversion stages more openEHR writes than allowed; this and later writes are not mapped");
+            Refuse(origin, writes[0].Target, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingLimit, "the conversion stages more openEHR writes than allowed; this and later writes are not mapped");
             return false;
         }
 
@@ -188,7 +191,7 @@ internal sealed class OpenEhrWritePlan
         {
             if (Admit(write, scope, MaxRetainedDropNodes - _retainedDropNodes - dropNodes, out var failure, out var failureAt) is not { } admitted)
             {
-                Refuse(origin, failureAt ?? write.Target.Path.Text, failure.Code, failure.Message);
+                Refuse(origin, failureAt ?? write.Target.Path.Text, failure.Category, failure.Code, failure.Message);
                 return false;
             }
 
@@ -207,7 +210,7 @@ internal sealed class OpenEhrWritePlan
             }
             else
             {
-                Refuse(origin, refusal.Write.Target, refusal.Code, refusal.Message);
+                Refuse(origin, refusal.Write.Target, refusal.Category, refusal.Code, refusal.Message);
             }
 
             return false;
@@ -216,7 +219,7 @@ internal sealed class OpenEhrWritePlan
         if (competing is not null && staged.Any(write => !write.Merged))
         {
             Rollback(created);
-            Refuse(origin, competing.Write.Target, FhirConnectIssueCodes.OpenEhrConflict,
+            Refuse(origin, competing.Write.Target, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.OpenEhrConflict,
                 "another FHIR source occurrence already fills this openEHR singleton, and no aggregation rule merges them");
             return false;
         }
@@ -225,7 +228,7 @@ internal sealed class OpenEhrWritePlan
         if (!Charge(staged.Count(write => write.Merged), out var exhausted))
         {
             Rollback(created);
-            Refuse(origin, writes[0].Target, exhausted.Code, exhausted.Message);
+            Refuse(origin, writes[0].Target, exhausted.Category, exhausted.Code, exhausted.Message);
             return false;
         }
 
@@ -304,7 +307,7 @@ internal sealed class OpenEhrWritePlan
         cancellationToken.ThrowIfCancellationRequested();
         if (!Settle(caller))
         {
-            Fatal("the conversion spends more planning work than allowed settling its openEHR writes", null, FhirConnectIssueCodes.MappingLimit);
+            Fatal(FhirConnectIssueCategory.Limit, "the conversion spends more planning work than allowed settling its openEHR writes", null, FhirConnectIssueCodes.MappingLimit);
             return null;
         }
 
@@ -321,7 +324,7 @@ internal sealed class OpenEhrWritePlan
         {
             foreach (var issue in result.Issues)
             {
-                Fatal("the composition builder rejected the planned writes", issue.Path);
+                Fatal(FhirConnectIssueCategory.SourceData, "the composition builder rejected the planned writes", issue.Path);
             }
 
             return null;
@@ -331,7 +334,7 @@ internal sealed class OpenEhrWritePlan
         {
             foreach (var issue in broken)
             {
-                Fatal($"the composition breaks the RM rule '{issue.Rule}'", null);
+                Fatal(FhirConnectIssueCategory.SourceData, $"the composition breaks the RM rule '{issue.Rule}'", null);
             }
 
             return null;
@@ -340,7 +343,7 @@ internal sealed class OpenEhrWritePlan
         var findings = TemplateValidator.Validate(composition, _template, ConversionValidation, cancellationToken);
         foreach (var finding in findings)
         {
-            Fatal($"the composition does not conform to its template ({finding.Code})", finding.Path);
+            Fatal(FhirConnectIssueCategory.SourceData, $"the composition does not conform to its template ({finding.Code})", finding.Path);
         }
 
         if (findings.Count != 0)
@@ -357,7 +360,7 @@ internal sealed class OpenEhrWritePlan
             {
                 if (_diagnostics.CanList)
                 {
-                    _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, held.FhirPath, Fidelity.Lossy, group.Origin,
+                    _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, held.FhirPath, Fidelity.Lossy, group.Origin,
                         held.LeafPath + "/" + member);
                 }
                 else
@@ -456,7 +459,7 @@ internal sealed class OpenEhrWritePlan
 
     // failureAt: the openEHR path a refusal is about when it is a member of the value rather than the target itself.
     // dropRecordNodes: the path nodes this write's projection may keep as dropped-member records (see MaxRetainedDropNodes).
-    private Staged? Admit(OpenEhrWrite write, OpenEhrScope scope, int dropRecordNodes, out (string Code, string Message) failure, out string? failureAt)
+    private Staged? Admit(OpenEhrWrite write, OpenEhrScope scope, int dropRecordNodes, out PlanFailure failure, out string? failureAt)
     {
         failure = default;
         failureAt = null;
@@ -465,20 +468,20 @@ internal sealed class OpenEhrWritePlan
         {
             if (!ManagedType(field).IsInstanceOfType(write.Value) || !RmTypeRegistry.TryGetByClrType(write.Value.GetType(), out _))
             {
-                failure = (FhirConnectIssueCodes.TemplateConstraint, "the value is not of the type this construction-context field holds");
+                failure = (FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.TemplateConstraint, "the value is not of the type this construction-context field holds");
                 return null;
             }
 
             // Pay for the expanded tree before RM validation, which only visits distinct objects.
             if (OpenEhrValueAdmission.Measure(write.Value, Charge) is { } finding)
             {
-                failure = finding;
+                failure = Of(FhirConnectIssueCategory.SourceData, finding);
                 return null;
             }
 
             if (RmValidator.Validate(write.Value).Count != 0)
             {
-                failure = (FhirConnectIssueCodes.TemplateConstraint, "the value breaks an RM rule of its type");
+                failure = (FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.TemplateConstraint, "the value breaks an RM rule of its type");
                 return null;
             }
 
@@ -518,8 +521,8 @@ internal sealed class OpenEhrWritePlan
             if (resolution?.Target is not { } resolved)
             {
                 failure = resolution is null
-                    ? (FhirConnectIssueCodes.TemplateConstraint, "a value cannot replace this structural openEHR node")
-                    : (resolution.Code!, resolution.Message!);
+                    ? (FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.TemplateConstraint, "a value cannot replace this structural openEHR node")
+                    : (FhirConnectIssueCategory.Configuration, resolution.Code!, resolution.Message!);
                 return null;
             }
 
@@ -529,7 +532,7 @@ internal sealed class OpenEhrWritePlan
         var dropped = write.Projectable ? new ProjectionDrops(dropRecordNodes) : null;
         if (OpenEhrValueAdmission.Check(leaf, write.Value, Charge, dropped, out var hint, out var admitted, out var refusedAt) is { } refused)
         {
-            failure = refused;
+            failure = Of(FhirConnectIssueCategory.SourceData, refused);
             failureAt = refusedAt is null ? null : leaf.Path.Text + "/" + refusedAt;
             return null;
         }
@@ -555,10 +558,10 @@ internal sealed class OpenEhrWritePlan
     }
 
     // Charges planning work before it is done; past MaxWork nothing is charged and the write is refused with mapping-limit.
-    private bool Charge(long units, out (string Code, string Message) failure)
+    private bool Charge(long units, out PlanFailure failure)
     {
         var fits = Charge(units);
-        failure = fits ? default : (FhirConnectIssueCodes.MappingLimit, WorkExhausted);
+        failure = fits ? default : (FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingLimit, WorkExhausted);
         return fits;
     }
 
@@ -606,14 +609,14 @@ internal sealed class OpenEhrWritePlan
                     // Charged before the node exists: the occurrence budget bounds allocation, not just what is kept.
                     if (_occurrences + created.Count >= MaxOccurrences)
                     {
-                        refusal = new Refusal(write.Write, FhirConnectIssueCodes.MappingLimit,
+                        refusal = new Refusal(write.Write, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingLimit,
                             "the conversion creates more openEHR occurrences than allowed; this and later writes that need another occurrence are not mapped");
                         return false;
                     }
 
                     if (!HasRoom(node, route[i]))
                     {
-                        refusal = new Refusal(write.Write, FhirConnectIssueCodes.TemplateConstraint, "the template allows no further occurrence of this node here");
+                        refusal = new Refusal(write.Write, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.TemplateConstraint, "the template allows no further occurrence of this node here");
                         return false;
                     }
 
@@ -672,7 +675,7 @@ internal sealed class OpenEhrWritePlan
 
             if (Exclusive(node, write.Attribute).Any(excluded => node.Terminals.ContainsKey(excluded) || first.ContainsKey((node, excluded))))
             {
-                refusal = new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
+                refusal = new Refusal(write.Write, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.OpenEhrConflict,
                     "an ELEMENT takes either a value or a null flavour (with an optional null reason), and the other is already mapped");
                 return false;
             }
@@ -686,15 +689,15 @@ internal sealed class OpenEhrWritePlan
             // An equal value that names a different source entity (two parties sharing a normalized id) is not the same value.
             if (!Equals(existingIdentity, write.Write.SourceIdentity))
             {
-                refusal = new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
+                refusal = new Refusal(write.Write, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.OpenEhrConflict,
                     "a value naming a different FHIR resource is already mapped to this openEHR singleton; the first value is kept");
                 return false;
             }
 
             if (!RmValueEquality.Equal(existing, write.Write.Value, ChargeComparison))
             {
-                refusal = _workExhausted ? new Refusal(write.Write, FhirConnectIssueCodes.MappingLimit, WorkExhausted)
-                    : new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
+                refusal = _workExhausted ? new Refusal(write.Write, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingLimit, WorkExhausted)
+                    : new Refusal(write.Write, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.OpenEhrConflict,
                         "a different value is already mapped to this openEHR singleton; the first value is kept");
                 return false;
             }
@@ -708,22 +711,28 @@ internal sealed class OpenEhrWritePlan
         bool ChargeComparison(int units) => Charge(units, out _);
     }
 
-    private void Refuse(SourceReadOrigin origin, OpenEhrTarget target, string code, string message) => Refuse(origin, target.Path.Text, code, message);
+    private void Refuse(SourceReadOrigin origin, OpenEhrTarget target, FhirConnectIssueCategory category, string code, string message) =>
+        Refuse(origin, target.Path.Text, category, code, message);
 
-    private void Refuse(SourceReadOrigin origin, string openEhrPath, string code, string message) =>
-        _diagnostics.Add(FhirConnectIssueSeverity.Warning, code, message, null, Fidelity.Unmapped, origin, openEhrPath);
+    private void Refuse(SourceReadOrigin origin, string openEhrPath, FhirConnectIssueCategory category, string code, string message) =>
+        _diagnostics.Add(FhirConnectIssueSeverity.Warning, category, code, message, null, Fidelity.Unmapped, origin, openEhrPath);
 
     private void Limit(ref bool reported, SourceReadOrigin origin, OpenEhrTarget target, string message)
     {
         if (!reported)
         {
             reported = true;
-            Refuse(origin, target, FhirConnectIssueCodes.MappingLimit, message);
+            Refuse(origin, target, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingLimit, message);
         }
     }
 
-    private void Fatal(string message, string? openEhrPath, string code = FhirConnectIssueCodes.TemplateConstraint) =>
-        _diagnostics.Add(FhirConnectIssueSeverity.Fatal, code, message, null, Fidelity.Unmapped, null, openEhrPath);
+    private void Fatal(FhirConnectIssueCategory category, string message, string? openEhrPath, string code = FhirConnectIssueCodes.TemplateConstraint) =>
+        _diagnostics.Add(FhirConnectIssueSeverity.Fatal, category, code, message, null, Fidelity.Unmapped, null, openEhrPath);
+
+    // A value admission finding as a plan failure: its only outcome that is not about the value is its own work or
+    // nesting limit.
+    private static PlanFailure Of(FhirConnectIssueCategory category, (string Code, string Message) finding) =>
+        (finding.Code == FhirConnectIssueCodes.MappingLimit ? FhirConnectIssueCategory.Limit : category, finding.Code, finding.Message);
 
     // Omits, before construction, every group whose occurrence lacks a member the RM or the template requires. Omitting a
     // group can leave an ancestor without a member it needed, so affected ancestors are checked again until none lacks one.
@@ -776,7 +785,7 @@ internal sealed class OpenEhrWritePlan
         }
 
         group.Dropped = true;
-        _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.TemplateConstraint,
+        _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.TemplateConstraint,
             "a mandatory member of an enclosing openEHR occurrence is never written, so this write cannot be constructed",
             null, Fidelity.Unmapped, group.Origin, missing);
         foreach (var terminal in group.Terminals.Where(terminal => terminal.Live && --terminal.LiveProducers == 0))
@@ -901,13 +910,13 @@ internal sealed class OpenEhrWritePlan
         foreach (var (_, path, _) in required.Where(field => field.Value is null))
         {
             complete = false;
-            Fatal("the construction context lacks a required field, and no mapping supplies it", path);
+            Fatal(FhirConnectIssueCategory.Configuration, "the construction context lacks a required field, and no mapping supplies it", path);
         }
 
         if (string.IsNullOrWhiteSpace(context.TemplateId) || !string.Equals(context.TemplateId, _template.TemplateId, StringComparison.Ordinal))
         {
             complete = false;
-            Fatal("the construction context names a different template", "/archetype_details/template_id");
+            Fatal(FhirConnectIssueCategory.Configuration, "the construction context names a different template", "/archetype_details/template_id");
         }
 
         if (!complete)
@@ -954,7 +963,8 @@ internal sealed class OpenEhrWritePlan
 
         if (value is not null && OpenEhrValueAdmission.Measure(value, Charge) is { } finding)
         {
-            Fatal(finding.Message, path, finding.Code);
+            var failure = Of(FhirConnectIssueCategory.Configuration, finding);
+            Fatal(failure.Category, failure.Message, path, failure.Code);
             return false;
         }
 
@@ -1224,5 +1234,5 @@ internal sealed class OpenEhrWritePlan
         public Terminal? MergedInto { get; set; }
     }
 
-    private readonly record struct Refusal(OpenEhrWrite Write, string Code, string Message);
+    private readonly record struct Refusal(OpenEhrWrite Write, FhirConnectIssueCategory Category, string Code, string Message);
 }

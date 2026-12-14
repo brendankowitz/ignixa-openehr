@@ -111,7 +111,11 @@ public class ToOpenEhrPartyTests
         var refused = PartyIssues(result).Where(issue => issue.Code == FhirConnectIssueCodes.AmbiguousType).ShouldHaveSingleItem(InboundHarness.Describe(result));
         refused.FhirPath.ShouldBe("Bundle.entry[0].resource.performer[0]");
         refused.OpenEhrPath.ShouldBe("/composer");
-        PartyIssues(result).Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.AmbiguousType, FhirConnectIssueCodes.MappingSkipped], ignoreOrder: true, InboundHarness.Describe(result));
+        // F130: the typed mapping is configuration; the performer it could not carry is source data (the fallback).
+        PartyIssues(result).Select(issue => (issue.Code, issue.Category)).ShouldBe(
+            [(FhirConnectIssueCodes.AmbiguousType, FhirConnectIssueCategory.Configuration), (FhirConnectIssueCodes.MappingSkipped, FhirConnectIssueCategory.SourceData)],
+            ignoreOrder: true,
+            InboundHarness.Describe(result));
         result.Fidelity.ShouldBe(Fidelity.Unmapped);
     }
 
@@ -201,8 +205,15 @@ public class ToOpenEhrPartyTests
         var composition = InboundHarness.Value(result);
         composition.Composer.ShouldBeOfType<PartySelf>();
         composition.Context!.HealthCareFacility.ShouldBeNull();
-        PartyIssues(result).Select(issue => issue.Code).ShouldBe(
-            [FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.MappingSkipped, FhirConnectIssueCodes.MappingSkipped], ignoreOrder: true, InboundHarness.Describe(result));
+        PartyIssues(result).Select(issue => (issue.Code, issue.Category)).ShouldBe(
+            [
+                (FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCategory.SourceData),
+                (FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCategory.SourceData),
+                (FhirConnectIssueCodes.MappingSkipped, FhirConnectIssueCategory.SourceData),
+                (FhirConnectIssueCodes.MappingSkipped, FhirConnectIssueCategory.SourceData),
+            ],
+            ignoreOrder: true,
+            InboundHarness.Describe(result));
     }
 
     [Fact]
@@ -211,8 +222,15 @@ public class ToOpenEhrPartyTests
         var result = Run(Bundle("""{"reference":"#org"}""", string.Empty, observationExtra: ""","contained":[{"resourceType":"Organization","id":"org"}]"""));
 
         InboundHarness.Value(result).Composer.ShouldBeOfType<PartySelf>();
-        PartyIssues(result).Select(issue => issue.Code).ShouldBe(
-            [FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.MappingSkipped, FhirConnectIssueCodes.MappingSkipped], ignoreOrder: true, InboundHarness.Describe(result));
+        PartyIssues(result).Select(issue => (issue.Code, issue.Category)).ShouldBe(
+            [
+                (FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCategory.SourceData),
+                (FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCategory.SourceData),
+                (FhirConnectIssueCodes.MappingSkipped, FhirConnectIssueCategory.SourceData),
+                (FhirConnectIssueCodes.MappingSkipped, FhirConnectIssueCategory.SourceData),
+            ],
+            ignoreOrder: true,
+            InboundHarness.Describe(result));
     }
 
     [Fact]

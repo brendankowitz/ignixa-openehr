@@ -95,7 +95,7 @@ internal sealed partial class ToOpenEhrRun
         List<SourceMatch> aligned = [.. roots.Where(root => OnLine(root.Element.Element.Location, location))];
         if (aligned.Count == 0)
         {
-            Report(at, FhirConnectIssueCodes.MappingSkipped, "the condition's targetRoot is not aligned with the mapping's match (it selects only siblings), so the condition does not hold", match.Element, Fidelity.Unmapped);
+            Report(at, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.MappingSkipped, "the condition's targetRoot is not aligned with the mapping's match (it selects only siblings), so the condition does not hold", match.Element, Fidelity.Unmapped);
             return false;
         }
 

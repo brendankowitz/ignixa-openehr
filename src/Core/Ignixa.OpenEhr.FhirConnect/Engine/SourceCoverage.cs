@@ -59,7 +59,7 @@ internal sealed class SourceCoverage
         Visit(root.Json, root.ViewPath, entry: false);
         if (_reported > MaxIssues)
         {
-            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnmappedSource, SummaryMessage, null, Fidelity.Lossy);
+            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UnmappedSource, SummaryMessage, null, Fidelity.Lossy);
         }
 
         void Visit(JsonNode? node, string path, bool entry)
@@ -73,7 +73,7 @@ internal sealed class SourceCoverage
             {
                 if (HasContent(node, entry) && ++_reported <= MaxIssues)
                 {
-                    diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnmappedSource, Message, diagnosticPath(path), Fidelity.Lossy);
+                    diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UnmappedSource, Message, diagnosticPath(path), Fidelity.Lossy);
                 }
 
                 return;

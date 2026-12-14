@@ -319,8 +319,9 @@ internal sealed partial class ToOpenEhrRun
 
     private static SourceReadOrigin ModelOrigin(EffectiveModel model) => new(model.Name, model.Base.Location);
 
+    // A model's own diagnostics (its direction, start type, start site, hierarchy) are about the mappings and the template.
     private void ReportModel(FhirConnectIssueSeverity severity, string code, EffectiveModel model, string message, Fidelity fidelity = Fidelity.Unmapped) =>
-        Diagnostics.Add(severity, code, $"model '{model.Name}': {message}", null, fidelity, ModelOrigin(model));
+        Diagnostics.Add(severity, FhirConnectIssueCategory.Configuration, code, $"model '{model.Name}': {message}", null, fidelity, ModelOrigin(model));
 
     private void ReportModelOnce(EffectiveModel model, string code, string message)
     {

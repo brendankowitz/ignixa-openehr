@@ -249,6 +249,7 @@ public sealed class FhirConnectEngine
         return new FhirConnectResult<Composition>(source.HasFatal ? null : composition, source.Fidelity, source.Issues);
     }
 
+    // The call's own fatals: the arguments and the engine's mappings and templates, never the source (F130).
     private static FhirConnectIssue Fatal(string code, string message) =>
-        new(FhirConnectIssueSeverity.Fatal, code, message, string.Empty, 0, 0, string.Empty);
+        new(FhirConnectIssueSeverity.Fatal, code, message, string.Empty, 0, 0, string.Empty) { Category = FhirConnectIssueCategory.Configuration };
 }

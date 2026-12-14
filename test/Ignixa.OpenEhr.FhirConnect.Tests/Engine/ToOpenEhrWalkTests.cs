@@ -309,6 +309,29 @@ public class ToOpenEhrWalkTests
     }
 
     [Fact]
+    public void GivenASourceValueForAnIntervalEventTarget_WhenConverted_ThenTheConfigurationIssueAndTheUncarriedValueAreReportedApart()
+    {
+        // F130: the target can never be written (configuration), and the source value it would have taken is not consumed,
+        // so its loss is reported as source data rather than hidden behind the configuration diagnostic.
+        var mappings = PressureMappings + """
+
+            - name: "interval"
+              with: { fhir: "$resource.code.text", openehr: "$archetype/data[at0001]/events[at0009]/data[at0003]/items[at0004]" }
+            """;
+
+        var result = Run(mappings, Pressure("o1", 120, 80));
+
+        InboundHarness.Value(result);
+        result.Issues.Where(issue => issue.MappingName == "interval").ShouldHaveSingleItem(InboundHarness.Describe(result)).ShouldSatisfyAllConditions(
+            issue => issue.Code.ShouldBe(FhirConnectIssueCodes.UnsupportedConstruct),
+            issue => issue.Category.ShouldBe(FhirConnectIssueCategory.Configuration),
+            issue => issue.OpenEhrPath.ShouldBe(IntervalItem + "/value"));
+        result.Issues.Where(issue => issue.FhirPath == "Observation.code").ShouldHaveSingleItem(InboundHarness.Describe(result)).ShouldSatisfyAllConditions(
+            issue => issue.Code.ShouldBe(FhirConnectIssueCodes.UnmappedSource),
+            issue => issue.Category.ShouldBe(FhirConnectIssueCategory.SourceData));
+    }
+
+    [Fact]
     public void GivenSlotsNestedPastMaxDepth_WhenConverted_ThenTheFirstFramePastItIsSkippedOnce()
     {
         // Each level re-enters the analyte model one extension deeper: a new source occurrence, so it is not a cycle.

@@ -86,25 +86,26 @@ public class BloodPressureRoundTripTests
     ];
 
     /// <summary>
-    /// Every issue of converting the bare <see cref="Source"/> (code, severity, mapping, FHIR path, openEHR path below
-    /// <see cref="Content"/> as <c>~</c>). The fidelity is <c>Unmapped</c> because of the first four, which no source
+    /// Every issue of converting the bare <see cref="Source"/> (category, code, severity, mapping, FHIR path, openEHR path
+    /// below <see cref="Content"/> as <c>~</c>). The fidelity is <c>Unmapped</c> because of the first four, which no source
     /// can satisfy: the <c>at1042</c> state constants address an INTERVAL_EVENT no point measurement grounds, and the
-    /// OPT declares no <c>other_participations</c>.
+    /// OPT declares no <c>other_participations</c>. They are <c>Configuration</c> (F130); the rest, the source content not
+    /// carried or carried with a loss, are <c>SourceData</c>.
     /// </summary>
     private static readonly string[] ExpectedIssues =
     [
-        "unsupported-construct|Warning|position||~/data[at0001]/events[at1042]/state[at0007]/items[at0008]/value",
-        "unsupported-construct|Warning|confoundingFactors||~/data[at0001]/events[at1042]/state[at0007]/items[at1052]/value",
-        "unsupported-construct|Warning|otherParticipationsPerformer||~/other_participations/performer",
-        "unsupported-construct|Warning|otherParticipationsDataAbsentReason||~/other_participations/function",
-        "unmapped-source|Warning||Observation.status|",
-        "unmapped-source|Warning||Observation.code.coding|",
-        "unmapped-source|Warning||Observation.component[0].code.coding[0].system|",
-        "unmapped-source|Warning||Observation.component[1].code.coding[0].system|",
-        "undeclared-member|Warning|value|Observation.component[0].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/units_system",
-        "undeclared-member|Warning|value|Observation.component[0].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/units_display_name",
-        "undeclared-member|Warning|value|Observation.component[1].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0005]/value/units_system",
-        "undeclared-member|Warning|value|Observation.component[1].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0005]/value/units_display_name",
+        "Configuration|unsupported-construct|Warning|position||~/data[at0001]/events[at1042]/state[at0007]/items[at0008]/value",
+        "Configuration|unsupported-construct|Warning|confoundingFactors||~/data[at0001]/events[at1042]/state[at0007]/items[at1052]/value",
+        "Configuration|unsupported-construct|Warning|otherParticipationsPerformer||~/other_participations/performer",
+        "Configuration|unsupported-construct|Warning|otherParticipationsDataAbsentReason||~/other_participations/function",
+        "SourceData|unmapped-source|Warning||Observation.status|",
+        "SourceData|unmapped-source|Warning||Observation.code.coding|",
+        "SourceData|unmapped-source|Warning||Observation.component[0].code.coding[0].system|",
+        "SourceData|unmapped-source|Warning||Observation.component[1].code.coding[0].system|",
+        "SourceData|undeclared-member|Warning|value|Observation.component[0].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/units_system",
+        "SourceData|undeclared-member|Warning|value|Observation.component[0].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/units_display_name",
+        "SourceData|undeclared-member|Warning|value|Observation.component[1].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0005]/value/units_system",
+        "SourceData|undeclared-member|Warning|value|Observation.component[1].valueQuantity|~/data[at0001]/events[at0006]/data[at0003]/items[at0005]/value/units_display_name",
     ];
 
     /// <summary>A valid, coded R4 blood pressure Observation with a time: panel 85354-9, systolic and diastolic in UCUM mm[Hg].</summary>
@@ -354,6 +355,49 @@ public class BloodPressureRoundTripTests
     }
 
     [Theory]
+    [MemberData(nameof(Shapes))]
+    public void GivenACleanConversionAndOneThatDropsAPressure_WhenBothAreUnmapped_ThenTheirIssueCategoriesTellConfigurationFromLostSourceData(string shape)
+    {
+        // F130: the aggregate fidelity cannot tell them apart, the issues must.
+        const string UnitOnly = """
+            {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6"}]},"valueQuantity":{"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}
+            """;
+
+        var (clean, _, _) = RoundTrip(Shaped(shape, Source));
+        var (dropped, droppedComposition, _) = RoundTrip(Shaped(shape, Observation(UnitOnly, Diastolic)));
+
+        clean.Fidelity.ShouldBe(Fidelity.Unmapped);
+        dropped.Fidelity.ShouldBe(Fidelity.Unmapped);
+        Clinical(droppedComposition).ShouldNotContain(line => line.StartsWith("item at0004 ", StringComparison.Ordinal));
+        foreach (var result in new[] { clean, dropped })
+        {
+            result.Issues.ShouldAllBe(issue => issue.Category == FhirConnectIssueCategory.Configuration || issue.Category == FhirConnectIssueCategory.SourceData, InboundHarness.Describe(result));
+        }
+
+        // The same configuration diagnostics in both, none of them about the source: the never-applicable at1042
+        // constants and the undeclared other_participations.
+        string[] configuration =
+        [
+            "unsupported-construct|position|~/data[at0001]/events[at1042]/state[at0007]/items[at0008]/value",
+            "unsupported-construct|confoundingFactors|~/data[at0001]/events[at1042]/state[at0007]/items[at1052]/value",
+            "unsupported-construct|otherParticipationsPerformer|~/other_participations/performer",
+            "unsupported-construct|otherParticipationsDataAbsentReason|~/other_participations/function",
+        ];
+        Described(clean, FhirConnectIssueCategory.Configuration).ShouldBe(configuration, ignoreOrder: true);
+        Described(dropped, FhirConnectIssueCategory.Configuration).ShouldBe(configuration, ignoreOrder: true);
+
+        // The clean conversion loses only what the template or the mappings do not carry, all of it Lossy; the dropped
+        // one adds the systolic value that was not converted, a data-loss code the clean one does not have.
+        var cleanLoss = clean.Issues.Where(issue => issue.Category == FhirConnectIssueCategory.SourceData).Select(issue => issue.Code).Distinct().ToList();
+        cleanLoss.ShouldBe([FhirConnectIssueCodes.UnmappedSource, FhirConnectIssueCodes.UndeclaredMember], ignoreOrder: true);
+        var droppedLoss = dropped.Issues.Where(issue => issue.Category == FhirConnectIssueCategory.SourceData).ToList();
+        droppedLoss.Select(issue => issue.Code).Distinct().Except(cleanLoss).ShouldBe([FhirConnectIssueCodes.DataType]);
+        var lost = droppedLoss.Single(issue => issue.Code == FhirConnectIssueCodes.DataType);
+        (lost.MappingName, lost.FhirPath).ShouldBe(("value", (shape == "bundle" ? "Bundle.entry[0].resource." : "Observation.") + "component[0].valueQuantity"));
+        lost.DataTypeIssue.ShouldNotBeNull().Severity.ShouldBe(ConversionIssueSeverity.Fatal);
+    }
+
+    [Theory]
     [InlineData("""{"coding":[{"system":"http://loinc.org","display":"Systolic-marker"}]}""")]
     [InlineData("""{"text":"Systolic-marker"}""")]
     public void GivenASystolicComponentWithNoUsableCode_WhenConverted_ThenItIsReportedPositionedAndItsValueGoesNowhere(string code)
@@ -513,10 +557,15 @@ public class BloodPressureRoundTripTests
     private static IReadOnlyList<TemplateValidationIssue> ValidationIssues(Composition composition) =>
         TemplateValidator.Validate(composition, BloodPressureTemplate.Value);
 
-    /// <summary>Each issue as code, severity, mapping, FHIR path (a Bundle entry's as the bare resource's) and openEHR path.</summary>
+    /// <summary>Each issue as category, code, severity, mapping, FHIR path (a Bundle entry's as the bare resource's) and openEHR path.</summary>
     private static string[] Issues(FhirConnectResult<Composition> result, string shape) =>
         [.. result.Issues.Select(issue =>
-            $"{issue.Code}|{issue.Severity}|{issue.MappingName}|{(shape == "bundle" ? issue.FhirPath?.Replace("Bundle.entry[0].resource.", "Observation.", StringComparison.Ordinal) : issue.FhirPath)}|{issue.OpenEhrPath?.Replace(Content, "~", StringComparison.Ordinal)}")];
+            $"{issue.Category}|{issue.Code}|{issue.Severity}|{issue.MappingName}|{(shape == "bundle" ? issue.FhirPath?.Replace("Bundle.entry[0].resource.", "Observation.", StringComparison.Ordinal) : issue.FhirPath)}|{issue.OpenEhrPath?.Replace(Content, "~", StringComparison.Ordinal)}")];
+
+    /// <summary>The issues of one category as code, mapping and openEHR path below <see cref="Content"/> (as <c>~</c>).</summary>
+    private static string[] Described(FhirConnectResult<Composition> result, FhirConnectIssueCategory category) =>
+        [.. result.Issues.Where(issue => issue.Category == category)
+            .Select(issue => $"{issue.Code}|{issue.MappingName}|{issue.OpenEhrPath?.Replace(Content, "~", StringComparison.Ordinal)}")];
 
     private static (FhirConnectResult<Composition> Result, Composition Composition, JsonObject Observation) RoundTrip(string json)
     {

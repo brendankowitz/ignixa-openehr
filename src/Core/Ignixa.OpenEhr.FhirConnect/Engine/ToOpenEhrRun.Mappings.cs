@@ -56,7 +56,7 @@ internal sealed partial class ToOpenEhrRun
 
         if (_depth >= _maxDepth)
         {
-            ReportOnce(origin, FhirConnectIssueCodes.MappingSkipped, $"the mappings nest deeper than MaxDepth ({_maxDepth}), so this mapping and any other past that depth are not applied", mapping.With.Fhir, Fidelity.Unmapped);
+            ReportOnce(origin, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.MappingSkipped, $"the mappings nest deeper than MaxDepth ({_maxDepth}), so this mapping and any other past that depth are not applied", mapping.With.Fhir, Fidelity.Unmapped);
             return;
         }
 
@@ -280,14 +280,14 @@ internal sealed partial class ToOpenEhrRun
 
         if (target.Kind != OpenEhrTargetKind.Occurrence || !string.Equals(target.ArchetypeId, model.Spec.OpenEhrArchetype, StringComparison.Ordinal))
         {
-            Report(origin, FhirConnectIssueCodes.MappingSkipped, $"the slot's openEHR target is not a node of model '{model.Name}''s archetype, so the model is not applied", match.Element, Fidelity.Unmapped);
+            Report(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.MappingSkipped, $"the slot's openEHR target is not a node of model '{model.Name}''s archetype, so the model is not applied", match.Element, Fidelity.Unmapped);
             return;
         }
 
         var entry = (context, model, target.Path.Text, match.Element.Element.Location);
         if (!_enteredModels.Add(entry))
         {
-            Report(origin, FhirConnectIssueCodes.MappingSkipped, $"the slot re-enters model '{model.Name}' at the occurrence and source it is already mapping, so it is not applied again", match.Element, Fidelity.Unmapped);
+            Report(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.MappingSkipped, $"the slot re-enters model '{model.Name}' at the occurrence and source it is already mapping, so it is not applied again", match.Element, Fidelity.Unmapped);
             return;
         }
 
@@ -362,7 +362,7 @@ internal sealed partial class ToOpenEhrRun
     {
         if (OpenEhrPathSpec.Parse(text, out var error) is not { } spec)
         {
-            ReportOnce(origin, FhirConnectIssueCodes.UnresolvedPath, $"the openEHR path does not parse ({error})", null, Fidelity.Unmapped);
+            ReportOnce(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnresolvedPath, $"the openEHR path does not parse ({error})", null, Fidelity.Unmapped);
             return null;
         }
 
@@ -390,7 +390,7 @@ internal sealed partial class ToOpenEhrRun
             }
             else
             {
-                ReportOnce(origin, FhirConnectIssueCodes.UnresolvedPath, "the openEHR path steps above the composition", null, Fidelity.Unmapped);
+                ReportOnce(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnresolvedPath, "the openEHR path steps above the composition", null, Fidelity.Unmapped);
                 return null;
             }
         }
@@ -400,7 +400,7 @@ internal sealed partial class ToOpenEhrRun
             return path;
         }
 
-        ReportOnce(origin, FhirConnectIssueCodes.UnresolvedPath, $"the composed openEHR path is longer than {ArchetypePath.MaxLength} characters", null, Fidelity.Unmapped);
+        ReportOnce(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnresolvedPath, $"the composed openEHR path is longer than {ArchetypePath.MaxLength} characters", null, Fidelity.Unmapped);
         return null;
     }
 
@@ -436,14 +436,15 @@ internal sealed partial class ToOpenEhrRun
         return owner.Element;
     }
 
-    private void Report(SourceReadOrigin origin, string code, string message, SourceElement? at, Fidelity fidelity) =>
-        Diagnostics.Add(FhirConnectIssueSeverity.Warning, code, message, at is null ? null : _source.DiagnosticPath(at), fidelity, origin);
+    private void Report(SourceReadOrigin origin, FhirConnectIssueCategory category, string code, string message, SourceElement? at, Fidelity fidelity) =>
+        Diagnostics.Add(FhirConnectIssueSeverity.Warning, category, code, message, at is null ? null : _source.DiagnosticPath(at), fidelity, origin);
 
-    private void ReportOnce(SourceReadOrigin origin, string code, string message, string? fhirPath, Fidelity fidelity)
+    // Once per mapping position and message.
+    private void ReportOnce(SourceReadOrigin origin, FhirConnectIssueCategory category, string code, string message, string? fhirPath, Fidelity fidelity)
     {
         if (_reportedOnce.Add((origin.Location.File, origin.Location.Line, origin.Location.Column, message)))
         {
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, code, message, fhirPath, fidelity, origin);
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, category, code, message, fhirPath, fidelity, origin);
         }
     }
 }

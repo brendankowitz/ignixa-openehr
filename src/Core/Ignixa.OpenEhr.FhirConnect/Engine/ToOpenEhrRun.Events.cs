@@ -100,7 +100,7 @@ internal sealed partial class ToOpenEhrRun
             var origin = history.Origin with { OpenEhrPath = path.Text };
             if (Earliest(times) is not { } earliest)
             {
-                Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct,
+                Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UnsupportedConstruct,
                     "the times of the history's events cannot be compared (a partial time, one without an offset, or a leap second), so its origin is not derived", null, Fidelity.Unmapped, origin);
                 continue;
             }
@@ -129,7 +129,7 @@ internal sealed partial class ToOpenEhrRun
         }
 
         Consume(times[0].Element);
-        return Convert(value, null, leaf, times[0].Element, occurrence.Origin with { OpenEhrPath = leaf.Path.Text }) as DvDateTime;
+        return Convert(value, null, leaf, times[0].Element, occurrence.Origin with { OpenEhrPath = leaf.Path.Text }, FhirConnectIssueCategory.SourceData) as DvDateTime;
     }
 
     // The earliest time, when all are date-times to the day with a time and an offset and none is a leap second (or there

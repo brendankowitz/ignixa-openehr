@@ -21,7 +21,7 @@ public class SourceDiagnosticsPriorityTests
         var diagnostics = new SourceDiagnostics();
         for (var i = 0; i < SourceLimits.MaxIssues + 10; i++)
         {
-            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedReference, "ordinary " + i.ToString(CultureInfo.InvariantCulture), null, Fidelity.Unmapped);
+            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UnresolvedReference, "ordinary " + i.ToString(CultureInfo.InvariantCulture), null, Fidelity.Unmapped);
         }
 
         return diagnostics;
@@ -32,9 +32,9 @@ public class SourceDiagnosticsPriorityTests
     {
         var diagnostics = Full();
 
-        diagnostics.AddPriority(FhirConnectIssueCodes.MappingSkipped, "first", null, Fidelity.Unmapped);
-        diagnostics.AddPriority(FhirConnectIssueCodes.MappingSkipped, "second", null, Fidelity.Unmapped);
-        diagnostics.Add(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.TemplateConstraint, "fatal", null, Fidelity.Unmapped);
+        diagnostics.AddPriority(FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.MappingSkipped, "first", null, Fidelity.Unmapped);
+        diagnostics.AddPriority(FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.MappingSkipped, "second", null, Fidelity.Unmapped);
+        diagnostics.Add(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.TemplateConstraint, "fatal", null, Fidelity.Unmapped);
 
         var messages = diagnostics.Issues.Select(issue => issue.Message).ToList();
         messages.ShouldContain("first");
@@ -48,14 +48,14 @@ public class SourceDiagnosticsPriorityTests
     public void GivenPriorityNoticesListedBeforeTheListFills_WhenAFatalComesLast_ThenItDisplacesAnOrdinaryIssueNotANotice()
     {
         var diagnostics = new SourceDiagnostics();
-        diagnostics.AddPriority(FhirConnectIssueCodes.MappingSkipped, "first", null, Fidelity.Unmapped);
+        diagnostics.AddPriority(FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.MappingSkipped, "first", null, Fidelity.Unmapped);
         for (var i = 0; i < SourceLimits.MaxIssues; i++)
         {
-            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnresolvedReference, "ordinary", null, Fidelity.Unmapped);
+            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UnresolvedReference, "ordinary", null, Fidelity.Unmapped);
         }
 
-        diagnostics.AddPriority(FhirConnectIssueCodes.MappingSkipped, "second", null, Fidelity.Unmapped);
-        diagnostics.Add(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.TemplateConstraint, "fatal", null, Fidelity.Unmapped);
+        diagnostics.AddPriority(FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.MappingSkipped, "second", null, Fidelity.Unmapped);
+        diagnostics.Add(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.TemplateConstraint, "fatal", null, Fidelity.Unmapped);
 
         diagnostics.Issues.Select(issue => issue.Message).Where(message => message is "first" or "second" or "fatal").ShouldBe(["first", "second", "fatal"], ignoreOrder: true);
         diagnostics.Issues.Count.ShouldBeLessThanOrEqualTo(SourceLimits.MaxIssues);
@@ -68,7 +68,7 @@ public class SourceDiagnosticsPriorityTests
 
         for (var i = 0; i < SourceDiagnostics.MaxPriority + 1; i++)
         {
-            diagnostics.AddPriority(FhirConnectIssueCodes.MappingSkipped, "notice " + i.ToString(CultureInfo.InvariantCulture), null, Fidelity.Unmapped);
+            diagnostics.AddPriority(FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.MappingSkipped, "notice " + i.ToString(CultureInfo.InvariantCulture), null, Fidelity.Unmapped);
         }
 
         diagnostics.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.MappingSkipped).ShouldBe(SourceDiagnostics.MaxPriority);

@@ -47,7 +47,7 @@ internal sealed partial class ToOpenEhrRun
         {
             if (notAValue is not null && isLeaf)
             {
-                Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, notAValue + ", so nothing is mapped", match.Element, Fidelity.Unmapped);
+                Report(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnsupportedConstruct, notAValue + ", so nothing is mapped", match.Element, Fidelity.Unmapped);
             }
 
             return;
@@ -57,20 +57,20 @@ internal sealed partial class ToOpenEhrRun
         {
             if (isLeaf)
             {
-                Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, "a whole resource is not a data value, so nothing is mapped", match.Element, Fidelity.Unmapped);
+                Report(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnsupportedConstruct, "a whole resource is not a data value, so nothing is mapped", match.Element, Fidelity.Unmapped);
             }
 
             return;
         }
 
-        if (_source.ValueOf(match.Element, origin) is not { } value)
+        if (ThroughIntervalEvent(leaf, origin) || _source.ValueOf(match.Element, origin) is not { } value)
         {
             return;
         }
 
         // Handed to the converter: consumed, its losses reported by the conversion itself.
         Consume(match.Element);
-        if (Convert(value, hint, leaf, match.Element, origin) is { } converted)
+        if (Convert(value, hint, leaf, match.Element, origin, FhirConnectIssueCategory.SourceData) is { } converted)
         {
             Stage(origin, frame.Scope, Converted(leaf, converted, match.Element), SourceOf(match.Element));
         }
@@ -101,6 +101,7 @@ internal sealed partial class ToOpenEhrRun
             || !Holds(mapping.FhirCondition, reason, frame, frame.FhirRoot, origin)
             || ArchetypePathOf(element, "null_flavour") is not { } path
             || _plan.Resolve(path, origin with { OpenEhrPath = path.Text }) is not { } leaf
+            || ThroughIntervalEvent(leaf, origin)
             || _source.ValueOf(reason.Element, origin) is not { } value)
         {
             return;
@@ -108,7 +109,7 @@ internal sealed partial class ToOpenEhrRun
 
         // Handed to the converter: consumed, its losses reported by the conversion itself.
         Consume(reason.Element);
-        if (Convert(value, null, leaf, reason.Element, origin) is not { } converted)
+        if (Convert(value, null, leaf, reason.Element, origin, FhirConnectIssueCategory.SourceData) is not { } converted)
         {
             return;
         }
@@ -185,7 +186,11 @@ internal sealed partial class ToOpenEhrRun
     /// by a fixed category; a usable lossy value is returned for staging, an unmapped one is not. Its caller stages it
     /// as projectable (<see cref="OpenEhrWrite.Projectable"/>).
     /// </summary>
-    private object? Convert(FhirValue value, MappingType? hint, OpenEhrTarget leaf, SourceElement source, SourceReadOrigin origin)
+    /// <param name="valueCategory">
+    /// Whose value it is, for its issues (F130): <see cref="FhirConnectIssueCategory.SourceData"/> for a value read from the
+    /// source, <see cref="FhirConnectIssueCategory.Configuration"/> for a mapping's own <c>with.value</c> constant.
+    /// </param>
+    private object? Convert(FhirValue value, MappingType? hint, OpenEhrTarget leaf, SourceElement source, SourceReadOrigin origin, FhirConnectIssueCategory valueCategory)
     {
         var nullFlavour = leaf.LeafAttribute?.Name == "null_flavour" && leaf.OwnerType?.Logical.Conforms("ELEMENT") == true;
         string rmType;
@@ -200,7 +205,7 @@ internal sealed partial class ToOpenEhrRun
         }
         else
         {
-            Report(origin, FhirConnectIssueCodes.AmbiguousType, problem!, source, Fidelity.Unmapped);
+            Report(origin, valueCategory, FhirConnectIssueCodes.AmbiguousType, problem!, source, Fidelity.Unmapped);
             return null;
         }
 
@@ -209,7 +214,7 @@ internal sealed partial class ToOpenEhrRun
         foreach (var issue in result.Issues)
         {
             var fatal = issue.Severity == ConversionIssueSeverity.Fatal;
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.DataType,
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, valueCategory, FhirConnectIssueCodes.DataType,
                 $"the FHIR {value.FhirType} value {(fatal ? "cannot be converted to" : "loses information when converted to")} openEHR {rmType}",
                 _source.DiagnosticPath(source), fatal ? Fidelity.Unmapped : Fidelity.Lossy, origin, dataTypeIssue: Redacted(issue, value.FhirType));
         }
@@ -217,7 +222,7 @@ internal sealed partial class ToOpenEhrRun
         var converted = result.Fidelity == Fidelity.Unmapped ? null : nullFlavour && result.Value is NullFlavour flavour ? flavour.Value : result.Value;
         if (converted is null && !result.Issues.Any(issue => issue.Severity == ConversionIssueSeverity.Fatal))
         {
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.DataType, $"the FHIR {value.FhirType} value cannot be converted to openEHR {rmType}",
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, valueCategory, FhirConnectIssueCodes.DataType, $"the FHIR {value.FhirType} value cannot be converted to openEHR {rmType}",
                 _source.DiagnosticPath(source), Fidelity.Unmapped, origin);
         }
 
@@ -318,15 +323,13 @@ internal sealed partial class ToOpenEhrRun
 
     /// <summary>
     /// Stages one write under <paramref name="scope"/>. A route through an <c>INTERVAL_EVENT</c> is reported as not
-    /// constructible before staging: it needs a width, a math function and period semantics that no FHIR value supplies.
+    /// constructible before staging (see <see cref="ThroughIntervalEvent"/>).
     /// </summary>
     /// <param name="source">The source resource of the value written (see <c>SourceOf</c>); it owns an event it creates when no frame does.</param>
     private bool Stage(SourceReadOrigin origin, OpenEhrScope scope, OpenEhrWrite write, SourceElement source)
     {
-        if (write.Target.Steps.Any(step => step.Type.Logical.Conforms("INTERVAL_EVENT")))
+        if (ThroughIntervalEvent(write.Target, origin))
         {
-            ReportOnce(origin with { OpenEhrPath = write.Target.Path.Text }, FhirConnectIssueCodes.UnsupportedConstruct,
-                "an INTERVAL_EVENT needs a width, a math function and period semantics that no FHIR source supplies, so this occurrence is not constructed", null, Fidelity.Unmapped);
             return false;
         }
 
@@ -336,6 +339,24 @@ internal sealed partial class ToOpenEhrRun
         }
 
         NoteEvents(write, scope, source, origin);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="target"/> lies below an <c>INTERVAL_EVENT</c>, which needs a width, a math function and
+    /// period semantics that no FHIR value supplies, so it is never constructed: reported once per mapping position as
+    /// configuration (F130). A value read from the source is checked before it is consumed, so it stays uncovered and its
+    /// loss is reported apart (<c>unmapped-source</c>), never by the configuration diagnostic alone.
+    /// </summary>
+    private bool ThroughIntervalEvent(OpenEhrTarget target, SourceReadOrigin origin)
+    {
+        if (!target.Steps.Any(step => step.Type.Logical.Conforms("INTERVAL_EVENT")))
+        {
+            return false;
+        }
+
+        ReportOnce(origin with { OpenEhrPath = target.Path.Text }, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnsupportedConstruct,
+            "an INTERVAL_EVENT needs a width, a math function and period semantics that no FHIR source supplies, so this occurrence is not constructed", null, Fidelity.Unmapped);
         return true;
     }
 
@@ -368,7 +389,7 @@ internal sealed partial class ToOpenEhrRun
             {
                 if (item.Unidirectional == MappingDirection.FhirToOpenEhr && item.Value is not null)
                 {
-                    ReportOnce(at, FhirConnectIssueCodes.UnsupportedConstruct, $"manual item '{item.Name}' gives a value without an openEHR entry to write it to, so nothing is mapped", null, Fidelity.Unmapped);
+                    ReportOnce(at, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnsupportedConstruct, $"manual item '{item.Name}' gives a value without an openEHR entry to write it to, so nothing is mapped", null, Fidelity.Unmapped);
                 }
 
                 continue;
@@ -384,7 +405,7 @@ internal sealed partial class ToOpenEhrRun
             {
                 if (notAValue is not null)
                 {
-                    Report(at, FhirConnectIssueCodes.UnsupportedConstruct, notAValue + ", so the manual item writes nothing", match.Element, Fidelity.Unmapped);
+                    Report(at, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnsupportedConstruct, notAValue + ", so the manual item writes nothing", match.Element, Fidelity.Unmapped);
                 }
 
                 continue;
@@ -430,7 +451,7 @@ internal sealed partial class ToOpenEhrRun
 
             if (problem is not null)
             {
-                ReportOnce(origin, FhirConnectIssueCodes.UnsupportedConstruct, $"manual item '{item.Name}' {problem} at an openEHR entry, so it writes nothing", null, Fidelity.Unmapped);
+                ReportOnce(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnsupportedConstruct, $"manual item '{item.Name}' {problem} at an openEHR entry, so it writes nothing", null, Fidelity.Unmapped);
                 return null;
             }
 
@@ -444,7 +465,7 @@ internal sealed partial class ToOpenEhrRun
 
         if (code is null || terminology is null || text is null)
         {
-            ReportOnce(origin, FhirConnectIssueCodes.UnsupportedConstruct, $"manual item '{item.Name}' needs a text, a code and a terminology for a coded text, so it writes nothing", null, Fidelity.Unmapped);
+            ReportOnce(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnsupportedConstruct, $"manual item '{item.Name}' needs a text, a code and a terminology for a coded text, so it writes nothing", null, Fidelity.Unmapped);
             return null;
         }
 
@@ -484,7 +505,7 @@ internal sealed partial class ToOpenEhrRun
         {
             if (notAValue is not null)
             {
-                Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, notAValue + ", so the constant is not mapped", match.Element, Fidelity.Unmapped);
+                Report(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnsupportedConstruct, notAValue + ", so the constant is not mapped", match.Element, Fidelity.Unmapped);
             }
 
             return;
@@ -496,7 +517,7 @@ internal sealed partial class ToOpenEhrRun
             MappingType.Id => "id",
             _ => "string",
         };
-        if (Convert(new FhirValue(fhirType, FhirVersion.R4, JsonValue.Create(constant), null), mapping.Type, leaf, match.Element, origin) is { } converted)
+        if (Convert(new FhirValue(fhirType, FhirVersion.R4, JsonValue.Create(constant), null), mapping.Type, leaf, match.Element, origin, FhirConnectIssueCategory.Configuration) is { } converted)
         {
             Stage(origin, frame.Scope, Converted(leaf, converted, match.Element), SourceOf(match.Element));
         }

@@ -91,7 +91,10 @@ public sealed class FhirConnectRepository
                 path,
                 1,
                 1,
-                string.Empty);
+                string.Empty)
+            {
+                Category = FhirConnectIssueCategory.Configuration,
+            };
             return Resolve([], limits) with { Issues = [tooMany] };
         }
 
@@ -144,6 +147,7 @@ public sealed class FhirConnectRepository
         {
             MaxDepth = limits.MaxDepth,
         };
-        return new FhirConnectLoadResult(repository, [.. issues]);
+        // Every load issue is about the mapping files (F130).
+        return new FhirConnectLoadResult(repository, [.. issues.Select(issue => issue with { Category = FhirConnectIssueCategory.Configuration })]);
     }
 }

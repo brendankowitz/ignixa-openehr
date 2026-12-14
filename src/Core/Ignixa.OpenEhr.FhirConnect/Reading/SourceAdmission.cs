@@ -61,7 +61,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         if (_limit is { } limit)
         {
             _resources.Clear();
-            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit, limit.Message, SourcePath.ForDiagnostics(limit.ViewPath, bareType), Fidelity.Unmapped);
+            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit, limit.Message, SourcePath.ForDiagnostics(limit.ViewPath, bareType), Fidelity.Unmapped);
             return null;
         }
 
@@ -94,7 +94,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
         if (input is not JsonObject json || ResourceTypeOf(json) is not { } type)
         {
-            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InvalidValue, NotAResourceMessage, failurePath, Fidelity.Unmapped);
+            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, NotAResourceMessage, failurePath, Fidelity.Unmapped);
             return null;
         }
 
@@ -414,7 +414,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             frame.Rejected = true;
             if (!Exceeded)
             {
-                diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InputLimit,
+                diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
                     $"the resource contains more than {SourceLimits.MaxContained} resources, so it is not read", SourcePath.ForDiagnostics(path, bareType), Fidelity.Unmapped);
             }
 
@@ -504,11 +504,11 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         if (frame.IdentityDepth > 0)
         {
             frame.Rejected = true;
-            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InvalidValue, IdentityMessage, path, Fidelity.Unmapped);
+            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, IdentityMessage, path, Fidelity.Unmapped);
             return;
         }
 
-        diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InvalidValue, message, path, fidelity);
+        diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, message, path, fidelity);
     }
 
     private sealed record WireMember(string WireKey, string Type, bool IsSibling, JsonNode? Value);

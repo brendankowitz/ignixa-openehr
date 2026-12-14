@@ -83,7 +83,7 @@ internal sealed partial class ToOpenEhrRun
                 : ("/context/health_care_facility", caller.HealthCareFacility is null
                     ? "no mapped party could be converted for the health care facility, and the caller gives none, so the composition has no facility"
                     : "no mapped party could be converted for the health care facility, so the caller's construction-context facility is kept");
-            Diagnostics.AddPriority(FhirConnectIssueCodes.MappingSkipped, message, fhirPath, Fidelity.Unmapped, origin with { OpenEhrPath = path });
+            Diagnostics.AddPriority(FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.MappingSkipped, message, fhirPath, Fidelity.Unmapped, origin with { OpenEhrPath = path });
         }
     }
 
@@ -92,7 +92,7 @@ internal sealed partial class ToOpenEhrRun
     {
         if (match.Element.Element.InstanceType != "Reference")
         {
-            Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, "a party is converted only from a FHIR Reference resolved within the source, so nothing is mapped", match.Element, Fidelity.Unmapped);
+            Report(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.UnsupportedConstruct, "a party is converted only from a FHIR Reference resolved within the source, so nothing is mapped", match.Element, Fidelity.Unmapped);
             return false;
         }
 
@@ -103,7 +103,7 @@ internal sealed partial class ToOpenEhrRun
         // Reference, so a typed party mapping is refused before anything is resolved.
         if (hint is { } explicitType)
         {
-            Report(origin, FhirConnectIssueCodes.AmbiguousType, $"the mapping type {explicitType} does not accept a FHIR Reference, so no party is mapped", match.Element, Fidelity.Unmapped);
+            Report(origin, FhirConnectIssueCategory.Configuration, FhirConnectIssueCodes.AmbiguousType, $"the mapping type {explicitType} does not accept a FHIR Reference, so no party is mapped", match.Element, Fidelity.Unmapped);
             return false;
         }
 
@@ -120,13 +120,13 @@ internal sealed partial class ToOpenEhrRun
 
         if (!PartyResources.Contains(party.ResourceType, StringComparer.Ordinal))
         {
-            Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, "the reference names a resource that is not a Practitioner, PractitionerRole or Organization, so no party is mapped", match.Element, Fidelity.Unmapped);
+            Report(origin, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UnsupportedConstruct, "the reference names a resource that is not a Practitioner, PractitionerRole or Organization, so no party is mapped", match.Element, Fidelity.Unmapped);
             return false;
         }
 
         if (!party.IsEntry)
         {
-            Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, "the reference names a resource that is not a Bundle entry, which has no identity outside the source, so no party is mapped", match.Element, Fidelity.Unmapped);
+            Report(origin, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UnsupportedConstruct, "the reference names a resource that is not a Bundle entry, which has no identity outside the source, so no party is mapped", match.Element, Fidelity.Unmapped);
             return false;
         }
 
