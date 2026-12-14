@@ -42,6 +42,62 @@ public class ToOpenEhrPartyTests
     private static FhirConnectResult<Composition> Run(string json, ConstructionContext? context = null) =>
         InboundHarness.Run(ToOpenEhrWalkTests.Repository(ToOpenEhrWalkTests.PressureMappings + PartyMappings), InboundTemplate.Template, json, context);
 
+    // A facility reached through a selector hop: the performer's PractitionerRole, then its organization Reference.
+    private const string HopSelector = "$resource.performer.resolve().ofType(PractitionerRole).organization";
+
+    private static FhirConnectResult<Composition> RunHop(string json) =>
+        InboundHarness.Run(
+            ToOpenEhrWalkTests.Repository(ToOpenEhrWalkTests.PressureMappings + $"\n- name: \"facility\"\n  with: {{ fhir: \"{HopSelector}\", openehr: \"$composition/context/health_care_facility\" }}\n  unidirectional: \"fhir->openehr\""),
+            InboundTemplate.Template,
+            json);
+
+    private const string Role = """
+        ,{"fullUrl":"http://example.org/fhir/PractitionerRole/role","resource":{"resourceType":"PractitionerRole","id":"role","organization":{"reference":"Organization/lab"}}}
+        """;
+
+    [Fact]
+    public void GivenAFacilitySelectorWhoseHopDoesNotResolve_WhenConverted_ThenTheFallbackIsReportedAtTheSelector()
+    {
+        var result = RunHop(Bundle("""{"reference":"PractitionerRole/SECRET-missing"}"""));
+
+        InboundHarness.Value(result).Context!.HealthCareFacility.ShouldBeNull();
+        PartyIssues(result).ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnresolvedReference, InboundHarness.Describe(result));
+        var fallback = PartyIssues(result).Where(issue => issue.Code == FhirConnectIssueCodes.MappingSkipped).ShouldHaveSingleItem(InboundHarness.Describe(result));
+        fallback.OpenEhrPath.ShouldBe("/context/health_care_facility");
+        fallback.FhirPath.ShouldBe(HopSelector);
+        fallback.Message.ShouldBe("no mapped party could be converted for the health care facility, and the caller gives none, so the composition has no facility");
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+    }
+
+    [Fact]
+    public void GivenAFacilitySelectorWhoseHopResolves_WhenConverted_ThenTheOrganizationIsTheFacilityWithoutAFallback()
+    {
+        var result = RunHop(Bundle("""{"reference":"PractitionerRole/role"}""", Role + Organization));
+
+        ShouldReferTo(InboundHarness.Value(result).Context!.HealthCareFacility, LabId);
+        PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenAnUnresolvedHopAndALaterOneThatResolves_WhenConverted_ThenTheMappedFacilitySuppressesTheFallback()
+    {
+        var result = RunHop(Bundle("""{"reference":"PractitionerRole/missing"},{"reference":"PractitionerRole/role"}""", Role + Organization));
+
+        ShouldReferTo(InboundHarness.Value(result).Context!.HealthCareFacility, LabId);
+        PartyIssues(result).Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.UnresolvedReference], InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenAFacilitySelectorWhoseCompleteReadIsEmpty_WhenConverted_ThenNoFallbackIsReported()
+    {
+        const string roleWithoutOrganization = """,{"fullUrl":"http://example.org/fhir/PractitionerRole/role","resource":{"resourceType":"PractitionerRole","id":"role"}}""";
+
+        var result = RunHop(Bundle("""{"reference":"PractitionerRole/role"}""", roleWithoutOrganization));
+
+        InboundHarness.Value(result).Context!.HealthCareFacility.ShouldBeNull();
+        PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
+    }
+
     [Theory]
     [InlineData("STRING")]
     [InlineData("IDENTIFIER")]

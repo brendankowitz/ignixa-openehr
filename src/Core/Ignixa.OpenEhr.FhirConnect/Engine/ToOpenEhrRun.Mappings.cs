@@ -79,7 +79,22 @@ internal sealed partial class ToOpenEhrRun
         }
 
         origin = origin with { OpenEhrPath = path.Text };
-        if (_plan.Resolve(path, origin) is not { } target || ReadForDispatch(mapping.With.Fhir, frame, origin, out var status) is not { } matches)
+        if (_plan.Resolve(path, origin) is not { } target)
+        {
+            return;
+        }
+
+        var matches = ReadForDispatch(mapping.With.Fhir, frame, origin, out var status);
+
+        // A party selector that failed (reported where it failed) or skipped an unresolved hop may have hidden the party:
+        // the caller's value it then falls back to is reported like any other failed party (see ReportPartyFallbacks).
+        // A complete read, empty or not, notes nothing here; each of its matches is judged by the adapter.
+        if ((matches is null || status != SourceReadStatus.Complete) && IsPartyMapping(mapping, target))
+        {
+            NotePartyMiss(target.Managed!.Value, origin, mapping.With.Fhir);
+        }
+
+        if (matches is null)
         {
             return;
         }

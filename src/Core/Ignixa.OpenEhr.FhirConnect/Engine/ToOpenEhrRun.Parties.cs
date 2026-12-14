@@ -23,7 +23,7 @@ internal sealed partial class ToOpenEhrRun
     private static readonly string[] PartyResources = ["Practitioner", "PractitionerRole", "Organization"];
 
     // Per party field: the first attempt that staged nothing (its mapping and source position), and whether any staged.
-    private readonly Dictionary<ManagedContextField, (SourceReadOrigin Origin, string FhirPath)> _partyMisses = [];
+    private readonly Dictionary<ManagedContextField, (SourceReadOrigin Origin, string? FhirPath)> _partyMisses = [];
     private readonly HashSet<ManagedContextField> _partiesStaged = [];
 
     /// <summary>
@@ -50,13 +50,25 @@ internal sealed partial class ToOpenEhrRun
         }
         else
         {
-            _partyMisses.TryAdd(field, (origin, _source.DiagnosticPath(match.Element)));
+            NotePartyMiss(field, origin, _source.DiagnosticPath(match.Element));
         }
     }
 
+    // Whether a mapping's matches go to the party adapter: a converted value (no reference, slot, manual item or constant)
+    // at a construction-context party field.
+    private static bool IsPartyMapping(Mapping mapping, OpenEhrTarget target) =>
+        target.Managed is ManagedContextField.Composer or ManagedContextField.HealthCareFacility
+        && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null && mapping.Manual.Count == 0
+        && mapping.With.Value is null && mapping.Type != MappingType.None;
+
+    // Keeps the first attempt for a party field that staged nothing: its mapping and a value-free FHIR path (a schema path
+    // of a match, or the mapping-authored selector when the read itself failed).
+    private void NotePartyMiss(ManagedContextField field, SourceReadOrigin origin, string? fhirPath) => _partyMisses.TryAdd(field, (origin, fhirPath));
+
     /// <summary>
     /// Reports, once per party field, that no mapped party was staged although a mapping tried (an unresolved, ineligible
-    /// or refused reference, each also reported where it arose), so the composition keeps the caller's value or, for a
+    /// or refused reference, or a selector whose read failed or skipped an unresolved reference on the way, each also
+    /// reported where it arose), so the composition keeps the caller's value or, for a
     /// facility the caller does not give, has none: the fallback is never silent. Positioned at the first such attempt
     /// (its mapping and FHIR path) and value-free; <c>mapping-skipped</c>, <c>Unmapped</c>.
     /// </summary>
