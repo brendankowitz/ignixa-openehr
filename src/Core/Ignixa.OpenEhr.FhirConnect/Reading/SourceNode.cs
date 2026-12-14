@@ -22,7 +22,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// Every look inside the element during a read (its children, its value, its type) is reported to the source, which
 /// fails the read closed when the element belongs to a resource protected by a security label
 /// (<see cref="SourceProtection"/>), so protected content never influences a read's outcome through navigation or a
-/// filter. Owned by one conversion; not thread-safe. The underlying JSON never changes, so the index stays valid.
+/// filter. Asking for children that admission dropped is reported to the source too, so the read does not take them
+/// for absent (<see cref="SourceRejections"/>). Owned by one conversion; not thread-safe. The underlying JSON never changes, so the index stays valid.
 /// </remarks>
 /// <param name="element">The typed element.</param>
 /// <param name="source">The source the element is read from: its work meter, snapshot and resources.</param>
@@ -83,6 +84,7 @@ internal sealed class SourceNode(IElement element, FhirSource source, SourceNode
     public IReadOnlyList<IElement> Children(string? name = null)
     {
         source.Inspect(this);
+        source.Reach(Json, name);
         var children = name is null ? _all : _children.GetValueOrDefault(name);
         if (children is null)
         {
@@ -111,18 +113,27 @@ internal sealed class SourceNode(IElement element, FhirSource source, SourceNode
     public T? Meta<T>()
         where T : class => element.Meta<T>();
 
+    // The snapshot object of the element (a primitive's is its _ sibling), located once; null when it has none.
+    private JsonObject? Json
+    {
+        get
+        {
+            if (!_jsonLocated)
+            {
+                _json = source.ObjectAt(element.Location);
+                _jsonLocated = true;
+            }
+
+            return _json;
+        }
+    }
+
     // How many values the snapshot holds under the name (its wire keys: the name, a choice's typed names, the _
     // sibling), or under every name: at least as many as the typed children, counted without enumerating the typed
     // element; and the admitted wire name to request. Without a snapshot object (a primitive without metadata) ask as is.
     private (long Values, string? WireName) Snapshot(string? name)
     {
-        if (!_jsonLocated)
-        {
-            _json = source.ObjectAt(element.Location);
-            _jsonLocated = true;
-        }
-
-        if (_json is not { } json)
+        if (Json is not { } json)
         {
             return (0, name);
         }

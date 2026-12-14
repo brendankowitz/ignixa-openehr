@@ -32,8 +32,9 @@ internal sealed partial class ToOpenEhrRun
     /// or its declaration where the root is absent, so an invalid <c>targetAttribute</c> or an unknown member (a misspelling,
     /// <c>fhir-schema</c>) fails closed even when the root is absent; a known optional member that is absent is absence. A <c>targetRoot</c> that selects nothing in a
     /// complete read is absent data: <c>empty</c> and <c>not of</c> hold, the others do not. Roots that are all off the
-    /// match's line, a path that cannot be read, and a read that skipped a <c>resolve()</c> branch (an unresolved
-    /// reference is not proof of absence) fail closed with an issue, whatever the operator (negations included). A root,
+    /// match's line, a path that cannot be read, a read that skipped a <c>resolve()</c> branch (an unresolved
+    /// reference is not proof of absence), and a read that reached an element admission dropped for not having its R4
+    /// JSON form (something was supplied there) fail closed with an issue, whatever the operator (negations included). A root,
     /// or a value read below one, that belongs to a protected resource refuses the condition as a whole
     /// (<c>resource-withheld</c>), before it is used to align or decide presence.
     /// </summary>
@@ -53,8 +54,9 @@ internal sealed partial class ToOpenEhrRun
             return false;
         }
 
-        if (_source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at, out var status, out var absentTypes) is not { } roots || status != SourceReadStatus.Complete)
+        if (_source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at, out var status, out var absentTypes, out var rejectedAt) is not { } roots || status != SourceReadStatus.Complete)
         {
+            ReportRejected(rejectedAt, at);
             return false;
         }
 
@@ -111,8 +113,10 @@ internal sealed partial class ToOpenEhrRun
             {
                 // A root whose type only its data tells (past a resolve()) is checked by the read itself against the
                 // root's actual type: a member it does not have makes the read incomplete.
-                if (_source.Evaluate(query, root.Element, scope, root.Trail, at, out var attributeComplete) is not { } found || !attributeComplete)
+                if (_source.Evaluate(query, root.Element, scope, root.Trail, at, out var attributeStatus, out _, out var attributeRejectedAt) is not { } found
+                    || attributeStatus != SourceReadStatus.Complete)
                 {
+                    ReportRejected(attributeRejectedAt, at);
                     return false;
                 }
 
@@ -160,6 +164,15 @@ internal sealed partial class ToOpenEhrRun
         }
 
         return false;
+    }
+
+    // A condition whose read reached an element admission dropped does not hold: say where, at the condition.
+    private void ReportRejected(string? rejectedAt, SourceReadOrigin origin)
+    {
+        if (rejectedAt is not null)
+        {
+            _source.ReportRejectedReach(rejectedAt, origin);
+        }
     }
 
     // Whether two view locations are on one line: the same element, or one an ancestor of the other.

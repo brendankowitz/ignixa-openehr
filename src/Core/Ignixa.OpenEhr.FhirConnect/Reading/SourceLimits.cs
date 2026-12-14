@@ -41,6 +41,12 @@ internal static class SourceLimits
     public const int MaxMatches = 1_024;
 
     /// <summary>
+    /// The most dropped schema positions admission retains (see <see cref="SourceRejections"/>). Past it the whole source
+    /// counts as incomplete: no read of it establishes absence and none of its values is converted.
+    /// </summary>
+    public const int MaxRejectedPositions = 1_024;
+
+    /// <summary>
     /// The FHIRPath work of a call: every evaluated expression node costs one step plus one per result, and every request
     /// the evaluator makes for an element's children one step plus one per child. A string operand costs one more
     /// step per additional started KiB of UTF-16 on every access (see <see cref="SourceNode"/>).

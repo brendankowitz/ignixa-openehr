@@ -23,6 +23,7 @@ internal sealed partial class FhirSource
 {
     private const string EvaluationFailedMessage = "the FHIRPath read could not be evaluated, so nothing is read";
     private const string WithheldMessage = "a resource the read reaches carries a security label, which a composition cannot carry, so none of its content is converted";
+    private const string RejectedReachMessage = "the condition reads an element that was not read because it does not have its R4 JSON form, so the read does not establish absence and the condition does not hold";
 
     private readonly FhirPathEvaluator _evaluator = new();
     private readonly Dictionary<string, SourceResource> _byViewPath = new(StringComparer.Ordinal);
@@ -39,6 +40,11 @@ internal sealed partial class FhirSource
     // The protected resource the read in progress has looked inside, if any; the read then fails closed.
     private SourceResource? _tainted;
 
+    // The schema positions admission dropped, and the diagnostic path of the first one the read in progress reached.
+    private readonly SourceRejections _rejections;
+    private readonly HashSet<(string Path, SourceReadOrigin Origin)> _rejectedReaches = [];
+    private string? _rejectedReach;
+
     // The view paths of the protected resources (each with the resource whose label protects it), ordinally sorted, so
     // the protected resources inside a fragment are found by prefix. Built on first use.
     private (string[] Paths, SourceResource[] Protecting)? _protectedPaths;
@@ -47,9 +53,10 @@ internal sealed partial class FhirSource
     private readonly HashSet<(SourceQuery Query, Expression Step, SourceReadOrigin Origin)> _unknownMembers = [];
 
     internal FhirSource(SourceResource root, IReadOnlyList<SourceResource> resources, SourceDiagnostics diagnostics, string? bareType, CancellationToken cancellationToken,
-        SourceProtection? protection = null)
+        SourceProtection? protection = null, SourceRejections? rejections = null)
     {
         Protection = protection;
+        _rejections = rejections ?? new SourceRejections();
         _view = root.Json;
         _bareType = bareType;
         _cancellationToken = cancellationToken;
@@ -156,16 +163,24 @@ internal sealed partial class FhirSource
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
     public IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin, out bool complete)
     {
-        var matches = Evaluate(query, focus, scope, trail, origin, out var status, out _);
+        var matches = Evaluate(query, focus, scope, trail, origin, out var status, out _, out _);
         complete = status == SourceReadStatus.Complete;
         return matches;
     }
 
+    /// <summary>
+    /// Evaluates <paramref name="query"/> as <see cref="Evaluate(SourceQuery, SourceElement, SourceScope, ReferenceTrail, SourceReadOrigin)"/>
+    /// does, with what the read can establish (<paramref name="status"/>), the declared types of an empty result's last
+    /// step, and the diagnostic path of the first dropped position it reached when the status is
+    /// <see cref="SourceReadStatus.RejectedData"/> because of one (null when the whole source is incomplete).
+    /// </summary>
+    /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
     internal IReadOnlyList<SourceMatch>? Evaluate(SourceQuery query, SourceElement focus, SourceScope scope, ReferenceTrail trail, SourceReadOrigin origin,
-        out SourceReadStatus status, out IReadOnlyList<string>? absentTypes)
+        out SourceReadStatus status, out IReadOnlyList<string>? absentTypes, out string? rejectedAt)
     {
         status = SourceReadStatus.Complete;
         absentTypes = null;
+        rejectedAt = null;
         _cancellationToken.ThrowIfCancellationRequested();
         if (_work.Spent)
         {
@@ -173,6 +188,7 @@ internal sealed partial class FhirSource
         }
 
         _tainted = null;
+        _rejectedReach = null;
 
         var navigation = new MemberNavigation(this, query, origin);
         var (resourceVariable, fhirRootVariable) = SourceQuery.VariableNames;
@@ -256,6 +272,12 @@ internal sealed partial class FhirSource
         {
             status = SourceReadStatus.SchemaMiss;
         }
+        else if (_rejectedReach is not null || _rejections.Overflowed)
+        {
+            // Past the retained positions admission reported it once: any read may reach a dropped position.
+            status = SourceReadStatus.RejectedData;
+            rejectedAt = _rejectedReach;
+        }
 
         absentTypes = current.Count == 0 ? navigation.AbsentTypes : null;
         return _work.Spent ? null : current;
@@ -295,6 +317,32 @@ internal sealed partial class FhirSource
 
     /// <summary>The resource whose root is at <paramref name="location"/>, or null.</summary>
     internal SourceResource? ResourceAt(string? location) => location is not null && _byViewPath.TryGetValue(location, out var resource) ? resource : null;
+
+    /// <summary>
+    /// Reports, once per position and origin, that a decision of <paramref name="origin"/> (a condition) does not hold
+    /// because its read reached the dropped position at <paramref name="diagnosticPath"/>. Positioned, value-free.
+    /// </summary>
+    internal void ReportRejectedReach(string diagnosticPath, SourceReadOrigin origin)
+    {
+        if (_rejectedReaches.Add((diagnosticPath, origin)))
+        {
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, RejectedReachMessage, diagnosticPath, Fidelity.Unmapped, origin);
+        }
+    }
+
+    /// <summary>
+    /// Records that the read in progress asks <paramref name="holder"/> (a snapshot object) for its member
+    /// <paramref name="member"/>, or for all of them when null. Reaching a position admission dropped makes the read
+    /// <see cref="SourceReadStatus.RejectedData"/>: what it selects there is not absence. Navigation outside a read is the
+    /// reader's own and is not recorded.
+    /// </summary>
+    internal void Reach(JsonObject? holder, string? member)
+    {
+        if (_work.Reading && _rejectedReach is null && !_rejections.IsEmpty)
+        {
+            _rejectedReach = _rejections.Reached(holder, member);
+        }
+    }
 
     /// <summary>
     /// Records that the read in progress looks inside <paramref name="node"/>; a look inside a protected resource taints

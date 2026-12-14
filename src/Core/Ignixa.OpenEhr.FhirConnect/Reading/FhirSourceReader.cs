@@ -183,14 +183,14 @@ internal static class FhirSourceReader
         FhirSource read;
         if (bareType is null)
         {
-            read = new FhirSource(root, admission.Resources, diagnostics, null, cancellationToken, protection);
+            read = new FhirSource(root, admission.Resources, diagnostics, null, cancellationToken, protection, admission.Rejections);
         }
         else
         {
             JsonObject view = new() { ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray(new JsonObject { ["resource"] = root.Json }) };
             var bundle = new SourceResource(-1, "Bundle", view, "Bundle", [new SourceEntry(0, root, null, false, null, null, false)]);
             root.JoinParent(bundle, SourceResourceRole.Entry);
-            read = new FhirSource(bundle, admission.Resources, diagnostics, bareType, cancellationToken, protection);
+            read = new FhirSource(bundle, admission.Resources, diagnostics, bareType, cancellationToken, protection, admission.Rejections);
         }
 
         switch (read.CheckSubjects())

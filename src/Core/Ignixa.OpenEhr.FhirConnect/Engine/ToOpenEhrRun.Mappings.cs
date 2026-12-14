@@ -332,7 +332,7 @@ internal sealed partial class ToOpenEhrRun
             return null;
         }
 
-        var matches = _source.Evaluate(query, frame.FhirRoot, new SourceScope(frame.Resource, frame.FhirRoot), frame.Trail, origin, out status, out _);
+        var matches = _source.Evaluate(query, frame.FhirRoot, new SourceScope(frame.Resource, frame.FhirRoot), frame.Trail, origin, out status, out _, out _);
         if (status == SourceReadStatus.SchemaMiss || (matches is not null && AnyWithheld(matches.Select(match => match.Element), origin)))
         {
             return null;

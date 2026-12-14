@@ -11,6 +11,10 @@ internal enum SourceReadStatus
     Complete,
     UnresolvedReference,
 
-    // Takes precedence over an unresolved reference: none of the matches can authorize a write.
+    // The read reached a position admission dropped (SourceRejections): something was supplied there, so selecting
+    // nothing is not absence. Like an unresolved reference, it rules out absence, not the matches it found.
+    RejectedData,
+
+    // Takes precedence over an unresolved reference and rejected data: none of the matches can authorize a write.
     SchemaMiss,
 }

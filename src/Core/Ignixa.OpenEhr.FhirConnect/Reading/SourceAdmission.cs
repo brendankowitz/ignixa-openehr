@@ -25,6 +25,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// (Unmapped): its identity or its security labels would otherwise be read wrongly. A contained resource that is
 /// not read takes its container with it. When that refuses the whole source (the root, or a resource it contains), the
 /// first issue saying why is the source's refusal (<see cref="SourceDiagnostics.AddRefusal"/>).</item>
+/// <item>Each position dropped from a resource that is read (an element without its R4 JSON form, a choice whose type
+/// suffix R4 does not allow, an entry's or embedded resource that is not read) is retained in
+/// <see cref="Rejections"/>: it reads as absent, but something was supplied there.</item>
 /// </list>
 /// Values are copied in their wire form (a decimal keeps its text), so the snapshot is independent of the caller's DOM.
 /// Arrays keep every repetition or none, so snapshot indices are the supplied indices.
@@ -49,6 +52,9 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
     /// <summary>Gets whether admission stopped at a per-call limit, so nothing of the source is read.</summary>
     public bool Exceeded => _limit is not null;
+
+    /// <summary>Gets the schema positions admission dropped from the snapshot, which reads must not take as absence.</summary>
+    public SourceRejections Rejections { get; } = new();
 
     /// <summary>
     /// Admits the root of the source. Past <see cref="SourceLimits.MaxNodes"/> visited values or
@@ -169,6 +175,12 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             if (wireKey.Length == 0 || R4Schema.ElementForJsonKey(definition, wireKey) is not { } match)
             {
                 Report(frame, path, UnknownMessage, Fidelity.Lossy);
+                if (UnknownChoiceType(definition, wireKey) is { } choice)
+                {
+                    // A choice with a type R4 does not allow is still a value of the choice: the choice is not absent.
+                    Retain(frame, snapshot, choice, SourcePath.Child(path, choice));
+                }
+
                 continue;
             }
 
@@ -196,6 +208,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
                 frame.Parts.RemoveRange(parts, frame.Parts.Count - parts);
                 frame.Entries.RemoveRange(entries, frame.Entries.Count - entries);
                 Report(frame, SourcePath.Child(path, group.Element.Name), MalformedMessage, Fidelity.Unmapped);
+                Retain(frame, snapshot, group.Element.Name, SourcePath.Child(path, group.Element.Name));
             }
 
             frame.IdentityDepth -= identity ? 1 : 0;
@@ -402,6 +415,10 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
                 snapshot[key] = single.Json;
                 frame.Parts.Add((single, role));
             }
+            else
+            {
+                Retain(frame, snapshot, element.Name, path);
+            }
 
             return true;
         }
@@ -520,6 +537,26 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         frame.Rejected = true;
         ReportRejection(frame.RefusesSource, category, code, message, path);
     }
+
+    // Retains a dropped position of a resource that is read (one whose identity is dropped is not read at all). The first
+    // position past the cap makes the whole source incomplete, which is reported once at its root.
+    private void Retain(ResourceFrame frame, JsonObject holder, string member, string viewPath)
+    {
+        if (Exceeded || frame.IdentityDepth > 0 || Rejections.Retain(holder, member, SourcePath.ForDiagnostics(viewPath, bareType)))
+        {
+            return;
+        }
+
+        diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
+            $"the source has more than {SourceLimits.MaxRejectedPositions} elements without their R4 JSON form, so no read of it establishes absence and none of its values is converted",
+            SourcePath.ForDiagnostics(_rootViewPath, bareType), Fidelity.Unmapped);
+    }
+
+    // The choice element of the definition that an unknown JSON key spells with a type suffix R4 does not allow
+    // (valueFoo for value[x]), or null.
+    private static string? UnknownChoiceType(string definition, string wireKey) =>
+        R4Schema.Elements(definition).FirstOrDefault(element => element.IsChoice && wireKey.Length > element.Name.Length
+            && wireKey.StartsWith(element.Name, StringComparison.Ordinal) && char.IsAsciiLetterUpper(wireKey[element.Name.Length]))?.Name;
 
     // Reports why a resource is not read, with a warning (Unmapped). When that refuses the whole source, the report is the
     // source's refusal, listed however many issues came first (F-11.7a); only the first is, the others are ordinary.
