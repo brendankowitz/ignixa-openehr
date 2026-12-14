@@ -42,6 +42,23 @@ public class ToOpenEhrPartyTests
     private static FhirConnectResult<Composition> Run(string json, ConstructionContext? context = null) =>
         InboundHarness.Run(ToOpenEhrWalkTests.Repository(ToOpenEhrWalkTests.PressureMappings + PartyMappings), InboundTemplate.Template, json, context);
 
+    [Theory]
+    [InlineData("STRING")]
+    [InlineData("IDENTIFIER")]
+    public void GivenAPartyMappingWithAnExplicitTypeThatDoesNotAcceptAReference_WhenConverted_ThenItIsAmbiguousAndNoPartyIsMapped(string type)
+    {
+        var typed = $"\n- name: \"composer\"\n  with: {{ fhir: \"$resource.performer\", openehr: \"$composition/composer\" }}\n  type: \"{type}\"";
+
+        var result = InboundHarness.Run(ToOpenEhrWalkTests.Repository(ToOpenEhrWalkTests.PressureMappings + typed), InboundTemplate.Template, Bundle("""{"reference":"Organization/lab"}"""));
+
+        InboundHarness.Value(result).Composer.ShouldBeOfType<PartySelf>();
+        var refused = PartyIssues(result).Where(issue => issue.Code == FhirConnectIssueCodes.AmbiguousType).ShouldHaveSingleItem(InboundHarness.Describe(result));
+        refused.FhirPath.ShouldBe("Bundle.entry[0].resource.performer[0]");
+        refused.OpenEhrPath.ShouldBe("/composer");
+        PartyIssues(result).Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.AmbiguousType, FhirConnectIssueCodes.MappingSkipped], ignoreOrder: true, InboundHarness.Describe(result));
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
     private static FhirConnectIssue[] PartyIssues(FhirConnectResult<Composition> result) =>
         [.. result.Issues.Where(issue => issue.MappingName is "composer" or "facility")];
 

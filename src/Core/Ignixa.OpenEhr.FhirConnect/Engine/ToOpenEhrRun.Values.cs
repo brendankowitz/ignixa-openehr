@@ -39,7 +39,7 @@ internal sealed partial class ToOpenEhrRun
 
         if (target.Managed is ManagedContextField.Composer or ManagedContextField.HealthCareFacility)
         {
-            WriteParty(target, match, frame, origin);
+            WriteParty(hint, target, match, frame, origin);
             return;
         }
 

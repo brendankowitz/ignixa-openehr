@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.FhirConnect.Model;
 using Ignixa.OpenEhr.FhirConnect.Reading;
 using Ignixa.OpenEhr.Paths;
 using Ignixa.OpenEhr.Rm;
@@ -40,10 +41,10 @@ internal sealed partial class ToOpenEhrRun
     /// facility only if the caller gives one); that fallback is itself reported once per field
     /// (<see cref="ReportPartyFallbacks"/>).
     /// </summary>
-    private void WriteParty(OpenEhrTarget target, SourceMatch match, InboundFrame frame, SourceReadOrigin origin)
+    private void WriteParty(MappingType? hint, OpenEhrTarget target, SourceMatch match, InboundFrame frame, SourceReadOrigin origin)
     {
         var field = target.Managed!.Value;
-        if (TryWriteParty(target, match, frame, origin))
+        if (TryWriteParty(hint, target, match, frame, origin))
         {
             _partiesStaged.Add(field);
         }
@@ -73,7 +74,7 @@ internal sealed partial class ToOpenEhrRun
     }
 
     // Stages the party of one match; false when nothing was staged (every reason is reported where it arises).
-    private bool TryWriteParty(OpenEhrTarget target, SourceMatch match, InboundFrame frame, SourceReadOrigin origin)
+    private bool TryWriteParty(MappingType? hint, OpenEhrTarget target, SourceMatch match, InboundFrame frame, SourceReadOrigin origin)
     {
         if (match.Element.Element.InstanceType != "Reference")
         {
@@ -83,6 +84,15 @@ internal sealed partial class ToOpenEhrRun
 
         // The Reference is consumed whether or not it resolves: a failure is reported as unresolved-reference.
         Consume(match.Element);
+
+        // An explicit mapping type must accept the FHIR wire type, as for any value (design section 2); none accepts a
+        // Reference, so a typed party mapping is refused before anything is resolved.
+        if (hint is { } explicitType)
+        {
+            Report(origin, FhirConnectIssueCodes.AmbiguousType, $"the mapping type {explicitType} does not accept a FHIR Reference, so no party is mapped", match.Element, Fidelity.Unmapped);
+            return false;
+        }
+
         if (_source.Resolve(match.Element, null, match.Trail, origin) is not { } party)
         {
             return false;
