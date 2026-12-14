@@ -199,6 +199,19 @@ internal sealed partial class FhirSource
         return table.CheckMergedIdentifiers();
     }
 
+    // NotFound is a supported name with no claim; its literal still supplies identity. Every other failure
+    // leaves the subject unknown. NoLiteral, WrongType and Cycle occur in traversal, not today's literal lookup.
+    // Omit a default so adding a named outcome requires an explicit D4 decision (CS8509).
+#pragma warning disable CS8524 // ReferenceFailure is internal and only named values are constructed.
+    internal static bool NamesUnreadSubject(ReferenceFailure failure) => failure switch
+    {
+        ReferenceFailure.None or ReferenceFailure.NotFound => false,
+        ReferenceFailure.UnsupportedForm or ReferenceFailure.Ambiguous or ReferenceFailure.NotRead
+            or ReferenceFailure.WrongVersion or ReferenceFailure.IdentityUnknown => true,
+        ReferenceFailure.NoLiteral or ReferenceFailure.WrongType or ReferenceFailure.Cycle => true,
+    };
+#pragma warning restore CS8524
+
     // Charges one reference resolution for a subject lookup; false once the call's resolutions are spent. Resolve
     // reports the limit when a mapping's reference meets it.
     private bool TryDereference()
@@ -239,7 +252,9 @@ internal sealed partial class FhirSource
         private readonly List<int> _kindOf = [];
         private readonly List<int> _identifierSystems = []; // One kind per distinct whole (system, value) fact.
         private readonly Dictionary<SourceResource, int[]> _targets = new(ReferenceEqualityComparer.Instance);
-        private readonly Dictionary<(object? Scope, string? Base, string Text), (int[] Facts, bool NamesUnread, int TargetFacts)> _literals = [];
+        // A null fact set means the literal is opaque. Cache that verdict, not an origin-specific fact, since
+        // identical canonical lookup keys can have different written REST bases.
+        private readonly Dictionary<(object? Scope, string? Base, string Text), (int[]? Facts, bool NamesUnread, int TargetFacts)> _literals = [];
         private int _valueOnly;
 
         public int Count => _kindOf.Count;
@@ -289,12 +304,10 @@ internal sealed partial class FhirSource
                 // One literal in one lookup scope (the one the reference index caches by) always names the same thing, so
                 // it is looked up once however many subjects repeat it: a single patient named thousands of times does not
                 // spend the call's reference resolutions. Distinct literals are each looked up.
-                var opaque = Unidentifiable(text);
-                var scopeBase = opaque && !UriIdentity.HasScheme(text) ? resource.OpaqueBaseScope : resource.ServiceBase;
-                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, scopeBase, text);
+                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, resource.ServiceBase, text);
                 if (!_literals.TryGetValue(key, out var named))
                 {
-                    if (LiteralFacts(resource, text, opaque) is not { } built)
+                    if (LiteralFacts(resource, text) is not { } built)
                     {
                         return null;
                     }
@@ -307,7 +320,14 @@ internal sealed partial class FhirSource
                 }
 
                 NamesUnread = named.NamesUnread;
-                facts.UnionWith(named.Facts);
+                if (named.Facts is { } known)
+                {
+                    facts.UnionWith(known);
+                }
+                else if (!AddOpaque(facts, resource, text))
+                {
+                    return null;
+                }
             }
 
             // A subject known only by an identifier without a system is someone, but no other subject can be shown to be
@@ -328,25 +348,13 @@ internal sealed partial class FhirSource
         // whether it names someone the check cannot establish, and how many facts its target added (charged again on each
         // repetition, so deduplicating lookups saves reference resolutions, not work). Null when the work budget or the reference
         // resolutions are spent, or a target is unreadable (Unreadable).
-        private (int[] Facts, bool NamesUnread, int TargetFacts)? LiteralFacts(SourceResource resource, string text, bool opaque)
+        private (int[]? Facts, bool NamesUnread, int TargetFacts)? LiteralFacts(SourceResource resource, string text)
         {
             // A literal the check cannot identify without decoding it, or a search form other than the one it reads, is
             // known by its own text in its namespace and names someone the check cannot establish (DECISION p11 R11e (o)).
-            if (opaque)
+            if (Unidentifiable(text))
             {
-                HashSet<int> own = [];
-                if (text.StartsWith('#'))
-                {
-                    return AddLocal(own, resource, text) ? ([.. own], true, 0) : null;
-                }
-
-                var scope = "text:" + NamespaceOf(resource);
-                if (!UriIdentity.HasScheme(text) && resource.OpaqueBaseScope is { } baseScope)
-                {
-                    scope += "|" + baseScope;
-                }
-
-                return Add(own, scope, text) ? ([.. own], true, 0) : null;
+                return (null, true, 0);
             }
 
             // A literal the call can no longer look up could name anyone: treating it as unresolved would keep only
@@ -356,15 +364,24 @@ internal sealed partial class FhirSource
                 return null;
             }
 
-            var lookup = source.Locate(resource, text);
-
-            // A literal that names a resource the source supplied but admission could not read (an entry not read, or
-            // one whose type or id cannot be read), or that names several read resources (Ambiguous), names someone the
-            // check cannot establish (see NamesUnread). A literal naming nothing in the source stays a literal fact only.
-            // A different version of a supplied entry is not the requested target. Its identifiers cannot vouch for
-            // that version, even when the other subject has no comparable URI (for example a contained Patient).
-            var namesUnread = lookup.Failure is ReferenceFailure.NotRead or ReferenceFailure.IdentityUnknown or ReferenceFailure.Ambiguous or ReferenceFailure.WrongVersion;
             HashSet<int> facts = [];
+            var lookup = source.Locate(resource, text);
+            var namesUnread = NamesUnreadSubject(lookup.Failure);
+            // A plain conditional supplies its own identifier even though local resolution doesn't implement
+            // searches. Only that UnsupportedForm verdict is expected here; do not discard an IdentityUnknown.
+            if (ConditionalIdentifier().Match(text) is { Success: true } conditional)
+            {
+                return Add(facts, "identifier:" + conditional.Groups["system"].Value, conditional.Groups["value"].Value)
+                    ? ([.. facts], namesUnread && lookup.Failure != ReferenceFailure.UnsupportedForm, 0) : null;
+            }
+
+            if (lookup.Failure == ReferenceFailure.UnsupportedForm || (namesUnread && lookup.BundleAlias is null))
+            {
+                // Unsupported syntax, or no scoped name from an uncertain lookup: neither establishes a URI
+                // or a base-less text identity. Use the actual origin's opaque scope, including on cache hits.
+                return (null, true, 0);
+            }
+
             if (!AddLiteral(facts, resource, text, lookup.BundleAlias))
             {
                 return null;
@@ -420,17 +437,27 @@ internal sealed partial class FhirSource
                 return Add(facts, "text:" + NamespaceOf(resource), bundleAlias);
             }
 
-            // The one search form read: its system and value as written, never decoded (an escaped one is unidentifiable).
-            if (ConditionalIdentifier().Match(text) is { Success: true } conditional)
-            {
-                return Add(facts, "identifier:" + conditional.Groups["system"].Value, conditional.Groups["value"].Value);
-            }
-
             var versionless = ReferenceIdentity.WithoutHistory(text);
             return text.StartsWith('#') ? AddLocal(facts, resource, text)
                 : UriIdentity.HasScheme(versionless) ? Add(facts, "uri", ReferenceIdentity.Key(versionless))
                 : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase && resource.Namespace is { } index ? Add(facts, "uri", index.KeyInBase(serviceBase, versionless))
                 : Add(facts, "text:" + NamespaceOf(resource), versionless);
+        }
+
+        private bool AddOpaque(HashSet<int> facts, SourceResource origin, string text)
+        {
+            if (text.StartsWith('#'))
+            {
+                return AddLocal(facts, origin, text);
+            }
+
+            var scope = "text:" + NamespaceOf(origin);
+            if (!UriIdentity.HasScheme(text) && origin.OpaqueBaseScope is { } baseScope)
+            {
+                scope += "|" + baseScope;
+            }
+
+            return Add(facts, scope, text);
         }
 
         private bool AddLocal(HashSet<int> facts, SourceResource origin, string text) =>

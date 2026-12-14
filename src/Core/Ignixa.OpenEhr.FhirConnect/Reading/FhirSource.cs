@@ -806,7 +806,14 @@ internal sealed partial class FhirSource
             };
         }
 
-        return origin.Namespace is { } index ? index.Find(text, origin.ServiceBase) : ReferenceLookup.Fail(ReferenceFailure.NotFound);
+        if (origin.Namespace is { } index)
+        {
+            return index.Find(text, origin.ServiceBase);
+        }
+
+        // Even without a namespace, only a supported identity can be an ordinary miss.
+        return ReferenceLookup.Fail(UriIdentity.HasScheme(text) || BundleSourceIndex.RelativeType(ReferenceIdentity.WithoutHistory(text)) is not null
+            ? ReferenceFailure.NotFound : ReferenceFailure.UnsupportedForm);
     }
 
     // The view holds only schema-approved names, so an element's location is a path of names and indices in it. Null when

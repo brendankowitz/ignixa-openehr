@@ -811,6 +811,7 @@ public class SourceSubjectTests
     [InlineData("Patient/p/%5Fhistory/1")]
     [InlineData("Patient?identifier=urn:mrn%7CB")]
     [InlineData("Patient?identifier=urn:mrn|B&active=true")]
+    [InlineData("./Patient/p")]
     public void GivenASubjectLiteralTheCheckCannotIdentify_WhenItStandsAlone_ThenTheSourceIsRead(string literal)
     {
         var source = SourceFixture.Read("{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
@@ -831,16 +832,17 @@ public class SourceSubjectTests
     }
 
     [Theory]
-    [InlineData("http://a.example/fhir/", "http://b.example/fhir/")]
-    [InlineData("http://a.example/%7E/", "http://a.example/~/")]
-    public void GivenIdenticalEscapedRelativeSubjectsInDifferentRawRestBases_WhenRead_ThenOneSubjectIsNotEstablished(string first, string second)
+    [InlineData("http://a.example/fhir/", "http://b.example/fhir/", "Patient/%70")]
+    [InlineData("http://a.example/%7E/", "http://a.example/~/", "Patient/%70")]
+    [InlineData("http://a.example/%7E/", "http://a.example/~/", "./Patient/p")]
+    public void GivenIdenticalOpaqueRelativeSubjectsInDifferentRawRestBases_WhenRead_ThenOneSubjectIsNotEstablished(string first, string second, string literal)
     {
         var source = SourceFixture.Read($$$$"""
             {"resourceType":"Bundle","type":"collection","entry":[
               {"fullUrl":"{{{{first}}}}Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"A"}]}},
               {"fullUrl":"{{{{second}}}}Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"B"}]}},
-              {"fullUrl":"{{{{first}}}}Observation/a","resource":{"resourceType":"Observation","id":"a","subject":{"reference":"Patient/%70"}}},
-              {"fullUrl":"{{{{second}}}}Observation/b","resource":{"resourceType":"Observation","id":"b","subject":{"reference":"Patient/%70"}}}]}
+              {"fullUrl":"{{{{first}}}}Observation/a","resource":{"resourceType":"Observation","id":"a","subject":{"reference":"{{{{literal}}}}"}}},
+              {"fullUrl":"{{{{second}}}}Observation/b","resource":{"resourceType":"Observation","id":"b","subject":{"reference":"{{{{literal}}}}"}}}]}
             """);
 
         source.Entries.ShouldBeEmpty();
@@ -961,19 +963,52 @@ public class SourceSubjectTests
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
     }
 
-    [Fact]
-    public void GivenIdenticalWrittenBasesButDifferentEffectiveBases_WhenSubjectsAreEscaped_ThenOneSubjectIsNotEstablished()
+    [Theory]
+    [InlineData("Patient/%70")]
+    [InlineData("./Patient/p")]
+    public void GivenIdenticalWrittenBasesButDifferentEffectiveBases_WhenSubjectsAreOpaque_ThenOneSubjectIsNotEstablished(string literal)
     {
-        var source = SourceFixture.Read("""
+        var source = SourceFixture.Read($$$$"""
             {"resourceType":"Bundle","type":"collection","entry":[
               {"fullUrl":"http://h.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"A"}]}},
               {"fullUrl":"http://h.example/fhir/Observation/x/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"B"}]}},
-              {"fullUrl":"http://h.example/fhir/Observation/x/../o1","resource":{"resourceType":"Observation","id":"o1","subject":{"reference":"Patient/%70"}}},
-              {"fullUrl":"http://h.example/fhir/Observation/x/Observation/o2","resource":{"resourceType":"Observation","id":"o2","subject":{"reference":"Patient/%70"}}}]}
+              {"fullUrl":"http://h.example/fhir/Observation/x/../o1","resource":{"resourceType":"Observation","id":"o1","subject":{"reference":"{{{{literal}}}}"}}},
+              {"fullUrl":"http://h.example/fhir/Observation/x/Observation/o2","resource":{"resourceType":"Observation","id":"o2","subject":{"reference":"{{{{literal}}}}"}}}]}
             """);
 
         source.Entries.ShouldBeEmpty();
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
+    [Theory]
+    [InlineData("./Patient/p")]
+    [InlineData("../fhir/Patient/p")]
+    [InlineData("Patient/p/")]
+    [InlineData("patient/p")]
+    [InlineData("Patient//p")]
+    [InlineData("Patient/p;x")]
+    public void GivenTwoHostsWithTheSameUnsupportedRelativeSubject_WhenRead_ThenTheirPatientsNeverMerge(string literal)
+    {
+        var source = SourceFixture.Read($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://a.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"A"}]}},
+              {"fullUrl":"http://b.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"B"}]}},
+              {"fullUrl":"http://a.example/fhir/Observation/a","resource":{"resourceType":"Observation","id":"a","subject":{"reference":"{{{{literal}}}}"}}},
+              {"fullUrl":"http://b.example/fhir/Observation/b","resource":{"resourceType":"Observation","id":"b","subject":{"reference":"{{{{literal}}}}"}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
+    }
+
+    [Fact]
+    public void GivenEveryReferenceOutcome_WhenClassifiedForSubjects_ThenOnlyAHitOrAnOrdinaryMissIsReadable()
+    {
+        foreach (var failure in Enum.GetValues<ReferenceFailure>())
+        {
+            FhirSource.NamesUnreadSubject(failure).ShouldBe(failure is not (ReferenceFailure.None or ReferenceFailure.NotFound), failure.ToString());
+        }
     }
 
     private static void AssertMixedSubjects(FhirSource source)
