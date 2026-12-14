@@ -15,6 +15,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Reading;
 public class SourceSubjectInvariantTests(ITestOutputHelper output)
 {
     private const string Rest = "http://h.example/fhir/";
+    private const int UnsupportedForms = 7;
 
     private enum Layout { Flat, Siblings, RootAndNested }
 
@@ -25,25 +26,27 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
         Relative, Absolute, Alias, History, MissingRelativeVersion, MissingAbsoluteVersion,
         Ambiguous, AmbiguousAlias, AmbiguousAbsolute, AmbiguousHistory, NotRead, NotReadAlias, NotReadAbsolute,
         Unknown, UnknownAbsolute, Search, EscapedSearch, Alternatives, EscapedRelative, Local, EscapedLocal, Identifier,
+        UnsupportedRelative, AbsoluteSearch, NameSearch, ExtraParameter, EscapedHistory,
     }
 
     // Chart ownership is assigned before choosing wire ids, aliases or MRNs. In particular two publishers can
     // reuse the same REST id for different charts; distinct people NEVER share a business identifier in this world.
     private enum Person { Alice, Bob }
 
-    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false);
+    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0);
 
     private sealed record Example(Layout Layout, Address Address, bool HasMrns, params Visit[] Visits)
     {
         public bool MustRead { get; init; }
+        public bool RepeatingAccount { get; init; }
     }
 
     [Fact]
-    public void GivenGeneratedPatientCharts_WhenObservationsAreRead_ThenAllBelongToOneTruePatient()
+    public void GivenGeneratedPatientCharts_WhenVisitsAreRead_ThenAllBelongToOneTruePatient()
     {
         List<string> failures = [];
         var clock = Stopwatch.StartNew();
-        int read = 0, refused = 0, same = 0, sameRead = 0, chains = 0, chainsRead = 0, positiveControls = 0;
+        int read = 0, refused = 0, same = 0, sameRead = 0, chains = 0, chainsRead = 0, accounts = 0, accountsRead = 0, positiveControls = 0;
         foreach (var example in Examples())
         {
             var owners = example.Visits.ToDictionary(visit => visit.Id, visit => visit.Patient, StringComparer.Ordinal);
@@ -51,10 +54,11 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             var chain = owners.Count == 3;
             same += singlePerson ? 1 : 0;
             chains += chain ? 1 : 0;
+            accounts += example.RepeatingAccount ? 1 : 0;
             positiveControls += example.MustRead ? 1 : 0;
 
             var source = FhirSourceReader.Read(Serialize(example), FhirVersion.R4, CancellationToken.None);
-            string[] ids = [.. ObservationIds(source.Entries)];
+            string[] ids = [.. VisitIds(source, source.Entries)];
             if (source.IsRefused)
             {
                 refused++;
@@ -67,24 +71,26 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             else
             {
                 read++;
-                // These well-formed Observations are all admitted or all refused. Check the actual nested
-                // entries, not just outer Bundle counts. No production identity or resolution helper is the oracle.
+                // Inspect the admitted visits (Observation ids or Account.subject element ids), not outer Bundle
+                // counts. No production identity or resolution helper supplies chart ownership to the oracle.
                 if (ids.Order(StringComparer.Ordinal).SequenceEqual(owners.Keys.Order(StringComparer.Ordinal))
                     && ids.Select(id => owners[id]).Distinct().Count() == 1)
                 {
                     sameRead++;
                     chainsRead += chain ? 1 : 0;
+                    accountsRead += example.RepeatingAccount ? 1 : 0;
                     continue;
                 }
             }
 
-            failures.Add($"{example.Layout}/{example.Address}, MRNs={example.HasMrns}: {string.Join("; ", example.Visits.AsEnumerable())} => [{string.Join(',', ids)}]");
+            failures.Add($"{example.Layout}/{example.Address}, Account={example.RepeatingAccount}, MRNs={example.HasMrns}: {string.Join("; ", example.Visits.AsEnumerable())} => [{string.Join(',', ids)}]");
         }
 
-        output.WriteLine($"{read} read, {refused} refused in {clock.ElapsedMilliseconds} ms; {sameRead}/{same} same-person read ({positiveControls} required reads); {chainsRead}/{chains} three-subject inputs read; {failures.Count} violations");
+        output.WriteLine($"{read} read, {refused} refused in {clock.ElapsedMilliseconds} ms; {sameRead}/{same} same-person read ({positiveControls} required reads); {chainsRead}/{chains} three-subject inputs read; {accountsRead}/{accounts} Accounts read; {failures.Count} violations");
         failures.Take(8).ShouldBeEmpty();
         sameRead.ShouldBeGreaterThan(same / 5); // Refusing everything (or nearly everything) is not a solution.
         chainsRead.ShouldBeGreaterThan(0);
+        accountsRead.ShouldBeGreaterThan(0);
     }
 
     private static IEnumerable<Example> Examples()
@@ -105,8 +111,8 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
                         var address = (Address)((index + (int)layout) % Enum.GetValues<Address>().Length);
                         foreach (var patient in Enum.GetValues<Person>())
                         {
-                            yield return new Example(layout, address, mrns, new("o1", Person.Alice, first, 0, mrns && (index & 1) != 0),
-                                new("o2", patient, second, 1, mrns && (index & 2) != 0))
+                            yield return new Example(layout, address, mrns, new("o1", Person.Alice, first, 0, mrns && (index & 1) != 0, index),
+                                new("o2", patient, second, 1, mrns && (index & 2) != 0, index + 1))
                             {
                                 // Each publisher supplies a single matching chart. Both forms carry its MRN,
                                 // either directly or via the local target. Agreement must survive a change of spelling.
@@ -126,10 +132,19 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             {
                 foreach (var address in Enum.GetValues<Address>())
                 {
-                    yield return new Example(Layout.Flat, address, mrns,
-                        new("o1", Person.Alice, mode, 0), new("o2", Person.Alice, mode, 0)) { MustRead = true };
+                    int spellings = mode switch { Mode.UnsupportedRelative => UnsupportedForms, Mode.AbsoluteSearch or Mode.EscapedHistory => 2, _ => 1 };
+                    for (var spelling = 0; spelling < spellings; spelling++)
+                    {
+                        yield return new Example(Layout.Flat, address, mrns,
+                            new("o1", Person.Alice, mode, 0, Spelling: spelling), new("o2", Person.Alice, mode, 0, Spelling: spelling)) { MustRead = true };
+                    }
                 }
             }
+        }
+
+        foreach (var example in AccountExamples())
+        {
+            yield return example;
         }
 
         foreach (var address in Enum.GetValues<Address>())
@@ -138,6 +153,13 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             {
                 yield return new Example(Layout.Flat, address, false, new("o1", Person.Alice, Mode.Relative, 0),
                     new("o2", Person.Alice, Mode.History, 0), new("o3", Person.Alice, Mode.Absolute, 0)) { MustRead = true };
+            }
+
+            // Same unsupported spelling in two origin scopes, including both hosts and the dot-tail collision.
+            for (var spelling = 0; spelling < UnsupportedForms; spelling++)
+            {
+                yield return new(Layout.Flat, address, false, new("o1", Person.Alice, Mode.UnsupportedRelative, 0, Spelling: spelling),
+                    new("o2", Person.Bob, Mode.UnsupportedRelative, 1, Spelling: spelling));
             }
 
             foreach (var layout in Enum.GetValues<Layout>())
@@ -163,15 +185,51 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
         }
     }
 
+    private static IEnumerable<Example> AccountExamples()
+    {
+        // One Account and one origin: the two visits belong to two actual subject repetitions.
+        foreach (var mrns in (bool[])[false, true])
+        {
+            Mode[] readable = mrns ? [Mode.Relative, Mode.Absolute, Mode.History, Mode.Search, Mode.Identifier] : [Mode.Relative, Mode.Absolute, Mode.History];
+            foreach (var first in readable)
+            {
+                foreach (var second in readable)
+                {
+                    foreach (var patient in Enum.GetValues<Person>())
+                    {
+                        yield return new Example(Layout.Flat, Address.Shared, mrns, new("v1", Person.Alice, first, 0), new("v2", patient, second, 0))
+                        { RepeatingAccount = true, MustRead = patient == Person.Alice };
+                    }
+                }
+            }
+        }
+
+        for (var spelling = 0; spelling < UnsupportedForms; spelling++)
+        {
+            foreach (var patient in Enum.GetValues<Person>())
+            {
+                yield return new Example(Layout.Flat, Address.Shared, false, new("v1", Person.Alice, Mode.UnsupportedRelative, 0, Spelling: spelling),
+                    new("v2", patient, Mode.UnsupportedRelative, 0, Spelling: spelling)) { RepeatingAccount = true, MustRead = patient == Person.Alice };
+                yield return new Example(Layout.Flat, Address.Shared, false, new("v1", Person.Alice, Mode.Absolute, 0),
+                    new("v2", patient, Mode.UnsupportedRelative, 0, Spelling: spelling)) { RepeatingAccount = true };
+            }
+        }
+    }
+
     private static Example Pair(Layout layout, Address address, bool mrns, Mode first, Mode second, Person other) =>
         new(layout, address, mrns, new("o1", Person.Alice, first, 0), new("o2", other, second, 1));
 
-    private static bool UsesIdentifier(Mode mode) => mode is Mode.Search or Mode.EscapedSearch or Mode.Alternatives or Mode.Identifier;
+    private static bool UsesIdentifier(Mode mode) => mode is Mode.Search or Mode.EscapedSearch or Mode.Alternatives or Mode.Identifier or Mode.AbsoluteSearch or Mode.ExtraParameter;
 
     private static bool NamesChart(Mode mode) => mode is Mode.Relative or Mode.Absolute or Mode.History or Mode.Alias or Mode.Local or Mode.Identifier or Mode.Search;
 
     private static byte[] Serialize(Example example)
     {
+        if (example.RepeatingAccount)
+        {
+            return SerializeAccount(example);
+        }
+
         var first = new Publisher();
         var second = example.Layout == Layout.Flat ? first : new Publisher();
         foreach (var visit in example.Visits)
@@ -186,6 +244,27 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             _ => Bundle([.. first.Entries, Entry(second.Bundle())]),
         };
         return JsonSerializer.SerializeToUtf8Bytes(root);
+    }
+
+    private static byte[] SerializeAccount(Example example)
+    {
+        var subjects = new JsonArray();
+        List<JsonObject> entries = [];
+        foreach (var chart in example.Visits.Select(visit => visit.Patient).Distinct())
+        {
+            var id = ChartId(chart);
+            entries.Add(Entry(Patient(chart, id, "1", example.HasMrns), Rest + "Patient/" + id));
+        }
+
+        foreach (var visit in example.Visits)
+        {
+            var subject = Subject(visit, ChartId(visit.Patient), Rest, "1");
+            subject["id"] = visit.Id;
+            subjects.Add(subject);
+        }
+
+        entries.Add(Entry(new JsonObject { ["resourceType"] = "Account", ["id"] = "account", ["status"] = "active", ["subject"] = subjects }, Rest + "Account/account"));
+        return JsonSerializer.SerializeToUtf8Bytes(Bundle(entries));
     }
 
     private sealed class Publisher
@@ -216,44 +295,16 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             // same global URI: there would be no distinction to encode. Within one alias pool keep ids independent.
             var separateRest = !alias && example.Address is Address.Separate or Address.DotTail;
             var reused = separateRest || visit.Form == Mode.AmbiguousHistory || (example.Layout != Layout.Flat && (alias || example.HasMrns));
-            var id = reused ? "p" : visit.Patient == Person.Alice ? "pa" : "pb";
+            var id = reused ? "p" : ChartId(visit.Patient);
             var uri = (written ?? Rest) + "Patient/" + id;
-            var relative = "Patient/" + id;
-            var mrn = visit.Patient == Person.Alice ? "chart-A" : "chart-B";
             var version = visit.Form == Mode.AmbiguousHistory && second ? "2" : "1";
-            var patient = new JsonObject { ["resourceType"] = "Patient", ["id"] = id, ["meta"] = new JsonObject { ["versionId"] = version } };
-            if (example.HasMrns)
+            var patient = Patient(visit.Patient, id, version, example.HasMrns);
+            if (visit.Form == Mode.NameSearch)
             {
-                patient["identifier"] = new JsonArray(Identifier(mrn));
+                patient["name"] = new JsonArray(new JsonObject { ["family"] = visit.Patient.ToString() });
             }
 
-            var literal = visit.Form switch
-            {
-                Mode.Absolute or Mode.AmbiguousAbsolute or Mode.NotReadAbsolute or Mode.UnknownAbsolute => uri,
-                Mode.History => uri + "/_history/1",
-                Mode.AmbiguousHistory => relative + "/_history/" + version,
-                Mode.MissingAbsoluteVersion => uri + "/_history/2",
-                Mode.MissingRelativeVersion => relative + "/_history/2",
-                Mode.EscapedRelative => "Patient/%70" + id[1..],
-                Mode.Local => "#" + id,
-                Mode.EscapedLocal => "#%70" + id[1..],
-                Mode.Search => "Patient?identifier=urn:mrn|" + mrn,
-                Mode.EscapedSearch => "Patient?identifier=urn:mrn%7C" + mrn,
-                Mode.Alternatives => "Patient?identifier=urn:mrn|" + mrn + ",unused",
-                Mode.Identifier => null,
-                _ => relative,
-            };
-            var subject = new JsonObject();
-            if (literal is not null)
-            {
-                subject["reference"] = literal;
-            }
-
-            if (visit.Form == Mode.Identifier || visit.GiveReferenceMrn)
-            {
-                subject["identifier"] = Identifier(mrn);
-            }
-
+            var subject = Subject(visit, id, written ?? Rest, version);
             var observation = new JsonObject { ["resourceType"] = "Observation", ["id"] = visit.Id, ["status"] = "final", ["subject"] = subject };
             if (visit.Form is Mode.Local or Mode.EscapedLocal)
             {
@@ -292,6 +343,73 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
         }
     }
 
+    private static string ChartId(Person chart) => chart == Person.Alice ? "pa" : "pb";
+
+    private static string Mrn(Person chart) => chart == Person.Alice ? "chart-A" : "chart-B";
+
+    private static JsonObject Patient(Person chart, string id, string version, bool hasMrn)
+    {
+        var patient = new JsonObject { ["resourceType"] = "Patient", ["id"] = id, ["meta"] = new JsonObject { ["versionId"] = version } };
+        if (hasMrn)
+        {
+            patient["identifier"] = new JsonArray(Identifier(Mrn(chart)));
+        }
+
+        return patient;
+    }
+
+    private static JsonObject Subject(Visit visit, string id, string rest, string version)
+    {
+        var relative = "Patient/" + id;
+        var uri = rest + relative;
+        var mrn = Mrn(visit.Patient);
+        var search = "Patient?identifier=urn:mrn|" + mrn;
+        var literal = visit.Form switch
+        {
+            Mode.Absolute or Mode.AmbiguousAbsolute or Mode.NotReadAbsolute or Mode.UnknownAbsolute => uri,
+            Mode.History => uri + "/_history/1",
+            Mode.AmbiguousHistory => relative + "/_history/" + version,
+            Mode.MissingAbsoluteVersion => uri + "/_history/2",
+            Mode.MissingRelativeVersion => relative + "/_history/2",
+            Mode.EscapedRelative => "Patient/%70" + id[1..],
+            Mode.UnsupportedRelative => UnsupportedRelative(id, visit.Spelling),
+            Mode.EscapedHistory => ((visit.Spelling & 1) == 0 ? relative : uri) + "/%5Fhistory/1",
+            Mode.Local => "#" + id,
+            Mode.EscapedLocal => "#%70" + id[1..],
+            Mode.Search => search,
+            Mode.EscapedSearch => "Patient?identifier=urn:mrn%7C" + mrn,
+            Mode.Alternatives => search + ",unused",
+            Mode.AbsoluteSearch => rest + ((visit.Spelling & 1) == 0 ? search : "Patient?identifier=urn:mrn%7C" + mrn),
+            Mode.NameSearch => "Patient?name=" + visit.Patient,
+            Mode.ExtraParameter => search + "&x=1",
+            Mode.Identifier => null,
+            _ => relative,
+        };
+        var subject = new JsonObject();
+        if (literal is not null)
+        {
+            subject["reference"] = literal;
+        }
+
+        if (visit.Form == Mode.Identifier || visit.GiveReferenceMrn)
+        {
+            subject["identifier"] = Identifier(mrn);
+        }
+
+        return subject;
+    }
+
+    private static string UnsupportedRelative(string id, int spelling) => (spelling % UnsupportedForms) switch
+    {
+        0 => "./Patient/" + id,
+        1 => "../fhir/Patient/" + id,
+        2 => "Patient/" + id + "/",
+        3 => "patient/" + id,
+        4 => "Patient//" + id,
+        5 => "Patient/" + id + ";x",
+        _ => "Patient/" + id + "/_history/",
+    };
+
     private static JsonObject Identifier(string mrn) => new() { ["system"] = "urn:mrn", ["value"] = mrn };
 
     private static JsonObject Entry(JsonObject resource, string? url = null)
@@ -308,6 +426,11 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
     private static JsonObject Bundle(List<JsonObject> entries) =>
         new() { ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray([.. entries]) };
 
-    private static IEnumerable<string> ObservationIds(IReadOnlyList<SourceResource> entries) =>
-        entries.SelectMany(entry => entry.ResourceType == "Observation" ? [entry.Id!] : ObservationIds(entry.Entries));
+    private static IEnumerable<string> VisitIds(FhirSource source, IReadOnlyList<SourceResource> entries) =>
+        entries.SelectMany(entry => entry.ResourceType switch
+        {
+            "Observation" => [entry.Id!],
+            "Account" => source.Select("subject.id", entry.Element).Values().Select(id => id!),
+            _ => VisitIds(source, entry.Entries),
+        });
 }
