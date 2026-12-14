@@ -19,6 +19,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Engine;
 internal sealed partial class ToOpenEhrRun
 {
     private const string NullFlavourTarget = "NULL_FLAVOUR";
+    private const string DataAbsentReasonMember = "dataAbsentReason";
 
     /// <summary>
     /// Converts the value of <paramref name="match"/> for <paramref name="target"/> and stages it as one group. The target
@@ -67,6 +68,64 @@ internal sealed partial class ToOpenEhrRun
         {
             Stage(origin, frame.Scope, Converted(leaf, converted, match.Element), SourceOf(match.Element));
         }
+    }
+
+    /// <summary>
+    /// The data-absent-reason role of an ELEMENT (design sections 4 and 5). A converted-value mapping at an ELEMENT whose
+    /// FHIR path ends in <c>value</c> and selected nothing (a complete read) reads the <c>dataAbsentReason</c> sibling of
+    /// that absent <c>value[x]</c>, which R4 defines only where it says why that value is absent (an Observation and its
+    /// components); the reason is converted to the ELEMENT's null flavour (the converter's null-flavour role) and staged in
+    /// the occurrence the value would have taken. The holder of the value must be exactly one element whose R4 definition
+    /// has that sibling; on any other element, or without a reason, nothing is read in its place and nothing is written.
+    /// The data-absent-reason extension is not consulted.
+    /// </summary>
+    private void WriteDataAbsentReason(Mapping mapping, OpenEhrTarget target, InboundFrame frame, SourceReadOrigin origin)
+    {
+        if (mapping.Manual.Count != 0 || mapping.Reference is not null || mapping.SlotArchetype is not null || mapping.SlotContext is not null
+            || mapping.With.Value is not null || mapping.Type == MappingType.None
+            || target.Kind != OpenEhrTargetKind.Occurrence || !target.OwnerType!.Logical.Conforms("ELEMENT")
+            || ValueHolder(mapping.With.Fhir) is not { } holderPath)
+        {
+            return;
+        }
+
+        IReadOnlyList<SourceMatch>? holders = holderPath.Length == 0 ? [new SourceMatch(frame.FhirRoot, frame.Trail)] : ReadForDispatch(holderPath, frame, origin, out _);
+        if (holders is not [var holder] || _source.ChildTypes(FhirSource.DefinitionOf(holder.Element.Element), DataAbsentReasonMember).Count == 0
+            || ReadForDispatch(DataAbsentReasonMember, frame with { FhirRoot = holder.Element, Trail = holder.Trail }, origin, out _) is not [var reason]
+            || !_source.TrySpend(1, mapping.With.Fhir, origin)
+            || !Holds(mapping.FhirCondition, reason, frame, frame.FhirRoot, origin)
+            || ArchetypePathOf(target, "null_flavour") is not { } path
+            || _plan.Resolve(path, origin with { OpenEhrPath = path.Text }) is not { } leaf
+            || _source.ValueOf(reason.Element, origin) is not { } value)
+        {
+            return;
+        }
+
+        // Handed to the converter: consumed, its losses reported by the conversion itself.
+        Consume(reason.Element);
+        if (Convert(value, null, leaf, reason.Element, origin) is not { } converted)
+        {
+            return;
+        }
+
+        var scope = Drive(mapping, target, frame.Scope, ReadIdentity(origin, mapping.With.Fhir, frame), 0, origin);
+        if (!ReferenceEquals(scope, frame.Scope))
+        {
+            _frameSources[scope.Identity] = SourceOf(reason.Element);
+        }
+
+        Stage(origin, scope, Converted(leaf, converted, reason.Element), SourceOf(reason.Element));
+    }
+
+    // The FHIRPath of the element holding the value[x] a path ending in `value` selects: empty for the current focus,
+    // null for any other path.
+    private static string? ValueHolder(string? fhirPath)
+    {
+        const string member = ".value";
+        var text = fhirPath?.Trim();
+        return text == "value" ? string.Empty
+            : text is not null && text.Length > member.Length && text.EndsWith(member, StringComparison.Ordinal) ? text[..^member.Length]
+            : null;
     }
 
     /// <summary>

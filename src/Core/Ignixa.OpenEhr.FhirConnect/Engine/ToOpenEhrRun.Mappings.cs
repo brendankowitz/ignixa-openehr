@@ -91,6 +91,7 @@ internal sealed partial class ToOpenEhrRun
             if (status == SourceReadStatus.Complete)
             {
                 ExecuteAbsence(mapping, target, path, frame, origin);
+                WriteDataAbsentReason(mapping, target, frame, origin);
             }
 
             return;
