@@ -18,7 +18,7 @@ internal sealed partial class FhirSource
     /// <c>patient</c> Reference, every repetition of a repeating one included, is known by facts: the canonical identity its literal names (a relative one in the
     /// origin's REST base, or its text without one), whether or not it resolves; the resource it resolves to, the aliases
     /// that resource is resolved by and its identifiers; an identifier, also from a conditional
-    /// <c>Patient?identifier=system|value</c>. Two subjects conflict when they share no fact but have a fact of the same
+    /// <c>Patient?identifier=system|value</c>. An identifier is a fact only with both a system and a value. Two subjects conflict when they share no fact but have a fact of the same
     /// kind (the same identifier system): that proves two people. Subjects with nothing comparable are not a proven conflict.
     /// </summary>
     /// <remarks>
@@ -356,9 +356,12 @@ internal sealed partial class FhirSource
         private static string NamespaceOf(SourceResource resource) =>
             resource.NamespaceOwner?.Ordinal.ToString(CultureInfo.InvariantCulture) ?? "none";
 
+        // An identifier is a fact only with both its system and its value: a value alone is unique within no namespace,
+        // so two people who share one would be merged into one subject (parent decision R11c (i)).
         private bool AddIdentifier(HashSet<int> facts, JsonNode? identifier) =>
             identifier?["value"] is not JsonValue value
-            || Add(facts, "identifier:" + (identifier["system"] is JsonValue system ? system.GetValue<string>() : string.Empty), value.GetValue<string>());
+            || identifier["system"] is not JsonValue system
+            || Add(facts, "identifier:" + system.GetValue<string>(), value.GetValue<string>());
 
         // Charges a fact by the started KiB of its text before building and hashing it.
         private bool Add(HashSet<int> facts, string kind, string value)

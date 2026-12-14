@@ -480,12 +480,27 @@ public class SourceSubjectTests
     [Theory]
     [InlineData("""{"system":"urn:x","value":"7"}""", """{"system":"urn:y","value":"7"}""", false)]
     [InlineData("""{"system":"urn:x","value":"7"}""", """{"system":"urn:x","value":"7"}""", true)]
-    public void GivenTwoPatientsWithWholeIdentifiers_WhenEachIsNamedBySubjects_ThenTheirIdentifiersDecide(string first, string second, bool read)
+    [InlineData("""{"value":"7"}""", """{"value":"7"}""", false)]
+    [InlineData("""{"value":"7"}""", """{"system":"urn:x","value":"7"}""", false)]
+    public void GivenTwoPatientsWithWholeIdentifiers_WhenEachIsNamedBySubjects_ThenOnlyAnIdentifierWithASystemDecides(string first, string second, bool read)
     {
         var source = SourceFixture.Read(TwoPatients(first, second));
 
         source.Entries.Count.ShouldBe(read ? 4 : 0);
         source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+    }
+
+    [Fact]
+    public void GivenTwoSubjectReferencesNamingDifferentPatientsWithOneValueOnlyIdentifier_WhenRead_ThenTheyAreNotMerged()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a","identifier":{"value":"7"}}}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/b","identifier":{"value":"7"}}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
     }
 
     // Patient/a and Patient/b in one REST base, each named by one Observation's subject.
