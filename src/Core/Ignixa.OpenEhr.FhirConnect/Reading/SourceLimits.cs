@@ -42,7 +42,7 @@ internal static class SourceLimits
 
     /// <summary>
     /// The most dropped schema positions admission retains (see <see cref="SourceRejections"/>). Past it the whole source
-    /// counts as incomplete: no read of it establishes absence and none of its values is converted.
+    /// counts as incomplete: no read of it is used and none of its values is converted.
     /// </summary>
     public const int MaxRejectedPositions = 1_024;
 

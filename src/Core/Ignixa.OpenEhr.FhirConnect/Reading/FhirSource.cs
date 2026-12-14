@@ -23,7 +23,7 @@ internal sealed partial class FhirSource
 {
     private const string EvaluationFailedMessage = "the FHIRPath read could not be evaluated, so nothing is read";
     private const string WithheldMessage = "a resource the read reaches carries a security label, which a composition cannot carry, so none of its content is converted";
-    private const string RejectedReachMessage = "the condition reads an element that was not read because it does not have its R4 JSON form, so the read does not establish absence and the condition does not hold";
+    private const string RejectedReachMessage = "the read reaches an element that was not read because it does not have its R4 JSON form, so nothing is decided, selected or written from the read";
     private const string IncompleteValueMessage = "a member of the value does not have its R4 JSON form and was not read, so the rest of the value is not converted";
 
     private readonly FhirPathEvaluator _evaluator = new();
@@ -320,14 +320,26 @@ internal sealed partial class FhirSource
     internal SourceResource? ResourceAt(string? location) => location is not null && _byViewPath.TryGetValue(location, out var resource) ? resource : null;
 
     /// <summary>
-    /// Reports, once per position and origin, that a decision of <paramref name="origin"/> (a condition) does not hold
-    /// because its read reached the dropped position at <paramref name="diagnosticPath"/>. Positioned, value-free.
+    /// Reports, once per position and origin, that a read of <paramref name="origin"/> (a selector or a condition) is
+    /// not used because it reached a position admission dropped: at <paramref name="rejectedAt"/> (an
+    /// <c>invalid-value</c>), or, when more positions were dropped than are retained (null), at the mapping-authored
+    /// <paramref name="queryText"/> (an <c>input-limit</c>). Positioned, value-free.
     /// </summary>
-    internal void ReportRejectedReach(string diagnosticPath, SourceReadOrigin origin)
+    internal void ReportRejectedReach(string? rejectedAt, string queryText, SourceReadOrigin origin)
     {
-        if (_rejectedReaches.Add((diagnosticPath, origin)))
+        if (!_rejectedReaches.Add((rejectedAt ?? queryText, origin)))
         {
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, RejectedReachMessage, diagnosticPath, Fidelity.Unmapped, origin);
+            return;
+        }
+
+        if (rejectedAt is not null)
+        {
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, RejectedReachMessage, rejectedAt, Fidelity.Unmapped, origin);
+        }
+        else
+        {
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
+                $"the source has more than {SourceLimits.MaxRejectedPositions} elements without their R4 JSON form, so this read is not used", queryText, Fidelity.Unmapped, origin);
         }
     }
 

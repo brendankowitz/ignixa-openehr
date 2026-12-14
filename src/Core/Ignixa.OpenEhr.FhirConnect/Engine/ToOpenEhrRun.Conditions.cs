@@ -56,7 +56,7 @@ internal sealed partial class ToOpenEhrRun
 
         if (_source.Evaluate(rootQuery, fhirRoot, scope, frame.Trail, at, out var status, out var absentTypes, out var rejectedAt) is not { } roots || status != SourceReadStatus.Complete)
         {
-            ReportRejected(rejectedAt, at);
+            ReportRejected(status, rejectedAt, rootQuery, at);
             return false;
         }
 
@@ -116,7 +116,7 @@ internal sealed partial class ToOpenEhrRun
                 if (_source.Evaluate(query, root.Element, scope, root.Trail, at, out var attributeStatus, out _, out var attributeRejectedAt) is not { } found
                     || attributeStatus != SourceReadStatus.Complete)
                 {
-                    ReportRejected(attributeRejectedAt, at);
+                    ReportRejected(attributeStatus, attributeRejectedAt, query, at);
                     return false;
                 }
 
@@ -166,12 +166,12 @@ internal sealed partial class ToOpenEhrRun
         return false;
     }
 
-    // A condition whose read reached an element admission dropped does not hold: say where, at the condition.
-    private void ReportRejected(string? rejectedAt, SourceReadOrigin origin)
+    // A read that reached an element admission dropped is not used: say where, at the condition or selector.
+    private void ReportRejected(SourceReadStatus status, string? rejectedAt, SourceQuery query, SourceReadOrigin origin)
     {
-        if (rejectedAt is not null)
+        if (status == SourceReadStatus.RejectedData)
         {
-            _source.ReportRejectedReach(rejectedAt, origin);
+            _source.ReportRejectedReach(rejectedAt, query.Text, origin);
         }
     }
 

@@ -314,7 +314,10 @@ internal sealed partial class ToOpenEhrRun
     /// The FHIR matches of a mapping's (or hierarchy's) path in <paramref name="frame"/>: the preceding FHIR occurrence when
     /// the path is absent, otherwise the bounded read (<see cref="FhirSource.Evaluate"/>) with <c>$resource</c> and
     /// <c>$fhirRoot</c> bound. A schema miss refuses dispatch of the whole selector even when FHIRPath produced
-    /// matches (for example via <c>empty()</c>). A skipped resolution branch only rules out an absence action. The
+    /// matches (for example via <c>empty()</c>), and so does a read that reached an element admission dropped, or ran
+    /// once more were dropped than are retained (R11b-1): its matches, a <c>where</c> filter's included, may stand on
+    /// data the read could not see; it is reported, positioned and value-free. A skipped resolution branch only rules
+    /// out an absence action. The
     /// matches are what creates frames, dispatches and establishes presence or absence, so a match that belongs to a
     /// protected resource (which plain navigation can return without looking inside it) refuses the selector as a
     /// whole (<c>resource-withheld</c>): a withheld match is never evidence for anything.
@@ -332,7 +335,13 @@ internal sealed partial class ToOpenEhrRun
             return null;
         }
 
-        var matches = _source.Evaluate(query, frame.FhirRoot, new SourceScope(frame.Resource, frame.FhirRoot), frame.Trail, origin, out status, out _, out _);
+        var matches = _source.Evaluate(query, frame.FhirRoot, new SourceScope(frame.Resource, frame.FhirRoot), frame.Trail, origin, out status, out _, out var rejectedAt);
+        if (status == SourceReadStatus.RejectedData)
+        {
+            ReportRejected(status, rejectedAt, query, origin);
+            return null;
+        }
+
         if (status == SourceReadStatus.SchemaMiss || (matches is not null && AnyWithheld(matches.Select(match => match.Element), origin)))
         {
             return null;
