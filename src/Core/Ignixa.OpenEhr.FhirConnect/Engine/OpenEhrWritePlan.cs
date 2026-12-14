@@ -114,9 +114,16 @@ internal sealed class OpenEhrWritePlan
 
     // Path nodes kept by the dropped-member records of staged groups (see MaxRetainedDropNodes).
     private int _retainedDropNodes;
+    private int _materializedDropPaths;
 
     /// <summary>The path nodes the dropped-member records of staged groups keep (at most <see cref="MaxRetainedDropNodes"/>).</summary>
     internal int RetainedDropNodes => _retainedDropNodes;
+
+    /// <summary>
+    /// The absolute dropped-member paths built so far (see <see cref="DropPath"/>): none while staging, and at the build
+    /// only one per drop the issue list can still show.
+    /// </summary>
+    internal int MaterializedDropPaths => _materializedDropPaths;
 
     /// <summary>The planning steps spent on staging and caller values (see <see cref="MaxWork"/>).</summary>
     internal long Work => _work;
@@ -361,7 +368,7 @@ internal sealed class OpenEhrWritePlan
                 if (_diagnostics.CanList)
                 {
                     _diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UndeclaredMember, UndeclaredMemberDropped, held.FhirPath, Fidelity.Lossy, group.Origin,
-                        held.LeafPath + "/" + member);
+                        DropPath(held, member));
                 }
                 else
                 {
@@ -709,6 +716,14 @@ internal sealed class OpenEhrWritePlan
         return true;
 
         bool ChargeComparison(int units) => Charge(units, out _);
+    }
+
+    // The absolute openEHR path of one dropped member. Built only here, at the build and only for a drop the issue list can
+    // still show, so staging holds compact records, never a path per drop (MaterializedDropPaths counts what is built).
+    private string DropPath(HeldDrops held, MemberPath member)
+    {
+        _materializedDropPaths++;
+        return held.LeafPath + "/" + member;
     }
 
     private void Refuse(SourceReadOrigin origin, OpenEhrTarget target, FhirConnectIssueCategory category, string code, string message) =>
