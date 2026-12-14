@@ -168,6 +168,23 @@ public class ToOpenEhrValueTests
     }
 
     [Fact]
+    public void GivenAnUnknownExtensionWhoseUrlIsDigits_WhenTheEngineConverterReportsIt_ThenThePathKeepsNoneOfTheUrl()
+    {
+        // The engine's own converter keys an unknown extension by its URL: digits alone would pass as a structural index.
+        const string url = "31415926";
+        var json = ToOpenEhrWalkTests.Pressure("o1", 120, 80)
+            .Replace("\"valueQuantity\":{\"value\":120,", "\"valueQuantity\":{\"value\":120,\"extension\":[{\"url\":\"" + url + "\",\"valueString\":\"x\"}],", StringComparison.Ordinal);
+
+        var result = ToOpenEhrWalkTests.Run(ToOpenEhrWalkTests.PressureMappings, json);
+
+        ToOpenEhrWalkTests.Magnitudes(InboundHarness.Value(result), InboundTemplate.Systolic).ShouldBe([120]);
+        var issue = result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.DataType && issue.DataTypeIssue?.Path?.Contains("extension", StringComparison.Ordinal) == true)
+            .ShouldHaveSingleItem(InboundHarness.Describe(result));
+        issue.DataTypeIssue!.Path.ShouldBe("Quantity.extension");
+        InboundHarness.ShouldNotDisclose(result, "31415926");
+    }
+
+    [Fact]
     public void GivenAMappedStartTime_WhenConverted_ThenTheMappedValueWinsOverTheCallers()
     {
         var result = RunLeaf("$resource.issued", "$composition/context/start_time", extra: ""","issued":"2024-03-05T08:00:00Z" """);

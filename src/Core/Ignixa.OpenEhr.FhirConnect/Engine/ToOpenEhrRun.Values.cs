@@ -528,13 +528,15 @@ internal sealed partial class ToOpenEhrRun
     /// path and ledger row are kept by provenance, not syntax: only from the engine's own C-DT converter
     /// (<see cref="DataTypeConverter"/>, whose paths are built of FHIR names and fixed members, and whose ledger rows are
     /// constants), and then only when they are built of names and indices (it spells an unknown extension's URL into a
-    /// path). A caller-supplied converter's path and row are not shown: the FHIR type stands for the path.
+    /// path). A caller-supplied converter's path and row are not shown: the FHIR type stands for the path. The converter
+    /// never indexes an extension by position, so an extension "index" is the URL's digits: it is removed, leaving the
+    /// bare <c>extension</c> step.
     /// </summary>
     private ConversionIssue Redacted(ConversionIssue issue, string fhirType)
     {
         var trusted = _converter.GetType() == typeof(DataTypeConverter);
         return new(
-            trusted && SafeName().IsMatch(issue.Path) ? issue.Path : fhirType,
+            trusted && SafeName().IsMatch(issue.Path) ? ExtensionKey().Replace(issue.Path, string.Empty) : fhirType,
             issue.Severity,
             trusted && issue.LedgerRow is { } row && SafeRow().IsMatch(row) ? row : null,
             issue.Severity == ConversionIssueSeverity.Fatal
@@ -550,4 +552,8 @@ internal sealed partial class ToOpenEhrRun
 
     [GeneratedRegex(@"^[A-Za-z0-9_.#\-]{1,128}$", RegexOptions.CultureInvariant)]
     private static partial Regex SafeRow();
+
+    // A bracket after an extension step: the converter's key for an unknown extension, never a position.
+    [GeneratedRegex(@"(?<=(^|\.)extension)\[[0-9]{1,9}\]", RegexOptions.CultureInvariant)]
+    private static partial Regex ExtensionKey();
 }
