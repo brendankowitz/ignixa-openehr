@@ -191,21 +191,30 @@ public class SourceSubjectTests
         source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
     }
 
-    [Fact]
-    public void GivenUnresolvedSubjectsInASharedRestBase_WhenTheirRelativeLiteralsAgree_ThenTheyShareAnIdentity()
+    [Theory]
+    [InlineData("1", true)]
+    [InlineData("2", false)]
+    public void GivenUnresolvedSubjectsInASharedRestBase_WhenTheirRelativeLiteralsAgree_ThenTheirMrnsMustAgree(string other, bool agrees)
     {
-        var source = SourceFixture.Read("""
+        var source = SourceFixture.Read($$$$$"""
             {"resourceType":"Bundle","type":"collection","entry":[
               {"resource":{"resourceType":"Bundle","type":"collection","entry":[
                 {"fullUrl":"https://a.example/fhir/Observation/a","resource":{"resourceType":"Observation","id":"a",
                  "subject":{"reference":"Patient/p","identifier":{"system":"http://mrn","value":"1"}}}}]}},
               {"resource":{"resourceType":"Bundle","type":"collection","entry":[
                 {"fullUrl":"https://a.example/fhir/Observation/b","resource":{"resourceType":"Observation","id":"b",
-                 "subject":{"reference":"Patient/p","identifier":{"system":"http://mrn","value":"2"}}}}]}}]}
+                 "subject":{"reference":"Patient/p","identifier":{"system":"http://mrn","value":"{{{{{other}}}}}"}}}}]}}]}
             """);
 
-        source.Entries.Count.ShouldBe(2);
-        source.Issues.ShouldBeEmpty();
+        if (agrees)
+        {
+            source.Entries.Count.ShouldBe(2);
+            source.Issues.ShouldBeEmpty();
+        }
+        else
+        {
+            AssertMixedSubjects(source);
+        }
     }
 
     [Theory]
@@ -335,12 +344,12 @@ public class SourceSubjectTests
     [InlineData(400, false)]
     public void GivenSubjectsThatOnlyPairwiseComparisonCanTellApart_WhenComparingThemExceedsTheWorkBudget_ThenNothingIsRead(int observations, bool read)
     {
-        // Every Observation names Patient/p (not in the Bundle) and its own identifier x|i; one more names Patient/q,
-        // which has every x|i. Each pair shares a fact, but no fact is shared by all, so each subject is compared with
+        // Every Observation names Patient/p (not in the Bundle) and its own system x/i; Patient/q has one identifier
+        // from every system. Each pair shares a fact, but no fact is shared by all, so each subject is compared with
         // all others: about 2 × n² steps.
-        var identifiers = string.Join(",", Enumerable.Range(0, observations).Select(i => $$"""{"system":"http://x","value":"{{i}}"}"""));
+        var identifiers = string.Join(",", Enumerable.Range(0, observations).Select(i => $$"""{"system":"http://x/{{i}}","value":"v"}"""));
         var entries = Enumerable.Range(0, observations)
-            .Select(i => """{"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p","identifier":{"system":"http://x","value":" """.TrimEnd() + i + "\"}}}}")
+            .Select(i => """{"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p","identifier":{"system":"http://x/""" + i + "\",\"value\":\"v\"}}}}")
             .Append("""{"resource":{"resourceType":"Patient","id":"q","identifier":[""" + identifiers + "]}}")
             .Append("""{"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/q"}}}""");
 
@@ -845,6 +854,42 @@ public class SourceSubjectTests
 
         source.Entries.ShouldBeEmpty();
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
+    [Fact]
+    public void GivenNestedBundlesWithOneAbsolutePatientUrlAndDifferentMrns_WhenRead_ThenSubjectsConflict()
+    {
+        static string Nested(string mrn) => $$$$"""
+            {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"{{{{mrn}}}}"}]}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"http://x.example/fhir/Patient/p"}}}]}}
+            """;
+
+        var source = SourceFixture.Read("""{"resourceType":"Bundle","type":"collection","entry":[""" + Nested("A") + "," + Nested("B") + "]}");
+
+        AssertMixedSubjects(source);
+    }
+
+    [Fact]
+    public void GivenVersionedSubjectsWithOneVersionlessUrlAndDifferentMrns_WhenRead_ThenSubjectsConflict()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","meta":{"versionId":"1"},"identifier":[{"system":"urn:mrn","value":"A"}]}},
+              {"fullUrl":"http://x.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","meta":{"versionId":"2"},"identifier":[{"system":"urn:mrn","value":"B"}]}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"http://x.example/fhir/Patient/p/_history/1"}}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"http://x.example/fhir/Patient/p/_history/2"}}}]}
+            """);
+
+        AssertMixedSubjects(source);
+    }
+
+    private static void AssertMixedSubjects(FhirSource source)
+    {
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
+        source.Issues[^1].Message.ShouldBe("the resources of the source name more than one subject, so none of them is read");
     }
 
     // An Observation whose subject is the literal, beside one naming its own contained Patient c.

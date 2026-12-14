@@ -193,7 +193,10 @@ internal sealed partial class FhirSource
             }
         }
 
-        return SubjectCheck.One;
+        // All subjects carrying a given system have now shared a fact pairwise (otherwise Several above), so they
+        // belong to one merged group. Check its values even if the shared fact was an alias, not an identifier.
+        // This checks every group's systems without constructing a second graph or depending on the kind of alias.
+        return table.CheckMergedIdentifiers();
     }
 
     // Charges one reference resolution for a subject lookup; false once the call's resolutions are spent. Resolve
@@ -227,13 +230,14 @@ internal sealed partial class FhirSource
         }
     }
 
-    // The facts of one check: each distinct "kind\nvalue" text (never published) gets a number the first time it is
+    // The facts of one check: each distinct (kind, value) pair (never published) gets a number the first time it is
     // built, and its kind another; a target's facts are built once. Every build is charged before it is done.
     private sealed class SubjectFacts(FhirSource source)
     {
-        private readonly Dictionary<string, int> _facts = new(StringComparer.Ordinal);
+        private readonly Dictionary<(int Kind, string Value), int> _facts = [];
         private readonly Dictionary<string, int> _kinds = new(StringComparer.Ordinal);
         private readonly List<int> _kindOf = [];
+        private readonly List<int> _identifierSystems = []; // One kind per distinct whole (system, value) fact.
         private readonly Dictionary<SourceResource, int[]> _targets = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<(object? Scope, string? Base, string Text), (int[] Facts, bool NamesUnread, int TargetFacts)> _literals = [];
         private int _valueOnly;
@@ -251,6 +255,17 @@ internal sealed partial class FhirSource
         public bool NamesUnread { get; private set; }
 
         public int KindOf(int fact) => _kindOf[fact];
+
+        public SubjectCheck CheckMergedIdentifiers()
+        {
+            if (!source._work.TrySpend(_identifierSystems.Count))
+            {
+                return SubjectCheck.TooMuchWork;
+            }
+
+            HashSet<int> seen = [];
+            return _identifierSystems.Exists(system => !seen.Add(system)) ? SubjectCheck.Several : SubjectCheck.One;
+        }
 
         // The sorted facts of a subject Reference, or null when the work budget or the reference resolutions are spent,
         // or a target is unreadable (Unreadable).
@@ -502,16 +517,19 @@ internal sealed partial class FhirSource
                 return false;
             }
 
-            var text = string.Concat(kind, "\n", value);
-            if (!_facts.TryGetValue(text, out var fact))
+            if (!_kinds.TryGetValue(kind, out var kindNumber))
             {
-                if (!_kinds.TryGetValue(kind, out var kindNumber))
-                {
-                    _kinds[kind] = kindNumber = _kinds.Count;
-                }
+                _kinds[kind] = kindNumber = _kinds.Count;
+            }
 
-                _facts[text] = fact = _kindOf.Count;
+            if (!_facts.TryGetValue((kindNumber, value), out var fact))
+            {
+                _facts[(kindNumber, value)] = fact = _kindOf.Count;
                 _kindOf.Add(kindNumber);
+                if (kind.StartsWith("identifier:", StringComparison.Ordinal))
+                {
+                    _identifierSystems.Add(kindNumber);
+                }
             }
 
             facts.Add(fact);
