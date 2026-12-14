@@ -770,6 +770,57 @@ public class SourceSubjectTests
         source.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
     }
 
+    [Theory]
+    [InlineData("Patient/p/%5Fhistory/1")]
+    [InlineData("Patient/%70")]
+    [InlineData("Patient?identifier=urn:mrn%7CB")]
+    [InlineData("Patient?identifier=urn:mrn|B&active=true")]
+    [InlineData("Patient?identifier=urn:mrn|B&identifier=urn:mrn|C")]
+    [InlineData("Patient?name=B")]
+    [InlineData("Patient?identifier=urn:mrn")]
+    [InlineData("Patient?identifier=urn:mrn|")]
+    [InlineData("Patient?identifier=|B")]
+    [InlineData("Patient?identifier=urn:mrn|B|C")]
+    public void GivenASubjectLiteralTheCheckCannotIdentify_WhenAnotherSubjectNamesAContainedPatient_ThenOneSubjectIsNotEstablished(string literal)
+    {
+        // DECISION p11 R11e (o): an escape in its type, id or history segment, or a search form other than exactly
+        // Type?identifier=system|value, cannot be identified without decoding it; it is never decoded.
+        var source = SourceFixture.Read(BesideContained(literal));
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Message.ShouldBe("a subject or patient of the source, the resource one names, or an identifier of that resource cannot be read, so one subject is not established and none of the source is read");
+    }
+
+    [Theory]
+    [InlineData("Patient/p/%5Fhistory/1")]
+    [InlineData("Patient?identifier=urn:mrn%7CB")]
+    [InlineData("Patient?identifier=urn:mrn|B&active=true")]
+    public void GivenASubjectLiteralTheCheckCannotIdentify_WhenItStandsAlone_ThenTheSourceIsRead(string literal)
+    {
+        var source = SourceFixture.Read("{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
+            + "{\"resource\":{\"resourceType\":\"Observation\",\"status\":\"final\",\"subject\":{\"reference\":\"" + literal + "\"}}},"
+            + "{\"resource\":{\"resourceType\":\"Observation\",\"status\":\"final\",\"subject\":{\"reference\":\"" + literal + "\"}}}]}");
+
+        source.Entries.Count.ShouldBe(2);
+        source.Codes().ShouldNotContain((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
+    [Fact]
+    public void GivenTheRecognizedSearchForm_WhenBesideAContainedPatientWithTheSameIdentifier_ThenItIsReadAsWrittenAndAgrees()
+    {
+        var source = SourceFixture.Read(BesideContained("Patient?identifier=urn:mrn|B", ""","identifier":[{"system":"urn:mrn","value":"B"}]"""));
+
+        source.Entries.Count.ShouldBe(2);
+        source.Issues.ShouldBeEmpty();
+    }
+
+    // An Observation whose subject is the literal, beside one naming its own contained Patient c.
+    private static string BesideContained(string literal, string identifier = "") =>
+        "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
+        + "{\"resource\":{\"resourceType\":\"Observation\",\"status\":\"final\",\"subject\":{\"reference\":\"" + literal + "\"}}},"
+        + "{\"resource\":{\"resourceType\":\"Observation\",\"status\":\"final\",\"contained\":[{\"resourceType\":\"Patient\",\"id\":\"c\"" + identifier + "}],\"subject\":{\"reference\":\"#c\"}}}]}";
+
     // Patient/a and Patient/b in one REST base, each named by one Observation's subject.
     private static string TwoPatients(string first, string second) =>
         "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["

@@ -209,7 +209,7 @@ internal sealed partial class FhirSource
         return true;
     }
 
-    [GeneratedRegex(@"\A/?[A-Z][A-Za-z]+\?identifier=(?<system>[^|&]+)\|(?<value>[^&]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\A/?[A-Z][A-Za-z]+\?identifier=(?<system>[^|&?#%]+)\|(?<value>[^|&?#%]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ConditionalIdentifier();
 
     // Compares fact sets (sorted, distinct fact numbers) by their members.
@@ -313,6 +313,14 @@ internal sealed partial class FhirSource
         // resolutions are spent, or a target is unreadable (Unreadable).
         private (int[] Facts, bool NamesUnread, int TargetFacts)? LiteralFacts(SourceResource resource, string text)
         {
+            // A literal the check cannot identify without decoding it, or a search form other than the one it reads, is
+            // known by its own text in its namespace and names someone the check cannot establish (DECISION p11 R11e (o)).
+            if (!text.StartsWith('#') && Unidentifiable(text))
+            {
+                HashSet<int> own = [];
+                return Add(own, "text:" + NamespaceOf(resource), text) ? ([.. own], true, 0) : null;
+            }
+
             // A literal the call can no longer look up could name anyone: treating it as unresolved would keep only
             // its literal fact, which a subject that resolves is not comparable with, and hide a second person.
             if (!source.TryDereference())
@@ -346,6 +354,23 @@ internal sealed partial class FhirSource
 
             return ([.. facts], namesUnread, targetFacts);
         }
+        // Whether a literal cannot be identified without decoding it (DECISION p11 R11e (o)): a search form with a
+        // percent-escape anywhere or other than exactly Type?identifier=system|value, or another literal whose type, id
+        // or history segment is escaped (the last two path segments, and the two before a _history segment).
+        private static bool Unidentifiable(string text)
+        {
+            if (text.Contains('?', StringComparison.Ordinal))
+            {
+                return text.Contains('%', StringComparison.Ordinal) || !ConditionalIdentifier().IsMatch(text);
+            }
+
+            var hash = text.IndexOf('#', StringComparison.Ordinal);
+            var segments = (hash < 0 ? text : text[..hash]).Split('/');
+            var n = segments.Length;
+            bool Escaped(int i) => i >= 0 && segments[i].Contains('%', StringComparison.Ordinal);
+            return Escaped(n - 1) || Escaped(n - 2) || (n >= 4 && segments[n - 2] == "_history" && (Escaped(n - 3) || Escaped(n - 4)));
+        }
+
         // The identity the literal names is a fact whether or not it resolves: a lookup that finds a target adds what the
         // target is known by, and never hides a literal that another subject's literal contradicts.
         private bool AddLiteral(HashSet<int> facts, SourceResource resource, string text, string? bundleAlias)
@@ -355,9 +380,10 @@ internal sealed partial class FhirSource
                 return Add(facts, "text:" + NamespaceOf(resource), bundleAlias);
             }
 
+            // The one search form read: its system and value as written, never decoded (an escaped one is unidentifiable).
             if (ConditionalIdentifier().Match(text) is { Success: true } conditional)
             {
-                return Add(facts, "identifier:" + Uri.UnescapeDataString(conditional.Groups["system"].Value), Uri.UnescapeDataString(conditional.Groups["value"].Value));
+                return Add(facts, "identifier:" + conditional.Groups["system"].Value, conditional.Groups["value"].Value);
             }
 
             var versionless = ReferenceIdentity.WithoutHistory(text);
