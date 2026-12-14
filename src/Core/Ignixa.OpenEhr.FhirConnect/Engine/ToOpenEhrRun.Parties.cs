@@ -25,8 +25,10 @@ internal sealed partial class ToOpenEhrRun
     /// within the source (<see cref="FhirSource.Resolve"/>, so with the same identity, type, cycle and limit rules) to a
     /// Practitioner, PractitionerRole or Organization that is a Bundle entry and not withheld by a security label. The
     /// party is a PARTY_IDENTIFIED with only an <c>external_ref</c>: a PARTY_REF (namespace and scheme <c>N/A</c>, type
-    /// <c>PARTY</c>) whose GENERIC_ID names the resolved resource by its type and id, or by its fullUrl when it has no id,
-    /// so two spellings of one resource name one party. Nothing is looked up and nothing of the resource (a name, an
+    /// <c>PARTY</c>) whose GENERIC_ID names the resolved entry by its fullUrl, as supplied, whenever it has one, and by its
+    /// <c>{type}/{id}</c> only without one (an entry the resolver found by that identity alone, so it is unambiguous). Two
+    /// spellings of one entry therefore name one party, and entries at different REST bases that share a type and id stay
+    /// distinct parties, so they conflict rather than merge. Nothing is looked up and nothing of the resource (a name, an
     /// identifier) is copied, so no name is invented. It is staged like any construction-context value: a mapped party
     /// wins over the caller's, an identical one merges, and a different one at the same field is
     /// <c>openehr-conflict</c> (the first is kept). Anything else is reported, positioned and value-free, and stages
@@ -59,7 +61,7 @@ internal sealed partial class ToOpenEhrRun
             return;
         }
 
-        if (Withheld(party.Element, origin) || (party.Id is { } id ? $"{party.ResourceType}/{id}" : party.FullUrl) is not { } identity)
+        if (Withheld(party.Element, origin) || (party.FullUrl ?? (party.Id is { } id ? $"{party.ResourceType}/{id}" : null)) is not { } identity)
         {
             return;
         }

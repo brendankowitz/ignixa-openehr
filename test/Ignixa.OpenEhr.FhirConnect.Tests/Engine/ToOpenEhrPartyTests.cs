@@ -26,6 +26,8 @@ public class ToOpenEhrPartyTests
           with: { fhir: "$resource.performer", openehr: "$composition/context/health_care_facility" }
         """;
 
+    private const string LabUrl = "http://example.org/fhir/Organization/lab";
+
     private const string Organization = """
         ,{"fullUrl":"http://example.org/fhir/Organization/lab","resource":{"resourceType":"Organization","id":"lab","name":"SECRET-lab"}}
         """;
@@ -66,8 +68,8 @@ public class ToOpenEhrPartyTests
         var result = Run(Bundle($$$"""{"reference":"{{{type}}}/{{{id}}}"}""", party));
 
         var composition = InboundHarness.Value(result);
-        ShouldReferTo(composition.Composer, $"{type}/{id}");
-        ShouldReferTo(composition.Context!.HealthCareFacility, $"{type}/{id}");
+        ShouldReferTo(composition.Composer, $"http://example.org/fhir/{type}/{id}");
+        ShouldReferTo(composition.Context!.HealthCareFacility, $"http://example.org/fhir/{type}/{id}");
         PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
         ToOpenEhrWalkTests.Magnitudes(composition, InboundTemplate.Systolic).ShouldBe([120]);
     }
@@ -77,7 +79,7 @@ public class ToOpenEhrPartyTests
     {
         var result = Run(Bundle("""{"reference":"Organization/lab","display":"SECRET-display"}"""));
 
-        ShouldReferTo(InboundHarness.Value(result).Composer, "Organization/lab");
+        ShouldReferTo(InboundHarness.Value(result).Composer, LabUrl);
         InboundHarness.ShouldNotDisclose(result, "SECRET");
     }
 
@@ -137,8 +139,8 @@ public class ToOpenEhrPartyTests
         var result = Run(Bundle("""{"reference":"Organization/lab"},{"reference":"Organization/other"}""", Organization + second));
 
         var composition = InboundHarness.Value(result);
-        ShouldReferTo(composition.Composer, "Organization/lab");
-        ShouldReferTo(composition.Context!.HealthCareFacility, "Organization/lab");
+        ShouldReferTo(composition.Composer, LabUrl);
+        ShouldReferTo(composition.Context!.HealthCareFacility, LabUrl);
         PartyIssues(result).Select(issue => (issue.Code, issue.OpenEhrPath)).ShouldBe(
             [(FhirConnectIssueCodes.OpenEhrConflict, "/composer"), (FhirConnectIssueCodes.OpenEhrConflict, "/context/health_care_facility")], ignoreOrder: true);
     }
@@ -148,6 +150,50 @@ public class ToOpenEhrPartyTests
     {
         // The party is named by the resolved resource's type and id, so two spellings of one local resource are one party.
         var result = Run(Bundle("""{"reference":"Organization/lab"},{"reference":"http://example.org/fhir/Organization/lab"}"""));
+
+        ShouldReferTo(InboundHarness.Value(result).Composer, LabUrl);
+        PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenTwoEntriesAtDifferentRestBasesWithOneTypeAndId_WhenBothArePerformers_ThenTheyAreDistinctPartiesAndTheSecondIsAConflict()
+    {
+        // Both are named unambiguously by their absolute references; sharing Organization/lab does not make them one party.
+        const string parties = """
+            ,{"fullUrl":"http://a.example/fhir/Organization/lab","resource":{"resourceType":"Organization","id":"lab"}}
+            ,{"fullUrl":"http://b.example/fhir/Organization/lab","resource":{"resourceType":"Organization","id":"lab"}}
+            """;
+
+        var result = Run(Bundle("""{"reference":"http://a.example/fhir/Organization/lab"},{"reference":"http://b.example/fhir/Organization/lab"}""", parties));
+
+        var composition = InboundHarness.Value(result);
+        ShouldReferTo(composition.Composer, "http://a.example/fhir/Organization/lab");
+        ShouldReferTo(composition.Context!.HealthCareFacility, "http://a.example/fhir/Organization/lab");
+        PartyIssues(result).Select(issue => (issue.Code, issue.OpenEhrPath)).ShouldBe(
+            [(FhirConnectIssueCodes.OpenEhrConflict, "/composer"), (FhirConnectIssueCodes.OpenEhrConflict, "/context/health_care_facility")], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void GivenConflictingPartiesWithSentinelIdentities_WhenConverted_ThenNoIssueDisclosesAnIdOrFullUrl()
+    {
+        const string parties = """
+            ,{"fullUrl":"http://a.example/SECRETbaseA/Organization/SECRETidA","resource":{"resourceType":"Organization","id":"SECRETidA"}}
+            ,{"fullUrl":"http://b.example/SECRETbaseB/Organization/SECRETidA","resource":{"resourceType":"Organization","id":"SECRETidA"}}
+            """;
+
+        var result = Run(Bundle(
+            """{"reference":"http://a.example/SECRETbaseA/Organization/SECRETidA"},{"reference":"http://b.example/SECRETbaseB/Organization/SECRETidA"}""", parties));
+
+        PartyIssues(result).Where(issue => issue.Code == FhirConnectIssueCodes.OpenEhrConflict).Count().ShouldBe(2, InboundHarness.Describe(result));
+        InboundHarness.ShouldNotDisclose(result, "SECRET");
+    }
+
+    [Fact]
+    public void GivenAPerformerEntryWithoutAFullUrl_WhenItResolvesByItsTypeAndId_ThenThePartyIsNamedByThem()
+    {
+        const string withoutFullUrl = """,{"resource":{"resourceType":"Organization","id":"lab"}}""";
+
+        var result = Run(Bundle("""{"reference":"Organization/lab"}""", withoutFullUrl));
 
         ShouldReferTo(InboundHarness.Value(result).Composer, "Organization/lab");
         PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
@@ -171,7 +217,7 @@ public class ToOpenEhrPartyTests
 
         var result = Run(Bundle("""{"reference":"Organization/lab"}"""), InboundHarness.Context(InboundTemplate.TemplateId) with { HealthCareFacility = caller });
 
-        ShouldReferTo(InboundHarness.Value(result).Context!.HealthCareFacility, "Organization/lab");
+        ShouldReferTo(InboundHarness.Value(result).Context!.HealthCareFacility, LabUrl);
     }
 
     [Fact]
