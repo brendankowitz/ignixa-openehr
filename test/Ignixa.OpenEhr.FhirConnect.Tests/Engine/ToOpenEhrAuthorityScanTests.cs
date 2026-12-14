@@ -40,9 +40,15 @@ public class ToOpenEhrAuthorityScanTests
         var result = engine.ToOpenEhr(Encoding.UTF8.GetBytes(json), FhirVersion.R4, InboundTemplate.TemplateId, InboundHarness.Context(InboundTemplate.TemplateId));
         var steps = UriIdentity.AuthorityScanSteps - before;
 
-        // The URI was scanned, and each identity of it costs at most two inspections per character.
-        steps.ShouldBeGreaterThan(uri.Length);
-        steps.ShouldBeLessThanOrEqualTo(8L * uri.Length);
+        if (asFullUrl)
+        {
+            steps.ShouldBeGreaterThan(uri.Length);
+            steps.ShouldBeLessThanOrEqualTo(8L * uri.Length);
+        }
+        else
+        {
+            steps.ShouldBe(0); // Subject identity rejects this spelling before scanning it for a canonical key.
+        }
         ToOpenEhrWalkTests.Texts(InboundHarness.Value(result), InboundTemplate.Comment).ShouldBe(["bp"], InboundHarness.Describe(result));
     }
 }

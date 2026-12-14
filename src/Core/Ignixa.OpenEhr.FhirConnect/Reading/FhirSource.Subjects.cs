@@ -5,7 +5,6 @@
 
 using System.Globalization;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 
 namespace Ignixa.OpenEhr.FhirConnect.Reading;
@@ -225,9 +224,6 @@ internal sealed partial class FhirSource
         return true;
     }
 
-    [GeneratedRegex(@"\A/?[A-Z][A-Za-z]+\?identifier=(?<system>[^|&?#%,+]+)\|(?<value>[^|&?#%,+]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex ConditionalIdentifier();
-
     // Compares fact sets (sorted, distinct fact numbers) by their members.
     private sealed class FactSetComparer : IEqualityComparer<int[]>
     {
@@ -350,9 +346,8 @@ internal sealed partial class FhirSource
         // resolutions are spent, or a target is unreadable (Unreadable).
         private (int[]? Facts, bool NamesUnread, int TargetFacts)? LiteralFacts(SourceResource resource, string text)
         {
-            // A literal the check cannot identify without decoding it, or a search form other than the one it reads, is
-            // known by its own text in its namespace and names someone the check cannot establish (DECISION p11 R11e (o)).
-            if (Unidentifiable(text))
+            // Do not let URI normalization turn an unidentifiable written name into a hit or global identity.
+            if (!SubjectLiteral.TryIdentify(text, out var conditional))
             {
                 return (null, true, 0);
             }
@@ -369,7 +364,7 @@ internal sealed partial class FhirSource
             var namesUnread = NamesUnreadSubject(lookup.Failure);
             // A plain conditional supplies its own identifier even though local resolution doesn't implement
             // searches. Only that UnsupportedForm verdict is expected here; do not discard an IdentityUnknown.
-            if (ConditionalIdentifier().Match(text) is { Success: true } conditional)
+            if (conditional is not null)
             {
                 return Add(facts, "identifier:" + conditional.Groups["system"].Value, conditional.Groups["value"].Value)
                     ? ([.. facts], namesUnread && lookup.Failure != ReferenceFailure.UnsupportedForm, 0) : null;
@@ -401,33 +396,6 @@ internal sealed partial class FhirSource
 
             return ([.. facts], namesUnread, targetFacts);
         }
-        // Whether a literal cannot be identified without decoding it (DECISION p11 R11e (o)): a search form with a
-        // percent-escape anywhere or other than exactly Type?identifier=system|value, or another literal whose type, id
-        // or history segment is escaped (the last two path segments, and the two before a _history segment).
-        private static bool Unidentifiable(string text)
-        {
-            if (text.StartsWith('#'))
-            {
-                return text.Contains('%', StringComparison.Ordinal);
-            }
-
-            if (text.Contains('?', StringComparison.Ordinal))
-            {
-                return text.Contains('%', StringComparison.Ordinal) || !ConditionalIdentifier().IsMatch(text);
-            }
-
-            if (!text.Contains('%', StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            var hash = text.IndexOf('#', StringComparison.Ordinal);
-            var segments = (hash < 0 ? text : text[..hash]).Split('/');
-            var n = segments.Length;
-            bool Escaped(int i) => i >= 0 && segments[i].Contains('%', StringComparison.Ordinal);
-            return Escaped(n - 1) || Escaped(n - 2) || (n >= 4 && segments[n - 2] == "_history" && (Escaped(n - 3) || Escaped(n - 4)));
-        }
-
         // The identity the literal names is a fact whether or not it resolves: a lookup that finds a target adds what the
         // target is known by, and never hides a literal that another subject's literal contradicts.
         private bool AddLiteral(HashSet<int> facts, SourceResource resource, string text, string? bundleAlias)
@@ -452,7 +420,7 @@ internal sealed partial class FhirSource
             }
 
             var scope = "text:" + NamespaceOf(origin);
-            if (!UriIdentity.HasScheme(text) && origin.OpaqueBaseScope is { } baseScope)
+            if (origin.OpaqueBaseScope is { } baseScope)
             {
                 scope += "|" + baseScope;
             }

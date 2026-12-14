@@ -304,7 +304,15 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
                 patient["name"] = new JsonArray(new JsonObject { ["family"] = visit.Patient.ToString() });
             }
 
-            var subject = Subject(visit, id, written ?? Rest, version);
+            // This axis varies the entry's written fullUrl, not the subject literal. Publish the subject
+            // with the known effective base so ordinary same-person hit controls remain identifiable.
+            var literalBase = example.Address switch
+            {
+                Address.EscapedBase => Rest + "~/",
+                Address.CaseVariant => Rest,
+                _ => written ?? Rest,
+            };
+            var subject = Subject(visit, id, literalBase, version);
             var observation = new JsonObject { ["resourceType"] = "Observation", ["id"] = visit.Id, ["status"] = "final", ["subject"] = subject };
             if (visit.Form is Mode.Local or Mode.EscapedLocal)
             {

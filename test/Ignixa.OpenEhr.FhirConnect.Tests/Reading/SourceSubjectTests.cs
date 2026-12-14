@@ -81,7 +81,7 @@ public class SourceSubjectTests
             {"resourceType":"Bundle","type":"collection","entry":[
               {"fullUrl":"https://a.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p"}},
               {"fullUrl":"https://a.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","status":"final","subject":{"reference":"Patient/p"}}},
-              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"HTTPS://A.EXAMPLE/fhir/Patient/p"}}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"https://a.example:443/fhir/Patient/p"}}},
               {"resource":{"resourceType":"AllergyIntolerance","patient":{"reference":"https://a.example/fhir/Patient/p"}}}]}
             """);
 
@@ -151,7 +151,7 @@ public class SourceSubjectTests
             {"resourceType":"Bundle","type":"collection","entry":[
               {"fullUrl":"urn:uuid:0d4d2f3a-1b2c-4d5e-8f90-a1b2c3d4e5f6","resource":{"resourceType":"Patient","id":"p"}},
               {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/p"}}},
-              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"URN:UUID:0D4D2F3A-1B2C-4D5E-8F90-A1B2C3D4E5F6"}}}]}
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"urn:uuid:0d4d2f3a-1b2c-4d5e-8f90-a1b2c3d4e5f6"}}}]}
             """);
 
         source.Entries.Count.ShouldBe(3);
@@ -1009,6 +1009,79 @@ public class SourceSubjectTests
         {
             FhirSource.NamesUnreadSubject(failure).ShouldBe(failure is not (ReferenceFailure.None or ReferenceFailure.NotFound), failure.ToString());
         }
+    }
+
+    [Theory]
+    [InlineData("http://x.example/fhir/Patient/p/")]
+    [InlineData("http://x.example/fhir/Patient//p")]
+    [InlineData("http://x.example/fhir/Patient/p;x")]
+    [InlineData("http://x.example/fhir/Patient/p#x")]
+    [InlineData("HTTP://x.example/fhir/Patient/p")]
+    [InlineData("http://X.EXAMPLE/fhir/Patient/p")]
+    public void GivenTwoPublishersWithTheSameNoncanonicalAbsoluteSubject_WhenRead_ThenTheirSubjectsAreUnidentifiable(string spelling)
+    {
+        static string Publisher(string mrn, string spelling) => $$$$"""
+            {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"{{{{mrn}}}}"}]}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"{{{{spelling}}}}"}}}]}}
+            """;
+        var source = SourceFixture.Read("""{"resourceType":"Bundle","type":"collection","entry":[""" + Publisher("A", spelling) + "," + Publisher("B", spelling) + "]}");
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Message.ShouldContain("one subject is not established");
+    }
+
+    [Fact]
+    public void GivenADotDotVersionAndTwoDistinctIdentifierFreeTargets_WhenRead_ThenTheyNeverMerge()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+                {"fullUrl":"http://x.example/fhir/Patient/p/","resource":{"resourceType":"Patient","id":"p"}},
+                {"resource":{"resourceType":"Observation","subject":{"reference":"http://x.example/fhir/Patient/p/_history/.."}}}]}},
+              {"resource":{"resourceType":"Bundle","type":"collection","entry":[
+                {"fullUrl":"http://x.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p"}},
+                {"resource":{"resourceType":"Observation","subject":{"reference":"http://x.example/fhir/Patient/p"}}}]}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
+    [Theory]
+    [InlineData("Patient/P.a-1/_history/V2", true)]
+    [InlineData("https://[::1]:8443/a-b/Patient/p/_history/1", true)]
+    [InlineData("urn:uuid:0d4d2f3a-1b2c-4d5e-8f90-a1b2c3d4e5f6", true)]
+    [InlineData("urn:oid:1.2.3", true)]
+    [InlineData("#P.a-1", true)]
+    [InlineData("/Patient?identifier=urn:mrn|A", true)]
+    [InlineData("//Patient?identifier=urn:mrn|A", false)]
+    [InlineData("/Patient/p", false)]
+    [InlineData("NotAnR4Type?identifier=urn:mrn|A", false)]
+    [InlineData("Patient/.", false)]
+    [InlineData("Patient/p/_history/..", false)]
+    [InlineData("#", false)]
+    [InlineData("#..", false)]
+    [InlineData("urn:uuid:0D4D2F3A-1B2C-4D5E-8F90-A1B2C3D4E5F6", false)]
+    [InlineData("urn:oid:1.02.3", false)]
+    [InlineData("ftp://x.example/fhir/Patient/p", false)]
+    [InlineData("http://user@x.example/fhir/Patient/p", false)]
+    [InlineData("http://x.example/a/../fhir/Patient/p", false)]
+    [InlineData("http://x.example/./fhir/Patient/p", false)]
+    [InlineData("http://x.example/a;b/Patient/p", false)]
+    [InlineData("http://x.example/a//b/Patient/p", false)]
+    [InlineData("http://x.example/%61/Patient/p", false)]
+    public void GivenCorroboratedSubjectSpellings_WhenRead_ThenOnlyTheWrittenGrammarCanEstablishAgreement(string text, bool readable)
+    {
+        var source = SourceFixture.Read($$$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","subject":{"reference":"{{{{{text}}}}}","identifier":{"system":"urn:control","value":"1"}}}},
+              {"resource":{"resourceType":"Observation","subject":{"identifier":{"system":"urn:control","value":"1"}}}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(readable ? 2 : 0);
+        source.IsRefused.ShouldBe(!readable);
     }
 
     private static void AssertMixedSubjects(FhirSource source)
