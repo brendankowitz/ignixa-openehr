@@ -31,8 +31,9 @@ internal sealed partial class FhirSource
     /// one patient) costs linear work. All of it is charged to the call's <see cref="SourceWork"/> before it is done
     /// (a fact one step per started KiB of its text); when the check would spend it, one subject is not established and
     /// <see cref="SubjectCheck.TooMuchWork"/> is returned. A subject admission dropped, wholly or in part (a repetition,
-    /// or a member of its Reference), an identifier admission dropped from the resource a subject resolves to, wholly or
-    /// in part, or any position past the retained ones, could name another person or hide one, so
+    /// or a member of its Reference), a resource the source supplied that a subject names but admission did not read
+    /// (beside another subject), an identifier admission dropped from the resource a subject resolves to, wholly or in
+    /// part, or any position past the retained ones, could name another person or hide one, so
     /// <see cref="SubjectCheck.Unreadable"/> is returned.
     /// </remarks>
     internal SubjectCheck CheckSubjects()
@@ -45,6 +46,7 @@ internal sealed partial class FhirSource
         var table = new SubjectFacts(this);
         List<int[]> subjects = [];
         HashSet<int[]> distinct = new(FactSetComparer.Instance);
+        var namesUnread = false;
         foreach (var resource in _resources)
         {
             foreach (var name in (string[])["subject", "patient"])
@@ -77,12 +79,20 @@ internal sealed partial class FhirSource
                         return table.Unreadable ? SubjectCheck.Unreadable : SubjectCheck.TooMuchWork;
                     }
 
+                    namesUnread |= table.NamesUnread;
                     if (facts.Length > 0 && distinct.Add(facts))
                     {
                         subjects.Add(facts);
                     }
                 }
             }
+        }
+
+        // A subject naming a resource admission did not read could be anyone: beside any other subject, one subject is
+        // not established. Alone, or beside only the same literal, it names one person.
+        if (namesUnread && distinct.Count > 1)
+        {
+            return SubjectCheck.Unreadable;
         }
 
         List<int>[] byFact = new List<int>[table.Count];
@@ -232,12 +242,20 @@ internal sealed partial class FhirSource
         /// <summary>Gets whether a target's identifier was dropped by admission, wholly or in part, so one subject is not established.</summary>
         public bool Unreadable { get; private set; }
 
+        /// <summary>
+        /// Gets whether the subject <see cref="Of"/> last built names a resource the source supplied that admission did
+        /// not read: someone whose facts are unknown, so it is known by its literal alone and is the same as no other
+        /// subject.
+        /// </summary>
+        public bool NamesUnread { get; private set; }
+
         public int KindOf(int fact) => _kindOf[fact];
 
         // The sorted facts of a subject Reference, or null when the work budget or the reference resolutions are spent,
         // or a target is unreadable (Unreadable).
         public int[]? Of(SourceResource resource, JsonObject reference)
         {
+            NamesUnread = false;
             HashSet<int> facts = [];
             if (!AddIdentifier(facts, reference["identifier"]))
             {
@@ -260,6 +278,11 @@ internal sealed partial class FhirSource
                 }
 
                 var lookup = source.Locate(resource, text);
+
+                // A literal that names a resource the source supplied but admission could not read (an entry not read, or
+                // one whose type or id cannot be read) names someone the check cannot see (see NamesUnread). A literal
+                // naming nothing in the source stays a literal fact only.
+                NamesUnread = lookup.Failure is ReferenceFailure.NotRead or ReferenceFailure.IdentityUnknown;
                 if (!AddLiteral(facts, resource, text, lookup.BundleAlias))
                 {
                     return null;

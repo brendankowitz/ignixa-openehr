@@ -425,7 +425,7 @@ public class SourceSubjectTests
 
         source.Entries.ShouldBeEmpty();
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
-        source.Issues[^1].Message.ShouldBe("a subject or patient of the source, or an identifier of the resource one names, does not have its R4 JSON form, so one subject is not established and none of the source is read");
+        source.Issues[^1].Message.ShouldBe("a subject or patient of the source, the resource one names, or an identifier of that resource cannot be read, so one subject is not established and none of the source is read");
         source.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
         source.Fidelity.ShouldBe(Fidelity.Unmapped);
     }
@@ -586,6 +586,55 @@ public class SourceSubjectTests
         source.Entries.ShouldBeEmpty();
         source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
         source.Issues[0].Message.ShouldStartWith("the subjects of the source cannot be compared within");
+    }
+
+    [Theory]
+    [InlineData("""{"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":"b","meta":{"versionId":5}}}""")]
+    [InlineData("""{"fullUrl":"http://x.example/fhir/Patient/c","resource":{"resourceType":"Patient","id":"b"}}""")]
+    [InlineData("""{"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":5}}""")]
+    public void GivenASubjectNamingAPatientAdmissionDidNotRead_WhenAnotherSubjectNamesAContainedPatient_ThenOneSubjectIsNotEstablished(string patient)
+    {
+        // Patient/b was supplied, so it is someone; read, it would conflict with p. Not read (its metadata has no R4 form,
+        // its fullUrl names another resource, its id cannot be read), it must not be taken for a literal naming nothing.
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Account/acc","resource":{"resourceType":"Account","id":"acc","status":"active",
+                "contained":[{"resourceType":"Patient","id":"p"}],"subject":[{"reference":"#p"}]}},
+            """ + patient + """
+            ,
+              {"fullUrl":"http://x.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","status":"final","subject":{"reference":"Patient/b"}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Message.ShouldBe("a subject or patient of the source, the resource one names, or an identifier of that resource cannot be read, so one subject is not established and none of the source is read");
+    }
+
+    [Fact]
+    public void GivenTheOnlySubjectNamingAPatientAdmissionDidNotRead_WhenRead_ThenTheSourceIsRead()
+    {
+        // One person, unknown: nothing to tell apart.
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":"b","meta":{"versionId":5}}},
+              {"fullUrl":"http://x.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","status":"final","subject":{"reference":"Patient/b"}}},
+              {"fullUrl":"http://x.example/fhir/Observation/o2","resource":{"resourceType":"Observation","id":"o2","status":"final","subject":{"reference":"Patient/b"}}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public void GivenASubjectNamingAPatientTheSourceDoesNotHold_WhenAnotherSubjectNamesAContainedPatient_ThenTheyAreNotComparable()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Account/acc","resource":{"resourceType":"Account","id":"acc","status":"active",
+                "contained":[{"resourceType":"Patient","id":"p"}],"subject":[{"reference":"#p"}]}},
+              {"fullUrl":"http://x.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","status":"final","subject":{"reference":"Patient/b"}}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(2);
     }
 
     // Patient/a and Patient/b in one REST base, each named by one Observation's subject.
