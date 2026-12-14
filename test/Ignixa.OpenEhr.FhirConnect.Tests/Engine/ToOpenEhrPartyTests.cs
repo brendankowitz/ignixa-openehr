@@ -26,7 +26,8 @@ public class ToOpenEhrPartyTests
           with: { fhir: "$resource.performer", openehr: "$composition/context/health_care_facility" }
         """;
 
-    private const string LabUrl = "http://example.org/fhir/Organization/lab";
+    // The normalized {type}/{id} of the resolved entry, not the reference as spelled (D5).
+    private const string LabId = "Organization/lab";
 
     private const string Organization = """
         ,{"fullUrl":"http://example.org/fhir/Organization/lab","resource":{"resourceType":"Organization","id":"lab","name":"SECRET-lab"}}
@@ -68,8 +69,8 @@ public class ToOpenEhrPartyTests
         var result = Run(Bundle($$$"""{"reference":"{{{type}}}/{{{id}}}"}""", party));
 
         var composition = InboundHarness.Value(result);
-        ShouldReferTo(composition.Composer, $"http://example.org/fhir/{type}/{id}");
-        ShouldReferTo(composition.Context!.HealthCareFacility, $"http://example.org/fhir/{type}/{id}");
+        ShouldReferTo(composition.Composer, $"{type}/{id}");
+        ShouldReferTo(composition.Context!.HealthCareFacility, $"{type}/{id}");
         PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
         ToOpenEhrWalkTests.Magnitudes(composition, InboundTemplate.Systolic).ShouldBe([120]);
     }
@@ -79,7 +80,7 @@ public class ToOpenEhrPartyTests
     {
         var result = Run(Bundle("""{"reference":"Organization/lab","display":"SECRET-display"}"""));
 
-        ShouldReferTo(InboundHarness.Value(result).Composer, LabUrl);
+        ShouldReferTo(InboundHarness.Value(result).Composer, LabId);
         InboundHarness.ShouldNotDisclose(result, "SECRET");
     }
 
@@ -139,8 +140,8 @@ public class ToOpenEhrPartyTests
         var result = Run(Bundle("""{"reference":"Organization/lab"},{"reference":"Organization/other"}""", Organization + second));
 
         var composition = InboundHarness.Value(result);
-        ShouldReferTo(composition.Composer, LabUrl);
-        ShouldReferTo(composition.Context!.HealthCareFacility, LabUrl);
+        ShouldReferTo(composition.Composer, LabId);
+        ShouldReferTo(composition.Context!.HealthCareFacility, LabId);
         PartyIssues(result).Select(issue => (issue.Code, issue.OpenEhrPath)).ShouldBe(
             [(FhirConnectIssueCodes.OpenEhrConflict, "/composer"), (FhirConnectIssueCodes.OpenEhrConflict, "/context/health_care_facility")], ignoreOrder: true);
     }
@@ -148,17 +149,18 @@ public class ToOpenEhrPartyTests
     [Fact]
     public void GivenTwoPerformersSpellingTheSamePartyDifferently_WhenConverted_ThenTheyAgreeWithoutAConflict()
     {
-        // The party is named by the resolved resource's type and id, so two spellings of one local resource are one party.
+        // Two spellings of one entry resolve to that entry, so they are one party and merge.
         var result = Run(Bundle("""{"reference":"Organization/lab"},{"reference":"http://example.org/fhir/Organization/lab"}"""));
 
-        ShouldReferTo(InboundHarness.Value(result).Composer, LabUrl);
+        ShouldReferTo(InboundHarness.Value(result).Composer, LabId);
         PartyIssues(result).ShouldBeEmpty(InboundHarness.Describe(result));
     }
 
     [Fact]
     public void GivenTwoEntriesAtDifferentRestBasesWithOneTypeAndId_WhenBothArePerformers_ThenTheyAreDistinctPartiesAndTheSecondIsAConflict()
     {
-        // Both are named unambiguously by their absolute references; sharing Organization/lab does not make them one party.
+        // Both are named unambiguously by their absolute references. They share the normalized id Organization/lab, but the
+        // resolver found two entries, so they are two parties: the second conflicts instead of merging into the first.
         const string parties = """
             ,{"fullUrl":"http://a.example/fhir/Organization/lab","resource":{"resourceType":"Organization","id":"lab"}}
             ,{"fullUrl":"http://b.example/fhir/Organization/lab","resource":{"resourceType":"Organization","id":"lab"}}
@@ -167,8 +169,8 @@ public class ToOpenEhrPartyTests
         var result = Run(Bundle("""{"reference":"http://a.example/fhir/Organization/lab"},{"reference":"http://b.example/fhir/Organization/lab"}""", parties));
 
         var composition = InboundHarness.Value(result);
-        ShouldReferTo(composition.Composer, "http://a.example/fhir/Organization/lab");
-        ShouldReferTo(composition.Context!.HealthCareFacility, "http://a.example/fhir/Organization/lab");
+        ShouldReferTo(composition.Composer, LabId);
+        ShouldReferTo(composition.Context!.HealthCareFacility, LabId);
         PartyIssues(result).Select(issue => (issue.Code, issue.OpenEhrPath)).ShouldBe(
             [(FhirConnectIssueCodes.OpenEhrConflict, "/composer"), (FhirConnectIssueCodes.OpenEhrConflict, "/context/health_care_facility")], ignoreOrder: true);
     }
@@ -217,7 +219,7 @@ public class ToOpenEhrPartyTests
 
         var result = Run(Bundle("""{"reference":"Organization/lab"}"""), InboundHarness.Context(InboundTemplate.TemplateId) with { HealthCareFacility = caller });
 
-        ShouldReferTo(InboundHarness.Value(result).Context!.HealthCareFacility, LabUrl);
+        ShouldReferTo(InboundHarness.Value(result).Context!.HealthCareFacility, LabId);
     }
 
     [Fact]

@@ -24,4 +24,12 @@ internal sealed record OpenEhrWrite(OpenEhrTarget Target, object Value)
 
     /// <summary>The value-free FHIR path of the source value, for the issues of its projection.</summary>
     public string? FhirPath { get; init; }
+
+    /// <summary>
+    /// The source entity the value names, when two equal values may still name different things (a mapped party's
+    /// resolved resource, whose normalized <c>{type}/{id}</c> two entries at different REST bases can share). Compared by
+    /// equality at a singleton: an equal value from a different source entity is a conflict, not a merge. Null for an
+    /// ordinary value, whose RM value is its whole meaning.
+    /// </summary>
+    public object? SourceIdentity { get; init; }
 }

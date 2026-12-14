@@ -257,7 +257,7 @@ internal sealed class OpenEhrWritePlan
                 continue;
             }
 
-            var terminal = new Terminal(write.Node!, write.Attribute, write.Selector, write.Write.Value, write.Hint, group);
+            var terminal = new Terminal(write.Node!, write.Attribute, write.Selector, write.Write.Value, write.Hint, group) { SourceIdentity = write.Write.SourceIdentity };
             write.Node!.Terminals.Add(write.Attribute, terminal);
             if (write.Write.Target.Managed is { } field)
             {
@@ -668,6 +668,7 @@ internal sealed class OpenEhrWritePlan
             var destination = (node, write.Attribute);
             var committed = node.Terminals.GetValueOrDefault(write.Attribute);
             var existing = committed?.Value ?? first.GetValueOrDefault(destination)?.Write.Value;
+            var existingIdentity = committed is not null ? committed.SourceIdentity : first.GetValueOrDefault(destination)?.Write.SourceIdentity;
 
             if (Exclusive(node, write.Attribute).Any(excluded => node.Terminals.ContainsKey(excluded) || first.ContainsKey((node, excluded))))
             {
@@ -680,6 +681,14 @@ internal sealed class OpenEhrWritePlan
             {
                 first.Add(destination, write);
                 continue;
+            }
+
+            // An equal value that names a different source entity (two parties sharing a normalized id) is not the same value.
+            if (!Equals(existingIdentity, write.Write.SourceIdentity))
+            {
+                refusal = new Refusal(write.Write, FhirConnectIssueCodes.OpenEhrConflict,
+                    "a value naming a different FHIR resource is already mapped to this openEHR singleton; the first value is kept");
+                return false;
             }
 
             if (!RmValueEquality.Equal(existing, write.Write.Value, ChargeComparison))
@@ -1144,6 +1153,9 @@ internal sealed class OpenEhrWritePlan
         public string? Selector { get; } = selector;
 
         public object Value { get; } = value;
+
+        /// <summary>The source entity the value names (<see cref="OpenEhrWrite.SourceIdentity"/>); null for an ordinary value.</summary>
+        public object? SourceIdentity { get; init; }
 
         public string? Hint { get; } = hint;
 
