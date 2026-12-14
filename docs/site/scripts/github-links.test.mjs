@@ -24,6 +24,17 @@ describe('extractRepoLinks', () => {
       ],
     );
   });
+  // The parser merges a stray <body> tag's attributes into the body element it implied, and an implied element has no
+  // source position; such a link must still be checked, and reported without coordinates.
+  it('still finds a link on an element the parser supplies without a source position', () => {
+    const [link, ...rest] = extractRepoLinks(`<div></div><body href="${REPO}/blob/main/README.md">`);
+    assert.deepEqual(rest, []);
+    assert.deepEqual(link, { url: `${REPO}/blob/main/README.md`, kind: 'blob', path: 'README.md', line: undefined, column: undefined });
+    assert.deepEqual(findBadRepoLinks(extractRepoLinks(`<div></div><body href="${REPO}/blob/main/gone.md">`), tracked), [
+      { kind: 'blob', line: undefined, column: undefined, reason: 'not a git-tracked file' },
+    ]);
+  });
+
   it('finds blob, tree, raw and edit links in href and src attributes, with their decoded paths', () => {
     const html = `<a href="${REPO}/blob/main/vendor/openehr-bmm/SOURCE.md">a</a>
       <a href="${REPO}/tree/main/vendor/">b</a>

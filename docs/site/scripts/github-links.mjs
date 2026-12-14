@@ -64,10 +64,10 @@ function parseRepoLink(value) {
  * Every distinct link to this repository's main branch in an `href` or `src` attribute of `html`: GitHub blob, tree,
  * edit and raw pages, and raw.githubusercontent.com files. URLs in text are not links and are ignored.
  * @param {string} html a built page
- * @returns {{ url: string, kind: 'blob' | 'tree' | 'edit' | 'raw', path: string | undefined, line: number, column: number }[]}
+ * @returns {{ url: string, kind: 'blob' | 'tree' | 'edit' | 'raw', path: string | undefined, line: number | undefined, column: number | undefined }[]}
  *   in document order; `url` is the attribute value as written (trimmed), `path` the repository path (`.` for the root),
  *   or undefined when the URL has an invalid percent-escape, and `line`:`column` where the element holding the first
- *   occurrence starts in `html`
+ *   occurrence starts in `html` (both undefined when the parser supplied that element, so it has no source position)
  */
 export function extractRepoLinks(html) {
   const links = new Map();
@@ -76,8 +76,9 @@ export function extractRepoLinks(html) {
       const value = node.properties?.[property];
       const parsed = typeof value === 'string' ? parseRepoLink(value) : undefined;
       if (parsed !== undefined && !links.has(parsed.key)) {
-        const { line, column } = node.position.start;
-        links.set(parsed.key, { ...parsed.link, line, column });
+        // A parser-supplied element (an implied body) has no source position; the link is still checked.
+        const start = node.position?.start;
+        links.set(parsed.key, { ...parsed.link, line: start?.line, column: start?.column });
       }
     }
     node.children?.forEach(visit);
@@ -93,7 +94,7 @@ export function extractRepoLinks(html) {
  * result is printed to the public build log, and any part of a URL (path, query or fragment) can hold a token.
  * @param {ReturnType<typeof extractRepoLinks>} links
  * @param {{ files: Set<string>, directories: Set<string> }} tracked the tracked paths, from listTrackedPaths
- * @returns {{ kind: 'blob' | 'tree' | 'edit' | 'raw', line: number, column: number, reason: string }[]}
+ * @returns {{ kind: 'blob' | 'tree' | 'edit' | 'raw', line: number | undefined, column: number | undefined, reason: string }[]}
  */
 export function findBadRepoLinks(links, tracked) {
   return links.flatMap(({ kind, path, line, column }) => {

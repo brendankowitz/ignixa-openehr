@@ -108,7 +108,8 @@ for (const page of pages) {
   const links = extractRepoLinks(await readFile(path.join(dist, page), 'utf8'));
   repoLinkCount += links.length;
   for (const { kind, line, column, reason } of findBadRepoLinks(links, tracked)) {
-    problems.push(`dist/${page.split(path.sep).join('/')}:${line}:${column}: GitHub ${kind} link is broken: ${reason}`);
+    const where = line === undefined ? '' : `:${line}:${column}`;
+    problems.push(`dist/${page.split(path.sep).join('/')}${where}: GitHub ${kind} link is broken: ${reason}`);
   }
 }
 
