@@ -3,14 +3,17 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { CONFIGURED_SUITE_IDS, parseConformanceReport, summarizeReport } from './conformance.mjs';
 
-// The real, committed report (docs/conformance-report.json), the page's single source.
-const REPORT_TEXT = readFileSync(new URL('../../../conformance-report.json', import.meta.url), 'utf8');
-const realReport = () => JSON.parse(REPORT_TEXT);
+// The committed report (docs/conformance-report.json), the page's single source. Only its structure is asserted: its
+// values change with every run, and check-build compares the built page with them.
+const LIVE_REPORT_TEXT = readFileSync(new URL('../../../conformance-report.json', import.meta.url), 'utf8');
+// A small, valid report every other test starts from (10 tests in 3 suites, 5 named exceptions, one variant).
+const FIXTURE_TEXT = readFileSync(new URL('./fixtures/report.json', import.meta.url), 'utf8');
+const fixtureReport = () => JSON.parse(FIXTURE_TEXT);
 const BLOB = 'https://github.com/brendankowitz/ignixa-openehr/blob/main/';
 
-/** The real report with `mutate` applied to a fresh copy. */
+/** The fixture report with `mutate` applied to a fresh copy. */
 const mutated = (mutate) => {
-  const report = realReport();
+  const report = fixtureReport();
   mutate(report);
   return report;
 };
@@ -32,17 +35,30 @@ const recount = (r) => {
   r.summary = outcomeCounts(r.suites.flatMap((s) => s.tests));
 };
 
-describe('summarizeReport on the real report', () => {
-  const raw = realReport();
+describe('the committed report', () => {
+  it('parses, its summary adds up over its suites and tests, and it holds both runner checks', () => {
+    const raw = JSON.parse(LIVE_REPORT_TEXT);
+    const summary = parseConformanceReport(LIVE_REPORT_TEXT, 'docs/conformance-report.json');
+    const { total, passed, failed, namedExceptions, skipped } = summary.summary;
+    assert.equal(total, passed + failed + namedExceptions + skipped);
+    assert.deepEqual(summary.summary, outcomeCounts(raw.suites.flatMap((s) => s.tests)));
+    assert.deepEqual(
+      summary.runnerChecks.map((c) => c.id),
+      ['tenant-zero-unreachable', 'tenant-isolation'],
+    );
+  });
+});
+
+describe('summarizeReport on the fixture report', () => {
+  const raw = fixtureReport();
   const summary = summarizeReport(raw);
 
   it('carries the totals and the per-suite summaries through', () => {
-    assert.deepEqual(summary.summary, raw.summary);
+    assert.deepEqual(summary.summary, { total: 10, passed: 5, failed: 0, namedExceptions: 4, skipped: 1 });
     assert.deepEqual(
       summary.suites.map(({ id, title, summary: s }) => ({ id, title, summary: s })),
       raw.suites.map(({ id, title, summary: s }) => ({ id, title, summary: s })),
     );
-    // The totals as published (265 tests, 137 passed, 125 named exceptions, 3 skipped, 0 failed) are the sum of the tests.
     assert.deepEqual(summary.summary, outcomeCounts(raw.suites.flatMap((s) => s.tests)));
   });
 
@@ -65,19 +81,20 @@ describe('summarizeReport on the real report', () => {
   });
 
   it('links a repo-path reference to its GitHub blob, keeping the anchor', () => {
-    const ne003 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-003');
-    assert.deepEqual(ne003.reference, {
+    const ne002 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-002');
+    assert.deepEqual(ne002.reference, {
       href: `${BLOB}src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification`,
       text: 'src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification',
       note: '',
     });
-    const ne013 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-013');
-    assert.equal(ne013.evidence.href, `${BLOB}test/conformance/evidence/ne-013-not-run.json`);
+    const ne005 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-005');
+    assert.equal(ne005.evidence.href, `${BLOB}test/conformance/evidence/ne-005-not-run.json`);
   });
 
   it('keeps an http(s) reference as is, with any trailing note as text', () => {
-    const ne004 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-004');
-    assert.deepEqual(ne004.reference, {
+    const report = mutated((r) => (r.namedExceptions[2].reference = 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)'));
+    const ne003 = summarizeReport(report).exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-003');
+    assert.deepEqual(ne003.reference, {
       href: 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html',
       text: 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html',
       note: '(computable/OAS/ehr-validation.openapi.yaml)',
@@ -98,23 +115,24 @@ describe('summarizeReport on the real report', () => {
   it('carries the runner adaptations with their counts and files', () => {
     assert.deepEqual(
       summary.adaptations.map((a) => a.id),
-      raw.runner.adaptations.map((a) => a.id),
+      ['RA-1', 'RA-2', 'RA-3', 'RA-4'],
     );
-    const ra4 = summary.adaptations.find((a) => a.id === 'RA-4');
-    assert.deepEqual(ra4.files, raw.runner.adaptations.find((a) => a.id === 'RA-4').files);
-    const ra3 = summary.adaptations.find((a) => a.id === 'RA-3');
-    assert.ok(ra3.counts.some((c) => c.value === raw.runner.adaptations.find((a) => a.id === 'RA-3').leafFiles));
+    assert.deepEqual(summary.adaptations[3].files, raw.runner.adaptations[3].files);
+    assert.deepEqual(summary.adaptations[2].counts, [
+      { label: 'Leaf files', value: 6 },
+      { label: 'First tenant id', value: 1 },
+    ]);
   });
 
   it('describes each variant by its configuration differences from the primary run', () => {
-    assert.equal(summary.variants.length, raw.variants.length);
+    assert.equal(summary.variants.length, 1);
     const [variant] = summary.variants;
-    assert.equal(variant.label, raw.variants[0].label);
+    assert.equal(variant.label, 'SqlServer, AQL on');
     assert.equal(variant.identicalOutcomes, true);
-    assert.deepEqual(
-      variant.differences.map((d) => d.setting),
-      ['Storage', 'AQL'],
-    );
+    assert.deepEqual(variant.differences, [
+      { setting: 'Storage', primary: 'InMemory', variant: 'SqlServer' },
+      { setting: 'AQL', primary: 'disabled', variant: 'enabled' },
+    ]);
   });
 
   it('reports no problems for a clean run', () => {
@@ -137,8 +155,8 @@ describe('summarizeReport on the real report', () => {
 });
 
 describe('parseConformanceReport', () => {
-  it('parses and summarizes the real report text', () => {
-    assert.deepEqual(parseConformanceReport(REPORT_TEXT, 'docs/conformance-report.json').summary, realReport().summary);
+  it('parses and summarizes the report text', () => {
+    assert.deepEqual(parseConformanceReport(FIXTURE_TEXT, 'docs/conformance-report.json').summary, fixtureReport().summary);
   });
 
   it('fails on invalid JSON, naming the source', () => {
@@ -386,13 +404,13 @@ describe('summarizeReport rejects', () => {
   });
 
   it('a duplicate suite id', () => {
-    rejects((r) => r.suites.push(structuredClone(r.suites[0])), /duplicate suite id at suites\[5\]\.id/);
+    rejects((r) => r.suites.push(structuredClone(r.suites[0])), /duplicate suite id at suites\[3\]\.id/);
   });
 
   it('a duplicate test id, even when the counts still add up', () => {
     // Replacing one test id with another of the same suite keeps every summary balanced; only the ids show it.
     rejects((r) => (r.suites[1].tests[1].id = r.suites[1].tests[0].id), /duplicate test id at suites\[1\]\.tests\[1\]\.id/);
-    rejects((r) => (r.suites[2].tests[5].id = r.suites[2].tests[0].id), /duplicate test id at suites\[2\]\.tests\[5\]\.id/);
+    rejects((r) => (r.suites[0].tests[3].id = r.suites[0].tests[1].id), /duplicate test id at suites\[0\]\.tests\[3\]\.id/);
   });
 
   it('a duplicate named-exception id', () => {
@@ -483,8 +501,8 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       assert.equal(ne001.category, 'upstream-not-ready');
       ne001.tests = [];
     }, /namedExceptions\[0\]\.tests must not be empty/);
-    assert.equal(findException(realReport(), 'NE-011').tests.length, 0);
-    assert.equal(findException(realReport(), 'NE-011').category, 'sut-configuration');
+    assert.equal(findException(fixtureReport(), 'NE-004').tests.length, 0);
+    assert.equal(findException(fixtureReport(), 'NE-004').category, 'sut-configuration');
   });
 
   it('rejects a pending flag that disagrees with the approval', () => {
@@ -551,7 +569,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
     });
     const ne005 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-005');
     assert.deepEqual(ne005.staleTests, ne005.tests);
-    assert.equal(summary.summary.passed, realReport().summary.passed + 1);
+    assert.equal(summary.summary.passed, fixtureReport().summary.passed + 1);
   });
 
   it('rejects a stale test that did not pass, is not listed, did not run, or belongs to a pending exception', () => {
@@ -584,7 +602,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       assert.ok(r.namedExceptions.some((e) => e.tests.some((t) => t.startsWith(`${dropped.id}/`))));
       recount(r);
     });
-    assert.equal(summary.suites.length, realReport().suites.length - 1);
+    assert.equal(summary.suites.length, fixtureReport().suites.length - 1);
   });
 
   it('rejects a listed test of a suite that is not configured, even in a partial run', () => {
@@ -618,16 +636,16 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       });
       recount(r);
       r.variants[0].summary = { ...r.summary };
-      assert.equal(r.summary.passed, realReport().summary.passed + 1);
-    }, /suites\[5\]\.id must be one of .*"I_EHR_CONTRIBUTION" \(got a string\)/);
+      assert.equal(r.summary.passed, fixtureReport().summary.passed + 1);
+    }, /suites\[3\]\.id must be one of .*"I_EHR_CONTRIBUTION" \(got a string\)/);
   });
 
   it('accepts a partial run of any subset of the configured suites', () => {
     const summary = accepted((r) => {
-      r.suites = r.suites.filter((s) => ['I_EHR_STATUS', 'I_EHR_CONTRIBUTION'].includes(s.id));
+      r.suites = r.suites.filter((s) => ['I_DEFINITION_ADL14', 'I_EHR_CONTRIBUTION'].includes(s.id));
       recount(r);
     });
-    assert.deepEqual(summary.suites.map((s) => s.id), ['I_EHR_STATUS', 'I_EHR_CONTRIBUTION']);
+    assert.deepEqual(summary.suites.map((s) => s.id), ['I_DEFINITION_ADL14', 'I_EHR_CONTRIBUTION']);
   });
 });
 
@@ -684,7 +702,7 @@ describe('summarizeReport checks each variant against the primary run', () => {
     rejects((r) => {
       r.variants[0].summary.passed -= 1;
       r.variants[0].summary.failed += 1;
-    }, /variants\[0\]\.summary\.passed is 136 but the primary outcomes with differingTests applied is 137/);
+    }, /variants\[0\]\.summary\.passed is 4 but the primary outcomes with differingTests applied is 5/);
   });
 
   it('rejects a dirty server build, in the variant or the primary run', () => {
@@ -711,7 +729,7 @@ describe('summarizeReport checks each variant against the primary run', () => {
   });
 
   it('accepts the label report.py derives', () => {
-    assert.equal(realReport().variants[0].label, 'SqlServer, AQL on');
+    assert.equal(fixtureReport().variants[0].label, 'SqlServer, AQL on');
     const summary = summarizeReport(
       mutated((r) => Object.assign(r.variants[0], { label: 'InMemory, AQL off', server: { ...r.variants[0].server, storage: 'InMemory', aqlEnabled: false } })),
     );
@@ -752,7 +770,7 @@ describe('summarizeReport checks each variant against the primary run', () => {
   it('rejects deltas that do not reproduce the variant summary', () => {
     rejects((r) => {
       Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: passingId(r), primary: 'pass', variant: 'fail' }] });
-    }, /variants\[0\]\.summary\.passed is 137 but the primary outcomes with differingTests applied is 136/);
+    }, /variants\[0\]\.summary\.passed is 5 but the primary outcomes with differingTests applied is 4/);
   });
 
   // The variant runs through the same runner, which refuses unconfigured suites, so a test of one cannot differ.
