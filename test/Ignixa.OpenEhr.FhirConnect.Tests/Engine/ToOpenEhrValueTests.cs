@@ -167,11 +167,18 @@ public class ToOpenEhrValueTests
         InboundHarness.ShouldNotDisclose(result, "PatientABC");
     }
 
-    [Fact]
-    public void GivenAnUnknownExtensionWhoseUrlIsDigits_WhenTheEngineConverterReportsIt_ThenThePathKeepsNoneOfTheUrl()
+    [Theory]
+    [InlineData("31415926", "31415926")]
+    [InlineData("1234567890", "1234567890")]
+    [InlineData("1].foo[2", "foo")]
+    [InlineData("1].secretName", "secretName")]
+    [InlineData("a.b", "a.b")]
+    [InlineData("x[1].y", "x[1]")]
+    [InlineData("urn:secret.extension[1].name", "secret")]
+    public void GivenAnUnknownExtensionWithAHostileUrl_WhenTheEngineConverterReportsIt_ThenThePathKeepsNoneOfTheUrl(string url, string marker)
     {
-        // The engine's own converter keys an unknown extension by its URL: digits alone would pass as a structural index.
-        const string url = "31415926";
+        // The engine's own converter keys an unknown extension by its URL: whatever the URL spells (an index, a step, a
+        // name) must not reach the path.
         var json = ToOpenEhrWalkTests.Pressure("o1", 120, 80)
             .Replace("\"valueQuantity\":{\"value\":120,", "\"valueQuantity\":{\"value\":120,\"extension\":[{\"url\":\"" + url + "\",\"valueString\":\"x\"}],", StringComparison.Ordinal);
 
@@ -181,7 +188,7 @@ public class ToOpenEhrValueTests
         var issue = result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.DataType && issue.DataTypeIssue?.Path?.Contains("extension", StringComparison.Ordinal) == true)
             .ShouldHaveSingleItem(InboundHarness.Describe(result));
         issue.DataTypeIssue!.Path.ShouldBe("Quantity.extension");
-        InboundHarness.ShouldNotDisclose(result, "31415926");
+        InboundHarness.ShouldNotDisclose(result, marker);
     }
 
     [Fact]

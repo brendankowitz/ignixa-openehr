@@ -529,14 +529,14 @@ internal sealed partial class ToOpenEhrRun
     /// (<see cref="DataTypeConverter"/>, whose paths are built of FHIR names and fixed members, and whose ledger rows are
     /// constants), and then only when they are built of names and indices (it spells an unknown extension's URL into a
     /// path). A caller-supplied converter's path and row are not shown: the FHIR type stands for the path. The converter
-    /// never indexes an extension by position, so an extension "index" is the URL's digits: it is removed, leaving the
-    /// bare <c>extension</c> step.
+    /// keys an extension by its URL, so whatever follows the first <c>extension</c> step may be supplied text, whatever its
+    /// shape (<c>1].foo[2</c> spells an index and a name): the path is cut after that step before it is checked.
     /// </summary>
     private ConversionIssue Redacted(ConversionIssue issue, string fhirType)
     {
         var trusted = _converter.GetType() == typeof(DataTypeConverter);
         return new(
-            trusted && SafeName().IsMatch(issue.Path) ? ExtensionKey().Replace(issue.Path, string.Empty) : fhirType,
+            trusted && UpToFirstExtension(issue.Path) is var path && SafeName().IsMatch(path) ? path : fhirType,
             issue.Severity,
             trusted && issue.LedgerRow is { } row && SafeRow().IsMatch(row) ? row : null,
             issue.Severity == ConversionIssueSeverity.Fatal
@@ -553,7 +553,11 @@ internal sealed partial class ToOpenEhrRun
     [GeneratedRegex(@"^[A-Za-z0-9_.#\-]{1,128}$", RegexOptions.CultureInvariant)]
     private static partial Regex SafeRow();
 
-    // A bracket after an extension step: the converter's key for an unknown extension, never a position.
-    [GeneratedRegex(@"(?<=(^|\.)extension)\[[0-9]{1,9}\]", RegexOptions.CultureInvariant)]
-    private static partial Regex ExtensionKey();
+    // The converter's path up to and including its first extension step; the rest may spell an extension's URL.
+    private static string UpToFirstExtension(string path) =>
+        ExtensionStep().Match(path) is { Success: true } step ? path[..(step.Index + step.Length)] : path;
+
+    // An extension step: the whole name, at the start or after a dot, and followed by a key, a step or the end.
+    [GeneratedRegex(@"(^|\.)extension(?=[\[.]|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex ExtensionStep();
 }
