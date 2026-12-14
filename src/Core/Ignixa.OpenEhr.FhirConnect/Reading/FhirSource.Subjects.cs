@@ -361,7 +361,9 @@ internal sealed partial class FhirSource
             // A literal that names a resource the source supplied but admission could not read (an entry not read, or
             // one whose type or id cannot be read), or that names several read resources (Ambiguous), names someone the
             // check cannot establish (see NamesUnread). A literal naming nothing in the source stays a literal fact only.
-            var namesUnread = lookup.Failure is ReferenceFailure.NotRead or ReferenceFailure.IdentityUnknown or ReferenceFailure.Ambiguous;
+            // A different version of a supplied entry is not the requested target. Its identifiers cannot vouch for
+            // that version, even when the other subject has no comparable URI (for example a contained Patient).
+            var namesUnread = lookup.Failure is ReferenceFailure.NotRead or ReferenceFailure.IdentityUnknown or ReferenceFailure.Ambiguous or ReferenceFailure.WrongVersion;
             HashSet<int> facts = [];
             if (!AddLiteral(facts, resource, text, lookup.BundleAlias))
             {

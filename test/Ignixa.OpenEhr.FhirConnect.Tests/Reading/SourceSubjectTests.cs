@@ -941,6 +941,26 @@ public class SourceSubjectTests
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAMissingPatientVersionBesideADifferentRestPatient_WhenRead_ThenNeitherObservationIsRead(bool withMrns)
+    {
+        static string Mrn(bool include, string value) =>
+            include ? $$$""","identifier":[{"system":"urn:mrn","value":"{{{value}}}"}]""" : string.Empty;
+
+        var source = SourceFixture.Read($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Patient/a","resource":{"resourceType":"Patient","id":"a","meta":{"versionId":"1"}{{{{Mrn(withMrns, "A")}}}}}},
+              {"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":"b","meta":{"versionId":"1"}{{{{Mrn(withMrns, "B")}}}}}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"http://x.example/fhir/Patient/a/_history/2"}}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"http://x.example/fhir/Patient/b"}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
     private static void AssertMixedSubjects(FhirSource source)
     {
         source.Entries.ShouldBeEmpty();

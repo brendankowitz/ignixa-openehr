@@ -69,7 +69,7 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             // Opaque or failed lookups may stand alone (the exact same scoped name repeated), but cannot establish
             // agreement across scopes, even when the fixture author knows both hidden MRNs are A.
             bool uncertain = lookup is Lookup.AmbiguousAlias or Lookup.AmbiguousFullUrl or Lookup.AmbiguousAbsolute or Lookup.AmbiguousHistory or Lookup.NotReadAlias
-                or Lookup.NotReadFullUrl or Lookup.NotReadAbsolute or Lookup.IdentityUnknown or Lookup.UnknownAbsolute or Lookup.EscapedSearch or Lookup.TokenAlternatives
+                or Lookup.NotReadFullUrl or Lookup.NotReadAbsolute or Lookup.IdentityUnknown or Lookup.UnknownAbsolute or Lookup.WrongVersion or Lookup.EscapedSearch or Lookup.TokenAlternatives
                 or Lookup.EscapedRelative or Lookup.EscapedLocal;
             bool sameScopedName = !identifierPeer && layout == Layout.Flat && !local && !versioned && (bases != Bases.Separate || lookup is Lookup.AmbiguousAlias or Lookup.NotReadAlias);
             bool shouldRead = !conflict && (!uncertain || sameScopedName);
