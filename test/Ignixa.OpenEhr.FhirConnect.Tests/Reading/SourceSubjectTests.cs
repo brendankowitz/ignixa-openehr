@@ -700,6 +700,36 @@ public class SourceSubjectTests
         + "{\"fullUrl\":\"http://x.example/fhir/Patient/b\",\"resource\":{\"resourceType\":\"Patient\",\"id\":\"b\"}},"
         + string.Join(",", entries) + "]}";
 
+    [Theory]
+    [InlineData("ambiguous")]
+    [InlineData("not-read")]
+    [InlineData("hit")]
+    public void GivenTwoNestedBundlesWhosePatientPNamesDifferentPeople_WhenEachLookupFailsOrHits_ThenTheSourceIsRefused(string shape)
+    {
+        // R11e: each nested Bundle answers Patient/p from its own no-base index. A failed lookup is still that Bundle's
+        // Patient/p, never one identity across both Bundles, so MRN A and MRN B are never merged.
+        string Nested(int n, string mrn)
+        {
+            string Patient(int i, string extra) => "{\"fullUrl\":\"urn:uuid:10000000-0000-4000-8000-00000000" + n.ToString(CultureInfo.InvariantCulture) + i.ToString(CultureInfo.InvariantCulture)
+                + "0\",\"resource\":{\"resourceType\":\"Patient\",\"id\":\"p\"," + extra + "\"identifier\":[{\"system\":\"urn:mrn\",\"value\":\"" + mrn + "\"}]}}";
+            var patients = shape switch
+            {
+                "ambiguous" => Patient(1, string.Empty) + "," + Patient(2, string.Empty),
+                "not-read" => Patient(1, "\"meta\":{\"versionId\":5},"),
+                _ => Patient(1, string.Empty),
+            };
+            return "{\"resource\":{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":[" + patients
+                + ",{\"fullUrl\":\"http://x.example/fhir/Observation/o" + n.ToString(CultureInfo.InvariantCulture)
+                + "\",\"resource\":{\"resourceType\":\"Observation\",\"id\":\"o" + n.ToString(CultureInfo.InvariantCulture) + "\",\"status\":\"final\",\"subject\":{\"reference\":\"Patient/p\"}}}]}}";
+        }
+
+        var source = SourceFixture.Read("{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":[" + Nested(1, "A") + "," + Nested(2, "B") + "]}");
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
+    }
+
     // Patient/a and Patient/b in one REST base, each named by one Observation's subject.
     private static string TwoPatients(string first, string second) =>
         "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["

@@ -151,15 +151,17 @@ internal sealed partial class BundleSourceIndex
             return ReferenceLookup.Fail(ReferenceFailure.NotFound);
         }
 
-        // An entry that was not read has no known version, so it may be the one meant.
+        // An entry that was not read has no known version, so it may be the one meant. A literal answered from this
+        // Bundle's no-base index names this Bundle's entries whether or not one of them is the target, so a failure keeps
+        // the Bundle-scoped alias too: it is never an identity across Bundles.
         var matching = version is null ? candidates : [.. candidates.Where(claim => claim.Resource is null || claim.VersionId == version)];
         return matching switch
         {
-            [] => ReferenceLookup.Fail(ReferenceFailure.WrongVersion),
+            [] => ReferenceLookup.Fail(ReferenceFailure.WrongVersion, bundleAlias),
             [{ Resource: { } resource } claim] when claim.Key is null || !_duplicates.Contains((claim.Key, claim.VersionId)) => ReferenceLookup.Hit(resource, bundleAlias),
-            [{ Resource: not null }] => ReferenceLookup.Fail(ReferenceFailure.Ambiguous),
-            [_] => ReferenceLookup.Fail(ReferenceFailure.NotRead),
-            _ => ReferenceLookup.Fail(ReferenceFailure.Ambiguous),
+            [{ Resource: not null }] => ReferenceLookup.Fail(ReferenceFailure.Ambiguous, bundleAlias),
+            [_] => ReferenceLookup.Fail(ReferenceFailure.NotRead, bundleAlias),
+            _ => ReferenceLookup.Fail(ReferenceFailure.Ambiguous, bundleAlias),
         };
     }
 
