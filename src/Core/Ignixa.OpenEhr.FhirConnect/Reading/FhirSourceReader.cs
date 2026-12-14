@@ -35,7 +35,7 @@ internal static class FhirSourceReader
 {
     private const string UnsupportedVersionMessage = "the FHIR to openEHR direction reads only a source explicitly tagged FHIR R4";
     private const string MixedSubjectsMessage = "the resources of the source name more than one subject, so none of them is read";
-    private const string UnreadableSubjectMessage = "a subject or patient of the source does not have its R4 JSON form, so one subject is not established and none of the source is read";
+    private const string UnreadableSubjectMessage = "a subject or patient of the source, or an identifier of the resource one names, does not have its R4 JSON form, so one subject is not established and none of the source is read";
     private const string UnreadableMessage = "the source holds a value without a JSON form, so none of it is read";
     private const string NotJsonMessage = "the source is not one well-formed JSON value, so none of it is read";
 

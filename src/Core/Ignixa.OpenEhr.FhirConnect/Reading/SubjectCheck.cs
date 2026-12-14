@@ -18,7 +18,8 @@ internal enum SubjectCheck
     TooMuchWork,
 
     /// <summary>
-    /// A subject or patient the source supplied was dropped by admission, wholly or in part, or more positions were dropped
+    /// A subject or patient the source supplied, or an identifier of the resource one resolves to, was dropped by
+    /// admission, wholly or in part, or more positions were dropped
     /// than are retained: a subject it would name is unknown, so one subject is not established.
     /// </summary>
     Unreadable,

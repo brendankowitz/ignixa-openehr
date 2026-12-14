@@ -30,7 +30,8 @@ internal sealed partial class FhirSource
     /// one patient) costs linear work. All of it is charged to the call's <see cref="SourceWork"/> before it is done
     /// (a fact one step per started KiB of its text); when the check would spend it, one subject is not established and
     /// <see cref="SubjectCheck.TooMuchWork"/> is returned. A subject admission dropped, wholly or in part (a repetition,
-    /// or a member of its Reference), or any position past the retained ones, could name another person, so
+    /// or a member of its Reference), an identifier admission dropped from the resource a subject resolves to, wholly or
+    /// in part, or any position past the retained ones, could name another person or hide one, so
     /// <see cref="SubjectCheck.Unreadable"/> is returned.
     /// </remarks>
     internal SubjectCheck CheckSubjects()
@@ -72,7 +73,7 @@ internal sealed partial class FhirSource
 
                     if (table.Of(resource, reference) is not { } facts || !_work.TrySpend(facts.Length))
                     {
-                        return SubjectCheck.TooMuchWork;
+                        return table.Unreadable ? SubjectCheck.Unreadable : SubjectCheck.TooMuchWork;
                     }
 
                     if (facts.Length > 0 && distinct.Add(facts))
@@ -226,6 +227,9 @@ internal sealed partial class FhirSource
 
         public int Count => _kindOf.Count;
 
+        /// <summary>Gets whether a target's identifier was dropped by admission, wholly or in part, so one subject is not established.</summary>
+        public bool Unreadable { get; private set; }
+
         public int KindOf(int fact) => _kindOf[fact];
 
         // The sorted facts of a subject Reference, or null when the work budget is spent.
@@ -322,8 +326,24 @@ internal sealed partial class FhirSource
                 }
             }
 
+            // An identifier admission dropped, or took a member from (a misspelt or malformed system), could tell this
+            // target apart from another subject's or show it to be the same: what it says is unknown, so one subject is
+            // not established (as for a subject Reference admission dropped from). Dropping its fact instead could hide
+            // a conflict that only it would show.
+            if (source._rejections.Reached(subject.Json, "identifier") is not null)
+            {
+                Unreadable = true;
+                return null;
+            }
+
             foreach (var identifier in subject.Json["identifier"] as JsonArray ?? [])
             {
+                if (!source._rejections.IsWhole(identifier))
+                {
+                    Unreadable = true;
+                    return null;
+                }
+
                 built = built && AddIdentifier(facts, identifier);
             }
 

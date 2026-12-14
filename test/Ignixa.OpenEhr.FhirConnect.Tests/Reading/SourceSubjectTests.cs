@@ -425,7 +425,7 @@ public class SourceSubjectTests
 
         source.Entries.ShouldBeEmpty();
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
-        source.Issues[^1].Message.ShouldBe("a subject or patient of the source does not have its R4 JSON form, so one subject is not established and none of the source is read");
+        source.Issues[^1].Message.ShouldBe("a subject or patient of the source, or an identifier of the resource one names, does not have its R4 JSON form, so one subject is not established and none of the source is read");
         source.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
         source.Fidelity.ShouldBe(Fidelity.Unmapped);
     }
@@ -453,6 +453,48 @@ public class SourceSubjectTests
         source.Entries.ShouldHaveSingleItem();
         source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry[0].resource.issued")]);
     }
+
+    [Theory]
+    [InlineData("""{"sytem":"urn:x","value":"7"}""", """{"sytem":"urn:y","value":"7"}""")]
+    [InlineData("""{"system":5,"value":"7"}""", """{"system":6,"value":"7"}""")]
+    [InlineData("""{"system":"urn:x","value":"7","period":5}""", """{"system":"urn:x","value":"7"}""")]
+    public void GivenTwoPatientsWhoseIdentifiersAdmissionTookAMemberFrom_WhenEachIsNamedBySubjects_ThenOneSubjectIsNotEstablished(string first, string second)
+    {
+        var source = SourceFixture.Read(TwoPatients(first, second));
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
+        source.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenAPatientWhoseIdentifierElementAdmissionDropped_WhenNamedBySubjects_ThenOneSubjectIsNotEstablished()
+    {
+        var source = SourceFixture.Read(TwoPatients("""{"system":"urn:x","value":"7"}""", """{"system":"urn:x","value":"7"}""").Replace("\"identifier\":[{\"system\":\"urn:x\",\"value\":\"7\"}]}},{\"fullUrl\":\"http://x.example/fhir/Patient/b\"", "\"identifier\":{\"system\":\"urn:x\",\"value\":\"7\"}}},{\"fullUrl\":\"http://x.example/fhir/Patient/b\"", StringComparison.Ordinal));
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
+    [Theory]
+    [InlineData("""{"system":"urn:x","value":"7"}""", """{"system":"urn:y","value":"7"}""", false)]
+    [InlineData("""{"system":"urn:x","value":"7"}""", """{"system":"urn:x","value":"7"}""", true)]
+    public void GivenTwoPatientsWithWholeIdentifiers_WhenEachIsNamedBySubjects_ThenTheirIdentifiersDecide(string first, string second, bool read)
+    {
+        var source = SourceFixture.Read(TwoPatients(first, second));
+
+        source.Entries.Count.ShouldBe(read ? 4 : 0);
+        source.Codes().ShouldBe(read ? [] : [(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+    }
+
+    // Patient/a and Patient/b in one REST base, each named by one Observation's subject.
+    private static string TwoPatients(string first, string second) =>
+        "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
+        + "{\"fullUrl\":\"http://x.example/fhir/Patient/a\",\"resource\":{\"resourceType\":\"Patient\",\"id\":\"a\",\"identifier\":[" + first + "]}},"
+        + "{\"fullUrl\":\"http://x.example/fhir/Patient/b\",\"resource\":{\"resourceType\":\"Patient\",\"id\":\"b\",\"identifier\":[" + second + "]}},"
+        + "{\"fullUrl\":\"http://x.example/fhir/Observation/o1\",\"resource\":{\"resourceType\":\"Observation\",\"id\":\"o1\",\"status\":\"final\",\"subject\":{\"reference\":\"Patient/a\"}}},"
+        + "{\"fullUrl\":\"http://x.example/fhir/Observation/o2\",\"resource\":{\"resourceType\":\"Observation\",\"id\":\"o2\",\"status\":\"final\",\"subject\":{\"reference\":\"Patient/b\"}}}]}";
 
     private static JsonObject ReadKds(string file) => JsonNode.Parse(File.ReadAllText(RepoRoot.Combine(Kds + file)))!.AsObject();
 }
