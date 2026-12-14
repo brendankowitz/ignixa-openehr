@@ -281,7 +281,7 @@ internal sealed partial class FhirSource
             if (reference["reference"] is JsonValue literal)
             {
                 var text = literal.GetValue<string>();
-                if (!source._work.TrySpend(1 + ((text.Length + Math.Max(resource.ServiceBase?.Length ?? 0, resource.RawServiceBase?.Length ?? 0)) / 1024)))
+                if (!source._work.TrySpend(1 + ((text.Length + (resource.ServiceBase?.Length ?? 0)) / 1024)))
                 {
                     return null; // Charge before lookup, hashing or normalization, the REST base it is looked up in included.
                 }
@@ -290,7 +290,7 @@ internal sealed partial class FhirSource
                 // it is looked up once however many subjects repeat it: a single patient named thousands of times does not
                 // spend the call's reference resolutions. Distinct literals are each looked up.
                 var opaque = Unidentifiable(text);
-                var scopeBase = opaque && !UriIdentity.HasScheme(text) ? resource.RawServiceBase : resource.ServiceBase;
+                var scopeBase = opaque && !UriIdentity.HasScheme(text) ? resource.OpaqueBaseScope : resource.ServiceBase;
                 var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, scopeBase, text);
                 if (!_literals.TryGetValue(key, out var named))
                 {
@@ -341,9 +341,9 @@ internal sealed partial class FhirSource
                 }
 
                 var scope = "text:" + NamespaceOf(resource);
-                if (!UriIdentity.HasScheme(text) && resource.RawServiceBase is { } rawBase)
+                if (!UriIdentity.HasScheme(text) && resource.OpaqueBaseScope is { } baseScope)
                 {
-                    scope += "|" + rawBase;
+                    scope += "|" + baseScope;
                 }
 
                 return Add(own, scope, text) ? ([.. own], true, 0) : null;

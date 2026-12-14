@@ -961,6 +961,21 @@ public class SourceSubjectTests
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
     }
 
+    [Fact]
+    public void GivenIdenticalWrittenBasesButDifferentEffectiveBases_WhenSubjectsAreEscaped_ThenOneSubjectIsNotEstablished()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://h.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"A"}]}},
+              {"fullUrl":"http://h.example/fhir/Observation/x/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"B"}]}},
+              {"fullUrl":"http://h.example/fhir/Observation/x/../o1","resource":{"resourceType":"Observation","id":"o1","subject":{"reference":"Patient/%70"}}},
+              {"fullUrl":"http://h.example/fhir/Observation/x/Observation/o2","resource":{"resourceType":"Observation","id":"o2","subject":{"reference":"Patient/%70"}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
     private static void AssertMixedSubjects(FhirSource source)
     {
         source.Entries.ShouldBeEmpty();

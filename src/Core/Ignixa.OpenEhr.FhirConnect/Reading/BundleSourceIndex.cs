@@ -42,6 +42,7 @@ internal sealed partial class BundleSourceIndex
     {
         var index = new BundleSourceIndex();
         HashSet<(string Key, string? Version)> read = [];
+        Dictionary<(string Written, string Effective), string> opaqueBases = [];
         foreach (var entry in bundle.EntryRecords)
         {
             if (entry.IdentityUnknown)
@@ -92,8 +93,15 @@ internal sealed partial class BundleSourceIndex
                 resource.FullUrl = entry.FullUrl;
                 if (serviceBase is not null && entry.FullUrl is { } restUrl)
                 {
-                    // Slice the supplied spelling before Type/id; System.Uri has already normalized the lookup base.
-                    resource.RawServiceBase = restUrl[..(restUrl.LastIndexOf('/', restUrl.LastIndexOf('/') - 1) + 1)];
+                    // x/../o1 and Observation/o2 can have the same written prefix but different effective bases.
+                    // Intern both components once; the opaque fact and its lookup cache use this same scope.
+                    var written = restUrl[..(restUrl.LastIndexOf('/', restUrl.LastIndexOf('/') - 1) + 1)];
+                    if (!opaqueBases.TryGetValue((written, serviceBase), out var scope))
+                    {
+                        opaqueBases[(written, serviceBase)] = scope = resource.Ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    }
+
+                    resource.OpaqueBaseScope = scope;
                 }
             }
         }
