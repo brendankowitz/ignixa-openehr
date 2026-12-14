@@ -526,7 +526,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       Object.assign(findTest(r, ne005.tests[0]), { outcome: 'fail', exceptionId: null });
       recount(r);
     });
-    assert.deepEqual(summary.problems, ['1 test failed without a named exception']);
+    assert.deepEqual(summary.problems, ['1 test failed without a named exception', 'named exception NE-005 is pending approval']);
   });
 
   it('rejects a test listed by an approved exception without its exceptionId, or with another one', () => {
@@ -812,6 +812,25 @@ describe('referenceHref', () => {
 });
 
 describe('summarizeReport flags, without failing,', () => {
+  // runner.py (execute) exits 1 when report.py (has_pending_exceptions) finds a proposed exception, even with no failed
+  // test: the run is not accepted until the exception is approved or removed.
+  it('a pending named exception, by id, even when no test failed', () => {
+    const report = mutated((r) => {
+      Object.assign(findException(r, 'NE-004'), { approval: 'proposed', pending: true });
+      Object.assign(findException(r, 'NE-002'), { approval: 'proposed', pending: true });
+      for (const test of r.suites[1].tests.filter((t) => t.exceptionId === 'NE-002')) Object.assign(test, { outcome: 'fail', exceptionId: null });
+      recount(r);
+      delete r.variants;
+    });
+    assert.deepEqual(summarizeReport(report).problems, [
+      '2 tests failed without a named exception',
+      'named exception NE-002 is pending approval',
+      'named exception NE-004 is pending approval',
+    ]);
+    const onlyPending = mutated((r) => Object.assign(findException(r, 'NE-004'), { approval: 'proposed', pending: true }));
+    assert.deepEqual(summarizeReport(onlyPending).problems, ['named exception NE-004 is pending approval']);
+  });
+
   it('a failed test', () => {
     const report = mutated((r) => {
       const test = r.suites[1].tests.find((t) => t.outcome === 'pass');

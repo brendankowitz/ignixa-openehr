@@ -548,11 +548,18 @@ const runProblems = ({ summary, runnerChecks }, prefix = '') => [
 ];
 
 /**
+ * A pending (proposed) named exception fails the run like a failed test: runner.py (execute) exits 1 when report.py
+ * (has_pending_exceptions) finds one, until it is approved or removed.
+ */
+const pendingProblems = (namedExceptions) => namedExceptions.filter((e) => e.pending).map((e) => `named exception ${e.id} is pending approval`);
+
+/**
  * Validates a parsed conformance report and returns what the page renders.
  * @param {unknown} report the parsed `docs/conformance-report.json`
  * @returns the run configuration as rows, the totals and per-suite summaries, the runner checks (in a fixed order),
  *   the named exceptions grouped by category, the runner adaptations, the variants with their configuration
- *   differences from the primary run, and `problems`: failed tests or runner checks the page must make prominent
+ *   differences from the primary run, and `problems`: failed tests or runner checks, and pending named exceptions (each
+ *   fails the run, as runner.py exits 1), the page must make prominent
  * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome
  *   or Robot status, an outcome report.py cannot derive from the test's robotStatus (see OUTCOMES_BY_ROBOT_STATUS),
  *   category, approval, runner check or status, runner adaptations other than exactly one RA-1, RA-2 and RA-3 and at
@@ -604,7 +611,11 @@ export function summarizeReport(report) {
     ),
     adaptations,
     variants,
-    problems: [...runProblems({ summary, runnerChecks }), ...variants.flatMap((v) => runProblems(v, `variant "${v.label}": `))],
+    problems: [
+      ...runProblems({ summary, runnerChecks }),
+      ...pendingProblems(namedExceptions),
+      ...variants.flatMap((v) => runProblems(v, `variant "${v.label}": `)),
+    ],
   };
 }
 
