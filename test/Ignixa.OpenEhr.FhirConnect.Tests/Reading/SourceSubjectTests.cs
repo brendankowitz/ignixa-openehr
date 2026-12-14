@@ -710,8 +710,8 @@ public class SourceSubjectTests
         // Patient/p, never one identity across both Bundles, so MRN A and MRN B are never merged.
         string Nested(int n, string mrn)
         {
-            string Patient(int i, string extra) => "{\"fullUrl\":\"urn:uuid:10000000-0000-4000-8000-00000000" + n.ToString(CultureInfo.InvariantCulture) + i.ToString(CultureInfo.InvariantCulture)
-                + "0\",\"resource\":{\"resourceType\":\"Patient\",\"id\":\"p\"," + extra + "\"identifier\":[{\"system\":\"urn:mrn\",\"value\":\"" + mrn + "\"}]}}";
+            string Patient(int i, string extra) => "{\"fullUrl\":\"urn:uuid:10000000-0000-4000-8000-0000000000" + n.ToString(CultureInfo.InvariantCulture) + i.ToString(CultureInfo.InvariantCulture)
+                + "\",\"resource\":{\"resourceType\":\"Patient\",\"id\":\"p\"," + extra + "\"identifier\":[{\"system\":\"urn:mrn\",\"value\":\"" + mrn + "\"}]}}";
             var patients = shape switch
             {
                 "ambiguous" => Patient(1, string.Empty) + "," + Patient(2, string.Empty),
@@ -726,6 +726,7 @@ public class SourceSubjectTests
         var source = SourceFixture.Read("{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":[" + Nested(1, "A") + "," + Nested(2, "B") + "]}");
 
         source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldNotContain(code => code.Item2 != null && code.Item2.EndsWith(".fullUrl", StringComparison.Ordinal));
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
         source.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
     }
