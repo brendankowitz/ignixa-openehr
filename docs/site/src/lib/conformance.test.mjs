@@ -142,8 +142,149 @@ describe('parseConformanceReport', () => {
   });
 
   it('fails on invalid JSON, naming the source', () => {
-    assert.throws(() => parseConformanceReport('{ "schemaVersion": ', 'docs/conformance-report.json'), /docs\/conformance-report\.json.*not valid JSON/);
+    assert.throws(() => parseConformanceReport('{ "schemaVersion": ', 'docs/conformance-report.json'), /docs\/conformance-report\.json is not valid JSON$/);
   });
+
+  // The build log is public: the parser's own message can quote the malformed input, so it is never forwarded. A
+  // position the parser reports is turned into a line and column here instead.
+  it('fails on invalid JSON without quoting any of it, locating the error when the parser gives a position', () => {
+    const source = 'docs/conformance-report.json';
+    const message = (text) => {
+      try {
+        parseConformanceReport(text, source);
+      } catch (error) {
+        return error.message;
+      }
+      assert.fail('expected the text to be rejected');
+    };
+    for (const text of ['MARKERTEXT', '{ "a": MARKERTEXT }', '{ "a": "MARKERTEXT"', '{ "MARKERTEXT" 1 }', '{ "a": "MARKERTEXT" "b" }']) {
+      assert.doesNotMatch(message(text), /MARKERTEXT/, text);
+      assert.match(message(text), /^Invalid conformance report: docs\/conformance-report\.json is not valid JSON( \(line \d+, column \d+\))?$/, text);
+    }
+    assert.equal(message('{\n  "a" 1\n}'), 'Invalid conformance report: docs/conformance-report.json is not valid JSON (line 2, column 7)');
+  });
+});
+
+// The build log is public, and a report can hold anything (a repository URL with a token in its query, say), so a
+// diagnostic names the field and a fixed reason; it never carries a string taken from the report.
+describe('summarizeReport diagnostics never echo a report value', () => {
+  const M = 'MARKERHOST/x?q=MARKERQ';
+  const MARKER = /MARKER/;
+  const suiteTest = (suite) => `${suite}/${M}`;
+  /** Gives exception `index` an id holding the marker and keeps the tests' exceptionId references consistent. */
+  const markExceptionId = (r, index) => {
+    const exception = r.namedExceptions[index];
+    const marked = `${M}-${index}`;
+    for (const test of r.suites.flatMap((s) => s.tests)) if (test.exceptionId === exception.id) test.exceptionId = marked;
+    exception.id = marked;
+  };
+  const messageOf = (mutate) => {
+    try {
+      summarizeReport(mutated(mutate));
+    } catch (error) {
+      return error.message;
+    }
+    return assert.fail('expected the report to be rejected');
+  };
+  const cases = [
+    ['a CNF repository that differs in a variant', (r) => (r.variants[0].cnf.repository = `https://${M}`), /variants\[0\]\.cnf\.repository does not match the primary run's cnf\.repository/],
+    ['a CNF commit that differs in a variant', (r) => (r.variants[0].cnf.commit = M), /variants\[0\]\.cnf\.commit does not match/],
+    ['a CNF profile that differs in a variant', (r) => (r.variants[0].cnf.profile = M), /variants\[0\]\.cnf\.profile does not match/],
+    ['a server commit that differs in a variant', (r) => (r.variants[0].server.commit = M), /variants\[0\]\.server\.commit does not match/],
+    ['a dirty primary commit', (r) => ((r.server.commit = `${M}-dirty`), (r.variants[0].server.commit = `${M}-dirty`)), /variants\[0\]: variant comparison requires clean server builds/],
+    ['a variant label that is not derived', (r) => (r.variants[0].label = M), /variants\[0\]\.label must be/],
+    ['a variant storage that disagrees with its label', (r) => (r.variants[0].server.storage = M), /variants\[0\]\.label must be/],
+    ['a schemaVersion', (r) => (r.schemaVersion = M), /unsupported schemaVersion/],
+    ['a generatedAt', (r) => (r.generatedAt = M), /generatedAt must be an ISO 8601/],
+    ['an object where a string belongs', (r) => (r.server.storage = { [M]: M }), /server\.storage must be a non-empty string/],
+    ['an array where a string belongs', (r) => (r.server.storage = [M]), /server\.storage must be a non-empty string/],
+    ['a string where a boolean belongs', (r) => (r.server.aqlEnabled = M), /server\.aqlEnabled must be a boolean/],
+    ['a string where a count belongs', (r) => (r.summary.total = M), /summary\.total must be a non-negative integer/],
+    ['a compatibility entry', (r) => (r.server.compatibility = { [M]: 5 }), /server\.compatibility entry 0 must be a non-empty string/],
+    ['an unknown outcome', (r) => (r.suites[0].tests[0].outcome = M), /suites\[0\]\.tests\[0\]\.outcome must be one of/],
+    ['an unknown check id', (r) => (r.runnerChecks[0].id = M), /runnerChecks\[0\]\.id must be one of/],
+    ['an unknown check status', (r) => (r.runnerChecks[0].status = M), /runnerChecks\[0\]\.status must be one of/],
+    ['an unknown category', (r) => (r.namedExceptions[0].category = M), /namedExceptions\[0\]\.category must be one of/],
+    ['an unknown approval', (r) => (r.namedExceptions[0].approval = M), /namedExceptions\[0\]\.approval must be one of/],
+    ['an unconfigured suite', (r) => (r.suites[0].id = M), /suites\[0\]\.id must be one of/],
+    ['a named exception id in a field path', (r) => ((r.namedExceptions[0].id = M), (r.namedExceptions[0].pending = true)), /namedExceptions\[0\]\.pending is true but approval is "approved"/],
+    ['a named exception id with a missing field', (r) => ((r.namedExceptions[0].id = M), delete r.namedExceptions[0].reason), /namedExceptions\[0\]\.reason must be a non-empty string/],
+    ['an empty exception test list', (r) => ((r.namedExceptions[0].id = M), (r.namedExceptions[0].tests = [])), /namedExceptions\[0\]\.tests must not be empty/],
+    ['a stale test that is not listed', (r) => (r.namedExceptions[4].staleTests = [suiteTest('I_EHR_SERVICE')]), /namedExceptions\[4\]\.staleTests must only list tests that are in namedExceptions\[4\]\.tests/],
+    ['a stale test that did not run', (r) => (r.namedExceptions[4].tests.push(suiteTest('I_EHR_SERVICE')), (r.namedExceptions[4].staleTests = [suiteTest('I_EHR_SERVICE')])), /namedExceptions\[4\]\.staleTests lists a test that did not run/],
+    ['a listed test that did not run', (r) => r.namedExceptions[4].tests.push(suiteTest('I_EHR_SERVICE')), /namedExceptions\[4\]\.tests lists a test that did not run/],
+    ['a listed test of an unconfigured suite', (r) => r.namedExceptions[4].tests.push(`NOT_${M}/x`), /namedExceptions\[4\]\.tests lists a test of a suite that is not configured/],
+    [
+      'a test listed by two exceptions',
+      (r) => {
+        r.namedExceptions[0].tests.push(suiteTest('I_EHR_SERVICE'));
+        r.namedExceptions[1].tests.push(suiteTest('I_EHR_SERVICE'));
+      },
+      /namedExceptions\[1\]\.tests lists a test already listed by namedExceptions\[0\]/,
+    ],
+    ['a duplicate named exception id', (r) => ((r.namedExceptions[0].id = M), (r.namedExceptions[1].id = M)), /duplicate named exception id at namedExceptions\[1\]\.id/],
+    [
+      'a duplicate test id',
+      (r) => {
+        r.suites[1].tests[0].id = suiteTest('I_EHR_SERVICE');
+        r.suites[1].tests[1].id = suiteTest('I_EHR_SERVICE');
+      },
+      /duplicate test id at suites\[1\]\.tests\[1\]\.id/,
+    ],
+    ['a test id outside its suite', (r) => (r.suites[1].tests[0].id = M), /suites\[1\]\.tests\[0\]\.id must start with "I_EHR_SERVICE\/"/],
+    [
+      'a test exceptionId that no exception owns',
+      (r) => (r.suites[0].tests.find((t) => t.outcome === 'named-exception').exceptionId = M),
+      /\.exceptionId must be the id of namedExceptions\[\d+\], the approved exception that lists the test/,
+    ],
+    [
+      'an exceptionId on an unlisted test',
+      (r) => (r.suites[0].tests.find((t) => t.exceptionId === null).exceptionId = M),
+      /\.exceptionId must be null: no approved named exception lists the test/,
+    ],
+    [
+      'an outcome the exception rules cannot produce',
+      (r) => {
+        for (let i = 0; i < r.namedExceptions.length; i += 1) markExceptionId(r, i);
+        findTest(r, r.namedExceptions[4].tests[0]).outcome = 'fail';
+        recount(r);
+      },
+      /\.outcome must be one of "named-exception", "skip" because namedExceptions\[4\] lists the test/,
+    ],
+    [
+      'a differing test of an unconfigured suite',
+      (r) => {
+        Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: `NOT_${M}/x`, primary: null, variant: 'pass' }] });
+      },
+      /variants\[0\]\.differingTests\[0\]\.id is of a suite that is not configured/,
+    ],
+    [
+      'a duplicate differing test',
+      (r) => {
+        const id = suiteTest('I_EHR_SERVICE');
+        Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id, primary: null, variant: 'pass' }, { id, primary: null, variant: 'pass' }] });
+      },
+      /duplicate differing test id at variants\[0\]\.differingTests\[1\]\.id/,
+    ],
+    [
+      'a differing test whose outcome breaks the ownership rule',
+      (r) => {
+        markExceptionId(r, 4);
+        Object.assign(r.variants[0], {
+          identicalOutcomes: false,
+          differingTests: [{ id: r.namedExceptions[4].tests[0], primary: 'named-exception', variant: 'fail' }],
+        });
+      },
+      /variants\[0\]\.differingTests\[0\]\.variant is "fail", but an approved named exception lists the test/,
+    ],
+  ];
+  for (const [name, mutate, pattern] of cases) {
+    it(`reports ${name} by field path and a fixed reason`, () => {
+      const message = messageOf(mutate);
+      assert.match(message, pattern);
+      assert.doesNotMatch(message, MARKER);
+    });
+  }
 });
 
 describe('summarizeReport rejects', () => {
@@ -155,8 +296,8 @@ describe('summarizeReport rejects', () => {
   });
 
   it('a wrong or missing schemaVersion', () => {
-    rejects((r) => (r.schemaVersion = '1.1'), /schemaVersion.*"1\.1"/);
-    rejects((r) => (r.schemaVersion = 1), /schemaVersion.*1/);
+    rejects((r) => (r.schemaVersion = '1.1'), /unsupported schemaVersion \(this site supports "1\.0"\)/);
+    rejects((r) => (r.schemaVersion = 1), /unsupported schemaVersion/);
     rejects((r) => delete r.schemaVersion, /schemaVersion/);
   });
 
@@ -174,7 +315,7 @@ describe('summarizeReport rejects', () => {
   it('fields of the wrong type', () => {
     rejects((r) => (r.server.aqlEnabled = 'false'), /server\.aqlEnabled must be a boolean/);
     rejects((r) => (r.server.compatibility = []), /server\.compatibility must be an object/);
-    rejects((r) => (r.server.compatibility = { a: 1 }), /server\.compatibility\.a must be a non-empty string/);
+    rejects((r) => (r.server.compatibility = { a: 1 }), /server\.compatibility entry 0 must be a non-empty string/);
     rejects((r) => (r.runner.adaptations[1].removed = -1), /runner\.adaptations\[1\]\.removed/);
     rejects((r) => (r.runner.adaptations[3].files = 'a.robot'), /runner\.adaptations\[3\]\.files/);
     rejects((r) => (r.namedExceptions[0].pending = 'yes'), /namedExceptions\[0\].*pending/);
@@ -211,14 +352,14 @@ describe('summarizeReport rejects', () => {
   });
 
   it('an unknown test outcome', () => {
-    rejects((r) => (r.suites[0].tests[0].outcome = 'stale'), /suites\[0\]\.tests\[0\]\.outcome.*"stale"/);
+    rejects((r) => (r.suites[0].tests[0].outcome = 'stale'), /suites\[0\]\.tests\[0\]\.outcome must be one of "pass", "fail", "named-exception", "skip" \(got a string\)/);
   });
 
   it('a named-exception outcome without a known exceptionId', () => {
     rejects((r) => {
       const test = r.suites[0].tests.find((t) => t.outcome === 'named-exception');
       test.exceptionId = 'NE-999';
-    }, /exceptionId "NE-999"/);
+    }, /\.exceptionId must be the id of namedExceptions\[\d+\]/);
     rejects((r) => {
       const test = r.suites[0].tests.find((t) => t.outcome === 'named-exception');
       test.exceptionId = null;
@@ -226,22 +367,22 @@ describe('summarizeReport rejects', () => {
   });
 
   it('an unknown named-exception category or approval', () => {
-    rejects((r) => (r.namedExceptions[2].category = 'wont-fix'), /namedExceptions\[2\].*category.*"wont-fix"/);
-    rejects((r) => (r.namedExceptions[2].approval = 'maybe'), /namedExceptions\[2\].*approval.*"maybe"/);
+    rejects((r) => (r.namedExceptions[2].category = 'wont-fix'), /namedExceptions\[2\]\.category must be one of "spec-deviation".*\(got a string\)/);
+    rejects((r) => (r.namedExceptions[2].approval = 'maybe'), /namedExceptions\[2\]\.approval must be one of "approved", "proposed" \(got a string\)/);
   });
 
   it('a duplicate suite id', () => {
-    rejects((r) => r.suites.push(structuredClone(r.suites[0])), /duplicate suite id "I_DEFINITION_ADL14"/);
+    rejects((r) => r.suites.push(structuredClone(r.suites[0])), /duplicate suite id at suites\[5\]\.id/);
   });
 
   it('a duplicate test id, even when the counts still add up', () => {
     // Replacing one test id with another of the same suite keeps every summary balanced; only the ids show it.
-    rejects((r) => (r.suites[1].tests[1].id = r.suites[1].tests[0].id), /duplicate test id ".*"/);
-    rejects((r) => (r.suites[2].tests[5].id = r.suites[2].tests[0].id), /duplicate test id ".*"/);
+    rejects((r) => (r.suites[1].tests[1].id = r.suites[1].tests[0].id), /duplicate test id at suites\[1\]\.tests\[1\]\.id/);
+    rejects((r) => (r.suites[2].tests[5].id = r.suites[2].tests[0].id), /duplicate test id at suites\[2\]\.tests\[5\]\.id/);
   });
 
   it('a duplicate named-exception id', () => {
-    rejects((r) => (r.namedExceptions[1].id = r.namedExceptions[0].id), /duplicate named exception id/);
+    rejects((r) => (r.namedExceptions[1].id = r.namedExceptions[0].id), /duplicate named exception id at namedExceptions\[1\]\.id/);
   });
 
   it('a reference that is neither an http(s) URL nor a repository path', () => {
@@ -266,7 +407,7 @@ describe('summarizeReport rejects', () => {
         assert.throws(
           () => summarizeReport(mutated((r) => (r.namedExceptions[3][field] = value))),
           (error) =>
-            error.message.startsWith(`Invalid conformance report: namedExceptions[3] (${realReport().namedExceptions[3].id}).${field} `) &&
+            error.message.startsWith(`Invalid conformance report: namedExceptions[3].${field} `) &&
             !/MARKERPATH|MARKERQ|MARKERF/.test(error.message),
           `${field} = ${JSON.stringify(value)}`,
         );
@@ -295,11 +436,11 @@ describe('summarizeReport rejects', () => {
   it('a duplicate, missing or unknown runner check', () => {
     rejects((r) => r.runnerChecks.push({ ...r.runnerChecks[0] }), /runnerChecks.*tenant-zero-unreachable/);
     rejects((r) => r.runnerChecks.pop(), /runnerChecks.*tenant-isolation/);
-    rejects((r) => (r.runnerChecks[1].id = 'tenant-other'), /runnerChecks\[1\]\.id.*"tenant-other"/);
+    rejects((r) => (r.runnerChecks[1].id = 'tenant-other'), /runnerChecks\[1\]\.id must be one of "tenant-zero-unreachable", "tenant-isolation" \(got a string\)/);
   });
 
   it('an unknown runner check status', () => {
-    rejects((r) => (r.runnerChecks[0].status = 'pass'), /runnerChecks\[0\]\.status.*"pass"/);
+    rejects((r) => (r.runnerChecks[0].status = 'pass'), /runnerChecks\[0\]\.status must be one of "PASS", "FAIL" \(got a string\)/);
   });
 
   it('a bad variant shape', () => {
@@ -309,7 +450,7 @@ describe('summarizeReport rejects', () => {
     rejects((r) => (r.variants[0].identicalOutcomes = 'yes'), /variants\[0\]\.identicalOutcomes must be a boolean/);
     rejects((r) => (r.variants[0].summary.total += 1), /variants\[0\]\.summary: total/);
     rejects((r) => r.variants[0].runnerChecks.pop(), /variants\[0\]\.runnerChecks/);
-    rejects((r) => (r.variants[0].differingTests = [{ id: 'x', primary: 'pass', variant: 'broken' }]), /variants\[0\]\.differingTests\[0\]\.variant.*"broken"/);
+    rejects((r) => (r.variants[0].differingTests = [{ id: 'x', primary: 'pass', variant: 'broken' }]), /variants\[0\]\.differingTests\[0\]\.variant must be one of .* \(got a string\)/);
     rejects(
       (r) => (r.variants[0].differingTests = [{ id: 'x', primary: 'pass', variant: 'fail' }]),
       /variants\[0\]\.identicalOutcomes is true but differingTests lists 1 test/,
@@ -327,14 +468,14 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       const ne001 = findException(r, 'NE-001');
       assert.equal(ne001.category, 'upstream-not-ready');
       ne001.tests = [];
-    }, /NE-001.*tests must not be empty/);
+    }, /namedExceptions\[0\]\.tests must not be empty/);
     assert.equal(findException(realReport(), 'NE-011').tests.length, 0);
     assert.equal(findException(realReport(), 'NE-011').category, 'sut-configuration');
   });
 
   it('rejects a pending flag that disagrees with the approval', () => {
-    rejects((r) => (findException(r, 'NE-001').pending = true), /NE-001.*pending is true but approval is "approved"/);
-    rejects((r) => (findException(r, 'NE-001').approval = 'proposed'), /NE-001.*pending is false but approval is "proposed"/);
+    rejects((r) => (findException(r, 'NE-001').pending = true), /namedExceptions\[0\]\.pending is true but approval is "approved"/);
+    rejects((r) => (findException(r, 'NE-001').approval = 'proposed'), /namedExceptions\[0\]\.pending is false but approval is "proposed"/);
   });
 
   it('rejects a pending exception that still classifies its tests', () => {
@@ -342,7 +483,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       const ne001 = findException(r, 'NE-001');
       ne001.approval = 'proposed';
       ne001.pending = true;
-    }, /exceptionId "NE-001", expected null/);
+    }, /\.exceptionId must be null: no approved named exception lists the test/);
   });
 
   it('accepts a pending exception whose tests keep their own outcome', () => {
@@ -357,13 +498,13 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
   });
 
   it('rejects a test listed by an approved exception without its exceptionId, or with another one', () => {
-    rejects((r) => (findTest(r, findException(r, 'NE-005').tests[0]).exceptionId = null), /exceptionId null, expected "NE-005"/);
-    rejects((r) => (findTest(r, findException(r, 'NE-005').tests[0]).exceptionId = 'NE-001'), /exceptionId "NE-001", expected "NE-005"/);
+    rejects((r) => (findTest(r, findException(r, 'NE-005').tests[0]).exceptionId = null), /\.exceptionId must be the id of namedExceptions\[4\], the approved exception that lists the test/);
+    rejects((r) => (findTest(r, findException(r, 'NE-005').tests[0]).exceptionId = 'NE-001'), /\.exceptionId must be the id of namedExceptions\[4\], the approved exception that lists the test/);
   });
 
   it('rejects a test listed by two exceptions', () => {
-    rejects((r) => findException(r, 'NE-002').tests.push(findException(r, 'NE-001').tests[0]), /listed in both NE-001 and NE-002/);
-    rejects((r) => findException(r, 'NE-001').tests.push(findException(r, 'NE-001').tests[0]), /listed in both NE-001 and NE-001/);
+    rejects((r) => findException(r, 'NE-002').tests.push(findException(r, 'NE-001').tests[0]), /namedExceptions\[1\]\.tests lists a test already listed by namedExceptions\[0\]/);
+    rejects((r) => findException(r, 'NE-001').tests.push(findException(r, 'NE-001').tests[0]), /namedExceptions\[0\]\.tests lists a test already listed by namedExceptions\[0\]/);
   });
 
   it('rejects an outcome the exception rules cannot produce', () => {
@@ -372,19 +513,19 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       const test = r.suites[0].tests.find((t) => t.outcome === 'pass' && t.exceptionId === null);
       test.outcome = 'skip';
       recount(r);
-    }, /outcome "skip".*must be one of "pass", "fail"/);
+    }, /\.outcome must be one of "pass", "fail" because no approved named exception lists the test/);
     // A listed test that failed is a named exception, never a fail.
     rejects((r) => {
       findTest(r, findException(r, 'NE-005').tests[0]).outcome = 'fail';
       recount(r);
-    }, /outcome "fail".*must be one of "named-exception", "skip"/);
+    }, /\.outcome must be one of "named-exception", "skip" because namedExceptions\[4\] lists the test/);
   });
 
   it('rejects a listed test that passed but is not marked stale', () => {
     rejects((r) => {
       findTest(r, findException(r, 'NE-005').tests[0]).outcome = 'pass';
       recount(r);
-    }, /outcome "pass".*must be one of "named-exception", "skip"/);
+    }, /\.outcome must be one of "named-exception", "skip" because namedExceptions\[4\] lists the test/);
   });
 
   it('accepts a stale test: listed, passed, marked stale, counted as a pass', () => {
@@ -403,24 +544,24 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
     rejects((r) => {
       const ne005 = findException(r, 'NE-005');
       ne005.staleTests = [ne005.tests[0]];
-    }, /outcome "named-exception".*must be one of "pass"/);
-    rejects((r) => (findException(r, 'NE-005').staleTests = [findException(r, 'NE-001').tests[0]]), /NE-005.*staleTests.*not in its tests/);
+    }, /\.outcome must be one of "pass" because namedExceptions\[4\] lists the test as stale/);
+    rejects((r) => (findException(r, 'NE-005').staleTests = [findException(r, 'NE-001').tests[0]]), /namedExceptions\[4\]\.staleTests must only list tests that are in namedExceptions\[4\]\.tests/);
     rejects((r) => {
       const ne005 = findException(r, 'NE-005');
       const ghost = 'I_EHR_SERVICE/x/I_EHR_SERVICE.x.robot::Ghost';
       ne005.tests.push(ghost);
       ne005.staleTests = [ghost];
-    }, /NE-005 has .*Ghost.* in staleTests, but that test did not run/);
+    }, /namedExceptions\[4\]\.staleTests lists a test that did not run/);
     rejects((r) => {
       const ne005 = findException(r, 'NE-005');
       Object.assign(ne005, { approval: 'proposed', pending: true, staleTests: [ne005.tests[0]] });
       Object.assign(findTest(r, ne005.tests[0]), { outcome: 'pass', exceptionId: null });
       recount(r);
-    }, /NE-005.*pending exception has staleTests/);
+    }, /namedExceptions\[4\]: a pending exception has staleTests/);
   });
 
   it('rejects a listed test of a suite that ran but is missing from the run', () => {
-    rejects((r) => findException(r, 'NE-005').tests.push('I_EHR_SERVICE/x/I_EHR_SERVICE.x.robot::Ghost'), /NE-005 lists .*Ghost.*did not run/);
+    rejects((r) => findException(r, 'NE-005').tests.push('I_EHR_SERVICE/x/I_EHR_SERVICE.x.robot::Ghost'), /namedExceptions\[4\]\.tests lists a test that did not run although its suite ran/);
   });
 
   it('accepts a partial run in which an exception lists tests of a suite that did not run', () => {
@@ -434,12 +575,12 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
 
   it('rejects a listed test of a suite that is not configured, even in a partial run', () => {
     const typo = 'NOT_A_CONFIGURED_SUITE/missing.robot::Missing';
-    rejects((r) => findException(r, 'NE-005').tests.push(typo), /NE-005 lists .*NOT_A_CONFIGURED_SUITE.*not a configured suite/);
+    rejects((r) => findException(r, 'NE-005').tests.push(typo), /namedExceptions\[4\]\.tests lists a test of a suite that is not configured/);
     rejects((r) => {
       r.suites.pop();
       findException(r, 'NE-005').tests.push(typo);
       recount(r);
-    }, /NE-005 lists .*NOT_A_CONFIGURED_SUITE.*not a configured suite/);
+    }, /namedExceptions\[4\]\.tests lists a test of a suite that is not configured/);
   });
 
   it('configures exactly the suites of test/conformance/conformance.json', () => {
@@ -448,7 +589,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
   });
 
   it('rejects a test whose id does not belong to its suite', () => {
-    rejects((r) => (r.suites[1].tests[0].id = 'I_DEFINITION_ADL14/x/y.robot::Moved'), /suites\[1\]\.tests\[0\]\.id .* must start with "I_EHR_SERVICE\/"/);
+    rejects((r) => (r.suites[1].tests[0].id = 'I_DEFINITION_ADL14/x/y.robot::Moved'), /suites\[1\]\.tests\[0\]\.id must start with "I_EHR_SERVICE\/"/);
   });
 
   // runner.py (_select_suites) refuses a suite that conformance.json does not configure, so a report holding one was not
@@ -464,7 +605,7 @@ describe('summarizeReport checks the named exceptions against the tests', () => 
       recount(r);
       r.variants[0].summary = { ...r.summary };
       assert.equal(r.summary.passed, realReport().summary.passed + 1);
-    }, /suites\[5\]\.id must be one of .*"I_EHR_CONTRIBUTION" \(got "NOT_A_CONFIGURED_SUITE"\)/);
+    }, /suites\[5\]\.id must be one of .*"I_EHR_CONTRIBUTION" \(got a string\)/);
   });
 
   it('accepts a partial run of any subset of the configured suites', () => {
@@ -541,18 +682,18 @@ describe('summarizeReport checks each variant against the primary run', () => {
   });
 
   it('rejects another server commit', () => {
-    rejects((r) => (r.variants[0].server.commit = 'f'.repeat(64)), /variants\[0\]\.server\.commit "f+" differs from the primary run's/);
+    rejects((r) => (r.variants[0].server.commit = 'f'.repeat(64)), /variants\[0\]\.server\.commit does not match the primary run's server\.commit/);
   });
 
   // report.py (variant_entry) derives the label from the variant's configuration, so a label that disagrees with it
   // would publish one configuration's results under another's name.
   it('rejects a label that is not the one report.py derives from its storage and AQL setting', () => {
-    const label = /variants\[0\]\.label "(.*)" must be "SqlServer, AQL on", as the runner derives it from server\.storage and server\.aqlEnabled/;
+    const label = /variants\[0\]\.label must be "<server\.storage>, AQL on" or "<server\.storage>, AQL off" as the runner derives it from server\.storage and server\.aqlEnabled/;
     rejects((r) => (r.variants[0].label = 'InMemory, AQL off'), label);
     rejects((r) => (r.variants[0].label = 'SqlServer, AQL off'), label);
     rejects((r) => (r.variants[0].label = 'SqlServer AQL on'), label);
-    rejects((r) => (r.variants[0].server.aqlEnabled = false), /variants\[0\]\.label "SqlServer, AQL on" must be "SqlServer, AQL off"/);
-    rejects((r) => (r.variants[0].server.storage = 'InMemory'), /variants\[0\]\.label "SqlServer, AQL on" must be "InMemory, AQL on"/);
+    rejects((r) => (r.variants[0].server.aqlEnabled = false), label);
+    rejects((r) => (r.variants[0].server.storage = 'InMemory'), label);
   });
 
   it('accepts the label report.py derives', () => {
@@ -565,7 +706,7 @@ describe('summarizeReport checks each variant against the primary run', () => {
 
   it('rejects another CNF repository, commit or profile, but not another vendor path', () => {
     for (const key of ['repository', 'commit', 'profile']) {
-      rejects((r) => (r.variants[0].cnf[key] += 'x'), new RegExp(`variants\\[0\\]\\.cnf\\.${key} .* differs from the primary run's`));
+      rejects((r) => (r.variants[0].cnf[key] += 'x'), new RegExp(`variants\\[0\\]\\.cnf\\.${key} does not match the primary run's cnf\\.${key}`));
     }
     assert.doesNotThrow(() => summarizeReport(mutated((r) => (r.variants[0].cnf.vendorPath = 'vendor/elsewhere'))));
   });
@@ -574,7 +715,7 @@ describe('summarizeReport checks each variant against the primary run', () => {
     rejects((r) => {
       const id = passingId(r);
       Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id, primary: 'pass', variant: 'fail' }, { id, primary: 'pass', variant: 'fail' }] });
-    }, /duplicate variants\[0\]\.differingTests id/);
+    }, /duplicate differing test id at variants\[0\]\.differingTests\[1\]\.id/);
     rejects((r) => {
       Object.assign(r.variants[0], { identicalOutcomes: false, differingTests: [{ id: passingId(r), primary: 'pass', variant: 'pass' }] });
     }, /variants\[0\]\.differingTests\[0\] has the same outcome "pass" in both runs/);
@@ -607,7 +748,7 @@ describe('summarizeReport checks each variant against the primary run', () => {
       Object.assign(v, { identicalOutcomes: false, differingTests: [{ id: 'NOT_A_CONFIGURED_SUITE/x.robot::Extra', primary: null, variant: 'pass' }] });
       v.summary.total += 1;
       v.summary.passed += 1;
-    }, /variants\[0\]\.differingTests\[0\]\.id "NOT_A_CONFIGURED_SUITE\/x\.robot::Extra" is of suite "NOT_A_CONFIGURED_SUITE", which is not a configured suite/);
+    }, /variants\[0\]\.differingTests\[0\]\.id is of a suite that is not configured/);
   });
 
   it('accepts a differing test of a configured suite that did not run in the primary run', () => {

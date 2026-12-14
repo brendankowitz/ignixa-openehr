@@ -18,11 +18,26 @@ const APPROVALS = ['approved', 'proposed'];
 const RUNNER_CHECK_IDS = ['tenant-zero-unreachable', 'tenant-isolation'];
 const CHECK_STATUSES = ['PASS', 'FAIL'];
 
+/**
+ * Every message below reaches the public build log, so it names a field path and a fixed reason, never a string taken
+ * from the report (a repository URL, commit, id, label or test name can hold a token or any other text). What may be
+ * shown: integers, and names this module supplies itself (allowed values, suite ids it configures, outcome names a
+ * check has already validated).
+ */
 const fail = (message) => {
   throw new Error(`Invalid conformance report: ${message}`);
 };
 
 const show = (value) => JSON.stringify(value);
+
+/** The kind of a value, for "got ..." in a message; the value itself is never shown. */
+const kindOf = (value) => {
+  if (value === undefined) return 'missing';
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'an array';
+  if (value === '') return 'an empty string';
+  return `a ${typeof value}`;
+};
 
 const requireObject = (value, where) => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -33,21 +48,21 @@ const requireObject = (value, where) => {
 
 const requireString = (value, where) => {
   if (typeof value !== 'string' || value === '') {
-    fail(`${where} must be a non-empty string (got ${show(value)})`);
+    fail(`${where} must be a non-empty string (got ${kindOf(value)})`);
   }
   return value;
 };
 
 const requireBoolean = (value, where) => {
   if (typeof value !== 'boolean') {
-    fail(`${where} must be a boolean (got ${show(value)})`);
+    fail(`${where} must be a boolean (got ${kindOf(value)})`);
   }
   return value;
 };
 
 const requireCount = (value, where) => {
   if (!Number.isInteger(value) || value < 0) {
-    fail(`${where} must be a non-negative integer (got ${show(value)})`);
+    fail(`${where} must be a non-negative integer (got ${kindOf(value)})`);
   }
   return value;
 };
@@ -61,7 +76,7 @@ const requireArray = (value, where) => {
 
 const requireOneOf = (value, allowed, where) => {
   if (!allowed.includes(value)) {
-    fail(`${where} must be one of ${allowed.map(show).join(', ')} (got ${show(value)})`);
+    fail(`${where} must be one of ${allowed.map(show).join(', ')} (got ${kindOf(value)})`);
   }
   return value;
 };
@@ -70,11 +85,14 @@ const optional = (value, check, where) => (value === undefined ? undefined : che
 
 const requireStrings = (value, where) => requireArray(value, where).map((item, i) => requireString(item, `${where}[${i}]`));
 
-/** Fails on the first value that occurs twice; the runner rejects duplicate ids, so counts over them would be inflated. */
-const requireUnique = (values, what) => {
+/**
+ * Fails on the first entry whose value occurs earlier; the runner rejects duplicate ids, so counts over them would be
+ * inflated. `entries` are `[value, path]` pairs, the path being what the message names.
+ */
+const requireUnique = (entries, what) => {
   const seen = new Set();
-  for (const value of values) {
-    if (seen.has(value)) fail(`duplicate ${what} ${show(value)}`);
+  for (const [value, path] of entries) {
+    if (seen.has(value)) fail(`duplicate ${what} at ${path}`);
     seen.add(value);
   }
 };
@@ -90,7 +108,7 @@ const requireIsoDateTime = (value, where) => {
     !Number.isNaN(Date.parse(value)) &&
     new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))).getUTCDate() === Number(match[3]);
   if (!valid) {
-    fail(`${where} must be an ISO 8601 date-time such as 2026-12-13T18:24:21Z (got ${show(value)})`);
+    fail(`${where} must be an ISO 8601 date-time such as 2026-12-13T18:24:21Z`);
   }
   return value;
 };
@@ -143,7 +161,7 @@ const readServer = (value, where) => {
     baseUrlTemplate: requireString(value.baseUrlTemplate, `${where}.baseUrlTemplate`),
     authentication: requireString(value.authentication, `${where}.authentication`),
     aqlEnabled: requireBoolean(value.aqlEnabled, `${where}.aqlEnabled`),
-    compatibility: Object.entries(compatibility).map(([key, setting]) => [key, requireString(setting, `${where}.compatibility.${key}`)]),
+    compatibility: Object.entries(compatibility).map(([key, setting], i) => [key, requireString(setting, `${where}.compatibility entry ${i}`)]),
   };
 };
 
@@ -255,10 +273,9 @@ function readAdaptations(value, where) {
 }
 
 function readNamedException(value, index) {
-  const at = `namedExceptions[${index}]`;
-  requireObject(value, at);
-  const id = requireString(value.id, `${at}.id`);
-  const where = `${at} (${id})`;
+  const where = `namedExceptions[${index}]`;
+  requireObject(value, where);
+  const id = requireString(value.id, `${where}.id`);
   const category = requireOneOf(value.category, CATEGORIES, `${where}.category`);
   const approval = requireOneOf(value.approval, APPROVALS, `${where}.approval`);
   // The runner marks exactly the proposed exceptions `"pending": true` and omits the key otherwise.
@@ -273,7 +290,7 @@ function readNamedException(value, index) {
   const staleTests = optional(value.staleTests, requireStrings, `${where}.staleTests`) ?? [];
   const notListed = staleTests.find((test) => !tests.includes(test));
   if (notListed !== undefined) {
-    fail(`${where}.staleTests names ${show(notListed)}, which is not in its tests`);
+    fail(`${where}.staleTests must only list tests that are in ${where}.tests`);
   }
   if (pending && staleTests.length > 0) {
     fail(`${where}: a pending exception has staleTests, but it classifies none of its tests`);
@@ -305,12 +322,14 @@ export const CONFIGURED_SUITE_IDS = Object.freeze(['I_DEFINITION_ADL14', 'I_EHR_
 /** Maps each listed test id to the exception that lists it; a test listed twice is an error (named_exceptions.py). */
 function listOwners(namedExceptions) {
   const owners = new Map();
-  for (const exception of namedExceptions) {
+  namedExceptions.forEach((exception, index) => {
     for (const testId of exception.tests) {
-      if (owners.has(testId)) fail(`test ${show(testId)} is listed in both ${owners.get(testId).id} and ${exception.id}`);
+      if (owners.has(testId)) {
+        fail(`namedExceptions[${index}].tests lists a test already listed by namedExceptions[${namedExceptions.indexOf(owners.get(testId))}]`);
+      }
       owners.set(testId, exception);
     }
-  }
+  });
   return owners;
 }
 
@@ -328,30 +347,36 @@ const classifierOf = (owners, testId) => {
  * A listed test must belong to a configured suite, and must have run unless its suite did not run at all (a partial
  * `--suite` run).
  */
-function checkNamedExceptions(owners, suites) {
-  const tests = new Map(suites.flatMap((suite) => suite.tests.map((test) => [test.id, test])));
+function checkNamedExceptions(namedExceptions, owners, suites) {
+  const located = new Map(suites.flatMap((suite, si) => suite.tests.map((test, ti) => [test.id, { test, at: `suites[${si}].tests[${ti}]` }])));
   const suitesRun = new Set(suites.map((suite) => suite.id));
+  const nameOf = (exception) => `namedExceptions[${namedExceptions.indexOf(exception)}]`;
   for (const [testId, exception] of owners) {
     if (!CONFIGURED_SUITE_IDS.includes(suiteOf(testId))) {
-      fail(`named exception ${exception.id} lists ${show(testId)} of suite ${show(suiteOf(testId))}, which is not a configured suite`);
+      fail(`${nameOf(exception)}.tests lists a test of a suite that is not configured`);
     }
-    if (tests.has(testId)) continue;
+    if (located.has(testId)) continue;
     if (exception.staleTests.includes(testId)) {
-      fail(`named exception ${exception.id} has ${show(testId)} in staleTests, but that test did not run`);
+      fail(`${nameOf(exception)}.staleTests lists a test that did not run`);
     }
     if (suitesRun.has(suiteOf(testId))) {
-      fail(`named exception ${exception.id} lists ${show(testId)}, which did not run although its suite ran`);
+      fail(`${nameOf(exception)}.tests lists a test that did not run although its suite ran`);
     }
   }
-  for (const test of tests.values()) {
+  for (const { test, at } of located.values()) {
     const owner = classifierOf(owners, test.id);
     const classifiedBy = owner === null ? null : owner.id;
     if (test.exceptionId !== classifiedBy) {
-      fail(`test ${show(test.id)} has exceptionId ${show(test.exceptionId)}, expected ${show(classifiedBy)}`);
+      fail(
+        owner === null
+          ? `${at}.exceptionId must be null: no approved named exception lists the test`
+          : `${at}.exceptionId must be the id of ${nameOf(owner)}, the approved exception that lists the test`,
+      );
     }
     const allowed = owner === null ? ['pass', 'fail'] : owner.staleTests.includes(test.id) ? ['pass'] : ['named-exception', 'skip'];
     if (!allowed.includes(test.outcome)) {
-      fail(`test ${show(test.id)} has outcome ${show(test.outcome)}, but with exceptionId ${show(classifiedBy)} it must be one of ${allowed.map(show).join(', ')}`);
+      const because = owner === null ? 'no approved named exception lists the test' : `${nameOf(owner)} lists the test${allowed[0] === 'pass' ? ' as stale' : ''}`;
+      fail(`${at}.outcome must be one of ${allowed.map(show).join(', ')} because ${because}`);
     }
   }
 }
@@ -369,7 +394,7 @@ function readSuite(value, index) {
     requireObject(test, at);
     const testId = requireString(test.id, `${at}.id`);
     if (!testId.startsWith(`${id}/`)) {
-      fail(`${at}.id ${show(testId)} must start with ${show(`${id}/`)}`);
+      fail(`${at}.id must start with ${show(`${id}/`)}`);
     }
     const outcome = readOutcome(test.outcome, `${at}.outcome`);
     const exceptionId = test.exceptionId === null || test.exceptionId === undefined ? null : requireString(test.exceptionId, `${at}.exceptionId`);
@@ -400,18 +425,18 @@ function readVariant(value, index, primary) {
   // report.py (variant_entry) derives the label from these two settings; any other label misnames the run.
   const derivedLabel = `${server.storage}, AQL ${server.aqlEnabled ? 'on' : 'off'}`;
   if (label !== derivedLabel) {
-    fail(`${where}.label ${show(label)} must be ${show(derivedLabel)}, as the runner derives it from server.storage and server.aqlEnabled`);
+    fail(`${where}.label must be "<server.storage>, AQL on" or "<server.storage>, AQL off" as the runner derives it from server.storage and server.aqlEnabled`);
   }
   const cnf = readCnf(value.cnf, `${where}.cnf`);
   if ([primary.server.commit, server.commit].some((commit) => commit.endsWith(DIRTY_SUFFIX))) {
-    fail(`${where}: variant comparison requires clean server builds (primary ${primary.server.commit}, variant ${server.commit})`);
+    fail(`${where}: variant comparison requires clean server builds, but server.commit or ${where}.server.commit ends in ${show(DIRTY_SUFFIX)}`);
   }
   if (server.commit !== primary.server.commit) {
-    fail(`${where}.server.commit ${show(server.commit)} differs from the primary run's ${show(primary.server.commit)}`);
+    fail(`${where}.server.commit does not match the primary run's server.commit`);
   }
   for (const key of CNF_IDENTITY) {
     if (cnf[key] !== primary.cnf[key]) {
-      fail(`${where}.cnf.${key} ${show(cnf[key])} differs from the primary run's ${show(primary.cnf[key])}`);
+      fail(`${where}.cnf.${key} does not match the primary run's cnf.${key}`);
     }
   }
   const identicalOutcomes = requireBoolean(value.identicalOutcomes, `${where}.identicalOutcomes`);
@@ -424,12 +449,12 @@ function readVariant(value, index, primary) {
   if (identicalOutcomes !== (differingTests.length === 0)) {
     fail(`${where}.identicalOutcomes is ${identicalOutcomes} but differingTests lists ${differingTests.length} test(s)`);
   }
-  requireUnique(differingTests.map((test) => test.id), `${where}.differingTests id`);
+  requireUnique(differingTests.map((test, i) => [test.id, `${where}.differingTests[${i}].id`]), 'differing test id');
   const outcomes = new Map(primary.outcomes);
   differingTests.forEach((test, i) => {
     const at = `${where}.differingTests[${i}]`;
     if (!CONFIGURED_SUITE_IDS.includes(suiteOf(test.id))) {
-      fail(`${at}.id ${show(test.id)} is of suite ${show(suiteOf(test.id))}, which is not a configured suite`);
+      fail(`${at}.id is of a suite that is not configured`);
     }
     if (test.primary === test.variant) {
       fail(`${at} has the same outcome ${show(test.primary)} in both runs`);
@@ -444,7 +469,7 @@ function readVariant(value, index, primary) {
       const owner = classifierOf(primary.owners, test.id);
       const allowed = owner === null ? ['pass', 'fail'] : ['pass', 'named-exception', 'skip'];
       if (!allowed.includes(test.variant)) {
-        fail(`${at}.variant is ${show(test.variant)}, but test ${show(test.id)} ${owner === null ? 'has no approved named exception' : `is listed by ${owner.id}`}, so it must be one of ${allowed.map(show).join(', ')}`);
+        fail(`${at}.variant is ${show(test.variant)}, but ${owner === null ? 'no approved named exception lists the test' : 'an approved named exception lists the test'}, so it must be one of ${allowed.map(show).join(', ')}`);
       }
     }
     if (test.variant === null) outcomes.delete(test.id);
@@ -485,7 +510,7 @@ const runProblems = ({ summary, runnerChecks }, prefix = '') => [
 export function summarizeReport(report) {
   requireObject(report, 'report');
   if (report.schemaVersion !== SUPPORTED_SCHEMA_VERSION) {
-    fail(`unsupported schemaVersion ${show(report.schemaVersion)} (this site supports ${show(SUPPORTED_SCHEMA_VERSION)})`);
+    fail(`unsupported schemaVersion (this site supports ${show(SUPPORTED_SCHEMA_VERSION)})`);
   }
   const generatedAt = requireIsoDateTime(report.generatedAt, 'generatedAt');
   const cnf = readCnf(report.cnf, 'cnf');
@@ -496,13 +521,13 @@ export function summarizeReport(report) {
   const adaptations = readAdaptations(runner.adaptations, 'runner.adaptations');
 
   const namedExceptions = requireArray(report.namedExceptions, 'namedExceptions').map(readNamedException);
-  requireUnique(namedExceptions.map((e) => e.id), 'named exception id');
+  requireUnique(namedExceptions.map((e, i) => [e.id, `namedExceptions[${i}].id`]), 'named exception id');
 
   const suites = requireArray(report.suites, 'suites').map(readSuite);
-  requireUnique(suites.map((s) => s.id), 'suite id');
-  requireUnique(suites.flatMap((s) => s.tests.map((t) => t.id)), 'test id');
+  requireUnique(suites.map((s, i) => [s.id, `suites[${i}].id`]), 'suite id');
+  requireUnique(suites.flatMap((s, si) => s.tests.map((t, ti) => [t.id, `suites[${si}].tests[${ti}].id`])), 'test id');
   const owners = listOwners(namedExceptions);
-  checkNamedExceptions(owners, suites);
+  checkNamedExceptions(namedExceptions, owners, suites);
   const summary = readSummary(report.summary, 'summary');
   requireSameSummary(summary, addSummaries(suites.map((s) => s.summary)), 'summary', 'sum over suites');
   const runnerChecks = readRunnerChecks(report.runnerChecks, 'runnerChecks');
@@ -539,7 +564,12 @@ export function parseConformanceReport(text, source) {
   try {
     report = JSON.parse(text);
   } catch (error) {
-    throw new Error(`Invalid conformance report: ${source} is not valid JSON (${error.message})`);
+    // The native message can quote the input, so it is not forwarded; only the position it reports is used, as the
+    // integer line and column computed here.
+    const position = /position (\d+)/.exec(error.message)?.[1];
+    const before = position === undefined ? null : text.slice(0, Number(position));
+    const at = before === null ? '' : ` (line ${before.split('\n').length}, column ${before.length - before.lastIndexOf('\n')})`;
+    throw new Error(`Invalid conformance report: ${source} is not valid JSON${at}`);
   }
   return summarizeReport(report);
 }
